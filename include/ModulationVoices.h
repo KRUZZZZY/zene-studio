@@ -57,14 +57,20 @@ struct ModulationVoice
  * nothing grows: a note that finds no free slot is not voiced (counted in dropped()), the rule
  * RackZoneInputs' voice pool follows.
  *
+ * Every claim of a slot bumps a 32-bit sequence in the slot's 64-bit state word, so a word seen by
+ * find() is unique to one claim's voice: a compare-exchange against it succeeds only on that very
+ * voice, never on a slot freed and re-claimed for another note. A retrigger takes its voice Held by
+ * that exchange (the voice stays visible), restarts it and settles it; a note-off ends a Live voice by
+ * the same kind of exchange, or records its end in the word of a Held one for the holder to honor. A
+ * note-on that finds its note Held leaves the update to the holder rather than claim a second slot.
+ *
  * clear() runs on the control thread, where an edit that disables per-voice modulation lands, and the
  * audio workers are in noteOn() (and noteOff()) at the same time. It therefore retires the pool by
  * generation instead of writing the slots: a claim is stamped with the generation it was made in, it
  * keeps its slot for as long as it is Writing (no second worker can claim a slot being filled, so two
  * notes never mix their fields), and a claim that finishes after the generation moved on publishes a
  * voice of the retired pool, which no reader sees and any later claim may take. Neither side waits.
- * The generation is 29 bits (the bit below it flags a note-off recorded against a held voice, see
- * Held); a claim would have to span 2^29 clears to be mistaken for a live voice.
+ * The generation is 29 bits; a claim would have to span 2^29 clears to be mistaken for a live voice.
  */
 class LMMS_EXPORT ModulationVoices
 {
@@ -85,26 +91,24 @@ public:
 	auto activeCount() const noexcept -> int;
 	auto dropped() const noexcept -> unsigned { return m_dropped.load(std::memory_order_relaxed); }
 
-	//! Test seam: called from find() just before it returns a hit, so a test can drive the exact
-	//! interleaving between find() and the caller's next action through the public noteOn/noteOff
-	//! paths. Null in production (one atomic load per find hit).
-	using FindHitHook = void (*)() noexcept;
-	static void setFindHitHookForTesting(FindHitHook hook) noexcept
+	//! Test seams, null in production (one atomic load each): the find-hit hook runs in find() just
+	//! before it returns a hit, and the held hook runs in noteOn() right after a retrigger took its
+	//! voice Held. A test drives every interleaving through the public noteOn/noteOff paths with them.
+	using TestHook = void (*)() noexcept;
+	static void setFindHitHookForTesting(TestHook hook) noexcept
 	{
 		s_findHitHook.store(hook, std::memory_order_release);
 	}
-	//! Test seam: called from noteOn() right after a retrigger took its voice Held, so a test can
-	//! drive a note-off or a same-note note-on into that window through the public paths.
-	static void setHeldHookForTesting(FindHitHook hook) noexcept
+	static void setHeldHookForTesting(TestHook hook) noexcept
 	{
 		s_heldHook.store(hook, std::memory_order_release);
 	}
 
 private:
 	friend class ::InstrumentRoutingTest;
-	//! Bounded re-decisions per noteOn/noteOff call: every failed attempt follows a state change
-	//! another worker completed, and exhausting the bound drops the update (never a duplicate
-	//! claim, never a blind write) instead of rescanning without limit on an audio worker.
+	//! Bounded re-finds per noteOn/noteOff call: a failed exchange means another worker completed a
+	//! transition of that voice, and exhausting the bound drops the update (never a duplicate claim,
+	//! never a blind write) instead of rescanning without limit on an audio worker.
 	static constexpr int UpdateAttempts = 4;
 
 	enum State : std::uint32_t
@@ -112,10 +116,10 @@ private:
 		Free = 0,
 		Writing = 1,  //!< a claim being filled by its owner (publish())
 		Live = 2,
-		/*! A live voice taken by takeLive() while it is revalidated, restarted or ended. Its fields
-		 *  are stable (claim() never takes it, and only the holder or a recorded end settles it),
-		 *  and find() still matches it, so a concurrent same-note note-on sees the one voice and a
-		 *  concurrent note-off can record its end in the word's end bit instead of being lost. */
+		/*! A live voice a retrigger took to restart it. Its fields are stable (claim() never takes it,
+		 *  and only the holder, or a note-off recording its end, changes the word), and it stays visible
+		 *  to find(), the readers and activeCount(): a concurrent same-note note-on sees the one voice,
+		 *  and a concurrent note-off records its end in the end bit instead of being lost. */
 		Held = 3,
 	};
 
@@ -126,86 +130,99 @@ private:
 	{
 		int slot = -1;                    //!< -1: the pool was full, so the note was not voiced
 		std::uint32_t generation = 0;     //!< the pool generation the slot was claimed in
+		std::uint32_t sequence = 0;       //!< the slot's claim sequence this claim bumped it to
+	};
+
+	/*! One voice find() matched: the slot and the exact word it observed there. A compare-exchange
+	 *  against this word succeeds only on the very voice that was matched. */
+	struct Found
+	{
+		int slot = -1;                    //!< -1: no voice of that note
+		std::uint64_t word = 0;
 	};
 
 	struct Slot
 	{
-		//! Pool generation, an end-request flag and the State: (generation << 3) | (end << 2) | State.
-		//! The end bit is set only on a Held word, by a noteOff that found the voice held; the
-		//! holder's settle exchange reads it in the same word it CASes, so the end is never lost
-		//! between the holder's check and its restore.
-		std::atomic<std::uint32_t> state{Free};
-		/*! Bumped by every claim of the slot, before its fields are written. The state word alone repeats
-		 *  when a voice is freed and the slot re-claimed and published in the same pool generation, so a
-		 *  reader compares this too: a copy that spans a re-claim is refused, never mixed. */
-		std::atomic<std::uint32_t> claims{0};
+		/*! (claim sequence << 32) | (generation << 3) | (end << 2) | State. The sequence is bumped by
+		 *  claim() only, so a Live word is unique per claim. The end bit is set only on a Held word,
+		 *  by a note-off that found the voice held; the holder's settle exchange reads it in the same
+		 *  word it CASes, so the end is never lost between the holder's check and its restore. */
+		std::atomic<std::uint64_t> state{Free};
 		std::atomic<int> track{-1};
 		std::atomic<int> channel{0};
 		std::atomic<int> key{0};
 		std::atomic<double> startedAt{0.0};
 	};
 
-	static constexpr std::uint32_t stateMask = 0x3;
-	static constexpr std::uint32_t endBit = 0x4;
-	static constexpr auto kindOf(std::uint32_t state) noexcept -> State
+	static constexpr std::uint64_t stateMask = 0x3;
+	static constexpr std::uint64_t endBit = 0x4;
+	static constexpr std::uint32_t generationMask = 0x1FFFFFFFu;  // 29 bits
+	static constexpr auto kindOf(std::uint64_t word) noexcept -> State
 	{
-		return static_cast<State>(state & stateMask);
+		return static_cast<State>(word & stateMask);
 	}
-	static constexpr auto generationOf(std::uint32_t state) noexcept -> std::uint32_t { return state >> 3; }
-	static constexpr auto endRequested(std::uint32_t state) noexcept -> bool { return (state & endBit) != 0; }
-	static constexpr auto stateWord(std::uint32_t generation, State kind) noexcept -> std::uint32_t
+	static constexpr auto generationOf(std::uint64_t word) noexcept -> std::uint32_t
 	{
-		return (generation << 3) | static_cast<std::uint32_t>(kind);
+		return static_cast<std::uint32_t>(word >> 3) & generationMask;
 	}
-	//! The Held word of pool @a generation, with its end flag as given. The one word a holder and
-	//! a recording note-off CAS against each other, so their race has exactly one winner.
-	static constexpr auto heldWord(std::uint32_t generation, bool ended) noexcept -> std::uint32_t
+	static constexpr auto sequenceOf(std::uint64_t word) noexcept -> std::uint32_t
 	{
-		return stateWord(generation, Held) | (ended ? endBit : 0);
+		return static_cast<std::uint32_t>(word >> 32);
 	}
-	static constexpr auto validIndex(int slotindex) noexcept -> bool
+	static constexpr auto endRequested(std::uint64_t word) noexcept -> bool { return (word & endBit) != 0; }
+	static constexpr auto makeWord(std::uint32_t sequence, std::uint32_t generation, State kind) noexcept
+		-> std::uint64_t
 	{
-		return slotindex >= 0 && slotindex < VoiceCount;
+		return (static_cast<std::uint64_t>(sequence) << 32)
+			| (static_cast<std::uint64_t>(generation & generationMask) << 3)
+			| static_cast<std::uint64_t>(kind);
 	}
-	//! What a held slot settles to: Free when its end was recorded, else the desired state.
-	static constexpr auto settleTarget(State desired, std::uint32_t state) noexcept -> State
+	//! The word of a voice of pool @a generation in state @a kind, before any claim of the slot (sequence 0).
+	static constexpr auto stateWord(std::uint32_t generation, State kind) noexcept -> std::uint64_t
 	{
-		return desired == Live && endRequested(state) ? Free : desired;
+		return makeWord(0, generation, kind);
+	}
+	//! @a word with its kind replaced and the end bit cleared: the same claim in another state.
+	static constexpr auto withKind(std::uint64_t word, State kind) noexcept -> std::uint64_t
+	{
+		return (word & ~(stateMask | endBit)) | static_cast<std::uint64_t>(kind);
+	}
+	//! The sequence and generation alone: equal for every state one claim's voice passes through.
+	static constexpr auto identityOf(std::uint64_t word) noexcept -> std::uint64_t
+	{
+		return word & ~(stateMask | endBit);
+	}
+	//! Whether a slot word is a voice of pool @a generation that has not ended: Live, or Held with no
+	//! end recorded. Everything else (free, being written, ended while held, retired) is not a voice.
+	static constexpr auto isVoice(std::uint64_t word, std::uint32_t generation) noexcept -> bool
+	{
+		const State kind = kindOf(word);
+		return (kind == Live || (kind == Held && !endRequested(word))) && generationOf(word) == generation;
 	}
 
 	//! The pool generation a slot must be Live in to be visible: clear() bumps it.
 	auto currentGeneration() const noexcept -> std::uint32_t
 	{
-		return m_generation.load(std::memory_order_acquire);
+		return m_generation.load(std::memory_order_acquire) & generationMask;
 	}
 
-	/*! A live slot taken Held for validation: the halves below let a caller (and a test driving the
-	 *  interleaving) act on the voice find() returned only while it still holds that note. */
-	struct LiveVoice
-	{
-		int slot = -1;                    //!< -1: the slot no longer holds the note that was found
-		std::uint32_t generation = 0;     //!< the pool generation the slot was taken in
-	};
-
-	//! The slot of the current generation holding (track, channel, key) as a Live or Held voice, or
-	//! -1. A Writing (being-filled) slot is never matched: its fields are not yet stable.
-	auto find(int track, int channel, int key) const noexcept -> int;
+	//! The slot of the current generation holding (track, channel, key) as a Live or Held voice, with
+	//! the word seen there; slot -1 when none. A Writing slot is never matched: its fields are not yet
+	//! stable.
+	auto find(int track, int channel, int key) const noexcept -> Found;
 	static auto matches(const Slot& slot, int track, int channel, int key) noexcept -> bool;
-	//! Slot @a slotindex marked Held if it still holds (track, channel, key) in the current pool.
-	auto takeLive(int slotindex, int track, int channel, int key) noexcept -> LiveVoice;
-	//! Settles a held slot to @a desired, or to Free instead when a note-off recorded its end
-	//! against the hold (unless @a desired is Free already). Bounded CAS attempts on the word.
-	bool settleHeld(const LiveVoice& live, State desired) noexcept;
-	//! Records the end of the Held voice in @a slotindex: true when recorded (or already), false
-	//! when the slot is not a held voice of this note and the caller must re-decide.
-	bool requestHeldEnd(int slotindex, int track, int channel, int key) noexcept;
-	//! Puts a taken slot back as the live voice it was, in its own generation (Free if it ended).
-	void restoreLive(const LiveVoice& live) noexcept;
-	//! Restarts a taken voice at @a seconds and settles it (Free if it ended while held).
-	void restartLive(const LiveVoice& live, double seconds) noexcept;
+	//! Restarts the Live voice @a hit at @a seconds: false when the slot's word is no longer exactly
+	//! the one find() saw (the caller re-finds); true once the voice was restarted and settled.
+	bool restart(const Found& hit, double seconds) noexcept;
+	//! Settles a held restart of the claim whose Live word is @a live: back to Live, or to Free when a
+	//! note-off recorded its end meanwhile.
+	static void settleRestart(Slot& slot, std::uint64_t live) noexcept;
+	//! Ends the voice @a hit: a Live voice is freed, a Held one gets its end recorded in the word.
+	//! False when the word changed since find() saw it.
+	bool end(const Found& hit) noexcept;
 	//! Whether the slot word @a state - as a claimer observed it - may be taken by a claim that has read
 	//! pool @a generation. The single decision claim() makes per attempt.
-	static auto claimable(std::uint32_t state, std::uint32_t generation) noexcept -> bool;
+	static auto claimable(std::uint64_t state, std::uint32_t generation) noexcept -> bool;
 	//! A claimable slot marked Writing, or {-1} when every slot is taken: the half of a note-on that runs
 	//! before its fields are written. A slot another worker is writing is never claimable.
 	auto claim() noexcept -> Claim;
@@ -213,11 +230,10 @@ private:
 	void publish(const Claim& claim, int track, int channel, int key, double seconds) noexcept;
 
 	//! What a reader saw of a slot when it began copying its voice: the copy is reported only if the slot
-	//! still holds the same voice after it.
+	//! still holds the same claim's voice after it.
 	struct ReadMark
 	{
-		std::uint32_t state = Free;   //!< the slot word the read began at
-		std::uint32_t claims = 0;     //!< how many times the slot had been claimed when the read began
+		std::uint64_t identity = 0;   //!< the sequence and generation of the voice the read began at
 	};
 	//! The half of voice() that runs before the fields are copied: false when slot @a from holds no voice of
 	//! the current pool.
@@ -226,9 +242,9 @@ private:
 	//! beginRead() saw in @a mark.
 	static auto endRead(const Slot& from, const ReadMark& mark) noexcept -> bool;
 
-	static void announceFindHit() noexcept;
-	static std::atomic<FindHitHook> s_findHitHook;
-	static std::atomic<FindHitHook> s_heldHook;
+	static void announce(const std::atomic<TestHook>& hook) noexcept;
+	static std::atomic<TestHook> s_findHitHook;
+	static std::atomic<TestHook> s_heldHook;
 
 	std::array<Slot, VoiceCount> m_slots{};
 	std::atomic<unsigned> m_dropped{0};

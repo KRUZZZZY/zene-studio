@@ -552,7 +552,7 @@ void InstrumentRoutingTest::aStaleClaimSnapshotCannotTakeANewerVoice() {
 	// that: the slot no longer holds the word it observed, so the attempt fails and is re-decided at the
 	// generation the pool has now - and that re-decision must not judge a voice of the newer generation
 	// reclaimable, or the newer note is overwritten and published as retired.
-	const std::uint32_t liveNow = ModulationVoices::stateWord(voices.currentGeneration(), ModulationVoices::Live);
+	const std::uint64_t liveNow = ModulationVoices::stateWord(voices.currentGeneration(), ModulationVoices::Live);
 	QVERIFY2(!voices.claimable(liveNow, staleGeneration),
 		"a stale generation snapshot may reclaim a voice published in the newer generation");
 	QVERIFY2(!voices.claimable(liveNow, voices.currentGeneration() - 1),

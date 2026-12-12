@@ -27,55 +27,48 @@
 namespace lmms
 {
 
-std::atomic<ModulationVoices::FindHitHook> ModulationVoices::s_findHitHook{nullptr};
-std::atomic<ModulationVoices::FindHitHook> ModulationVoices::s_heldHook{nullptr};
+std::atomic<ModulationVoices::TestHook> ModulationVoices::s_findHitHook{nullptr};
+std::atomic<ModulationVoices::TestHook> ModulationVoices::s_heldHook{nullptr};
 
-void ModulationVoices::announceFindHit() noexcept
+void ModulationVoices::announce(const std::atomic<TestHook>& hook) noexcept
 {
-	if (const FindHitHook hook = s_findHitHook.load(std::memory_order_acquire)) { hook(); }
+	if (const TestHook fn = hook.load(std::memory_order_acquire)) { fn(); }
 }
 
-auto ModulationVoices::find(int track, int channel, int key) const noexcept -> int
+auto ModulationVoices::find(int track, int channel, int key) const noexcept -> Found
 {
 	const std::uint32_t generation = currentGeneration();
 	for (int i = 0; i < VoiceCount; ++i)
 	{
 		const Slot& slot = m_slots[static_cast<std::size_t>(i)];
-		const std::uint32_t state = slot.state.load(std::memory_order_acquire);
-		const State kind = kindOf(state);
-		if ((kind != Live && kind != Held) || generationOf(state) != generation) { continue; }
-		if (matches(slot, track, channel, key)) { announceFindHit(); return i; }
+		const std::uint64_t word = slot.state.load(std::memory_order_acquire);
+		if (!isVoice(word, generation) || !matches(slot, track, channel, key)) { continue; }
+		announce(s_findHitHook);
+		return {i, word};
 	}
-	return -1;
+	return {};
 }
 
 void ModulationVoices::noteOn(int track, int channel, int key, double seconds) noexcept
 {
-	// A retriggered note restarts its own voice rather than taking a second one. find() is only a
-	// hint: the slot may be freed and re-claimed by another note before the restart writes it (the
-	// Live word repeats across that reuse in one pool generation), so the restart is taken Held
-	// and revalidated there; a slot that no longer holds this note is decided again from scratch
-	// - re-found, or claimed as a new voice - never written blind. A held slot find() returns is
-	// this same note's voice (its fields are stable while Held), so a concurrent retrigger waits
-	// out its bounded attempts and drops its update instead of claiming a duplicate slot.
+	// A retriggered note restarts its own voice rather than taking a second one. find() returns the
+	// exact slot word it saw, and every claim bumps that word's sequence, so the exchange in
+	// restart() succeeds only on the very voice that matched - a slot freed and re-claimed by another
+	// note in between fails it and is decided again from scratch, never written blind. A voice found
+	// Held is this same note's (the fields of a Held slot are stable) and its holder is restarting
+	// it right now: this update is left to the holder instead of claiming a duplicate slot.
 	for (int attempt = 0; attempt < UpdateAttempts; ++attempt)
 	{
-		const int existing = find(track, channel, key);
-		if (existing < 0)
+		const Found hit = find(track, channel, key);
+		if (hit.slot < 0)
 		{
 			publish(claim(), track, channel, key, seconds);
 			return;
 		}
-		const LiveVoice live = takeLive(existing, track, channel, key);
-		if (live.slot >= 0)
-		{
-			if (const FindHitHook hook = s_heldHook.load(std::memory_order_acquire)) { hook(); }
-			restartLive(live, seconds);
-			return;
-		}
+		if (kindOf(hit.word) == Held || restart(hit, seconds)) { return; }
 	}
 	// Bounded out: the voice kept changing under rivals that each completed a transition. Dropping
-	// this restart update leaves exactly the voice those rivals settled - no duplicate, no write.
+	// this restart leaves exactly the voice those rivals settled - no duplicate, no write.
 }
 
 auto ModulationVoices::matches(const Slot& slot, int track, int channel, int key) noexcept -> bool
@@ -85,99 +78,53 @@ auto ModulationVoices::matches(const Slot& slot, int track, int channel, int key
 		&& slot.key.load(std::memory_order_relaxed) == key;
 }
 
-auto ModulationVoices::takeLive(int slotindex, int track, int channel, int key) noexcept -> LiveVoice
+bool ModulationVoices::restart(const Found& hit, double seconds) noexcept
 {
-	if (!validIndex(slotindex)) { return {}; }
-	Slot& slot = m_slots[static_cast<std::size_t>(slotindex)];
-	std::uint32_t state = slot.state.load(std::memory_order_acquire);
-	while (kindOf(state) == Live && generationOf(state) == currentGeneration())
-	{
-		const std::uint32_t generation = generationOf(state);
-		// The exchange compares the whole word, so a slot that changed since it was observed is
-		// re-decided, never taken blind. Winning it marks the slot Held: claim() never takes a
-		// Held slot and no other worker can take it Held either, so its fields cannot change
-		// under us - the only transitions left are the holder's settle and a note-off recording
-		// its end in the word (requestHeldEnd), both CASes on this same word.
-		if (!slot.state.compare_exchange_weak(state, heldWord(generation, false),
-			std::memory_order_acq_rel, std::memory_order_acquire))
-		{
-			continue;
-		}
-		// The word alone cannot tell this voice from a reuse of the slot in the same pool
-		// generation (free, claim and publish restore Live(generation) exactly): the fields,
-		// stable now that the slot is Held, decide whose voice this is.
-		if (matches(slot, track, channel, key)) { return {slotindex, generation}; }
-		settleHeld({slotindex, generation}, Live);
-		return {};
-	}
-	return {};
-}
-
-bool ModulationVoices::settleHeld(const LiveVoice& live, State desired) noexcept
-{
-	if (!validIndex(live.slot)) { return false; }
-	Slot& slot = m_slots[static_cast<std::size_t>(live.slot)];
-	for (int attempt = 0; attempt < UpdateAttempts; ++attempt)
-	{
-		const std::uint32_t state = slot.state.load(std::memory_order_acquire);
-		if (kindOf(state) == desired && generationOf(state) == live.generation) { return true; }
-		if (kindOf(state) != Held || generationOf(state) != live.generation) { return false; }
-		// A note-off that recorded its end against this hold wins over a Live restore: the end
-		// bit is read from the very word exchanged here, so it cannot slip between check and
-		// restore. The generation is the take's own, not the current one (a clear() that ran
-		// while held retires the voice here, as in publish()).
-		const State target = settleTarget(desired, state);
-		std::uint32_t expected = state;
-		if (slot.state.compare_exchange_weak(expected, stateWord(live.generation, target),
-			std::memory_order_acq_rel, std::memory_order_acquire))
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-bool ModulationVoices::requestHeldEnd(int slotindex, int track, int channel, int key) noexcept
-{
-	if (!validIndex(slotindex)) { return false; }
-	Slot& slot = m_slots[static_cast<std::size_t>(slotindex)];
-	std::uint32_t state = slot.state.load(std::memory_order_acquire);
-	const std::uint32_t generation = generationOf(state);
-	if (kindOf(state) != Held || generation != currentGeneration()) { return false; }
-	if (!matches(slot, track, channel, key)) { return false; }
-	if (endRequested(state)) { return true; }
-	// CAS the exact held word the fields were just checked against: the end is recorded in the
-	// word the holder's settle exchanges, so the holder frees instead of restoring Live.
-	if (slot.state.compare_exchange_strong(state, heldWord(generation, true),
+	Slot& slot = m_slots[static_cast<std::size_t>(hit.slot)];
+	// The exchange compares the whole word, sequence included: it wins only on the claim find()
+	// matched. Held, the slot is not claimable and no other retrigger can take it, so the store below
+	// cannot land on another note; the only change left is a note-off recording its end.
+	std::uint64_t expected = hit.word;
+	if (!slot.state.compare_exchange_strong(expected, withKind(hit.word, Held),
 		std::memory_order_acq_rel, std::memory_order_acquire))
 	{
-		return true;
+		return false;
 	}
-	return kindOf(state) == Held && endRequested(state);
+	announce(s_heldHook);
+	slot.startedAt.store(seconds, std::memory_order_relaxed);
+	settleRestart(slot, hit.word);
+	return true;
 }
 
-void ModulationVoices::restoreLive(const LiveVoice& live) noexcept
+void ModulationVoices::settleRestart(Slot& slot, std::uint64_t live) noexcept
 {
-	settleHeld(live, Live);
+	// Only the holder leaves Held, and a recorded end is the one other change to the word: when the
+	// exchange loses to it, the slot frees instead of being restored (the end is read from the very
+	// word exchanged, so it cannot slip in between a check and the restore). The sequence stays, so
+	// the next claim of the slot is told apart from this voice.
+	std::uint64_t held = withKind(live, Held);
+	if (!slot.state.compare_exchange_strong(held, live, std::memory_order_acq_rel, std::memory_order_acquire))
+	{
+		slot.state.store(withKind(live, Free), std::memory_order_release);
+	}
 }
 
-void ModulationVoices::restartLive(const LiveVoice& live, double seconds) noexcept
+bool ModulationVoices::end(const Found& hit) noexcept
 {
-	if (!validIndex(live.slot)) { return; }
-	// Safe only under the Held ownership takeLive() won: no other worker can reuse the slot
-	// between the validation there and this store. If a note-off recorded its end meanwhile,
-	// settleHeld frees the slot instead of restoring it.
-	m_slots[static_cast<std::size_t>(live.slot)].startedAt.store(seconds, std::memory_order_relaxed);
-	settleHeld(live, Live);
+	Slot& slot = m_slots[static_cast<std::size_t>(hit.slot)];
+	// Live: free it. Held: record the end against that very word for the holder's settle to honor.
+	const std::uint64_t ended = kindOf(hit.word) == Held ? (hit.word | endBit) : withKind(hit.word, Free);
+	std::uint64_t expected = hit.word;
+	return slot.state.compare_exchange_strong(expected, ended, std::memory_order_acq_rel, std::memory_order_acquire);
 }
 
-auto ModulationVoices::claimable(std::uint32_t state, std::uint32_t generation) noexcept -> bool
+auto ModulationVoices::claimable(std::uint64_t state, std::uint32_t generation) noexcept -> bool
 {
 	// Only a slot nobody owns is claimable: a free one, or a voice of a pool that has since been cleared
 	// (its generation is strictly behind the one the claim is judged against). A slot another worker is
-	// filling belongs to that worker, and a voice of the pool the claim is made in - or of a newer pool,
-	// which a caller whose generation snapshot is stale can observe - belongs to the note that published it.
-	// Taking either would overwrite that note's fields and publish it as retired.
+	// filling or holding belongs to that worker, and a voice of the pool the claim is made in - or of a
+	// newer pool, which a caller whose generation snapshot is stale can observe - belongs to the note that
+	// published it. Taking either would overwrite that note's fields and publish it as retired.
 	const State kind = kindOf(state);
 	if (kind == Free) { return true; }
 	return kind == Live && generationOf(state) < generation;
@@ -188,7 +135,7 @@ auto ModulationVoices::claim() noexcept -> Claim
 	for (int i = 0; i < VoiceCount; ++i)
 	{
 		Slot& slot = m_slots[static_cast<std::size_t>(i)];
-		std::uint32_t state = slot.state.load(std::memory_order_acquire);
+		std::uint64_t state = slot.state.load(std::memory_order_acquire);
 		for (;;)
 		{
 			// The generation is read AFTER the slot, and re-read after every failed exchange: a clear that
@@ -197,14 +144,14 @@ auto ModulationVoices::claim() noexcept -> Claim
 			// included), so a slot that changed since it was observed is re-decided, never taken blind.
 			const std::uint32_t generation = currentGeneration();
 			if (!claimable(state, generation)) { break; }
-			if (slot.state.compare_exchange_weak(state, stateWord(generation, Writing),
+			const std::uint32_t sequence = sequenceOf(state) + 1;
+			if (slot.state.compare_exchange_weak(state, makeWord(sequence, generation, Writing),
 				std::memory_order_acq_rel, std::memory_order_acquire))
 			{
-				// A new note is about to overwrite the fields: a reader that copies any of them sees this
-				// bump in endRead() (the fence orders it before the field stores in publish()).
-				slot.claims.fetch_add(1, std::memory_order_release);
+				// The new sequence is in the word before any field of the new note is written: a reader that
+				// copies one of them sees it in endRead() (the fence pairs with the reader's acquire fence).
 				std::atomic_thread_fence(std::memory_order_release);
-				return Claim{i, generation};
+				return Claim{i, generation, sequence};
 			}
 		}
 	}
@@ -225,28 +172,19 @@ void ModulationVoices::publish(const Claim& claim, int track, int channel, int k
 	slot.startedAt.store(seconds, std::memory_order_relaxed);
 	// The claim's own generation, not the current one: a clear() that ran while this slot was being filled
 	// retires the voice here rather than being waited for.
-	slot.state.store(stateWord(claim.generation, Live), std::memory_order_release);
+	slot.state.store(makeWord(claim.sequence, claim.generation, Live), std::memory_order_release);
 }
 
 void ModulationVoices::noteOff(int track, int channel, int key) noexcept
 {
-	// Frees only the voice that was found, validated under Held ownership as in noteOn(): a slot
-	// freed and re-claimed by another note in between publishes the same Live word again, so
-	// freeing by slot index (or by that word alone) could free the other note instead. A voice
-	// another worker currently holds cannot be taken, so its end is recorded against the hold
-	// (requestHeldEnd) for the holder's settle to honor - never discarded. Bounded attempts:
-	// every retry follows a rival's completed transition.
+	// Ends only the voice that was found: the exchange in end() is against the word find() saw, so a
+	// slot freed and re-claimed by another note in between (a new sequence) is never ended by index.
+	// A voice a retrigger holds has its end recorded in the word for the holder to honor, never
+	// discarded. Bounded attempts: every retry follows a rival's completed transition.
 	for (int attempt = 0; attempt < UpdateAttempts; ++attempt)
 	{
-		const int slot = find(track, channel, key);
-		if (slot < 0) { return; }
-		const LiveVoice live = takeLive(slot, track, channel, key);
-		if (live.slot >= 0)
-		{
-			settleHeld(live, Free);
-			return;
-		}
-		if (requestHeldEnd(slot, track, channel, key)) { return; }
+		const Found hit = find(track, channel, key);
+		if (hit.slot < 0 || end(hit)) { return; }
 	}
 }
 
@@ -274,23 +212,21 @@ auto ModulationVoices::voice(int slot, ModulationVoice* out) const noexcept -> b
 
 auto ModulationVoices::beginRead(const Slot& from, ReadMark* mark) const noexcept -> bool
 {
-	// The claim count first: a count that already includes a newer claim makes that claim's Writing word
-	// (or anything after it) the state read below, never the earlier voice's.
-	const std::uint32_t claims = from.claims.load(std::memory_order_acquire);
-	const std::uint32_t state = from.state.load(std::memory_order_acquire);
-	if (kindOf(state) != Live || generationOf(state) != currentGeneration()) { return false; }
-	mark->state = state;
-	mark->claims = claims;
+	// A Held voice (a retrigger restarting it) is still a voice; only its start time may change under the read.
+	const std::uint64_t state = from.state.load(std::memory_order_acquire);
+	if (!isVoice(state, currentGeneration())) { return false; }
+	mark->identity = identityOf(state);
 	return true;
 }
 
 auto ModulationVoices::endRead(const Slot& from, const ReadMark& mark) noexcept -> bool
 {
-	// A field copied from a later claim makes its claim-count bump visible here (seqlock fence pairing). The
-	// state word alone is not enough: free, re-claim and publish in one pool generation restore it exactly.
+	// A field copied from a later claim makes that claim's new sequence visible here (seqlock fence
+	// pairing), so the copy is refused; the generation is the pool the voice was read in. The voice
+	// must also still be one: freed, or ended while held, it is not reported.
 	std::atomic_thread_fence(std::memory_order_acquire);
-	return from.claims.load(std::memory_order_relaxed) == mark.claims
-		&& from.state.load(std::memory_order_relaxed) == mark.state;
+	const std::uint64_t state = from.state.load(std::memory_order_relaxed);
+	return identityOf(state) == mark.identity && isVoice(state, generationOf(mark.identity));
 }
 
 auto ModulationVoices::activeCount() const noexcept -> int
@@ -299,8 +235,7 @@ auto ModulationVoices::activeCount() const noexcept -> int
 	int count = 0;
 	for (const Slot& slot : m_slots)
 	{
-		const std::uint32_t state = slot.state.load(std::memory_order_relaxed);
-		count += kindOf(state) == Live && generationOf(state) == generation ? 1 : 0;
+		count += isVoice(slot.state.load(std::memory_order_relaxed), generation) ? 1 : 0;
 	}
 	return count;
 }
