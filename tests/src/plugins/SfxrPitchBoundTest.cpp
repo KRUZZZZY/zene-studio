@@ -10,6 +10,12 @@
  * (new-p16-228). The render path now takes at most
  * SfxrInstrument's SfxrMaxSynthFramesPerOutputFrame synth frames per output
  * frame, so one period's synthesis has a fixed ceiling.
+ *
+ * A note low enough that a period needs less than one synth frame rendered none, so the synth never
+ * advanced and the note stayed silent for good; the period count now carries its fraction into the next
+ * period and a period with no synth frame holds the last frame it played (new-p16-229). The carry
+ * only applies to periods whose count truncates to zero: an ordinary note, even one with a
+ * fractional count per period, renders exactly the truncated count it always did.
  */
 
 #include <algorithm>
@@ -46,6 +52,20 @@ constexpr f_cnt_t MaxSynthFramesPerOutputFrame = 64;
 //! Periods a note in this test is given, so the note itself never ends inside the period under
 //! test (applyRelease() then stays out of it).
 constexpr f_cnt_t HeldPeriods = 4;
+
+//! Nine octaves below the base note: ratio 2^-9, so a 256-frame period needs half a synth frame.
+//! The note is long enough (LowPitchPeriods) that the periods checked never reach its end.
+constexpr int LowKey = 0;
+constexpr int LowBaseNote = 108;
+constexpr f_cnt_t LowPitchPeriods = 16;
+constexpr int LowPitchCheckedPeriods = 12;
+
+//! One semitone above the base note: ratio 2^(1/12) = 1.0595, so a period needs a non-integer
+//! count of synth frames (271.x at 256 frames and 44.1 kHz) and the carry must not touch it.
+constexpr int FractionalKey = DefaultKey + 1;
+constexpr int FractionalBaseNote = DefaultKey;
+constexpr f_cnt_t FractionalPeriods = 16;
+constexpr int FractionalCheckedPeriods = 12;
 
 //! 84 semitones above base note 0: ratio 2^7 = 128, twice the bound, and an exact multiple of a
 //! synth block so the period needs no discard call.
@@ -91,7 +111,7 @@ std::vector<SampleFrame> resampled(const std::vector<SampleFrame>& synthFrames, 
 class HeldNote
 {
 public:
-	HeldNote(int key, int baseNote, f_cnt_t frames)
+	HeldNote(int key, int baseNote, f_cnt_t frames, f_cnt_t periods = HeldPeriods)
 		: m_track{std::make_unique<InstrumentTrack>(Engine::getSong())}
 		, m_instrument{std::make_unique<SfxrInstrument>(m_track.get())}
 		, m_frames{frames}
@@ -102,8 +122,8 @@ public:
 		m_track->baseNoteModel()->setValue(baseNote);
 		// NotePlayHandle only has a placement operator new (its instances come from the engine's
 		// note pool), so the handle sits in this object rather than on the heap.
-		m_handle.emplace(m_track.get(), 0, frames * HeldPeriods,
-			Note{TimePos{static_cast<tick_t>(frames * HeldPeriods)}, TimePos{0}, key},
+		m_handle.emplace(m_track.get(), 0, frames * periods,
+			Note{TimePos{static_cast<tick_t>(frames * periods)}, TimePos{0}, key},
 			nullptr, -1, NotePlayHandle::Origin::MidiClip);
 	}
 
@@ -148,6 +168,19 @@ public:
 	//! How much faster than the track's base frequency this note plays the synth.
 	float pitchRatio() const { return m_handle->frequency() / m_track->baseFreq(); }
 
+	//! The engine's output rate against the synth's 44100 Hz, as the render path computes it.
+	float rateScale() const { return Engine::audioEngine()->outputSampleRate() / 44100.f; }
+
+	//! The synth frames one period needs before rounding: the render path's own float and double
+	//! operations, in the same order.
+	double exactSynthFramesForPeriod() const
+	{
+		const float rate = rateScale();
+		double exact = static_cast<double>(m_handle->frequency() / m_track->baseFreq() * static_cast<float>(m_frames));
+		if (rate != 0.0f) { exact /= static_cast<double>(rate); }
+		return exact;
+	}
+
 	//! The synth frames one period renders: the render path's own arithmetic, with the pitch bound.
 	//! Without the bound this is the whole pitch ratio times the period, which is what made one
 	//! period render hundreds of thousands of frames.
@@ -169,6 +202,39 @@ private:
 	std::optional<NotePlayHandle> m_handle;
 	f_cnt_t m_frames;
 	std::vector<SampleFrame> m_buffer;
+};
+
+//! What the note's synth must have produced, kept by the test beside the note: its own synth, the
+//! fraction owed from earlier periods and the frame a period without synth frames holds.
+class LowPitchReference
+{
+public:
+	explicit LowPitchReference(SfxrInstrument* instrument) : m_synth{instrument} {}
+
+	//! The output the next period must have, given the period's exact synth frame count.
+	std::vector<SampleFrame> nextPeriod(double exact, f_cnt_t frames)
+	{
+		const double total = exact + m_carry;
+		const double whole = std::floor(total);
+		m_carry = total - whole;
+		const auto count = static_cast<std::size_t>(whole);
+		if (count == 0) { return std::vector<SampleFrame>(static_cast<std::size_t>(frames), m_held); }
+
+		std::vector<SampleFrame> raw(count);
+		m_synth.update(raw.data(), static_cast<int32_t>(count));
+		m_rendered += count;
+		auto out = resampled(raw, frames);
+		m_held = out.back();
+		return out;
+	}
+
+	std::size_t rendered() const { return m_rendered; }
+
+private:
+	SfxrSynth m_synth;
+	double m_carry = 0.0;
+	SampleFrame m_held{};
+	std::size_t m_rendered = 0;
 };
 
 } // namespace
@@ -287,6 +353,61 @@ private slots:
 
 		QVERIFY2(audible, "the note must have sounded before it went quiet");
 		QVERIFY2(silent(note.buffer()), "a period after the sound has ended must be silent");
+	}
+
+	//! A note so low that one period needs half a synth frame: the count used to truncate to zero every
+	//! period, so the synth never advanced and the note stayed silent for good. The fraction must be
+	//! carried into the next period, and a period with no synth frame holds the last frame it played.
+	void lowPitchedNoteAdvancesTheSynthThroughZeroFramePeriods()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		HeldNote note{LowKey, LowBaseNote, frames, LowPitchPeriods};
+		note.holdTheSound();
+
+		const double perPeriod = static_cast<double>(note.pitchRatio()) * frames / note.rateScale();
+		QVERIFY2(perPeriod > 0.0 && perPeriod < 1.0,
+			qPrintable(QStringLiteral("a period needs %1 synth frames, not a fraction of one").arg(perPeriod)));
+
+		LowPitchReference reference{&note.instrument()};
+		bool audible = false;
+		for (int period = 0; period < LowPitchCheckedPeriods; ++period)
+		{
+			note.playPeriod();
+			const auto expected = reference.nextPeriod(note.exactSynthFramesForPeriod(), frames);
+			QVERIFY2(sameFrames(note.buffer(), expected),
+				qPrintable(QStringLiteral("period %1 must render the carried synth frames").arg(period)));
+			audible = audible || !silent(note.buffer());
+		}
+
+		QVERIFY2(reference.rendered() > 0, "the synth must have advanced over the periods");
+		QVERIFY2(audible, "the note must have sounded");
+	}
+
+	//! A note one semitone above the base note needs a non-integer count (271.x synth frames) every
+	//! period. The carry is only for periods whose count truncates to zero, so every period of such a
+	//! note must still render exactly the truncated count it always did.
+	void fractionalPitchedNoteKeepsItsOriginalFrameCounts()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		HeldNote note{FractionalKey, FractionalBaseNote, frames, FractionalPeriods};
+		note.holdTheSound();
+
+		const double exact = note.exactSynthFramesForPeriod();
+		QVERIFY2(exact - std::floor(exact) > 0.0,
+			qPrintable(QStringLiteral("a period needs %1 synth frames, which is a whole number").arg(exact)));
+
+		SfxrSynth reference{&note.instrument()};
+		for (int period = 0; period < FractionalCheckedPeriods; ++period)
+		{
+			note.playPeriod();
+			const auto pitched = note.synthFramesForPeriod();
+			std::vector<SampleFrame> raw(static_cast<std::size_t>(pitched));
+			reference.update(raw.data(), static_cast<int32_t>(pitched));
+
+			QVERIFY2(sameFrames(note.buffer(), resampled(raw, frames)),
+				qPrintable(QStringLiteral("period %1 must render the %2 synth frames it always did")
+					.arg(period).arg(pitched)));
+		}
 	}
 
 	//! MTS-ESP accepts any finite positive frequency a float holds (`src/core/SessionTuning.cpp:373-381`),
