@@ -30,8 +30,9 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QCloseEvent>
 #include <QMenu>
-#include <QKeyEvent>
+#include <QMetaObject>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
@@ -46,6 +47,17 @@ namespace
 {
 
 constexpr int RefreshMs = 500;
+
+//! Raises and activates @a window from the event loop, not on the spot: a dialog's or a closed
+//! window's "no active window" is delivered by the window system after the call that follows it,
+//! and would undo an activation made on the spot. Dropped if @a window dies first.
+void activateLater(QWidget* window)
+{
+	QMetaObject::invokeMethod(window, [window] {
+		window->raise();
+		window->activateWindow();
+	}, Qt::QueuedConnection);
+}
 
 std::function<QString(QWidget*)>& sampleChooser()
 {
@@ -95,58 +107,17 @@ DrumRackPanel::DrumRackPanel(const QString& folderId, QWidget* parent) :
 }
 
 
-namespace
+//! gui-1211: Undo/Redo are MainWindow's application-wide actions (Qt::ApplicationShortcut,
+//! MainWindow.cpp). Qt answers such a shortcut only while some window of the application is
+//! active, so the panel never claims the keys itself (a second claimant makes the pair
+//! "ambiguous" and fires neither); it keeps a window active instead - after the sample
+//! question (a dialog that hands activation to nothing, or to a window behind the panel) and
+//! after it closes (activation goes back to the window the panel belongs to).
+void DrumRackPanel::closeEvent(QCloseEvent* event)
 {
-
-//! Whether @a event carries the platform's shortcut modifier alone (Ctrl, Cmd on macOS).
-bool hasPrimaryModifier(const QKeyEvent* event)
-{
-	const Qt::KeyboardModifiers modifiers = event->modifiers();
-	// Qt maps Command to ControlModifier on macOS, and its Control key to MetaModifier.
-	return modifiers.testFlag(Qt::ControlModifier) && !modifiers.testFlag(Qt::MetaModifier)
-		&& !modifiers.testFlag(Qt::AltModifier);
-}
-
-bool isUndoKey(const QKeyEvent* event)
-{
-	return hasPrimaryModifier(event) && event->key() == Qt::Key_Z
-		&& !event->modifiers().testFlag(Qt::ShiftModifier);
-}
-
-//! Both Redo spellings: the standard key differs by platform (Ctrl+Y here, Ctrl+Shift+Z
-//! elsewhere), and a person reaches for either.
-bool isRedoKey(const QKeyEvent* event)
-{
-	return hasPrimaryModifier(event) && ((event->key() == Qt::Key_Z
-		&& event->modifiers().testFlag(Qt::ShiftModifier)) || event->key() == Qt::Key_Y);
-}
-
-} // namespace
-
-void DrumRackPanel::keyPressEvent(QKeyEvent* event)
-{
-	// gui-1211: the panel is a window of its own, so a key pressed here must reach the project
-	// undo even when no main window owns an application shortcut (socket-only sessions), and
-	// exactly once when one does. A QShortcut here cannot promise the second half: MainWindow's
-	// installed application-wide Undo/Redo actions carry the same sequences, and Qt declares
-	// such a pair ambiguous and fires neither ("Ambiguous shortcut overload: Ctrl+Z"). Widget
-	// key handling has no second claimant: a key the focused control does not take (a button,
-	// a label, the panel itself) arrives here and is taken once, running the same
-	// control.undo / control.redo MainWindow's actions run; a key a text field takes stays
-	// with the text field, as everywhere in this codebase.
-	if (isUndoKey(event))
-	{
-		run(tr("Undo"), QStringLiteral("control.undo"), {});
-		event->accept();
-		return;
-	}
-	if (isRedoKey(event))
-	{
-		run(tr("Redo"), QStringLiteral("control.redo"), {});
-		event->accept();
-		return;
-	}
-	QWidget::keyPressEvent(event);
+	QWidget::closeEvent(event);
+	if (!event->isAccepted() || parentWidget() == nullptr) { return; }
+	activateLater(parentWidget()->window());
 }
 
 
@@ -158,9 +129,13 @@ void DrumRackPanel::setSampleChooser(std::function<QString(QWidget*)> chooser)
 
 QString DrumRackPanel::chooseSample()
 {
-	if (sampleChooser()) { return sampleChooser()(this); }
-	return FileDialog::getOpenFileName(this, tr("Sample for the pad"), QString(),
-		tr("Audio files (*.wav *.ogg *.flac *.aif *.aiff *.mp3);;All files (*)"));
+	const QString file = sampleChooser() ? sampleChooser()(this)
+		: FileDialog::getOpenFileName(this, tr("Sample for the pad"), QString(),
+			tr("Audio files (*.wav *.ogg *.flac *.aif *.aiff *.mp3);;All files (*)"));
+	// gui-1211: chosen or cancelled, the dialog's close can leave no window active (or another
+	// one); take the activation back so the application's Undo shortcut still has a window.
+	activateLater(this);
+	return file;
 }
 
 

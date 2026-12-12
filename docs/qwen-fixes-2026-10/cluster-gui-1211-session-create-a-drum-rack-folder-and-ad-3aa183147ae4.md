@@ -199,3 +199,92 @@ Qt 5.15 surface is `QWidget::keyPressEvent` + `QKeyEvent` only. (5) not ALREADY-
 (6) unverified: no Qt 5.15 toolchain on this box to compile against - the API used is
 checked against the Qt 5/6 common surface by construction (no `setKeys`, no
 `QKeySequence::setKeys`, no Qt-6-only calls remain in the diff); no TSan on this box.
+
+## Round 3 (reviewer send-back + diagnostic checkpoint): fix window activation, not key routing
+
+**Round 3 supersedes the key-routing fix of rounds 1 and 2** (the `QShortcut`, then the
+`keyPressEvent` Undo/Redo with `hasPrimaryModifier` / `isUndoKey` / `isRedoKey`). Both competed
+with MainWindow's application-wide Undo/Redo (`Qt::ApplicationShortcut`,
+`src/gui/MainWindow.cpp:437-451`); a second claimant on the same key is what made Ctrl+Z
+ambiguous. The real defect is activation: Qt answers an `ApplicationShortcut` action only while
+some window of the application is active (an action's shortcut context matcher returns false with
+no active window), and the pad panel left none active in two places:
+
+1. After the sample question. `DrumRackPanel::chooseSample` returned from the file dialog with
+   the activation on another window or on none, so the next Ctrl+Z reached no action.
+2. After the panel closed. It was a top-level window with nothing to give the activation to.
+
+### The fix (at the cause)
+
+- `src/gui/DrumRackPanel.cpp` `chooseSample`: after the dialog or the `sampleChooser` seam
+  returns, chosen or cancelled, `activateLater(this)` raises and activates the panel.
+- `src/gui/DrumRackPanel.cpp` `DrumRackPanel::closeEvent` (declared in
+  `include/DrumRackPanel.h`): on an accepted close, `activateLater(parentWidget()->window())`
+  hands the activation to the main window the panel is parented to (`TrackFolderMenu.cpp:113-116`
+  parents it to `getGUI()->mainWindow()`).
+- `activateLater` posts the raise/activate on the event loop (`QMetaObject::invokeMethod`
+  with a functor and `Qt::QueuedConnection`, Qt 5.10+, so Qt 5.15 is fine). A direct call was
+  measured to lose: the first green attempt (`logs/test-1-green.log`, 2 of 8 failing) activated
+  on the spot and the window system's "no active window" for the dialog/closed window arrived
+  after it (active window was the other widget, then `<null>`).
+- Removed from the panel: `keyPressEvent`, `hasPrimaryModifier`, `isUndoKey`, `isRedoKey`, the
+  `QKeyEvent` include. No `QShortcut`, no `setKeys`, nothing Qt-6-only remains. A socket-only
+  session has no main window and so no keyboard user for the panel; no fallback is kept (the
+  checkpoint allows one only if needed, and none is).
+- Siblings: `showDrumRackPanel` has one caller; `LayerRackPanel` was not changed (other unit).
+
+### Tests (`tests/src/gui/DrumRackPanelTest.cpp`)
+
+The two earlier key-routing tests (`ctrlZInThePanelRemovesTheLastPadAdded`,
+`ctrlZInThePanelUndoesExactlyOnceWithAMainWindowPresent`) are replaced, because they tested the
+removed key handler and pre-activated the panel by hand. Replacements use a `HostedRack`
+fixture: a `QMainWindow` carrying an `ApplicationShortcut` Undo action installed with
+`addAction`, and the panel opened with `showDrumRackPanel(&host, folder)`. Nothing activates the
+panel.
+
+| Case | Test | Asserts |
+| --- | --- | --- |
+| dialog takes activation, cancelled then chosen | `padAddKeepsThePanelActiveSoCtrlZRemovesTheLastPad` | seam activates another top-level window (precondition asserted: it really is active); afterwards `activeWindow()==panel`; Ctrl+Z at the active window leaves 1 of 2 pads |
+| panel closes | `closingThePanelHandsTheActivationToTheMainWindow` | after `close()`, `activeWindow()==host`; Ctrl+Z at it leaves 1 of 2 pads |
+
+Deterministic: no sleeps or timers; `processEvents()` only delivers the window system's
+activation events. Audio thread: untouched (GUI-thread widget code only).
+
+### Commands and EXIT codes (LOG3 = `.../gui-1211-session-create-a-drum-rack-folder-and-ad-3aa183147ae4.r3/logs`)
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| build, first attempt (direct activation) | `cmake --build build --target DrumRackPanelTest zene -j4 > LOG3/build-1-green.log 2>&1` | 0 |
+| run | `cd build/tests && ctest -R '^DrumRackPanelTest$' --output-on-failure > LOG3/test-1-green.log 2>&1` | 8 (2 failures: active window was another widget / null) |
+| build, queued activation | `cmake --build build --target DrumRackPanelTest zene -j4 > LOG3/build-2-green.log 2>&1` | 0 |
+| run | `ctest -R '^DrumRackPanelTest$' --output-on-failure > LOG3/test-2-green.log 2>&1` | 0 |
+| 4b: save and reverse product | `git diff -- src/gui/DrumRackPanel.cpp include/DrumRackPanel.h > LOG3/fix.patch && git apply -R LOG3/fix.patch` | 0 |
+| 4b: rebuild reversed | `cmake --build build --target DrumRackPanelTest zene -j4 > LOG3/build-3-proof-red.log 2>&1` | 0 |
+| **4b: RED** | `ctest -R '^DrumRackPanelTest$' --output-on-failure > LOG3/test-3-proof-red.log 2>&1` | **8**: `padAdd...` `activeWindow()` is a `QWidget`, expected the panel (DrumRackPanelTest.cpp:507); `closingThe...` `activeWindow()` is null, expected the host (:541). The other 6 functions pass |
+| 4b: restore | `git apply LOG3/fix.patch` | 0 |
+| 4b: rebuild restored | `cmake --build build --target DrumRackPanelTest DrumRackPadsTest PanelShortcutsTest zene -j4 > LOG3/build-4-proof-green.log 2>&1` | 0 |
+| **4b: GREEN** | `ctest -R '^DrumRackPanelTest$' --output-on-failure > LOG3/test-4-proof-green.log 2>&1` | **0** |
+| family | `ctest -R '^(DrumRackPanelTest\|DrumRackPadsTest\|PanelShortcutsTest)$' --output-on-failure > LOG3/test-5-family.log 2>&1` | 0 (3/3 passed) |
+| GUI harness + screenshot | `ZENE_DRUMRACK_SHOT=LOG3/drumrack-ctrlz-after-undo.png ./DrumRackPanelTest padAddKeepsThePanelActiveSoCtrlZRemovesTheLastPad > LOG3/test-6-gui-shot.log 2>&1` | 0 (3 passed, 0 skipped) |
+
+Screenshot `LOG3/drumrack-ctrlz-after-undo.png`, sha256
+`27c22b4350a0fde929d131855204a9e037b359030ed4cce21c9bd6136e8547d8`: I opened it. It shows the
+panel after the sequence (dialog steals activation, panel is active again, Ctrl+Z at the active
+window): one pad, bassdrum01 at key 36. Its status line reads "Add Pad: done" (stale, because
+the Undo now runs through the main window's action, not through the panel's own `run`). The
+capture used the test's `grab()` fallback (offscreen has no active window for `window.screenshot`
+at that moment: `test-6-gui-shot.log`).
+
+### Round 3 self-check
+
+- **Both reviewer points.** Ambiguity: the panel no longer claims Ctrl+Z/Y at all, so the only
+  claimant is the application-wide action, and the test installs that action with `addAction`.
+  Qt 5.15: `QShortcut::setKeys` and the key handler are gone; the new API is
+  `QMetaObject::invokeMethod(context, functor, Qt::QueuedConnection)` (Qt >= 5.10) and
+  `QCloseEvent`.
+- **After-close handoff** is now demonstrated by its own test, red without the fix (active
+  window null).
+- **Not independently verified:** no real window manager here (offscreen platform), so the
+  activation semantics of a native file dialog on X11/Windows/macOS are by design, not observed.
+  `TrackFolderMenu`'s `getGUI()->mainWindow()` parenting is not reachable from this test (no GUI
+  object), so the test parents the panel itself. No Qt 5.15 toolchain here; no TSan.
