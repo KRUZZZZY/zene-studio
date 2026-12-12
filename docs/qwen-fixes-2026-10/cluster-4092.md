@@ -59,8 +59,11 @@ It copies the committed stub model to a temp dir, points `LMMS_STEM_MODEL`
 at it, sets `LMMS_STEM_OFFLINE=1` (so a missing model refuses instead of
 fetching), asserts `stemState()` reports available, deletes the model, and
 asserts the next `stemState()` reports `available: false` with a reason and
-that `stemStartJob` refuses without queueing a job. No clocks, no sleeps —
-the filesystem state is the synchronisation.
+that `stemStartJob` refuses with EXACTLY that reason
+(`QCOMPARE(error, gone.value("error").toString())` at `:785`) without
+queueing a job — so a malformed-source refusal cannot satisfy the
+job-start assertion. No clocks, no sleeps — the filesystem state is the
+synchronisation.
 
 Host choice: a new test target cannot enter this lane's build tree
 (configuring is refused by bunny-guard, exit 97 — see
@@ -94,6 +97,18 @@ the one stem binary that never touches the surface, so the pin lives there.
 - `zene` rebuilt with the header change EXIT=0 (`logs/build-8.log`).
 - Gates: `feature_check.py` EXIT=0, RESULT: PASS, no FAIL
   (`logs/feature-check-1.log`).
+- Round 2 (reviewer "test-proves-nothing" on the job-start assertion):
+  commit `e622123805` ("qa-fix(4092): verify job refusal reason") adds the
+  exact-error `QCOMPARE` above; this round re-verified the full cycle with
+  it in a fresh log folder (`4092.r2/logs`): build EXIT=0
+  (`build-1.log`); test with the fix EXIT=0 (`test-green-r2.log`);
+  `git diff be86a89e2f HEAD -- src/core/ControlStemSupport.cpp
+  include/ControlStemSupport.h > fix.patch` EXIT=0; `git apply -R` EXIT=0;
+  rebuild EXIT=0 (`build-2.log`); test EXIT=1 — RED
+  (`test-red-r2.log`); `git apply` EXIT=0; rebuild EXIT=0 (`build-3.log`);
+  test EXIT=0 — GREEN (`test-green2-r2.log`); `feature_check.py` EXIT=0,
+  RESULT: PASS (`feature-check-r2.log`); `submit_check.py` RESULT: PASS
+  (`submit-check-r2.log`).
 - Interference check during development: the same test hosted in
   `StemSplitPipelineTest` made `testGuiSplitSharesTheRegisteredCommandAndIsOneUndoStep`
   and `controllerUsesClipSnapshotAfterSourceClipIsDeleted` fail (track
@@ -108,7 +123,8 @@ the one stem binary that never touches the surface, so the pin lives there.
   fresh `model_present` at `:177`, gate at `:211`; RED run reproduced the
   contradiction (`available` stayed true) with exit 1.
 - Regression test fails without the fix and passes with it (4b above, exits
-  1 and 0).
+  1 and 0; re-proven in round 2 with the strengthened exact-error
+  assertion, `test-red-r2.log` EXIT=1 / `test-green2-r2.log` EXIT=0).
 - The test is deterministic: no skips added (`QSKIP`/`QEXPECT_FAIL` absent
   from the new test), no sleeps, no wall-clock reads. Its only inputs are
   injected values: a temp-dir model copy named by `LMMS_STEM_MODEL`, the
