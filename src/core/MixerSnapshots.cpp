@@ -259,18 +259,33 @@ void MixerSnapshots::save(QDomDocument& doc, QDomElement& parent) const
 void MixerSnapshots::load(const QDomElement& element)
 {
 	m_snapshots.clear();
-	for (QDomElement child = element.firstChildElement(QStringLiteral("snapshot"));
-		!child.isNull() && static_cast<int>(m_snapshots.size()) < MaxSnapshots; child = child.nextSiblingElement(QStringLiteral("snapshot")))
+	int dropped = 0;
+	for (QDomElement child = element.firstChildElement(QStringLiteral("snapshot")); !child.isNull();
+		child = child.nextSiblingElement(QStringLiteral("snapshot")))
 	{
 		MixerSnapshot snapshot;
 		snapshot.name = child.attribute(QStringLiteral("name"));
 		if (find(snapshot.name) != nullptr) { continue; }
+		if (static_cast<int>(m_snapshots.size()) >= MaxSnapshots)
+		{
+			++dropped;
+			continue;
+		}
 		for (QDomElement channel = child.firstChildElement(QStringLiteral("channel")); !channel.isNull();
 			channel = channel.nextSiblingElement(QStringLiteral("channel")))
 		{
 			snapshot.channels.push_back(channelFrom(channel));
 		}
 		m_snapshots.push_back(snapshot);
+	}
+	if (dropped > 0)
+	{
+		// The ones that did not fit are gone from the next save, so the loss is
+		// said out loud here instead of showing up as a smaller saved project.
+		qWarning("MixerSnapshots: the project holds more than the %d snapshots this "
+			"project can carry; %d of them were left out of this load and will not "
+			"be saved again.",
+			MaxSnapshots, dropped);
 	}
 }
 
