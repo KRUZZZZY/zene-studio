@@ -37,9 +37,12 @@
 
 #include <functional>
 
+#include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QJsonObject>
+#include <QMenu>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QStackedWidget>
@@ -55,6 +58,7 @@
 #include "Instrument.h"
 #include "InstrumentTrack.h"
 #include "MainWindow.h"
+#include "MenuTestSupport.h"
 #include "PluginBrowser.h"
 #include "PluginOrganiser.h"
 #include "Song.h"
@@ -220,6 +224,44 @@ void doubleClick(QWidget* row)
 void waitForTheLoaders(QWidget* row)
 {
 	for (InstrumentLoaderThread* loader : row->findChildren<InstrumentLoaderThread*>()) { loader->wait(); }
+}
+
+//! Right-clicks \a row the way a person does and triggers \a entry on the menu the row's own
+/// contextMenuEvent opens (PluginDescWidget::contextMenuEvent, src/gui/PluginBrowser.cpp:557).
+/// The menu runs modally inside exec(), so the pick is polled for on a timer and the menu is
+/// closed after the trigger, exactly as the other context-menu drives in this suite do.
+struct MenuPick
+{
+	QString entry;
+	bool offered = false;
+	bool done = false;
+};
+
+void pollForRowMenu(const std::shared_ptr<MenuPick>& pick, int triesLeft)
+{
+	QTimer::singleShot(10, [pick, triesLeft] {
+		if (pick->done) { return; }
+		auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		if (menu == nullptr)
+		{
+			if (triesLeft > 0) { pollForRowMenu(pick, triesLeft - 1); }
+			return;
+		}
+		if (QAction* action = lmms::test::menuAction(menu, {pick->entry})) { pick->offered = true; action->trigger(); }
+		menu->close();
+	});
+}
+
+bool pickFromRowMenu(QWidget* row, const QString& entry)
+{
+	auto pick = std::make_shared<MenuPick>();
+	pick->entry = entry;
+	pollForRowMenu(pick, 300);
+	const QPoint at(row->width() / 2, row->height() / 2);
+	QContextMenuEvent event(QContextMenuEvent::Mouse, at, row->mapToGlobal(at));
+	QCoreApplication::sendEvent(row, &event);
+	pick->done = true;
+	return pick->offered;
 }
 
 //! Let the window act on what the drive changed: the new track's view is added, laid out and painted.
@@ -398,8 +440,9 @@ private slots:
 		QCOMPARE(instrumentTracks(), 2);
 	}
 
-	/*! Rebuilding the browser after a favourite change must keep the row the user was on current,
-	 *  so keyboard navigation and Enter still act on it (new-p8-187). */
+	/*! Right-clicking a row and choosing "Add to Favourites" on its own context menu (the user
+	 *  workflow) queues the rebuild; the rebuild must keep the row the user was on current, so
+	 *  keyboard navigation and Enter still act on it (new-p8-187). */
 	void aFavouriteChangeKeepsTheCurrentRowCurrent()
 	{
 		QTreeWidget* tree = browserTree();
@@ -407,10 +450,14 @@ private slots:
 		QVERIFY2(tree != nullptr && item != nullptr, "the browser lists no TripleOscillator under Zene Studio");
 		tree->setCurrentItem(item);
 		QCOMPARE(tree->currentItem(), item);
+		PluginDescWidget* row = browserRow(InstrumentName);
+		QVERIFY2(row != nullptr && row->isVisible(), "the browser's TripleOscillator row is not on screen");
 
-		// The row menu's path: mark the plugin a favourite through plugin.organise.
-		const ControlResult result = organise(pluginorganiser::Entry{true, false, {}, InstrumentName});
-		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		// The row's own context menu, as a right-click opens it: "Add to Favourites" runs
+		// plugin.organise and emits organised(), which queues the rebuild being fixed.
+		QVERIFY2(pickFromRowMenu(row, QStringLiteral("Add to Favourites")),
+			"the row's context menu offers no Add to Favourites entry");
+		QVERIFY2(pluginorganiser::entry(organiserKey()).favourite, "the menu entry did not favourite the plugin");
 		settleRebuild();
 
 		QTreeWidgetItem* current = tree->currentItem();
@@ -421,9 +468,9 @@ private slots:
 		captureWindow(QStringLiteral("proof-browser-row-restored"));
 		// Keyboard navigation from the restored row still works: Entry loads it on a new track.
 		QTest::keyClick(tree, Qt::Key_Return);
-		PluginDescWidget* row = qobject_cast<PluginDescWidget*>(tree->itemWidget(current, 0));
-		QVERIFY(row != nullptr);
-		waitForTheLoaders(row);
+		PluginDescWidget* restored = qobject_cast<PluginDescWidget*>(tree->itemWidget(current, 0));
+		QVERIFY(restored != nullptr);
+		waitForTheLoaders(restored);
 		QCOMPARE(theInstrumentTrack() != nullptr ? theInstrumentTrack()->name() : QString(), InstrumentName);
 	}
 

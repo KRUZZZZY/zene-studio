@@ -40,12 +40,17 @@ FIXED
 
 ## Regression tests (`tests/src/gui/PluginBrowserRowTest.cpp`, existing area file)
 
-Driven on the real `PluginBrowser` the main window shows (tripleoscillator), through
-`plugin.organise` (the row menu's command) and the browser's own search field:
+Driven on the real `PluginBrowser` the main window shows (tripleoscillator). The favourite
+case drives the actual user workflow: a `QContextMenuEvent` on the row opens
+`PluginDescWidget::contextMenuEvent` (`src/gui/PluginBrowser.cpp:557`) and the test triggers
+its "Add to Favourites" entry (`pickFromRowMenu`, polling `QApplication::activePopupWidget()`
+as the suite's other context-menu drives do); the entry runs `plugin.organise` and emits
+`organised()`, queueing the rebuild under test. The remaining cases drive `plugin.organise`
+and the browser's own search field.
 
 | case | covers |
 | --- | --- |
-| `aFavouriteChangeKeepsTheCurrentRowCurrent` | normal path: favourite change keeps the row current under its root; Enter then loads it on a new track |
+| `aFavouriteChangeKeepsTheCurrentRowCurrent` | normal path (corrected round 2): the row's own context menu "Add to Favourites" keeps the row current under its root after the queued rebuild; Enter then loads it on a new track |
 | `aNewFavouriteCopyDoesNotStealTheCurrentRow` | reconfiguration: the new Favourites copy must not steal the current row |
 | `aFolderChangeKeepsTheCurrentRowCurrent` | reconfiguration: filing to a folder keeps the row current (folder copy also listed) |
 | `hidingTheCurrentPluginLeavesNoCurrentRow` | exhaustion: hidden plugin leaves no current row; Enter loads nothing |
@@ -62,18 +67,19 @@ Driven on the real `PluginBrowser` the main window shows (tripleoscillator), thr
 - 4b reverse: `git diff -- src/gui/PluginBrowser.cpp include/PluginBrowser.h > fix.patch` (EXIT=0), `git apply -R fix.patch` (EXIT=0), rebuild `build-red-4b.log` (EXIT=0), run `test-red-4b.log` EXIT=8 (4 failures: the three current-row cases and the root case; the single-case run `test-red-4b-one.log` EXIT=1)
 - 4b forward: `git apply fix.patch` (EXIT=0), rebuild `build-green-4b.log` (EXIT=0), run `test-green-4b.log` EXIT=0
 - Family: `ctest -R '^(PluginBrowserRowTest|EffectPickerOrganiserTest|DeviceOrganiserTest)$' --output-on-failure` -> `test-family.log`, EXIT=0
-- GUI proof: `ZENE_GUI_PROOF_DIR=<log>/proof ./build/tests/PluginBrowserRowTest aFavouriteChangeKeepsTheCurrentRowCurrent` -> `test-proof-2.log`, EXIT=0; screenshot `proof/proof-browser-row-restored.png` (sha256 e2ed0c7fb38a1830beed52cf0986f88f2b4c88e70bea20e904027ce223a9f005) shows the restored highlighted TripleOscillator row under Zene Studio with the new Favourites copy present. Driver: the test sets the tree's current item, runs the row menu's `plugin.organise` command, lets the queued rebuild run, asserts the current row, captures `window.screenshot`, then presses Enter.
+- GUI proof (round 2, menu-driven): `ZENE_GUI_PROOF_DIR=<log>/proof ./build/tests/PluginBrowserRowTest aFavouriteChangeKeepsTheCurrentRowCurrent` -> `test-proof-1.log`, EXIT=0; screenshot `proof/proof-browser-row-restored.png` (sha256 789fbbe8606b6ebd774d0cdf54469333bcb684caa74dcc1ba7f5749831e5cb06) shows the restored highlighted TripleOscillator row under Zene Studio with the new Favourites copy present. Driver: the test right-clicks the row (context menu at `src/gui/PluginBrowser.cpp:557`), triggers "Add to Favourites", lets the queued rebuild complete, asserts the restored current row, captures `window.screenshot`, then presses Enter which loads the instrument.
+- Round-2 runs (r2 log folder): build `build-2.log` EXIT=0; focused test `ctest -R '^PluginBrowserRowTest$'` -> `test-green-1.log` EXIT=0; 4b reverse (`git diff be86a89e2f HEAD -- src/gui/PluginBrowser.cpp include/PluginBrowser.h > fix.patch` EXIT=0, `git apply -R` EXIT=0) rebuild `build-red-4b.log` EXIT=0, run `test-red-4b.log` EXIT=8 (the menu-driven favourite case fails first, with the other three current-row cases); 4b forward (`git apply` EXIT=0) rebuild `build-green-4b.log` EXIT=0, run `test-green-4b.log` EXIT=0.
 - Gates: `python3 .../feature_check.py <worktree>` -> `feature-check-3.log`, EXIT=0 (RESULT: PASS; plain output in the log). Registration: `tests/upstream-modifications.txt` gained the `src/gui/PluginBrowser.cpp` line for cluster new-p8-187 in the same commit; the test file was already registered in `tests/fork-sources.txt`.
 
 ## Self-check
 
-- The regression test FAILS with the product change reverted and PASSES with it: 4b reverted only
-  `src/gui/PluginBrowser.cpp` + `include/PluginBrowser.h` (`fix.patch`, `git apply -R` EXIT=0),
-  rebuilt (`build-red-4b.log` EXIT=0), ran `ctest -R '^PluginBrowserRowTest$'` -> `test-red-4b.log`
-  EXIT=8 (4 failures: the favourite, favourite-copy, folder and root cases, each "the rebuild
-  dropped the current row"; single-case run `test-red-4b-one.log` EXIT=1). Re-applied
-  (`git apply` EXIT=0), rebuilt (`build-green-4b.log` EXIT=0), ran again -> `test-green-4b.log`
-  EXIT=0. The pre-fix RED run is `test-red-1.log` EXIT=8.
+- The regression test FAILS with the product change reverted and PASSES with it: round-1 4b
+  (r1 logs) reverted only `src/gui/PluginBrowser.cpp` + `include/PluginBrowser.h`, EXIT=8 without
+  and EXIT=0 with; round 2 repeats it for the menu-driven test against the delivered commit
+  `8018672a2c`: `git diff be86a89e2f HEAD -- <product files> > fix.patch` (EXIT=0),
+  `git apply -R` (EXIT=0), rebuild EXIT=0, run `test-red-4b.log` EXIT=8 (the context-menu-driven
+  favourite case fails: "the rebuild dropped the current row"), `git apply` (EXIT=0), rebuild
+  EXIT=0, run `test-green-4b.log` EXIT=0. The pre-fix RED run is `test-red-1.log` EXIT=8.
 - Deterministic, no wall-clock timing, sleeps or races: the rebuild is queued with
   `QTimer::singleShot(0)`; the test's seam is `settleRebuild()`, which drains posted events and
   processes events four times (synchronisation on the event queue, no sleep and no timeout), and
