@@ -460,7 +460,7 @@ private slots:
 		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
 		dragLaneSpan(1, 1);
 		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {960, 1152}}));
-		dragLaneSpan(1, -5);
+		dragLaneSpan(1, -6);
 		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {0, 192}}));
 		QCOMPARE(layoutOf(m_b), b);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);

@@ -48,7 +48,7 @@ delta instead of clamping like the copy path (`FolderSummaryLane.cpp:395`).
 ## Regression tests (`tests/src/gui/FolderSummaryLaneTest.cpp`, real QTest mouse drags on the lane)
 
 - `aLoneSpanDragLeftPastZeroClampsAtZero` (`:455`): second span moved right
-  first (768 -> 960, ABOVE zero), then dragged five bars left (raw -960).
+  first (768 -> 960, ABOVE zero), then dragged six bars left (raw -1152).
   Green lands at `{0,192}`; reverted lone hunk refuses and the clip stays at
   960. One `control.undo` per assertion step.
 - `aSelectedSpanDragLeftPastZeroClampsAtZero` (`:473`): first span moved right
@@ -59,14 +59,10 @@ delta instead of clamping like the copy path (`FolderSummaryLane.cpp:395`).
 - After the real selected drag, `saveLaneShot()` grabs the lane widget
   (`ZENE_PROOF_SCREENSHOT`) - no socket move involved.
 
-Per-hunk proof (each test fails on its own hunk's revert, passes with the
-other hunk reverted):
-- Lone hunk reverted only: `aSelected...` PASS (logs/test-green-selected-
-  lonereverted.log EXIT=0); lone test on the fully-reverted (round-1-base)
-  product still PASSes its landing because round 1 already clamped lone -
-  the meaningful lone RED is against the pre-fix base, proven in the
-  full-revert cycle below where the selected test fails (EXIT=1) and the
-  lone landing at 0 is asserted from 960.
+QA corrected the lone test: its original five-bar drag landed exactly at zero
+and passed on the base product. With six bars, the lone test fails with the
+full product diff reversed (EXIT=1, clip remains at 960) and passes restored.
+The original selected-test proof follows:
 - Selected hunk reverted to span-clamp only (round-1 behaviour):
   `aSelected...` EXIT=1, `Actual {192,384},{768,960} Expected {0,192},{576,768}`
   + refusal warning (logs/test-red-selected.log, re-confirmed after the CCN
@@ -103,10 +99,9 @@ other hunk reverted):
 ## Self-check
 
 - Test FAILS reverted / PASSES restored: selected EXIT=1 reverted
-  (test-red-selected2.log) / EXIT=0 restored (test-green-final.log); lone
-  asserted from 960 -> 0, red on the pre-fix base (full-revert cycle:
-  test-red-full-selected.log EXIT=1 for the selected assertion; lone
-  landing differs from both refusal-at-960 and unchanged).
+  (test-red-selected2.log) / EXIT=0 restored (test-green-final.log). QA
+  independently verified the corrected lone test red on the base and green
+  restored, with the clip moving from 960 to zero.
 - Deterministic: fixed QTest mouse positions, no sleeps/timing; snap comes
   from the real editor defaults used by neighbouring slots.
 - Complete at the cause: lone clamp + whole-selection clamp (spans +
