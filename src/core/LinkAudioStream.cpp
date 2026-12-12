@@ -58,8 +58,10 @@ void raiseMax(std::atomic<std::size_t>& slot, std::size_t value)
 
 std::atomic<bool> LinkAudioStreamSeam::s_sendHold{false};
 std::atomic<bool> LinkAudioStreamSeam::s_publishHold{false};
+std::atomic<bool> LinkAudioStreamSeam::s_reportHold{false};
 std::atomic<std::uint64_t> LinkAudioStreamSeam::s_sendHolds{0};
 std::atomic<std::uint64_t> LinkAudioStreamSeam::s_publishHolds{0};
+std::atomic<std::uint64_t> LinkAudioStreamSeam::s_reportHolds{0};
 std::mutex LinkAudioStreamSeam::s_mutex;
 std::condition_variable LinkAudioStreamSeam::s_cond;
 
@@ -81,8 +83,18 @@ void LinkAudioStreamSeam::setPublishHold(bool on)
 	s_cond.notify_all();
 }
 
+void LinkAudioStreamSeam::setReportHold(bool on)
+{
+	{
+		const std::lock_guard<std::mutex> lock(s_mutex);
+		s_reportHold.store(on, std::memory_order_relaxed);
+	}
+	s_cond.notify_all();
+}
+
 std::uint64_t LinkAudioStreamSeam::sendHolds() { return s_sendHolds.load(std::memory_order_relaxed); }
 std::uint64_t LinkAudioStreamSeam::publishHolds() { return s_publishHolds.load(std::memory_order_relaxed); }
+std::uint64_t LinkAudioStreamSeam::reportHolds() { return s_reportHolds.load(std::memory_order_relaxed); }
 
 //! The I/O thread waits while the hold is on. The counter tells the test that the thread has
 //! reached the hold, so the test knows that the I/O thread will not pass it until it lets go.
@@ -96,6 +108,7 @@ void LinkAudioStreamSeam::waitAt(std::atomic<bool>& hold, std::atomic<std::uint6
 
 void LinkAudioStreamSeam::waitAtSendHold() { waitAt(s_sendHold, s_sendHolds); }
 void LinkAudioStreamSeam::waitAtPublishHold() { waitAt(s_publishHold, s_publishHolds); }
+void LinkAudioStreamSeam::waitAtReportHold() { waitAt(s_reportHold, s_reportHolds); }
 
 // ---- LinkAudioStream ----------------------------------------------------
 
@@ -269,6 +282,9 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 	const std::size_t left = m_rx.fill();
 	m_latencyFrames.store(left, std::memory_order_relaxed);
 	raiseMax(m_latencyMaxFrames, left);
+	// The window across a reconfiguration: a test can hold the audio thread here, after it
+	// computed m_primed, so that the disable/reconfigure lands before the report is published.
+	LinkAudioStreamSeam::waitAtReportHold();
 	m_primedReport.store(m_primed, std::memory_order_relaxed);
 }
 

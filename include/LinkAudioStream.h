@@ -181,9 +181,10 @@ struct AudioStreamReport
 
 /*! A test seam for the stream's I/O thread: it can be held at two points, so that a test
  *  can pin the window between the validation of a packet and its publication, and keep the
- *  frames of the TX ring queued across a sample rate change. Both holds are off in
- *  production: the I/O thread only reads a relaxed flag when they are, and it never takes
- *  the seam's lock then. */
+ *  frames of the TX ring queued across a sample rate change. A third hold stops the audio
+ *  thread in receivePeriod() just before it publishes its primed report, so that a test can
+ *  drive a reconfiguration across that window. All holds are off in production: the threads
+ *  only read a relaxed flag when they are, and they never take the seam's lock then. */
 class LMMS_EXPORT LinkAudioStreamSeam
 {
 public:
@@ -191,22 +192,30 @@ public:
 	static void setSendHold(bool on);
 	//! Hold the I/O thread after it validated a packet, before it publishes it.
 	static void setPublishHold(bool on);
+	//! Hold the audio thread in receivePeriod(), just before it publishes the primed report.
+	static void setReportHold(bool on);
 	//! How many times the I/O thread waited at the sending hold.
 	static std::uint64_t sendHolds();
 	//! How many times the I/O thread waited at the publishing hold.
 	static std::uint64_t publishHolds();
+	//! How many times the audio thread waited at the report hold.
+	static std::uint64_t reportHolds();
 
 	//! The I/O thread waits here while the sending hold is on.
 	static void waitAtSendHold();
 	//! The I/O thread waits here while the publishing hold is on.
 	static void waitAtPublishHold();
+	//! The audio thread waits here while the report hold is on.
+	static void waitAtReportHold();
 
 private:
 	static void waitAt(std::atomic<bool>& hold, std::atomic<std::uint64_t>& counter);
 	static std::atomic<bool> s_sendHold;
 	static std::atomic<bool> s_publishHold;
+	static std::atomic<bool> s_reportHold;
 	static std::atomic<std::uint64_t> s_sendHolds;
 	static std::atomic<std::uint64_t> s_publishHolds;
+	static std::atomic<std::uint64_t> s_reportHolds;
 	static std::mutex s_mutex;
 	static std::condition_variable s_cond;
 };
