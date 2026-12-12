@@ -170,6 +170,22 @@ registration lists are untouched.
   contract that shows it.** Not applicable - the verdict is FIXED (REAL). The evidence is the
   RED output above: on the unmodified tree the fraction read as chain 0 and `INT_MAX + 1` read
   as -2147483648 (`test-9-red.log`).
+- **? Sibling commands in the command files you changed - confirm each is consistent with your
+  fix (or say why it is not affected).** The only command file changed is
+  `src/core/ControlCommandsModulatorRoutes.cpp`, plus the shared parse in
+  `src/core/ControlModulationSupport.cpp`. Per command: `modulator.target_set` is the fixed
+  command. `modulator.depth_set` and `modulator.per_sample_set` take a route `target` index read
+  with `toInt(-1)` and bounds-checked against the route count (NotFound), and no chain/effect
+  argument - not affected. `modulator.target_remove` takes the same `target` index the same way;
+  the chain/effect it captures come from an already-bound stored route and its replayed inverse
+  re-enters `target_set`, whose new checks accept those in-range ints - not affected.
+  `modulator.create`, `modulator.rate_set` and `modulator.get_state` handle the modulator/source
+  only (no route address). `modulator.remove` addresses a modulator by id only.
+  `modulator.instrument_target_set` is track-addressed (`instrumentRoute`,
+  `src/core/ControlCommandsModulatorVoices.cpp:187-196`) and parses no chain/effect - not
+  affected. `modulator.voice_set` writes `per_voice`/`trigger` (a trk-<n> id) only.
+  `modulator.formula_set` writes a formula string and `modulator.trigger_set` a trk-<n> track id
+  (`src/core/ControlCommandsModulatorTools.cpp:168-179`) - neither takes a chain/effect index.
 
 ## Other findings
 
