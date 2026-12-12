@@ -280,21 +280,20 @@ MidiClip* resolveGrooveClip(const QJsonObject& args, ClipRef* ref, ControlResult
 NoteSnapshot snapshotNotes(const MidiClip& clip)
 {
 	NoteSnapshot out;
-	out.ids.reserve(clip.notes().size());
+	out.notes.reserve(clip.notes().size());
 	out.positions.reserve(clip.notes().size());
 	out.velocities.reserve(clip.notes().size());
 	for (const Note* note : clip.notes())
 	{
+		out.notes.push_back(note);
 		if (note == nullptr)
 		{
 			// Keep one slot per clip entry. Skipping the null would shift
 			// every later note into the previous note's before-state.
-			out.ids.push_back(-1);
 			out.positions.push_back(0);
 			out.velocities.push_back(0);
 			continue;
 		}
-		out.ids.push_back(note->id());
 		out.positions.push_back(note->pos().getTicks());
 		out.velocities.push_back(static_cast<int>(note->getVolume()));
 	}
@@ -310,12 +309,12 @@ void addMoveCounts(const NoteSnapshot& before, const MidiClip& clip, QJsonObject
 	for (const Note* note : clip.notes())
 	{
 		if (note == nullptr) { continue; }
-		const auto it = std::find(before.ids.begin(), before.ids.end(), note->id());
-		if (it == before.ids.end())
+		const auto it = std::find(before.notes.begin(), before.notes.end(), note);
+		if (it == before.notes.end())
 		{
 			continue;
 		}
-		const std::size_t index = static_cast<std::size_t>(it - before.ids.begin());
+		const std::size_t index = static_cast<std::size_t>(it - before.notes.begin());
 		const bool positionMoved = index >= before.positions.size()
 			|| note->pos().getTicks() != before.positions[index];
 		const bool velocityMoved = index >= before.velocities.size()

@@ -691,6 +691,42 @@ private slots:
 		if (clip != nullptr) { clip->rearrangeAllNotes(); }
 	}
 
+	/*! Two distinct notes carrying the same ID (a duplicate accepted from a
+	 *  project file, Note.cpp's setId path) must each compare against their
+	 *  OWN before-state. A lookup keyed by ID alone finds the first note's
+	 *  entry for the second note and reports a move that never occurred;
+	 *  keying by the note object itself cannot confuse them, even after the
+	 *  list is rearranged. */
+	void duplicateNoteIdsStillCompareByObject()
+	{
+		const QString clipId = makeClip();
+		QVERIFY2(!clipId.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clipId, 60, 0, 100));
+		QVERIFY(addNote(clipId, 62, 12, 100));
+		lmms::MidiClip* clip = resolveClipForSnapshotTest(clipId);
+		QVERIFY(clip != nullptr);
+		const int duplicateId = 424242;
+		if (clip != nullptr && clip->notes().size() == 2
+			&& clip->notes()[0] != nullptr && clip->notes()[1] != nullptr) {
+			const_cast<lmms::Note*>(clip->notes()[0])->setId(duplicateId);
+			const_cast<lmms::Note*>(clip->notes()[1])->setId(duplicateId);
+		}
+
+		const lmms::control::NoteSnapshot before =
+			lmms::control::snapshotNotes(*clip);
+		if (clip != nullptr && clip->notes().size() == 2) {
+			lmms::NoteVector& notes = const_cast<lmms::NoteVector&>(clip->notes());
+			std::swap(notes[0], notes[1]);
+		}
+
+		QJsonObject result;
+		lmms::control::addMoveCounts(before, *clip, &result);
+		QCOMPARE(result.value(QStringLiteral("positions_moved")).toInt(), 0);
+		QCOMPARE(result.value(QStringLiteral("velocities_moved")).toInt(), 0);
+		QCOMPARE(result.value(QStringLiteral("notes_moved")).toInt(), 0);
+		if (clip != nullptr) { clip->rearrangeAllNotes(); }
+	}
+
 	/*! THE PROJECT FILE, and the rule that makes an absence meaningful: the pool
 	 *  is written ONLY when it holds a groove, and a project whose file carries
 	 *  no <groove-pool> element loads into an EMPTY pool. */
