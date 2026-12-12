@@ -183,6 +183,38 @@ private slots:
 		reloaded.setFeedbackEnabled(false);
 		QCOMPARE(reloaded.midiPort().mode(), MidiPort::Mode::Input);
 		QCOMPARE(reloaded.midiPort().outputChannel(), 3);
+
+		settings.removeAttribute(QStringLiteral("feedbackoutputchannelassigned"));
+		MidiController legacy(Engine::getSong());
+		legacy.loadSettings(settings);
+		legacy.setFeedbackEnabled(false);
+		QCOMPARE(legacy.midiPort().outputChannel(), 3);
+	}
+
+	void feedbackReloadRemembersAssignedChannelAfterInputEdit()
+	{
+		MidiController original(Engine::getSong());
+		original.midiPort().setInputChannel(7);
+		original.midiPort().setOutputChannel(3);
+		original.setFeedbackEnabled(true);
+		original.midiPort().setInputChannel(9);
+
+		QDomDocument document;
+		QDomElement settings = document.createElement(QStringLiteral("controller"));
+		document.appendChild(settings);
+		original.saveSettings(document, settings);
+		MidiController reloaded(Engine::getSong());
+		reloaded.loadSettings(settings);
+		reloaded.setFeedbackEnabled(false);
+		QCOMPARE(reloaded.midiPort().outputChannel(), 3);
+
+		// A later output edit matching the new input channel remains the user's.
+		original.midiPort().setOutputChannel(9);
+		original.saveSettings(document, settings);
+		MidiController edited(Engine::getSong());
+		edited.loadSettings(settings);
+		edited.setFeedbackEnabled(false);
+		QCOMPARE(edited.midiPort().outputChannel(), 9);
 	}
 
 	void destroyingNonMidiControllerDoesNotCallBackIntoIt()

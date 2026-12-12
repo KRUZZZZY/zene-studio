@@ -1,5 +1,10 @@
 FIXED
 
+QA follow-up: the assigned output channel is now persisted while borrowed, so
+changing the input channel before save/reload cannot change which output value
+is considered feedback's. Older projects fall back to the loaded input channel.
+The original report below describes the initial submission before this follow-up.
+
 Cluster new-p16-117: "Disabling feedback can discard later port-setting edits".
 
 ## Verdict evidence

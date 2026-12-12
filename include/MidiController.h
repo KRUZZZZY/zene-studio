@@ -200,9 +200,8 @@ private:
 	 *  disabling restores only while the port still holds it. A mode or
 	 *  output-channel edit made while feedback is on is the user's own
 	 *  setting now; restoring the enable-time snapshot over it would discard
-	 *  that edit (cluster new-p16-117). Neither assigned value is persisted:
-	 *  Duplex, and the loaded input channel, are what enable assigned, so
-	 *  loadSettings derives them. */
+	 *  that edit (cluster new-p16-117). Duplex is fixed; the assigned channel
+	 *  is saved because the input channel can change while feedback is on. */
 	MidiPort::Mode m_modeBeforeFeedback = MidiPort::Mode::Disabled;
 	MidiPort::Mode m_modeAssignedByFeedback = MidiPort::Mode::Duplex;
 	int m_outputChannelBeforeFeedback = 0;

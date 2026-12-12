@@ -290,10 +290,12 @@ void MidiController::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	if (m_tookOverPortChannel)
 	{
 		_this.setAttribute("feedbackoutputchannelbefore", QString::number(m_outputChannelBeforeFeedback));
+		_this.setAttribute("feedbackoutputchannelassigned", QString::number(m_outputChannelAssignedByFeedback));
 	}
 	else
 	{
 		_this.removeAttribute("feedbackoutputchannelbefore");
+		_this.removeAttribute("feedbackoutputchannelassigned");
 	}
 }
 
@@ -321,13 +323,7 @@ void MidiController::loadSettings( const QDomElement & _this )
 			&& mode <= static_cast<int>(MidiPort::Mode::Duplex))
 		{
 			m_modeBeforeFeedback = static_cast<MidiPort::Mode>(mode);
-			// The value feedback assigned is not persisted (an older project
-			// has no such attribute either): enabling feedback only ever
-			// assigns Duplex, so it is derivable here. Deriving it - rather
-			// than comparing against the port's current output channel or
-			// mode in the disable path - keeps an edit made between save and
-			// load from being mistaken for feedback's own value (cluster
-			// new-p16-117).
+			// Feedback always assigns Duplex, including in older projects.
 			m_modeAssignedByFeedback = MidiPort::Mode::Duplex;
 			m_tookOverPortMode = true;
 		}
@@ -340,11 +336,15 @@ void MidiController::loadSettings( const QDomElement & _this )
 		if (validChannel && channel >= 0 && channel <= MidiChannelCount)
 		{
 			m_outputChannelBeforeFeedback = channel;
-			// As for the mode above: enabling feedback assigns the channel
-			// this control receives on, and m_midiPort has just been loaded
-			// from the same element, so the assigned value is that channel -
-			// for a project saved before this state existed, too.
+			// Older projects lack the assigned channel; use the loaded input
+			// channel as the best available fallback for those projects.
 			m_outputChannelAssignedByFeedback = m_midiPort.inputChannel();
+			bool validAssigned = false;
+			const int assigned = _this.attribute("feedbackoutputchannelassigned").toInt(&validAssigned);
+			if (validAssigned && assigned > 0 && assigned <= MidiChannelCount)
+			{
+				m_outputChannelAssignedByFeedback = assigned;
+			}
 			m_tookOverPortChannel = true;
 		}
 	}
