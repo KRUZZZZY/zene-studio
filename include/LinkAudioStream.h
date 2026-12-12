@@ -260,6 +260,9 @@ private:
 
 	void stopLocked();
 	void resetCounters();
+	//! Publish the primed verdict for \a epoch: report() shows it only while \a epoch is still
+	//! current, so a period that started before a disable/reconfiguration cannot resurrect it.
+	void storePrimedReport(std::uint64_t epoch, bool primed) noexcept;
 	void publish(const AudioStreamConfig& cfg);
 	static JitterBounds jitterBounds(std::size_t period, std::size_t capacity) noexcept;
 	void receivePeriod(SampleFrame* frames, std::size_t period, sample_rate_t sampleRate) noexcept;
@@ -343,7 +346,11 @@ private:
 	std::atomic<std::uint64_t> m_lost{0}, m_reordered{0}, m_malformed{0}, m_rateMismatch{0}, m_sendErrors{0};
 	std::atomic<std::uint64_t> m_periods{0};
 	std::atomic<std::size_t> m_latencyFrames{0}, m_latencyMaxFrames{0};
-	std::atomic<bool> m_primedReport{false};
+	//! (epoch << 1) | primed: the primed verdict travels with the configuration epoch it was
+	//! computed in. A stop/publish bumps m_epoch, so a verdict stored late by an already-started
+	//! period carries a stale epoch and report() masks it - with no lock and no check-then-store
+	//! window on the audio thread.
+	std::atomic<std::uint64_t> m_primedSnapshot{0};
 };
 
 } // namespace link

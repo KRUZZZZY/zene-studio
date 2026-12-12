@@ -170,6 +170,18 @@ private slots:
 	 *  priming, and no process() period between the reconfigure/disable and the report. */
 	void reconfigureAndDisableClearThePrimedReportBeforeTheNextPeriod();
 
+	/*! An audio period already inside receivePeriod() when the stream is disabled must not
+	 *  publish its (old-epoch) primed verdict after the disable has completed: tap()
+	 *  (include/LinkAudioStream.h) lets an already-started period run to completion, and its
+	 *  final primed store would otherwise resurrect primed=true on the stopped stream.
+	 *  Controlled interleaving: the report-hold seam stops the period just before that store,
+	 *  the test disables, then releases the period and joins it. */
+	void anInFlightPeriodDoesNotRestorePrimedAfterDisable();
+
+	//! The same in-flight period across a reconfiguration to a fresh enabled stream: its stale
+	//! primed verdict must not appear on the new configuration before a new period primes it.
+	void anInFlightPeriodDoesNotRestorePrimedAfterReconfigure();
+
 	void loopbackExchangeIsSampleExact();
 
 	void audioThreadAllocatesNothing();

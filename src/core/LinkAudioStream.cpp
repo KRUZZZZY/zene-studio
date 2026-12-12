@@ -170,7 +170,10 @@ AudioStreamReport LinkAudioStream::report() const
 		r.latencyMs = static_cast<double>(m_latencyFrames.load(std::memory_order_relaxed)) / perMs;
 		r.latencyMaxMs = static_cast<double>(m_latencyMaxFrames.load(std::memory_order_relaxed)) / perMs;
 	}
-	r.primed = m_primedReport.load(std::memory_order_relaxed);
+	const std::uint64_t snapshot = m_primedSnapshot.load(std::memory_order_relaxed);
+	// A verdict from an older epoch (a period in flight across a disable/reconfiguration)
+	// is masked here, whatever order the two atomic loads land in relative to the transition.
+	r.primed = (snapshot >> 1) == m_epoch.load(std::memory_order_relaxed) && (snapshot & 1u) != 0;
 	return r;
 }
 
@@ -222,6 +225,11 @@ LinkAudioStream::JitterBounds LinkAudioStream::jitterBounds(std::size_t period, 
 	return {minimum, maximum};
 }
 
+void LinkAudioStream::storePrimedReport(std::uint64_t epoch, bool primed) noexcept
+{
+	m_primedSnapshot.store((epoch << 1) | (primed ? 1u : 0u), std::memory_order_relaxed);
+}
+
 void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sample_rate_t sampleRate) noexcept
 {
 	const std::uint64_t epoch = m_epoch.load(std::memory_order_acquire);
@@ -229,7 +237,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 	{
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
-		m_primedReport.store(false, std::memory_order_relaxed);
+		storePrimedReport(epoch, false);
 		m_seenEpoch = epoch;
 	}
 	const std::size_t wanted = static_cast<std::size_t>(m_latencyMs.load(std::memory_order_relaxed))
@@ -243,7 +251,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
 		m_latencyFrames.store(0, std::memory_order_relaxed);
-		m_primedReport.store(false, std::memory_order_relaxed);
+		storePrimedReport(epoch, false);
 		return;
 	}
 	// The transition is over: the frames the I/O thread published before it drained the old
@@ -254,7 +262,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 		m_rx.skip(m_rx.fill());
 		m_rxDrainedEpoch = m_rxRateEpoch;
 		m_primed = false;
-		m_primedReport.store(false, std::memory_order_relaxed);
+		storePrimedReport(epoch, false);
 	}
 	// At least two periods (so a trim never leaves less than one), at most a quarter of the ring.
 	const JitterBounds bounds = jitterBounds(period, m_rx.capacity());
@@ -276,7 +284,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 		// below then shows the emptied ring.
 		m_rx.skip(fill);
 		m_primed = false;
-		m_primedReport.store(false, std::memory_order_relaxed);
+		storePrimedReport(epoch, false);
 	}
 	if (m_primed) { addFromRing(frames, period); }
 	const std::size_t left = m_rx.fill();
@@ -285,7 +293,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 	// The window across a reconfiguration: a test can hold the audio thread here, after it
 	// computed m_primed, so that the disable/reconfigure lands before the report is published.
 	LinkAudioStreamSeam::waitAtReportHold();
-	m_primedReport.store(m_primed, std::memory_order_relaxed);
+	storePrimedReport(epoch, m_primed);
 }
 
 //! The engine's sample rate changed (the audio device was switched). The frames queued in the
@@ -309,7 +317,7 @@ void LinkAudioStream::onRateChanged(std::uint32_t rate) noexcept
 		// what the ring holds and stays silent until the I/O thread has drained the old rate.
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
-		m_primedReport.store(false, std::memory_order_relaxed);
+		storePrimedReport(m_epoch.load(std::memory_order_acquire), false);
 	}
 	else
 	{
@@ -468,7 +476,7 @@ void LinkAudioStream::resetCounters()
 	}
 	m_latencyFrames.store(0, std::memory_order_relaxed);
 	m_latencyMaxFrames.store(0, std::memory_order_relaxed);
-	m_primedReport.store(false, std::memory_order_relaxed);
+	storePrimedReport(m_epoch.load(std::memory_order_acquire), false);
 }
 
 void LinkAudioStream::publish(const AudioStreamConfig& cfg)

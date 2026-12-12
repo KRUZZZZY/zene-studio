@@ -257,7 +257,9 @@ void LinkAudioStream::stopLocked()
 	if (s_active.load(std::memory_order_relaxed) == this) { s_active.store(nullptr, std::memory_order_release); }
 	m_sendOn.store(false, std::memory_order_relaxed);
 	m_receiveOn.store(false, std::memory_order_relaxed);
-	m_primedReport.store(false, std::memory_order_relaxed);
+	// Bump the epoch first: a period tap() already started may still publish its primed
+	// verdict when it finishes, but it carries the old epoch, so report() masks it.
+	storePrimedReport(m_epoch.fetch_add(1, std::memory_order_release) + 1, false);
 	m_stop.store(true, std::memory_order_release);
 	if (m_thread.joinable()) { m_thread.join(); }
 	if (m_socket != NoStoredSocket)
