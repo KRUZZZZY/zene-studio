@@ -75,14 +75,20 @@ Consumers verified consistent, unchanged: `listing()` embeds `stale()` as the `s
 
 - REAL with evidence: pre-fix `stale()`/`open()`/header cited above; the two new tests FAIL on base code at
   the `stale()` assertion (test-2-red.log, test-4-reverted.log) and PASS with the fix (test-5-green2.log).
-- Deterministic, no wall-clock: the tests restore the exact captured mtime with `setFileTime`; no sleeps,
-  no QSKIP added (the test binary's one pre-existing SKIP, `copyDevicesPutsTheSelectedDevicesOnTheChosenChain`
-  under a host with no effect module, is unchanged).
+  RED exits: ctest EXIT=8 both times; GREEN exits: ctest EXIT=0 both times (test-3-green.log, test-5-green2.log).
+- Deterministic, no wall-clock: the tests restore the exact mtime captured from the copied reference file
+  (`QFileInfo(copy).lastModified()`) with `setFileTime` on the open file — the injected value is the file's
+  own original timestamp, so no clock, sleep, poll or race is involved; no QSKIP added (the test binary's one
+  pre-existing SKIP, `copyDevicesPutsTheSelectedDevicesOnTheChosenChain` under a host with no effect module,
+  is unchanged).
 - Siblings checked: `listing()` (`stale` key), panel label, `reference.get_state` wording — all consume the
   same boolean; no registration change needed. Header changed with its .cpp; `zene` and every test target
   including it rebuilt. Failed opens leave the previous reference and its fingerprint untouched.
 - Realtime/undo/commands: `ReferenceProject` is UI-thread state (`include/ReferenceProject.h:50`); the fix
   allocates only on the panel/socket query path, adds no control command, no journal entry, and changes no
-  saved-data format. Old projects load exactly as before.
+  saved-data format. Old projects load exactly as before — the fingerprint is runtime-only interface state,
+  never written to any project file, and the added check imposes no size or content limit: `stale()` hashes
+  whatever file is open, so no legitimate caller is rejected or gated by it. The only behavioural change is
+  `stale()` also returning true for same-timestamp content/size changes, which is the bug.
 - Gates: feature_check EXIT=0, no FAIL. `ArrangingCatchUpTest` pre-existing failures are base-identical
   (see Other findings) and outside this unit's scope.
