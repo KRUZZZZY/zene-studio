@@ -55,5 +55,14 @@ The branch arrived already fixed and committed (`d5dbe55beb`); this session re-v
 - Registration: no new file; the three changed files were already registered; gate PASS.
 - Headers changed: none.
 
+## Verification re-run 3 (third session, fresh binaries)
+
+The branch remains at `41698e21a4` (fix `d5dbe55beb`); this session re-verified it end to end again:
+- Green with the fix (rebuilt `zene` + both tests): `cmake --build build --target zene EffectPickerOrganiserTest EffectSelectDialogFilterTest -j4 > $L/build-verify3.log` EXIT=0; `cd build/tests && ctest -R 'EffectPickerOrganiserTest' --output-on-failure > $L/test-verify3-green.log` EXIT=0 (1/1).
+- Red without the fix (procedure 4b replay): `git diff d5dbe55beb^ d5dbe55beb -- src/gui/modals/EffectSelectDialog.cpp > $L/fix-verify3.patch && git apply -R $L/fix-verify3.patch` EXIT=0; `cmake --build build --target EffectPickerOrganiserTest -j4 > $L/build-verify3-red.log` EXIT=0; `cd build/tests && ctest -R '^EffectPickerOrganiserTest$' --timeout 180 --output-on-failure > $L/test-verify3-red.log` EXIT=8 — `double free or corruption (out)`, SIGABRT in `destroyingTheDialogWhileItsRowMenuIsOpenDoesNotDeleteTheMenuTwice`. Restored with `git apply $L/fix-verify3.patch` EXIT=0, rebuilt EXIT=0, re-ran green EXIT=0 (`$L/test-verify3-green2.log`, 1/1); family `ctest -R 'EffectPickerOrganiser|EffectSelectDialogFilter'` EXIT=0 (2/2, `$L/test-verify3-family.log`).
+- Screenshot re-capture: `cd build/tests && ZENE_EFFECT_MENU_SHOT=$L/shots-verify3 QT_QPA_PLATFORM=offscreen ./EffectPickerOrganiserTest destroyingTheDialogWhileItsRowMenuIsOpenDoesNotDeleteTheMenuTwice > $L/shot-verify3-run.log` EXIT=0; sha256 `7a5b079e4fd860209eb4cd08068bfd5375f9047c87163c5034b45115566e3b66` (identical to commits `d5dbe55beb`/`41698e21a4`); `effect-menu-states.txt`: "menu open, dialog alive" / "dialog destroyed inside menu exec; menu alive after delete: no" / "exec returned, no double free". I opened the PNG this session: real effect dialog (Amplifier row selected, description pane) with its open row menu (Add to Favourites / Hide / Move to Folder...) captured inside the menu's nested loop, before `delete dialog`.
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/gates-verify3.log` EXIT=0, RESULT: PASS (all 8 rows PASS).
+- Working tree clean after restore (`git status --porcelain` empty).
+
 ## Other findings
 The same stack-`QMenu(this)` + `exec()` pattern (a dialog/widget destroyed during the menu's nested loop double-deletes the stack menu) also exists at src/gui/noteeditor/NoteEditorToolbar.cpp:258-260 and src/gui/BrowserSearchView.cpp:311-314 (and more `QMenu menu(this)` sites were found by search). Not fixed here — out of scope for cluster new-p15-59 — but each is the same one-line-class hazard and a candidate for its own ticket.
