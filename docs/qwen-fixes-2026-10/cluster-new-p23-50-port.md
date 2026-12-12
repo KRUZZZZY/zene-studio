@@ -109,7 +109,7 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-50-port.r2/logs
 | 9 | `cmake --build build --target ModulationLayerTest ControlNoteExpressionCommandsTest RackMacrosTest ModulationLayerValueTest ModulationAudioViewTest ModulationLayerProjectRoundTripTest RackZonesTest ModulationRateTest ModulatorToolsTest ModulatorPanelTest -j4 > <logs>/build-5-family.log 2>&1` | 0 | build-5-family.log |
 | 10 | `cd build/tests && ctest -R "Modulat\|RackMacros\|RackZones\|ControlNoteExpression" --output-on-failure > <logs>/test-5-family.log 2>&1` | 0 | test-5-family.log - `100% tests passed out of 11`, `EXIT=0` |
 | 11 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gate-1.log 2>&1` (rerun after the report was written: `gate-2.log`, same command) | 0 | gate-1.log and gate-2.log - every gate `PASS`, `RESULT: PASS`, `EXIT=0` |
-| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-50-port > <logs>/submit-1.log 2>&1` | SEE-SELF-CHECK | submit-1.log (result recorded in Self-check below after it was run) |
+| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-50-port > <logs>/submit-1.log 2>&1` | 0 | submit-1.log - every item `PASS`, the five `?` ASKs answered in Self-check below, `RESULT: PASS - submit` |
 
 ## 4b - proof that the new test catches the defect
 
@@ -176,6 +176,7 @@ measures the guard the finding says does not exist.
   `src/core/ControlModulationSupport.cpp:131-165,354-355`,
   `src/core/RackMacros.cpp:48-83`, and the history check
   (`git log -S "Refused at BIND time"` -> `052c8bcc14`, 2026-09-13, before the patrol).
+  `submit_check.py` run 12: EXIT 0, `RESULT: PASS - submit` (`submit-1.log`).
 - **? Sibling commands in the command files you changed - confirm each is consistent with
   your fix (or say why it is not affected).** No command file changed in this round
   (`src`/`include` identical to `be86a89e2f`). The commands registered in
