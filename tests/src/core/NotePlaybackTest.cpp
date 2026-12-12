@@ -506,6 +506,13 @@ private slots:
 
 	void anInvalidArticulationLeavesNoPrefixLoaded();
 
+	//! Cluster new-p14-401: names are looked up case-insensitively (indexOf), so two entries
+	//! whose names differ only in case cannot both be found by name - the later one is
+	//! unreachable. fromJson must refuse the duplicate (any spelling) at the JSON boundary,
+	//! which is the path both track.articulations_set and a project load take; the editor's
+	//! own case-insensitive refusal is its front end for the same rule.
+	void duplicateArticulationNamesAreRefusedCaseInsensitively();
+
 	void aLoopedClipPlaysItsStartAgain();
 
 	/*! Q050-242: recurrence through a LOCALLY LOOPED clip - the combination no test covered. The

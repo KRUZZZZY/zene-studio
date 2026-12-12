@@ -75,6 +75,17 @@ bool midiNumber(const QJsonObject& item, const char* key, int* out)
 	return !item.contains(QLatin1String(key)) || (*out >= 0 && *out <= 127);
 }
 
+//! True when one of @a entries already carries @a name, letters compared without case. Names are
+//! looked up that way (indexOf), so a second entry differing only in case could never be found.
+bool duplicatesName(const std::vector<Articulation>& entries, const QString& name)
+{
+	for (const Articulation& existing : entries)
+	{
+		if (existing.name.compare(name, Qt::CaseInsensitive) == 0) { return true; }
+	}
+	return false;
+}
+
 } // namespace
 
 bool ArticulationMap::fromJson(const QJsonArray& array, std::vector<Articulation>* out, QString* error)
@@ -96,6 +107,12 @@ bool ArticulationMap::fromJson(const QJsonArray& array, std::vector<Articulation
 			return false;
 		}
 		entry.value = std::max(0, entry.value);
+		if (duplicatesName(*out, entry.name))
+		{
+			*error = QStringLiteral("articulation %1 duplicates the name of an earlier articulation "
+				"(names are not told apart by case)").arg(i);
+			return false;
+		}
 		out->push_back(entry);
 	}
 	return true;

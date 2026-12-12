@@ -62,12 +62,14 @@ public:
 	bool empty() const { return m_entries.empty(); }
 	//! Articulation @a index (1-based), or nullptr.
 	const Articulation* at(int index) const;
-	//! The 1-based index of the articulation called @a name, or 0.
+	//! The 1-based index of the articulation called @a name (letters only: case is ignored), or 0.
+	//! Names are unique ignoring case - fromJson refuses a duplicate - so the first match is the only one.
 	int indexOf(const QString& name) const;
 	void set(std::vector<Articulation> entries) { m_entries = std::move(entries); }
 
 	QJsonArray toJson() const;
-	//! @a array read into @a out; false (and @a error says why) for an entry that is not one.
+	//! @a array read into @a out; false (and @a error says why) for an entry that is not one, or for
+	//! two entries whose names are the same ignoring case (indexOf could not tell them apart).
 	static bool fromJson(const QJsonArray& array, std::vector<Articulation>* out, QString* error);
 
 	void save(QDomElement& trackElement) const;

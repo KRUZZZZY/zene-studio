@@ -71,6 +71,41 @@ void NotePlaybackTest::aMalformedArticulationJsonWarnsAndLoadsWithNone() {
 	QVERIFY2(warnings.texts().join(QLatin1Char('\n')).contains(QStringLiteral("could not be read")),
 		qPrintable(warnings.texts().join(QLatin1Char('\n'))));
 }
+void NotePlaybackTest::duplicateArticulationNamesAreRefusedCaseInsensitively() {
+	oneNote();
+	const QString track = control::trackIdOf(m_track);
+	QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
+		{QStringLiteral("articulations"), QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("legato")}}}}}).ok);
+	const QJsonArray before = m_track->articulations().toJson();
+	// The same name again, in another case, and the exact same name: both refused, map unchanged.
+	for (const QString& name : {QStringLiteral("LEGATO"), QStringLiteral("legato")})
+	{
+		const ControlResult result = run(QStringLiteral("track.articulations_set"),
+			{{QStringLiteral("track"), track}, {QStringLiteral("articulations"), QJsonArray{
+				QJsonObject{{QStringLiteral("name"), QStringLiteral("Legato")}},
+				QJsonObject{{QStringLiteral("name"), name}}}}});
+		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(m_track->articulations().toJson(), before);
+	}
+	// A project file carrying the duplicate loads with none (and says so), never with both:
+	// indexOf("LEGATO") would otherwise answer the first entry and the second could not be found.
+	QDomDocument doc;
+	QDomElement element = doc.createElement(QStringLiteral("track"));
+	element.setAttribute(QStringLiteral("articulations"),
+		QStringLiteral("[{\"name\":\"Legato\"},{\"name\":\"LEGATO\"}]"));
+	WarningCapture warnings;
+	m_track->articulations().load(element);
+	QVERIFY(m_track->articulations().empty());
+	QVERIFY2(warnings.texts().join(QLatin1Char('\n')).contains(QStringLiteral("could not be read")),
+		qPrintable(warnings.texts().join(QLatin1Char('\n'))));
+	// Genuinely different names still load, and indexOf stays case-insensitive for the one it finds.
+	QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
+		{QStringLiteral("articulations"), QJsonArray{
+			QJsonObject{{QStringLiteral("name"), QStringLiteral("Legato")}},
+			QJsonObject{{QStringLiteral("name"), QStringLiteral("Staccato")}}}}}).ok);
+	QCOMPARE(m_track->articulations().indexOf(QStringLiteral("LEGATO")), 1);
+	QCOMPARE(m_track->articulations().indexOf(QStringLiteral("staccato")), 2);
+}
 void NotePlaybackTest::anInvalidArticulationLeavesNoPrefixLoaded() {
 	oneNote();
 	QDomDocument doc;
