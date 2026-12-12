@@ -350,6 +350,10 @@ private slots:
 
 	void theLandmarksAreFoundAndNamed();
 
+	//! Cluster new-p9-560: a marker within a bar of the tick limit and no later marker spans up to the largest
+	//! representable tick, not to a wrapped end before its start - which made the navigator's zoom a silent no-op.
+	void aMarkerNearTheTickLimitKeepsARepresentableSpan();
+
 	//! Wave 3: the navigator keeps a readable size from the design tokens, rings its keyboard focus, and is a
 	//! slider - the arranger's start - that follows the arranger and that a screen reader can set.
 	void theNavigatorIsAReadableSliderOverTheSong();
