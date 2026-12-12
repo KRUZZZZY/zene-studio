@@ -125,3 +125,39 @@ evidence, so the working-tree test was fixed before any green claim.
   journal's own capture latch still sticks if `capture()` throws; a try/catch in
   `ProjectJournalSnapshots.cpp` would close it properly. Left as a follow-up: changing the journal
   needs its own owner/test, and the present bug's contract is the registry depth.
+
+## Independent verification (second session, same commit 30edf963b3)
+
+This session found the fix already committed on this branch (HEAD
+`30edf963b3ca9887fc28a20793673f3bd34d11e2`, clean tree) and re-verified it in place rather
+than re-implementing: the ordering fix is present at
+`src/core/ControlRegistry.cpp:543-544` (`DepthGuard` before `EditBracket`), the regression
+slots are at `tests/src/core/ControlRegistryObserverTest.cpp` (`beginEditCaptureRunsAtRunningDepth`,
+`throwingCaptureRestoresDispatchDepth`), and `submit_check.py` passes (RESULT: PASS - submit,
+`submit-check-verify.log`). Fresh runs this session:
+
+- GREEN (fix applied): `cmake --build build --target ControlRegistryObserverTest
+  ControlRegistryNestingTest ControlRegistryFailedEditTest ControlEventHubTest -j4 >
+  .../build-17-verify.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `ctest -R 'ControlRegistryObserverTest|ControlRegistryNestingTest|ControlRegistryFailedEditTest|ControlEventHubTest'
+  --output-on-failure > .../test-13-verify.log 2>&1; echo EXIT=$?` (from build/tests) → EXIT=0, 4/4 passed.
+- RED proof (product change reverted only):
+  `git apply -R .../fix.patch > .../4b-verify-revert.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `cmake --build build --target ControlRegistryObserverTest -j4 >
+  .../build-18-verify-red.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `ctest -R ControlRegistryObserverTest --output-on-failure >
+  .../test-15-verify-red.log 2>&1; echo EXIT=$?` → EXIT=8 (depth Actual 0 Expected 1;
+  transactions Actual 0 Expected 1).
+- GREEN proof (reapplied):
+  `git apply .../fix.patch > .../4b-verify-reapply.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `cmake --build build --target ControlRegistryObserverTest -j4 >
+  .../build-19-verify-green.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `ctest -R ControlRegistryObserverTest --output-on-failure >
+  .../test-16-verify-green.log 2>&1; echo EXIT=$?` → EXIT=0.
+- Whole app: `cmake --build build --target zene -j4 >
+  .../build-20-verify-zene.log 2>&1; echo EXIT=$?` → EXIT=0.
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> >
+  .../feature-check-verify.log 2>&1; echo EXIT=$?` → EXIT=0 (RESULT: PASS, all 8 gates).
+
+`git status` clean afterwards (the revert/reapply restored the committed bytes exactly).
+No product or test bytes changed by this verification session.
