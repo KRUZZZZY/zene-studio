@@ -159,8 +159,11 @@ ControlResult trim(const ClipRef& ref, const QJsonObject& args)
 	if (frames.hasTail) { arrangement::trimTailToFrame(clip, frames.tail, &why); }
 	QJsonObject result = edges(clip);
 	result.insert(QStringLiteral("zero_crossing"), zeroCrossing(args));
+	// 'control.undo' takes no arguments (its argsSchema closes the object), so the advertised
+	// inverse carries none: a client that re-issues it must not be refused as 'unexpected
+	// property' before the journal it names is ever unwound.
 	result.insert(QStringLiteral("__transaction"), transactionPayload(before, QStringLiteral("control.undo"),
-		{{QStringLiteral("clip"), clipIdOf(clip)}}, true, ClauseFrameTrim));
+		QJsonObject(), true, ClauseFrameTrim));
 	return ControlResult::success(result);
 }
 
