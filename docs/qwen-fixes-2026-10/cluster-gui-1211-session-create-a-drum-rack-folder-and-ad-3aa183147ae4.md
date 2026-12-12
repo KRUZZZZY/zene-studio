@@ -288,3 +288,9 @@ at that moment: `test-6-gui-shot.log`).
   activation semantics of a native file dialog on X11/Windows/macOS are by design, not observed.
   `TrackFolderMenu`'s `getGUI()->mainWindow()` parenting is not reachable from this test (no GUI
   object), so the test parents the panel itself. No Qt 5.15 toolchain here; no TSan.
+- **Red/green:** red EXIT 8 with the product reversed, green EXIT 0 restored (table above).
+  **Deterministic:** the seam is `DrumRackPanel::setSampleChooser` plus a host `QMainWindow`; no
+  sleeps. **Complete:** one caller of `showDrumRackPanel`, both activation gaps (dialog, close)
+  covered. **No collateral damage:** no command, schema, save format or project data touched; the
+  panel's edit paths and the DrumRackPadsTest / PanelShortcutsTest family pass (`test-5-family.log`).
+  Delegation: Haiku ran the five build/test/screenshot batches; I read each log's result lines.
