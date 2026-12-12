@@ -91,7 +91,34 @@ exit 0 (`test-14-green2.log`). Rendered images were opened and checked.
 
 ## Self-check
 
-(SELECTION_PENDING)
+- **RED/GREEN exit codes**: proven twice (first run and the 4b revert cycle).
+  Without the product change the regression fails: `./ArrangerTimelineTest
+  reversingASampleIsOneUndoStep` EXIT=1, `FAIL! ... Actual (journal->undoDepth()):
+  0, Expected (1)` (`test-1-red.log`, `test-13-red2.log`). With it: EXIT=0, PASS
+  (`test-2-green.log`, `test-14-green2.log`); full family `ctest -R
+  ArrangerTimelineTest` EXIT=0 (`test-15-full.log`). Revert/re-apply commands
+  and exits are in the Regression section above.
+- **Deterministic**: the test drives `view->reverseSample()` synchronously in
+  the GUI fixture; the sample is a fixed ramp vector built in the test, the
+  lengths/offsets are fixed ticks, and undo/redo are called on the journal
+  directly. No sleeps, no wall clock, no threads, no timing seams needed.
+- **At the cause, siblings checked**: the single missing checkpoint was added in
+  `SampleClipView::reverseSample()` itself (the one caller of that slot is the
+  "Reverse sample" context-menu action, `SampleClipView.cpp:127-132`). The
+  other `setReversed` writers are the load/restore path
+  (`SampleClip.cpp:1239`, reset-on-absence inverse) and the source-swap carry-over
+  (`SampleClip.cpp:489`, under the changes guard) — neither is a user menu action,
+  and both stay consistent. The view cache invalidation and `wasReversed()`
+  emission are unchanged and still fire on the edit and on an undo restore.
+- **No collateral damage**: no saved-format change — the checkpoint reuses the
+  existing `off` and `reversed` attributes, so old projects load byte-identically
+  and a checkpoint of an unedited clip serialises as before. No new limit or
+  check was added. `SampleClipWindowTest` and `SampleClipContextMenuTest` still
+  pass (EXIT=0, `test-7-siblings.log`); no control command was added, so the
+  ControlCommandsSnapshot canary is untouched; GUI thread only, nothing new on
+  the audio thread.
+- **ALREADY-FIXED / FALSE-POSITIVE**: not applicable — verdict is FIXED (REAL
+  bug, evidence above).
 
 ## Other findings
 
