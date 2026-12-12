@@ -72,6 +72,19 @@ using namespace readdetail;
 namespace
 {
 
+//! Leaves the caller's report describing the read that was ASKED FOR when it fails: `ok` false,
+//! the refusal verbatim, and whatever @a collected had recorded before the read gave up (the
+//! container's counts and deviations, the parser's). A caller that keeps one report across files
+//! would otherwise read a refusal while the report still described the file before it.
+void fillRefusalReport(DawProjectReadReport* report, const DawProjectReadReport& collected,
+	const QString& error)
+{
+	if (report == nullptr) { return; }
+	*report = collected;
+	report->ok = false;
+	report->error = error;
+}
+
 //! True when @a tempo is one the engine accepts (NaN is not: both comparisons fail); otherwise
 //! false with state.error naming it - a <Tempo> and a tempo automation point alike.
 bool tempoAccepted(double tempo, ReadState& state)
@@ -400,21 +413,19 @@ bool dawProjectModelFromXml(const QByteArray& xml, DawProjectModel* model,
 	QXmlStreamReader reader(xml);
 	if (!parseDocument(reader, state))
 	{
-		if (error)
-		{
-			*error = !state.error.isEmpty()
-				? state.error
-				: QStringLiteral("the document could not be parsed: %1").arg(reader.errorString());
-		}
+		const QString refusal = !state.error.isEmpty()
+			? state.error
+			: QStringLiteral("the document could not be parsed: %1").arg(reader.errorString());
+		fillRefusalReport(report, local, refusal);
+		if (error) { *error = refusal; }
 		return false;
 	}
 	if (reader.hasError())
 	{
-		if (error)
-		{
-			*error = QStringLiteral("the document could not be parsed: %1")
-				.arg(reader.errorString());
-		}
+		const QString refusal = QStringLiteral("the document could not be parsed: %1")
+			.arg(reader.errorString());
+		fillRefusalReport(report, local, refusal);
+		if (error) { *error = refusal; }
 		return false;
 	}
 
@@ -565,6 +576,12 @@ bool readDawProject(const QString& path, DawProjectModel* model, DawProjectReadR
 		QString::fromLatin1(DawProjectMetaDataEntry)};
 	if (!dawProjectZipReadTolerant(path, &entries, &zip, &zipError, DawProjectZipLimits(), wanted))
 	{
+		// The report describes THIS attempt, so the refusal replaces whatever an earlier file
+		// left in it. The zip reader records nothing when it refuses, so its own counts and
+		// deviations are the empty ones - never the previous container's.
+		DawProjectReadReport refused;
+		fillContainerCounts(zip, &refused);
+		fillRefusalReport(report, refused, zipError);
 		if (error) { *error = zipError; }
 		return false;
 	}
