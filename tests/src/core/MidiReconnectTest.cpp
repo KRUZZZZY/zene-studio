@@ -29,12 +29,14 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
 
 #include <QDir>
 #include <QFile>
 #include <QString>
 #include <QStringList>
 
+#include "MidiAppleFullName.h"
 #include "MidiClient.h"
 #include "MidiEvent.h"
 #include "MidiEventProcessor.h"
@@ -181,6 +183,52 @@ void publishPortList(MidiPort& port)
 }
 
 const QString kProbe = QStringLiteral("Zene Probe Test:controller");
+
+//! The malloc-owned buffer midiAppleFullName() returns, released the way the Apple
+//! client's callers release it (std::free).
+class OwnedName
+{
+public:
+	explicit OwnedName(char * name) : m_name(name) {}
+	~OwnedName() { std::free(m_name); }
+	OwnedName(const OwnedName &) = delete;
+	OwnedName & operator=(const OwnedName &) = delete;
+
+	const char * get() const { return m_name; }
+
+private:
+	char * m_name;
+};
+
+//! The formatted name as text. A null buffer becomes "<null>" so a broken helper
+//! fails the comparison with a readable value instead of crashing the test.
+QString formattedName(char * name)
+{
+	const OwnedName owned(name);
+	return owned.get() == nullptr ? QStringLiteral("<null>") : QString::fromUtf8(owned.get());
+}
+
+//! The Apple client's own source, read the way the ownership test above reads it.
+QString appleClientSource()
+{
+	QFile source(QDir::current().absoluteFilePath(QStringLiteral("../../src/core/midi/MidiApple.cpp")));
+	if (!source.open(QIODevice::ReadOnly))
+	{
+		return QString();
+	}
+	return QString::fromUtf8(source.readAll());
+}
+
+//! The name CoreMIDI cannot produce: getName() returns nullptr when the name property
+//! of a removed endpoint or device cannot be read (src/core/midi/MidiApple.cpp:409-421).
+//! It is loaded from an atomic so the compiler cannot fold the null into the inline
+//! formatter and reject this source with -Werror=format-truncation - the diagnostic
+//! that shows the defect. What is measured here is the runtime formatting.
+const char * unnameableName()
+{
+	static std::atomic<const char *> missing{nullptr};
+	return missing.load(std::memory_order_relaxed);
+}
 
 } // namespace
 
@@ -550,6 +598,78 @@ private slots:
 
 		QCOMPARE(callback.count(QStringLiteral("midiApple->getFullName(endpoint_ref)")), 2);
 		QCOMPARE(callback.count(QStringLiteral("std::unique_ptr<char, decltype(&std::free)> fullName")), 2);
+	}
+
+	//! A live device and endpoint: the name is the two parts joined by a colon, and the
+	//! arguments are read, never taken over.
+	void midiAppleFullNameJoinsBothParts()
+	{
+		const QByteArray device = QByteArrayLiteral("Zene Probe");
+		const QByteArray endpoint = QByteArrayLiteral("Port A");
+		QCOMPARE(formattedName(midiAppleFullName(device.constData(), endpoint.constData())),
+			QStringLiteral("Zene Probe:Port A"));
+		QCOMPARE(device, QByteArrayLiteral("Zene Probe"));
+		QCOMPARE(endpoint, QByteArrayLiteral("Port A"));
+	}
+
+	//! A removed endpoint cannot be queried, so getName() hands back nullptr for it
+	//! (src/core/midi/MidiApple.cpp:409-421). The device half must still be a name.
+	void midiAppleFullNameSurvivesARemovedEndpoint()
+	{
+		QCOMPARE(formattedName(midiAppleFullName("Zene Probe", unnameableName())), QStringLiteral("Zene Probe:"));
+	}
+
+	//! The other half: the device is gone and only the endpoint can be named.
+	void midiAppleFullNameSurvivesARemovedDevice()
+	{
+		QCOMPARE(formattedName(midiAppleFullName(unnameableName(), "Port A")), QStringLiteral(":Port A"));
+	}
+
+	//! Both ends gone - the case the old inline expression handed to "%s" as two nulls.
+	//! The name is still a real string: two empty halves around the separator.
+	void midiAppleFullNameSurvivesBothEndsBeingGone()
+	{
+		QCOMPARE(formattedName(midiAppleFullName(unnameableName(), unnameableName())), QStringLiteral(":"));
+	}
+
+	//! An empty name and an unnameable one render the same way.
+	void midiAppleFullNameTreatsAnEmptyNameLikeAMissingOne()
+	{
+		QCOMPARE(formattedName(midiAppleFullName("", "")), QStringLiteral(":"));
+		QCOMPARE(formattedName(midiAppleFullName("Zene Probe", "")), QStringLiteral("Zene Probe:"));
+		QCOMPARE(formattedName(midiAppleFullName("", "Port A")), QStringLiteral(":Port A"));
+	}
+
+	//! The buffer is sized from the names, not from a fixed limit: a long device and
+	//! endpoint name arrive whole.
+	void midiAppleFullNameDoesNotTruncateLongNames()
+	{
+		const QByteArray device(4000, 'd');
+		const QByteArray endpoint(3000, 'e');
+		QCOMPARE(formattedName(midiAppleFullName(device.constData(), endpoint.constData())),
+			QString::fromLatin1(device + ':' + endpoint));
+	}
+
+	//! CoreMIDI hands back UTF-8 bytes (CFStringGetCString); the formatter copies them
+	//! through unchanged.
+	void midiAppleFullNameCopiesUtf8Bytes()
+	{
+		const QByteArray device = QString::fromUtf8("Studio Ünïcode").toUtf8();
+		const QByteArray endpoint = QString::fromUtf8("π Endpoint").toUtf8();
+		QCOMPARE(formattedName(midiAppleFullName(device.constData(), endpoint.constData())),
+			QString::fromUtf8(device + ':' + endpoint));
+	}
+
+	//! The Apple client must format through that helper, and must never hand a name
+	//! CoreMIDI could not return to "%s" again.
+	void midiAppleFormatsItsNameThroughTheHelper()
+	{
+		const QString source = appleClientSource();
+		QVERIFY2(!source.isEmpty(), "src/core/midi/MidiApple.cpp could not be read");
+		QVERIFY2(source.contains(QStringLiteral("midiAppleFullName(deviceName, endPointName)")),
+			"getFullName() no longer builds its name with midiAppleFullName()");
+		QVERIFY2(!source.contains(QStringLiteral("\"%s:%s\"")),
+			"the Apple client still formats a raw device/endpoint name pair through %s");
 	}
 
 	//! The written direction keeps its own assignment: the same identity

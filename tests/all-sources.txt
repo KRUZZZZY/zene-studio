@@ -590,6 +590,7 @@ include/Midi.h
 include/MidiAlsaRaw.h
 include/MidiAlsaSeq.h
 include/MidiApple.h
+include/MidiAppleFullName.h
 include/MidiCCRackView.h
 include/MidiClient.h
 include/MidiClip.h
