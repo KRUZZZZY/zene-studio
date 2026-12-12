@@ -165,6 +165,34 @@ private slots:
 			ControlErrorKind::InvalidArgs);
 	}
 
+	//! A saved element restored into the SAME note: what the element does not carry
+	//! must be gone, exactly as a fresh Note loaded from it would be. The element
+	//! saved before the curve has no detuning child, and loadSettings() resets every
+	//! other optional field on absence - the curve was the one that stayed attached.
+	void restoringACurveFreeElementDropsTheCurve()
+	{
+		MidiClip* clip = clipWith(0, {60});
+		Note* note = clip->notes().front();
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("notes"));
+		const QDomElement saved = note->saveState(doc, root);
+		QVERIFY2(!saved.hasChildNodes(), "a note with no curve saves no child element");
+
+		const ControlResult set = run(QStringLiteral("note.pitch_curve_set"), {{QStringLiteral("clip"), control::clipIdOf(clip)},
+			{QStringLiteral("note"), control::noteIdOf(note)}, {QStringLiteral("points"), QJsonArray{
+				QJsonObject{{QStringLiteral("tick"), 0}, {QStringLiteral("semitones"), 0.0}},
+				QJsonObject{{QStringLiteral("tick"), 12}, {QStringLiteral("semitones"), 2.0}}}}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QVERIFY(note->hasDetuningInfo());
+
+		Note fresh;  // what the saved element means
+		fresh.restoreState(saved);
+		note->restoreState(saved);
+		QVERIFY2(!note->hasDetuningInfo(), "the restored note still carries the pitch curve");
+		QVERIFY2(note->detuning() == nullptr, "the curve helper the saved element never had is still attached");
+		QCOMPARE(note->detuning() == nullptr, fresh.detuning() == nullptr);
+	}
+
 	void aCopiedNoteDoesNotShareTheNewCurve()
 	{
 		MidiClip* clip = clipWith(0, {60});
