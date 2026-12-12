@@ -415,6 +415,103 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{2});
 	}
 
+	//! new-p9-305: a 3 px move must be sampled every 2 px at most. This move's end sits above the note and
+	//! its start left of it; the only sampled point of the path inside the note is its top-left corner,
+	//! the move's middle sample. One step (3/2 truncated to 1, the old count) samples only the end and
+	//! jumps over that corner.
+	void anEraseStrokeSamplesEveryTwoPixelsOnASparseMove()
+	{
+		constexpr int start = 300;
+		constexpr int key = 62;
+		m_clip->addNote(Note(TimePos(48), TimePos(start), key, 100), false);
+		m_clip->rearrangeAllNotes();
+		Note* note = noteAt(m_clip, start, key);
+		QVERIFY(note != nullptr);
+
+		NoteCanvas* canvas = m_editor->canvas();
+		const QRect rect = canvas->noteRect(*note);
+		QVERIFY(rect.width() > 8);  // a long note: its touch target is its rect, no wider target to save it
+		const QPoint from(rect.left() - 1, rect.top() + 2);
+		const QPoint to(rect.left(), rect.top() - 1);
+		const QPoint corner(rect.left(), rect.top());
+		QVERIFY(!rect.contains(from) && !rect.contains(to));
+		QVERIFY(canvas->noteAt(from) == nullptr && canvas->noteAt(to) == nullptr);
+		QCOMPARE(canvas->noteAt(corner), note);
+
+		// The picture before and after the stroke, kept when ZENE_GUI_EVIDENCE names a directory (as in
+		// NoteEditorFlTest): the note this corner-crossing move erases, and the row without it.
+		const auto keepEvidence = [canvas, rect](const QString& name) {
+			const QString dir = qEnvironmentVariable("ZENE_GUI_EVIDENCE");
+			if (dir.isEmpty()) { return; }
+			const QRect around = rect.adjusted(-24, -rect.height(), 24, rect.height());
+			canvas->grab().toImage().copy(around.intersected(canvas->rect())).save(dir + QLatin1Char('/') + name, "PNG");
+		};
+		keepEvidence(QStringLiteral("erase-sparse-before.png"));
+
+		m_editor->setTool(NoteTool::Erase);
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(canvas, to);
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);
+		keepEvidence(QStringLiteral("erase-sparse-after.png"));
+		QVERIFY2(noteAt(m_clip, start, key) == nullptr, "the corner the sparse move crossed was not erased");
+		QVERIFY(undo());
+		QVERIFY(noteAt(m_clip, start, key) != nullptr);
+	}
+
+	//! new-p9-305: a stroke released at a new position (no final move event) still crosses the notes
+	//! between the last move and the release point - as the Paint stroke already samples on release.
+	void anEraseStrokeSamplesItsReleaseSegment()
+	{
+		constexpr int start = 300;
+		constexpr int key = 62;
+		m_clip->addNote(Note(TimePos(48), TimePos(start), key, 100), false);
+		m_clip->rearrangeAllNotes();
+		Note* note = noteAt(m_clip, start, key);
+		QVERIFY(note != nullptr);
+
+		NoteCanvas* canvas = m_editor->canvas();
+		const QRect rect = canvas->noteRect(*note);
+		const QPoint from(rect.left() - 16, rect.center().y());
+		const QPoint to = rect.center();
+		QVERIFY(canvas->noteAt(from) == nullptr);
+		QVERIFY(rect.contains(to));
+
+		m_editor->setTool(NoteTool::Erase);
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);  // no move: release is the only step
+		QVERIFY2(noteAt(m_clip, start, key) == nullptr, "the note on the release segment was not erased");
+		QVERIFY(undo());
+		QVERIFY(noteAt(m_clip, start, key) != nullptr);
+	}
+
+	//! new-p9-305: the Mute stroke shares the Erase stroke's path walk, so its release segment counts too.
+	void aMuteStrokeSamplesItsReleaseSegment()
+	{
+		constexpr int start = 300;
+		constexpr int key = 62;
+		m_clip->addNote(Note(TimePos(48), TimePos(start), key, 100), false);
+		m_clip->rearrangeAllNotes();
+		Note* note = noteAt(m_clip, start, key);
+		QVERIFY(note != nullptr);
+		QVERIFY(!note->muted());
+
+		NoteCanvas* canvas = m_editor->canvas();
+		const QRect rect = canvas->noteRect(*note);
+		const QPoint from(rect.left() - 16, rect.center().y());
+		const QPoint to = rect.center();
+		QVERIFY(canvas->noteAt(from) == nullptr);
+		QVERIFY(rect.contains(to));
+
+		m_editor->setTool(NoteTool::Mute);
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);  // no move: release is the only step
+		Note* crossed = noteAt(m_clip, start, key);
+		QVERIFY(crossed != nullptr);
+		QVERIFY2(crossed->muted(), "the note on the release segment was not muted");
+		QVERIFY(undo());
+		QVERIFY(!noteAt(m_clip, start, key)->muted());
+	}
+
 	void aRubberBandSelects()
 	{
 		m_editor->setTool(NoteTool::Select);
