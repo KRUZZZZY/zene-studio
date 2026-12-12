@@ -1,80 +1,81 @@
 FIXED
 
-Cluster: testfix-TwoTrackRecordingHarness
+Cluster: testfix-TwoTrackRecordingHarness (round 3, supersedes rounds 1-2)
 
 ## Verdict and decision
 
-FIXED (round 2). The defect is in the test harness pacing, not in the product.
-The product's drop-newest ring overflow is specified behaviour
-(`include/RecordRingBuffer.h:101-117`, `docs/specs/SPEC-two-track-recording.md`
-§3.3/§4.4); the harness converted any scheduling stall into a burst that
-overflowed it, failing in the loaded promoting bar while passing alone.
+FIXED. REAL defect in the test harness, not in the product. The product's
+drop-newest ring overflow is specified behaviour (`include/RecordRingBuffer.h:101-117`,
+`docs/specs/SPEC-two-track-recording.md` section 3.3/4.4). The harness paced its
+stand-in audio thread with `sleep_until(start + k*period)` (absolute deadlines,
+`b4834f2dd0^:tests/src/core/TwoTrackRecordingHarness.cpp:328-330`). After any
+scheduling stall every missed deadline is already past, so the producer pushed
+the stall's worth of audio back to back into the finite 65536-frame ring and
+overflowed it, which fails the exact frame checks. It only showed in the loaded
+promoting bar.
 
-Round 1 latched the producer per-block on recording. Review correctly
-rejected it on three grounds, each addressed here:
+Round 3 changes the approach after the round-2 review (round 2's virtual
+schedule, warm-up latch and `LMMS_TESTING` writer-gate hooks are all removed):
 
-1. **test-proves-nothing:** r1 passed with the harness change reversed because
-   the stall was external (SIGSTOP). Now the registered test drives the stall
-   itself: Phase A parks both writers at a new `LMMS_TESTING` gate
-   (`TrackRecorder::pauseWritersForTesting/releaseWritersForTesting/
-   parkWhileWritersHeldForTesting`, `include/TrackRecorder.h`,
-   `src/core/audio/TrackRecorder.cpp`) after a drain latch (writers caught
-   up, `recorded==pushed`), then pushes under a bounded-lead producer driven
-   by an injected virtual device schedule (`DeviceSchedule`, 2 s virtual
-   stall at block 96). Burst pacing (the original defect) overflows the
-   parked ring deterministically: mutation run EXIT=1, overflow=512,
-   12 checks failed (`logs/test-15-red-v3.log`). Healthy: lead 16896 ≤
-   16384+512, overflow 0, all samples exact.
-2. **weakened-check:** r1's per-block recording latch removed independent
-   producer pressure. Phase B keeps it: writers free, producer at device
-   rate (virtual schedule, no wall clock) with 16384-frame lead (32 blocks
-   in flight per route, quarter ring) — plus recorded-but-not-journalled lag
-   sampled > 0 (8192 observed), proving no serialisation on commits. All
-   exact assertions unchanged (header, counts, per-sample ≤½ LSB, FNV digest).
-3. **crash-or-data-loss:** r1 hung under write failure (`ulimit -f 16` →
-   timeout 124) because `recorded` never reaches `pushed` after failed
-   writes. Now the drain latch, both lead loops, and the post-loop release
-   all break on `writeErrorCount()>0`/overflow and release the gate, so the
-   capture terminates as reported failures: same `ulimit` command → EXIT=1,
-   `RESULT: FAIL - 23 check(s) failed`, no hang (`logs/writeerr-6.log`;
-   r1 behaviour reproduced this session at EXIT=124 before the fix).
+- `tests/src/core/BlockPacer.h` (new, header-only, clock-injected):
+  `BlockPacer<Source>::waitForSlot()` sleeps to `next`, then books
+  `next = max(next + period, now)`. A stall costs one late block and the
+  schedule restarts from the wake-up time. No allocation, no lock.
+- `tests/src/core/TwoTrackRecordingHarness.cpp`:
+  - `selfTestPacer()` drives the same `BlockPacer` type against a `FakeClockSource`
+    with a scripted 2 s stall at block 20 of 188 and asserts at most 1 late block
+    and at most 1 back-to-back release afterwards; the old absolute-deadline formula
+    runs through the same fake as a negative control and must burst >= 90 blocks.
+  - `produceCapture()` is again an independent real-time-rate producer through the
+    real `MultiTrackRecorder::processInput` (device-rate ring/writer pressure is
+    preserved; it never waits on the writers), now using `BlockPacer` with the real
+    `SteadyClockSource`. `TotalFrames` = 96000 is not a multiple of 512 (187.5 blocks).
+  - `recorderFailed()` stops the producer as soon as either route reports a write
+    error or a ring overflow, so a failed disk write ends the run with the existing
+    exact-check failures instead of hanging.
+- `include/TrackRecorder.h` and `src/core/audio/TrackRecorder.cpp` are byte-identical
+  to their state before round 2 (`git diff b4834f2dd0^ -- include/TrackRecorder.h
+  src/core/audio/TrackRecorder.cpp` is empty): the writer-gate hooks are reverted.
+- `tests/fork-sources.txt` and `tests/all-sources.txt` register `BlockPacer.h`.
+  `tests/upstream-modifications.txt` already lists the harness .cpp.
 
-Product change is test-seam-only (`LMMS_TESTING`-gated, mirroring
-`failNextWriterThreadStartForTesting`); shipping code paths unchanged
-(`park...` extracted to keep `writerLoop` CCN ≤ 10 — gate initially flagged
-CCN 11, fixed). No commands, no undo surface, nothing new on the audio thread.
+## Evidence (logs in /home/kruzzzzy/.config/kads/zene/state/runs/testfix-TwoTrackRecordingHarness.r3/logs)
+
+- Green build: `cmake --build build --target TwoTrackRecordingHarness -j4` EXIT=0 (`build-1-green.log`)
+- Green test: `cd build/tests && ctest -R '^TwoTrackRecordingHarness$' --output-on-failure` EXIT=0 (`test-1-green.log`)
+  Self-test output: `non-bursting pacer : late=1 back-to-back=1`, `absolute deadlines : late=168 back-to-back=167 (negative control)`.
+- RED (pacer reversed to `m_next = m_next + m_period;`, `fix.patch` = the fix):
+  build EXIT=0 (`build-2-red.log`); same ctest command EXIT=8 (`test-2-red.log`):
+  `late=168 back-to-back=167`, `[FAIL] pacer: a 2 s stall leaves at most one late block`,
+  `[FAIL] pacer: a 2 s stall releases at most one block back to back`.
+  The failure is driven entirely inside the registered test (fake clock, no signal, no sleep).
+- GREEN again: `git apply fix.patch` EXIT=0, rebuild EXIT=0 (`build-3-green.log`), ctest EXIT=0 (`test-3-green.log`).
+- Write-error path: `cd build; trap "" XFSZ; ulimit -f 16; timeout 60s tests/TwoTrackRecordingHarness`
+  EXIT=1, `RESULT: FAIL - 10 check(s) failed` (`writeerr-1.log`); r2 reproduced EXIT=124 (hang) under the same limit
+  in the review. The producer exits on `writeErrorCount() > 0`, so the harness terminates with a failure.
+- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, no FAIL (`feature-1.log`).
+- Family (built with the reverted TrackRecorder): `cmake --build build --target RecordRingBufferTest RecordingCrashLossTest RecordingRealtimeTest RecordingPassTest -j4` (`build-4-family.log`); `ctest -R '^(RecordRingBufferTest|RecordingCrashLossTest|RecordingRealtimeTest|RecordingPassTest|TwoTrackRecordingHarness)$'` 5/5 Passed (`test-4-family.log`). Exit codes were reported by the delegate; the pass lines were read from the log by me.
 
 ## Self-check
 
-- FAILS without fix / PASSES with it: wall-clock burst mutation in Phase A
-  (writers parked, gate released only after burst) → EXIT=1 overflow=512
-  (`logs/test-15-red-v3.log`); healthy → EXIT=0 (`logs/test-20-final-green.log`).
-  Whole-patch reversal (`git apply -R fix.patch`, the reviewer's procedure):
-  reverted harness passes alone (expected — it contains no stall driver),
-  restored passes; the *pacing* reversal that matters is the burst mutation
-  above, which is the original defect reintroduced inside the new scenario.
-- Deterministic: injected virtual clock + writer gate latch + drain latch on
-  recorder atomics. No wall-clock sleeps in capture paths (the only sleep is
-  the writer gate's 1 ms park poll, the same idiom as the writer's existing
-  2 ms idle sleep). 12/12 parallel EXIT=0. TSan does not run on this box.
-- Cause complete: checked siblings — unavailable-route section unchanged;
-  `verifyTrack` drains via `disarmAll` before counting (Phase A verification
-  initially raced writers: recorded=81920/98304, fixed by disarm-first);
-  `RecordingCrashLossTest` already uses recording latch (different contract:
-  crash-loss bound, not overflow). `writerLoop` gate extracted to helper for
-  CCN; `#endif // LMMS_TESTING` form satisfies check-namespace gate.
-- No collateral: shipping behaviour byte-identical (gate compiled only under
-  `LMMS_TESTING`, defined for `lmmsobjs`+tests). Old saves unaffected (no
-  format change). Family 8/8 EXIT=0 (`logs/test-17-family2.log`).
-- Gates: `feature_check.py` EXIT=0 PASS all 8 (`logs/gates-4.log`) after
-  CCN + namespace fixes (initial FAILs recorded in `logs/gates-1.log`,
-  `logs/gates-2.log`).
+- Test fails with the product change reverted and passes with it: the fix lives in
+  `BlockPacer.h`; reversed -> ctest EXIT=8, restored -> EXIT=0 (above). The red run builds and fails on
+  its behaviour assertions (not on a missing helper).
+- Deterministic: the stall is scripted on `FakeClockSource` (virtual time, `sleepUntil` jumps time); no
+  wall-clock sleeps, no signals, no thresholds on elapsed time. The real-clock producer only supplies pacing
+  and its pass/fail checks are the exact frame/digest ones, never a time bound.
+- Fix at the cause and complete: the only absolute-deadline pacing in this harness was this one loop.
+  An fff search for `sleep_until` over `tests/src/core/Record*` this session finds no use in the sibling
+  recording tests (`RecordingCrashLossTest.cpp:31` only mentions it in a comment about the old version).
+  Product code is untouched relative to base.
+- No collateral damage: only test files and test-source lists changed; no product behaviour, saved data
+  or limits touched. The earlier writer-gate hooks (LMMS_TESTING only) are reverted.
+- Realtime: the pacer is allocation-free and the existing allocation probe still reports 0 allocations on
+  the producer thread; no control commands added.
 
-## Commands run (r2 logs)
+## Other findings
 
-- Normal: `ctest -R TwoTrackRecordingHarness` EXIT=0 (`logs/test-20-final-green.log`)
-- RED mutation (burst pacing): EXIT=1 overflow=512 (`logs/test-15-red-v3.log`)
-- Write-error: `trap "" XFSZ; ulimit -f 16; timeout 30s build/tests/TwoTrackRecordingHarness` EXIT=1 (`logs/writeerr-6.log`); r1 under same: EXIT=124 (reproduced at session start)
-- Family (8 tests incl. zene rebuild): EXIT=0 (`logs/test-17-family2.log`)
-- 4b: `git diff > fix.patch`/`git apply -R` EXIT=0, rebuild EXIT=0, reverted direct EXIT=0 (no stall driver); `git apply` EXIT=0, ctest EXIT=0 (`logs/test-19-restored.log`)
-- Gates EXIT=0 (`logs/gates-4.log`)
+None.
+
+Delegation: Haiku built and ran the recording test family (family build and ctest run); I wrote the design, code,
+red/green proof and this report myself.
