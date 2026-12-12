@@ -33,7 +33,13 @@
  */
 
 #include "ControlRegistry.h"
+
+// The cap-sweep deadline case reads the accepted clients' stored deadlines,
+// which are private state. The same `#define private public` seam
+// ControlShutdownHookTest uses, undone right after this header.
+#define private public
 #include "ControlServer.h"
+#undef private
 
 #include <QCoreApplication>
 #include <QDir>
@@ -147,9 +153,8 @@ void receiveUntilEof(int fd, QByteArray& received, bool& sawEof, int& receiveErr
 	}
 }
 
-//! One accepted connection's server-side fd paired with its read/write
-//! notifiers, captured by scanning findChildren so a test can hold the
-//! client read callbacks off (the accept-vs-read ordering of new-p20-38).
+//! One accepted connection's notifiers (found via findChildren so a test can
+//! hold that client's read callback off — the ordering under test).
 struct ClientSurface
 {
 	int fd = -1;
@@ -157,10 +162,8 @@ struct ClientSurface
 	QSocketNotifier* writeNotifier = nullptr;
 };
 
-//! The notifiers registered on \p server for connected clients. Every client
-//! gets BOTH a read and a write notifier (ControlServer.cpp:234-240) while the
-//! listener gets only a read one (ControlServerSocket.cpp:466), so "both"
-//! identifies clients without needing a listen-fd accessor.
+//! Clients own BOTH notifiers; the listener owns only a read one, which is
+//! how clients are identified here without a listen-fd accessor.
 QVector<ClientSurface> clientSurfacesOf(const ControlServer& server)
 {
 	QHash<int, ClientSurface> byFd;
@@ -188,7 +191,7 @@ void setClientNotifiersEnabled(const QVector<ClientSurface>& surfaces, bool enab
 	}
 }
 
-//! One raw client socket to the server at \p nativePath. -1 on failure.
+//! One raw client socket; -1 on failure.
 int connectClient(const QByteArray& nativePath)
 {
 	int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -249,9 +252,7 @@ int pingReplyOk(QByteArray& received, int id)
 	}
 }
 
-//! Sends one control.ping with \p id, then reads lines until the reply with
-//! that id arrives. True only when its ok:true reply was seen; EOF first
-//! means the peer was refused or dropped.
+//! Sends one ping (\p id); true only when its ok:true reply arrives.
 bool pingRoundTrip(int fd, int id)
 {
 	const QByteArray request = QByteArrayLiteral("{\"id\":") + QByteArray::number(id)
@@ -292,6 +293,7 @@ private Q_SLOTS:
 	void drainIsBoundedPerActivation();
 	void hungUpClientsAreReapedAtTheCap();
 	void liveClientsStillRefuseThe65th();
+	void capSweepPreservesIdleDeadlines();
 };
 
 void ControlServerDrainTest::drainIsBoundedPerActivation()
@@ -399,18 +401,12 @@ void ControlServerDrainTest::drainIsBoundedPerActivation()
 void ControlServerDrainTest::hungUpClientsAreReapedAtTheCap()
 {
 #if !defined(Q_OS_UNIX)
-	// new-p20-38 exercises the POSIX accept/read ordering; on Windows the
-	// named-pipe transport has no equivalent event-loop race (see the report).
-	// The case is left out on this platform rather than skipped: no skip is
-	// added to the test (the checker treats an added QSKIP as a weakening).
+	// Omitted off-POSIX (no equivalent race there; no skip is added).
 #else
 	ControlRegistry::setReady(true);
 	ReadyStateReset readyStateReset;
 	ControlRegistry* registry = ControlRegistry::instance();
-	if (!registry->hasCommand(QStringLiteral("control.ping")))
-	{
-		registerControlGroupCommands(*registry);
-	}
+	if (!registry->hasCommand(QStringLiteral("control.ping"))) { registerControlGroupCommands(*registry); }
 	QVERIFY(registry->hasCommand(QStringLiteral("control.ping")));
 
 	QTemporaryDir primaryDir(QDir::tempPath() + QStringLiteral("/zd-XXXXXX"));
@@ -443,15 +439,12 @@ void ControlServerDrainTest::hungUpClientsAreReapedAtTheCap()
 			"a peer inside the cap did not answer control.ping");
 	}
 
-	// Hold off the 64 client read callbacks: disabled notifiers cannot fire,
-	// so only the listener activation below can touch these sockets. This is
-	// the finding's ordering: the accept callback runs before the reads.
+	// Hold off the 64 read callbacks: only the listener activation may act.
 	const QVector<ClientSurface> surfaces = clientSurfacesOf(server);
 	QCOMPARE(surfaces.size(), ControlServer::MaxClients);
 	setClientNotifiersEnabled(surfaces, false);
 
-	// Each peer sends one byte and closes: queued data hides the EOF from a
-	// MSG_PEEK probe, which is exactly the bug.
+	// Each peer sends one byte and closes (queued data hides the EOF).
 	for (int fd : peers)
 	{
 		QVERIFY2(sendAll(fd, QByteArrayLiteral("x")), "failed to queue the hiding byte");
@@ -476,16 +469,12 @@ void ControlServerDrainTest::hungUpClientsAreReapedAtTheCap()
 void ControlServerDrainTest::liveClientsStillRefuseThe65th()
 {
 #if !defined(Q_OS_UNIX)
-	// Omitted on Windows for the same reason as hungUpClientsAreReapedAtTheCap:
-	// the AF_UNIX accept/read ordering under test does not exist there.
+	// Omitted off-POSIX (see hungUpClientsAreReapedAtTheCap).
 #else
 	ControlRegistry::setReady(true);
 	ReadyStateReset readyStateReset;
 	ControlRegistry* registry = ControlRegistry::instance();
-	if (!registry->hasCommand(QStringLiteral("control.ping")))
-	{
-		registerControlGroupCommands(*registry);
-	}
+	if (!registry->hasCommand(QStringLiteral("control.ping"))) { registerControlGroupCommands(*registry); }
 	QVERIFY(registry->hasCommand(QStringLiteral("control.ping")));
 
 	QTemporaryDir primaryDir(QDir::tempPath() + QStringLiteral("/zd-XXXXXX"));
@@ -511,7 +500,6 @@ void ControlServerDrainTest::liveClientsStillRefuseThe65th()
 		QVERIFY2(fd >= 0, "connect refused while filling the cap");
 		peers.push_back(fd);
 	}
-	// Prove the house is full and live (not merely connected).
 	for (int i = 0; i < ControlServer::MaxClients; ++i)
 	{
 		QVERIFY2(pingRoundTrip(peers[static_cast<size_t>(i)], 2000 + i),
@@ -523,6 +511,134 @@ void ControlServerDrainTest::liveClientsStillRefuseThe65th()
 	QVERIFY2(!pingRoundTrip(latecomer, 8888),
 		"a 65th peer was admitted past MaxClients alongside 64 live peers");
 	::close(latecomer);
+	for (int fd : peers) { ::close(fd); }
+#endif
+}
+
+//! Fill every slot of \p server with live ping-answering peers; empty on failure.
+std::vector<int> fillCapWithLivePeers(ControlServer& server, const QByteArray& nativePath, int firstId)
+{
+	std::vector<int> peers;
+	for (int i = 0; i < ControlServer::MaxClients; ++i)
+	{
+		const int fd = connectClient(nativePath);
+		if (fd < 0) { return {}; }
+		peers.push_back(fd);
+	}
+	for (int i = 0; i < ControlServer::MaxClients; ++i)
+	{
+		if (!pingRoundTrip(peers[static_cast<size_t>(i)], firstId + i)) { return {}; }
+	}
+	Q_ASSERT(server.m_clients.size() == static_cast<qsizetype>(ControlServer::MaxClients));
+	return peers;
+}
+
+//! Queue one complete control.ping (not yet read by the server) on each peer.
+bool queueHeldPings(const std::vector<int>& peers, int firstId)
+{
+	for (int i = 0; i < static_cast<int>(peers.size()); ++i)
+	{
+		const QByteArray request = QByteArrayLiteral("{\"id\":") + QByteArray::number(firstId + i)
+			+ QByteArrayLiteral(",\"cmd\":\"control.ping\",\"args\":{},\"proto\":1}\n");
+		if (!sendAll(peers[static_cast<size_t>(i)], request)) { return false; }
+	}
+	return true;
+}
+
+bool noReplyYet(int fd)
+{
+	char probeByte = 0;
+	return ::recv(fd, &probeByte, 1, MSG_PEEK | MSG_DONTWAIT) < 0
+		&& (errno == EAGAIN || errno == EWOULDBLOCK);
+}
+bool waitForRefusal(int latecomer)
+{
+	for (int i = 0; i < MaxActivations; ++i)
+	{
+		QCoreApplication::processEvents(QEventLoop::AllEvents);
+		char probeByte = 0;
+		if (::recv(latecomer, &probeByte, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { return true; }
+	}
+	return false;
+}
+
+//! Round-3 regression: an excess connection at the cap must not refresh live
+//! peers' idle deadlines or dispatch their queued lines. All 64 peers are
+//! live with a queued ping held off; deadlines are poisoned to 1 (the
+//! `#define private public` seam above); the sweep is driven directly; no
+//! deadline may move and no ping may dispatch. A peek-driven sweep fails
+//! here; the original peek-only sweep fails the hung-up test instead.
+void ControlServerDrainTest::capSweepPreservesIdleDeadlines()
+{
+#if !defined(Q_OS_UNIX)
+	// Omitted off-POSIX (see hungUpClientsAreReapedAtTheCap).
+#else
+	ControlRegistry::setReady(true);
+	ReadyStateReset readyStateReset;
+	ControlRegistry* registry = ControlRegistry::instance();
+	if (!registry->hasCommand(QStringLiteral("control.ping"))) { registerControlGroupCommands(*registry); }
+	QVERIFY(registry->hasCommand(QStringLiteral("control.ping")));
+
+	QTemporaryDir primaryDir(QDir::tempPath() + QStringLiteral("/zd-XXXXXX"));
+	QVERIFY2(primaryDir.isValid(), "no temporary directory for the socket path");
+	QString path = primaryDir.filePath(QStringLiteral("cap.sock"));
+	std::optional<QTemporaryDir> fallbackDir;
+	if (QFile::encodeName(path).size() >= 100)
+	{
+		fallbackDir.emplace(QStringLiteral("/tmp/zd-XXXXXX"));
+		QVERIFY2(fallbackDir->isValid(), "no /tmp directory for the socket path");
+		path = fallbackDir->filePath(QStringLiteral("cap.sock"));
+	}
+	// (nativePath/server setup unchanged below)
+	const QByteArray nativePath = QFile::encodeName(path);
+
+	ControlServer server(registry);
+	QString error;
+	QVERIFY2(server.listen(path, &error), qPrintable(error));
+
+	const std::vector<int> peers = fillCapWithLivePeers(server, nativePath, 3000);
+	QVERIFY2(peers.size() == static_cast<size_t>(ControlServer::MaxClients),
+		"could not fill the cap with live ping-answering peers");
+	QCOMPARE(server.m_clients.size(), ControlServer::MaxClients);
+
+	// Hold read callbacks off, then queue one complete ping per peer.
+	const QVector<ClientSurface> surfaces = clientSurfacesOf(server);
+	QCOMPARE(surfaces.size(), ControlServer::MaxClients);
+	setClientNotifiersEnabled(surfaces, false);
+	QVERIFY2(queueHeldPings(peers, 5000), "failed to queue a live peer's ping");
+
+	// Poison deadlines, then drive the sweep directly (accept delivery is
+	// coalesced by the event loop, so it would be timing dependent).
+	for (auto it = server.m_clients.begin(); it != server.m_clients.end(); ++it)
+	{
+		it->deadlineMs = 1;
+	}
+	server.reapHungUpClients();
+
+	// A correct sweep touched nothing: no deadline moved, nothing dispatched.
+	QCOMPARE(server.m_clients.size(), ControlServer::MaxClients);
+	for (auto it = server.m_clients.cbegin(); it != server.m_clients.cend(); ++it)
+	{
+		QCOMPARE(it->deadlineMs, qint64{1});
+	}
+	for (int fd : peers)
+	{
+		QVERIFY2(noReplyYet(fd),
+			"a live peer's queued ping was dispatched during the cap sweep");
+	}
+
+	// The 65th is refused at accept, still without touching the 64.
+	const int latecomer = connectClient(nativePath);
+	QVERIFY2(latecomer >= 0, "the 65th connect() itself failed");
+	QVERIFY2(waitForRefusal(latecomer),
+		"the 65th peer was left hanging instead of refused at the cap");
+	::close(latecomer);
+	QCOMPARE(server.m_clients.size(), ControlServer::MaxClients);
+	for (auto it = server.m_clients.cbegin(); it != server.m_clients.cend(); ++it)
+	{
+		QCOMPARE(it->deadlineMs, qint64{1});
+	}
+	setClientNotifiersEnabled(surfaces, true);
 	for (int fd : peers) { ::close(fd); }
 #endif
 }

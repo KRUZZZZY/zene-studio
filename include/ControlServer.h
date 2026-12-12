@@ -189,6 +189,16 @@ private:
 	void postEventFlush(int fd, quint64 connection);
 	//! BUGS 11.31: at the client cap, drop the peers whose sockets report they have hung up.
 	void reapHungUpClients();
+	//! new-p20-38 (round 3): true when fd's peer has hung up, detected without
+	//! reading it (poll HUP/ERR, plus the old peek==0/fatal-error test for
+	//! EOF-with-no-data portability). Live peers — idle or with queued data —
+	//! are never candidates, so the sweep never reads or refreshes them.
+	bool hangupCandidate(int fd) const;
+	//! new-p20-38: drive one hangup candidate to removal through the normal
+	//! readable handler, looping while each pass makes progress (consumes
+	//! queued bytes or transitions to draining) so draining/over-cap tails
+	//! are fully reaped within the accept activation.
+	void processHungUpClient(int fd);
 	//! Hand one whole reply line to \p fd: write what the socket takes now and
 	//! queue the tail for onClientWritable. Returns false ONLY when the peer is
 	//! gone (a real write error) - a full socket buffer is not an error, and a
