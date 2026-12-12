@@ -78,14 +78,17 @@ QJsonObject entryWith(const QJsonArray& list, const QString& key, const QString&
 struct LateMaker
 {
 	bool armed = false;
-	void arm()
+	//! @return the injected duration (0 when not armed), so a case can assert the period reports it.
+	std::uint32_t arm()
 	{
-		if (!armed) { return; }
+		if (!armed) { return 0; }
 		armed = false;
 		AudioEngine* engine = Engine::audioEngine();
 		const auto periodMicros = static_cast<std::uint32_t>(
 			std::uint64_t{1000000} * engine->framesPerPeriod() / engine->outputSampleRate());
-		engine->profiler().setPeriodMicrosForTesting(periodMicros * 3);
+		const std::uint32_t injected = periodMicros * 3;
+		engine->profiler().setPeriodMicrosForTesting(injected);
+		return injected;
 	}
 };
 
@@ -212,8 +215,10 @@ private slots:
 		const std::uint64_t before = log.count();
 		QCOMPARE(Engine::getSong()->getPlayPos(Song::PlayMode::Song).getTicks(), at);
 		m_late.armed = true;
-		m_late.arm();
+		const std::uint32_t injected = m_late.arm();
+		QVERIFY(!m_late.armed);
 		render(1);
+		QCOMPARE(Engine::audioEngine()->profiler().lastPeriodMicros(), injected);
 		Engine::getSong()->stop();
 		QVERIFY2(log.count() > before, "the late period was not counted");
 

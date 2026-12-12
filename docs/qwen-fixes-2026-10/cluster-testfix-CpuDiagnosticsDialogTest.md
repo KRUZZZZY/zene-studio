@@ -157,8 +157,13 @@ gets when `BUILD_TESTING` is on, `tests/CMakeLists.txt:12-14`):
   in the dialog exactly as before. `<chrono>` is no longer included; no `steady_clock` remains in
   the file.
 - `tests/src/core/TrackSynthesisLoadTest.cpp`: the sibling's `LateMaker::spin()` (the same
-  busy-wait) now arms the same seam; its cases, assertions and allocation count are unchanged,
-  and the family passes.
+  busy-wait) now arms the same seam via `LateMaker::arm()`, which returns the injected micros;
+  `aLatePeriodIsMarkedAtItsSongPosition` keeps its `QVERIFY(!m_late.armed)` (restored in round 3 —
+  round 2 had dropped it when the spin moved, which the external weakening check rightly flagged)
+  and adds `QCOMPARE(profiler().lastPeriodMicros(), injected)` after `render(1)`, mirroring
+  `CpuDiagnosticsDialogTest.cpp:143`, plus the mark's existing `took_us > period_us` and
+  `percent > 100` assertions. Nothing is weakened: every round-1/round-2 assertion on this surface
+  is present, and two are added.
 
 | Step (r2 logs) | Command | EXIT |
 | --- | --- | --- |
