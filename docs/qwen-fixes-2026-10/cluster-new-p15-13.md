@@ -92,13 +92,42 @@ Log folder: /home/kruzzzzy/.config/kads/zene/state/runs/new-p15-13.r1/logs
 - `sha256sum` of evidence files → EXIT=0 (hashes in proof.json)
 
 ## Self-check
-- Decision with evidence: FALSE-POSITIVE, cited above with file:line for every load-bearing claim. ✓
-- Regression test: added `aDeletedTracksAssignmentIsNeverReported`; fails without the destructor scrub (mutation B, test-6.log EXIT=8) and passes with it (test-5/test-7.log EXIT=0). Deterministic — no sleeps or races; dummy client, synchronous calls. ✓
-- Fix at the cause / completeness: no product bug exists in the reported scenario, so no product fix. Checked every caller/sibling of the reported sink: `subscribeAssignment` (MidiReconnect.cpp:91), `boundPortOf` (Shared.h:206), both `remember` call sites (MidiPort.cpp:411/:438) — all owner-memory. ✓
-- No collateral damage: zero product/files changed except one test function; saved data, projects, undo, audio thread untouched. `git status` shows only the test file (+ this report) modified. ✓
-- Realtime/undo/commands: no product change; no new control commands. ✓
-- Registration/gates: test file already registered (`tests/CMakeLists.txt:184`, `tests/fork-sources.txt:2893`); feature_check all PASS (gates-1.log EXIT=0). ✓
-- submit_check.py: run after commit; its PASS/FAIL/ASK output is answered here with evidence (see follow-up run recorded below once executed).
+Answers to the five ASK items from `submit_check.py` (submit-1.log, RESULT: PASS), each with evidence:
+
+1. "The regression test FAILS with your product change reverted and PASSES with it (exit codes)." —
+   There is no product change to revert (verdict FALSE-POSITIVE, zero product files changed). Sensitivity
+   was proven by mutation instead: with the pre-existing `MidiPort` destructor scrub temporarily removed
+   (both the model-unsubscribe lines and the `forgetPort` line), `aDeletedTracksAssignmentIsNeverReported`
+   FAILs deterministically (`test-6.log` line 12, ctest EXIT=8) and the following slot SIGSEGVs inside
+   `assignmentJson`/`enginePortId` (test-6.log lines 221-229). With the scrub in place the same tests PASS
+   (test-5.log EXIT=0, test-7.log EXIT=0). Removing only the `forgetPort` backstop still passes (test-3.log),
+   proving the unsubscribe path alone also scrubs.
+2. "The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses)." —
+   Deterministic. Seam: `Engine::init(true)` dummy MIDI client (raw, lists no ports); the test subscribes,
+   deletes and invokes `midi.reconnect_status` synchronously on the QtTest thread. No timers, sleeps,
+   threads or injected timestamps; the only asynchronous element is none — `ControlRegistry::invoke` runs
+   the handler on the UI thread synchronously in this harness.
+3. "The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent." —
+   No product caller/sibling was changed. Every consumer of `MidiReconnectAssignment::port` was audited and
+   relies on the same owner-memory scrub invariant, which holds for all production paths:
+   `enginePortId` sink (Shared.h:174), `subscribeAssignment` (MidiReconnect.cpp:91), `boundPortOf`
+   (Shared.h:206), and both `remember` call sites (MidiPort.cpp:411/:438) record only into the port's own
+   client's memory. The one non-owner path found (`rebindClientForTest`, MidiPort.cpp:631) is test-seam only
+   and is listed under "Other findings" as a follow-up, not silently absorbed here.
+4. "No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it." —
+   No product code changed at all (one test function added); no limits or checks added; save/load, undo and
+   the audio thread are untouched by construction.
+5. "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it." —
+   FALSE-POSITIVE. Showing code: destructor scrub `src/core/midi/MidiPort.cpp:140` (+ unsubscribe path
+   `:135-136`→`:102-105`→`:449-482`→`:415`/`:442`), erase at `src/core/midi/MidiReconnect.cpp:178`, owner
+   remember at `MidiPort.cpp:411`/`:438`, same-client reporting at
+   `src/core/ControlCommandsMidiReconnectShared.h:92`, track-port client at `src/tracks/InstrumentTrack.cpp:57`,
+   threading contract at `include/MidiReconnect.h:97`. History: scrub introduced in 26b3371865 (2026-09-14),
+   already present at reported revision b9ab2824 (2026-10-19), ancestor check EXIT=0 — hence FALSE-POSITIVE,
+   not ALREADY-FIXED.
+- Registration/gates: test file already registered (`tests/CMakeLists.txt:184`, `tests/fork-sources.txt:2893`);
+  feature_check all PASS (gates-1.log and gates-2.log, EXIT=0).
+- submit_check.py: RESULT: PASS (submit-1.log, EXIT=0); the five ASK items are answered above.
 
 ## Other findings (not fixed here; follow-ups)
 1. `MidiPort::rebindClientForTest` (`src/core/midi/MidiPort.cpp:631`) switches `m_midiClient` without `forgetPort` on the old client. If a port with remembered assignments is rebound and later destroyed, the old client's memory keeps a dangling pointer (the one real orphan path). Test-seam only today (exported via `LMMS_EXPORT`, `include/MidiPort.h:166`; current test users rebind before subscribing). Narrow follow-up: call `m_midiClient->reconnect().forgetPort(this)` before the switch, with a MidiReconnectTest case (subscribe on client A, rebind to B, destroy, assert A's assignments empty — deterministic size check).
