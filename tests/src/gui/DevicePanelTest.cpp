@@ -1372,6 +1372,39 @@ private slots:
 		delete track;
 	}
 
+	//! new-p17-53: an instrument has no bypass of its own (DeviceCardState.h: "an instrument has no bypass, A/B or
+	//! latency of its own here"), so its card rightly reports enabled and no power button exists to bypass it;
+	//! plugin.bypass refuses "inst" before any state changes (ControlDeviceSupport.cpp resolveControlEffect).
+	void anInstrumentCardReportsEnabledAndHasNoBypass()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		DevicePanel panel;
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<DeviceCard*> shown = shownChildren<DeviceCard>(&panel);
+		QVERIFY2(!shown.isEmpty(), "the instrument's card was not drawn");
+		QCOMPARE(shown.first()->spec().plugin, QStringLiteral("inst"));
+		QVERIFY(shown.first()->spec().effect == nullptr);
+		QVERIFY(childNamed<QToolButton>(shown.first(),
+			QStringLiteral("Switch %1 on or off").arg(shown.first()->spec().title)) == nullptr);
+		const QJsonArray drawn = cards(panel);
+		QVERIFY(!drawn.isEmpty());
+		const QJsonObject first = drawn.first().toObject();
+		QCOMPARE(first.value(QStringLiteral("plugin")).toString(), QStringLiteral("inst"));
+		QVERIFY(first.value(QStringLiteral("enabled")).toBool());
+		QVERIFY(!first.value(QStringLiteral("state")).toObject().value(QStringLiteral("bypassed")).toBool());
+		QVERIFY(!run(QStringLiteral("plugin.bypass"), {{QStringLiteral("target"), control::trackIdOf(track)},
+			{QStringLiteral("plugin"), QStringLiteral("inst")}, {QStringLiteral("bypass"), true}}).ok);
+		QVERIFY(cards(panel).first().toObject().value(QStringLiteral("enabled")).toBool());
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
 	//! Theme 12: a device added redraws the panel in place - the cards already there are the same widgets - and a card
 	//! says its state in words: "Bypassed" once bypassed, the A/B slot heard once one is stored.
 	void theCardsStayInPlaceAndSayTheirState()
