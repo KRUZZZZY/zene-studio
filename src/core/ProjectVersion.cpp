@@ -169,8 +169,10 @@ int ProjectVersion::compare(const ProjectVersion & a, const ProjectVersion & b, 
 		bIsNumeric &= !labelB.startsWith("-");
 		// If only one identifier is numeric, that one is smaller
 		if (aIsNumeric != bIsNumeric){ return aIsNumeric ? -1 : 1; }
-		// If both are numeric, compare as numbers
-		if (aIsNumeric && bIsNumeric){ return numA - numB; }
+		// If both are numeric, compare as numbers. Subtracting them could
+		// overflow: toInt accepts a leading space and a sign, so a label such as
+		// " -2147483648" is INT_MIN and the difference leaves the int range.
+		if (aIsNumeric && bIsNumeric){ return compareIdentifiers(numA, numB); }
 		// Otherwise, compare lexically
 		return labelA.compare(labelB);
 	}

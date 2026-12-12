@@ -168,6 +168,27 @@ private slots:
 		QVERIFY(ProjectVersion("2.999999999999.0").isValid());
 	}
 
+	//! A negative prerelease component is a parsed int: QString::toInt accepts a
+	//! leading space and a sign, so " -2147483648" is the minimum int and the
+	//! startsWith("-") guard does not stop it. Comparing it with INT_MAX must not
+	//! subtract the two components, which overflows a signed int and reports the
+	//! smaller version as the bigger one.
+	void negativeComponentComparisonDoesNotOverflow()
+	{
+		using namespace lmms;
+
+		const ProjectVersion lowest("1.0.0-alpha. -2147483648");
+		const ProjectVersion highest("1.0.0-alpha. 2147483647");
+		QVERIFY(lowest < highest);
+		QVERIFY(highest > lowest);
+		// The reported input is read as a prerelease segment, not a negative
+		// MAJOR, so it does not reach the component comparison at all.
+		QVERIFY(ProjectVersion("-2147483648.0.0") < "1.0.0");
+		// A comparison that does not look at labels is unchanged.
+		QVERIFY(ProjectVersion("1.0.0-alpha. -2147483648",
+			ProjectVersion::CompareType::Release) == "1.0.0");
+	}
+
 	//! (task #594) A <session> block round-trips every ClipSlot and Scene
 	//! field without loss, and re-serialising the loaded model is
 	//! byte-identical.
