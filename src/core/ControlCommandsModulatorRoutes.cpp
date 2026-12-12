@@ -38,6 +38,7 @@
 
 #include <cmath>
 #include <functional>
+#include <limits>
 
 #include <QJsonObject>
 
@@ -149,8 +150,13 @@ QJsonObject routeSchema(bool withAddress)
 	if (withAddress)
 	{
 		properties.insert(QStringLiteral("channel"), stringProperty());
-		properties.insert(QStringLiteral("chain"), integerProperty());
-		properties.insert(QStringLiteral("effect"), integerProperty());
+		// Bounded to the int range, as rack.macro_target_add's chain/effect
+		// are: such a double is refused before the handler reads it, and
+		// modulationRouteFromArgs' own checked read stays the second guard.
+		properties.insert(QStringLiteral("chain"), integerProperty(
+			std::numeric_limits<int>::lowest(), std::numeric_limits<int>::max()));
+		properties.insert(QStringLiteral("effect"), integerProperty(
+			std::numeric_limits<int>::lowest(), std::numeric_limits<int>::max()));
 		properties.insert(QStringLiteral("parameter"), stringProperty());
 		properties.insert(QStringLiteral("per_sample"), booleanProperty());
 	}
@@ -182,6 +188,11 @@ ControlResult refusedRoute(const ModulationLayer& layer, const ModulationRoute& 
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("'channel' must be a ch-<n> id"));
+	}
+	if (route.chain < 0 || route.effect < 0)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'chain' and 'effect' must be non-negative indices"));
 	}
 	if (route.parameter.isEmpty())
 	{

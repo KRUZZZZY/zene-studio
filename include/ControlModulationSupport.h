@@ -64,7 +64,8 @@ LMMS_EXPORT QJsonObject modulationLayerJson(const ModulationLayer& layer);
 //! argument the call omits keeps the value it already had.
 LMMS_EXPORT ModulatorSource modulationSourceFromArgs(const QJsonObject& args,
 	const ModulatorSource& current, bool* shapeGiven, bool* valid);
-//! The route a target_set call describes.
+//! The route a target_set call describes. A chain/effect that is not a whole
+//! number inside the int range reads as -1, the value no valid index can be.
 LMMS_EXPORT ModulationRoute modulationRouteFromArgs(const QJsonObject& args);
 
 inline int insertModulationRouteAtIndex(ModulationLayer& layer, int modulator, int index,

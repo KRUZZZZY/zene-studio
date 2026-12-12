@@ -82,6 +82,20 @@ bool refusedNaN(const QString& id, const QJsonObject& args)
 	return run(id, args).errorKind == ControlErrorKind::InvalidArgs;
 }
 
+//! Cluster new-p23-50: the chain/effect a route built from @a chain names.
+int chainIndexFrom(double chain)
+{
+	return modulationRouteFromArgs(
+		QJsonObject{{QStringLiteral("chain"), chain}, {QStringLiteral("effect"), 0}}).chain;
+}
+
+//! Cluster new-p23-50: the chain/effect a route built from @a effect names.
+int effectIndexFrom(double effect)
+{
+	return modulationRouteFromArgs(
+		QJsonObject{{QStringLiteral("chain"), 0}, {QStringLiteral("effect"), effect}}).effect;
+}
+
 const control::ReversibilityEntry* contractRow(const QString& id)
 {
 	return control::ReversibilityTable::instance().lookup(id);
@@ -624,6 +638,79 @@ private slots:
 		QVERIFY2(!unresolved.errorMessage.contains(QStringLiteral("'depth'")),
 			qPrintable(unresolved.errorMessage));
 		QCOMPARE(layer().modulator(0)->routeCount(), 0);
+	}
+
+	//! Cluster new-p23-50: a fractional or non-finite chain/effect is not an
+	//! index. It must read as the -1 sentinel the bind refuses, never as the
+	//! truncated index (0.5 -> chain 0) or the garbage a cast of a NaN gives.
+	void fractionalOrNonFiniteIndicesReadAsMinusOne()
+	{
+		QCOMPARE(chainIndexFrom(kDrivenChain), kDrivenChain);
+		QCOMPARE(chainIndexFrom(0.5), -1);
+		QCOMPARE(effectIndexFrom(1.5), -1);
+		QCOMPARE(chainIndexFrom(std::numeric_limits<double>::quiet_NaN()), -1);
+		QCOMPARE(effectIndexFrom(std::numeric_limits<double>::infinity()), -1);
+	}
+
+	//! Cluster new-p23-50: a whole double past the int range cannot be cast to
+	//! an int (that conversion is undefined behaviour); it reads as -1 too,
+	//! while the int endpoints themselves pass through unchanged.
+	void indicesPastTheIntRangeReadAsMinusOne()
+	{
+		const double aboveInt = static_cast<double>(std::numeric_limits<int>::max()) + 1.0;
+		QCOMPARE(chainIndexFrom(aboveInt), -1);
+		QCOMPARE(effectIndexFrom(-1e300), -1);
+		QCOMPARE(chainIndexFrom(static_cast<double>(std::numeric_limits<int>::max())),
+			std::numeric_limits<int>::max());
+		QCOMPARE(chainIndexFrom(static_cast<double>(std::numeric_limits<int>::lowest())),
+			std::numeric_limits<int>::lowest());
+	}
+
+	//! Cluster new-p23-50: at the surface the same values are refused at the
+	//! bind - a negative index by the handler's own check, a double past the
+	//! int range by the schema's maximum - and nothing is stored. A valid
+	//! bind still works afterwards.
+	void negativeAndHugeIndicesAreRefusedAtBind()
+	{
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Kept")}}).ok);
+		QJsonObject args = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25);
+		args.insert(QStringLiteral("chain"), -1);
+		ControlResult result = run(QStringLiteral("modulator.target_set"), args);
+		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(result.errorMessage.contains(
+			QStringLiteral("'chain' and 'effect' must be non-negative")),
+			qPrintable(result.errorMessage));
+		args = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25);
+		args.insert(QStringLiteral("effect"), 1e300);
+		result = run(QStringLiteral("modulator.target_set"), args);
+		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(result.errorMessage.contains(QStringLiteral("maximum")),
+			qPrintable(result.errorMessage));
+		QCOMPARE(layer().modulator(0)->routeCount(), 0);
+		QVERIFY(run(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25)).ok);
+		QCOMPARE(layer().modulator(0)->routeCount(), 1);
+	}
+
+	//! Cluster new-p23-50: chain and effect are int indices, so their schema
+	//! bounds are the int range itself - the same bound rack.macro_target_add
+	//! declares for its chain/effect.
+	void targetSetIndicesAreSchemaBoundedToInt()
+	{
+		const ControlCommand* command = ControlRegistry::instance()->command(
+			QStringLiteral("modulator.target_set"));
+		QVERIFY(command != nullptr);
+		const QJsonObject properties = command->argsSchema.value(QStringLiteral("properties")).toObject();
+		for (const QString& name
+				: {QStringLiteral("chain"), QStringLiteral("effect")})
+		{
+			const QJsonObject property = properties.value(name).toObject();
+			QCOMPARE(property.value(QStringLiteral("minimum")).toDouble(),
+				static_cast<double>(std::numeric_limits<int>::lowest()));
+			QCOMPARE(property.value(QStringLiteral("maximum")).toDouble(),
+				static_cast<double>(std::numeric_limits<int>::max()));
+		}
 	}
 
 	//! Cluster 4802: replay the reported target_remove inverse against the same
