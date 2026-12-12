@@ -24,12 +24,15 @@
 
 #include <QtTest>
 
+#include <QByteArray>
+
 #include <memory>
 #include <stdexcept>
 
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ProjectJournal.h"
+#include "UndoHistory.h"
 
 using namespace lmms;
 
@@ -174,6 +177,121 @@ private slots:
 		QCOMPARE(transactions.size(), 1);
 		QCOMPARE(transactions.last().toObject().value(QStringLiteral("command")).toString(),
 			QStringLiteral("freeze.tracks"));
+	}
+
+private:
+	//! A snapshot policy that records what it sees inside the bracket's capture and can be made to
+	//! throw there. Restores the real UndoHistory policy on destruction, on every exit.
+	struct ScopedSnapshotPolicy final : public ProjectJournal::SnapshotPolicy
+	{
+		//! Runs inside capture(): the re-entry a plug-in saveState could make, without a plug-in.
+		std::function<void()> onCapture;
+		bool throwing = false;
+		int depth = -1;
+		int captures = 0;
+
+		explicit ScopedSnapshotPolicy(ProjectJournal* journal) { journal->setSnapshotPolicy(this); }
+		~ScopedSnapshotPolicy() override
+		{
+			if (auto* now = Engine::projectJournal()) { UndoHistory::instance().attach(now); }
+		}
+		bool capturing() const override { return true; }
+		int keepSteps() const override { return 20; }
+		qint64 keepBytes() const override { return 1 << 24; }
+		ProjectJournal::Snapshot capture() override
+		{
+			depth = ControlRegistry::runningHandlers();
+			++captures;
+			if (onCapture) { onCapture(); }
+			if (throwing) { throw std::runtime_error("expected capture failure"); }
+			return std::make_shared<const QByteArray>(QByteArray("snapshot"));
+		}
+	};
+
+	//! Register a described mutating command, run it, and restore the real snapshot policy and the
+	//! observer on exit. One helper so the two bracket-window cases share the wiring.
+	struct BracketWindow
+	{
+		ControlRegistry* registry = nullptr;
+		ProjectJournal* journal = nullptr;
+		std::unique_ptr<ScopedSnapshotPolicy> policy;
+		QStringList observed;
+
+		BracketWindow()
+		{
+			registry = ControlRegistry::instance();
+			journal = Engine::projectJournal();
+			policy = std::make_unique<ScopedSnapshotPolicy>(journal);
+			registry->setCommandObserver([this](const QString& id, const QJsonObject&) { observed.append(id); });
+		}
+		~BracketWindow()
+		{
+			registry->setCommandObserver({});
+			policy.reset();
+		}
+		ControlResult invokeMutating(const QString& id)
+		{
+			registry->registerCommand(describedCommand(id, true, id));
+			return registry->invoke(id);
+		}
+	};
+
+private slots:
+	//! cluster new-p23-55: EditBracket must run INSIDE DepthGuard. beginEdit() captures a
+	//! whole-project snapshot before the handler runs; anything that runs during that capture
+	//! (a plug-in's saveState is the re-entry-prone work in production) must see this handler
+	//! as running, or a command dispatched from there is treated as top-level: the collab tap
+	//! intercepts it, and the macro observer records it as its own edit instead of part of the
+	//! outer step.
+	void beginEditCaptureRunsAtRunningDepth()
+	{
+		BracketWindow window;
+		window.registry->clearTransactions();
+		const ControlCommand inner = describedCommand(QStringLiteral("test.edit_depth_inner"), true,
+			QStringLiteral("test.edit_depth_inner"));
+		window.registry->registerCommand(inner);
+		ControlResult nested;
+		window.policy->onCapture = [this, &window, &inner, &nested] {
+			nested = window.registry->invoke(inner.id);
+		};
+
+		const ControlResult outer = window.invokeMutating(QStringLiteral("test.edit_depth_outer"));
+
+		QVERIFY(outer.ok);
+		QVERIFY(nested.ok);
+		QCOMPARE(window.policy->captures, 1);
+		QCOMPARE(window.policy->depth, 1);
+		QCOMPARE(window.observed, QStringList{QStringLiteral("test.edit_depth_outer")});
+		const QJsonArray transactions = window.registry->transactions();
+		QCOMPARE(transactions.size(), 1);
+		QCOMPARE(transactions.last().toObject().value(QStringLiteral("command")).toString(),
+			QStringLiteral("test.edit_depth_outer"));
+	}
+
+	//! cluster new-p23-55: a capture that throws unwinds past the straight-line depth
+	//! increments. The guard must already hold them, or the leaked mutating count makes the
+	//! next top-level edit look nested and its own record is never written. The throw is
+	//! contained at dispatch, so the outer edit answers with a typed refusal.
+	void throwingCaptureRestoresDispatchDepth()
+	{
+		BracketWindow window;
+		window.policy->throwing = true;
+		window.registry->clearTransactions();
+
+		const ControlResult thrown = window.invokeMutating(QStringLiteral("test.throw_capture_outer"));
+		window.policy->throwing = false;
+		window.registry->clearTransactions();
+		window.observed.clear();
+		const ControlResult afterThrow = window.invokeMutating(QStringLiteral("test.throw_capture_after"));
+
+		QVERIFY(!thrown.ok);
+		QCOMPARE(controlErrorKindName(thrown.errorKind), QStringLiteral("refused"));
+		QVERIFY2(afterThrow.ok, qPrintable(afterThrow.errorMessage));
+		QCOMPARE(window.observed, QStringList{QStringLiteral("test.throw_capture_after")});
+		const QJsonArray transactions = window.registry->transactions();
+		QCOMPARE(transactions.size(), 1);
+		QCOMPARE(transactions.last().toObject().value(QStringLiteral("command")).toString(),
+			QStringLiteral("test.throw_capture_after"));
 	}
 };
 

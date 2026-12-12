@@ -515,7 +515,13 @@ ControlResult ControlRegistry::runHandler(
 		 *  decrement and an outer dispatch layer catches it: a leaked depth then
 		 *  silences the observer for every later top-level edit and a leaked class
 		 *  count makes the next one look nested or wrapped, so its record is never
-		 *  written. */
+		 *  written. The guard is constructed FIRST: the bracket's beginEdit() may
+		 *  capture a whole-project snapshot, and anything that runs during that
+		 *  capture (a plug-in's saveState, say) must see this handler as running
+		 *  (m_depth) and as its (mutating/wrapper) class, or it would be treated
+		 *  as a top-level edit of its own. Destruction is the reverse, so
+		 *  endEdit() runs while the depth is still held. A capture that throws
+		 *  therefore restores every count it had raised. */
 		struct DepthGuard
 		{
 			int& depth;
@@ -534,8 +540,8 @@ ControlResult ControlRegistry::runHandler(
 				wrapperDepth -= static_cast<int>(!mutating);
 			}
 		};
-		const EditBracket edit(journal, mutating, commandId);
 		DepthGuard depthGuard{m_depth, m_mutatingDepth, m_wrapperDepth, mutating};
+		const EditBracket edit(journal, mutating, commandId);
 		// A handler that throws (a file that could not be written, a plug-in that
 		// could not be loaded) becomes a TYPED control error here, in the frame
 		// that ran it - and the frame's bookkeeping below still runs.
