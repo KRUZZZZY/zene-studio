@@ -913,6 +913,7 @@ private:
 	//! taken by the render thread before the song advances (renderStageNoteSetup).
 	double m_periodStartFrame = 0.0;
 	bool m_periodSongPlaying = false;
+	LatePeriodLog::ThreadUsage m_periodStartUsage;  //!< gui-1211: the render thread's totals when the period began
 	//! Q050-074.1: the same start as a song tick (the late-period mark's position).
 	tick_t m_periodStartTick = 0;
 

@@ -104,6 +104,41 @@ class LMMS_EXPORT LatePeriodLog
 public:
 	static constexpr std::size_t Capacity = 64;
 
+	/*! gui-1211: what the render thread itself spent during a late period, so a mark says WHY it was late.
+	 *  cpuMicros close to tookMicros: the render WORK ran that long (first-note or clip-start cost);
+	 *  far below it: the thread was off the CPU - preempted (involuntarySwitches) or waiting on memory
+	 *  (majorFaults). All zero where the platform cannot report them. */
+	struct ThreadCost
+	{
+		std::uint32_t cpuMicros = 0;
+		std::uint32_t involuntarySwitches = 0;
+		std::uint32_t majorFaults = 0;
+		std::uint32_t minorFaults = 0;  //!< first-touch faults: fresh heap or stack pages the render work reached
+		//! Of cpuMicros, the time spent spinning for the worker pool's jobs (JobQueue::wait is a busy wait, so
+		//! it counts as CPU): near tookMicros, the render thread did little itself and a worker held it up.
+		std::uint32_t workerWaitMicros = 0;
+	};
+
+	//! The calling thread's running totals; subtract two samples for a ThreadCost. No allocation, no lock.
+	struct ThreadUsage
+	{
+		std::uint64_t cpuNanos = 0;
+		std::uint64_t involuntarySwitches = 0;
+		std::uint64_t majorFaults = 0;
+		std::uint64_t minorFaults = 0;
+		std::uint64_t workerWaitNanos = 0;  //!< AudioEngineWorkerThread::renderSpinNanos(), read by sample()
+		static ThreadUsage sample() noexcept;
+		ThreadCost since(const ThreadUsage& earlier) const noexcept;
+	};
+
+	/*! The mark's reading of its cost, off the audio thread: "worker-wait" (at least half the period's wall time
+	 *  went into spinning for the worker pool: a worker holding a job was off its core), "cpu-bound" (the thread
+	 *  was on the CPU for at least half the wall time, doing the work itself), "memory" (it was mostly off the CPU and faulted pages in),
+	 *  "off-cpu" (mostly off the CPU without a major fault: preempted, or waiting on a worker or a lock),
+	 *  or "unknown" (no reading). */
+	enum class Cause { Unknown, WorkerWait, CpuBound, Memory, OffCpu };
+	static const char* causeName(Cause cause) noexcept;
+
 	struct Mark
 	{
 		std::uint64_t serial = 0;  //!< 1 for the engine's first late period, counting up
@@ -111,10 +146,14 @@ public:
 		bool playing = false;      //!< the transport was rolling (otherwise tick is where it stood)
 		std::uint32_t tookMicros = 0;
 		std::uint32_t periodMicros = 0;
+		ThreadCost cost;
+		Cause cause() const noexcept;
 	};
 
 	//! One late period. Render thread only (a single writer).
 	void record(tick_t tick, bool playing, std::uint32_t tookMicros, std::uint32_t periodMicros) noexcept;
+	void record(tick_t tick, bool playing, std::uint32_t tookMicros, std::uint32_t periodMicros,
+		const ThreadCost& cost) noexcept;
 
 	//! Every late period since the engine started, including those the ring no longer holds. Any thread.
 	std::uint64_t count() const noexcept { return m_count.load(std::memory_order_acquire); }
@@ -130,6 +169,11 @@ private:
 		std::atomic<bool> playing{false};
 		std::atomic<std::uint32_t> tookMicros{0};
 		std::atomic<std::uint32_t> periodMicros{0};
+		std::atomic<std::uint32_t> cpuMicros{0};
+		std::atomic<std::uint32_t> involuntarySwitches{0};
+		std::atomic<std::uint32_t> majorFaults{0};
+		std::atomic<std::uint32_t> minorFaults{0};
+		std::atomic<std::uint32_t> workerWaitMicros{0};
 	};
 
 	std::array<Slot, Capacity> m_slots;

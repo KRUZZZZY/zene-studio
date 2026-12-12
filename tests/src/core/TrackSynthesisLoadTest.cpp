@@ -260,6 +260,58 @@ private slots:
 		QCOMPARE(marks.back().tookMicros, static_cast<std::uint32_t>(2000 + LatePeriodLog::Capacity + 4));
 	}
 
+	/*! gui-1211: a late mark says where the render thread's time went. The render thread spins in
+	 *  JobQueue::wait() for a worker that holds a job, and a spin is CPU time, so a mark with the thread's CPU
+	 *  time alone would call a worker the host descheduled "cpu-bound": the mark also carries the spin. */
+	void aLateMarkClassifiesWhereTheRenderThreadSpentTheTime()
+	{
+		const auto cause = [](const LatePeriodLog::ThreadCost& cost) {
+			LatePeriodLog log;
+			log.record(0, true, 10000, 5804, cost);
+			return log.recent().back().cause();
+		};
+		using Cause = LatePeriodLog::Cause;
+		// {cpu, involuntary switches, major faults, minor faults, spin for workers}, all in a 10 ms period
+		QCOMPARE(cause({9500, 0, 0, 0, 9000}), Cause::WorkerWait);  // CPU time is high BECAUSE it spun
+		QCOMPARE(cause({9800, 2, 0, 0, 100}), Cause::CpuBound);
+		QCOMPARE(cause({1000, 0, 3, 0, 0}), Cause::Memory);
+		QCOMPARE(cause({1000, 2, 0, 0, 0}), Cause::OffCpu);
+		QCOMPARE(cause({0, 0, 0, 0, 0}), Cause::Unknown);
+
+		LatePeriodLog log;
+		log.record(7, true, 10000, 5804, {9500, 4, 1, 2, 9000});
+		const LatePeriodLog::Mark mark = log.recent().back();
+		QCOMPARE(mark.cost.cpuMicros, std::uint32_t{9500});
+		QCOMPARE(mark.cost.involuntarySwitches, std::uint32_t{4});
+		QCOMPARE(mark.cost.majorFaults, std::uint32_t{1});
+		QCOMPARE(mark.cost.minorFaults, std::uint32_t{2});
+		QCOMPARE(mark.cost.workerWaitMicros, std::uint32_t{9000});
+		QCOMPARE(QString::fromLatin1(LatePeriodLog::causeName(mark.cause())), QStringLiteral("worker-wait"));
+
+		// A period made late on purpose is read back through mixer.cpu_load with the same figures.
+		playFrom(0);
+		const std::uint64_t before = Engine::audioEngine()->latePeriods().count();
+		m_late.armed = true;
+		render(1);
+		Engine::getSong()->stop();
+		const QJsonArray marks = run(QStringLiteral("mixer.cpu_load")).result.value(QStringLiteral("late_periods"))
+			.toObject().value(QStringLiteral("marks")).toArray();
+		QJsonObject last;
+		for (const QJsonValue& value : marks)
+		{
+			if (value.toObject().value(QStringLiteral("serial")).toDouble() > static_cast<double>(before)) { last = value.toObject(); }
+		}
+		QVERIFY2(!last.isEmpty(), "the forced late period has a mark");
+		for (const char* key : {"thread_cpu_us", "involuntary_switches", "major_faults", "minor_faults", "worker_wait_us", "cause"})
+		{
+			QVERIFY2(last.contains(QLatin1String(key)), key);
+		}
+		QVERIFY(last.value(QStringLiteral("worker_wait_us")).toDouble() <= last.value(QStringLiteral("took_us")).toDouble());
+		const QStringList causes{QStringLiteral("worker-wait"), QStringLiteral("cpu-bound"), QStringLiteral("memory"),
+			QStringLiteral("off-cpu"), QStringLiteral("unknown")};
+		QVERIFY2(causes.contains(last.value(QStringLiteral("cause")).toString()), "a known cause");
+	}
+
 	void aSteadyPeriodWithTheMetersAllocatesNothing()
 	{
 		playFrom(0);

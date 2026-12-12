@@ -1137,6 +1137,17 @@ void AudioEngine::foldSynthesisLoads(std::uint64_t period) noexcept
 
 
 
+namespace
+{
+//! gui-1211: the render thread's totals - its CPU time and faults, and how much of that was the job-queue spin.
+LatePeriodLog::ThreadUsage sampleRenderThreadUsage() noexcept
+{
+	LatePeriodLog::ThreadUsage usage = LatePeriodLog::ThreadUsage::sample();
+	usage.workerWaitNanos = AudioEngineWorkerThread::renderSpinNanos();
+	return usage;
+}
+} // namespace
+
 void AudioEngine::noteLatePeriod() noexcept
 {
 	// Q050-074.1: an offline render (an export) has no deadline to miss.
@@ -1145,7 +1156,11 @@ void AudioEngine::noteLatePeriod() noexcept
 	if (song == nullptr || song->isExporting() || rate == 0) { return; }
 	const auto periodMicros = static_cast<std::uint32_t>(std::uint64_t{1000000} * m_framesPerPeriod / rate);
 	const std::uint32_t tookMicros = m_profiler.lastPeriodMicros();
-	if (tookMicros > periodMicros) { m_latePeriods.record(m_periodStartTick, m_periodSongPlaying, tookMicros, periodMicros); }
+	if (tookMicros > periodMicros)
+	{
+		const LatePeriodLog::ThreadCost cost = sampleRenderThreadUsage().since(m_periodStartUsage);
+		m_latePeriods.record(m_periodStartTick, m_periodSongPlaying, tookMicros, periodMicros, cost);
+	}
 }
 
 
@@ -1236,6 +1251,7 @@ std::span<const SampleFrame> AudioEngine::renderNextPeriod()
 		~PeriodEnd() { RenderPeriodClock::markPeriodEnd(); }
 	} periodEnd;
 	m_profiler.startPeriod();
+	m_periodStartUsage = sampleRenderThreadUsage();  // gui-1211: what a late period's mark compares against
 	s_renderingThread = true;
 	// Q050-074.1: this thread is the only writer, so a load and a store number the period.
 	const std::uint64_t period = m_renderedPeriods.load(std::memory_order_relaxed) + 1;

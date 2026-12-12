@@ -228,7 +228,13 @@ QJsonObject latePeriods()
 			{QStringLiteral("tick"), mark.tick}, {QStringLiteral("position"), musicaltime::barBeatText(mark.tick)},
 			{QStringLiteral("playing"), mark.playing}, {QStringLiteral("took_us"), static_cast<double>(mark.tookMicros)},
 			{QStringLiteral("period_us"), static_cast<double>(mark.periodMicros)},
-			{QStringLiteral("percent"), mark.periodMicros > 0 ? 100.0 * mark.tookMicros / mark.periodMicros : 0.0}});
+			{QStringLiteral("percent"), mark.periodMicros > 0 ? 100.0 * mark.tookMicros / mark.periodMicros : 0.0},
+			{QStringLiteral("thread_cpu_us"), static_cast<double>(mark.cost.cpuMicros)},
+			{QStringLiteral("involuntary_switches"), static_cast<double>(mark.cost.involuntarySwitches)},
+			{QStringLiteral("major_faults"), static_cast<double>(mark.cost.majorFaults)},
+			{QStringLiteral("minor_faults"), static_cast<double>(mark.cost.minorFaults)},
+			{QStringLiteral("worker_wait_us"), static_cast<double>(mark.cost.workerWaitMicros)},
+			{QStringLiteral("cause"), QString::fromLatin1(LatePeriodLog::causeName(mark.cause()))}});
 	}
 	return QJsonObject{{QStringLiteral("count"), static_cast<double>(log.count())},
 		{QStringLiteral("held"), static_cast<int>(LatePeriodLog::Capacity)}, {QStringLiteral("marks"), marks}};

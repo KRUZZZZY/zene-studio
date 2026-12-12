@@ -189,6 +189,48 @@ private slots:
 		QCOMPARE(seenFirst, expected);
 		QCOMPARE(seenSecond, expected);
 	}
+
+	//! The tids of the engine's pool workers, found by thread name (AudioEngineWorkerThread, 15 characters).
+	QList<int> workerTids() const
+	{
+		QList<int> tids;
+		const QDir task(QStringLiteral("/proc/self/task"));
+		for (const QString& name : task.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+			QFile f(QStringLiteral("/proc/self/task/%1/comm").arg(name));
+			if (f.open(QIODevice::ReadOnly)
+				&& QString::fromUtf8(f.readAll()).trimmed().startsWith(QStringLiteral("lmms::AudioEngi"))) {
+				tids.append(name.toInt());
+			}
+		}
+		return tids;
+	}
+
+	//! Whether every thread in @a tids runs in @a policy now.
+	static bool allRunIn(const QList<int>& tids, int policy)
+	{
+		for (const int tid : tids) { if (sched_getscheduler(tid) != policy) { return false; } }
+		return true;
+	}
+
+	/*! gui-1211 (round 3), the measured cause: every late period in the seeded session (bar 1 to 5, six
+	 *  instrument tracks) had the render thread's own jobs done in under 100 us while it spun 10-67 ms in
+	 *  JobQueue::wait() for a pool worker that held a job and was descheduled - a timesharing thread, because
+	 *  QThread::TimeCriticalPriority changes nothing on Linux. The pool workers must therefore run in the
+	 *  realtime class too, read back from the kernel: SCHED_FIFO where RLIMIT_RTPRIO permits it, the untouched
+	 *  SCHED_OTHER where not. The workers apply it as the first thing run() does after the engine starts them,
+	 *  so polling the kernel state is the synchronisation. */
+	void thePoolWorkersReallyRunFifo()
+	{
+		if (QThread::idealThreadCount() < 2) { return; }  // no pool on a one-core host: nothing to read back
+		const int expected = realtimePermitted() ? SCHED_FIFO : SCHED_OTHER;
+		QList<int> tids = workerTids();
+		for (int attempt = 0; attempt < 400 && (tids.isEmpty() || !allRunIn(tids, expected)); ++attempt) {
+			QTest::qWait(5);
+			tids = workerTids();
+		}
+		QVERIFY2(!tids.isEmpty(), "the engine's pool has worker threads");
+		for (const int tid : tids) { QCOMPARE(sched_getscheduler(tid), expected); }
+	}
 #endif
 };
 

@@ -30,11 +30,6 @@
 #include <thread>
 #include <vector>
 
-#ifdef __linux__
-#include <sched.h>
-#include <sys/resource.h>
-#endif
-
 #include "AudioDevice.h"
 #include "AudioDeviceSetupWidget.h"
 #include "AudioEngine.h"
@@ -125,26 +120,7 @@ private:
 	 *  DummyPacingTest::theRenderThreadReallyRunsFifo (reads sched_getscheduler() back). */
 	void raiseRenderThreadScheduling()
 	{
-#ifdef __linux__
-		const int lo = ::sched_get_priority_min( SCHED_FIFO );
-		const int hi = ::sched_get_priority_max( SCHED_FIFO );
-		if( lo < 0 || hi <= lo ) { return; }
-		int priority = lo + ( hi - lo ) / 2;
-		rlimit limit{};
-		if( ::getrlimit( RLIMIT_RTPRIO, &limit ) == 0 && limit.rlim_cur > 0
-			&& limit.rlim_cur != RLIM_INFINITY
-			&& limit.rlim_cur < static_cast<rlim_t>( priority ) )
-		{
-			priority = static_cast<int>( limit.rlim_cur );
-		}
-		struct sched_param param{};
-		param.sched_priority = priority;
-		if( ::sched_setscheduler( 0, SCHED_FIFO, &param ) != 0
-			&& ::sched_setscheduler( 0, SCHED_RR, &param ) != 0 )
-		{
-			// No realtime class permitted here: keep the timesharing class, record nothing.
-		}
-#endif
+		realtimememory::raiseCurrentThreadToRealtime();
 	}
 
 	void run() override

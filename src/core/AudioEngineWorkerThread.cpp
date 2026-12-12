@@ -27,6 +27,7 @@
 #include <QDebug>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <thread>
 
@@ -52,6 +53,8 @@ AudioEngineWorkerThread::DeferredPlayHandleEdits AudioEngineWorkerThread::s_inli
 std::atomic<std::uint64_t> AudioEngineWorkerThread::s_deferredPlayHandleEditOverflows{0};
 thread_local int AudioEngineWorkerThread::s_renderSlot = -1;
 int AudioEngineWorkerThread::s_inlineRenderSlot = 0;
+//! gui-1211: this thread's running total of nanoseconds spent in JobQueue::wait() (startAndWaitForJobs).
+static thread_local std::uint64_t s_renderSpinNanos = 0;
 
 //! Off when the engine starts: live playback keeps the pool (see the header).
 static std::atomic<bool> s_deterministicProcessing{false};
@@ -434,10 +437,20 @@ void AudioEngineWorkerThread::startAndWaitForJobs()
 	// i.e. within the global AudioEngine thread. This way we can reduce latencies
 	// that otherwise would be caused by synchronizing with another thread.
 	globalJobQueue.run();
+	// gui-1211: the spin below is time this thread burns waiting for a worker that holds a job - it counts as CPU
+	// time on this thread, so it is told apart from the jobs' own work (renderSpinNanos()).
+	const auto spinStart = std::chrono::steady_clock::now();
 	globalJobQueue.wait();
+	s_renderSpinNanos += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now() - spinStart).count());
 	s_currentDeferredPlayHandleEdits = previousPending;
 	drainDeferredPlayHandleEdits();
 	s_renderSlot = previousRenderSlot;
+}
+
+std::uint64_t AudioEngineWorkerThread::renderSpinNanos() noexcept
+{
+	return s_renderSpinNanos;
 }
 
 
@@ -448,6 +461,11 @@ void AudioEngineWorkerThread::run()
 	crashreporter::installAlternateStackForCurrentThread();
 	disableDenormals();
 	realtimememory::lockCurrentThreadStack();
+	// gui-1211: a late period's render thread spins until every worker's job is done, so a worker the host
+	// descheduled mid-job stalls the whole period (measured: 10-67 ms spins against a 5.8 ms period, with the
+	// render thread's own jobs done in under 100 us). Start() with TimeCriticalPriority only records a request on
+	// Linux; one level above the render thread, so the thread that spins on a job can never keep its holder off a core.
+	realtimememory::raiseCurrentThreadToRealtime(1);
 	s_renderSlot = m_renderSlot;
 	DeferredPlayHandleEdits* const previousPending = s_currentDeferredPlayHandleEdits;
 	s_currentDeferredPlayHandleEdits = &m_deferredPlayHandleEdits;
