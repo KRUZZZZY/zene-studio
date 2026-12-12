@@ -32,6 +32,18 @@ Test matrix: normal path (the existing organiser tests in the same file plus `Ef
 
 Limitation: the drive is in-process (QtTest emitting `customContextMenuRequested` under the offscreen platform), not the control socket, which has no way to open this row menu and may not get a command for a bug fix. The capture is of the menu while open, taken before the dialog is destroyed; after destruction nothing is left to draw, so that state is recorded as text. Concurrency was reasoned from the Qt design (single GUI thread, QPointer cleared on destruction); no TSan locally.
 
+## Verification re-run (second session, fresh binaries)
+
+The branch arrived already fixed and committed (`d5dbe55beb`); this session re-verified it end to end rather than trusting the prior report:
+
+- Green with the fix: `cmake --build build --target EffectPickerOrganiserTest -j4 > $L/build-verify-green.log` EXIT=0; `cd build/tests && ctest -R '^EffectPickerOrganiserTest$' --output-on-failure > $L/test-verify-green.log` EXIT=0 (1/1 passed, 33.25 s).
+- Red without the fix (procedure 4b replay): `git diff HEAD~1 HEAD -- src/gui/modals/EffectSelectDialog.cpp > $L/fix-verify.patch` EXIT=0; `git apply -R $L/fix-verify.patch` EXIT=0; `cmake --build build --target EffectPickerOrganiserTest -j4 > $L/build-verify-red.log` EXIT=0; `cd build/tests && ctest -R '^EffectPickerOrganiserTest$' --timeout 180 --output-on-failure > $L/test-verify-red.log` EXIT=8 — `double free or corruption (out)`, SIGABRT in `destroyingTheDialogWhileItsRowMenuIsOpenDoesNotDeleteTheMenuTwice` (logs/test-verify-red.log), then `git apply $L/fix-verify.patch` EXIT=0 and the family run passes again. (An initial `git diff -- <file>` produced an empty patch because the fix is already committed, so `git apply -R` failed with EXIT=128 "No valid patches in input"; the HEAD~1..HEAD diff above is the correct equivalent.)
+- Family: `cmake --build build --target EffectPickerOrganiserTest EffectSelectDialogFilterTest -j4 > $L/build-verify-family.log` EXIT=0; `cd build/tests && ctest -R 'EffectPickerOrganiser|EffectSelectDialogFilter' --output-on-failure > $L/test-verify-family.log` EXIT=0 (2/2 passed).
+- Product build: `cmake --build build --target zene -j4 > $L/build-verify-zene.log` EXIT=0.
+- Screenshot re-capture: `cd build/tests && ZENE_EFFECT_MENU_SHOT=$L/shots-verify QT_QPA_PLATFORM=offscreen ./EffectPickerOrganiserTest destroyingTheDialogWhileItsRowMenuIsOpenDoesNotDeleteTheMenuTwice > $L/shot-verify-run.log` EXIT=0; sha256 `7a5b079e4fd860209eb4cd08068bfd5375f9047c87163c5034b45115566e3b66` (identical to the committed capture) and `effect-menu-states.txt` records "menu open, dialog alive" / "dialog destroyed inside menu exec; menu alive after delete: no" / "exec returned, no double free". I opened the PNG this session: real effect dialog (Amplifier row, description pane) with the open row menu (Add to Favourites / Hide / Move to Folder...).
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/gates-verify.log` EXIT=0, RESULT: PASS (all 8 rows PASS, 4 changed files).
+- Working tree clean after the apply (`git status --porcelain` empty, EXIT=0).
+
 ## Self-check
 - Regression test fails without the fix and passes with it: yes, EXIT=8 (double-free abort) then EXIT=0, above.
 - Deterministic: the only seam is the event loop's own order: `QTimer::singleShot(0)` queued before the signal runs inside `QMenu::exec`'s nested loop (the popup is already shown by then); no sleeps or timings.
