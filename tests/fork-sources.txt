@@ -4454,3 +4454,6 @@ docs/qwen-fixes-2026-10/cluster-new-p16-192.md
 tests/src/core/MixerCrossfaderPositionTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p22-34.md
 docs/qwen-fixes-2026-10/cluster-new-p9-238.md
+# Q050-336 (R-recording-62): the capture docs must agree with AudioAlsa's capture thread and the
+# record commands' bounds - a docs gate that reads the code constants and the record.* sources.
+tests/alsa-capture-docs-agree.py
