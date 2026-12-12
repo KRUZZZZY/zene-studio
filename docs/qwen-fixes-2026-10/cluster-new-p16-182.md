@@ -74,15 +74,25 @@ and both are fixed here at the cause:
 - `tests/src/core/MidiLearnTest.cpp` - `aNonFiniteDenominatorIsReadAsOne`: NaN denominator
   reads as 1 and `ticksPerBar(sig) >= 6`; `+inf` reads as 32 (RED: INT_MIN for NaN).
 
-4b (procedure step 4b): `git diff -- src/core/RecordOptions.cpp include/MeterModel.h > logs/fix.patch`
-followed by `git apply -R logs/fix.patch`, rebuild, both tests FAIL (exit 8; wrapped seek
-2147409920 and denominator -2147483648); then `git apply logs/fix.patch`, rebuild, both PASS
-(exit 0). Logs: `build-11-red-final.log`, `test-12-red-final.log`, `test-13-red-final.log`,
-`build-12-green-final.log`, `test-14-green-final.log`.
+4b (procedure step 4b), re-run in round 2 against the committed fix: the product diff
+`git diff be86a89e2f HEAD -- src/core/RecordOptions.cpp include/MeterModel.h` was saved to
+`.../new-p16-182.r2/logs/fix.patch`, reverse-applied (`git apply -R`, exit 0), rebuilt, and both
+new slots FAIL (exit 8; wrapped seek 2147409920 and denominator -2147483648); the patch was then
+re-applied (`git apply`, exit 0), rebuilt, and the four-test family passes (exit 0). Logs:
+`build-2-red.log`, `test-2-red.log`, `test-3-red.log`, `build-3-green.log`, `test-4-green.log`
+in the r2 log folder. The same pair in round 1 (r1 logs `test-12-red-final.log`,
+`test-13-red-final.log`, `test-14-green-final.log`) gave the identical results.
+
+Round-2 manifest fix: the round-1 proof manifest named its log artifacts by bare filename, which
+the checker resolved inside the worktree where they do not exist. Round 2 re-ran the whole
+evidence chain into `.../new-p16-182.r2/logs` and the manifest names those files by absolute
+path; no product or test code changed in round 2.
 
 ## Commands, logs and EXIT codes
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-182.r1/logs`.
+Log folders: round 1 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-182.r1/logs`; the
+round-2 re-run below is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-182.r2/logs`
+(same file names where noted).
 
 | Step | Command | EXIT | Log |
 |---|---|---|---|
@@ -92,6 +102,13 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-182.r1/logs`.
 | GREEN build (tests + family) | `cmake --build build --target RecordingPassTest MidiLearnTest TimelineTest TapTempoTest -j4` | 0 | `build-3-green.log` (after a compile fix for the dependent-base template lookup, `build-2-green.log` exit 2) |
 | GREEN family | `ctest -R '^(RecordingPassTest\|MidiLearnTest\|TimelineTest\|TapTempoTest)$' --output-on-failure` | 0 | `test-3-green.log` (4/4 passed) |
 | Product build | `cmake --build build --target zene -j4` | 0 | `build-4-zene.log`, `build-12-green-final.log` |
+| Round-2 evidence (r2 logs) | `cmake --build build --target RecordingPassTest MidiLearnTest TimelineTest TapTempoTest zene -j4` → `ctest -R '^(RecordingPassTest\|MidiLearnTest\|TimelineTest\|TapTempoTest)$' --output-on-failure` (from `build/tests`) | 0 / 0 (4/4 passed) | `build-1-green.log`, `test-1-green.log` |
+| Round-2 4b: save patch | `git diff be86a89e2f HEAD -- src/core/RecordOptions.cpp include/MeterModel.h > .../new-p16-182.r2/logs/fix.patch` | 0 | `fix.patch` (73 lines) |
+| Round-2 4b reverse-apply | `git apply -R .../new-p16-182.r2/logs/fix.patch` | 0 | (stdout only) |
+| Round-2 4b RED build | `cmake --build build --target RecordingPassTest MidiLearnTest -j4` | 0 | `build-2-red.log` |
+| Round-2 4b RED tests | `ctest -R '^RecordingPassTest$'` / `'^MidiLearnTest$'` | 8 / 8 | `test-2-red.log`, `test-3-red.log` |
+| Round-2 4b re-apply + GREEN | `git apply .../fix.patch` (0); `cmake --build build --target RecordingPassTest MidiLearnTest TimelineTest TapTempoTest zene -j4` (0); `ctest -R '^(RecordingPassTest\|MidiLearnTest\|TimelineTest\|TapTempoTest)$' --output-on-failure` (0, 4/4) | 0 | `build-3-green.log`, `test-4-green.log` |
+| Round-2 gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-1.log` (8/8 PASS, r2) |
 | 4b reverse-apply no-fix | `git apply -R logs/fix.patch` | 0 | (stdout only) |
 | 4b RED build | `cmake --build build --target RecordingPassTest MidiLearnTest -j4` | 0 | `build-11-red-final.log` |
 | 4b RED tests | `ctest -R '^RecordingPassTest$'` / `'^MidiLearnTest$'` | 8 / 8 | `test-12-red-final.log`, `test-13-red-final.log` |
@@ -107,9 +124,10 @@ assertion (final metric 500 code lines, gate PASS). No gate limit or baseline wa
 
 ## Self-check
 
-- **Regression test fails without / passes with the fix.** Proven by the 4b pair above: without
-  the product patch both new slots fail (exit 8, `test-12-red-final.log`,
-  `test-13-red-final.log`); with it they pass (exit 0, `test-14-green-final.log`).
+- **Regression test fails without / passes with the fix.** Proven by the 4b pairs: round 1
+  (exit 8 in `test-12-red-final.log` / `test-13-red-final.log`, exit 0 in
+  `test-14-green-final.log`) and re-proven in round 2 against the committed fix (exit 8 in
+  r2 `test-2-red.log` / `test-3-red.log`, exit 0 in r2 `test-4-green.log`).
 - **Deterministic.** Direct `beginPass`/`countingIn`/`getDenominator` calls at fixed tick
   extremes; no wall-clock, sleeps, devices or audio rendering (the metronome click is not built).
 - **Fix at the cause, callers and siblings.** The seek-back cause is in `beginPass` itself (the
