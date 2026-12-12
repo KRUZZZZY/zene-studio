@@ -199,6 +199,12 @@ private slots:
 
 	void destinationsParse();
 
+	/*! A maximum-size channel number ("2147483647/1") is a number beyond the side's channels, so the
+	 *  range check answers it - not the pair check, whose `first + 1` wrapped for it (cluster
+	 *  new-p8-271). The channels a side does have, and a pair inside the range that is not
+	 *  consecutive, parse and report exactly as before. */
+	void aMaximumChannelNumberIsRefusedWithoutOverflow();
+
 	void theInterfaceIsNamedPerDeviceAndUndone();
 
 	/*! Cluster new-p15-262: a 'buses' value that is not an array is refused as InvalidArgs before the
