@@ -28,6 +28,7 @@ namespace lmms
 {
 
 std::atomic<ModulationVoices::FindHitHook> ModulationVoices::s_findHitHook{nullptr};
+std::atomic<ModulationVoices::FindHitHook> ModulationVoices::s_heldHook{nullptr};
 
 void ModulationVoices::announceFindHit() noexcept
 {
@@ -68,6 +69,7 @@ void ModulationVoices::noteOn(int track, int channel, int key, double seconds) n
 		const LiveVoice live = takeLive(existing, track, channel, key);
 		if (live.slot >= 0)
 		{
+			if (const FindHitHook hook = s_heldHook.load(std::memory_order_acquire)) { hook(); }
 			restartLive(live, seconds);
 			return;
 		}

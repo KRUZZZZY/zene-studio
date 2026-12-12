@@ -93,6 +93,12 @@ public:
 	{
 		s_findHitHook.store(hook, std::memory_order_release);
 	}
+	//! Test seam: called from noteOn() right after a retrigger took its voice Held, so a test can
+	//! drive a note-off or a same-note note-on into that window through the public paths.
+	static void setHeldHookForTesting(FindHitHook hook) noexcept
+	{
+		s_heldHook.store(hook, std::memory_order_release);
+	}
 
 private:
 	friend class ::InstrumentRoutingTest;
@@ -222,6 +228,7 @@ private:
 
 	static void announceFindHit() noexcept;
 	static std::atomic<FindHitHook> s_findHitHook;
+	static std::atomic<FindHitHook> s_heldHook;
 
 	std::array<Slot, VoiceCount> m_slots{};
 	std::atomic<unsigned> m_dropped{0};
