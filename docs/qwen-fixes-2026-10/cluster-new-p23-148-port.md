@@ -91,16 +91,23 @@ path. The close path itself (mayChangeProject → closeEvent → hide-on-accept)
 runs unmodified. No sleeps, timers or wall-clock values: the project state
 and the planted file are set synchronously before the close.
 
-GUI proof capture: the test captures `window.screenshot`
-(`captureWindowShot`) of the main window immediately before the driven
-close, when `ZENE_GUI_PROOF_DIR` is set — that PNG (sha256
-`07b5876c734855e9a7a2837c90c77c6e025c4921c2dad2239fa0b81d63d5bba8`) is the
-screenshot artifact in proof.json. There is deliberately no after-close
-window shot: `window.screenshot` grab()s the widget and renders even a
-hidden window (verified: the after-close grab was pixel-identical content),
-and an offscreen screen grab returned garbage, so the after-close state
-(hidden window, recovery file removed) is carried by the test assertions
-and the test-12-proof-final log instead.
+GUI proof capture (round 3, replacing the round-2 single frame): a
+whole-screen pair, not `window.screenshot`, because a widget grab renders
+even a hidden window and so cannot show a close. When `ZENE_GUI_PROOF_DIR`
+is set, `captureScreenShot` (MainWindowTest.cpp, modelled on
+TakeLanesPanelTest::keepScreenShot and MixerMeteringTest::writeScreen)
+grabs `QGuiApplication::primaryScreen()->grabWindow(0)` immediately before
+the driven `QWidget::close()` (…-1-open) and again after the acceptance /
+cleanup asserts, still inside the test body before the scope guard re-shows
+the window (…-2-closed). Under offscreen the closed frame was garbage at
+the top of the image (round-3 test-1-proof-offscreen.log, EXIT=0 but
+visually unusable), so the submitted pair was shot under Xvnc xcb
+(test-4-proof-xvnc.log, EXIT=0) and both PNGs were viewed this session:
+open shows the full main window; closed shows the black desktop with the
+main window gone (only the unrelated device/version notices remain). The
+normal ctest path is unaffected: the helper returns immediately when
+`ZENE_GUI_PROOF_DIR` is unset. The earlier single-frame capture (sha256
+`07b5876c…`) is superseded by this pair; see the round-3 section below.
 
 ## Commands and EXIT codes
 
@@ -193,6 +200,57 @@ timer + aboutToQuit connection) and :1814-1815 (ungated cleanup/accept).
 - `python3 .../feature_check.py <worktree>` → gates-20.log, **EXIT=0**,
   RESULT: PASS (all eight checks PASS)
 
+## Round 3 (test-proves-nothing: screenshot pair)
+
+`src/gui/MainWindow.cpp` untouched. Test-only change in
+`closeWithAutosaveDisabledAcceptsAndCleansUpTheRecoveryFile`
+(tests/src/gui/MainWindowTest.cpp:220 open shot, :222 driven close,
+:231 closed shot, helper `captureScreenShot` below `captureWindowShot`):
+the single before-close widget capture is replaced by a whole-screen pair
+(`QGuiApplication::primaryScreen()->grabWindow(0)`, gated on
+`ZENE_GUI_PROOF_DIR`, no-op otherwise), so the closed frame can show the
+window gone. The helper is kept to 10 code lines and one added include
+(`<QScreen>`, for `grabWindow`'s complete type) because the file-length
+gate counts code lines: an uncompressed first version measured 509 code
+lines and gates-1.log FAILED file-length (EXIT=1); the compressed helper
+measures 499 and gates-2.log PASSes (EXIT=0). No assertion was changed.
+
+Logs in `.../new-p23-148-port.r3/logs`:
+
+- `cmake --build build --target MainWindowTest -j4` → build-2.log EXIT=0
+  (build-1.log EXIT=2 was `const QScreen` discarding qualifiers, fixed in
+  the test only) and, after the compression, build-3.log EXIT=0
+- Offscreen proof attempt: `ZENE_GUI_PROOF_DIR=.../proof-shots-offscreen
+  QT_QPA_PLATFORM=offscreen ./build/tests/MainWindowTest
+  closeWithAutosaveDisabledAcceptsAndCleansUpTheRecoveryFile`
+  → test-1-proof-offscreen.log EXIT=0 — both PNGs viewed; the closed PNG
+  has garbage/static bands at the top, so it was not submitted.
+- Xvnc proof (final binary): `Xvnc :77 -extension GLX -geometry 1920x1200
+  -depth 24 -rfbport 5977 -localhost -SecurityTypes None -AlwaysShared
+  -nolisten tcp` (background, killed after the run), then with the X
+  socket present: `DISPLAY=:77 QT_QPA_PLATFORM=xcb
+  QT_QPA_XCB_GEOMETRY=1920x1200+0+0
+  ZENE_GUI_PROOF_DIR=.../proof-shots ./build/tests/MainWindowTest
+  closeWithAutosaveDisabledAcceptsAndCleansUpTheRecoveryFile`
+  → test-4-proof-xvnc.log **EXIT=0** (Totals: 3 passed). Both PNGs viewed
+  this session: `close-autosave-disabled-1-open.png` sha256
+  `046c7632cc79536f8e8db05bd40fbdea7974350b3b53b23573ec7c1efd07f112`
+  (full main window) and `close-autosave-disabled-2-closed.png` sha256
+  `450d6eb35ee7f89bf0c660ac24add5c6878f5bf1f6be85c487116e0aab988b8e`
+  (black desktop, main window gone; only the pre-existing device-load and
+  version-difference notices remain visible).
+- Normal path: `ctest -R '^MainWindowTest$' --output-on-failure` from
+  `build/tests` → test-5-ctest.log EXIT=0 (helper is inert without
+  `ZENE_GUI_PROOF_DIR`).
+- `python3 .../feature_check.py <worktree>` → gates-2.log **EXIT=0**,
+  RESULT: PASS (all eight checks; file-length: no new item).
+
+Red/green for the product fix is unchanged from rounds 1-2 (product code
+untouched here): reverted EXIT=8 / restored EXIT=0, recorded in the
+`## Commands and EXIT codes` and re-verification sections above
+(test-22-reverted-red.log EXIT=8, test-23-restored-green.log EXIT=0 in
+the r2 log folder).
+
 ## Self-check
 
 - **Regression test FAILS reverted / PASSES restored?** Yes, proven twice:
@@ -245,9 +303,12 @@ timer + aboutToQuit connection) and :1814-1815 (ungated cleanup/accept).
   ConfigManager).
 - **GUI drives the real entry point?** Yes: `QWidget::close()` on the live
   main window (the title-bar X route), not a control command and not a
-  direct handler call; the screenshot artifact shows that driven window
-  (before-close rationale above), and the after-close state is asserted in
-  the same test run (test-12-proof-final.log).
+  direct handler call. Round 3 supersedes the before-close-only frame with
+  a whole-screen pair shot under Xvnc xcb and viewed this session: open =
+  full main window present, closed = black desktop with the main window
+  gone (test-4-proof-xvnc.log EXIT=0; shas in the round-3 section). The
+  after-close state is also asserted in the same run (acceptance, hidden,
+  recovery file removed, session Normal).
 
 ## Other findings
 

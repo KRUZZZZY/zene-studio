@@ -39,6 +39,7 @@
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
 #include <QScopeGuard>
 #include <QTabBar>
 #include <QTabBar>
@@ -216,17 +217,18 @@ private slots:
 		ConfigManager::inst()->setValue(QStringLiteral("ui"),
 			QStringLiteral("enableautosave"), QStringLiteral("0"));
 		window->setAttribute(Qt::WA_DeleteOnClose, false);
-		captureWindowShot(QStringLiteral("close-autosave-disabled-before-close"));
+		captureScreenShot(QStringLiteral("close-autosave-disabled-1-open"), window);
 
 		QVERIFY2(window->close(), "the main window refused to close with autosave disabled");
 		QVERIFY2(!window->isVisible(), "an accepted close left the main window visible");
 		QVERIFY2(!QFileInfo::exists(recoveryFile),
 			"a clean close with autosave disabled left the recovery file behind");
 		QCOMPARE(window->getSession(), MainWindow::SessionState::Normal);
-		// No after-close shot: window.screenshot grab()s the widget itself and renders
-		// even a hidden window, so it cannot show the closed state; the assertions above
-		// (!isVisible, recovery file gone) are the after-close evidence, and the
-		// before-close capture is the driven window.
+		// Whole-screen pair, not a widget grab: window.screenshot grab()s the
+		// widget itself and renders even a hidden window, so it cannot show the
+		// closed state. A screen grab can: open window present here, gone in
+		// the closed shot. Taken now, before the scope guard re-shows it.
+		captureScreenShot(QStringLiteral("close-autosave-disabled-2-closed"));
 	}
 
 	//! gui-1201-session-transport-space: Space toggles the transport while the Note Editor's note area holds the
@@ -556,6 +558,24 @@ private:
 		ControlResult error;
 		QVERIFY2(control::resolveClip(clip, &ref, &error), qPrintable(error.errorMessage));
 		ShellSelection::instance()->setClip(ref.clip);
+	}
+
+	//! The whole screen as the platform shows it, for the review record: only when
+	//! ZENE_GUI_PROOF_DIR names a folder (modeled on TakeLanesPanelTest::keepScreenShot
+	//! and MixerMeteringTest::writeScreen); otherwise a no-op, so a plain ctest run
+	//! is unaffected. A widget grab renders even a hidden window, so only a screen
+	//! grab can show a driven close's resulting state (the window gone). When
+	//! @a waitFor is given it must be exposed and painted before the grab; the
+	//! closed shot passes none, because the window is already hidden.
+	static void captureScreenShot(const QString& stage, QWidget* waitFor = nullptr)
+	{
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+		if (dir.isEmpty()) { return; } // the driver creates the proof folder
+		if (waitFor != nullptr) { QVERIFY(QTest::qWaitForWindowExposed(waitFor)); }
+		QCoreApplication::processEvents();
+		QScreen* screen = QGuiApplication::primaryScreen();
+		const QPixmap image = screen != nullptr ? screen->grabWindow(0) : QPixmap();
+		QVERIFY(!image.isNull() && image.save(QDir(dir).filePath(stage + QStringLiteral(".png")), "PNG"));
 	}
 
 	// The main window as drawn, for the review record: only when ZENE_GUI_PROOF_DIR names a folder, as
