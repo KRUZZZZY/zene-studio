@@ -1061,6 +1061,104 @@ private slots:
 		QCOMPARE(model.applicationName, QStringLiteral("Probe"));
 	}
 
+	//! new-p17-51: one report, several files. A caller that keeps its report across
+	//! reads used to be told a read failed while `report.ok` still said the PREVIOUS
+	//! file was read - with its counts, its title and its deviations. The container
+	//! path describes the read that was asked for, whatever happened to it.
+	void aRefusedContainerReplacesWhatTheReportDescribed()
+	{
+		// The first read: a container that points at a <File> it does not hold, so its
+		// report carries a deviation, a referenced-file count and a title as well.
+		const QString first = path(m_directory, QStringLiteral("report-reuse.dawproject"));
+		const std::vector<DawProjectEntry> entries = {
+			{QStringLiteral("project.xml"),
+				QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+					"<Resources><File path=\"media/kick.wav\"/></Resources></Project>")},
+			{QStringLiteral("metadata.xml"),
+				QByteArray("<MetaData><Title>First</Title></MetaData>")}};
+		QString writeError;
+		QVERIFY2(dawProjectZipWrite(first, entries, &writeError), qPrintable(writeError));
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(readDawProject(first, &model, &report, &error), qPrintable(error));
+		QVERIFY(report.ok);
+		QCOMPARE(report.entryCount, 2);
+		QCOMPARE(report.referencedFileCount, 1);
+		QCOMPARE(report.deviations.size(), static_cast<std::size_t>(1));
+		QCOMPARE(report.deviations.front().kind, QString::fromLatin1(DeviationMissingReferenced));
+		QCOMPARE(report.title, QStringLiteral("First"));
+
+		// The same report, now asked about a file that is not a container at all: the
+		// report describes THAT refusal, and none of the previous file survives in it.
+		const QString notAContainer =
+			path(m_directory, QStringLiteral("report-reuse-not-a-container.dawproject"));
+		const QByteArray plainBytes("this is not a zip container");
+		QFile plain(notAContainer);
+		QVERIFY(plain.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		QCOMPARE(plain.write(plainBytes), static_cast<qint64>(plainBytes.size()));
+		plain.close();
+
+		DawProjectModel refusedModel;
+		QString refusal;
+		QVERIFY2(!readDawProject(notAContainer, &refusedModel, &report, &refusal),
+			"a file that is not a container was read");
+		QVERIFY2(!report.ok, "the report still says the previous container was read");
+		QCOMPARE(report.error, refusal);
+		QCOMPARE(report.entryCount, 0);
+		QCOMPARE(report.referencedFileCount, 0);
+		QVERIFY2(report.deviations.empty(),
+			"the report still lists the previous container's deviations");
+		QVERIFY2(report.title.isEmpty(), "the report still carries the previous file's title");
+		QVERIFY(!report.hasMetaData);
+
+		// Control: a container whose project.xml the reader REFUSES - a path that already
+		// filled the report - still does, and the earlier title is gone from it.
+		const QString refusedDocument =
+			path(m_directory, QStringLiteral("report-reuse-refused-document.dawproject"));
+		const std::vector<DawProjectEntry> refusedEntries = {
+			{QStringLiteral("project.xml"),
+				QByteArray("<Project version=\"1.0\"><Application name=\"Other\" version=\"1\"/>"
+					"<Transport><Tempo value=\"5000\"/></Transport></Project>")}};
+		QVERIFY2(dawProjectZipWrite(refusedDocument, refusedEntries, &writeError),
+			qPrintable(writeError));
+		QString documentRefusal;
+		QVERIFY(!readDawProject(refusedDocument, &refusedModel, &report, &documentRefusal));
+		QVERIFY(!report.ok);
+		QCOMPARE(report.error, documentRefusal);
+		QVERIFY(report.title.isEmpty());
+	}
+
+	//! new-p17-51, the parser half: `dawProjectModelFromXml` returned on a refusal without
+	//! assigning the report, so a caller that read two documents was left describing the
+	//! first one after the second was refused.
+	void aRefusedDocumentReplacesWhatTheReportDescribed()
+	{
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(
+			QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/></Project>"),
+			&model, &report, &error), qPrintable(error));
+		QVERIFY(report.ok);
+		QCOMPARE(report.applicationName, QStringLiteral("Probe"));
+
+		DawProjectModel refusedModel;
+		QString refusal;
+		QVERIFY2(!dawProjectModelFromXml(
+			QByteArray("<Project version=\"1.0\"><Application name=\"Other\" version=\"1\"/>"
+				"<Transport><Tempo value=\"5000\"/></Transport></Project>"),
+			&refusedModel, &report, &refusal),
+			"a tempo outside the engine's bounds was read");
+		QVERIFY2(!report.ok, "the report still says the earlier document was read");
+		QCOMPARE(report.error, refusal);
+		QVERIFY2(report.applicationName.isEmpty(),
+			"the report still carries the previous document's application name");
+		QVERIFY2(refusedModel.applicationName.isEmpty(),
+			"a refused document was applied to the caller's model anyway");
+	}
+
 	//! Luna cluster 3098: a numerator or denominator the engine cannot use (zero,
 	//! negative, or a denominator that is not a power of two) was carried into the
 	//! model as-is and reached the session, where it is an unusable metre.
