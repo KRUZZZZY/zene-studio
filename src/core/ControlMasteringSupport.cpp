@@ -418,8 +418,10 @@ QStringList reportedRunFiles(const QJsonObject& report)
 bool isRunOutputPath(const QString& path, const QString& directory)
 {
 	const QFileInfo info(path);
+	// Both sides are cleaned: an accepted out_dir may carry redundant components
+	// ("/./" or "/sub/../"), and those are the same directory either way.
 	return info.isAbsolute() && isWavName(info.fileName())
-		&& QDir::cleanPath(info.absolutePath()) == directory;
+		&& QDir::cleanPath(info.absolutePath()) == QDir::cleanPath(directory);
 }
 
 /*! What this run created, for its recorded inverse and for
@@ -438,11 +440,23 @@ bool isRunOutputPath(const QString& path, const QString& directory)
 QStringList filesCreatedByRun(const QJsonObject& report, const QString& outDir,
 	const QMap<QString, QByteArray>& before)
 {
-	const QString directory = QDir(outDir).absolutePath();
-	QStringList created;
-	for (const QString& path : reportedRunFiles(report))
+	const QString directory = QDir::cleanPath(QDir(outDir).absolutePath());
+	// Comparisons are made on cleaned paths on both sides. The report names the
+	// files exactly as the child built them from the accepted out_dir, which may
+	// carry redundant components ("<out>/./" or "<out>/sub/../"); the capture
+	// keys are the enumeration's clean spelling. Comparing the raw report path
+	// against the capture therefore called every rewrite of a prior revision a
+	// creation, and the undo would have removed a file it then had to restore.
+	QStringList held;
+	for (auto it = before.constBegin(); it != before.constEnd(); ++it)
 	{
-		if (!isRunOutputPath(path, directory) || before.contains(path) || created.contains(path))
+		held.append(QDir::cleanPath(it.key()));
+	}
+	QStringList created;
+	for (const QString& reported : reportedRunFiles(report))
+	{
+		const QString path = QDir::cleanPath(reported);
+		if (!isRunOutputPath(path, directory) || held.contains(path) || created.contains(path))
 		{
 			continue;
 		}
@@ -489,7 +503,10 @@ int replacedCount(const QMap<QString, QByteArray>& before, const QJsonObject& re
 	int count = 0;
 	for (auto it = before.constBegin(); it != before.constEnd(); ++it)
 	{
-		if (written.contains(it.key())) { ++count; }
+		// The capture side is cleaned too, for the same reason as in
+		// filesCreatedByRun: a key spelled with redundant components is the
+		// same file the cleaned report path names.
+		if (written.contains(QDir::cleanPath(it.key()))) { ++count; }
 	}
 	return count;
 }
