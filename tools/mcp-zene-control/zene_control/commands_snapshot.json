@@ -14998,6 +14998,8 @@
             "type": "boolean"
           },
           "latency_frames": {
+            "maximum": 16384,
+            "minimum": -1,
             "type": "integer"
           },
           "mix": {

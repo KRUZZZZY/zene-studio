@@ -252,6 +252,20 @@ void HardwareIoTest::masterHardwareInsertLatencyIsIncludedInTotal() {
 	period(mixer);
 	QCOMPARE(mixer->totalLatencyFrames(), 0);
 }
+void HardwareIoTest::oversizedInsertLatencyIsRefusedAndKeepsTheCurrentFigure() {
+	Mixer* mixer = Engine::mixer();
+	QVERIFY(ok(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("enabled"), true},
+		{QStringLiteral("send"), QStringLiteral("3/4")}, {QStringLiteral("return"), QStringLiteral("1/2")},
+		{QStringLiteral("latency_frames"), 300}}));
+	const HardwareInsert& insert = mixer->mixerChannel(1)->m_hardwareIo.insert;
+	QCOMPARE(insert.latencyFrames(), 300);
+	const ControlResult refused = run(QStringLiteral("mixer.hardware_insert"),
+		{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("latency_frames"), 2147483648.0}});
+	QVERIFY(!refused.ok);
+	QCOMPARE(static_cast<int>(refused.errorKind), static_cast<int>(ControlErrorKind::InvalidArgs));
+	QCOMPARE(insert.latencyFrames(), 300);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+}
 void HardwareIoTest::aNonFiniteSavedMixDoesNotContaminateAudio() {
 	QDomDocument doc;
 	QDomElement channel = doc.createElement(QStringLiteral("channel"));

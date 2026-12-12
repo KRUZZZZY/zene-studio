@@ -78,8 +78,18 @@ void undoPing(const QString& id, const HardwareInsert::Settings& before, Hardwar
 bool readInsertFields(const QJsonObject& args, HardwareInsert::Settings* s, ControlResult* error)
 {
 	const double mix = args.value(QStringLiteral("mix")).toDouble(s->mix);
-	const int latency = args.value(QStringLiteral("latency_frames")).toInt(s->latencyOverride);
-	if (mix < 0.0 || mix > 1.0 || latency > LatencyCompensation::MaxFrames)
+	// Read the latency as a double and range-check it before any int cast: toInt() falls back to the
+	// current setting when the JSON number is outside int range, so an oversized value (2147483648)
+	// would be silently validated as the old figure and reported as success (cluster new-p9-40).
+	// Omitting the field keeps the current value, and any negative collapses to the -1 measured sentinel.
+	int latency = s->latencyOverride;
+	double latencyValue = static_cast<double>(s->latencyOverride);
+	if (args.contains(QStringLiteral("latency_frames")))
+	{
+		latencyValue = args.value(QStringLiteral("latency_frames")).toDouble(static_cast<double>(s->latencyOverride));
+		latency = latencyValue < 0.0 ? -1 : static_cast<int>(latencyValue);
+	}
+	if (mix < 0.0 || mix > 1.0 || latencyValue > static_cast<double>(LatencyCompensation::MaxFrames))
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'mix' is 0 (dry) .. 1 (wet); 'latency_frames' is "
 			"at most %1 (negative: use the measured figure)").arg(LatencyCompensation::MaxFrames));
@@ -88,7 +98,7 @@ bool readInsertFields(const QJsonObject& args, HardwareInsert::Settings* s, Cont
 	if (args.contains(QStringLiteral("send")) && !readDestination(args, QStringLiteral("send"), false, &s->send, error)) { return false; }
 	if (args.contains(QStringLiteral("return")) && !readDestination(args, QStringLiteral("return"), true, &s->ret, error)) { return false; }
 	s->mix = static_cast<float>(mix);
-	s->latencyOverride = latency < 0 ? -1 : latency;
+	s->latencyOverride = latency;
 	s->enabled = args.value(QStringLiteral("enabled")).toBool(s->enabled);
 	return true;
 }
@@ -169,7 +179,7 @@ void registerHardwareInsertCommands(ControlRegistry& registry)
 		"device, so it renders the dry signal. What is not given is kept. Saved with the project; one undo step."),
 		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("enabled"), booleanProperty()}, {QStringLiteral("send"), stringProperty()},
 			{QStringLiteral("return"), stringProperty()}, {QStringLiteral("mix"), numberProperty()},
-			{QStringLiteral("latency_frames"), integerProperty()}},
+			{QStringLiteral("latency_frames"), integerProperty(-1, LatencyCompensation::MaxFrames)}},
 		{QStringLiteral("channel")}, true, hardwareInsert);
 	defineCommand(registry, QStringLiteral("mixer.hardware_insert_ping"), QStringLiteral("Measure a hardware insert's round trip: "
 		"one click goes out of its send, and the frames until it comes back on its return are its latency (the music is kept off "
