@@ -109,6 +109,7 @@ RemoteControls* RemoteControls::connect(const QString& input, const QString& out
 	remote->m_channel = channel;
 	remote->m_firstCc = std::clamp(firstCc, 0, MaxFirstCc);
 	remote->open(QStringLiteral("Remote Controls"), input, output);
+	remote->configureFeedback();
 	remote->setTarget(target, plugin);
 	s_remote = std::move(remote);
 	return s_remote.get();
@@ -172,8 +173,18 @@ bool RemoteControls::decode(const MidiEvent& event, RemoteTurn* out)
 	if (m_channel >= 0 && event.channel() != m_channel) { return false; }
 	const int knob = event.controllerNumber() - m_firstCc;
 	if (knob < 0 || knob >= Knobs) { return false; }
-	*out = RemoteTurn{knob, event.controllerValue()};
+	*out = RemoteTurn{knob, event.controllerValue(), std::clamp(static_cast<int>(event.channel()), 0, MidiChannelCount - 1)};
 	return true;
+}
+
+void RemoteControls::configureFeedback()
+{
+	MidiPort* const out = port();
+	if (out == nullptr) { return; }
+	// The port sends only an out-event whose channel is its own output channel (or any, at 0): a page sent
+	// back on another channel would be dropped before it reached the MIDI client. Any-channel knobs are
+	// answered on the channel they arrived on, which changes per controller, so the port keeps them all.
+	out->pointOutputChannelAt(m_channel >= 0 ? m_channel + 1 : 0);
 }
 
 void RemoteControls::sendPage()
@@ -181,11 +192,12 @@ void RemoteControls::sendPage()
 	if (!isOpen() || output().isEmpty()) { return; }
 	const QList<AutomatableModel*> models = parametersOf(m_target, m_plugin);
 	const qlonglong first = static_cast<qlonglong>(pageWithin(m_page, models)) * Knobs;
+	const int channel = feedbackChannel();
 	for (int knob = 0; knob < Knobs; ++knob)
 	{
 		const qlonglong index = first + knob;
 		const int value = (index >= 0 && index < models.size()) ? ccValueOf(models.at(static_cast<int>(index))) : 0;
-		send(MidiEvent(MidiControlChange, static_cast<int8_t>(std::max(0, m_channel)),
+		send(MidiEvent(MidiControlChange, static_cast<int8_t>(channel),
 			static_cast<int16_t>(m_firstCc + knob), static_cast<int16_t>(value)));
 	}
 }

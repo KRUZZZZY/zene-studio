@@ -152,6 +152,20 @@ public:
 		return outputChannel() ? outputChannel() - 1 : 0;
 	}
 
+	/*! Points the channel the port's OUT-events carry at a channel a controller surface answers on
+	 *  (cluster new-p12-199): 1..16 is one channel, 0 keeps every channel ("--"). processOutEvent()
+	 *  hands the client only an event whose channel is this one (or any of them, at 0), so a surface
+	 *  that answers a controller on the channel its knobs came in on has to point this here first, or
+	 *  the write is filtered out and the controller hears nothing.
+	 *
+	 *  An ASSIGNMENT, not an edit: no journal checkpoint, like the readable/writable flags below. The
+	 *  callers are the session-only ports MidiSurfaceInput::open() builds for a surface (no project
+	 *  holds one), where an undo step would sit in the history changing nothing. */
+	void pointOutputChannelAt( int oneBased )
+	{
+		m_outputChannelModel.setValue( oneBased, false, false );
+	}
+
 	void processInEvent( const MidiEvent& event, const TimePos& time = TimePos() );
 	//! @a offset: frames into the engine period the event was produced at (0.5.0 W4), for a client
 	//! that places events inside its cycle (MidiClient::processOutEventAt).
