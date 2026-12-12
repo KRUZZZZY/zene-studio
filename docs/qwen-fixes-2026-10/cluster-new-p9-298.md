@@ -135,6 +135,48 @@ Gates:
 
 ## Self-check
 
+Answers to the completion check's ASK items, with evidence:
+
+1. Regression test fails without the fix and passes with it: yes - RED
+   `ctest` EXIT=8 (logs/test-red1.log); procedure 4b, product fix reverted
+   via `git apply -R logs/fix.patch`, rebuilt and retested EXIT=8
+   (logs/test-4b-reverted.log), fix re-applied, retested EXIT=0
+   (logs/test-4b-restored.log). Full command list above.
+2. Deterministic: yes - both new slots drive synthetic `MidiEvent`s through
+   `MpeExpression` / `InstrumentTrack::processInEvent` and read state
+   synchronously; the input-path slot's seam is the existing
+   `renderOnePeriodOf()` helper (one `NotePlayHandle::play()` period, where
+   `applyLiveMpeExpression` runs). No sleeps, wall-clock timing or races in
+   the new slots; the pre-existing threaded slots in the same binary still
+   pass unchanged (7/7 MPE family, logs/test-green-mpe-final.log).
+3. Fix at the cause and complete: the cause is the missing
+   expression lifecycle in `MpeExpression` (fixed at
+   `src/core/midi/MpeExpression.cpp:284-304`). Every sibling was checked:
+   the velocity-0 note-on spelling and the `MidiNoteOff` branch
+   (`src/tracks/InstrumentTrack.cpp:373-408`, both republish), the
+   expression-event path (`publishLiveMpeExpression`, unchanged except now
+   also reached on note transitions), `applyLiveMpeExpression` and its
+   released-note early return, the birth stamp in `processInEvent`
+   (`:632` area, unchanged and now fed neutral state), sustain/released
+   tails, still-held second notes on a channel, over-cap untracked notes,
+   stray/duplicate note-offs, idle-channel bends, and the master channel
+   (still excluded by `isMemberChannel`). `grep`/`multi_grep` over
+   `mpeExpression`, `trackMpeInputEvent`, `publishLiveMpeExpression`,
+   `applyLiveMpeExpression` and `m_mpeLive` found no other caller.
+4. No collateral damage: no serialization/format change (no `Note` save/load
+   code touched; `MpeNoteStorageTest` passes in the 7/7 family run, proving
+   old/stored expression data still loads and round-trips). No new limit or
+   check was added - the reset keys off the existing tracked-note
+   1 -> 0 transition, so over-cap (untracked) notes and still-held notes
+   are not rejected or wiped; behaviour outside the carryover (idle bends,
+   master-channel bends, MPE-off path) is unchanged and covered by the
+   pre-existing slots in both test binaries.
+5. ALREADY-FIXED/FALSE-POSITIVE evidence: not applicable - the verdict is
+   FIXED (REAL). The pre-fix code evidence is in "Evidence" above
+   (`MpeExpression.cpp:284-288` note-off leaving expression untouched,
+   `:275-279` note-on not initializing, `current()` returning persisted
+   state, and the two pre-existing tests asserting the carryover).
+
 - GUI screenshot/recording: not applicable - no file under `src/gui` changed
   (changed files: `src/core/midi/MpeExpression.cpp`,
   `src/tracks/InstrumentTrack.cpp`, two core test files,
