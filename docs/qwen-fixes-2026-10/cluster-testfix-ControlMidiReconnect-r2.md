@@ -237,6 +237,16 @@ the repeat runs and reported exit codes; I checked the logs and
    (`gate-3-feature-check-final.log`); new functions CCN ≤ 10 (the
    `serve` split was required by gate 1 and is recorded above).
 
+Round 3 answers to the ASK items: (1) fails/passes - red EXIT 8 (ctest) /
+1 (unit) with `revert-restart.patch` applied and the helper present, green
+EXIT 0 restored (table above). (2) deterministic - no `serve()` loop, clock
+or sleep in any probe case; seams are the direct `serve_burst` /
+`serve_rename` calls and the injected candidate allocator (`130:0` then
+`132:0`). (3) cause/siblings - both replug paths go through
+`make_restart`; unchanged this round. (4) collateral - only
+`tests/midi_reconnect_flows_test.py` changed this round; no product code.
+(5) n/a, verdict FIXED.
+
 ## Other findings (not fixed here)
 
 1. The real `ControlMidiReconnect` still cannot run in this sandbox
