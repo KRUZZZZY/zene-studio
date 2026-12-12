@@ -42,6 +42,7 @@
 #include "InstrumentTrack.h"
 #include "Mixer.h"
 #include "MixerSnapshots.h"
+#include "MixerStrip.h"
 #include "MixerSurround.h"
 #include "ProjectInfo.h"
 #include "ProjectJournal.h"
@@ -174,6 +175,23 @@ private slots:
 		QVERIFY(!MixerSnapshots::instance().shouldPersist());
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(MixerSnapshots::instance().find(QStringLiteral("Verse")) != nullptr);
+	}
+
+	//! Cluster 5715: a mixer.solo_mode switch records its transaction (the previous mode, the
+	//! control.undo inverse, the mechanism); the mode is put back before asserting on its details
+	//! so a failure cannot cascade into the later slots.
+	void aSoloModeSwitchRecordsItsTransaction()
+	{
+		QVERIFY(!mixerstrip::additiveSolo());
+		QVERIFY(run(QStringLiteral("mixer.solo_mode"), {{QStringLiteral("mode"), QStringLiteral("additive")}}).ok);
+		verifyLastUndoTransaction(QStringLiteral("mixer.solo_mode"));
+		const QJsonArray records = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray();
+		const QJsonObject record = records.isEmpty() ? QJsonObject() : records.last().toObject();
+		QVERIFY(run(QStringLiteral("mixer.solo_mode"), {{QStringLiteral("mode"), QStringLiteral("exclusive")}}).ok);
+		QVERIFY(!mixerstrip::additiveSolo());
+		QCOMPARE(record.value(QStringLiteral("before")).toObject().value(QStringLiteral("mode")).toString(), QStringLiteral("exclusive"));
+		QCOMPARE(record.value(QStringLiteral("mechanism")).toString(),
+			QStringLiteral("action checkpoint: the recorded undo step writes the previous solo mode back"));
 	}
 
 	//! A non-finite snapshot float must load as the same default a missing attribute gets.

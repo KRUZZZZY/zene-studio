@@ -3196,7 +3196,6 @@ tests/src/core/MixerMaskingReportTest.cpp
 tests/src/core/MixerOrderByTracksTest.cpp
 tests/src/core/MixerRoutingBackwardCompatTest.cpp
 tests/src/core/MixerStripTest.cpp
-tests/src/core/MixerStripTestParts2.h
 tests/src/core/MixerToolsTest.cpp
 tests/src/core/MixingRoutingTest.cpp
 tests/src/core/ModulationAudioViewTest.cpp
