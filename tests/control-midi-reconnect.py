@@ -370,12 +370,10 @@ def main():
               % (controller.full_name, controller.address, bystander.full_name,
                  bystander.address))
 
-        restart = make_restart(instance, controllers, controller_context)
-
         context = {"session": session, "instance": instance, "aconnect": aconnect,
                    "controller": controller, "bystander": bystander,
-                   "restart": restart, "hold": hold}
-        controller_context = context
+                   "hold": hold}
+        context["restart"] = make_restart(instance, controllers, context)
         results.append(step("the engine attached to the external client",
                             flows.check_attached, context))
         results.append(step("events played through the binding arrive, and only "

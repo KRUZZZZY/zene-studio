@@ -31,6 +31,7 @@ import sys
 import tempfile
 import importlib.util
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import midi_reconnect_flows as flows
 import midi_reconnect_probe as probe_module
@@ -324,6 +325,35 @@ def load_entry_module():
     return module
 
 
+def entry_wires_restart_to_flow_context():
+    module = load_entry_module()
+    controller = Mock(address="130:0", full_name="controller")
+    instance = Mock(tmp="/unused")
+    observed = []
+
+    def make_restart(_instance, _controllers, context):
+        observed.append(context)
+        return lambda: None
+
+    def step(_description, _flow, context):
+        observed.append(context)
+        return True
+
+    with patch.object(sys, "argv", ["test", "zene"]), patch.multiple(
+            module, host_aconnect=Mock(return_value="aconnect"),
+            Instance=Mock(return_value=instance), connect=Mock(), wait_ready=Mock(),
+            Session=Mock(), start_controller=Mock(return_value=(controller, None)),
+            Controller=Mock(return_value=controller),
+            prepare=Mock(return_value={"client": "engine"}),
+            make_restart=make_restart, step=step, finish=Mock(return_value=0),
+            create=True):
+        result = module.main()
+    return check("entry wires restart to the active flow context",
+                 result == 0 and len(observed) == 9
+                 and all(context is observed[0] for context in observed)
+                 and callable(observed[0]["restart"]), str(observed))
+
+
 def replug_orchestration_promotes_distinct_candidate():
     # Drive the REAL restart closure the entry installs
     # (make_restart -> start_distinct_replug), with ALSA replaced by a
@@ -426,6 +456,7 @@ def main():
                mode_switch_clean_passes(),
                mode_switch_forbidden_before_fence_is_caught(),
                probe_parses_velocity_stamps(),
+               entry_wires_restart_to_flow_context(),
                replug_orchestration_promotes_distinct_candidate(),
                replug_orchestration_exhaustion_and_rename_failure(),
                probe_renames_candidate()]
