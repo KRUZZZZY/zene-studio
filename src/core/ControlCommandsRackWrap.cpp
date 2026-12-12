@@ -150,6 +150,22 @@ QJsonObject wrapResult(const QString& channelId, int index, const QJsonArray& id
 	return result;
 }
 
+//! Drop the chain @a index was made at and put the selection back, after a wrap that could not be recorded.
+//! Both refused paths (new-p22-93, new-p22-94) leave the channel exactly as it was.
+ControlResult unwrapped(Rack& rack, int index, int selectedBefore)
+{
+	for (int c = rack.chainCount() - 1; c >= index; --c) { rack.removeChain(c); }
+	rack.setSelectedChain(selectedBefore);
+	return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the undo journal is not recording, so the devices were not wrapped"));
+}
+
+//! Whether the recreation on the new chain was refused wholesale (the journal would not record its step): no
+//! ids, a reason, and devices were named (new-p22-94).
+bool recreationRefused(const QJsonArray& ids, const ControlResult& error, const QStringList& states)
+{
+	return ids.isEmpty() && !error.ok && !states.isEmpty();
+}
+
 ControlResult wrap(const QJsonObject& args)
 {
 	ControlTarget target;
@@ -172,15 +188,20 @@ ControlResult wrap(const QJsonObject& args)
 	{
 		// The journal would not record the removal, so the devices stayed: the chain made for them goes again and
 		// the selection returns, rather than a copy of the devices beside the originals (new-p22-93).
-		rack.removeChain(index);
-		rack.setSelectedChain(selectedBefore);
-		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the undo journal is not recording, so the devices were not wrapped"));
+		return unwrapped(rack, index, selectedBefore);
 	}
 	const QJsonArray ids = recreateDevices([id, index]() -> EffectChain* {
 		ControlResult unused;
 		Rack* current = resolveRack(id, &unused);
 		return current != nullptr && index < current->chainCount() ? current->chain(index) : nullptr;
 	}, states, -1, &error);
+	if (recreationRefused(ids, error, states))
+	{
+		// The journal refused the recreation's step (nothing was recorded, so nothing is on the new chain): the
+		// devices that were taken off the channel chain cannot come back from here (new-p22-94). Drop the new
+		// chain and say so plainly instead of claiming a wrap with no inverse.
+		return unwrapped(rack, index, selectedBefore);
+	}
 	return ControlResult::success(wrapResult(id, index, ids, selected, static_cast<int>(states.size()), error));
 }
 

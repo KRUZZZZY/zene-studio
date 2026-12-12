@@ -309,6 +309,100 @@ private slots:
 		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
 	}
 
+	//! A recreation whose undo step the journal refuses (it is not journalling) is no recreation: a device put on
+	//! the chain with no recorded inverse could never be taken off with control.undo (new-p22-94). The recreate
+	//! reports the refusal in its error, returns no ids, and the chain is left exactly as it was, with nothing
+	//! queued for deletion. The amplifier fixture keeps only itself.
+	void recreateDevicesRollsBackWhenTheJournalRefusesTheStep()
+	{
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		EffectChain* original = chain(target);
+		QVERIFY(original != nullptr);
+		const Effect* source = original->effects().front();
+		const QString state = controlEffectStateXml(const_cast<Effect*>(source));
+		QVERIFY(!state.isEmpty());
+		QCOMPARE(original->effects().size(), std::size_t{1});
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		ControlResult error;
+		const QJsonArray ids = control::recreateDevices(original, {state}, -1, &error);
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(ids.isEmpty(), "a refused recreation reported device ids");
+		QVERIFY2(!error.ok, "a refused recreation left no error for the caller");
+		QCOMPARE(original->effects().size(), std::size_t{1});
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! A recorded recreation still lands: its undo takes the recreated device out again (the refusal path above
+	//! must not turn the helper into a permanent no-op).
+	void recreateDevicesRecordsItsUndoStep()
+	{
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		EffectChain* original = chain(target);
+		QVERIFY(original != nullptr);
+		const Effect* source = original->effects().front();
+		const QString state = controlEffectStateXml(const_cast<Effect*>(source));
+		QVERIFY(!state.isEmpty());
+		ControlResult error;
+		const QJsonArray ids = control::recreateDevices(original, {state}, -1, &error);
+		QCOMPARE(ids.size(), 1);
+		QCOMPARE(original->effects().size(), std::size_t{2});
+		Engine::projectJournal()->undo();
+		QCOMPARE(original->effects().size(), std::size_t{1});
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+		Engine::projectJournal()->redo();
+		QCOMPARE(original->effects().size(), std::size_t{2});
+	}
+
+	//! plugin.copy / chain.copy over a destination whose recreation the journal refuses: the copy reports nothing
+	//! copied and the destination chain is left as it was (the device stays on the source; nothing lands on the
+	//! destination with no inverse) (new-p22-94).
+	void copyLeavesTheDestinationWhenTheRecreationCannotBeRecorded()
+	{
+		const QString source = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		const QString plugin = load(source, QStringLiteral("amplifier"));
+		QVERIFY2(!plugin.isEmpty(), "the amplifier fixture must be built");
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		const ControlResult copied = run(QStringLiteral("plugin.copy"), {{QStringLiteral("target"), source},
+			{QStringLiteral("to"), target}, {QStringLiteral("plugin"), plugin}});
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(!copied.ok, "plugin.copy reported success over a copy with no recorded inverse");
+		QCOMPARE(names(target), QStringList{});
+		QCOMPARE(names(source), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! rack.wrap whose recreation the journal refuses (the removal was recorded, the recreation on the new chain
+	//! was not): the new chain goes again, the selection returns, and the reply says the wrap did not happen rather
+	//! than claim one no undo can reach (new-p22-94).
+	void rackWrapReportsRefusalWhenTheRecreationCannotBeRecorded()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString target = control::channelIdOf(channel);
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		const int chainsBefore = channel->m_rack.chainCount();
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		const ControlResult wrapped = run(QStringLiteral("rack.wrap"), {{QStringLiteral("channel"), target}});
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(!wrapped.ok, "rack.wrap reported success over a recreation with no recorded inverse");
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
+	}
+
 	void thePointerOverloadFindsARebuiltChain()
 	{
 		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})

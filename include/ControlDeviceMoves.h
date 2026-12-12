@@ -47,7 +47,9 @@ namespace control
 
 //! Recreate each settings document in @a states on @a chain from slot @a position on (negative:
 //! appended), recording one step that takes them out again. The fx-<n> of each; stops at the first
-//! device that cannot be recreated (@a error says why).
+//! device that cannot be recreated (@a error says why). When the journal refuses to record the step, nothing
+//! is recreated: the devices are taken back off, no ids are returned, and @a error says the journal is not
+//! recording (new-p22-94).
 LMMS_EXPORT QJsonArray recreateDevices(EffectChain* chain, const QStringList& states, int position, ControlResult* error);
 //! The same for a chain that an undo may delete and its redo create again (a rack chain): @a chainOf
 //! finds it each time, so the recorded step never holds a pointer to a chain that is gone.
