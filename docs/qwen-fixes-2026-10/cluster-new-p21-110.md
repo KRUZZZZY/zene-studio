@@ -122,10 +122,10 @@ rebuilding: no product file changed.
 
 Completion check: `python3
 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-110` — first run
-EXIT=1 on the file-length gate (command 10 above); after the relocation it is re-run and recorded
-below in the final version of this section. The five ASK items are answered in the Self-check
-section; the sixth item the check prints for a claim-only verdict (the code/contract that shows it)
-is Self-check item 5.
+EXIT=1 on the file-length gate (command 10 above); after the relocation and amend, EXIT=0
+(`submit-check-2.log`): commits PASS, working tree clean PASS, report PASS, tests added or changed
+PASS (claim-only closure), gates PASS, `RESULT: PASS - submit`. The five ASK items the check prints
+are answered in the Self-check section below (items 1–5).
 
 ## Self-check
 
