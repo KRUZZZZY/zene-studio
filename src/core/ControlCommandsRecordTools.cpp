@@ -33,7 +33,6 @@
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QMap>
-#include <QStorageInfo>
 
 #include "AudioEngine.h"
 #include "ConfigManager.h"
@@ -165,24 +164,27 @@ struct ArmedVolume
 //! every path of one filesystem - a directory, a link to it, a second mount of it - and keeps
 //! independent filesystems apart even when they report the same device name (two tmpfs mounts both
 //! answer 'tmpfs'); Windows by the volume's GUID, which one volume keeps under every path it is
-//! mounted at. False, with @a unmeasured set, when a place's filesystem cannot be measured.
+//! mounted at. False, with @a unmeasured set, when a place's volume cannot be measured: a mount that
+//! is unknown, one that is not ready to work (an ejected volume, a stale mount), or one whose free
+//! space reads -1 - a budget that is not a number of bytes cannot be divided, and using it anyway
+//! answered negative bytes and negative seconds as a success.
 bool groupByVolume(const QMap<QString, int>& places, QMap<QString, ArmedVolume>* volumes, QString* unmeasured)
 {
 	for (auto it = places.cbegin(); it != places.cend(); ++it)
 	{
-		const QStorageInfo storage(it.key());
-		if (!storage.isValid())
+		const VolumeReading reading = readVolume(it.key());
+		if (!reading.valid || !reading.ready || reading.freeBytes < 0)
 		{
 			*unmeasured = it.key();
 			return false;
 		}
-		const QString volume = filesystemIdentityKey(it.key(), platformVolumeNaming(),
-			QString::fromUtf8(storage.device()), storage.rootPath());
+		const QString volume = filesystemIdentityKey(it.key(), platformVolumeNaming(), reading.deviceId,
+			reading.mountPoint);
 		ArmedVolume& entry = (*volumes)[volume];
 		if (entry.routes == 0)
 		{
 			entry.dir = it.key();
-			entry.freeBytes = storage.bytesAvailable();
+			entry.freeBytes = reading.freeBytes;
 		}
 		entry.routes += it.value();
 	}
