@@ -650,7 +650,7 @@ private slots:
 
 		// Cluster new-p9-420: the pointer moving over the cell (DragMove) must be accepted and keep the preview,
 		// or Qt can cancel the drag the DragEnter accepted.
-		QDragMoveEvent move(QPointF(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragMoveEvent move(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &move);
 		QVERIFY2(move.isAccepted(), "DragMove over a valid audio file must be accepted");
 		QCOMPARE(view.dropPreviewCell(), 0);
@@ -662,12 +662,12 @@ private slots:
 		QFile textFile(dir.filePath(QStringLiteral("notes.txt")));
 		QVERIFY(textFile.open(QIODevice::WriteOnly));
 		textFile.close();
-		QDragMoveEvent invalidMove(QPointF(4, 4), Qt::CopyAction, &invalidMime, Qt::LeftButton, Qt::NoModifier);
+		QDragMoveEvent invalidMove(QPoint(4, 4), Qt::CopyAction, &invalidMime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &invalidMove);
 		QVERIFY(!invalidMove.isAccepted());
 		QCOMPARE(view.dropPreviewCell(), -1);
 
-		QDragMoveEvent moveAgain(QPointF(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragMoveEvent moveAgain(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &moveAgain);
 		QVERIFY(moveAgain.isAccepted());
 		QCOMPARE(view.dropPreviewCell(), 0);
