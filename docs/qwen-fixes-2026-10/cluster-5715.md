@@ -70,7 +70,9 @@ All read the records back through `control.transactions`; no clocks, sleeps or r
 | `git diff be86a89e2f -- <3 product files> > fix.patch && git apply -R fix.patch`, rebuild | `build-2-reversed.log` | diff 0, reverse 0, build 0 |
 | `ctest -R ProjectStateTest` / `MixerCrossfaderPositionTest` (RED) / `MixerStripTest` (base file) | `test-2-red-*.log` | 8 / 8 / 0 — only the new metadata assertions fail in ProjectStateTest (empty `before` at `ProjectStateTest.cpp:72`, `before.mode` at `:192`) |
 | `git apply fix.patch`, rebuild, `ctest -R` the three families (GREEN) | `build-3-restored.log`, `test-3-green-*.log` | apply 0, build 0, tests 0 / 0 / 0 |
-| `python3 …/feature_check.py <worktree>` (before committing the deletion) | `gate-1-feature-check.log` | 1 — `fork-sources`/`all-sources-reproduce` still derive `MixerStripTestParts2.h` from the committed round-1 diff while the deletion is uncommitted; re-run after commit below |
+| `python3 …/feature_check.py <worktree>` (before committing the deletion) | `gate-1-feature-check.log` | 1 — `fork-sources`/`all-sources-reproduce` still derive `MixerStripTestParts2.h` from the committed round-1 diff while the deletion is uncommitted |
+| `python3 …/feature_check.py <worktree>` (after commit `df20322f0a`) | `gate-2-feature-check.log` | 0 — all 8 gates PASS (6 changed files vs base) |
+| `python3 …/submit_check.py <worktree> 5715` (after commit) | `submit-check-1.log` | 0 — `RESULT: PASS - submit`, working tree clean |
 
 Round 1's RED/GREEN proofs and wider family runs (MixerToolsTest, WideDiscreteBusTest,
 ReversibilityContractTest) are in the `5715.r1/logs/` folder and unchanged by this round, which
@@ -118,4 +120,6 @@ touches no product code.
   instructed exactly this relocation (reverse the Parts split, byte-identical
   `MixerStripTest.cpp`, solo-mode slot into `ProjectStateTest.cpp`, product code unchanged);
   that instruction is implemented above and re-verified with fresh RED/GREEN runs in
-  `5715.r2/logs/`.
+  `5715.r2/logs/`. Post-commit external checks on this round: `feature_check.py` EXIT 0, all
+  8 gates PASS (`gate-2-feature-check.log`); `submit_check.py … 5715` EXIT 0,
+  `RESULT: PASS - submit` (`submit-check-1.log`).
