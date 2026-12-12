@@ -85,11 +85,20 @@ namespace lmms
  *  fixed-size arrays), and it cannot change what is written to a file or a
  *  device (the tap reads).
  *
- *  READERS. `snapshot()` may be called from any thread at any time. Every field
- *  it returns was written by the audio thread with a relaxed store after the
- *  values it summarises; a poll can therefore observe a value from just before
- *  or just after the period it lands in - which is what a meter is - and it can
- *  never observe a torn value (each is one atomic of at most 8 bytes).
+ *  READERS. `snapshot()` may be called from any thread at any time. The fields are
+ *  published in batches - one feed's counters and windowed readings, or one whole
+ *  clearMeasurement() - under a sequence counter (`m_publishSequence`, even while
+ *  no batch is being written, odd inside one). snapshot() reads the sequence,
+ *  takes the fields, and re-reads it; a changed or odd sequence means a batch landed
+ *  between the two reads, so it retries and returns the whole batch on one side of
+ *  it. A poll straddling a reset therefore never sees reset counters beside the old
+ *  loudness (cluster new-p9-268). The writer side is two lock-free increments per
+ *  batch - no allocation, lock, wait or log on the audio thread - and the two
+ *  batch writers are mutually exclusive by the quiesce protocol above (a publish
+ *  is inside m_inFlight; a clear waits for m_inFlight to reach zero first). The
+ *  one field outside the batches is the sample peak: a disarmed feed updates it
+ *  before the enabled check, and takeSamplePeak() consumes it, so it can be one
+ *  period fresher than the rest - a single atomic, never torn, and by design.
  */
 class LMMS_EXPORT MasterLoudnessTap
 {
@@ -233,6 +242,12 @@ private:
 	//! A second feed exchanges it, sees it held, and drops out before touching the meter.
 	std::atomic<bool> m_writing{false};
 
+	//! Seqlock sequence over the published fields: even = no batch in flight,
+	//! odd = a feed publish or a clearMeasurement() is between its first and last
+	//! store. Written only by adding 2 per batch (one increment to odd, one back
+	//! to even); read by snapshot(). The two batch writers never overlap (see the
+	//! class threading contract), so parity is never corrupted by racing writers.
+	std::atomic<std::uint64_t> m_publishSequence{0};
 	std::atomic<std::uint64_t> m_blocksFed{0};
 	std::atomic<std::uint64_t> m_framesFed{0};
 	std::atomic<float> m_integratedLufs{LufsMeter::MinusInfinity};
@@ -265,6 +280,13 @@ LMMS_EXPORT void setMasterLoudnessTapNextQuietWaitResultForTesting(bool quiet) n
 //! exactly as a second writer would interleave. Production never installs a hook.
 using MasterLoudnessFeedHook = void (*)();
 LMMS_EXPORT void setMasterLoudnessTapFeedHookForTesting(MasterLoudnessFeedHook hook) noexcept;
+
+//! TEST SEAM: called inside snapshot() after the counters have been read and before the
+//! loudness values, so a test can run a whole reset/feed between the two halves of one
+//! snapshot read - the exact interleaving a concurrent reset produces - without racing.
+//! Production never installs a hook.
+using MasterLoudnessSnapshotHook = void (*)();
+LMMS_EXPORT void setMasterLoudnessTapSnapshotHookForTesting(MasterLoudnessSnapshotHook hook) noexcept;
 #endif
 
 } // namespace lmms
