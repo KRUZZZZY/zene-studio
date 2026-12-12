@@ -129,7 +129,14 @@ Screenshots (opened and checked this session):
 - No collateral damage: no command IDs/schemas added (snapshot canary
   untouched); saved state and project loading untouched; success behaviour
   (clear on unload/disconnect, follow on move) preserved and covered by the
-  pre-existing tests.
+  pre-existing tests. The two entry guards added hit no legitimate caller:
+  `count < 1` in `moveSelected` only fires when there is no graph/device to
+  move (any chain with a device has `count >= 1`, and an empty selection
+  already returned on the empty id), and the edge-bounds guard in
+  `disconnectSelected` only fires for a stale index outside the current
+  edge list, which is exactly the temporarily-empty-graph case.
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable; the verdict is
+  REAL/FIXED, evidenced by the pre-fix lines and the reversal proof above.
 - Gates: `feature_check.py` PASS on the final diff (gates-2.log EXIT=0).
 - GUI harness: the three widgets are driven by real clicks/key presses in
   the regression tests; screenshots captured through `window.screenshot`
