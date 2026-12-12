@@ -2008,6 +2008,9 @@ list(APPEND LMMS_TESTS src/core/SampleDecoderShortReadTest.cpp)
 # cluster new-p17-125: detectNotes() only analysed complete analysis windows, so a clip shorter
 # than one window detected no notes at all; it now ends with a window bounded by the buffer.
 list(APPEND LMMS_TESTS src/core/PitchTrackShortClipTest.cpp)
+# cluster new-p10-293: a gate that is not a level (NaN, ±inf) compared false on every window and
+# silently disabled note detection; a non-finite gate now falls back to the documented default.
+list(APPEND LMMS_TESTS src/core/PitchTrackGateTest.cpp)
 # cluster new-p17-251: a take-group id read from a project file is reserved in the project id
 # counter, so a group number that outlives the clip that owned it can never be handed to a new
 # group. Its own target because StableTrackIdsTest.cpp is at Gate 7's 500-code-line limit.
