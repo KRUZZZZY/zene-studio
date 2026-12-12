@@ -166,22 +166,20 @@ ControlResult safeStartHandleClear()
 				"nothing was written").arg(SafeStartClearId, safeStartWire(markerPath())));
 	}
 
-	clear();
-
-	// The engine operation returns void and ignores both QFile::remove results
-	// (src/core/SafeStart.cpp:369-370), so the effect is READ BACK rather than
-	// assumed - exactly what safeStartHandleAcknowledge does above: a marker
-	// that could not be unlinked (a read-only working directory) is still on
-	// disk, and a caller told `cleared: true` would go on believing the next
-	// launch is normal when it is not.
-	if (markerExists() || acknowledged())
+	// The engine operation removes both files and answers whether they really
+	// went (src/core/SafeStart.cpp clear()): when one of them could not be
+	// removed (a read-only working directory) it changes no session state and
+	// returns false. A caller told `cleared: true` would go on believing the
+	// next launch is normal when it is not, so the failure is the engine's
+	// answer, read back only to name what is still on disk.
+	if (!clear())
 	{
 		QStringList left;
 		if (markerExists()) { left << safeStartWire(markerPath()); }
 		if (acknowledged()) { left << safeStartWire(acknowledgedPath()); }
 		return ControlResult::failure(ControlErrorKind::Busy,
 			QStringLiteral("%1: %2 could not be removed, so the next launch is still affected by "
-				"them. The files were left exactly as they were")
+				"them. The files and this session's state were left exactly as they were")
 				.arg(SafeStartClearId, left.join(QStringLiteral(" and "))));
 	}
 

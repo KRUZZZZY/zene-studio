@@ -862,10 +862,10 @@ private slots:
 
 	// -----------------------------------------------------------------------
 	// 8. THE COMMAND'S REPORT IS CHECKED AGAINST THE DISK, NOT AGAINST THE CALL
-	//    IT MADE. safestart.clear calls an engine operation that returns void
-	//    and ignores both QFile::remove results
-	//    (src/core/SafeStart.cpp:369-370), so a marker that could not be
-	//    unlinked stayed on disk while the reply said `cleared: true`.
+	//    IT MADE. The engine operation used to ignore both QFile::remove results
+	//    and lift safe-start mode regardless, so a marker that could not be
+	//    unlinked stayed on disk while the reply said `cleared: true` (cluster
+	//    4879 for the report, cluster new-p17-156 for the engine half, case 8b).
 	// -----------------------------------------------------------------------
 #ifndef Q_OS_WIN
 	void clearRefusesWhenTheMarkerCannotActuallyBeRemoved()
@@ -924,6 +924,82 @@ private slots:
 		QVERIFY(!acknowledged());
 	}
 #endif
+
+	// -----------------------------------------------------------------------
+	// 8b. A CLEAR THAT CANNOT REMOVE THE MARKER CHANGES NOTHING. clear() is the
+	//     "the cause is known and fixed" verb, and what it claims is "the next
+	//     launch is a normal one". When the marker cannot be unlinked it must
+	//     leave the decision it could not lift alone: the marker on disk is still
+	//     the crash signal the NEXT launch reads, so THIS session stays the safe
+	//     one instead of loading the third-party instances that killed the last
+	//     one - and the session switch keeps the value the operator gave it
+	//     (cluster new-p17-156).
+	// -----------------------------------------------------------------------
+	void clearThatCannotRemoveTheMarkerChangesNothing()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+
+		// A marker left by a crashed run, planted the way test 4 plants one.
+		{
+			QFile marker(QString::fromStdString(markerPath()));
+			QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			marker.write("Zene Studio safe-start marker v1\npid=4251\ntime_unix=1700000004\n");
+		}
+
+		beginSession();
+		QVERIFY2(safeStartActive(), "the precondition broke: this launch is not the safe one");
+		QVERIFY2(shouldSkipPluginInstance("totallythirdparty", ThirdPartyPath),
+			"the precondition broke: the safe session does not skip third-party instances");
+
+		// The marker cannot be unlinked: a NON-EMPTY DIRECTORY sits at its path,
+		// which unlink() (EISDIR) cannot remove and rmdir() refuses (ENOTEMPTY).
+		// That failure is the same for every uid and on every platform, unlike a
+		// read-only parent directory, whose unlink root may still perform.
+		const QString markerFile = QString::fromStdString(markerPath());
+		QVERIFY(QFile::remove(markerFile));
+		QVERIFY(QDir().mkpath(markerFile + QStringLiteral("/blocker")));
+		QVERIFY2(QFileInfo(markerFile).isDir(),
+			"the precondition broke: the obstruction is not a directory");
+		QVERIFY2(!QFile::remove(markerFile),
+			"the precondition broke: this uid CAN remove a non-empty directory");
+
+		clear();
+
+		// The removal did not happen, so no part of the decision may have moved:
+		// the marker is still the signal, this session is still the safe one, and
+		// third-party instances are still skipped.
+		QVERIFY2(markerExists(), "the marker that could not be removed is still on disk");
+		QVERIFY2(safeStartActive(),
+			"a clear that removed nothing must not leave safe-start mode in this session");
+		QVERIFY2(skipEnabled(), "a clear that removed nothing must not re-arm the session switch");
+		QVERIFY2(shouldSkipPluginInstance("totallythirdparty", ThirdPartyPath),
+			"a clear that removed nothing must not start loading third-party plugin instances");
+
+		// The switch is the operator's, and a failed call has earned no right to
+		// turn it back on: this is state the clear did not change.
+		setSkipEnabled(false);
+		clear();
+		QVERIFY2(safeStartActive(),
+			"a repeated clear that removes nothing must not lift the decision either");
+		QVERIFY2(!skipEnabled(),
+			"a clear that removed nothing must not re-arm a switch the operator turned off");
+
+		// The obstruction goes away and the verb behaves exactly as it did: the
+		// marker goes, and this session leaves safe-start mode.
+		QVERIFY2(QDir(markerFile).removeRecursively(), "the obstruction must be removable");
+		clear();
+		QVERIFY2(!markerExists(), "a clear that can unlink the marker removes it");
+		QVERIFY2(!acknowledged(), "a clear that can unlink the marker leaves no acknowledgement");
+		QVERIFY2(!safeStartActive(), "a clear that removed the marker leaves safe-start mode");
+		QVERIFY2(skipEnabled(), "a clear that succeeded re-arms the session switch");
+
+		endSession();
+		QVERIFY2(QDir(dir.path()).entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(),
+			"the session left a file of its own behind");
+	}
+
 	// 8. THE STATUS QUESTION. previousRunExitedCleanly() is about the session
 	//    BEFORE this one, so beginSession() must not turn THIS session's own
 	//    marker into "the previous run crashed": a clean predecessor stays
