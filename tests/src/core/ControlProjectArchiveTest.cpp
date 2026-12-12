@@ -1070,6 +1070,113 @@ private slots:
 		QCOMPARE(readBytes(project), before);  // the project file is untouched
 	}
 
+	/*! BUG (cluster new-p15-5): a `dir` whose EXISTING part leads out of the project -
+	 *  `alias/new`, where `alias` is a link to a folder elsewhere - was made by
+	 *  `mkpath` BEFORE the containment check refused it, so a call that reported
+	 *  "outside the project" had already created `new` on the far side. The
+	 *  containment proof has to run before anything is created, resolving the
+	 *  components that do exist (the ones the link is in). */
+	void collectMediaRefusesADirectoryUnderALinkedFolderWithoutCreatingIt()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString outside = dir.path() + QStringLiteral("/library");
+		QVERIFY(QDir().mkpath(outside));
+		for (const QString& name : {QStringLiteral("sample.wav"), QStringLiteral("clip.wav"),
+			QStringLiteral("sound.sf2"), QStringLiteral("slot.wav")})
+		{
+			QVERIFY(writeBytes(outside + QLatin1Char('/') + name, fakeWave(32)));
+		}
+		const QString projectDir = dir.path() + QStringLiteral("/song");
+		QVERIFY(QDir().mkpath(projectDir));
+		const QString project = projectDir + QStringLiteral("/song.mmp");
+		QVERIFY(writeBytes(project, fixtureDocument(outside)));
+		const QByteArray before = readBytes(project);
+
+		// The existing component is a link out of the project; `new` is not there yet.
+		QVERIFY(QFile::link(outside, projectDir + QStringLiteral("/alias")));
+
+		const ControlResult collected = run(QStringLiteral("project.collect_media"),
+			QJsonObject{{QStringLiteral("project"), project},
+				{QStringLiteral("dir"), QStringLiteral("alias/new")}});
+		QVERIFY2(!collected.ok, "a media folder under a link out of the project must be refused");
+		QCOMPARE(collected.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(!QFileInfo::exists(outside + QStringLiteral("/new")),
+			"the refused call created 'new' outside the project");
+		QVERIFY2(!QFileInfo::exists(outside + QStringLiteral("/new/clip.wav")),
+			"the refused call copied media outside the project");
+		QCOMPARE(readBytes(project), before);
+	}
+
+	/*! The other half of that proof: a folder that is genuinely NEW and genuinely
+	 *  inside the project is still made and still receives the copies. The
+	 *  containment check must not turn into a refusal of every folder that does not
+	 *  exist yet. */
+	void collectMediaStillMakesANewNestedFolderInsideTheProject()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString outside = dir.path() + QStringLiteral("/library");
+		QVERIFY(QDir().mkpath(outside));
+		for (const QString& name : {QStringLiteral("sample.wav"), QStringLiteral("clip.wav"),
+			QStringLiteral("sound.sf2"), QStringLiteral("slot.wav")})
+		{
+			QVERIFY(writeBytes(outside + QLatin1Char('/') + name, fakeWave(32)));
+		}
+		const QString projectDir = dir.path() + QStringLiteral("/song");
+		QVERIFY(QDir().mkpath(projectDir));
+		const QString project = projectDir + QStringLiteral("/song.mmp");
+		QVERIFY(writeBytes(project, fixtureDocument(outside)));
+
+		const ControlResult collected = run(QStringLiteral("project.collect_media"),
+			QJsonObject{{QStringLiteral("project"), project},
+				{QStringLiteral("dir"), QStringLiteral("assets/media")}});
+		QVERIFY2(collected.ok, qPrintable(collected.errorMessage));
+		QCOMPARE(collected.result.value(QStringLiteral("copied")).toArray().size(), 4);
+		QVERIFY2(QFileInfo::exists(projectDir + QStringLiteral("/assets/media/clip.wav")),
+			"the copies did not land in the new nested folder");
+	}
+
+	/*! The SAME rule on the other way into the copy (project.handoff's
+	 *  `collectProjectMediaInto`): the folder name it is given may not reach out of
+	 *  the project, by a link or by parent components, and a refused call must
+	 *  leave no folder behind. */
+	void collectProjectMediaIntoRefusesAFolderThatLeavesTheProjectWithoutCreatingIt()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString outside = dir.path() + QStringLiteral("/library");
+		QVERIFY(QDir().mkpath(outside));
+		for (const QString& name : {QStringLiteral("sample.wav"), QStringLiteral("clip.wav"),
+			QStringLiteral("sound.sf2"), QStringLiteral("slot.wav")})
+		{
+			QVERIFY(writeBytes(outside + QLatin1Char('/') + name, fakeWave(32)));
+		}
+		const QString projectDir = dir.path() + QStringLiteral("/song");
+		QVERIFY(QDir().mkpath(projectDir));
+		const QString project = projectDir + QStringLiteral("/song.mmp");
+		QVERIFY(writeBytes(project, fixtureDocument(outside)));
+		const QByteArray before = readBytes(project);
+		QVERIFY(QFile::link(outside, projectDir + QStringLiteral("/alias")));
+
+		for (const QString& folderName : {QStringLiteral("alias/new"), QStringLiteral("../escaped")})
+		{
+			QJsonArray copied;
+			QJsonArray failed;
+			int missing = 0;
+			ControlResult error;
+			QVERIFY2(!control::collectProjectMediaInto(project, folderName, &copied, &failed, &missing, &error),
+				qPrintable(QStringLiteral("'%1' was collected").arg(folderName)));
+			QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+			QVERIFY2(copied.isEmpty(), qPrintable(QStringLiteral("'%1' copied files").arg(folderName)));
+		}
+		QVERIFY2(!QFileInfo::exists(outside + QStringLiteral("/new")),
+			"the refused helper call created 'new' outside the project");
+		QVERIFY2(!QFileInfo::exists(dir.path() + QStringLiteral("/escaped")),
+			"the refused helper call created a folder beside the project");
+		QCOMPARE(readBytes(project), before);
+	}
+
 	/*! BUG 13 (cluster new-p11-25): collecting media for the project the session
 	 *  has OPEN rewrote the file to name the copies while the live song kept the
 	 *  external originals, so the next save from the application wrote them back
