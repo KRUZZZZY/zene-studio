@@ -94,7 +94,7 @@ private:
 	void beginCable(const QString& sourceRef, int sourcePort);
 	void finishCable(const QPointF& point);
 	void finishNodeDrag(const QPointF& point);
-	void applyWiring(const PatcherGraph& wiring);
+	bool applyWiring(const PatcherGraph& wiring);
 	bool dispatch(const QString& command, const QJsonObject& args);
 	QString effectId(int node) const;
 	void paintCables(QPainter& painter) const;

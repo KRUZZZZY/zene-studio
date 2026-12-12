@@ -18,6 +18,7 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -116,6 +117,29 @@ private:
 			for (QAction* entry : action->menu()->actions()) { if (entry->text() == text) { return entry; } }
 		}
 		return nullptr;
+	}
+
+	//! Writes the canvas window as a person sees it now to \a file under QWEN_CAPTURE_DIR, when that names a
+	//! directory: through window.screenshot where this process names this window active, else through the
+	//! window's own grab(). Nothing is written otherwise.
+	bool saveShotIfAsked(const QString& file)
+	{
+		const QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (dir.isEmpty()) { return true; }
+		if (!QDir().mkpath(dir)) { return false; }
+		m_window->raise();
+		m_window->activateWindow();
+		QApplication::processEvents();
+		const QString path = dir + QStringLiteral("/") + file;
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QApplication::activeWindow() == m_window.get())
+		{
+			qInfo().noquote() << "captured the patcher canvas with window.screenshot window=active:" << path;
+			return true;
+		}
+		qInfo().noquote() << "window.screenshot did not render the canvas; grabbing it instead:" << path;
+		return m_window->grab().save(path, "PNG");
 	}
 
 	//! How many visible canvas windows \a target has.
@@ -265,10 +289,13 @@ private slots:
 		freshChain(3);
 		const int cable = canvas()->graph().indexOfEdge(PatcherEdge{QStringLiteral("effect:0"), 0, QStringLiteral("effect:1"), 0});
 		QTest::mouseClick(canvas(), Qt::LeftButton, Qt::NoModifier, canvas()->cableMiddle(cable).toPoint());
+		QCOMPARE(canvas()->selectedEdge(), cable);
 		QTest::keyClick(canvas(), Qt::Key_Delete);
 		QCOMPARE(canvas()->graph().edges.size(), 3);
+		QCOMPARE(canvas()->selectedEdge(), cable);  // refused: the cable is still there and still selected
 		QVERIFY(sameAsAgent());
 		QCOMPARE(state().value(QStringLiteral("wiring")).toString(), QStringLiteral("derived"));
+		QVERIFY(saveShotIfAsked(QStringLiteral("patcher-refused-disconnect-keeps-cable.png")));
 	}
 
 	//! Shift-click a cable and drag to another node: that cable's source gets a second destination, the first stays; an agent
@@ -411,6 +438,51 @@ private slots:
 		QVERIFY(sameAsAgent());
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(m_chain->effects().size(), std::size_t{3});
+	}
+
+	//! A refused unload leaves the device in the chain and keeps it selected. The refusal is injected with
+	//! ControlRegistry::setReady(false): invoke() then answers Busy for plugin.unload before its handler runs,
+	//! and the refresh inside the failed dispatch also cannot read patcher.get_state. The selection must survive
+	//! both, and must still be there once readiness (and therefore the graph) is restored.
+	void aRefusedUnloadKeepsTheDeviceSelected()
+	{
+		freshChain(3);
+		QTest::mouseClick(canvas(), Qt::LeftButton, Qt::NoModifier, canvas()->nodeRect(2).center().toPoint());
+		QCOMPARE(canvas()->selectedNode(), 2);
+		auto* remove = m_window->findChild<QPushButton*>(QStringLiteral("patcherRemove"));
+		QVERIFY(remove != nullptr);
+		ControlRegistry::setReady(false);
+		remove->click();
+		ControlRegistry::setReady(true);
+		QCOMPARE(m_chain->effects().size(), std::size_t{3});  // the unload was refused: the device is still there
+		QCOMPARE(canvas()->selectedNode(), 2);
+		canvas()->refresh();
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
+		QCOMPARE(canvas()->selectedNode(), 2);
+		QVERIFY(sameAsAgent());
+		QVERIFY(saveShotIfAsked(QStringLiteral("patcher-refused-unload-keeps-selection.png")));
+	}
+
+	//! A refused move (same Busy injection as the refused unload) leaves the order untouched and the device
+	//! selected where it was.
+	void aRefusedMoveKeepsTheDeviceSelected()
+	{
+		freshChain(3);
+		Effect* first = m_chain->effects()[0];
+		QTest::mouseClick(canvas(), Qt::LeftButton, Qt::NoModifier, canvas()->nodeRect(1).center().toPoint());
+		QCOMPARE(canvas()->selectedNode(), 1);
+		auto* right = m_window->findChild<QPushButton*>(QStringLiteral("patcherMoveRight"));
+		QVERIFY(right != nullptr);
+		ControlRegistry::setReady(false);
+		right->click();
+		ControlRegistry::setReady(true);
+		QCOMPARE(m_chain->effects()[0], first);  // the move was refused: nothing moved
+		QCOMPARE(canvas()->selectedNode(), 1);
+		canvas()->refresh();
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
+		QCOMPARE(canvas()->selectedNode(), 1);
+		QVERIFY(sameAsAgent());
+		QVERIFY(saveShotIfAsked(QStringLiteral("patcher-refused-move-keeps-selection.png")));
 	}
 
 	//! Reset Wiring goes back to the derived, linear wiring.
