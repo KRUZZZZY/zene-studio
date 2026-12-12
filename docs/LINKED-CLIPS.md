@@ -78,6 +78,7 @@ the disagreement is *reported* rather than silently repaired.
 | edit | propagates? | why |
 |---|---|---|
 | `note.add`, `note.remove`, `note.move`, `note.resize`, `note.velocity_set` and other note edits | **yes** | edits to the shared note list are mirrored to every linked MIDI clip |
+| controller-lane edits (`clip.controllers_set`, the GUI lane editor) | **yes** | the lanes are shared content beside the note list; `MidiClip::setControllerPoints` mirrors after releasing the track lock, and the mirror writes the whole lane set (cluster 5138) |
 | `clip.link_sync` | **yes** — that is its job | the explicit repair/propagation verb writes one member's notes to the group |
 | `clip.link_create` | **yes**, once | a new member adopts the anchor's notes, name and colour, so the group starts in sync |
 | name and colour edits | **yes** | name and colour are shared presentation state |
@@ -182,9 +183,9 @@ they were not weakened.
 ## 6. Bounds
 
 1. **Audio clips cannot be linked** (§2).
-2. **The mirror writes the whole note list**, not a delta. A one-note edit to a
-   linked clip with a large shared list rewrites every member's list; the work is
-   bounded by the group's size and the note count.
+2. **The mirror writes the whole note list and lane set**, not a delta. A one-note
+   or one-lane edit to a linked clip with a large shared list rewrites every
+   member's list; the work is bounded by the group's size and the note count.
 3. **Geometry stays independent during content writes.** A note edit never
    changes a peer's start, length, offset, loop window or auto-resize setting.
 4. **One edit is one undo step.** Control commands, arranger edits and note

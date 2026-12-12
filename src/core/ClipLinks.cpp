@@ -184,8 +184,11 @@ bool collectStaleMembers(MidiClip* sourceMidi, const QVector<Clip*>& members,
 	return true;
 }
 
-/*! Copies \p source's shared note list without changing the member's independent
- *  position, length, offset or auto-resize setting. */
+/*! Copies \p source's shared note list and controller lanes without changing the
+ *  member's independent position, length, offset or auto-resize setting. The lanes
+ *  travel with the notes: they are saved inside the clip element the fingerprint
+ *  serialises, so a member whose notes were copied but whose lanes were not would
+ *  stay divergent forever. */
 void writeContent(MidiClip* source, MidiClip* member)
 {
 	const bool autoResize = member->getAutoResize();
@@ -195,6 +198,7 @@ void writeContent(MidiClip* source, MidiClip* member)
 	{
 		if (note != nullptr) { member->addNote(*note, false); }
 	}
+	member->replaceControllerLanes(source->controllers());
 	member->setAutoResize(autoResize);
 	member->dataChanged();
 }

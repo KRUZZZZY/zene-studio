@@ -60,7 +60,9 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ClipEdits.h"
+#include "ClipLinks.h"
 #include "Engine.h"
+#include "LinkedClipEdits.h"
 #include "MidiClip.h"
 #include "ProjectJournal.h"
 #include "Song.h"
@@ -120,6 +122,20 @@ MidiClip* midiClipOf(const QString& clipId)
 	control::ClipRef ref;
 	ControlResult error;
 	return control::resolveMidiClip(clipId, &ref, &error);
+}
+
+//! The @a kind/@a controller lane of @a clip, or null when it has none.
+const ControllerLane* laneOf(const MidiClip* clip, ControllerKind kind, int controller)
+{
+	return clip == nullptr ? nullptr : clip->controllers().lane(kind, controller);
+}
+
+//! Whether @a clip's @a kind/@a controller lane is exactly @a points.
+bool laneEquals(const MidiClip* clip, ControllerKind kind, int controller,
+	const std::vector<ControllerPoint>& points)
+{
+	const ControllerLane* lane = laneOf(clip, kind, controller);
+	return lane != nullptr && lane->points == points;
 }
 
 //! The @a index-th expression-carrying note's axes, as the surface reports them.
@@ -619,6 +635,120 @@ private slots:
 			qPrintable(QStringLiteral("clip.time_scale wrote the source clip only: the other member "
 				"still holds position %1 / length %2, not 96 / 48")
 				.arg(notePositionAt(b, 0)).arg(noteLengthAt(b, 0))));
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138: MidiClip::setControllerPoints() wrote the source clip and emitted
+	//! dataChanged() but, unlike the note entry points (notesChanged), never called
+	//! ClipLinks::mirrorContent(), and the mirror itself copied only notes - so an
+	//! edit to one linked clip's controller lane left the other members on their
+	//! old lanes and the group divergent.
+	void controllerLaneEditsAreSeenByTheOtherMember()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("lane A"));
+		const QString b = addMidiClip(QStringLiteral("lane B"));
+		QVERIFY(!a.isEmpty());
+		QVERIFY(!b.isEmpty());
+		QVERIFY2(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok,
+			"clip.link_create refused");
+		MidiClip* source = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(source != nullptr && peer != nullptr);
+
+		// (a) a lane written on A is seen by B, point for point.
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}});
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}}),
+			"setControllerPoints wrote the source clip only: the other linked member "
+			"kept its old CC74 lane");
+		QCOMPARE(divergentCount(a), 0);
+
+		// (b) and in the other direction: a lane written on B reaches A, and the
+		//     earlier lane survives - the mirror copies the whole lane set.
+		peer->setControllerPoints(ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}});
+		QVERIFY2(laneEquals(source, ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}}),
+			"a lane written on the peer was never mirrored back to the source");
+		QVERIFY2(laneEquals(source, ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}}),
+			"mirroring a second lane dropped the first lane from the source");
+		QCOMPARE(divergentCount(a), 0);
+
+		// (c) removing a lane (no points) removes it on the other member too,
+		//     without touching the lanes that remain.
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {});
+		QVERIFY2(laneOf(peer, ControllerKind::ControlChange, 74) == nullptr,
+			"removing a lane on the source left it on the other linked member");
+		QVERIFY2(laneEquals(peer, ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}}),
+			"removing one lane dropped the remaining lane from the other member");
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138, command path: clip.controllers_set (the door the GUI lane
+	//! editor drives) is one undo step over the whole group, as note edits are.
+	void aControllerLaneCommandUndoesTheWholeGroupInOneStep()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("lane undo A"));
+		const QString b = addMidiClip(QStringLiteral("lane undo B"));
+		QVERIFY(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok);
+		MidiClip* source = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(source != nullptr && peer != nullptr);
+		const auto setLane = [registry, &a](int value) {
+			QJsonArray points{QJsonObject{{QStringLiteral("tick"), 0}, {QStringLiteral("value"), value}}};
+			return registry->invoke(QStringLiteral("clip.controllers_set"),
+				QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("lane"), QStringLiteral("cc:74")},
+					{QStringLiteral("points"), points}}).ok;
+		};
+
+		QVERIFY(setLane(10));
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 10}}),
+			"clip.controllers_set on a linked clip never reached the other member");
+		QVERIFY(setLane(30));
+		QVERIFY(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 30}}));
+
+		QVERIFY(registry->invoke(QStringLiteral("control.undo"),
+			QJsonObject()).ok);
+		QVERIFY2(laneEquals(source, ControllerKind::ControlChange, 74, {{0, 10}})
+			&& laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 10}}),
+			"one control.undo did not take the whole group back to the previous lane");
+
+		QVERIFY(registry->invoke(QStringLiteral("control.undo"),
+			QJsonObject()).ok);
+		QVERIFY2(laneOf(source, ControllerKind::ControlChange, 74) == nullptr
+			&& laneOf(peer, ControllerKind::ControlChange, 74) == nullptr,
+			"undoing the first lane write left the lane on one member only");
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138, sibling: adoptTrimmedContent() is the trim path's own
+	//! note-copy onto the peers (mirroring suspended by the caller); it must
+	//! carry the trimmed clip's controller lanes wholesale too, or a trim of a
+	//! linked clip rebases the notes on the peers and leaves their lanes stale.
+	void trimmedControllerLanesAreSeenByTheOtherMember()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("trim lane A"));
+		const QString b = addMidiClip(QStringLiteral("trim lane B"));
+		QVERIFY(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok);
+		MidiClip* trimmed = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(trimmed != nullptr && peer != nullptr);
+
+		int written = 0;
+		{
+			ClipLinks::MirroringSuspension noMirroring;
+			trimmed->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 5}, {96, 90}});
+			peer->setControllerPoints(ControllerKind::ControlChange, 1, {{0, 44}});
+			written = ClipLinks::adoptTrimmedContent(trimmed);
+		}
+		QCOMPARE(written, 1);
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 5}, {96, 90}}),
+			"adoptTrimmedContent never wrote the trimmed lanes onto the peer");
+		QVERIFY2(laneOf(peer, ControllerKind::ControlChange, 1) == nullptr,
+			"adoptTrimmedContent left a peer-only lane the trimmed clip does not carry");
 		QCOMPARE(divergentCount(a), 0);
 	}
 

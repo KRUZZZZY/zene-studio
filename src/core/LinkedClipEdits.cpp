@@ -64,6 +64,10 @@ int adoptTrimmedContent(MidiClip* trimmed)
 		{
 			if (note != nullptr) { peer->addNote(*note, false); }
 		}
+		// The trimmed lanes (already cropped/rebased onto \p trimmed by the caller)
+		// are shared content like the trimmed notes; copying only the notes would
+		// leave every peer's lanes stale and the group divergent (cluster 5138).
+		peer->replaceControllerLanes(trimmed->controllers());
 		peer->setAutoResize(autoResize);
 		peer->dataChanged();
 		++written;

@@ -89,6 +89,10 @@ public:
 	const MidiClipControllers& controllers() const { return m_controllers; }
 	//! Replace one lane's points (none removes it), with the instrument track locked.
 	void setControllerPoints(ControllerKind kind, int controller, std::vector<ControllerPoint> points);
+	//! Replace every controller lane at once, with the instrument track locked. This is the write
+	//! path the link mirror uses for a member (its lanes are new to that clip's audio thread, so no
+	//! last-sent state carries over); it does not itself mirror.
+	void replaceControllerLanes(const MidiClipControllers& controllers);
 
 	Note * addStepNote( int step );
 	void setStep( int step, bool enabled );
