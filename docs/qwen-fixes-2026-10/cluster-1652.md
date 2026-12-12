@@ -28,50 +28,65 @@ on the clip element and read back by `loadSettings`:
 Undo/redo therefore restore flag and offset together in one step, with no new
 control command (the ControlCommandsSnapshot canary is untouched).
 
-## Regression test
+## Regression test (round 2: menu-driven)
 
 `ArrangerTimelineTest::reversingASampleIsOneUndoStep`
-(`tests/src/gui/ArrangerTimelineTestParts4.h:71`, slot declared in
+(`tests/src/gui/ArrangerTimelineTestParts4.h:124`, slot declared in
 `tests/src/gui/ArrangerTimelineTest.cpp` and registered in
-`everyTimelineTestIsAPrivateSlot`). It drives the real menu slot
-`SampleClipView::reverseSample()` on a 200-tick sample clip (100-tick sample,
-ramp waveform), asserts one undo step, then undo (flag false, offset 0) and redo
-(flag true, offset = length − sampleLength = 100). Deterministic: no sleeps,
-no rendering timing, no threads.
+`everyTimelineTestIsAPrivateSlot`). Round 1 drove `view->reverseSample()` directly;
+round 2 drives the REAL interaction the reviewer asked for:
 
-RED (without the product fix, `test-1-red.log` and re-proved in 4b as
-`test-13-red2.log`): `FAIL! ... compared values are not the same — Actual
-(journal->undoDepth()): 0, Expected (1)`, exit 1.
+1. A right-button `QContextMenuEvent` on the clip view opens
+   `SampleClipView::constructContextMenu` (`SampleClipView.cpp:114`); the helper
+   `triggerReverseSampleMenu` (`ArrangerTimelineTestParts4.h:71`) finds the
+   "Reverse sample" `QAction` (the entry added at `SampleClipView.cpp:127-132`)
+   inside the menu's own event loop and triggers it, exactly as a click would.
+2. One `Ctrl+Z` key (`QTest::keyClick` on the activated main window) takes the
+   whole reversal back; redo is via the journal.
 
-GREEN (`test-2-green.log`, `test-14-green2.log`): PASS, exit 0. Full family
-`ctest -R ArrangerTimelineTest` exit 0 (`test-3-full-green.log`,
-`test-15-full.log`). Siblings `SampleClipWindowTest` +
-`SampleClipContextMenuTest` exit 0 (`test-7-siblings.log`).
+It asserts one undo step, undo (flag false, offset 0) and redo (flag true,
+offset = length − sampleLength = 100) on a 200-tick clip with a 100-tick ramp
+sample. Deterministic: no sleeps, no rendering timing, no threads; the only
+timer is the menu's own event-loop probe (the `SampleClipContextMenuTest` seam).
 
-Step 4b (patch revert/re-apply, product file only):
-`git diff -- src/gui/clips/SampleClipView.cpp > logs/fix.patch` EXIT=0;
-`git apply -R logs/fix.patch` EXIT=0, rebuild EXIT=0, test EXIT=1
-(`test-13-red2.log`); `git apply logs/fix.patch` EXIT=0, rebuild EXIT=0,
-test EXIT=0 (`test-14-green2.log`).
+RED (product hunk reverted, round-2 logs): `./ArrangerTimelineTest
+reversingASampleIsOneUndoStep` EXIT=1, `Actual (journal->undoDepth()): 0,
+Expected (1)` (`test-11-red.log`). GREEN: EXIT=0 PASS (`test-14-green.log`);
+full family `ctest -R ArrangerTimelineTest` EXIT=0 (`test-15-full.log`).
+Siblings `SampleClipWindowTest` + `SampleClipContextMenuTest` EXIT=0
+(`test-9-siblings.log`).
 
-GUI evidence (src/gui change): the test drives `view->reverseSample()` (the exact
-slot the "Reverse sample" context-menu action invokes,
-`src/gui/clips/SampleClipView.cpp:127-132`) and, when `QWEN_CAPTURE_DIR` is set,
-captures after the redo: `window.screenshot` (main window) plus the clip view's
-own grab showing the descending ramp at the mirrored offset. Driver command:
-`QWEN_CAPTURE_DIR=.../logs/capture1652 ./ArrangerTimelineTest reversingASampleIsOneUndoStep`
-exit 0 (`test-14-green2.log`). Rendered images were opened and checked.
+Step 4b (product file only, from the base commit):
+`git diff be86a89e2f HEAD -- src/gui/clips/SampleClipView.cpp > logs/fix.patch`
+EXIT=0; `git apply -R logs/fix.patch` EXIT=0, rebuild EXIT=0, test EXIT=1
+(`test-11-red.log`); `git apply logs/fix.patch` EXIT=0, rebuild EXIT=0,
+test EXIT=0 (`test-14-green.log`).
 
-## Commands and EXIT codes (all logs in the run log folder)
+GUI evidence (src/gui change): with `QWEN_CAPTURE_DIR` set the test grabs the
+clip view at each stage and composes them:
+`1652-sequence.png` = before (ascending ramp, offset 0) | reversed (descending
+ramp, offset 100) | after one Ctrl+Z undo (ascending again) — plus per-stage
+grabs `1652-1-before.png`, `1652-2-reversed.png`, `1652-3-undone.png`,
+`1652-4-redone.png` and the product's own `window.screenshot`
+(`1652-main.png`). Driver command:
+`QWEN_CAPTURE_DIR=<r2 logs>/capture1652 ./ArrangerTimelineTest
+reversingASampleIsOneUndoStep` EXIT=0 (`test-14-green.log`). All images were
+opened and checked: the sequence shows the ascending→descending→ascending
+waveform that only the menu reverse and its undo produce. (The main-window
+shot matches round 1: offscreen paints the arranger rows but not the clip, so
+the readable proof is the clip-view sequence.)
 
-- RED build: `cmake --build build --target ArrangerTimelineTest -j4` EXIT=0 (`build-1-red.log`)
-- RED run: `./ArrangerTimelineTest reversingASampleIsOneUndoStep` EXIT=1 (`test-1-red.log`)
-- GREEN build: `cmake --build build --target zene ArrangerTimelineTest -j4` EXIT=0 (`build-2-green.log`)
-- GREEN run: `./ArrangerTimelineTest reversingASampleIsOneUndoStep` EXIT=0 (`test-2-green.log`)
-- Full family: `ctest -R ArrangerTimelineTest --output-on-failure` (from `build/tests`) EXIT=0 (`test-3-full-green.log`)
-- Siblings: `ctest -R 'SampleClipWindowTest|SampleClipContextMenuTest' --output-on-failure` EXIT=0 (`test-7-siblings.log`)
-- 4b revert/apply cycle: EXIT codes as in the 4b paragraph (`build-11-red2.log`, `test-13-red2.log`, `build-12-green2.log`, `test-14-green2.log`, `test-15-full.log`)
-- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS (`feature-check-1.log`)
+## Commands and EXIT codes (round-2 logs in `/home/kruzzzzy/.config/kads/zene/state/runs/1652.r2/logs`)
+
+- Build (menu-driven test): `cmake --build build --target ArrangerTimelineTest -j4` EXIT=0 (`build-9.log`)
+- GREEN run: `QWEN_CAPTURE_DIR=.../capture1652 ./ArrangerTimelineTest reversingASampleIsOneUndoStep` EXIT=0 (`test-14-green.log`)
+- RED run (hunk reverted): `./ArrangerTimelineTest reversingASampleIsOneUndoStep` EXIT=1 (`test-11-red.log`)
+- Full family: `ctest -R ArrangerTimelineTest --output-on-failure` EXIT=0 (`test-15-full.log`)
+- Siblings: `ctest -R 'SampleClipWindowTest|SampleClipContextMenuTest' --output-on-failure` EXIT=0 (`test-9-siblings.log`)
+- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS (`feature-check-2.log`; complexity pass after splitting the helpers)
+
+Round-1 logs (direct-slot drive) remain in the r1 log folder; the r2 runs above
+supersede them for the GUI proof.
 
 ## Scope notes
 
@@ -86,35 +101,36 @@ exit 0 (`test-14-green2.log`). Rendered images were opened and checked.
   in the same view also mutate without a checkpoint, but they are outside this
   finding and were left alone.
 - Registration: entries added to `tests/upstream-modifications.txt` for the
-  product file and the three test files; no new product file, so
+  product file and the test files; no new product file, so
   `tests/fork-sources.txt` is unchanged. Gates pass (above).
 
 ## Self-check
 
-- **RED/GREEN exit codes**: proven twice (first run and the 4b revert cycle).
-  Without the product change the regression fails: `./ArrangerTimelineTest
-  reversingASampleIsOneUndoStep` EXIT=1, `FAIL! ... Actual (journal->undoDepth()):
-  0, Expected (1)` (`test-1-red.log`, `test-13-red2.log`). With it: EXIT=0, PASS
-  (`test-2-green.log`, `test-14-green2.log`); full family `ctest -R
+- **RED/GREEN exit codes**: proven in round 2 with the menu-driven test.
+  Without the product change: `./ArrangerTimelineTest reversingASampleIsOneUndoStep`
+  EXIT=1, `Actual (journal->undoDepth()): 0, Expected (1)` (`test-11-red.log`).
+  With it: EXIT=0 PASS (`test-14-green.log`); full family `ctest -R
   ArrangerTimelineTest` EXIT=0 (`test-15-full.log`). Revert/re-apply commands
   and exits are in the Regression section above.
-- **Deterministic**: the test drives `view->reverseSample()` synchronously in
-  the GUI fixture; the sample is a fixed ramp vector built in the test, the
-  lengths/offsets are fixed ticks, and undo/redo are called on the journal
-  directly. No sleeps, no wall clock, no threads, no timing seams needed.
+- **Deterministic**: the test drives the real context menu synchronously in the
+  GUI fixture (the `SampleClipContextMenuTest` timer-inside-the-menu-loop seam);
+  the sample is a fixed ramp vector built in the test, lengths/offsets are fixed
+  ticks, undo is a `QTest::keyClick` Ctrl+Z on the activated main window and
+  redo a direct journal call. No sleeps, no wall clock, no threads.
 - **At the cause, siblings checked**: the single missing checkpoint was added in
   `SampleClipView::reverseSample()` itself (the one caller of that slot is the
-  "Reverse sample" context-menu action, `SampleClipView.cpp:127-132`). The
-  other `setReversed` writers are the load/restore path
-  (`SampleClip.cpp:1239`, reset-on-absence inverse) and the source-swap carry-over
-  (`SampleClip.cpp:489`, under the changes guard) — neither is a user menu action,
-  and both stay consistent. The view cache invalidation and `wasReversed()`
-  emission are unchanged and still fire on the edit and on an undo restore.
+  "Reverse sample" context-menu action, `SampleClipView.cpp:127-132`; the test
+  now triggers that action, not the slot). The other `setReversed` writers are
+  the load/restore path (`SampleClip.cpp:1239`, reset-on-absence inverse) and the
+  source-swap carry-over (`SampleClip.cpp:489`, under the changes guard) —
+  neither is a user menu action, and both stay consistent. The view cache
+  invalidation and `wasReversed()` emission are unchanged and still fire on the
+  edit and on an undo restore.
 - **No collateral damage**: no saved-format change — the checkpoint reuses the
   existing `off` and `reversed` attributes, so old projects load byte-identically
   and a checkpoint of an unedited clip serialises as before. No new limit or
   check was added. `SampleClipWindowTest` and `SampleClipContextMenuTest` still
-  pass (EXIT=0, `test-7-siblings.log`); no control command was added, so the
+  pass (EXIT=0, `test-9-siblings.log`); no control command was added, so the
   ControlCommandsSnapshot canary is untouched; GUI thread only, nothing new on
   the audio thread.
 - **ALREADY-FIXED / FALSE-POSITIVE**: not applicable — verdict is FIXED (REAL
@@ -125,3 +141,6 @@ exit 0 (`test-14-green2.log`). Rendered images were opened and checked.
 - The main-window `window.screenshot` under offscreen shows the arranger with the
   sample track row but the clip itself not painted (the view's own grab does show
   it); left alone as outside this finding.
+- Round-2 review note addressed: the proof no longer calls `reverseSample()`
+  directly nor relies on the empty main-window shot; it triggers the
+  "Reverse sample" menu entry and shows before/reversed/undone.

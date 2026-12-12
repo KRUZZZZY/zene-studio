@@ -411,6 +411,13 @@ private slots:
 	//! serialised on the clip element, so one pre-change clip checkpoint restores both.
 	void reversingASampleIsOneUndoStep();
 
+	//! Cluster 1652 round 2 helpers: drive the real "Reverse sample" menu entry on @a view.
+	bool triggerReverseSampleMenu(SampleClipView* view);
+	//! Grab @a view into @a path's PNG (the proof stages); false on failure.
+	bool saveClipGrab(SampleClipView* view, const QString& path);
+	//! Compose the three proof stages side by side into @a path.
+	bool composeReverseSequence(const QString& dir, const QString& path);
+
 private:
 	//! Q050-219: the song the section-move cases share - a section over bars 4..8, material inside it on one track,
 	//! crossing its start on another, past it on a third, and a second section over bars 9..10.

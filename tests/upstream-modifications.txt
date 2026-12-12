@@ -6519,3 +6519,4 @@ src/gui/clips/SampleClipView.cpp	cluster 1652: reverseSample() takes one clip jo
 tests/src/gui/ArrangerTimelineTest.cpp	cluster 1652: adds the reversingASampleIsOneUndoStep slot declaration (registered in everyTimelineTestIsAPrivateSlot).
 tests/src/gui/ArrangerTimelineTestParts3.h	cluster 1652: registers reversingASampleIsOneUndoStep in everyTimelineTestIsAPrivateSlot.
 tests/src/gui/ArrangerTimelineTestParts4.h	cluster 1652: adds the reversingASampleIsOneUndoStep regression - the real Reverse sample action is one journal step whose undo/redo restores the reversed flag and the start offset together.
+tests/src/gui/ArrangerTimelineTestParts4.h	cluster 1652 round 2: the regression now drives the real Reverse sample context-menu entry (QContextMenuEvent + QAction trigger) and a Ctrl+Z key, captures before/reversed/undone clip grabs, and splits the helpers (triggerReverseSampleMenu, saveClipGrab, composeReverseSequence) for the complexity gate.
