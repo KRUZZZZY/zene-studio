@@ -511,6 +511,13 @@ LMMS_EXPORT void addUndoStep(const QVector<JournallingObject*>& journallingObjec
 LMMS_EXPORT bool addStructuralUndoStep(std::function<void()> undo,
 	std::function<void()> redo, qint64 payloadBytes);
 
+//! TEST SEAM (AudioEngine::setAutomatableModelRegistrationFailureForTest precedent): arm a ONE-SHOT refusal of
+//! a structural step, for tests that must drive a journalling-on refusal — un-journalling refuses EVERY step
+//! from the first, so it cannot reach "the removal recorded, the recreation step refused" (new-p22-94 r3).
+//! After \a allowSuccessfulSteps successful structural records, the next addStructuralUndoStep() returns false
+//! (nothing pushed), then the seam disarms itself. A negative value disarms without firing. Test thread only.
+LMMS_EXPORT void setStructuralRefusalForTest(int allowSuccessfulSteps);
+
 /*! Records that a recorded ACTION step ran but could not finish its work, for
  *  control.undo / control.redo to report - and the two ends of that channel.
  *

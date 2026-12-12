@@ -384,24 +384,38 @@ private slots:
 		QCOMPARE(names(source), QStringList{QStringLiteral("amplifier")});
 	}
 
-	//! rack.wrap whose recreation the journal refuses (the removal was recorded, the recreation on the new chain
-	//! was not): the new chain goes again, the selection returns, and the reply says the wrap did not happen rather
-	//! than claim one no undo can reach (new-p22-94).
+	//! rack.wrap with journalling ON whose RECREATION step the journal refuses (the removal step recorded; the
+	//! recreation's step refused via the one-shot structural seam): the reply is the refusal, the registry rolls
+	//! the merged step back — the removed device is recreated on the channel chain by that rollback, the new
+	//! chain and the selection are restored, and no step is stranded on the stack. (The whole-journal-off case
+	//! above, rackWrapLeavesTheChannelWhenTheRemovalCannotBeRecorded, proves the removal path; this one proves
+	//! the recreation path, which un-journalling cannot reach.) (new-p22-94 round 3)
 	void rackWrapReportsRefusalWhenTheRecreationCannotBeRecorded()
 	{
 		const int index = Engine::mixer()->createChannel();
 		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
 		const QString target = control::channelIdOf(channel);
 		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		QPointer<Effect> original = chain(target)->effects().front();
+		QVERIFY(!original.isNull());
 		const int chainsBefore = channel->m_rack.chainCount();
+		const int selectedBefore = channel->m_rack.selectedChain();
 		ProjectJournal* journal = Engine::projectJournal();
-		const bool wasJournalling = journal->isJournalling();
-		journal->setJournalling(false);
+		QVERIFY(journal->isJournalling());
+		const int depthBefore = journal->undoDepth();
+		// Let the one removal step record; refuse the recreation's structural step (one-shot, self-disarming).
+		control::setStructuralRefusalForTest(1);
+		const auto seamGuard = qScopeGuard([] { control::setStructuralRefusalForTest(-1); });
 		const ControlResult wrapped = run(QStringLiteral("rack.wrap"), {{QStringLiteral("channel"), target}});
-		journal->setJournalling(wasJournalling);
+		control::setStructuralRefusalForTest(-1);
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY2(!wrapped.ok, "rack.wrap reported success over a recreation with no recorded inverse");
+		QVERIFY2(wrapped.errorMessage.contains(QStringLiteral("not recording")), qPrintable(wrapped.errorMessage));
+		QVERIFY2(original.isNull(), "the original device was not removed (the removal never recorded)");
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
 		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
+		QCOMPARE(channel->m_rack.selectedChain(), selectedBefore);
+		QCOMPARE(journal->undoDepth(), depthBefore);
 	}
 
 	//! rack.wrap whose recreation fails for an ordinary reason (the audio engine refuses the recreated device's

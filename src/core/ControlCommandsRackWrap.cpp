@@ -160,12 +160,12 @@ ControlResult unwrapped(Rack& rack, int index, int selectedBefore)
 }
 
 //! Whether the recreation on the new chain was refused wholesale by the JOURNAL (its step not recorded, so
-//! nothing is on the new chain and nothing needs an inverse): no ids, that one refusal reason, and devices were
-//! named (new-p22-94). An ordinary recreation failure — a device that could not be built — is NOT this: it takes
-//! the documented partial result below, whose recorded removal step stays for control.undo (round 2).
-bool recreationRefused(const QJsonArray& ids, const ControlResult& error, const QStringList& states)
+//! nothing is on the new chain and nothing needs an inverse): the recreate's typed outcome says so, and devices
+//! were named (new-p22-94). Any other ending — a device that could not be built — is NOT this: it takes the
+//! documented partial result below, whose recorded removal step stays for control.undo (rounds 2-3).
+bool recreationRefused(const QJsonArray& ids, RecreationOutcome outcome, const QStringList& states)
 {
-	return ids.isEmpty() && !states.isEmpty() && isJournalRefusal(error);
+	return ids.isEmpty() && outcome == RecreationOutcome::JournalRefused && !states.isEmpty();
 }
 
 ControlResult wrap(const QJsonObject& args)
@@ -192,12 +192,13 @@ ControlResult wrap(const QJsonObject& args)
 		// the selection returns, rather than a copy of the devices beside the originals (new-p22-93).
 		return unwrapped(rack, index, selectedBefore);
 	}
+	RecreationOutcome outcome = RecreationOutcome::Recorded;
 	const QJsonArray ids = recreateDevices([id, index]() -> EffectChain* {
 		ControlResult unused;
 		Rack* current = resolveRack(id, &unused);
 		return current != nullptr && index < current->chainCount() ? current->chain(index) : nullptr;
-	}, states, -1, &error);
-	if (recreationRefused(ids, error, states))
+	}, states, -1, &error, &outcome);
+	if (recreationRefused(ids, outcome, states))
 	{
 		// The journal refused the recreation's step (nothing was recorded, so nothing is on the new chain): the
 		// devices that were taken off the channel chain cannot come back from here (new-p22-94). Drop the new

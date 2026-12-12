@@ -55,11 +55,6 @@ struct RecordedDevice
 
 using Made = std::shared_ptr<std::vector<RecordedDevice>>;
 
-//! The one refusal recreateDevices reports when the journal would not record its step (new-p22-94). Named once
-//! so a caller can tell THIS refusal from an ordinary recreation failure (a device that could not be built) —
-//! the two must not be conflated: an ordinary failure keeps its recorded undo step and its partial result.
-const char* const kJournalRefusalMessage = "the undo journal is not recording, so the devices were not recreated";
-
 qint64 bytesOf(const QStringList& states)
 {
 	qint64 bytes = 0;
@@ -108,17 +103,26 @@ void removeMadeDevices(EffectChain* chain, const Made& made)
 
 } // namespace
 
-QJsonArray recreateDevices(EffectChain* chain, const QStringList& states, int position, ControlResult* error)
+QJsonArray recreateDevices(EffectChain* chain, const QStringList& states, int position, ControlResult* error,
+	RecreationOutcome* outcome)
 {
-	return recreateDevices(recordedChainFinder(chain), states, position, error);
+	return recreateDevices(recordedChainFinder(chain), states, position, error, outcome);
 }
 
-QJsonArray recreateDevices(const std::function<EffectChain*()>& chainOf, const QStringList& states, int position, ControlResult* error)
+//! Hand @a outcome to the caller when it asked for one (most callers pass nullptr and read the ids/error).
+void setOutcome(RecreationOutcome* outcome, RecreationOutcome value)
+{
+	if (outcome != nullptr) { *outcome = value; }
+}
+
+QJsonArray recreateDevices(const std::function<EffectChain*()>& chainOf, const QStringList& states, int position, ControlResult* error,
+	RecreationOutcome* outcome)
 {
 	EffectChain* chain = chainOf();
-	if (chain == nullptr) { return {}; }
+	if (chain == nullptr) { setOutcome(outcome, RecreationOutcome::PartialFailure); return {}; }
 	auto made = std::make_shared<std::vector<RecordedDevice>>();
 	QJsonArray ids;
+	bool stopped = false;
 	for (const QString& state : states)
 	{
 		const int at = position < 0 ? static_cast<int>(chain->effects().size()) : position + static_cast<int>(made->size());
@@ -126,6 +130,7 @@ QJsonArray recreateDevices(const std::function<EffectChain*()>& chainOf, const Q
 		if (effect == nullptr)
 		{
 			if (std::optional<ControlResult> why = takeStructuralRestoreFailure()) { *error = *why; }
+			stopped = true;
 			break;
 		}
 		made->push_back({effect, placeEffect(chain, effect, at), QString::fromUtf8(effect->descriptor()->name)});
@@ -136,16 +141,12 @@ QJsonArray recreateDevices(const std::function<EffectChain*()>& chainOf, const Q
 		// The journal refused the step after the devices were created: a recreation with no recorded inverse is
 		// no recreation (new-p22-94). Take them back off, report the refusal, and return nothing.
 		removeMadeDevices(chain, made);
-		*error = ControlResult::failure(ControlErrorKind::Refused, QString::fromLatin1(kJournalRefusalMessage));
+		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the undo journal is not recording, so the devices were not recreated"));
+		setOutcome(outcome, RecreationOutcome::JournalRefused);
 		return {};
 	}
+	setOutcome(outcome, stopped ? RecreationOutcome::PartialFailure : RecreationOutcome::Recorded);
 	return ids;
-}
-
-bool isJournalRefusal(const ControlResult& result)
-{
-	return result.errorKind == ControlErrorKind::Refused
-		&& result.errorMessage == QString::fromLatin1(kJournalRefusalMessage);
 }
 
 bool devicesRecordable(const std::vector<Effect*>& effects)

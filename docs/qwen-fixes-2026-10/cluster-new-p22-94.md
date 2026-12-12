@@ -70,8 +70,10 @@ it (ch-3 never copied). Corrected to the shrinking branch; the whole family then
 1. REAL, evidence above (`ControlDeviceMoves.cpp:69` discards; contract at `ControlReversibility.cpp:166-177`).
 2. Deterministic tests, no timing/sleeps: journal journalling flag is forced off (`setJournalling(false)`), the
    same seam the new-p22-93 tests use; round 2's case uses the audio-engine registration-failure seam plus a
-   held deferred-registration scope, toggled synchronously on the test thread. RED EXIT=8 / GREEN EXIT=0
-   demonstrated in 4b (r1 final logs; r2 test-4b-red.log EXIT=8 with only the new case failing, test-4b-green.log EXIT=0).
+   held deferred-registration scope, toggled synchronously on the test thread; round 3's case uses the one-shot
+   structural-refusal seam (`setStructuralRefusalForTest(1)`), armed and disarmed on the test thread. RED EXIT=8 /
+   GREEN EXIT=0 demonstrated in 4b (r1 final logs; r2 test-4b-red.log EXIT=8 with only the new case failing,
+   test-4b-green.log EXIT=0; r3 neutralise-branch RED and base-state RED above).
 3. Every caller and sibling checked: `plugin.copy`, `chain.copy`, `rack.wrap`, `console_apply` (above);
    `removeDevicesRecorded`/`journalChainRemoval` already consistent.
 4. No collateral: no format/limit change; refusal only when the journal is not journalling (load/replay paths
@@ -128,6 +130,38 @@ to prove the failure actually reached the recreation's attach. Logs in r2: test-
 (`'wrapped.ok' returned FALSE. (the undo journal is not recording, ...)` — the false refusal itself);
 test-single-green.log EXIT=0. Formal 4b (r2 fix.patch, reverse → rebuild → test EXIT=8 with ONLY this case
 failing; reapply → rebuild → family EXIT=0): test-4b-red.log / test-4b-green.log.
+
+## Round 3 (diagnostic checkpoint): typed outcome + one-shot structural-refusal seam
+
+Round 2 distinguished refusal by matching the error's message text (`isJournalRefusal` vs
+`kJournalRefusalMessage`) — brittle, and its rack.wrap refusal test still ran whole-journal-off, so the
+recreation-refusal branch was never exercised with journalling on. Round 3 replaces both:
+
+- **Typed outcome.** `recreateDevices` now reports a `RecreationOutcome` (`Recorded` / `PartialFailure` /
+  `JournalRefused`, `include/ControlDeviceMoves.h`, out-param defaulting to nullptr so existing callers are
+  untouched). `JournalRefused` means devices were made, the journal refused their step, and they were rolled
+  back — nothing returned, no inverse exists. `PartialFailure` means a device could not be built and what was
+  made IS recorded. `rack.wrap` branches on `outcome == JournalRefused` only; `isJournalRefusal` and the
+  named message are gone (the message remains the user-facing error text inside `recreateDevices`).
+- **One-shot structural-refusal seam.** `control::setStructuralRefusalForTest(int allowSuccessfulSteps)`
+  (`src/core/ControlReversibility.cpp`, checked at the top of `addStructuralUndoStep`): after that many
+  successful structural records, the next one returns false and the seam disarms. `allowSuccessfulSteps < 0`
+  disarms. Precedent: `AudioEngine::setAutomatableModelRegistrationFailureForTest`.
+- **Rewritten test** `rackWrapReportsRefusalWhenTheRecreationCannotBeRecorded`: journalling ON, seam armed
+  with allow=1 (the removal records, the recreation step is refused). Asserts the failure reply, the original
+  device's `QPointer` null (removed) yet `names(target)=={amplifier}` (recreated by the registry's rollback),
+  chainCount and selection restored, and `undoDepth` unchanged (no stranded step). The whole-journal-off
+  removal-path proof (`rackWrapLeavesTheChannelWhenTheRemovalCannotBeRecorded`) is kept unchanged.
+
+RED proofs (r2 logs):
+- Neutralise ONLY `rack.wrap`'s refusal branch: new seam test FAILS
+  (`'!wrapped.ok' ... reported success over a recreation with no recorded inverse`), whole-journal-off test
+  PASSES (test-neutral-red2.log EXIT=1) — twice, before and after the CCN refactor.
+- Behavioural files at base (seam kept): new test FAILS the same way, plus the two round-1 rollback tests
+  (test-4b-redbase.log EXIT=8).
+- GREEN: family `ctest -R "DeviceMovesUndoTest|DeviceDspTest|DeviceToolsTest|UndoHonestyTest|ScriptDawRemovalUndoTest"`
+  EXIT=0 (test-final-green.log); gates EXIT=0 all PASS (gates-final.log; gates-1.log EXIT=1 was recreateDevices
+  CCN 12 before the `setOutcome` extraction).
 
 ## Other findings
 
