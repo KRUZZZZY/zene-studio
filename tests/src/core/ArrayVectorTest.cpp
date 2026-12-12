@@ -96,6 +96,33 @@ struct ConstructionBomb
 	}
 };
 
+// A type whose moves throw on demand, so that the rotation performed by insert
+// can be made to fail after the inserted objects have been constructed. Counts
+// live objects so that a leaked element is visible.
+struct ThrowingMove
+{
+	static inline std::size_t alive = 0;
+	static inline bool throwOnMove = false;
+
+	explicit ThrowingMove(int value = 0) : m_value{value} { ++alive; }
+	ThrowingMove(const ThrowingMove& other) : m_value{other.m_value} { ++alive; }
+	ThrowingMove(ThrowingMove&& other) : m_value{other.m_value}
+	{
+		if (throwOnMove) { throw std::runtime_error{"unexpected move past capacity"}; }
+		++alive;
+	}
+	ThrowingMove& operator=(const ThrowingMove& other) { m_value = other.m_value; return *this; }
+	ThrowingMove& operator=(ThrowingMove&& other)
+	{
+		if (throwOnMove) { throw std::runtime_error{"unexpected move past capacity"}; }
+		m_value = other.m_value;
+		return *this;
+	}
+	~ThrowingMove() { --alive; }
+
+	int m_value = 0;
+};
+
 class ThrowingInputIterator
 {
 public:
@@ -762,6 +789,66 @@ private slots:
 			v.insert(v.cbegin() + 1, {2, 3});
 			QCOMPARE(v, (ArrayVector<int, 5>{1, 2, 3, 4}));
 		}
+	}
+
+	void throwingMoveDuringFillInsertTest()
+	{
+		ThrowingMove::alive = 0;
+		ThrowingMove::throwOnMove = false;
+		{
+			const ThrowingMove value{7};
+			auto v = ArrayVector<ThrowingMove, 4>{};
+			v.push_back(value);
+			QCOMPARE(ThrowingMove::alive, std::size_t{2});
+			// The filled objects are constructed before the rotation: a throw from the
+			// rotation must destroy them again instead of leaving them alive past the end.
+			ThrowingMove::throwOnMove = true;
+			QVERIFY_EXCEPTION_THROWN(v.insert(v.cbegin(), 2, value), std::runtime_error);
+			ThrowingMove::throwOnMove = false;
+			QCOMPARE(v.size(), std::size_t{1});
+			QCOMPARE(ThrowingMove::alive, std::size_t{2});
+		}
+		QCOMPARE(ThrowingMove::alive, std::size_t{0});
+	}
+
+	void throwingMoveDuringInputRangeInsertTest()
+	{
+		ThrowingMove::alive = 0;
+		ThrowingMove::throwOnMove = false;
+		{
+			const auto source = std::array{ThrowingMove{1}, ThrowingMove{2}};
+			auto v = ArrayVector<ThrowingMove, 4>{};
+			v.push_back(source[0]);
+			v.push_back(source[1]);
+			QCOMPARE(ThrowingMove::alive, std::size_t{4});
+			ThrowingMove::throwOnMove = true;
+			QVERIFY_EXCEPTION_THROWN(v.insert(v.cbegin(), source.begin(), source.end()), std::runtime_error);
+			ThrowingMove::throwOnMove = false;
+			QCOMPARE(v.size(), std::size_t{2});
+			QCOMPARE(ThrowingMove::alive, std::size_t{4});
+		}
+		QCOMPARE(ThrowingMove::alive, std::size_t{0});
+	}
+
+	void reuseAfterThrowingMoveTest()
+	{
+		ThrowingMove::alive = 0;
+		ThrowingMove::throwOnMove = false;
+		{
+			const auto source = std::array{ThrowingMove{1}, ThrowingMove{2}};
+			auto v = ArrayVector<ThrowingMove, 4>{};
+			v.push_back(source[0]);
+			v.push_back(source[1]);
+			ThrowingMove::throwOnMove = true;
+			QVERIFY_EXCEPTION_THROWN(v.insert(v.cbegin(), source.begin(), source.end()), std::runtime_error);
+			ThrowingMove::throwOnMove = false;
+			// A later insertion must construct into free storage, never over an object
+			// that a failed rotation left alive outside the vector's size.
+			v.insert(v.cbegin(), 1, source[0]);
+			QCOMPARE(v.size(), std::size_t{3});
+			QCOMPARE(ThrowingMove::alive, std::size_t{5});
+		}
+		QCOMPARE(ThrowingMove::alive, std::size_t{0});
 	}
 
 	void emplaceTest()
