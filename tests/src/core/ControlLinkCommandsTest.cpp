@@ -131,6 +131,23 @@ link::LinkPeerPacket packetFrom(const QString& id, quint32 revision, double temp
 	return packet;
 }
 
+/*! The encoded announcement with one field replaced by `value`, or removed
+ *  when `value` is Undefined: a packet shaped the way a hand-built publisher
+ *  could get it wrong. */
+QByteArray packetWith(const QByteArray& encoded, const QString& field, const QJsonValue& value)
+{
+	QJsonObject object = QJsonDocument::fromJson(encoded).object();
+	if (value.isUndefined())
+	{
+		object.remove(field);
+	}
+	else
+	{
+		object.insert(field, value);
+	}
+	return QJsonDocument(object).toJson(QJsonDocument::Compact);
+}
+
 //! The engine's own tempo, read through the transport group's own command.
 int engineTempo()
 {
@@ -511,6 +528,38 @@ private slots:
 		foreign.remove(QStringLiteral("id"));
 		QVERIFY(!LinkSyncEngine::decodePacket(QJsonDocument(foreign).toJson(QJsonDocument::Compact),
 			&decoded));
+	}
+
+	/*! A missing `beat` is not beat zero. `toDouble(0.0)` turns an absent
+	 *  field into 0.0, which the finite-value check accepts, so an announcement
+	 *  with a newer revision and a valid tempo was adopted at the start of the
+	 *  timeline (`adopt` in LinkSync.cpp sets `m_anchorBeat = packet.beat +
+	 *  transitBeats`). A beat that is present but not a number - a string is
+	 *  the plausible mistake for a publisher built by hand - is the same
+	 *  defect. The field is part of what makes a packet readable, like `id` and
+	 *  `sent_us`: announce a number, or do not announce at all. */
+	void aPacketWithoutAUsableBeatIsIgnored()
+	{
+		const QByteArray ours = LinkSyncEngine::encodePacket(
+			packetFrom(QStringLiteral("peer-beatless"), 9, 128.0));
+		link::LinkPeerPacket decoded;
+		QVERIFY2(!LinkSyncEngine::decodePacket(
+			packetWith(ours, QStringLiteral("beat"), QJsonValue(QJsonValue::Undefined)), &decoded),
+			"an announcement with no beat was read as beat zero");
+		QVERIFY2(!LinkSyncEngine::decodePacket(
+			packetWith(ours, QStringLiteral("beat"), QJsonValue(QJsonValue::Null)), &decoded),
+			"an announcement with a null beat was read as beat zero");
+		QVERIFY2(!LinkSyncEngine::decodePacket(
+			packetWith(ours, QStringLiteral("beat"), QStringLiteral("7.5")), &decoded),
+			"an announcement whose beat is a string was read as beat zero");
+		QVERIFY2(!LinkSyncEngine::decodePacket(
+			packetWith(ours, QStringLiteral("beat"), true), &decoded),
+			"an announcement whose beat is a boolean was read as beat zero");
+		// The same packet with a number in that field is read, so the refusal
+		// is about the missing value and not about a codec that refuses all.
+		QVERIFY(LinkSyncEngine::decodePacket(
+			packetWith(ours, QStringLiteral("beat"), 7.5), &decoded));
+		QCOMPARE(decoded.beat, 7.5);
 	}
 
 	/*! A non-finite session tempo is refused at the model's own door.
