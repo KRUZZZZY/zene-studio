@@ -229,6 +229,10 @@ private slots:
 	//! toward zero, off its own grid line, and drawn inside the score's first bar.
 	void aNegativeNoteKeepsItsOwnGridLine();
 
+	//! A note that begins before tick 0 and reaches into the score is drawn from the bar line, but the part before
+	//! tick 0 is not written, so that fragment has nothing tying into it: it must not carry a dangling tie stop.
+	void aCrossingNoteHasNoDanglingTie();
+
 	void notesRotateInsideTheClip();
 
 private:

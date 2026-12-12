@@ -237,7 +237,11 @@ void writeSpan(QXmlStreamWriter& xml, const Event& event, int voice, int from, i
 	const std::vector<const Value*> values = valuesOf(to - from);
 	for (std::size_t v = 0; v < values.size(); ++v)
 	{
-		Mark mark{false, from > event.start || v > 0, to < event.start + event.length || v + 1 < values.size(), voice};
+		// Tied in only from a fragment this score wrote: a cut at a bar line inside the score (from is past both
+		// the event's start and tick 0) or an earlier value of this same span (v > 0). An event that starts before
+		// the score is cut at tick 0 by writeBar and the part before it was never written - tying in from nothing
+		// is a dangling tie, but its later fragments do tie in from the fragments the score did write.
+		Mark mark{false, from > std::max(event.start, 0) || v > 0, to < event.start + event.length || v + 1 < values.size(), voice};
 		if (event.keys.empty()) { writeNote(xml, -1, *values[v], Mark{false, false, false, voice}); continue; }
 		for (std::size_t k = 0; k < event.keys.size(); ++k)
 		{
@@ -297,10 +301,9 @@ void writeVoices(QXmlStreamWriter& xml, const std::vector<Voice>& voices, std::v
 void writeMeasures(QXmlStreamWriter& xml, std::vector<Voice> voices, int barTicks, int numerator, int denominator)
 {
 	int end = barTicks;
-	if (!voices.front().empty())
+	for (const Voice& voice : voices)
 	{
-		end = 0;
-		for (const Voice& voice : voices) { end = std::max(end, voice.back().start + voice.back().length); }
+		if (!voice.empty()) { end = std::max(end, voice.back().start + voice.back().length); }
 	}
 	const int bars = std::max(1, (end + barTicks - 1) / barTicks);
 	for (Voice& voice : voices)
