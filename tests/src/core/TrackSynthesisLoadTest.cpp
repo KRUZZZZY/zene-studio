@@ -26,18 +26,16 @@
  *  three tripleoscillator tracks on ONE mixer channel - two playing notes, one silent - render real periods.
  *  Each track's synthesis_percent is keyed by its id, the playing ones are above zero and the silent one is
  *  zero while all three share the channel's single cpu_percent (so it is not the channel's figure), the two
- *  reports agree, and a stopped song lets the figures decay. A period made late on purpose - a direct slot
- *  on nextAudioBuffer, which the render emits inside the timed period, spins past the deadline - is
- *  recorded at the song tick it started at and read back the same through mixer.cpu_load; a steady period
- *  with the meters running and a late mark being recorded allocates nothing. No timing value is asserted
- *  beyond "above zero" and "past the deadline". */
+ *  reports agree, and a stopped song lets the figures decay. A period made late on purpose - the
+ *  profiler reports an injected elapsed time past the period (AudioEngineProfiler::setPeriodMicrosForTesting,
+ *  no wall-clock wait) - is recorded at the song tick it started at and read back the same through
+ *  mixer.cpu_load; a steady period with the meters running and a late mark being recorded allocates
+ *  nothing. No measured timing value is asserted beyond "above zero" and "past the deadline". */
 
 #include <QtTest>
 
 #include <QJsonArray>
 #include <QJsonObject>
-
-#include <chrono>
 
 #include "AllocationProbe.h"
 #include "AudioDevice.h"
@@ -74,19 +72,20 @@ QJsonObject entryWith(const QJsonArray& list, const QString& key, const QString&
 	return {};
 }
 
-//! Spins the render thread past one period's deadline while armed - called inside the timed period.
+//! Makes one period late by injection while armed: the profiler reports an elapsed time past the
+//! period (AudioEngineProfiler::setPeriodMicrosForTesting), so noteLatePeriod() records the mark -
+//! no wall-clock wait, however loaded the box is. Armed from the test thread before the period.
 struct LateMaker
 {
 	bool armed = false;
-	void spin()
+	void arm()
 	{
 		if (!armed) { return; }
 		armed = false;
-		const AudioEngine* engine = Engine::audioEngine();
-		const auto period = std::chrono::microseconds(
-			std::int64_t{1000000} * engine->framesPerPeriod() / engine->outputSampleRate());
-		const auto until = std::chrono::steady_clock::now() + 3 * period;
-		while (std::chrono::steady_clock::now() < until) {}
+		AudioEngine* engine = Engine::audioEngine();
+		const auto periodMicros = static_cast<std::uint32_t>(
+			std::uint64_t{1000000} * engine->framesPerPeriod() / engine->outputSampleRate());
+		engine->profiler().setPeriodMicrosForTesting(periodMicros * 3);
 	}
 };
 
@@ -145,8 +144,6 @@ private slots:
 		QVERIFY2(!Engine::audioEngine()->audioDev()->isRunning(), "the dummy device rendered periods behind this case");
 		NotePlayHandleManager::init();
 		ControlRegistry::setReady(true);
-		// A direct connection: the slot runs on the render thread, inside the period the profiler times.
-		connect(Engine::audioEngine(), &AudioEngine::nextAudioBuffer, this, [this] { m_late.spin(); }, Qt::DirectConnection);
 
 		Engine::getSong()->clearProject();
 		const int channel = Engine::mixer()->createChannel();
@@ -215,8 +212,8 @@ private slots:
 		const std::uint64_t before = log.count();
 		QCOMPARE(Engine::getSong()->getPlayPos(Song::PlayMode::Song).getTicks(), at);
 		m_late.armed = true;
+		m_late.arm();
 		render(1);
-		QVERIFY(!m_late.armed);
 		Engine::getSong()->stop();
 		QVERIFY2(log.count() > before, "the late period was not counted");
 
@@ -265,6 +262,7 @@ private slots:
 		playFrom(0);
 		render(8);  // past the notes' first period, which builds their voices
 		m_late.armed = true;  // and a late mark being recorded in the counted period
+		m_late.arm();
 		const std::uint64_t before = Engine::audioEngine()->latePeriods().count();
 		lmms::test::resetAllocationCount();
 		lmms::test::tlCountAllocations = true;

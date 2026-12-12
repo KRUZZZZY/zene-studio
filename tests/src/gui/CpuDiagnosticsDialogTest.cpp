@@ -22,8 +22,9 @@
  *
  */
 
-/*! Q050-074.1: a render period made late on purpose (a direct slot on nextAudioBuffer spins past the
- *  deadline inside the timed period) at a known song position; then the header's CPU readout's
+/*! Q050-074.1: a render period made late on purpose (the profiler reports an injected elapsed time
+ *  past the period, through AudioEngineProfiler::setPeriodMicrosForTesting - no wall-clock wait) at
+ *  a known song position; then the header's CPU readout's
  *  right-click action - the control the musician uses, triggered, not the handler - opens CPU
  *  diagnostics, whose late-period table shows that mark at its bar.beat and whose synthesis table lists
  *  the instrument track by id, both exactly as the headless mixer.cpu_load read returns them.
@@ -34,7 +35,8 @@
  *  Cluster testfix-CpuDiagnosticsDialogTest: this case drives every period itself, so the dummy device's own
  *  render thread (started by Engine::init) is stopped in initTestCase - and again after each device swap,
  *  whose restore restarts it - and the late mark is found by serial after a recorded count, not assumed
- *  newest. The assertion pins the premise: it fails if the device is left running again. */
+ *  newest. The assertion pins the premise: it fails if the device is left running again. The late
+ *  period is injected, not waited for, so the mark's tick, position and took_us are exact on any box. */
 
 #include <QtTest>
 
@@ -50,7 +52,6 @@
 #include <QTableWidget>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -88,8 +89,21 @@ class CpuDiagnosticsDialogTest : public QObject
 	Q_OBJECT
 
 private:
-	bool m_spin = false;
 	InstrumentTrack* m_track = nullptr;
+
+	//! Makes the next rendered period late by injection, deterministically: the profiler reports
+	//! an elapsed time past the period's duration, so noteLatePeriod() records the mark at the
+	//! song position the period starts at - no wall-clock wait, however loaded the box is.
+	//! @return the injected duration, so the case can assert the mark carries it.
+	static std::uint32_t makeNextPeriodLate()
+	{
+		AudioEngine* engine = Engine::audioEngine();
+		const auto periodMicros = static_cast<std::uint32_t>(
+			std::uint64_t{1000000} * engine->framesPerPeriod() / engine->outputSampleRate());
+		const std::uint32_t injected = periodMicros * 3;
+		engine->profiler().setPeriodMicrosForTesting(injected);
+		return injected;
+	}
 
 private slots:
 	void initTestCase()
@@ -106,15 +120,6 @@ private slots:
 		// device must stay stopped for the whole case (see the stops after each device swap below).
 		QVERIFY2(!Engine::audioEngine()->audioDev()->isRunning(), "the dummy device rendered periods behind this case");
 		ControlRegistry::setReady(true);
-		connect(Engine::audioEngine(), &AudioEngine::nextAudioBuffer, this, [this] {
-			if (!m_spin) { return; }
-			m_spin = false;
-			const AudioEngine* engine = Engine::audioEngine();
-			const auto period = std::chrono::microseconds(
-				std::int64_t{1000000} * engine->framesPerPeriod() / engine->outputSampleRate());
-			const auto until = std::chrono::steady_clock::now() + 3 * period;
-			while (std::chrono::steady_clock::now() < until) {}
-		}, Qt::DirectConnection);
 	}
 
 	void cleanupTestCase()
@@ -133,9 +138,9 @@ private slots:
 		const tick_t at = 192 + 48;  // bar 2, beat 2 in 4/4 - the transport stands there
 		const std::uint64_t before = Engine::audioEngine()->latePeriods().count();
 		song->setPlayPos(at, Song::PlayMode::Song);
-		m_spin = true;
+		const std::uint32_t injected = makeNextPeriodLate();
 		Engine::audioEngine()->renderNextPeriod();
-		QVERIFY(!m_spin);
+		QCOMPARE(Engine::audioEngine()->profiler().lastPeriodMicros(), injected);
 		// The one mark this case made, by the serial after @a before - not whatever is newest in
 		// the ring, which an unrelated late period (the device thread's, before it was stopped)
 		// could have taken. The case is the only renderer now, so it is also the newest mark.
@@ -157,6 +162,10 @@ private slots:
 		QCOMPARE(newest.value(QStringLiteral("tick")).toInt(), at);
 		QCOMPARE(newest.value(QStringLiteral("position")).toString(), QStringLiteral("2.2"));
 		QVERIFY(!newest.value(QStringLiteral("playing")).toBool());
+		// The mark carries the injected duration, past the period - exactly what the render
+		// measured when the period really ran long, with no time waited for.
+		QCOMPARE(newest.value(QStringLiteral("took_us")).toDouble(), static_cast<double>(injected));
+		QVERIFY(newest.value(QStringLiteral("took_us")).toDouble() > newest.value(QStringLiteral("period_us")).toDouble());
 
 		TransportReadouts readouts;
 		ReadoutField* cpu = readouts.load();

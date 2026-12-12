@@ -60,6 +60,15 @@ public:
 	//! Q050-074.1: how long the last finished period took, in microseconds (the render thread's own figure).
 	std::uint32_t lastPeriodMicros() const { return m_lastPeriodMicros; }
 
+#ifdef LMMS_TESTING
+	//! Test seam: the elapsed figure the next finished period reports, instead of the measured
+	//! one. 0 (the default) measures for real, which is all production ever does - this block is
+	//! compiled out of the shipped build. A test that must make a period late injects a duration
+	//! past the period instead of waiting for real elapsed time, so its result does not depend
+	//! on how loaded the box is.
+	void setPeriodMicrosForTesting(std::uint32_t micros) { m_periodMicrosForTesting.store(micros, std::memory_order_relaxed); }
+#endif
+
 	void setOutputFile( const QString& outputFile );
 
 	enum class DetailType {
@@ -108,6 +117,11 @@ private:
 
 	MicroTimer m_periodTimer;
 	std::uint32_t m_lastPeriodMicros = 0;
+#ifdef LMMS_TESTING
+	//! The injected elapsed figure for the next finished period (0 = measure). Render thread
+	//! stores it through setPeriodMicrosForTesting(); finishPeriod() takes and clears it.
+	std::atomic<std::uint32_t> m_periodMicrosForTesting{0};
+#endif
 	std::atomic<float> m_cpuLoad;
 	QString m_outputFileName;
 

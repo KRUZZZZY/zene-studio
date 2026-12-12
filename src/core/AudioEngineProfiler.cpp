@@ -46,7 +46,13 @@ AudioEngineProfiler::~AudioEngineProfiler()
 void AudioEngineProfiler::finishPeriod( sample_rate_t sampleRate, f_cnt_t framesPerPeriod )
 {
 	// Time taken to process all data and fill the audio buffer.
-	const unsigned int periodElapsed = m_periodTimer.elapsed();
+	unsigned int periodElapsed = m_periodTimer.elapsed();
+#ifdef LMMS_TESTING
+	// Test seam: a test that must make this period late injects its elapsed figure instead of
+	// waiting for real time to pass. Taken once, so exactly one period reports it.
+	const std::uint32_t injected = m_periodMicrosForTesting.exchange(0, std::memory_order_relaxed);
+	if (injected != 0) { periodElapsed = injected; }
+#endif
 	m_lastPeriodMicros = periodElapsed;
 	// Maximum time the processing can take before causing buffer underflow. Convert to us.
 	const uint64_t timeLimit = static_cast<uint64_t>(1000000) * framesPerPeriod / sampleRate;

@@ -1,6 +1,18 @@
 FIXED
 
-# cluster testfix-CpuDiagnosticsDialogTest — the case left a second renderer running behind it
+# cluster testfix-CpuDiagnosticsDialogTest — the case left a second renderer running behind it, and waited on the wall clock to make a period late
+
+Round 2 (reviewer send-back): round 1 stopped the device but still created the late period by
+busy-waiting on `steady_clock` (`tests/src/gui/CpuDiagnosticsDialogTest.cpp:113-116` on the round-1
+tree), which the finding's deterministic requirement forbids. The late period is now made by
+injection: `AudioEngineProfiler::setPeriodMicrosForTesting()` (an `LMMS_TESTING`-only seam,
+`include/AudioEngineProfiler.h`, `src/core/AudioEngineProfiler.cpp`, registered in
+`tests/upstream-modifications.txt`) lets a test give the next finished period an elapsed figure past
+the period's duration, so `AudioEngine::noteLatePeriod()` records the mark at the period's song
+position exactly as it does for a really-late render — with no time waited for. The case asserts the
+injected figure through `lastPeriodMicros()` and through the mark's `took_us`. The sibling spinner
+in `TrackSynthesisLoadTest` uses the same seam. The stopped-device invariant from round 1 is kept
+(its assertions are unchanged and still fail when the stops are reversed).
 
 ## Verdict: REAL (a defect in the test), fixed at the cause
 
@@ -117,6 +129,50 @@ Totals: 1 passed, 1 failed, 0 skipped, 0 blacklisted, 587ms
 
 `ctest` reports that as EXIT 8.
 
+## Round 2: the wall-clock busy-wait replaced by injection
+
+Round 1's test still spun on `steady_clock` to make a period three periods long
+(`tests/src/gui/CpuDiagnosticsDialogTest.cpp:113-116` on the round-1 tree). The timing figure a
+period reports comes from one place: `AudioEngineProfiler::finishPeriod()` measures
+`m_periodTimer.elapsed()` into `m_lastPeriodMicros`
+(`include/AudioEngineProfiler.h:61`, `src/core/AudioEngineProfiler.cpp:46-50`), and
+`AudioEngine::noteLatePeriod()` records a mark when that figure exceeds the period
+(`src/core/AudioEngine.cpp:1201-1203`). The seam therefore sits exactly there, mirroring the existing
+`CPULoadWidget::setCpuLoadForTesting` pattern (`include/CPULoadWidget.h:49-53`,
+`src/gui/widgets/CPULoadWidget.cpp:94-99`, compiled only under `LMMS_TESTING`, which `lmmsobjs`
+gets when `BUILD_TESTING` is on, `tests/CMakeLists.txt:12-14`):
+
+- `include/AudioEngineProfiler.h`: `setPeriodMicrosForTesting(std::uint32_t)` (test thread stores
+  one relaxed atomic) and its member. Compiled out of the shipped build.
+- `src/core/AudioEngineProfiler.cpp`: `finishPeriod()` exchanges the injected figure once (0 =
+  measure), so exactly one period reports it; without the define the measured figure is used
+  unchanged. The CPU-load, detail-load and output-file paths are untouched. `zene` rebuilds clean
+  with the seam compiled out (`logs/build-9-zene.log`, EXIT 0 in the r2 log folder).
+- Both files are registered in `tests/upstream-modifications.txt` (they were already listed there
+  for Q050-074.1) with the reason above.
+- `tests/src/gui/CpuDiagnosticsDialogTest.cpp`: the `nextAudioBuffer` spin connection and the
+  `m_spin` flag are gone; `makeNextPeriodLate()` injects `3 * periodMicros` before the one rendered
+  period, and the case asserts `lastPeriodMicros() == injected`, the mark's tick `240`, position
+  `2.2`, `playing == false`, `took_us == injected` and `took_us > period_us`, then shows that mark
+  in the dialog exactly as before. `<chrono>` is no longer included; no `steady_clock` remains in
+  the file.
+- `tests/src/core/TrackSynthesisLoadTest.cpp`: the sibling's `LateMaker::spin()` (the same
+  busy-wait) now arms the same seam; its cases, assertions and allocation count are unchanged,
+  and the family passes.
+
+| Step (r2 logs) | Command | EXIT |
+| --- | --- | --- |
+| baseline focused run (round-1 test) | `QT_QPA_PLATFORM=offscreen ./CpuDiagnosticsDialogTest theCpuReadoutOpensTheMarksAgentsRead` | 0 (`test-1-baseline.log`) |
+| GREEN focused (injection seam + test) | same | 0 (`test-2-green-focused.log`) |
+| GREEN full file | `ctest -R '^CpuDiagnosticsDialogTest$' --output-on-failure` | 0 (`test-3-green-full.log`, `test-5-green-full.log`; verbose 7/7 `test-6-verbose-green.log`) |
+| 4b reverse (profiler seam removed) | `git apply -R .../logs/fix.patch` (EXIT 0, `apply-reverse.log`), build | build EXIT **2**: `'class lmms::AudioEngineProfiler' has no member named 'setPeriodMicrosForTesting'` (`build-4-red-noseam.log`) |
+| runtime RED (seam present, injection call removed) | build EXIT 0; focused run EXIT **1**: `Actual (lastPeriodMicros()): 579, Expected (injected): 17412` at `CpuDiagnosticsDialogTest.cpp(142)` (`test-4-red-runtime.log`) | 1 |
+| 4b forward + GREEN | `git apply logs/fix.patch` (EXIT 0, `apply-forward.log`), build, `ctest` | 0 (`build-6-green.log`, `test-5-green-full.log`) |
+| determinism | `ctest -R '^CpuDiagnosticsDialogTest$' --repeat until-fail:30` | 0 (`test-7-repeat30.log`) |
+| family (incl. sibling converted) | `ctest -R '^(CpuDiagnosticsDialogTest\|TrackSynthesisLoadTest\|AudioDeviceDiagnosticsTest\|AudioEngineProfilerTest)$'` | 0, 4/4 (`test-9-family2.log`) |
+| shipping binary | `cmake --build build --target zene -j4` | 0 (`build-9-zene.log`) |
+| gates | `feature_check.py <worktree>` | 0, `RESULT: PASS` (`gate-1-feature-check.log`) |
+
 ## Self-check
 
 1. **The regression test FAILS with the change reverted and PASSES with it.** `git apply -R logs/fix.patch`
@@ -124,7 +180,10 @@ Totals: 1 passed, 1 failed, 0 skipped, 0 blacklisted, 587ms
    build EXIT 0 (`build-7-red.log`), `ctest -R '^CpuDiagnosticsDialogTest$' --output-on-failure` EXIT
    **8** (`test-8-red.log`, the assertion above); `git apply logs/fix.patch` (EXIT 0,
    `apply-forward.log`), build EXIT 0 (`build-8-green.log`), ctest EXIT **0** (`test-9-green.log`).
-2. **Deterministic: no wall-clock timing, sleeps or races.** The premise is a state query, not a
+2. **Deterministic: no wall-clock timing, sleeps or races.** (Round-2 addendum: the late period is
+   now injected through `AudioEngineProfiler::setPeriodMicrosForTesting` — the exact seam named in
+   the round-2 note — so no `steady_clock` wait remains in either converted test; the round-1 text
+   below is otherwise unchanged.) The premise is a state query, not a
    measurement: `AudioDevice::isRunning()` (`include/AudioDevice.h:136`) right after
    `AudioDevice::stopProcessing()` (`src/core/audio/AudioDevice.cpp:137-142`), which joins the device
    thread. After that the only renderer is the test thread's own `renderNextPeriod()`; the late mark
@@ -139,11 +198,13 @@ Totals: 1 passed, 1 failed, 0 skipped, 0 blacklisted, 587ms
    sibling cases that prove the same surface (`TrackSynthesisLoadTest`, `AudioDeviceDiagnosticsTest`)
    already stop the device the same way and pass in the family run (`test-10-family-final.log` 3/3).
    No product caller or command handler changed, so there is no second path to keep consistent.
-4. **No collateral damage.** No product file changed at all (`git diff -- src include plugins` is
-   empty, `product-diff.patch` 0 bytes), so projects, saved data, the command registry and
-   `ControlCommandsSnapshot` are untouched; no limit or check was added that another caller could
-   exceed. The test-only change cannot affect a build without the ALSA null PCM: the file's
-   pre-existing `QSKIP` for that build is unchanged and was not strengthened or weakened here.
+4. **No collateral damage.** (Round-2 addendum: the profiler seam is `LMMS_TESTING`-only — the
+   shipped `zene` builds clean without it, `build-9-zene.log` — and `finishPeriod()` behaves
+   identically when no figure is injected, so projects, saved data, the command registry and
+   `ControlCommandsSnapshot` are untouched; no limit or check was added.) Round 1: no product file
+   changed at all (`git diff -- src include plugins` was empty, `product-diff.patch` 0 bytes); the
+   test-only change cannot affect a build without the ALSA null PCM: the file's pre-existing
+   `QSKIP` for that build is unchanged and was not strengthened or weakened here.
 5. **ALREADY-FIXED / FALSE-POSITIVE not claimed.** The code that shows the cause is the dummy device's
    own thread (`include/AudioDummy.h:104-126`, started by `src/core/Engine.cpp:91`), and the failing
    assumptions were `marks.last()` and the newest-first rows
