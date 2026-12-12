@@ -191,15 +191,21 @@ void ControlServer::Client::retire() const
 void ControlServer::reapHungUpClients()
 {
 #if defined(Q_OS_UNIX)
-	QList<int> closed;
-	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it)
+	// new-p20-38: a 1-byte MSG_PEEK cannot tell a hung-up peer from a live one
+	// that has simply sent something: queued stream data is delivered before
+	// EOF, so a peer that sent a byte and then closed still peeks as 1, and
+	// its slot stayed held while a live 65th peer was refused. Process each
+	// client's pending reads exactly as its own readable activation would
+	// (onClientReadable): complete queued lines are dispatched, draining
+	// peers consume one bounded chunk, and a peer at EOF is dropped by the
+	// same code that drops it on the normal path. Snapshot first: the reads
+	// can erase from m_clients (dropClient / refuseOverCapLine).
+	QList<int> fds;
+	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it) { fds.append(it.key()); }
+	for (const int fd : fds)
 	{
-		char byte = 0;
-		const ssize_t n = ::recv(it.key(), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-		// 0: an orderly shutdown; an error other than "nothing to read yet" (or a signal): a reset peer.
-		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) { closed.append(it.key()); }
+		if (m_clients.contains(fd)) { onClientReadable(fd); }
 	}
-	for (const int fd : closed) { dropClient(fd); }
 #endif
 }
 
