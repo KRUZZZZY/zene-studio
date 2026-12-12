@@ -635,29 +635,24 @@ private slots:
 
 		const lmms::control::NoteSnapshot before =
 			lmms::control::snapshotNotes(*clip);
-		QCOMPARE(static_cast<int>(before.positions.size()), 4);
-		QCOMPARE(static_cast<int>(before.velocities.size()), 4);
-		if (!before.positions.empty()) {
-			QCOMPARE(before.positions[2], static_cast<tick_t>(12));
-			QCOMPARE(before.velocities[2], 100);
-		}
-		if (before.positions.size() > 3) {
-			QCOMPARE(before.positions[3], static_cast<tick_t>(24));
-			QCOMPARE(before.velocities[3], 100);
-		}
-
 		const lmms::Note* moved = clip->notes()[2];
 		QVERIFY(moved != nullptr);
 		if (moved != nullptr) {
-			const_cast<lmms::Note*>(moved)->setPos(lmms::TimePos(13));
+			const_cast<lmms::Note*>(moved)->setPos(lmms::TimePos(24));
 			const_cast<lmms::Note*>(moved)->setVolume(90);
 		}
 		QJsonObject result;
 		lmms::control::addMoveCounts(before, *clip, &result);
+		removeInjectedNullNote(clip);
 		QCOMPARE(result.value(QStringLiteral("positions_moved")).toInt(), 1);
 		QCOMPARE(result.value(QStringLiteral("velocities_moved")).toInt(), 1);
 		QCOMPARE(result.value(QStringLiteral("notes_moved")).toInt(), 1);
-		removeInjectedNullNote(clip);
+		QCOMPARE(static_cast<int>(before.positions.size()), 4);
+		QCOMPARE(static_cast<int>(before.velocities.size()), 4);
+		QCOMPARE(before.positions[2], static_cast<tick_t>(12));
+		QCOMPARE(before.velocities[2], 100);
+		QCOMPARE(before.positions[3], static_cast<tick_t>(24));
+		QCOMPARE(before.velocities[3], 100);
 	}
 
 	/*! After rearrangeAllNotes(), a reversed note order must still compare
@@ -721,10 +716,10 @@ private slots:
 
 		QJsonObject result;
 		lmms::control::addMoveCounts(before, *clip, &result);
+		if (clip != nullptr) { clip->rearrangeAllNotes(); }
 		QCOMPARE(result.value(QStringLiteral("positions_moved")).toInt(), 0);
 		QCOMPARE(result.value(QStringLiteral("velocities_moved")).toInt(), 0);
 		QCOMPARE(result.value(QStringLiteral("notes_moved")).toInt(), 0);
-		if (clip != nullptr) { clip->rearrangeAllNotes(); }
 	}
 
 	/*! THE PROJECT FILE, and the rule that makes an absence meaningful: the pool

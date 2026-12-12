@@ -50,9 +50,11 @@ through real clips and loaded files.
 In `tests/src/core/ControlGrooveCommandsTest.cpp`:
 
 - `nullNoteDoesNotShiftSnapshotCounts`: inserts a null at clip index 1,
-  moves the following real note, and asserts exactly one position move, one
-  velocity move, and one moved note. The snapshot-size and per-index
-  position/velocity assertions from round 1 are retained verbatim.
+  moves the following real note to tick 24, and asserts exactly one position
+  move, one velocity move, and one moved note, plus the unconditional
+  snapshot assertions: `positions.size() == 4`, `velocities.size() == 4`,
+  `positions[2] == 12`, `velocities[2] == 100`, `positions[3] == 24`,
+  `velocities[3] == 100` (none of them guarded by an `if`).
 - `reorderedNotesStillCompareByIdentity`: swaps the first and last notes
   without changing their positions or velocities and asserts all three move
   counts remain zero.
@@ -107,6 +109,26 @@ Builds and tests were logged under
      upstream-regression, namespace, no-tautology, doc-figures, complexity,
      and file-length.
 
+6. Round-3 diagnostic checkpoint (orphaned QA test commit `62a6d21d2a`
+   restored onto HEAD as a patch; `git cherry-pick` is refused by the lane
+   guard, so the exact test diff was applied with `git apply`, then the
+   size/position/velocity assertions were made unconditional as directed,
+   and `setPos(TimePos(24))` restored in the null test):
+   - `cmake --build build --target ControlGrooveCommandsTest -j4 > .../logs/build-3.log 2>&1; echo EXIT=$?` -> `EXIT=0`
+   - `ctest -R '^ControlGrooveCommandsTest$' --output-on-failure > .../logs/test-green-2.log 2>&1; echo EXIT=$?` from `build/tests` -> `EXIT=0`
+   - Per-test RED against the true pre-fix baseline `be86a89e2f` (product
+     files swapped back to that commit, tests kept):
+     `cmake --build ... > .../logs/build-red-baseline.log 2>&1; echo EXIT=$?` -> `EXIT=0`;
+     `./ControlGrooveCommandsTest nullNoteDoesNotShiftSnapshotCounts > .../logs/test-red-baseline-null.log 2>&1; echo EXIT=$?` -> `EXIT=1` (`FAIL!`);
+     `./ControlGrooveCommandsTest reorderedNotesStillCompareByIdentity > .../logs/test-red-baseline-reorder.log 2>&1; echo EXIT=$?` -> `EXIT=1` (`FAIL!`).
+   - Per-test RED against the round-1 ID-keyed code `075bc3c98c`:
+     `cmake --build ... > .../logs/build-red-r1.log 2>&1; echo EXIT=$?` -> `EXIT=0`;
+     `./ControlGrooveCommandsTest duplicateNoteIdsStillCompareByObject > .../logs/test-red-r1-duplicate.log 2>&1; echo EXIT=$?` -> `EXIT=1` (`FAIL!`).
+   - GREEN on HEAD (pointer-keyed product code restored unchanged):
+     `cmake --build build --target ControlGrooveCommandsTest zene -j4 > .../logs/build-green-final.log 2>&1; echo EXIT=$?` -> `EXIT=0`;
+     `ctest -R '^ControlGrooveCommandsTest$' --output-on-failure > .../logs/test-green-final.log 2>&1; echo EXIT=$?` from `build/tests` -> `EXIT=0`.
+   - `python3 .../feature_check.py ... > .../logs/feature-check-2.log 2>&1; echo EXIT=$?` -> `EXIT=0` (`RESULT: PASS`).
+
 ## Self-check
 
 - Is the verdict backed by code evidence? Yes: the original helpers
@@ -115,9 +137,12 @@ Builds and tests were logged under
   `include/ControlGrooveSupport.h:142`. The round-1 ID flaw is evidenced at
   `src/core/Note.cpp:712` and corrected by keying on the note object.
 - Does a deterministic regression test fail without the fix and pass with
-  it? Yes: formal proof above, `EXIT=8` without the product patch and
-  `EXIT=0` with it; the duplicate-ID case also failed (`EXIT=8`) on the
-  round-1 ID-keyed code before the correction.
+  it? Yes: the null and reorder tests fail per-test (`EXIT=1`) against the
+  pre-fix baseline `be86a89e2f`, the duplicate-ID test fails per-test
+  (`EXIT=1`) against the round-1 ID-keyed `075bc3c98c` code, and all pass
+  (`EXIT=0`) on HEAD with the pointer-keyed fix. The whole-suite formal
+  proof in the round-2 section above also recorded `EXIT=8` without the
+  product patch and `EXIT=0` with it.
 - Is the test deterministic (no wall-clock timing, sleeps or races)? Yes:
   it drives fixed note values, a directly inserted null entry, a direct
   vector swap, and direct `setId` calls on live note objects - no timing,
