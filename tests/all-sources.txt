@@ -346,6 +346,7 @@ include/ControlModulationSupport.h
 include/ControlNoteRecord.h
 include/ControlNoteShared.h
 include/ControlPathRules.h
+include/ControlPipePath.h
 include/ControlProjectAssets.h
 include/ControlProjectMedia.h
 include/ControlProjectTransplant.h
@@ -1977,6 +1978,7 @@ src/core/ControlModulationSupport.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlNoteShared.cpp
 src/core/ControlPathRules.cpp
+src/core/ControlPipePath.cpp
 src/core/ControlProjectAssets.cpp
 src/core/ControlProjectAssetsDocument.cpp
 src/core/ControlProjectAssetsRelink.cpp

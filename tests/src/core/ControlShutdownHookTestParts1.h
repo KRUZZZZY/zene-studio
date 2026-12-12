@@ -212,17 +212,38 @@ void ControlShutdownHookTest::aTrickledIncompleteNamedPipeRequestDoesNotExtendTh
 }
 #endif
 void ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() {
+	// The behavioural half, on every platform: the shape rules are pure Qt
+	// (include/ControlPipePath.h) and listenWin32() calls this very function
+	// on Windows, so the empty-name refusal is executed here, not scanned
+	// for. An empty component, a too-short path, or a bare-namespace-shaped
+	// name with a different case must all be refused; a one-character name
+	// and a longest-legal name must pass; one past the bound must refuse.
+	const QString bareNamespace = QStringLiteral("\\\\.\\pipe\\");
+	QVERIFY2(!control::pipePathShapeError(bareNamespace).isEmpty(),
+		"the bare namespace (empty pipe name) was accepted");
+	QVERIFY2(!control::pipePathShapeError(QStringLiteral("\\\\.\\PIPE\\")).isEmpty(),
+		"the bare namespace in another case was accepted");
+	QVERIFY2(!control::pipePathShapeError(QString()).isEmpty(),
+		"an empty path was accepted");
+	QVERIFY(control::pipePathShapeError(QStringLiteral("\\\\.\\pipe\\x")).isEmpty());
+	QVERIFY(control::pipePathShapeError(
+		bareNamespace + QString(256 - bareNamespace.size(), QLatin1Char('x'))).isEmpty());
+	QVERIFY2(!control::pipePathShapeError(
+		bareNamespace + QString(257 - bareNamespace.size(), QLatin1Char('x'))).isEmpty(),
+		"a name past the 256-character bound was accepted");
+
 #if defined(Q_OS_WIN)
+	// The end-to-end half, Windows only: the refusal reaches listen() as the
+	// typed InvalidArgs kind, leaves no listener and no hook behind, and a
+	// valid name on the same server still listens afterwards.
 	ControlRegistry* registry = ControlRegistry::instance();
 	ControlServer server(registry);
 	QString error;
-	QVERIFY2(!server.listen(QStringLiteral("\\\\.\\pipe\\"), &error),
+	QVERIFY2(!server.listen(bareNamespace, &error),
 		"listen() accepted the bare namespace with an empty pipe name");
 	QCOMPARE(server.lastErrorKind(), ControlErrorKind::InvalidArgs);
 	QVERIFY2(!server.isListening(), "the empty pipe name left the server listening");
 	QCOMPARE(registry->shutdownHookCount(), 0);
-	// Reconfiguration: a refusal left no state behind, so a valid name on
-	// the same server still listens.
 	const QString pipeName = QStringLiteral("\\\\.\\pipe\\zene-empty-name-%1-%2")
 		.arg(static_cast<qulonglong>(GetCurrentProcessId()))
 		.arg(static_cast<qulonglong>(GetTickCount64()));
@@ -231,26 +252,6 @@ void ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() {
 	QCOMPARE(registry->shutdownHookCount(), 1);
 	server.close();
 	QCOMPARE(registry->shutdownHookCount(), 0);
-#else
-	// This host cannot compile the Win32 TU. Read it through the same
-	// source seam the pipe cases above use and require the shape the
-	// finding names: an empty-component guard among listenWin32()'s
-	// validations, before any listening state is stored.
-	QFile file(QDir(QStringLiteral(QT_TESTCASE_SOURCEDIR))
-		.filePath(QStringLiteral("../src/core/ControlServerWin32.cpp")));
-	QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(file.fileName()));
-	const QStringList lines = sourceCodeLines(QString::fromUtf8(file.readAll()));
-	int guardLine = -1;
-	int stateLine = -1;
-	for (int line = 0; line < lines.size(); ++line)
-	{
-		if (lines.at(line).contains(QLatin1String("kPipeNamespace.size()"))) { guardLine = line; }
-		if (lines.at(line).contains(QLatin1String("m_win32Listening.store(true)"))) { stateLine = line; }
-	}
-	QVERIFY2(guardLine >= 0,
-		"the Win32 TU has no empty pipe-name guard (kPipeNamespace.size() check)");
-	QVERIFY2(stateLine >= 0 && guardLine < stateLine,
-		"the empty pipe-name guard is not before the listening state is stored");
 #endif
 }
 void ControlShutdownHookTest::aHookSurvivesTheRegistryInstanceItWasRegisteredOn() {

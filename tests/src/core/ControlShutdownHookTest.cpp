@@ -46,6 +46,7 @@
  */
 
 #include "ControlRegistry.h"
+#include "ControlPipePath.h"
 
 // BUG 15 (cluster 3118): the thread owner the Windows acceptor uses, so a body
 // that returned on its own is joined before the next one replaces it. When the
@@ -459,9 +460,10 @@ private slots:
 	//! listenWin32() used to check only the prefix and the maximum length, so
 	//! exactly `\\.\pipe\` passed both, success was returned, and
 	//! CreateNamedPipeW failed later on the accept thread - the listener
-	//! silently died after startup had already reported success. On Windows
-	//! this drives the real listen(); elsewhere it scans the Win32 TU for
-	//! the guard, the same source seam the pipe cases above use.
+	//! silently died after startup had already reported success. The shape
+	//! rules are pure Qt (include/ControlPipePath.h), so this slot executes
+	//! the very function listenWin32() calls on every platform; on Windows
+	//! it also drives the real listen().
 	void anEmptyPipeNameIsRefusedAtListenTime();
 
 	//! BUG 8: a POSIX client's idle deadline is anchored to the MONOTONIC clock,

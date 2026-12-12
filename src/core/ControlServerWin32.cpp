@@ -76,6 +76,7 @@
 #include <string>
 
 #include "ControlEventHub.h"
+#include "ControlPipePath.h"
 #include "ControlRegistry.h"
 
 namespace lmms
@@ -89,31 +90,11 @@ namespace
 //! \\.\pipe\<name>, not a bare <name>.
 const QString kPipeNamespace = QStringLiteral("\\\\.\\pipe\\");
 
-//! The longest pipe name Windows accepts, the prefix included (the SDK's own
-//! bound).  A longer one is refused here as a typed invalid_args rather than
-//! surfacing as a bare ERROR_FILENAME_EXCED_RANGE.
-constexpr int kMaxPipeNameChars = 256;
-
-//! The refusal for a pipe path whose shape itself is invalid, or an empty
-//! string when the shape is usable: the bare namespace (`\\.\pipe\`, an empty
-//! name component CreateNamedPipeW can never create), or a name past the
-//! SDK's bound.  [4083] Single-sourced so listenWin32() stays within the
-//! complexity budget the third added branch would have broken.
-QString pipePathShapeError(const QString& path)
-{
-	if (path.size() <= kPipeNamespace.size())
-	{
-		return QStringLiteral("the control socket path names the pipe namespace "
-			"without a pipe name (\"\\\\.\\pipe\\<name>\" needs a non-empty "
-			"name); got \"%1\"").arg(path);
-	}
-	if (path.size() > kMaxPipeNameChars)
-	{
-		return QStringLiteral("the control socket path is too long (%1 characters; "
-			"a Windows pipe name is at most %2)").arg(path.size()).arg(kMaxPipeNameChars);
-	}
-	return QString();
-}
+//! The shape rules past the prefix live in control::pipePathShapeError()
+//! (ControlPipePath.h): pure Qt, compiled on every platform so the
+//! regression test drives the same function this listener calls. [4083]
+//! Factoring them out also keeps listenWin32() within the complexity
+//! budget the third added branch would have broken (CCN 11).
 
 //! nOutBufferSize/nInBufferSize of every instance.  The out side is the one that
 //! matters: control.commands_list answers with a few hundred kilobytes, and a
@@ -354,7 +335,7 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 			QStringLiteral("the control socket path must name a Windows named pipe "
 				"(\"\\\\.\\pipe\\<name>\") on this platform; got \"%1\"").arg(path));
 	}
-	const QString shapeError = pipePathShapeError(path);
+	const QString shapeError = control::pipePathShapeError(path);
 	if (!shapeError.isEmpty())
 	{
 		return refuse(ControlErrorKind::InvalidArgs, shapeError);
