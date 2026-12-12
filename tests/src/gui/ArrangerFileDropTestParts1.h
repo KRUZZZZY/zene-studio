@@ -75,3 +75,50 @@ void ArrangerFileDropTest::aFileDroppedOnALockedTracksClipOrHeaderMakesNoClip()
 	QVERIFY(run(QStringLiteral("track.set_locked"), {{QStringLiteral("track"), control::trackIdOf(m_sample)},
 		{QStringLiteral("locked"), false}}).ok);
 }
+
+//! cluster new-p21-110: guard for the PatternStore view-found removal path. Undoing a Pattern Editor
+//! copy whose row still exists must delete BOTH the row and the track; the container must not keep
+//! the freed pointer. (removeFromContainer -> deleteTrackView owns the track deletion; ~Track owns
+//! the container erase.)
+void ArrangerFileDropTest::undoingAPatternEditorCopyWithAViewRemovesTheTrackFromTheStore()
+{
+	// One Song pattern track gives the store a pattern, as in the copy tests above.
+	Track* pattern = Track::create(Track::Type::Pattern, Engine::getSong());
+	QCoreApplication::processEvents();
+	PatternEditor* patternView = getGUI()->patternEditor()->m_editor;
+	PatternStore* store = Engine::patternStore();
+	const int storeTracks = static_cast<int>(store->tracks().size());
+	const int storeViews = static_cast<int>(patternView->trackViews().size());
+	const int depth = Engine::projectJournal()->undoDepth();
+
+	std::unique_ptr<QMimeData> mime = trackCopyDrag(m_instrument);
+	const QPoint point(10, 10);
+	QDragEnterEvent enter(point, Qt::CopyAction, mime.get(), Qt::LeftButton, Qt::ControlModifier);
+	QCoreApplication::sendEvent(patternView, &enter);
+	QVERIFY2(enter.isAccepted(), "the Pattern Editor refused a track drag");
+	QDropEvent drop(QPointF(point), Qt::CopyAction, mime.get(), Qt::LeftButton, Qt::ControlModifier);
+	QCoreApplication::sendEvent(patternView, &drop);
+	QVERIFY(drop.isAccepted());
+	QCoreApplication::processEvents();  // the copy's row is built on the next turn
+	QCOMPARE(static_cast<int>(store->tracks().size()), storeTracks + 1);
+	QCOMPARE(static_cast<int>(patternView->trackViews().size()), storeViews + 1);
+	QCOMPARE(Engine::projectJournal()->undoDepth(), depth + 1);
+	Track* copy = store->tracks().back();
+	QPointer<Track> watchedCopy(copy);
+	QPointer<TrackView> watchedView = [&]() -> TrackView* {
+		for (TrackView* view : patternView->trackViews()) {
+			if (view->getTrack() == copy) { return view; }
+		}
+		return nullptr;
+	}();
+
+	Engine::projectJournal()->undo();  // one step: the copy and its row both go away
+
+	QCOMPARE(static_cast<int>(store->tracks().size()), storeTracks);
+	QCOMPARE(static_cast<int>(patternView->trackViews().size()), storeViews);
+	QVERIFY(watchedCopy.isNull());
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	QVERIFY(watchedView.isNull());
+
+	delete pattern;
+}
