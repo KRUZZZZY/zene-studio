@@ -118,7 +118,10 @@ the control-socket path 144 bytes (limit 107) - an environment fact, not related
    name parsing moved into the shared `parseSrcQualityArg` with the identical refusal message
    (covered by `tests/control-export-settings.py`, ctest `ControlExportSettings`, passing). The
    `export.preset_add/apply/list/remove` commands live in `ControlCommandsExportPresets.cpp`, store
-   rate/depth/stereo only and never touch SRC quality, so they are not affected.
+   rate/depth/stereo only and never touch SRC quality, so they are not affected. The `meter.*` commands (`meter.arm`, `meter.get_state`, `meter.input`,
+   `meter.inputs`, `meter.measure_file`, `meter.set_peak_watch`) share `ControlReversibilityTableMeter.cpp`
+   with the one row I appended; their rows are untouched and the table's single-declaration and class-sum
+   checks pass (`ReversibilityContractTest` in `test-family.log`).
 
 ## Other findings
 
