@@ -262,9 +262,14 @@ private slots:
 		const auto chance = writeFor(NoteLane::Chance, "clip-1", "note-2", 50);
 		QCOMPARE(chance.args.value("edits").toArray().at(0).toObject().value("probability").toDouble(), 0.5);
 		const auto timbre = writeFor(NoteLane::Timbre, "clip-1", "note-2", 999);
-		QCOMPARE(timbre.command, QStringLiteral("note.expression_set"));
-		QCOMPARE(timbre.args.value("timbre").toInt(), 127);  // clamped to the lane
-		QCOMPARE(writeFor(NoteLane::Pitch, "clip-1", "note-2", -50).args.value("pitch").toInt(), -50);
+		QCOMPARE(timbre.command, QStringLiteral("note.edit"));
+		QCOMPARE(timbre.args.value("edits").toArray().at(0).toObject().value("timbre").toInt(), 127);  // clamped to the lane
+		const auto pressure = writeFor(NoteLane::Pressure, "clip-1", "note-2", 64);
+		QCOMPARE(pressure.command, QStringLiteral("note.edit"));
+		QCOMPARE(pressure.args.value("edits").toArray().at(0).toObject().value("pressure").toInt(), 64);
+		const auto pitch = writeFor(NoteLane::Pitch, "clip-1", "note-2", -50);
+		QCOMPARE(pitch.command, QStringLiteral("note.edit"));
+		QCOMPARE(pitch.args.value("edits").toArray().at(0).toObject().value("pitch").toInt(), -50);
 	}
 };
 

@@ -451,6 +451,54 @@ private slots:
 		QCOMPARE(static_cast<int>(m_clip->notes()[1]->getVolume()), 100);
 	}
 
+	void theTimbreLaneDrawsAndIsOneUndo()
+	{
+		m_editor->setLane(NoteLane::Timbre);
+		NoteLaneView* lane = m_editor->laneView();
+		const int x0 = static_cast<int>(m_editor->state().grid.xOfTick(0));
+		const int x1 = static_cast<int>(m_editor->state().grid.xOfTick(192));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x0, 2));
+		QTest::mouseMove(lane, QPoint(x1, 2));
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x1, 2));
+		QVERIFY(m_clip->notes()[0]->mpeTimbre() > 100);
+		QVERIFY(m_clip->notes()[1]->mpeTimbre() > 100);
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes()[0]->mpeTimbre(), 0);
+		QCOMPARE(m_clip->notes()[1]->mpeTimbre(), 0);
+	}
+
+	void thePressureLaneDrawsAndIsOneUndo()
+	{
+		m_editor->setLane(NoteLane::Pressure);
+		NoteLaneView* lane = m_editor->laneView();
+		const int x0 = static_cast<int>(m_editor->state().grid.xOfTick(0));
+		const int x1 = static_cast<int>(m_editor->state().grid.xOfTick(192));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x0, 2));
+		QTest::mouseMove(lane, QPoint(x1, 2));
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x1, 2));
+		QVERIFY(m_clip->notes()[0]->mpePressure() > 100);
+		QVERIFY(m_clip->notes()[1]->mpePressure() > 100);
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes()[0]->mpePressure(), 0);
+		QCOMPARE(m_clip->notes()[1]->mpePressure(), 0);
+	}
+
+	void thePitchLaneDrawsAndIsOneUndo()
+	{
+		m_editor->setLane(NoteLane::Pitch);
+		NoteLaneView* lane = m_editor->laneView();
+		const int x0 = static_cast<int>(m_editor->state().grid.xOfTick(0));
+		const int x1 = static_cast<int>(m_editor->state().grid.xOfTick(192));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x0, 2));
+		QTest::mouseMove(lane, QPoint(x1, 2));
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x1, 2));
+		QVERIFY(m_clip->notes()[0]->mpePitchCents() > 100);
+		QVERIFY(m_clip->notes()[1]->mpePitchCents() > 100);
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes()[0]->mpePitchCents(), 0);
+		QCOMPARE(m_clip->notes()[1]->mpePitchCents(), 0);
+	}
+
 	void aFastVelocityLaneStrokeTakesTheNotesItSkipsOver()
 	{
 		m_editor->setLane(NoteLane::Velocity);
