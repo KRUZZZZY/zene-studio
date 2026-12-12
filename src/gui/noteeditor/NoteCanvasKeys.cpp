@@ -173,6 +173,9 @@ void NoteCanvas::wheelEvent(QWheelEvent* event)
 	// A trackpad sends pixel deltas and no angle deltas: fall back to them per axis (vertical first, as for
 	// angle deltas) so every wheel branch - Alt on a note included - sees the gesture, never both at once.
 	const int amount = delta.y() != 0 ? delta.y() : (pixels.y() != 0 ? pixels.y() : (delta.x() != 0 ? delta.x() : pixels.x()));
+	// ScrollBegin/ScrollEnd carry no delta in either axis (amount is zero exactly then): accept them
+	// as no-ops in every branch, so the Alt branch does not shrink the rows on a null event.
+	if (amount == 0) { event->accept(); return; }
 	const Note* note = noteAt(event->position().toPoint());
 	if (event->modifiers().testFlag(Qt::AltModifier) && note != nullptr && amount != 0)
 	{

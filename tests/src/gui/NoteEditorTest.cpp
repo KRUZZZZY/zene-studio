@@ -568,6 +568,22 @@ private slots:
 		}
 	}
 
+	void aZeroDeltaScrollPhaseWheelDoesNotShrinkRows()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		NoteGrid& g = m_editor->state().grid;
+		// Trackpads bracket a scroll gesture with ScrollBegin/ScrollEnd events that carry no delta
+		// at all: off a note with Alt held they must be no-ops, not a row-height step down.
+		const int rowsBefore = g.rowHeight();
+		const QPointF offNote(300.0, 100.0);
+		QWheelEvent begin(offNote, offNote, QPoint(0, 0), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::ScrollBegin, false);
+		QCoreApplication::sendEvent(canvas, &begin);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+		QWheelEvent end(offNote, offNote, QPoint(0, 0), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::ScrollEnd, false);
+		QCoreApplication::sendEvent(canvas, &end);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+	}
+
 	void aRightClickOnAKeyDoesNotAuditionIt()
 	{
 		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));

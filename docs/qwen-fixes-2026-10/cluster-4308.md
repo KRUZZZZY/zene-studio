@@ -97,14 +97,20 @@ The `fork-sources` and `all-sources-reproduce` gates pass (above).
 - **Decision with evidence:** REAL (residual) — quoted base lines in the verdict table; the
   pre-existing plain/Ctrl fix is cited, not claimed as mine. The new test FAILs at base on the
   Shift branch (`test-1.log`, `test-5.log`).
-- **Regression test fails without / passes with the fix:** step-4b loop recorded twice above —
+- **Regression test fails without / passes with the fix:** round-1 step-4b loop recorded twice above —
   red exit 8 (`test-3.log`, `test-5.log`), green exit 0 (`test-4.log`, `test-6.log`), final test
-  version included. Deterministic: synthetic `QWheelEvent` injection via `sendEvent`, no sleeps,
-  no wall clock; assertions are on grid state read immediately after the synchronous handler.
+  version included; round-2 loop for `aZeroDeltaScrollPhaseWheelDoesNotShrinkRows` — red exit 8
+  (`4308.r2/logs/test-1.log`, `test-3.log`: rowHeight 31 vs 32), green exit 0 (`test-2.log`,
+  `test-4.log`). Deterministic: synthetic `QWheelEvent` injection via `sendEvent` with injected
+  deltas/phases, no sleeps, no wall clock; assertions are on grid state read immediately after the
+  synchronous handler.
 - **Fix at the cause, siblings consistent:** single effective-delta derivation in `wheelEvent`
   feeding both the Alt gate/`wheelOnNote` accumulator and `wheelView`; angle keeps priority so
   both-present events are not double-counted; plain-vertical unit scales preserved; keyboard
   handler checked (`NoteEditorParts.cpp:171-177`, already pixel-aware, no other branches).
+  Round 2: the zero-amount guard (`NoteCanvasKeys.cpp:178`) sits at that same single derivation, so
+  every branch behind it — Alt-on-note included — inherits the no-op; the keyboard handler's
+  zero-delta case already subtracts 0 and needs no guard.
 - **No collateral damage:** angle-delta behaviour is unchanged in every branch (same amount, same
   formulas); no save format, command schema or limit touched; the full `NoteEditorTest` family
   passes (62 slots, exit 0) including `anAltWheelMovesTheVelocityAsFarAsTheNotchesWent` which pins
@@ -119,6 +125,38 @@ The `fork-sources` and `all-sources-reproduce` gates pass (above).
 - **Not verified:** a physical trackpad was not used; the claim rests on Qt's documented
   pixelDelta/angleDelta split exercised through synthetic events. TSan does not run on this box;
   no threaded code changed, so the realtime reasoning is static.
+
+## Round 2 (reviewer send-back): zero-delta ScrollBegin/ScrollEnd must be no-ops
+
+At round-1 HEAD (`5ce11f00d6`), a wheel event with both deltas zero reached the Alt off-note
+branch in `wheelView`, whose `(amount > 0 ? 1 : -1)` sign turned `amount == 0` into a row-height
+step down — so each null ScrollBegin/ScrollEnd shrank the rows by 1. Fix, in
+`NoteCanvas::wheelEvent` (`src/gui/noteeditor/NoteCanvasKeys.cpp:175-178`): after deriving the one
+effective `amount`, `if (amount == 0) { event->accept(); return; }` — `amount` is zero exactly when
+`angleDelta()` and `pixelDelta()` are both `(0,0)`, so the guard makes those events no-ops before
+dispatch in every branch (Alt sign, Ctrl zoom, Shift/sideways and plain scroll alike), without
+emitting `stateChanged`. The keyboard handler (`NoteEditorParts.cpp:171-177`) needs no guard: with
+both deltas zero it subtracts 0 from `scrollY`, already a no-op, and it has no Alt branch.
+
+New regression slot `aZeroDeltaScrollPhaseWheelDoesNotShrinkRows`
+(`tests/src/gui/NoteEditorTest.cpp`, after `aTrackpadWheelDrivesEveryBranchPixelOnly`): sends
+Alt-modifier `QWheelEvent`s off-note at (300,100) with `pixelDelta (0,0)`, `angleDelta (0,0)`,
+`phase = Qt::ScrollBegin` then `Qt::ScrollEnd`, asserting `rowHeight` unchanged after each. At
+round-1 HEAD it fails on the first event (32 → 31); with the guard both pass. Deterministic:
+synthetic `sendEvent`, injected phase/deltas, no sleeps or wall clock.
+
+Round-2 commands (log folder `4308.r2/logs`, copied exit codes):
+
+| Command | Exit | Log |
+|---|---:|---|
+| `cmake --build build --target NoteEditorTest -j4` (new slot, no guard) | 0 | `build-1.log` |
+| `ctest -R '^NoteEditorTest$' --output-on-failure` (no guard) | **8** — `FAIL! aZeroDeltaScrollPhaseWheelDoesNotShrinkRows()`, Actual rowHeight 31; `Totals: 62 passed, 1 failed` | `test-1.log` |
+| `cmake --build build --target NoteEditorTest zene -j4` (guard added) | 0 | `build-2.log` |
+| `ctest -R '^NoteEditorTest$' --output-on-failure` | 0 | `test-2.log` |
+| 4b: `git diff -- src/gui/noteeditor/NoteCanvasKeys.cpp > 4308.r2/logs/fix.patch` (0), `git apply -R` (0), rebuild (0) | 0 | `build-3.log` |
+| 4b red: ctest without the guard | **8** — Actual rowHeight 31, Expected 32 | `test-3.log` |
+| 4b: `git apply fix.patch` (0), rebuild `NoteEditorTest zene` (0), ctest | 0 | `build-4.log`, `test-4.log` |
+| `ZENE_CLUSTER_4308_SCREENSHOT=4308.r2/logs/screenshot-4308.png build/tests/NoteEditorTest aTrackpadWheelDrivesEveryBranchPixelOnly` | 0 — PASS, PNG re-captured, same sha256 `565ddd4a…b800b1c`, opened and checked this session | `test-5-screenshot.log` |
 
 ## Other findings
 
