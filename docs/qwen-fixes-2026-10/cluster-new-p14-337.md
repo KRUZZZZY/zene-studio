@@ -36,7 +36,7 @@ FIXED
   `TimeLineWidgetTest::barLinesAlignWithMarkerX` (one bar = 4 px at the
   shipped minimum zoom, unchanged after a rejected `setPixelsPerBar(0.5f)`).
 
-## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-337.r1/logs)
+## Commands (round-1 logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-337.r1/logs; round-2 logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-337.r2/logs)
 - RED (test before fix): `cmake --build build --target TimeLineWidgetTest -j4`
   (build-1.log) EXIT=0; `cd build/tests && ctest -R TimeLineWidgetTest
   --output-on-failure` (test-1.log) EXIT=8: both paint cases fail
@@ -66,18 +66,40 @@ FIXED
   EXIT=0. Family re-run (test-16.log) EXIT=0: TimeLineWidgetTest,
   NStateButtonActivationTest, StepRecorderWidgetTest, ArrangerTimelineTest,
   ArrangerTakePunchTest, ArrangerOverlaysVideoLaneTest (6/6). `zene`
-  rebuilt (build-16.log) EXIT=0. The screenshot above was re-opened and
-  sha256-checked this session (c7fbbfd1...7d467ba, matching proof.json):
-  it shows the arrange ruler numbered 1, 17, 33 ... 177.
-- App + GUI harness: `cmake --build build --target zene -j4` (build-12.log)
-  EXIT=0. Driver `gui-drive.py` (log folder) starts the real binary over the
-  control socket, issues `arrangement.zoom {pixels_per_bar: 4, anchor: start}`
-  (the widget's own zoom entry point at its minimum), `window.set_view
-  {arrange}`, then `window.screenshot` (gui-1.log) EXIT=0; the capture shows
-  the DRIVEN state: the arrange view at 4 px/bar with the ruler numbered
-  1, 17, 33 ... 177 (interval 16 at 4 px/bar) and the lane grid at the same
-  spacing — painting completes and bar lines/numbers are spread by the
-  doubled label interval, exactly the code path the fix guards.
+  rebuilt (build-16.log) EXIT=0.
+- Round 2 (reviewer: the round-1 full-app screenshot only showed the
+  shipped 4 px/bar state and never supplied a sub-1 scale, so it proved
+  nothing about the rejection). The product guard and the regression tests
+  are unchanged; a widget-level capture mode was added to the existing
+  `TimeLineWidgetTest` binary (`--capture-sub-ppb <png>`,
+  `captureSubPpbRejected` in tests/src/gui/TimeLineWidgetTest.cpp): it
+  constructs a ruler at a valid 16 px/bar, prints the one-bar `markerX`
+  spacing, calls `setPixelsPerBar(0.5f)`, prints the spacing again, fails
+  (exit 1) unless the spacing is unchanged, renders the ruler to PNG.
+  `cmake --build build --target TimeLineWidgetTest -j4` (r2 build-1.log)
+  EXIT=0; `./build/tests/TimeLineWidgetTest --capture-sub-ppb
+  /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-337.r2/logs/timeline-sub-ppb-rejected.png`
+  (r2 capture-2.log, regenerated from the final rebuilt binary) EXIT=0,
+  printing `spacing before setPixelsPerBar(0.5f): 16 px/bar` and
+  `spacing after setPixelsPerBar(0.5f): 16 px/bar`. The PNG was opened and
+  inspected this session: bar lines every 16 px, labels 1, 5, 9 ... 37 —
+  i.e. the ruler painted at the pre-call 16 px/bar scale after the sub-1
+  call was rejected. sha256
+  0506021e13b86c3abbb281c39cf11e4a6caf330fa8d729025d9c002a52deb2e4.
+  `arrangement.zoom` was deliberately not used for this capture: SongEditor
+  clamps zoom to >= 4 px/bar before it reaches the widget, so the shipped
+  UI cannot supply a sub-1 scale; the widget setter is the entry point the
+  fix guards. The round-1 4 px/bar full-app screenshot claim is superseded
+  by this capture.
+- Round-2 red/green (product files unchanged from round 1):
+  `git diff 5f6b655e70 HEAD -- src/gui/editors/TimeLineWidget.cpp
+  include/TimeLineWidget.h > fix.patch` (r2 logs) EXIT=0; `git apply -R
+  fix.patch` EXIT=0; rebuild (r2 build-2.log) EXIT=0; ctest (r2 test-2.log)
+  EXIT=8 (`CrashExit` on both paint cases, markerX spacing 0 vs expected
+  4). `git apply fix.patch` EXIT=0; rebuild (r2 build-3.log) EXIT=0; ctest
+  (r2 test-3.log) EXIT=0. `zene` rebuilt (r2 build-4.log) EXIT=0; family
+  run (r2 test-4.log) EXIT=0, 4/4 (TimeLineWidgetTest,
+  NStateButtonActivationTest, StepRecorderWidgetTest, ArrangerTimelineTest).
 - Gates: `feature_check.py` gates-1.log initially FAILed fork-sources /
   all-sources-reproduce because I had hand-added the new test to those
   manifests without the recipes deriving it (the untracked file is invisible
@@ -103,10 +125,12 @@ FIXED
 ## Self-check
 - Red/green: with the product patch reverted the final test fails
   (test-10.log, ctest EXIT=8, `CrashExit`); with it applied it passes
-  (test-11.log, ctest EXIT=0). Re-verified on the committed tree this
-  session: reverted EXIT=8 (test-14.log, `CrashExit` on both paint cases,
+  (test-11.log, ctest EXIT=0). Re-verified on the committed tree in round 1:
+  reverted EXIT=8 (test-14.log, `CrashExit` on both paint cases,
   markerX 0 vs 4), applied EXIT=0 (test-15.log), family 6/6 EXIT=0
-  (test-16.log). Both commands and EXIT codes are above.
+  (test-16.log). Re-verified again in round 2 with the capture mode added:
+  reverted EXIT=8 (r2 test-2.log), applied EXIT=0 (r2 test-3.log), family
+  4/4 EXIT=0 (r2 test-4.log). Both commands and EXIT codes are above.
 - Determinism: no sleeps or races in the assertions. The paint cases run in
   a child process (same pattern as StepRecorderWidgetTest) because the
   failure mode is a crash/hang inside paintEvent; the outcome is binary
@@ -126,12 +150,22 @@ FIXED
 - Collateral: `m_ppb` is transient GUI state; nothing is saved or loaded.
   Only values < 1 behave differently (previously crash/hang; now ignored).
   No command added, no audio-thread code touched, no undo involvement.
-- GUI harness: gui-1.log EXIT=0; screenshot timeline-minzoom.png shows the
-  driven arrange view at minimum zoom with the ruler painted (1..177 by
-  16s). sha256 recorded in proof.json. The sub-1 states are not reachable
-  through the shipped UI (minimum 4 px/bar), so the screenshot drives the
-  minimum reachable zoom of the same widget; the sub-1 crash itself is
-  proven by the subprocess regression test.
+- GUI harness (round 2, replacing the round-1 claim): the sub-1 state is
+  not reachable through the shipped UI (SongEditor clamps zoom to >= 4
+  px/bar before the widget), so the capture drives the widget's own entry
+  point directly. Command: `./build/tests/TimeLineWidgetTest
+  --capture-sub-ppb
+  /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-337.r2/logs/timeline-sub-ppb-rejected.png`
+  (r2 capture-2.log) EXIT=0; it constructs the ruler at 16 px/bar, calls
+  `setPixelsPerBar(0.5f)`, prints one-bar markerX spacing 16 before and 16
+  after, and renders after the rejected call. The PNG was opened and
+  inspected: bar lines every 16 px, labels 1, 5, 9 ... 37, showing the
+  pre-call scale retained after the sub-1 supply. sha256
+  0506021e13b86c3abbb281c39cf11e4a6caf330fa8d729025d9c002a52deb2e4,
+  recorded in the round-2 proof.json screenshot artifact (path + driver
+  command in its note). The round-1 4 px/bar full-app screenshot
+  (timeline-minzoom.png, gui-drive.py via arrangement.zoom) is superseded
+  and is no longer claimed as evidence for the sub-1 rejection.
 - Sibling commands: this change touches no command file; no control command
   is affected.
 - The ALREADY-FIXED/FALSE-POSITIVE check does not apply (verdict FIXED).

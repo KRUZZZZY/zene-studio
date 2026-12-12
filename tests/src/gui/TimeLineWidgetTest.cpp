@@ -22,6 +22,8 @@
  *
  */
 
+#include <cstdio>
+
 #include <QtTest>
 
 #include <QApplication>
@@ -56,6 +58,42 @@ void paintAfterValidPixelsPerBar(float ppb)
 	ruler.resize(320, 24);
 	QImage image(ruler.size(), QImage::Format_ARGB32);
 	ruler.render(&image);
+}
+
+int oneBarSpacing(const TimeLineWidget& ruler)
+{
+	return ruler.markerX(TimePos(TimePos::ticksPerBar())) - ruler.markerX(TimePos(0));
+}
+
+// Widget-level capture for the GUI proof: a valid 16 px/bar ruler is given a
+// sub-1 scale through the widget's own setter, the one-bar markerX spacing is
+// printed before/after (it must not change), and the ruler is rendered after
+// the rejected call. The shipped zoom UI cannot reach < 1 px/bar (SongEditor
+// clamps to >= 4), so this drives the widget entry point directly.
+int captureSubPpbRejected(const char* path)
+{
+	TimeLineWidget ruler(0, 0, 16.f,
+		Engine::getSong()->getTimeline(Song::PlayMode::Song), TimePos(0), nullptr);
+	ruler.resize(640, 48);
+	const int before = oneBarSpacing(ruler);
+	ruler.setPixelsPerBar(0.5f);
+	const int after = oneBarSpacing(ruler);
+	std::printf("spacing before setPixelsPerBar(0.5f): %d px/bar\n", before);
+	std::printf("spacing after setPixelsPerBar(0.5f): %d px/bar\n", after);
+	if (before != 16 || after != before)
+	{
+		std::fprintf(stderr, "sub-1 scale was not rejected: before=%d after=%d\n", before, after);
+		return 1;
+	}
+	QImage image(ruler.size(), QImage::Format_ARGB32);
+	ruler.render(&image);
+	if (!image.save(path, "PNG"))
+	{
+		std::fprintf(stderr, "could not save capture to %s\n", path);
+		return 1;
+	}
+	std::printf("saved capture to %s\n", path);
+	return 0;
 }
 
 void runChildAndExpectExit(const char* mode, const char* what)
@@ -123,6 +161,12 @@ int main(int argc, char** argv)
 	Engine::init(true);
 	if (argc > 1)
 	{
+		if (qstrcmp(argv[1], "--capture-sub-ppb") == 0 && argc > 2)
+		{
+			const int code = captureSubPpbRejected(argv[2]);
+			Engine::destroy();
+			return code;
+		}
 		if (qstrcmp(argv[1], "--paint-half-ppb") == 0)
 		{
 			paintWithPixelsPerBar(0.5f);
