@@ -74,9 +74,8 @@ QString dataPath(const QString& sub) { return QDir(ConfigManager::inst()->dataDi
 
 QPointer<HelpCenter> s_center;
 
-//! Where a tour step's frame (@a bubble) goes in an @a area: beside its target (@a hole) on the right,
-//! on the left when the right has no room, below when neither side has, so it does not cover what it
-//! points at; centred when the step has no target. The caller keeps it inside the area.
+//! Where a tour step's frame (@a bubble) goes: beside its target (@a hole) on the right, on the left when
+//! the right has no room, below when neither side has; centred with no target. The caller keeps it inside.
 QPoint bubbleAt(const QRect& hole, const QSize& bubble, const QSize& area)
 {
 	constexpr int Gap = 12;
@@ -89,14 +88,9 @@ QPoint bubbleAt(const QRect& hole, const QSize& bubble, const QSize& area)
 
 bool shouldRepositionTour(QEvent::Type type)
 {
-	switch (type)
-	{
-	case QEvent::Move:
-	case QEvent::Resize:
-	case QEvent::Show:
-	case QEvent::Hide:
-	case QEvent::LayoutRequest:
-	case QEvent::Scroll:
+	switch (type) {
+	case QEvent::Move: case QEvent::Resize: case QEvent::Show:
+	case QEvent::Hide: case QEvent::LayoutRequest: case QEvent::Scroll:
 		return true;
 	default:
 		return false;
@@ -289,44 +283,33 @@ bool HelpCenter::scrollManualTo(const QString& anchor)
 
 int HelpCenter::manualScroll() const { return m_manual->verticalScrollBar()->value(); }
 
-//! Q050-323 (r2): the named anchor a rendered block carries, if any - Qt keeps an <a name="..."> (and the
-//! id of an <h2>/<h3> rendered as an anchor) as a char format on the block's fragments.
-QString anchorOfBlock(const QTextBlock& block)
-{
-	for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
-	{
-		const QTextFragment fragment = it.fragment();
-		if (!fragment.isValid()) { continue; }
-		const QStringList anchors = fragment.charFormat().anchorNames();
-		if (!anchors.isEmpty()) { return anchors.first(); }
-	}
-	return QString();
-}
-
-//! Q050-323 (r2): the anchor of the nearest named block at or before @a position, walking rendered blocks.
+//! Q050-323 (r2): the named anchor at or before @a position (an <a name> / <h2> id as a block char format).
 QString anchorAtPosition(const QTextDocument* doc, int position)
 {
 	QString found;
 	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
 	{
 		if (block.position() > position) { break; }
-		const QString anchor = anchorOfBlock(block);
-		if (!anchor.isEmpty()) { found = anchor; }
+		for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+		{
+			const QTextFragment fragment = it.fragment();
+			if (!fragment.isValid()) { continue; }
+			const QStringList anchors = fragment.charFormat().anchorNames();
+			if (!anchors.isEmpty()) { found = anchors.first(); }
+		}
 	}
 	return found;
 }
 
 QString HelpCenter::manualAnchorAtView() const
 {
-	// The visible top, not the (stale) text cursor: the first block whose rendered rectangle reaches the
-	// viewport's top edge, then back to its heading anchor. scrollToAnchor need not move the cursor, so
-	// the cursor cannot be trusted to say where the view is.
+	// The visible top (not the cursor, which scrollToAnchor need not move): the first block reaching the
+	// viewport's top edge, then back to its heading anchor.
 	const QRect view = m_manual->viewport()->rect();
 	const QTextDocument* doc = m_manual->document();
 	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
 	{
-		const QRect rect = m_manual->cursorRect(QTextCursor(block));
-		if (rect.bottom() < view.top()) { continue; }
+		if (m_manual->cursorRect(QTextCursor(block)).bottom() < view.top()) { continue; }
 		return anchorAtPosition(doc, block.position());
 	}
 	return QString();
@@ -340,8 +323,9 @@ QString HelpCenter::scrollManualToTitle(const QString& title)
 	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
 	{
 		if (block.text().trimmed() != title) { continue; }
-		const QString anchor = anchorOfBlock(block);
-		if (anchor.isEmpty()) { continue; }
+		// The heading's own anchor: named on this block, so it differs from the anchor before it.
+		const QString anchor = anchorAtPosition(doc, block.position() + block.length());
+		if (anchor.isEmpty() || (block.position() > 0 && anchorAtPosition(doc, block.position() - 1) == anchor)) { continue; }
 		m_manual->scrollToAnchor(anchor);
 		m_tabs->setCurrentIndex(0);
 		QCoreApplication::processEvents();
