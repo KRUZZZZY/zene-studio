@@ -26,6 +26,10 @@
 #ifndef LMMS_LOMM_H
 #define LMMS_LOMM_H
 
+#include <array>
+#include <atomic>
+#include <cstdint>
+
 #include "AudioPlugin.h"
 #include "LOMMControls.h"
 
@@ -37,6 +41,48 @@ namespace lmms
 constexpr inline float LOMM_MIN_FLOOR = 0.00012589f;// -72 dBFS
 constexpr inline float LOMM_MAX_LOOKAHEAD = 20.f;
 constexpr inline float LOMM_AUTO_TIME_ADJUST = 5.f;
+
+//! One coherent set of LOMM meter levels (dBFS), indexed [band][channel].
+struct LommMeterLevels
+{
+	std::array<std::array<float, 2>, 3> in{};
+	std::array<std::array<float, 2>, 3> out{};
+};
+
+//! Cluster new-p9-239: hands complete meter sets from the audio thread (the one writer) to the
+//! control dialog (the one reader) without a lock and without a retry loop. Three slots: the
+//! writer fills its back slot and swaps it with the middle one in a single atomic exchange; the
+//! reader swaps its front slot with the middle one when a fresh set is there. Neither side ever
+//! touches a slot the other owns, so a reader sees one whole period, never a mixture.
+class LommMeterMailbox
+{
+public:
+	//! Writer only: the slot to fill for the next publication.
+	LommMeterLevels& writeSlot() { return m_slots[m_back]; }
+	//! Writer only: publish the filled slot. Wait-free (one exchange).
+	void publish()
+	{
+		m_back = static_cast<std::uint8_t>(
+			m_middle.exchange(static_cast<std::uint8_t>(m_back | Fresh), std::memory_order_acq_rel) & IndexMask);
+	}
+	//! Reader only: the most recently published complete set. Wait-free.
+	const LommMeterLevels& read()
+	{
+		if (m_middle.load(std::memory_order_relaxed) & Fresh)
+		{
+			m_front = static_cast<std::uint8_t>(m_middle.exchange(m_front, std::memory_order_acq_rel) & IndexMask);
+		}
+		return m_slots[m_front];
+	}
+private:
+	static constexpr std::uint8_t IndexMask = 0x3;
+	static constexpr std::uint8_t Fresh = 0x4;
+	static_assert(std::atomic<std::uint8_t>::is_always_lock_free, "the meter hand-off must not lock");
+	std::array<LommMeterLevels, 3> m_slots{};
+	std::atomic<std::uint8_t> m_middle{1};
+	std::uint8_t m_back = 0;  // writer-owned
+	std::uint8_t m_front = 2; // reader-owned
+};
 
 class LOMMEffect : public DefaultEffect
 {
@@ -54,6 +100,10 @@ public:
 	{
 		return (ms == 0) ? 0 : std::exp(m_coeffPrecalc / ms);
 	}
+
+	//! The latest complete set of meter levels the audio thread published (dBFS). Call from the GUI
+	//! thread only (single reader); returns a copy.
+	LommMeterLevels meterSnapshot() { return m_meters.read(); }
 
 private slots:
 	void changeSampleRate();
@@ -80,8 +130,16 @@ private:
 	std::array<std::array<float, 2>, 3> m_rms;
 	std::array<std::array<float, 2>, 3> m_gainResult;
 	
+	// The audio thread's working meter levels. Only processImpl() and the sample-rate handler
+	// (which runs while processing is stopped) touch them; the dialog reads the published set.
 	std::array<std::array<float, 2>, 3> m_displayIn;
 	std::array<std::array<float, 2>, 3> m_displayOut;
+
+	// Cluster new-p9-239: the dialog reads one coherent set of levels per paint. The writer is
+	// processImpl(), or changeSampleRate() while processing is stopped; publishMeters() copies
+	// the working levels into the mailbox once per period.
+	LommMeterMailbox m_meters;
+	void publishMeters();
 	
 	std::array<float, 2> m_crestPeakVal;
 	std::array<float, 2> m_crestRmsVal;
@@ -97,7 +155,6 @@ private:
 	int m_lookBufLength = 0;
 	
 	friend class LOMMControls;
-	friend class gui::LOMMControlDialog;
 };
 
 

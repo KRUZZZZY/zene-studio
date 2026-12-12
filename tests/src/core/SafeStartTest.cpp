@@ -180,6 +180,16 @@ bool waitBounded(pid_t pid, int timeoutMs, int& status)
 
 #endif // !Q_OS_WIN
 
+//! The marker a crashed run leaves behind, planted the way that run leaves it,
+//! so the next beginSession() is the safe start the file asks for. Fixed
+//! content: no clock, no process id, nothing the test has to wait for.
+bool plantCrashedMarker()
+{
+	QFile marker(QString::fromStdString(markerPath()));
+	if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
+	return marker.write("Zene Studio safe-start marker v1\npid=4242\ntime_unix=1700000000\n") > 0;
+}
+
 } // namespace
 
 
@@ -566,6 +576,44 @@ private slots:
 		beginSession();
 		QVERIFY2(safeStartActive(),
 			"the next launch after a crash must start safe, whatever was called in between");
+		endSession();
+	}
+
+	// A failed acknowledgement WRITE must be reported, not assumed. The engine
+	// operation returns the write's own result and the command reads the file it
+	// claims to have written back, because "something is at that path" is not
+	// "the regular file this module wrote": a directory occupying the
+	// acknowledgement's name blocks the write, and the NEXT launch cannot
+	// consume it either - so a caller told the offer was accepted would go on
+	// believing the next launch is normal when it is not. The sibling writer
+	// crash.acknowledge_report reads its sentinel back the same way
+	// (src/core/ControlCommandsCrash.cpp, isOfferedMarker).
+	void theAcknowledgeCommandReportsAFailedWrite()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+		QVERIFY2(plantCrashedMarker(), "could not plant the marker a crashed run leaves");
+		beginSession();
+		QVERIFY2(safeStartActive(), "a marker behind the session must make it a safe start");
+
+		// The name the acknowledgement is written to is occupied by a DIRECTORY:
+		// the write cannot happen, and QFileInfo::exists() answers true for a
+		// directory, so a read-back that only asks "is something there" cannot
+		// tell that apart from the file this module wrote.
+		QVERIFY2(QDir().mkpath(QString::fromStdString(acknowledgedPath())),
+			"could not occupy the acknowledgement's name with a directory");
+
+		const lmms::ControlResult reply = lmms::control::safeStartHandleAcknowledge();
+		QVERIFY2(!reply.ok, "a failed acknowledgement write was reported as an accepted offer");
+		QVERIFY2(reply.errorKind == lmms::ControlErrorKind::Busy,
+			qPrintable(QStringLiteral("the refusal must be typed 'busy': %1").arg(reply.errorMessage)));
+
+		// What the reply claims, proved on the launch it is a claim about: nothing
+		// was consumed, so it still starts safe.
+		beginSession();
+		QVERIFY2(safeStartActive(),
+			"the next launch must still start safe when the acknowledgement could not be written");
 		endSession();
 	}
 

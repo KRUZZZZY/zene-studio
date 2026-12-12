@@ -74,6 +74,28 @@ QString revisionOwnerFor(const LinkPeerPacket& packet)
 	return packet.revisionOwner.isEmpty() ? packet.id : packet.revisionOwner;
 }
 
+/*! The label an announcement can carry: at most link::MaxInstanceNameChars
+ *  characters, cut between characters so the packet stays valid UTF-8. The
+ *  bound belongs to the WIRE, not to the UI: src/core/LinkUdpTransport.cpp
+ *  reads a datagram into link::MaxDatagramBytes and keeps no more of it, so a
+ *  longer label would push every announcement past what a peer can decode
+ *  (include/LinkSync.h, MaxInstanceNameChars). */
+QString boundedInstanceName(const QString& name)
+{
+	if (name.size() <= link::MaxInstanceNameChars)
+	{
+		return name;
+	}
+	int characters = link::MaxInstanceNameChars;
+	// A cut between the halves of a surrogate pair would put an unpaired
+	// surrogate in the JSON, which no reader can turn back into text.
+	if (name.at(characters - 1).isHighSurrogate())
+	{
+		--characters;
+	}
+	return name.left(characters);
+}
+
 //! Fractional part in [0, period): the phase inside one quantum.
 double wrapPhase(double beats, double period)
 {
@@ -148,8 +170,8 @@ LinkSyncEngine::LinkSyncEngine(QObject* parent) : QObject(parent)
 		.arg(QCoreApplication::applicationPid())
 		.arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
 	const QString host = QSysInfo::machineHostName();
-	m_name = host.isEmpty() ? m_peerId : QStringLiteral("%1#%2").arg(host)
-		.arg(QCoreApplication::applicationPid());
+	setInstanceName(host.isEmpty() ? m_peerId : QStringLiteral("%1#%2").arg(host)
+		.arg(QCoreApplication::applicationPid()));
 	m_transport = createLinkUdpTransport(this);
 	m_transport->setReceiver([this](const QByteArray& payload, quint64 receivedUs) {
 		handleDatagram(payload, receivedUs);
@@ -224,6 +246,11 @@ void LinkSyncEngine::setStartStopSync(bool on)
 {
 	m_startStopSync = on;
 	if (m_ableton != nullptr) { m_ableton->setStartStopSync(on); }
+}
+
+void LinkSyncEngine::setInstanceName(const QString& name)
+{
+	m_name = boundedInstanceName(name);
 }
 
 double LinkSyncEngine::sessionTempo() const

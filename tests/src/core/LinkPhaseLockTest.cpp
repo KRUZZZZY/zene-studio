@@ -26,6 +26,14 @@
  * reading never lets an application commit and an audio-thread one overlap. The
  * same parked period proves it: a commit without the claim returns into it.
  *
+ * The release half: the block that releases the session (LinkPeriod::Released) is
+ * the engine's own again, and with a tempo map in force that means the MAP's tempo
+ * at the play head in that very block - not the global tempo, which is only the
+ * tempo before the map's first event - so the release costs no block at the wrong
+ * rate. The four periods are driven through Song::processNextBuffer() and their
+ * frame/tick rates compared with the engine's own expression, with a map and
+ * without one.
+ *
  * Copyright (c) 2026 Zene Studio contributors
  *
  * This file is part of LMMS - https://lmms.io
@@ -61,6 +69,8 @@
 #include "LinkPhaseLock.h"
 #include "LinkSync.h"
 #include "Song.h"
+#include "TempoMap.h"
+#include "TimePos.h"
 // The shared allocation probe (its operator new replaces the whole program's; naming it here is
 // what links it - tests/CMakeLists.txt) and the Link tests' allocationsDuring() helper over it.
 #include "AllocationProbe.h"
@@ -121,6 +131,84 @@ struct AttachGate
 
 void parkInPeriod(void* context) { static_cast<AttachGate*>(context)->parkInPeriod(); }
 void releaseFromAttachWait(void* context) { static_cast<AttachGate*>(context)->releaseFromAttachWait(); }
+
+//! The global tempo every test below starts from, the tempo its single-event
+//! tempo map carries, and the tempo of the session it joins: three different
+//! rates, so the frame/tick scalar says which of them a block ran at.
+constexpr int kGlobalTempo = 120;
+constexpr int kMappedTempo = 90;
+constexpr int kSessionTempo = 150;
+
+//! Engine::updateFramesPerTick() / updateFramesPerTickForTempo()'s expression,
+//! transcribed here (TempoMapTest compares the engine against the same one) so
+//! the expected rates are not produced by the code under test.
+float framesPerTickFor(sample_rate_t sampleRate, int bpm)
+{
+	return sampleRate * 60.0f * 4 / DefaultTicksPerBar / bpm;
+}
+
+//! Install \a bpm as the song's ONLY tempo-map event, at tick 0, and switch the
+//! map on: the tempo is \a bpm at every tick from the start on.
+bool installTempoMap(Song* song, int bpm)
+{
+	if (!song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; })) { return false; }
+	TempoMapEvent event;
+	event.tick = 0;
+	event.hasTempo = true;
+	event.tempo = bpm;
+	if (!song->tempoMap().edit([&event](TempoMap& map) { return map.addEvent(event); })) { return false; }
+	return song->tempoMap().edit([](TempoMap& map) { map.setActive(true); return true; });
+}
+
+bool clearTempoMap(Song* song)
+{
+	return song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+}
+
+//! The frame/tick rate each period of one sync session captured, in order.
+struct ReleaseRates
+{
+	float before = 0.0f;   //!< playing on the engine's own sources
+	float engaged = 0.0f;  //!< the period the session's rate won
+	float released = 0.0f; //!< the period that released the session
+	float settled = 0.0f;  //!< the period after it
+};
+
+/*! Play four periods through Song::processNextBuffer() - the engine's own call,
+ *  not the follower's - and answer the frame/tick rate each of them captured:
+ *  with only the engine's own sources in force, with the session engaged, in the
+ *  block that releases it, and in the block after that.
+ *
+ *  Each rate is read straight after the period that captured it. A period takes
+ *  its rate ONCE, right after the Link follower has had its say, and nothing
+ *  later in the period writes it (src/core/Song.cpp: `framesPerTick`), so the
+ *  scalar the period leaves behind IS the rate it rendered at. */
+ReleaseRates fourPeriodsAroundRelease(Song* song, AbletonLinkSession& session)
+{
+	LinkAudioFollower& follower = LinkAudioFollower::instance();
+	ReleaseRates rates;
+	follower.attach(&session);
+	follower.setQuantum(4.0);
+	follower.setStartStopSync(false);
+	// A known starting scalar: the engine's own tempo expression (what the tempo
+	// dial leaves), not whatever the previous test stopped at.
+	Engine::updateFramesPerTick();
+	song->setPlayPos(0);
+	song->playSong();
+	song->processNextBuffer();
+	rates.before = Engine::framesPerTick();
+	follower.setEngaged(true);
+	song->processNextBuffer();
+	rates.engaged = Engine::framesPerTick();
+	follower.setEngaged(false);
+	song->processNextBuffer();
+	rates.released = Engine::framesPerTick();
+	song->processNextBuffer();
+	rates.settled = Engine::framesPerTick();
+	follower.attach(nullptr);
+	song->stop();
+	return rates;
+}
 
 } // namespace
 
@@ -549,6 +637,76 @@ private slots:
 		QCOMPARE(claimed.lastHostTimeUs, before.lastHostTimeUs);
 		QVERIFY2(claimed.engaged, "the claim disengaged Link instead of skipping the session for one period");
 		QCOMPARE(after.periods, before.periods + 1);
+	}
+
+	/*! Releasing Link sync runs the RELEASE BLOCK at the tempo map's tempo
+	 *  (docs/LINK-SYNC.md section 5 item 4: the session tempo wins the frame/tick
+	 *  rate while a session plays, and the map takes over again when sync is
+	 *  switched off). The follower's release handed the block the ENGINE'S own
+	 *  tempo - the global model's - and with a map in force that is only the tempo
+	 *  of the region BEFORE the map's first event (docs/TEMPO-MAP.md section 4), so
+	 *  that one block ran at the wrong rate and the map corrected it a block later.
+	 *
+	 *  The four rates are the four periods, in order: the map's own, the session's
+	 *  (the session wins while it is engaged), the release block - again the map's,
+	 *  in that very block - and the block after it, which must not move again. */
+	void releasingSyncRunsTheReleaseBlockAtTheTempoMapsTempo()
+	{
+		Engine::init(true);
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		Song* song = Engine::getSong();
+		const sample_rate_t rate = Engine::audioEngine()->outputSampleRate();
+		bool installed = false;
+		ReleaseRates rates;
+		{
+			song->stop();
+			song->setTempo(kGlobalTempo);
+			installed = installTempoMap(song, kMappedTempo);
+			AbletonLinkSession session(kSessionTempo);
+			rates = fourPeriodsAroundRelease(song, session);
+			clearTempoMap(song);
+			song->stop();
+		}
+		Engine::destroy();
+
+		QVERIFY2(installed, "the test could not install its tempo map - the claim below would not be measured");
+		QCOMPARE(rates.before, framesPerTickFor(rate, kMappedTempo));
+		QCOMPARE(rates.engaged, framesPerTickFor(rate, kSessionTempo));
+		QVERIFY2(rates.released == framesPerTickFor(rate, kMappedTempo),
+			qPrintable(QStringLiteral("the release block ran at %1 frames/tick; the tempo map's %2 BPM is %3")
+				.arg(rates.released).arg(kMappedTempo).arg(framesPerTickFor(rate, kMappedTempo))));
+		QCOMPARE(rates.settled, framesPerTickFor(rate, kMappedTempo));
+	}
+
+	/*! The other side of that release, which the fix must leave alone: with NO
+	 *  tempo map in force the release block still gets the engine's own tempo back
+	 *  - the global model's, the scalar the tempo dial writes - on that block and
+	 *  not a block later. */
+	void releasingSyncWithoutATempoMapRestoresTheEnginesOwnTempo()
+	{
+		Engine::init(true);
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		Song* song = Engine::getSong();
+		const sample_rate_t rate = Engine::audioEngine()->outputSampleRate();
+		bool cleared = false;
+		ReleaseRates rates;
+		{
+			song->stop();
+			song->setTempo(kGlobalTempo);
+			cleared = clearTempoMap(song);
+			AbletonLinkSession session(kSessionTempo);
+			rates = fourPeriodsAroundRelease(song, session);
+			song->stop();
+		}
+		Engine::destroy();
+
+		QVERIFY2(cleared, "the test could not clear the tempo map - the claim below would not be measured");
+		QCOMPARE(rates.before, framesPerTickFor(rate, kGlobalTempo));
+		QCOMPARE(rates.engaged, framesPerTickFor(rate, kSessionTempo));
+		QVERIFY2(rates.released == framesPerTickFor(rate, kGlobalTempo),
+			qPrintable(QStringLiteral("the release block ran at %1 frames/tick; the engine's own %2 BPM is %3")
+				.arg(rates.released).arg(kGlobalTempo).arg(framesPerTickFor(rate, kGlobalTempo))));
+		QCOMPARE(rates.settled, framesPerTickFor(rate, kGlobalTempo));
 	}
 };
 

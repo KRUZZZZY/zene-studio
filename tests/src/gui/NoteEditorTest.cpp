@@ -25,6 +25,7 @@
 #include <QtTest>
 
 #include <QActionGroup>
+#include <QApplication>
 #include <QComboBox>
 #include <QHash>
 #include <QImage>
@@ -36,6 +37,7 @@
 #include <QToolButton>
 #include <QWheelEvent>
 
+#include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "ControllerLaneView.h"
 #include "ControlVocabulary.h"
@@ -147,6 +149,29 @@ protected:
 private:
 	int m_paints = 0;
 };
+
+/*! gui-1211 evidence: the open Groove submenu (listing the named groove) beside the
+ *  editor, written to $ZENE_EVIDENCE_PNG when set - the screenshot a reviewer reads. */
+void saveGrooveEvidence(QMenu* grooveMenu, QWidget* editor)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || grooveMenu == nullptr || editor == nullptr) { return; }
+	grooveMenu->popup(editor->mapToGlobal(QPoint(10, 10)));
+	QCoreApplication::processEvents();
+	const QImage menuImage = grooveMenu->grab().toImage();
+	const QImage editorImage = editor->grab().toImage();
+	grooveMenu->close();
+	if (menuImage.isNull() || editorImage.isNull()) { return; }
+	const int gap = 16;
+	QImage combined(menuImage.width() + editorImage.width() + gap,
+		std::max(menuImage.height(), editorImage.height()), QImage::Format_ARGB32_Premultiplied);
+	combined.fill(Qt::transparent);
+	QPainter painter(&combined);
+	painter.drawImage(0, 0, menuImage);
+	painter.drawImage(menuImage.width() + gap, 0, editorImage);
+	painter.end();
+	combined.save(QString::fromLocal8Bit(path), "PNG");
+}
 
 } // namespace
 
@@ -759,6 +784,64 @@ private slots:
 		delete empty;
 	}
 
+	//! gui-1211: a clip opened while the canvas is too small leaves the fit pending; when layout
+	//! later gives the canvas its usable size (the canvas's own resize, with the editor's size
+	//! unchanged), the deferred fit runs then instead of leaving the default rows on screen.
+	void deferredFitRunsWhenTheCanvasGetsAUsableSize()
+	{
+		auto* editor = new NoteEditor;
+		editor->resize(1200, 640);
+		editor->show();
+		QVERIFY(QTest::qWaitForWindowExposed(editor));
+		editor->canvas()->resize(10, 10);  // below the fit's 60 px floor: the fit stays pending
+		MidiClip* narrow = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(narrow != nullptr);
+		narrow->addNote(Note(TimePos(48), TimePos(0), 60, 100), false);
+		narrow->addNote(Note(TimePos(48), TimePos(48), 64, 100), false);
+		narrow->rearrangeAllNotes();
+		narrow->changeLength(TimePos(192));
+		editor->setClip(narrow);
+		QVERIFY2(editor->canvas()->height() < 60 || editor->canvas()->width() < 60,
+			"precondition: the canvas was too small for the fit when the clip opened");
+		editor->canvas()->resize(1000, 500);  // layout gives the canvas its size; the editor does not resize
+		QCoreApplication::processEvents();  // resize events are posted, not delivered by resize()
+		QVERIFY2(editor->canvas()->width() >= 60 && editor->canvas()->height() >= 60,
+			"precondition: the canvas kept its usable size once the resize was delivered");
+		const QJsonObject state = editor->describe();
+		const int top = state.value(QStringLiteral("top_key")).toInt();
+		const int bottom = state.value(QStringLiteral("bottom_key")).toInt();
+		QVERIFY2(top >= 64 && bottom <= 60, "the deferred fit centred the used pitches once the canvas was sized");
+		QVERIFY2(state.value(QStringLiteral("row_height")).toInt() > 14, "the narrow range got the fitted taller rows");
+		delete editor;
+		delete narrow;
+	}
+
+	//! gui-1211 sibling: an explicit zoom before the canvas-sized retry wins - the retry must not
+	//! resurrect the deferred fit that setZoom cancelled (NoteEditor::setZoom clears m_pendingFit).
+	void explicitZoomWinsOverTheDeferredFitOnACanvasResize()
+	{
+		auto* editor = new NoteEditor;
+		editor->resize(1200, 640);
+		editor->show();
+		QVERIFY(QTest::qWaitForWindowExposed(editor));
+		editor->canvas()->resize(10, 10);
+		MidiClip* narrow = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(narrow != nullptr);
+		narrow->addNote(Note(TimePos(48), TimePos(0), 60, 100), false);
+		narrow->addNote(Note(TimePos(48), TimePos(48), 64, 100), false);
+		narrow->rearrangeAllNotes();
+		narrow->changeLength(TimePos(192));
+		editor->setClip(narrow);
+		editor->setZoom(2.5);  // explicit zoom cancels the pending fit
+		editor->canvas()->resize(1000, 500);
+		QCoreApplication::processEvents();
+		QVERIFY2(editor->canvas()->width() >= 60 && editor->canvas()->height() >= 60,
+			"precondition: the canvas kept its usable size once the resize was delivered");
+		QCOMPARE(editor->describe().value(QStringLiteral("zoom")).toDouble(), 2.5);
+		delete editor;
+		delete narrow;
+	}
+
 	void thePaintToolLaysANoteOnEveryCellItCrossesAsOneEdit()
 	{
 		m_editor->setTool(NoteTool::Paint);
@@ -985,6 +1068,167 @@ private slots:
 		QVERIFY(noteAt(m_clip, 192, 64) != nullptr);
 	}
 
+	//! gui-1211: a groove extracted by name appears by name in the Notes menu's Groove
+	//! submenu, and choosing it there applies it (one undo step). The source is swung
+	//! (every second 1/16 late by 4 ticks) so the extracted offsets are nonzero - a
+	//! grid-aligned source correctly extracts zero timing offsets and moves nothing.
+	void theNotesGrooveMenuListsNamedGroovesAndAppliesThem()
+	{
+		auto* source = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(source != nullptr);
+		for (int position : {0, 16, 24, 40, 48, 64, 72, 88})
+		{
+			source->addNote(Note(TimePos(6), TimePos(position), 60, 100), false);
+		}
+		source->rearrangeAllNotes();
+		const ControlResult extracted = invoke(QStringLiteral("groove.extract"),
+			{{QStringLiteral("clip"), control::clipIdOf(source)}, {QStringLiteral("name"), QStringLiteral("TestGroove1211")},
+				{QStringLiteral("grid"), 12}});
+		QVERIFY2(extracted.ok, qPrintable(extracted.errorMessage));
+		delete source;
+
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 62, 100), false);
+		m_clip->rearrangeAllNotes();
+		QVERIFY(noteAt(m_clip, 12, 62) != nullptr);
+
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* named = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("TestGroove1211")});
+		QVERIFY2(named != nullptr, "Notes > Groove does not list the extracted groove by name");
+		QCOMPARE(named->property("controlCommand").toString(), QStringLiteral("groove.apply"));
+		QVERIFY2(named->isEnabled(), "the named groove entry is disabled");
+		QAction* grooveEntry = test::menuAction(menu, {QStringLiteral("Groove")});
+		QVERIFY(grooveEntry != nullptr && grooveEntry->menu() != nullptr);
+		saveGrooveEvidence(grooveEntry->menu(), m_editor);
+
+		named->trigger();
+		QVERIFY2(noteAt(m_clip, 16, 62) != nullptr, "applying the named groove did not move the note to the groove tick");
+		QVERIFY(noteAt(m_clip, 12, 62) == nullptr);
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr, "one undo did not restore the note");
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("TestGroove1211")}}).ok);
+	}
+
+	//! gui-1211 r2: Extract Groove... through the Notes menu reads only the selected
+	//! notes when some are selected (the menu's stated scope). Slot 1 holds a selected
+	//! note at +4 ticks / velocity 120 and an unselected one at 0 / 60: whole-clip
+	//! extraction would average them to +2 / 90, selection extraction keeps +4 / 120.
+	void extractingAGrooveReadsOnlyTheSelectedNotes()
+	{
+		m_clip->addNote(Note(TimePos(48), TimePos(16), 62, 120), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 63, 60), false);
+		m_clip->rearrangeAllNotes();
+		select({noteAt(m_clip, 16, 62)});
+
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* extract = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("Extract Groove...")});
+		QVERIFY(extract != nullptr);
+		QVERIFY(runGrooveForm(extract, {{QStringLiteral("name"), QStringLiteral("SelGroove1211")},
+			{QStringLiteral("grid"), 12}}));
+
+		const QJsonObject step = grooveStep(QStringLiteral("SelGroove1211"), 1);
+		QCOMPARE(step.value(QStringLiteral("timing")).toInt(), 4);
+		QCOMPARE(step.value(QStringLiteral("velocity")).toInt(), 120);
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}).ok);
+	}
+
+	//! gui-1211 r2: both Apply Groove... (generic form) and the named pool entry move
+	//! only the selected notes - the unselected notes at slots 2 and 3 keep their
+	//! ticks and velocities - and each application is one undo step. With nothing
+	//! selected the whole clip is acted on instead (the round-1 test above).
+	void applyingAGrooveMovesOnlyTheSelectedNotes()
+	{
+		const QJsonArray steps = {
+			QJsonObject{{QStringLiteral("slot"), 0}, {QStringLiteral("timing"), 3}, {QStringLiteral("velocity"), 100}},
+			QJsonObject{{QStringLiteral("slot"), 1}, {QStringLiteral("timing"), -3}, {QStringLiteral("velocity"), 120}},
+			QJsonObject{{QStringLiteral("slot"), 2}, {QStringLiteral("timing"), 2}, {QStringLiteral("velocity"), 80}},
+			QJsonObject{{QStringLiteral("slot"), 3}, {QStringLiteral("timing"), -2}, {QStringLiteral("velocity"), 100}}};
+		QVERIFY(invoke(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), QStringLiteral("SelGroove1211")}, {QStringLiteral("length_ticks"), 48},
+				{QStringLiteral("step_ticks"), 12}, {QStringLiteral("steps"), steps}}).ok);
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 62, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(24), 63, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(36), 65, 77), false);
+		m_clip->rearrangeAllNotes();
+
+		select({noteAt(m_clip, 12, 62)});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* generic = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("Apply Groove...")});
+		QVERIFY(generic != nullptr);
+		QVERIFY(runGrooveForm(generic, {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}));
+		verifySelectionApply();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr && noteAt(m_clip, 12, 62)->getVolume() == 100,
+			"one undo did not restore the selected note after the generic apply");
+
+		select({noteAt(m_clip, 12, 62)});
+		menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* named = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("SelGroove1211")});
+		QVERIFY2(named != nullptr, "Notes > Groove does not list the groove by name");
+		QAction* grooveEntry = test::menuAction(menu, {QStringLiteral("Groove")});
+		QVERIFY(grooveEntry != nullptr && grooveEntry->menu() != nullptr);
+		saveGrooveEvidence(grooveEntry->menu(), m_editor);
+		named->trigger();
+		verifySelectionApply();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr && noteAt(m_clip, 12, 62)->getVolume() == 100,
+			"one undo did not restore the selected note after the named apply");
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}).ok);
+	}
+
+private:
+	//! What a selection-scoped apply must show: the selected slot-1 note took the
+	//! groove's tick (12 -> 9) and velocity (100 -> 120); the unselected notes at
+	//! 24 and 36 kept tick and velocity exactly. (A plain helper, not a slot: QtTest
+	//! would otherwise run it as a test with no fixture notes.)
+	void verifySelectionApply()
+	{
+		QVERIFY2(noteAt(m_clip, 9, 62) != nullptr, "the selected note did not move to the groove tick");
+		QCOMPARE(static_cast<int>(noteAt(m_clip, 9, 62)->getVolume()), 120);
+		QVERIFY2(noteAt(m_clip, 24, 63) != nullptr && noteAt(m_clip, 24, 63)->getVolume() == 100,
+			"the unselected note at 24 was moved by a selection-scoped apply");
+		QVERIFY2(noteAt(m_clip, 36, 65) != nullptr && noteAt(m_clip, 36, 65)->getVolume() == 77,
+			"the unselected note at 36 was moved by a selection-scoped apply");
+	}
+
+	//! Triggers @a entry (a Groove form entry), fills the CommandForm it opens with
+	//! @a fields and accepts it - the person's path through the generic entries.
+	bool runGrooveForm(QAction* entry, const QJsonObject& fields)
+	{
+		entry->trigger();
+		QCoreApplication::processEvents();
+		CommandForm* form = m_editor->findChild<CommandForm*>();
+		for (QWidget* top : QApplication::topLevelWidgets())
+		{
+			if (form == nullptr) { form = top->findChild<CommandForm*>(); }
+		}
+		if (form == nullptr) { return false; }
+		for (auto it = fields.begin(); it != fields.end(); ++it)
+		{
+			if (!form->setField(it.key(), it.value())) { form->close(); return false; }
+		}
+		form->accept();
+		QCoreApplication::processEvents();
+		return true;
+	}
+
+	//! The step @a slot of the named groove in the pool, read through groove.list.
+	QJsonObject grooveStep(const QString& name, int slot)
+	{
+		const QJsonArray steps = invoke(QStringLiteral("groove.list"), {{QStringLiteral("name"), name}})
+			.result.value(QStringLiteral("groove")).toObject().value(QStringLiteral("steps")).toArray();
+		for (const QJsonValue& value : steps)
+		{
+			const QJsonObject step = value.toObject();
+			if (step.value(QStringLiteral("slot")).toInt() == slot) { return step; }
+		}
+		return {};
+	}
+
+private slots:
 	void theMuteToolTogglesTheNoteAndItsSelection()
 	{
 		m_editor->setTool(NoteTool::Mute);

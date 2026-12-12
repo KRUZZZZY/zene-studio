@@ -56,6 +56,13 @@ private slots:
 	{
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+		// The shared-member test needs a channel to assign.
+		while (Engine::mixer() != nullptr && Engine::mixer()->numChannels() < 4)
+		{
+			Engine::mixer()->createChannel();
+		}
+		QVERIFY2(Engine::mixer() != nullptr && Engine::mixer()->numChannels() >= 4,
+			"the test mix could not be given four channels");
 	}
 
 	void cleanupTestCase()
@@ -164,6 +171,60 @@ private slots:
 		QVERIFY(vca->linksMute());
 		QCOMPARE(journal->undoDepth(), depth);
 		evidence(QStringLiteral("repeat_after_change undo_steps=1 undo_restored=1"));
+	}
+
+	//! Cluster 4909: undoing vca.remove puts back the group's parent, its three links and its suspended switch,
+	//! not just the fader, flags and member lists.
+	void undoingRemoveRestoresNestingAndLinks()
+	{
+		clearGroups();
+		const QString parent = createGroup(QStringLiteral("Parent"));
+		const QString child = createGroup(QStringLiteral("Child"));
+		QVERIFY(!parent.isEmpty());
+		QVERIFY(!child.isEmpty());
+		QVERIFY(run(QStringLiteral("vca.set_parent"), {{QStringLiteral("group"), child},
+			{QStringLiteral("parent"), parent}}).ok);
+		QVERIFY(run(QStringLiteral("vca.set_links"), {{QStringLiteral("group"), child}, {QStringLiteral("gain"), false},
+			{QStringLiteral("mute"), false}, {QStringLiteral("solo"), true}, {QStringLiteral("suspended"), true}}).ok);
+		Mixer* mixer = Engine::mixer();
+		const int parentId = mixer->vcaGroups().front()->id();
+		const int childId = mixer->vcaGroups().back()->id();
+		QCOMPARE(mixer->vcaGroup(childId)->parentId(), parentId);
+
+		QVERIFY(run(QStringLiteral("vca.remove"), {{QStringLiteral("group"), child}}).ok);
+		QVERIFY(mixer->vcaGroup(childId) == nullptr);
+		REV_UNDO_OR_FAIL();
+
+		const VcaGroup* restored = mixer->vcaGroup(childId);
+		QVERIFY2(restored != nullptr, "the undo did not bring the group back");
+		QCOMPARE(restored->parentId(), parentId);
+		QVERIFY(!restored->linksGain());
+		QVERIFY(!restored->linksMute());
+		QVERIFY(restored->linksSolo());
+		QVERIFY(restored->isSuspended());
+		evidence(QStringLiteral("remove_undo parent=1 links=1 suspended=1"));
+	}
+
+	//! A member shared with another group (vca.assign also:true) comes back in the restored group too.
+	void undoingRemoveRestoresASharedMember()
+	{
+		clearGroups();
+		const QString first = createGroup(QStringLiteral("One"));
+		const QString second = createGroup(QStringLiteral("Two"));
+		QVERIFY(run(QStringLiteral("vca.assign"), {{QStringLiteral("group"), first},
+			{QStringLiteral("channel"), channelId(1)}, {QStringLiteral("also"), true}}).ok);
+		QVERIFY(run(QStringLiteral("vca.assign"), {{QStringLiteral("group"), second},
+			{QStringLiteral("channel"), channelId(1)}, {QStringLiteral("also"), true}}).ok);
+		Mixer* mixer = Engine::mixer();
+		const int secondId = mixer->vcaGroups().back()->id();
+
+		QVERIFY(run(QStringLiteral("vca.remove"), {{QStringLiteral("group"), second}}).ok);
+		REV_UNDO_OR_FAIL();
+
+		const VcaGroup* restored = mixer->vcaGroup(secondId);
+		QVERIFY2(restored != nullptr, "the undo did not bring the group back");
+		QCOMPARE(static_cast<int>(restored->members().size()), 1);
+		evidence(QStringLiteral("remove_undo shared_member=1"));
 	}
 };
 

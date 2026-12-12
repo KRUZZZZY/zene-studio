@@ -86,6 +86,10 @@
    rescan, requests CLAP_AUDIO_PORTS_RESCAN_LIST, and asks for a restart - the subject of the
    instrument view's stale-channel-count case. Unset, the class is unchanged. */
 #define TEST_INSTRUMENT_LAYOUT_ENV "CLAP_TEST_INSTRUMENT_LAYOUT"
+/* CLAP_TEST_INSTRUMENT_ACTIVATE_FAIL: set (to any value) and activate() returns false - a plug-in that
+   rejects the host's sample rate or block size. Read at every activate(), so a test can clear it and
+   retry. */
+#define TEST_INSTRUMENT_ACTIVATE_FAIL_ENV "CLAP_TEST_INSTRUMENT_ACTIVATE_FAIL"
 
 enum
 {
@@ -696,6 +700,7 @@ static bool instrument_activate(const clap_plugin_t* plugin, double sample_rate,
 {
 	(void)sample_rate;
 	(void)min_frames_count;
+	if (getenv(TEST_INSTRUMENT_ACTIVATE_FAIL_ENV) != NULL) { return false; }
 	instrument_plugin_t* self = (instrument_plugin_t*)plugin->plugin_data;
 	self->declared_max_frames = max_frames_count;
 	self->frames_processed = 0.0;

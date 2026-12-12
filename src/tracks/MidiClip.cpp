@@ -26,6 +26,8 @@
 #include "MidiClip.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <limits>
 #include <QDomElement>
 
@@ -40,6 +42,15 @@
 
 namespace lmms
 {
+
+std::uint64_t MidiClip::nextPlaybackSerial()
+{
+	static std::atomic<std::uint64_t> s_next{1};
+	return s_next.fetch_add(1, std::memory_order_relaxed);
+}
+
+
+
 
 MidiClip::MidiClip( InstrumentTrack * _instrument_track ) :
 	Clip( _instrument_track ),

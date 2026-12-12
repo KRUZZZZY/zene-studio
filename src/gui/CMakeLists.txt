@@ -149,6 +149,7 @@ SET(LMMS_SRCS
 	gui/SessionGridCells.cpp
 	gui/SessionGridDrop.cpp
 	gui/SessionGridSelect.cpp
+	gui/SessionGridKeys.cpp
 	gui/SessionSyncAction.cpp
 	gui/SessionTransportBar.cpp
 	gui/PerformView.cpp

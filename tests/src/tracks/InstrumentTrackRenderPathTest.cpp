@@ -45,6 +45,7 @@
 #include <array>
 #include <atomic>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -594,6 +595,47 @@ private slots:
 		// The un-sorted play order was 67, 60, 64 and the arpeggio plays 60, 64, 67, 72: the
 		// ascending key order, then the lowest key an octave up. Captured from an unfixed
 		// render (the RED run logged in the report) and unchanged since.
+		QCOMPARE(played, (QList<int>{60, 64, 67, 72}));
+	}
+
+	/*! cluster new-p10-173: a note that has played past INT_MAX frames keeps arpeggiating in step.
+	 *
+	 *  The arpeggio held the played frame count (a 64-bit f_cnt_t) in an int, so past 2^31 frames
+	 *  (about 12 hours at 48 kHz) it went negative and the step index came out wrong. The played
+	 *  frame count is INJECTED, as in the sort-mode test above: a whole number of six-step cycles
+	 *  just past 2^31, so the right keys are the same four as at the start of a cycle. */
+	void arpeggioStepsStayCorrectPastIntMaxFrames()
+	{
+		InstrumentTrack track(Engine::getSong());
+		QVERIFY(track.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+		enableArpeggio(track, SortArpMode, 2);
+		QVERIFY(track.isArpeggioEnabled());
+
+		SoundingNotes sounding(track, {67, 60, 64}, 8192);
+		QCOMPARE(sounding.count(), 3);
+		NotePlayHandle* const first = sounding.first();
+		NotePlayHandle* const timed = sounding.withKey(60);
+		QVERIFY(first != nullptr && timed != nullptr);
+
+		const auto arpFrames = static_cast<f_cnt_t>(
+			25.0 / 1000.0 * Engine::audioEngine()->outputSampleRate());
+		QVERIFY(arpFrames > 0);
+		constexpr f_cnt_t stepsPerCycle = 6;
+		const f_cnt_t intMaxPlus = static_cast<f_cnt_t>(std::numeric_limits<int>::max()) + 1;
+		const f_cnt_t cycles = intMaxPlus / (stepsPerCycle * arpFrames) + 1;
+		const f_cnt_t base = cycles * stepsPerCycle * arpFrames;
+		QVERIFY(base > static_cast<f_cnt_t>(std::numeric_limits<int>::max()));
+
+		QList<int> played;
+		for (int step = 0; step < 4; ++step)
+		{
+			timed->m_totalFramesPlayed = base + step * arpFrames;
+			const int created = static_cast<int>(first->m_subNotes.size());
+			track.m_arpeggio.processNote(first);
+			QVERIFY2(static_cast<int>(first->m_subNotes.size()) > created,
+				qPrintable(QStringLiteral("step %1 played no arpeggio note").arg(step)));
+			played << first->m_subNotes.at(created)->key();
+		}
 		QCOMPARE(played, (QList<int>{60, 64, 67, 72}));
 	}
 };

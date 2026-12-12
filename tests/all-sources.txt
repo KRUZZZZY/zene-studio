@@ -483,6 +483,7 @@ include/Instrument.h
 include/InstrumentCommandMenus.h
 include/InstrumentFunctionViews.h
 include/InstrumentFunctions.h
+include/InstrumentLayerZoneRemap.h
 include/InstrumentLayers.h
 include/InstrumentMidiIOView.h
 include/InstrumentMidiParts.h
@@ -2118,6 +2119,7 @@ src/core/InputMonitor.cpp
 src/core/InputReadings.cpp
 src/core/Instrument.cpp
 src/core/InstrumentFunctions.cpp
+src/core/InstrumentLayerZoneRemap.cpp
 src/core/InstrumentLayers.cpp
 src/core/InstrumentMidiParts.cpp
 src/core/InstrumentOutputBuses.cpp
@@ -2317,6 +2319,7 @@ src/core/ScriptDawBindings.cpp
 src/core/ScriptDawEdit.cpp
 src/core/ScriptDawEffects.cpp
 src/core/ScriptEngine.cpp
+src/core/ScriptEngineAsync.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
 src/core/ScriptPackage.cpp
@@ -2612,6 +2615,7 @@ src/gui/SendButtonIndicator.cpp
 src/gui/SessionAnnouncements.cpp
 src/gui/SessionGridCells.cpp
 src/gui/SessionGridDrop.cpp
+src/gui/SessionGridKeys.cpp
 src/gui/SessionGridMenus.cpp
 src/gui/SessionGridSelect.cpp
 src/gui/SessionGridView.cpp
@@ -2848,6 +2852,7 @@ tests/data/vst3-chunk-probe/vst3-chunk-probe.cpp
 tests/data/vst3-test-instrument/vst3-test-instrument.cpp
 tests/exprtk.hpp
 tests/src/compile/MsFriendLookupProbe.cpp
+tests/src/core/AafImportOverflowTest.cpp
 tests/src/core/AafImportTest.cpp
 tests/src/core/AbletonLinkAllocatorTest.cpp
 tests/src/core/AbletonLinkContextStopTest.cpp
@@ -2879,12 +2884,14 @@ tests/src/core/AudioAnalysisTest.cpp
 tests/src/core/AudioAutomationToolsTest.cpp
 tests/src/core/AudioBufferTest.cpp
 tests/src/core/AudioBurstSupport.h
+tests/src/core/AudioBusEditRefusalTest.cpp
 tests/src/core/AudioBusHandleTest.cpp
 tests/src/core/AudioBusPlayHandleQueueTest.cpp
 tests/src/core/AudioBusTest.cpp
 tests/src/core/AudioClipLoopTest.cpp
 tests/src/core/AudioDeviceDiagnosticsTest.cpp
 tests/src/core/AudioEditingTest.cpp
+tests/src/core/AudioEditingTestParts1.h
 tests/src/core/AudioEngineNullRenderTest.cpp
 tests/src/core/AudioEngineProfilerTest.cpp
 tests/src/core/AudioEngineTeardownTest.cpp
@@ -3081,6 +3088,7 @@ tests/src/core/FileSizeLimitTestSupport.h
 tests/src/core/FreezeRegionRepairTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
+tests/src/core/FrozenTakeWindowBoundsTest.cpp
 tests/src/core/GranularPitchShifterRealtimeTest.cpp
 tests/src/core/GrooveTemplateTest.cpp
 tests/src/core/GrooveTestSupport.h
@@ -3105,6 +3113,7 @@ tests/src/core/InstrumentLowLatencyMonitorTest.cpp
 tests/src/core/InstrumentNoteOffProbe.h
 tests/src/core/InstrumentRoutingTest.cpp
 tests/src/core/InstrumentRoutingTestParts1.h
+tests/src/core/InstrumentRoutingTestParts2.h
 tests/src/core/JournalBeginGuardTest.cpp
 tests/src/core/JournallingObjectRestoreTest.cpp
 tests/src/core/LadspaManagerTest.cpp
@@ -3115,6 +3124,7 @@ tests/src/core/LegacyVst2ConversionTest.cpp
 tests/src/core/LfoControllerUserWaveTest.cpp
 tests/src/core/LibraryBrowserTest.cpp
 tests/src/core/LibraryProjectsTest.cpp
+tests/src/core/LibraryProjectsTestParts1.h
 tests/src/core/LinkAudioCodecTest.cpp
 tests/src/core/LinkAudioStreamTest.cpp
 tests/src/core/LinkAudioStreamTestParts1.h
@@ -3143,6 +3153,7 @@ tests/src/core/MasteringUndoFailureTest.cpp
 tests/src/core/MathTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/McuSurfaceTest.cpp
+tests/src/core/MeterMeasureFileShortReadTest.cpp
 tests/src/core/MeterTapTest.cpp
 tests/src/core/MidiAlsaRawShutdownTest.cpp
 tests/src/core/MidiAlsaSeqShutdownTest.cpp
@@ -3160,6 +3171,7 @@ tests/src/core/MidiJackOutScheduleTest.cpp
 tests/src/core/MidiLearnTest.cpp
 tests/src/core/MidiLearnThreadTest.cpp
 tests/src/core/MidiOssTest.cpp
+tests/src/core/MidiOutQueueProducersTest.cpp
 tests/src/core/MidiOutQueueTest.cpp
 tests/src/core/MidiOutTimingTest.cpp
 tests/src/core/MidiProbabilityPersistenceTest.cpp
@@ -3178,6 +3190,7 @@ tests/src/core/MixerAdjustGainTest.cpp
 tests/src/core/MixerBusFreezeTest.cpp
 tests/src/core/MixerChannelPanTest.cpp
 tests/src/core/MixerConcurrencyTest.cpp
+tests/src/core/MixerCrossfaderPositionTest.cpp
 tests/src/core/MixerListenTest.cpp
 tests/src/core/MixerMaskingReportTest.cpp
 tests/src/core/MixerOrderByTracksTest.cpp
@@ -3221,6 +3234,7 @@ tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
 tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
+tests/src/core/NoteToolsTimingTest.cpp
 tests/src/core/NoteToolsValidationTest.cpp
 tests/src/core/NoteTransformTest.cpp
 tests/src/core/OnnxRuntimeStemSeparatorTest.cpp
@@ -3296,6 +3310,7 @@ tests/src/core/RecordingLatencyTest.cpp
 tests/src/core/RecordingPassTest.cpp
 tests/src/core/RecordingRealtimeTest.cpp
 tests/src/core/RelativePathsTest.cpp
+tests/src/core/RemoteFeedbackRangeTest.cpp
 tests/src/core/RemotePluginAudioPortsTest.cpp
 tests/src/core/RemotePluginClientE2ETest.cpp
 tests/src/core/RemotePluginShmFifoNoSysIpcProbe.cpp
@@ -3310,6 +3325,7 @@ tests/src/core/RetroMidiCaptureCommandsTest.cpp
 tests/src/core/RetroMidiRingTest.cpp
 tests/src/core/RetroTakeDefaultPathTest.cpp
 tests/src/core/ReversibilityContractTest.cpp
+tests/src/core/ReversibilityRecordBoundsTest.cpp
 tests/src/core/ReversibilityTestSupport.h
 tests/src/core/ReversibilityUndoDeviceTest.cpp
 tests/src/core/ReversibilityUndoTest.cpp
@@ -3341,6 +3357,7 @@ tests/src/core/SamplerVoiceReuseTest.cpp
 tests/src/core/ScaleIntervalOverflowTest.cpp
 tests/src/core/ScenesUpconvertTest.cpp
 tests/src/core/ScriptBindingsTest.cpp
+tests/src/core/ScriptClockPollBudgetTest.cpp
 tests/src/core/ScriptClockTest.cpp
 tests/src/core/ScriptCommandBridgeTest.cpp
 tests/src/core/ScriptDawBindingTest.cpp
@@ -3389,6 +3406,7 @@ tests/src/core/StemExportTest.cpp
 tests/src/core/StemExportTestSupport.h
 tests/src/core/StemJobLoaderTest.cpp
 tests/src/core/StemJobManagerTest.cpp
+tests/src/core/StemModelDownloadTaskTest.cpp
 tests/src/core/StemModelStoreTest.cpp
 tests/src/core/StemPythonDiscoveryServiceTest.cpp
 tests/src/core/StemPythonDiscoveryTest.cpp
@@ -3413,6 +3431,7 @@ tests/src/core/TempoMapPersistenceTest.cpp
 tests/src/core/TempoMapTest.cpp
 tests/src/core/TestWorkerThread.h
 tests/src/core/ThreadPoolTest.cpp
+tests/src/core/ThreadableJobStateTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp
 tests/src/core/TimelineTest.cpp
 tests/src/core/TrackFolderNoChannelTestSupport.h
@@ -3475,6 +3494,7 @@ tests/src/gui/AccessibleWindowHeightTest.cpp
 tests/src/gui/AgentSurfaceReportTest.cpp
 tests/src/gui/ArrangerClipboardKeysTest.cpp
 tests/src/gui/ArrangerFileDropTest.cpp
+tests/src/gui/ArrangerFileDropTestParts1.h
 tests/src/gui/ArrangerKeysNavigatorTest.cpp
 tests/src/gui/ArrangerKeysNavigatorTestParts1.h
 tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
@@ -3511,6 +3531,7 @@ tests/src/gui/CarlaVst2EffectTestSupport.h
 tests/src/gui/CarlaVst2HostingTest.cpp
 tests/src/gui/CarlaVst2TestSupport.h
 tests/src/gui/ChainPresetMenuTest.cpp
+tests/src/gui/ChannelDelayFormLifetimeTest.cpp
 tests/src/gui/ChannelPickDialogTest.cpp
 tests/src/gui/ChordProgressionPanelTest.cpp
 tests/src/gui/ClipEditsMenuTest.cpp
@@ -3664,6 +3685,7 @@ tests/src/gui/SampleEditorDocsTest.cpp
 tests/src/gui/SamplerTakeGuiTest.cpp
 tests/src/gui/ScriptBudgetActionTest.cpp
 tests/src/gui/SessionCellPlaybackMenuTest.cpp
+tests/src/gui/SessionGridEnterHoldTest.cpp
 tests/src/gui/SessionGridRecordTest.cpp
 tests/src/gui/SessionGridViewTest.cpp
 tests/src/gui/SessionLibrarySaveTest.cpp
@@ -3705,6 +3727,7 @@ tests/src/gui/TrackManagerCpuColumnCaptureTest.cpp
 tests/src/gui/TrackRenderMenuTest.cpp
 tests/src/gui/TrackRouteDropTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
+tests/src/gui/TransportTempoReadoutTest.cpp
 tests/src/gui/UndoHistoryPanelTest.cpp
 tests/src/gui/UpdateCheckHiddenTest.cpp
 tests/src/gui/UpdateCheckWindowsTest.cpp
@@ -3764,6 +3787,7 @@ tests/src/plugins/LadspaChannelCountsTest.cpp
 tests/src/plugins/LadspaGlobalLinkTest.cpp
 tests/src/plugins/Lb302FilterMailboxTest.cpp
 tests/src/plugins/Lb302NotePathTest.cpp
+tests/src/plugins/LommMeterSnapshotTest.cpp
 tests/src/plugins/LommSampleRateTest.cpp
 tests/src/plugins/MalletsInstrumentViewTest.cpp
 tests/src/plugins/MissingDevicesNoEntryModule.cpp

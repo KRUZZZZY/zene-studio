@@ -104,6 +104,8 @@ constexpr TrackRestoreRule TRACK_RESTORE_SCHEMA[] = {
 void (*s_frozenTakeLockProbeForTest)() = nullptr;
 //! Test seam for Track::create: called once the new track exists, before it is finished; null in product use.
 void (*s_createFaultProbeForTest)() = nullptr;
+//! Test seam for FrozenTakeWindowBoundsTest: may rewrite a pass's source window before it is narrowed; null in product use.
+void (*s_frozenTakeWindowProbeForTest)(qint64&, qint64&) = nullptr;
 #endif
 
 //! The schema's default for \a attribute (SPEC-ARCH-4 1.7 R6).
@@ -118,6 +120,26 @@ const char* trackRestoreDefault(const char* attribute)
 	}
 	Q_ASSERT_X(false, "trackRestoreDefault", "attribute missing from TRACK_RESTORE_SCHEMA");
 	return "";
+}
+
+/*! The integer the schema's \a attribute carries on \a element (SPEC-ARCH-4 1.7
+ *  R6): the text the file holds, or the default the table declares when the
+ *  attribute is ABSENT - and the same default when its text is not a number.
+ *
+ *  The check is not academic: a silent toInt() answers 0 for text it could not
+ *  parse, and 0 is a value this vocabulary already MEANS - `visible="0"` is a
+ *  track the file HID, `mixlink="0"` names the master channel, `folder="0"` a
+ *  real folder id - so a corrupted or hand-edited value asserted a state the
+ *  file never stated: a track hidden that nobody hid (cluster new-p14-347). It
+ *  is the rule the visibility-set loader already applies to an unparseable track
+ *  id (TrackContainerFolders.cpp, loadVisibilitySetState).
+ */
+int trackRestoreInt(const QDomElement& element, const char* attribute)
+{
+	const QString fallback = QString::fromLatin1(trackRestoreDefault(attribute));
+	bool parsed = false;
+	const int stored = element.attribute(QString::fromLatin1(attribute), fallback).toInt(&parsed);
+	return parsed ? stored : fallback.toInt();
 }
 
 /*! The clip of a track whose position and length are exactly these ticks, or
@@ -269,6 +291,12 @@ void Track::setCreateFaultProbeForTest(void (*probe)())
 void Track::setFrozenTakeLockProbeForTest(void (*probe)())
 {
 	s_frozenTakeLockProbeForTest = probe;
+}
+
+//! Free function so the seam needs no Track.h change; FrozenTakeWindowBoundsTest declares the same prototype.
+void setFrozenTakeWindowProbeForTest(void (*probe)(qint64&, qint64&))
+{
+	s_frozenTakeWindowProbeForTest = probe;
 }
 #endif
 
@@ -1034,7 +1062,11 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// The folder relation and the visibility flag (docs/TRACK-FOLDER-DESIGN.md
 	// sections 4.3/4.4; owner items 3+20+21): both reset on absence - the rule
 	// and both defaults live once in TRACK_RESTORE_SCHEMA above
-	// (SPEC-ARCH-4 1.7 R6), the attribute-valued half that table drives.
+	// (SPEC-ARCH-4 1.7 R6), the attribute-valued half that table drives. The
+	// text is read through trackRestoreInt(), so text that is not a number takes
+	// that same default rather than the 0 a silent toInt() answers - 0 is the
+	// value that HIDES the track, links the master channel, or names folder 0
+	// (cluster new-p14-347).
 	//
 	// It is done HERE, at the END of the walk, and not before it: the child's
 	// own `mixch` is loaded by its own loadTrackSpecificSettings above, and
@@ -1046,17 +1078,14 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// walk by TrackContainer::resolveTrackFolders when it does not, because a
 	// file may name a folder that is constructed later in the same walk (a
 	// folder created after the tracks it holds sits after them in the file).
-	m_pendingFolderId = element.attribute( "folder",
-		trackRestoreDefault( "folder" ) ).toInt();
-	m_visible = element.attribute( "visible",
-		trackRestoreDefault( "visible" ) ).toInt() != 0;
+	m_pendingFolderId = trackRestoreInt( element, "folder" );
+	m_visible = trackRestoreInt( element, "visible" ) != 0;
 	// 0.5.0 Q050-022: a checkpoint restore re-reads this track's own XML (an
 	// undo/redo of automation.lanes_set_collapsed lands here), so the fold flag
 	// is announced when it actually changes - the same signal the setter emits -
 	// and the arranger follows the undo/redo without the caller realigning it.
 	const bool lanesCollapsedBefore = m_automationLanesCollapsed;
-	m_automationLanesCollapsed = element.attribute( "autolanes",
-		trackRestoreDefault( "autolanes" ) ).toInt() != 0;
+	m_automationLanesCollapsed = trackRestoreInt( element, "autolanes" ) != 0;
 	if( lanesCollapsedBefore != m_automationLanesCollapsed )
 	{
 		emit automationLanesCollapsedChanged();
@@ -1065,7 +1094,7 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	if( !presetMode )
 	{
 		m_linkedChannelId = ProjectIds::isDocumentElement( element )
-			? element.attribute( "mixlink", trackRestoreDefault( "mixlink" ) ).toInt() : -1;
+			? trackRestoreInt( element, "mixlink" ) : -1;
 	}
 	{
 		TrackFolder* resolved = loadableParentFolder( this, m_pendingFolderId );
@@ -1592,6 +1621,17 @@ qint64 Track::frozenTakeSourceFrame(const TempoMap& map, int globalTempo, tick_t
 }
 
 
+bool Track::frozenTakeSampleWindow(qint64 sourceIn, qint64 sourceOut, int& windowIn, int& windowOut) noexcept
+{
+	constexpr qint64 maxFrame = std::numeric_limits<int>::max();
+	const qint64 cutOut = std::min(sourceOut, maxFrame);
+	if (sourceIn < 0 || sourceIn >= cutOut) { return false; }
+	windowIn = static_cast<int>(sourceIn);
+	windowOut = static_cast<int>(cutOut);
+	return true;
+}
+
+
 bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t offset)
 {
 	if (!m_frozen.isFrozen()) { return false; }
@@ -1645,7 +1685,7 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	}
 	// Every pass maps through the one helper, in force or not: its no-tempo-map branch is the widened span, so a
 	// negative take start with a large seek cannot wrap here either.
-	const qint64 sourceIn = frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
+	qint64 sourceIn = frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
 		static_cast<int>(bufferRate), oneRate);
 	// The take ends where it says it ends, not where its file happens to end: a pass that began
 	// inside the window stops at the source frame the same mapping gives for `endTicks` (cluster
@@ -1656,7 +1696,13 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 		sourceOut = std::min(sourceOut, frozenTakeSourceFrame(m_frozenLastMap, globalTempo,
 			m_frozen.startTicks, m_frozen.endTicks, static_cast<int>(bufferRate), oneRate));
 	}
-	if (sourceIn >= sourceOut)
+#ifdef LMMS_TESTING
+	if (s_frozenTakeWindowProbeForTest != nullptr) { s_frozenTakeWindowProbeForTest(sourceIn, sourceOut); }
+#endif
+	// Sample holds int frame indices: a window beyond INT_MAX is cut or refused here, never wrapped.
+	int windowIn = 0;
+	int windowOut = 0;
+	if (!frozenTakeSampleWindow(sourceIn, sourceOut, windowIn, windowOut))
 	{
 		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
 		return false;
@@ -1678,14 +1724,24 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	// this pass. The pool keeps each overlapping pass's cursor and resampler
 	// separate and supplies one shared no-effects bus.
 	AudioEngine* const audio = Engine::audioEngine();
-	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, static_cast<int>(sourceIn),
-		static_cast<int>(sourceOut), 1.0f, offset, this, false);
+	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, windowIn,
+		windowOut, 1.0f, offset, this, false);
 	if (handle == nullptr)
 	{
 		frozenVoiceFinished();
 		return false;
 	}
-	return audio->addPlayHandle(handle);
+	if (!audio->addPlayHandle(handle))
+	{
+		// addPlayHandle owns the handle once it is passed in and has already disposed of the rejected one
+		// (a pooled voice is recycled, which also releases this track's active-voice reservation through
+		// frozenVoiceFinished), so deleting or finishing it here would be a double-free. Only the pass
+		// latch is ours: release it so the next block retries, with sourceIn recomputed from the then
+		// current position, instead of the take staying silent until a stop, seek or mute.
+		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
+		return false;
+	}
+	return true;
 }
 
 

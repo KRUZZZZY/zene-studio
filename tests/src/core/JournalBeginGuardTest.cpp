@@ -27,6 +27,10 @@
  *    back (ControlReversibilityTableSnapshot.cpp:309 records the paired command,
  *    and RecordingRecoveryMenuTest drives that undo); a guard that refused those
  *    would break undo of a recovery, which is a worse loss than the one fixed.
+ *  - and the begin that writes over that tombstone is undone by putting the
+ *    tombstone's CONTENTS back (state, journalled frame count, the take's
+ *    project / track / start ticks), not by deleting the side file: it was there
+ *    before the call, so ONE control.undo has to leave it there (cluster 4894).
  *  So the guard is exactly `isRecoverable(previous)`: the predicate the scan
  *  itself uses to decide whether a journal is offered.
  *
@@ -254,6 +258,40 @@ private slots:
 		QCOMPARE(sha256Of(sidecar), before);
 	}
 
+	//! The same failure with its take gone (cluster new-p20-1-port): the take's
+	//! WAV is no longer there, so nothing about this side file reads as an
+	//! interrupted capture any more - and it is STILL recovery state, not an
+	//! absent one. A guard written as "refuse when the journal reads AND
+	//! isRecoverable()" falls through here (isRecoverable requires the take to
+	//! exist) and replaces the only record of the capture with a fresh start at
+	//! zero frames, which is exactly the overwrite the finding names.
+	void anUnreadableSidecarWithoutItsTakeIsAlsoRefused()
+	{
+		const QString take = QDir(m_world.path()).filePath(QStringLiteral("take-gone.wav"));
+		const QString sidecar = journalPathFor(take);
+		QVERIFY(!QFileInfo::exists(take));
+		QFile damaged(sidecar);
+		QVERIFY(damaged.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		damaged.write("# zene-studio recording journal\nversion=2\ngarbage-with-no-take-line\n");
+		damaged.close();
+		const QByteArray before = sha256Of(sidecar);
+		QVERIFY(!before.isEmpty());
+		const QJsonArray transactionsBefore = run(QStringLiteral("control.transactions"))
+			.result.value(QStringLiteral("transactions")).toArray();
+
+		const ControlResult begun = run(QStringLiteral("record.journal_begin"), beginArgs(take));
+		QVERIFY2(!begun.ok,
+			"record.journal_begin replaced an unreadable side file whose take is gone");
+		QCOMPARE(begun.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(begun.errorMessage.contains(sidecar), qPrintable(begun.errorMessage));
+		QCOMPARE(sha256Of(sidecar), before);
+
+		// A refusal is not an edit here either: no undo step was pushed.
+		const QJsonArray transactionsAfter = run(QStringLiteral("control.transactions"))
+			.result.value(QStringLiteral("transactions")).toArray();
+		QCOMPARE(transactionsAfter.size(), transactionsBefore.size());
+	}
+
 	//! Reconfiguration path: a journal a clean stop retired leaves no sidecar, so
 	//! the same take can be captured again.
 	void aRetiredJournalCanBeStartedAgain()
@@ -365,6 +403,108 @@ private slots:
 		QCOMPARE(undone.result.value(QStringLiteral("restored_by")).toString(),
 			QStringLiteral("record.recovery_discard"));
 		QVERIFY(!QFileInfo::exists(journalPathFor(take)));
+	}
+
+	//! THE BUG (cluster 4894): the one side file record.journal_begin still writes
+	//! over is the `restored` tombstone a recovery leaves, because this command IS
+	//! that undo's inverse. The tombstone is not this call's to drop: ONE
+	//! control.undo must put its contents back - the state, the journalled frame
+	//! count and the take's own metadata (its rate, its channels, its track) -
+	//! because the call wrote over them. The paired record.recovery_discard
+	//! inverse deleted the side file instead, so what it had replaced was gone.
+	void undoOfABeginOverARestoredJournalPutsItsContentsBack()
+	{
+		const QString take = QDir(m_world.path()).filePath(QStringLiteral("take-tombstone.wav"));
+		const QString sidecar = journalPathFor(take);
+		QVERIFY(writeWav(take, kFrames));
+		// The FIRST capture carries the metadata the journal records for a take, so
+		// the undo has something the second begin (which names only the take, its
+		// rate and its channels) would otherwise wipe. The `track` field is the one
+		// the restore's own resultSchema declares; see the report's Other findings
+		// for the `project` / `start_ticks` it does not.
+		QJsonObject firstBegin = beginArgs(take);
+		firstBegin.insert(QStringLiteral("track"), QStringLiteral("trk-3"));
+		QVERIFY2(run(QStringLiteral("record.journal_begin"), firstBegin).ok,
+			"the capture could not be journalled");
+		QVERIFY(run(QStringLiteral("record.journal_update"),
+			{{QStringLiteral("take"), take}, {QStringLiteral("frames_on_disk"), kFrames}}).ok);
+		const ControlResult restored = run(QStringLiteral("record.recovery_restore"),
+			{{QStringLiteral("take"), take}});
+		QVERIFY2(restored.ok, qPrintable(restored.errorMessage));
+		QCOMPARE(journalState(sidecar), QStringLiteral("restored"));
+
+		// The tombstone as the side file states it: what the undo has to give back.
+		TakeJournal tombstone;
+		QVERIFY2(read(sidecar, &tombstone), "the tombstone does not read back");
+		QCOMPARE(tombstone.state, QStringLiteral("restored"));
+		QCOMPARE(static_cast<qulonglong>(tombstone.framesOnDisk), static_cast<qulonglong>(kFrames));
+
+		// Beginning over it is the accepted case - this command is the recorded
+		// inverse of the restore that left it - so it must stay writable.
+		const ControlResult again = run(QStringLiteral("record.journal_begin"), beginArgs(take));
+		QVERIFY2(again.ok, qPrintable(again.errorMessage));
+		QCOMPARE(journalState(sidecar), QStringLiteral("in_progress"));
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(QFileInfo::exists(sidecar), "undoing record.journal_begin REMOVED the journal "
+			"that was already there: the contents the call wrote over were lost");
+		QCOMPARE(journalState(sidecar), QStringLiteral("restored"));
+		TakeJournal back;
+		QVERIFY2(read(sidecar, &back), "the journal the undo wrote back does not read");
+		QCOMPARE(back.takePath, tombstone.takePath);
+		QCOMPARE(back.sampleRate, tombstone.sampleRate);
+		QCOMPARE(back.channels, tombstone.channels);
+		QCOMPARE(static_cast<qulonglong>(back.framesOnDisk),
+			static_cast<qulonglong>(tombstone.framesOnDisk));
+		QCOMPARE(back.projectPath, tombstone.projectPath);
+		QCOMPARE(back.track, tombstone.track);
+		QCOMPARE(back.track, QStringLiteral("trk-3"));
+		QCOMPARE(back.startTicks, tombstone.startTicks);
+
+		// A take the caller already resolved is not re-offered by the undo.
+		const ControlResult state = run(QStringLiteral("record.recovery_get_state"),
+			{{QStringLiteral("dir"), m_world.path()}});
+		QVERIFY2(state.ok, qPrintable(state.errorMessage));
+		for (const QJsonValue& entry : state.result.value(QStringLiteral("takes")).toArray())
+		{
+			QVERIFY2(entry.toObject().value(QStringLiteral("take")).toString() != take,
+				"the undo re-opened an offer the caller had already resolved");
+		}
+
+		// ONE honest step: redo writes the capture's journal again.
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(journalState(sidecar), QStringLiteral("in_progress"));
+	}
+
+	//! Failure path: when the recorded step cannot put the side file back, the
+	//! undo reports it, typed, instead of answering `undone: true` over a journal
+	//! it did not restore.
+	void aFailedJournalRestoreIsReportedAsATypedRefusal()
+	{
+		const QString take = QDir(m_world.path()).filePath(QStringLiteral("take-unwritable.wav"));
+		const QString sidecar = journalPathFor(take);
+		QVERIFY(writeWav(take, kFrames));
+		QVERIFY2(run(QStringLiteral("record.journal_begin"), beginArgs(take)).ok,
+			"the capture could not be journalled");
+		QVERIFY(run(QStringLiteral("record.journal_update"),
+			{{QStringLiteral("take"), take}, {QStringLiteral("frames_on_disk"), kFrames}}).ok);
+		QVERIFY2(run(QStringLiteral("record.recovery_restore"), {{QStringLiteral("take"), take}}).ok,
+			"the offer could not be taken");
+		QVERIFY2(run(QStringLiteral("record.journal_begin"), beginArgs(take)).ok,
+			"the tombstone its own undo needs was refused");
+
+		// The path the undo has to write is a DIRECTORY now: the journal writer
+		// cannot commit, so the step has a failure to report.
+		QVERIFY(QFile::remove(sidecar));
+		QVERIFY(QDir().mkpath(sidecar));
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(!undone.ok, "control.undo answered success over a journal it could not put back");
+		QCOMPARE(undone.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(undone.errorMessage.contains(sidecar), qPrintable(undone.errorMessage));
+		QVERIFY2(QFileInfo(sidecar).isDir(), "the undo left a half-written side file behind");
 	}
 
 private:

@@ -27,7 +27,9 @@
 #include <algorithm>
 #include <cmath>
 #include <algorithm>
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 #include <QDomElement>
@@ -1010,17 +1012,22 @@ f_cnt_t SampleClip::playFrameFor(f_cnt_t sourceFrame) const
 
 
 
-TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
+qint64 SampleClip::timelineTickAt(f_cnt_t sourceFrame) const
 {
 	const auto framesPerTick = clipFramesPerTick();
-	const auto originTicks = startPosition().getTicks() + startTimeOffset().getTicks();
+	// BUG new-p15-33: the sum is 64-bit. The clip's own origin is a timeline tick a project file
+	// chooses (SampleClip::loadSettings -> Clip::movePosition clamps at zero only) and a source
+	// frame's offset is added to it, so in tick_t a clip loaded near the last tick overflowed
+	// here - undefined behaviour - before any caller could see the position was out of range.
+	const qint64 originTicks = static_cast<qint64>(startPosition().getTicks())
+		+ startTimeOffset().getTicks();
 	// BUG new-p17-158: a source whose rate is zero has no frames per tick, so
 	// there is nothing to divide by (windowTicksFor() and leadOutputFramesAt()
 	// refuse the same rate). The mapping answers with the clip's own origin -
 	// the defined fallback the linear branch already gets from
 	// TimePos::fromFrames() - instead of a position computed from a zero rate,
 	// which put the frame hundreds of ticks outside the clip that owns it.
-	if (!(framesPerTick > 0.0f)) { return TimePos(originTicks); }
+	if (!(framesPerTick > 0.0f)) { return originTicks; }
 	// Luna cluster 2484: this mapping never consulted the play DIRECTION, so a reversed clip placed every
 	// source frame where the forward clip placed it. Sample::render reverses the WHOLE buffer: buffer frame
 	// f is read at play frame (size - 1 - f), and the window is played in play frames. So a reversed frame
@@ -1031,11 +1038,21 @@ TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
 
 	if (passWarp().empty())
 	{
-		return TimePos(originTicks
-			+ static_cast<int>(TimePos::fromFrames(frame - m_window.sourceIn + leadFrames(), framesPerTick)));
+		return originTicks
+			+ static_cast<qint64>(TimePos::fromFrames(frame - m_window.sourceIn + leadFrames(), framesPerTick));
 	}
 
-	return TimePos(originTicks + passWarp().timelineOffsetAt(frame, m_window.sourceIn, framesPerTick));
+	return originTicks + passWarp().timelineOffsetAt(frame, m_window.sourceIn, framesPerTick);
+}
+
+TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
+{
+	// The mapping narrowed into a TimePos: inside the type this is bit for bit the sum this
+	// function used to compute in tick_t; outside it, the nearest tick the type holds, where the
+	// old expression overflowed (BUG new-p15-33).
+	return TimePos(static_cast<tick_t>(std::clamp(timelineTickAt(sourceFrame),
+		static_cast<qint64>(std::numeric_limits<tick_t>::min()),
+		static_cast<qint64>(std::numeric_limits<tick_t>::max()))));
 }
 
 

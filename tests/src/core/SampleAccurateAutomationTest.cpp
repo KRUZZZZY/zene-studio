@@ -767,6 +767,151 @@ private slots:
 				.arg(AutomationRamp::MaxKnots).arg(ramp.knotCount()).arg(ramp.refusals()));
 	}
 
+	/*! BUG 15 (cluster new-p10-535): a ramp is only as long as the block `reset()`
+	 *  gave it, so a knot PAST that end is refused and counted exactly as a knot past
+	 *  the capacity is - and no frame INSIDE the block bends toward a knot outside it.
+	 *
+	 *  THE MEASUREMENT. `reset(4)` is a four-frame block, so `valueAt(2)` must be the
+	 *  value the block holds at its own frame 2. With the frame at 100 stored, the
+	 *  ramp interpolated the block's frames along a line to a knot 96 frames past the
+	 *  block's end (0.02 where the block's own knots say 0.0): a read inside the
+	 *  block moved toward a point outside it.
+	 *
+	 *  THE OTHER HALF is the control that stops the check being one frame too strict:
+	 *  the permitted endpoint is the block's own end frame (`frames()`, the frame one
+	 *  past the last sample), because AutomationClip::writeBlockRamp() writes the
+	 *  block's end knot there and the last samples interpolate to it. Refusing that
+	 *  knot would flatten the tail of every rendered block.
+	 */
+	void theRampRefusesAKnotPastTheBlockEnd()
+	{
+		AutomationRamp ramp;
+		ramp.reset(4);
+		QCOMPARE(ramp.frames(), f_cnt_t{4});
+		QVERIFY(ramp.addKnot(0, 0.0f));
+
+		// 96 frames past a four-frame block. The block's own frames are read FIRST:
+		// the refusal is the fix, but what the frames are worth is the bug, and the
+		// assertion that reports it should be the one that fires when it is back.
+		const bool farKnotAccepted = ramp.addKnot(100, 1.0f);
+		// THE REGRESSION: the frames inside the block did not move at all. With the
+		// knot at 100 stored they interpolate toward it - 0.02 at frame 2, 0.03 at
+		// frame 3 - so a read inside the block carried a value the block never reaches.
+		QCOMPARE(ramp.valueAt(2), 0.0f);
+		QCOMPARE(ramp.valueAt(3), 0.0f);
+		QVERIFY(!farKnotAccepted);
+		QCOMPARE(ramp.knotCount(), 1);
+		QCOMPARE(ramp.refusals(), std::uint32_t{1});
+		QVERIFY(!ramp.sampleAccurate());
+
+		// The block's END frame is the permitted endpoint, not a refusal.
+		QVERIFY(ramp.addKnot(4, 1.0f));
+		QCOMPARE(ramp.knotCount(), 2);
+		QCOMPARE(ramp.refusals(), std::uint32_t{1});
+		QCOMPARE(ramp.valueAt(2), 0.5f);
+		QCOMPARE(ramp.valueAt(3), 0.75f);
+		evidence("ramp-block-end",
+			QStringLiteral("frames=%1 knots=%2 refusals=%3 value_at_2=%4")
+				.arg(ramp.frames()).arg(ramp.knotCount()).arg(ramp.refusals())
+				.arg(ramp.valueAt(2), 0, 'g', 6));
+	}
+
+	/*! The endpoint belongs to the RESET, not to the ramp: the frame a four-frame
+	 *  block accepted is outside a two-frame one, the refusals counter starts again
+	 *  with the new block, and the block-quantised sibling `setBlockValue()` - the
+	 *  one-knot ramp - still writes its knot at frame 0 afterwards.
+	 */
+	void aResetMovesTheRampBlockEndpoint()
+	{
+		AutomationRamp ramp;
+		ramp.reset(4);
+		QVERIFY(ramp.addKnot(4, 1.0f));
+
+		ramp.reset(2);
+		QCOMPARE(ramp.frames(), f_cnt_t{2});
+		QCOMPARE(ramp.knotCount(), 0);
+		QCOMPARE(ramp.refusals(), std::uint32_t{0});
+		QVERIFY(ramp.addKnot(2, 0.5f));
+		QVERIFY(!ramp.addKnot(4, 1.0f));
+		QCOMPARE(ramp.refusals(), std::uint32_t{1});
+
+		ramp.setBlockValue(0.25f);
+		QCOMPARE(ramp.frames(), f_cnt_t{2});
+		QCOMPARE(ramp.knotCount(), 1);
+		QCOMPARE(ramp.refusals(), std::uint32_t{0});
+		QCOMPARE(ramp.knot(0).frame, f_cnt_t{0});
+		QCOMPARE(ramp.valueAt(1), 0.25f);
+	}
+
+	/*! A ramp that never got a block length has NO endpoint to check, and that is
+	 *  deliberate: `frames() == 0` is "no block yet" - the state a plain
+	 *  `AutomationRamp` starts in - and the model-level callers build their ramps
+	 *  that way (AutomatableModelTest, PhaseDSidechainTest, AutomationPrepassProofTest
+	 *  publish knots up to `framesPerPeriod() - 1` without a reset()). Refusing there
+	 *  would have rejected callers that are not outside any block; it would only have
+	 *  broken them.
+	 */
+	void aRampWithoutABlockLengthStillTakesItsKnots()
+	{
+		AutomationRamp ramp;
+		QCOMPARE(ramp.frames(), f_cnt_t{0});
+		QVERIFY(ramp.addKnot(0, 0.0f));
+		QVERIFY(ramp.addKnot(255, 1.0f));
+		QCOMPARE(ramp.knotCount(), 2);
+		QCOMPARE(ramp.refusals(), std::uint32_t{0});
+	}
+
+	/*! THE BUILDER THE RENDER THREAD RUNS stays inside the block it was given. The
+	 *  check above refuses a knot past the end, so the one caller that writes the
+	 *  block's END knot - AutomationClip::writeBlockRamp() - must land exactly on the
+	 *  endpoint and be accepted; one frame too strict and every block loses its tail
+	 *  silently, counted but never applied. Driven through Song::buildAutomationRamps()
+	 *  (the entry the engine calls, src/core/Song.cpp:1621) over six blocks of a real
+	 *  curve: no knot past the block, and no refusal at all.
+	 */
+	void theRampBuilderStaysInsideTheBlock()
+	{
+		control::AutomationParameter gain;
+		QString why;
+		QVERIFY2(channelGainParameter(&gain, &why), qPrintable(why));
+		QVERIFY2(writeCurveThroughTheSurface(gain.id(), &why), qPrintable(why));
+
+		ControlResult result;
+		QVERIFY2(setMode(gain.id(), QStringLiteral("sample"), &result),
+			qPrintable(result.errorMessage));
+
+		Song* song = Engine::getSong();
+		const TrackContainer::TrackList& tracks = song->tracks();
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		int blocks = 0;
+		int knots = 0;
+		for (int block = 0; block < 6; ++block)
+		{
+			song->getTimeline().setTicks(block * 2);
+			AutomatableModel::incrementPeriodCounter();
+			song->buildAutomationRamps(tracks, song->getPlayPos(), frames,
+				static_cast<int>(song->getTimeline().frameOffset()));
+			const AutomationRamp* ramp = gain.model->automationRamp();
+			QVERIFY2(ramp != nullptr,
+				qPrintable(QStringLiteral("no ramp published for block %1").arg(block)));
+			QCOMPARE(ramp->frames(), frames);
+			QCOMPARE(ramp->refusals(), std::uint32_t{0});
+			for (int k = 0; k < ramp->knotCount(); ++k)
+			{
+				QVERIFY2(ramp->knot(k).frame <= frames,
+					qPrintable(QStringLiteral("block %1 knot %2 at frame %3, past the block's %4")
+						.arg(block).arg(k).arg(ramp->knot(k).frame).arg(frames)));
+			}
+			knots += ramp->knotCount();
+			++blocks;
+		}
+		song->getTimeline().setTicks(0);
+		evidence("ramp-builder-block",
+			QStringLiteral("blocks=%1 knots=%2 frames=%3").arg(blocks).arg(knots).arg(frames));
+		QCOMPARE(blocks, 6);
+		QVERIFY(knots > 0);
+	}
+
 	/*! SECTION 5a OF THE MERGED-TIP FIX-UP LIST - the intersection of two lanes that
 	 *  each verified against their own tree: `030/automation-modes` added
 	 *  AutomationMode::Off and made the per-tick apply pass skip an Off model

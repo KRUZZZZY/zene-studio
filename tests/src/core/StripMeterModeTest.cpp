@@ -256,6 +256,36 @@ private slots:
 		QCOMPARE(test::tlAllocationCount, std::uint64_t{0});
 		QVERIFY(std::isfinite(stripmeters::loudness(*channel(2))->truePeakDbtp()));
 	}
+
+	//! gui-1211: a muted (or solo-muted) period goes through silenceMeters, and every live meter
+	//! source a period publishes must read silence then - the post-fader peak the GUI consumes,
+	//! the speech peaks and the pre-meter peak included - or the muted strip's bars stay lit at
+	//! the last unmuted level. The held pre-fader peak and the clip latch are detectors, not live
+	//! readings: they keep theirs until mixer.clear_clips.
+	void aMutedPeriodSilencesEveryLiveMeterSource()
+	{
+		MixerChannel* muted = channel(1);
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		std::vector<SampleFrame> block(static_cast<std::size_t>(fpp), SampleFrame(0.8f, -0.6f));
+		muted->m_peakLeft = muted->m_peakRight = 0.f;
+		mixerstrip::updateMeters(*muted, block.data(), 1.f, fpp);
+		muted->m_peakLeft = std::max(muted->m_peakLeft, 0.8f);
+		muted->m_peakRight = std::max(muted->m_peakRight, 0.6f);
+		muted->m_speechPeakLeft.set(0.8f);
+		muted->m_speechPeakRight.set(0.6f);
+		QVERIFY(muted->m_preMeterLeft.get() > 0.f && muted->m_preMeterRight.get() > 0.f);
+		QVERIFY(muted->m_rmsLeft.get() > 0.f && muted->m_livePeakLeft.get() > 0.f);
+		QVERIFY(muted->m_prePeakLeft.get() > 0.f);  // the held peak, raised by the loud period
+		mixerstrip::silenceMeters(*muted);  // what Mixer::masterMix runs for a muted channel
+		QCOMPARE(muted->m_peakLeft, 0.f); QCOMPARE(muted->m_peakRight, 0.f);
+		QCOMPARE(muted->m_speechPeakLeft.get(), 0.f); QCOMPARE(muted->m_speechPeakRight.get(), 0.f);
+		QCOMPARE(muted->m_preMeterLeft.get(), 0.f); QCOMPARE(muted->m_preMeterRight.get(), 0.f);
+		QCOMPARE(muted->m_rmsLeft.get(), 0.f); QCOMPARE(muted->m_rmsRight.get(), 0.f);
+		QCOMPARE(muted->m_livePeakLeft.get(), 0.f); QCOMPARE(muted->m_livePeakRight.get(), 0.f);
+		QCOMPARE(muted->m_liveBakedPeakLeft.get(), 0.f); QCOMPARE(muted->m_liveBakedPeakRight.get(), 0.f);
+		QVERIFY(muted->m_prePeakLeft.get() > 0.f);  // held: only mixer.clear_clips clears it
+		QVERIFY(muted->m_prePeakRight.get() > 0.f);
+	}
 };
 
 QTEST_MAIN(StripMeterModeTest)

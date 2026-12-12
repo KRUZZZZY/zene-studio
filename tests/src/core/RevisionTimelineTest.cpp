@@ -386,6 +386,14 @@ private slots:
 	//! spellings are one file, so the autosave is this project's revision - the
 	//! timeline's own copy of the rule ProjectRecovery::decideRecovery applies.
 	void anAutosaveOfThisProjectIsFoundWhateverTheCaseOfItsPath();
+
+#ifdef Q_OS_UNIX
+	//! Cluster 5234: the same project reached through a symlink is the same
+	//! project here too. QFile::link makes a symlink only on Unix (on Windows it
+	//! makes a .lnk shortcut, which Qt opens as a different file), so the slot is
+	//! Unix-only.
+	void anAutosaveOfTheSameProjectReachedThroughASymlinkIsListed();
+#endif
 };
 
 #include "RevisionTimelineTestParts1.h"

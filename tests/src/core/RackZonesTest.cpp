@@ -600,6 +600,71 @@ private slots:
 		printEvidence("invalid-zone-does-not-hide-valid",
 			QStringLiteral("chain=999 zone discarded; (40,100) resolves to the chain=1 zone"));
 	}
+
+	//! Luna cluster new-p10-328: the loader appended chains in document order and
+	//! ignored the saved "index", so reordered elements moved every chain a zone,
+	//! macro target or selection names. Chain index=1 is the enabled one here.
+	void chainsLoadAtTheirSavedIndex()
+	{
+		QDomDocument doc;
+		QVERIFY(doc.setContent(QStringLiteral(
+			"<channel><rack version=\"2\" selected=\"1\">"
+			"<chain index=\"2\"><fxchain numofeffects=\"0\" enabled=\"0\"/></chain>"
+			"<chain index=\"1\"><fxchain numofeffects=\"0\" enabled=\"1\"/></chain>"
+			"</rack></channel>")));
+
+		Rack& rack = rackUnderTest();
+		rack.loadSettings(doc.documentElement());
+		QCOMPARE(rack.chainCount(), 3);
+		QVERIFY(rack.chain(1)->isEnabled());
+		QVERIFY(!rack.chain(2)->isEnabled());
+	}
+
+	//! An older rack with no "index" at all keeps document order.
+	void chainsWithoutIndexKeepDocumentOrder()
+	{
+		QDomDocument doc;
+		QVERIFY(doc.setContent(QStringLiteral(
+			"<channel><rack version=\"2\" selected=\"1\">"
+			"<chain><fxchain numofeffects=\"0\" enabled=\"1\"/></chain>"
+			"<chain><fxchain numofeffects=\"0\" enabled=\"0\"/></chain>"
+			"</rack></channel>")));
+
+		Rack& rack = rackUnderTest();
+		rack.loadSettings(doc.documentElement());
+		QCOMPARE(rack.chainCount(), 3);
+		QVERIFY(rack.chain(1)->isEnabled());
+		QVERIFY(!rack.chain(2)->isEnabled());
+	}
+
+	//! Repeated, missing-on-some and out-of-range indexes name no layout: the rack
+	//! loads no chain and keeps the element so the next save loses nothing.
+	void inconsistentChainIndexesAreRefusedAndKept()
+	{
+		const char* const bad[] = {
+			"<chain index=\"1\"><fxchain enabled=\"1\"/></chain><chain index=\"1\"><fxchain enabled=\"0\"/></chain>",
+			"<chain index=\"1\"><fxchain enabled=\"1\"/></chain><chain><fxchain enabled=\"0\"/></chain>",
+			"<chain index=\"1\"><fxchain enabled=\"1\"/></chain><chain index=\"3\"><fxchain enabled=\"0\"/></chain>",
+			"<chain index=\"x\"><fxchain enabled=\"1\"/></chain><chain index=\"2\"><fxchain enabled=\"0\"/></chain>",
+		};
+		for (const char* const chains : bad)
+		{
+			QDomDocument doc;
+			QVERIFY(doc.setContent(QStringLiteral("<channel><rack version=\"2\" selected=\"1\">")
+				+ QString::fromLatin1(chains) + QStringLiteral("</rack></channel>")));
+
+			Rack& rack = rackUnderTest();
+			rack.loadSettings(doc.documentElement());
+			QCOMPARE(rack.chainCount(), 1);
+
+			QDomDocument out;
+			QDomElement parent = out.createElement(QStringLiteral("channel"));
+			rack.saveSettings(out, parent);
+			const QDomElement saved = parent.firstChildElement(QStringLiteral("rack"));
+			QVERIFY(!saved.isNull());
+			QCOMPARE(saved.elementsByTagName(QStringLiteral("chain")).count(), 2);
+		}
+	}
 };
 
 QTEST_GUILESS_MAIN(RackZonesTest)

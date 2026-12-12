@@ -23,7 +23,10 @@
  */
 
 
+#include <algorithm>
 #include <memory>
+#include <utility>
+#include <vector>
 // qWarning() << ... below needs the complete QDebug; <QtGlobal> only forward-declares
 // the class, and Qt5's widget headers do not drag it in (see
 // docs/QDEBUG-CLASS-AND-MIME-RENAME.md).
@@ -32,7 +35,11 @@
 
 #include "ImportFilter.h"
 #include "UnattendedRun.h"
+#include "AudioEngine.h"
 #include "Engine.h"
+#include "PatternStore.h"
+#include "Song.h"
+#include "Track.h"
 #include "TrackContainer.h"
 #include "PluginFactory.h"
 #include "ProjectJournal.h"
@@ -87,6 +94,77 @@ void ImportFilter::import( const QString & _file_to_import,
 
 
 
+namespace
+{
+
+//! The tracks every container an import filter writes to held before one
+//! attempt: the target container, the song (MidiImport adds its tempo and
+//! time-signature lanes there) and the pattern store (HydrogenImport adds its
+//! drum tracks there). The journal is paused while a filter runs, so a track
+//! it creates and then abandons (it returns false or throws) has no undo
+//! record; this is what takes such a track back out.
+class ImportAttemptTracks
+{
+public:
+	explicit ImportAttemptTracks(TrackContainer* tc)
+	{
+		remember(tc);
+		remember(Engine::getSong());
+		remember(Engine::patternStore());
+	}
+
+	//! Deletes, newest first, every track that is in a container now and was
+	//! not there before the attempt. The container is read again after each
+	//! delete, so a track whose removal takes another one with it is never
+	//! reached through a stale list.
+	void removeAdded() const
+	{
+		for (const auto& [container, before] : m_before)
+		{
+			while (Track* added = newestAdded(*container, before)) { deleteTrack(added); }
+		}
+	}
+
+private:
+	static Track* newestAdded(const TrackContainer& container, const TrackContainer::TrackList& before)
+	{
+		const TrackContainer::TrackList& now = container.tracks();
+		for (auto it = now.rbegin(); it != now.rend(); ++it)
+		{
+			if (std::find(before.begin(), before.end(), *it) == before.end()) { return *it; }
+		}
+		return nullptr;
+	}
+
+	void remember(TrackContainer* container)
+	{
+		if (container == nullptr) { return; }
+		for (const auto& entry : m_before)
+		{
+			if (entry.first == container) { return; }
+		}
+		m_before.emplace_back(container, container->tracks());
+	}
+
+	//! The product's own delete (TrackContainerView::deleteTrackView): the
+	//! render is held off while the track leaves its container, and the
+	//! track's view closes itself from Track::destroyedTrack().
+	static void deleteTrack(Track* track)
+	{
+		AudioEngine* audio = Engine::audioEngine();
+		if (audio != nullptr) { audio->requestChangeInModel(); }
+		delete track;
+		if (audio != nullptr) { audio->doneChangeInModel(); }
+	}
+
+	std::vector<std::pair<TrackContainer*, TrackContainer::TrackList>> m_before;
+};
+
+} // namespace
+
+
+
+
 bool ImportFilter::tryImportFile( const QString & fileToImport, TrackContainer* tc )
 {
 	bool successful = false;
@@ -108,12 +186,23 @@ bool ImportFilter::tryImportFile( const QString & fileToImport, TrackContainer* 
 	for (const Plugin::Descriptor* desc : getPluginFactory()->descriptors(Plugin::Type::ImportFilter))
 	{
 		unique_ptr<Plugin> p(Plugin::instantiate( desc->name, nullptr, s.data() ));
-		if( dynamic_cast<ImportFilter *>( p.get() ) != nullptr &&
-			dynamic_cast<ImportFilter *>( p.get() )->tryImport( tc ) )
+		auto filter = dynamic_cast<ImportFilter*>(p.get());
+		if (filter == nullptr) { continue; }
+
+		// A filter that gives up (false) or fails (throws) part-way through a
+		// malformed file must not leave what it already built in the project.
+		const ImportAttemptTracks attempt(tc);
+		try
 		{
-			successful = true;
-			break;
+			successful = filter->tryImport(tc);
 		}
+		catch (...)
+		{
+			attempt.removeAdded();
+			throw;
+		}
+		if (successful) { break; }
+		attempt.removeAdded();
 	}
 
 	return successful;

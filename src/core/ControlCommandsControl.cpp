@@ -236,7 +236,7 @@ void registerTransactionsCommand(ControlRegistry& registry)
 	cmd.description = QStringLiteral("The transactions recorded for mutating commands (SPEC A16 "
 		"hook), each with the contract table's class and the serialised size of the record, "
 		"plus the bounds they are kept within (cap_records/cap_bytes, retained_bytes, "
-		"evicted, capped).");
+		"evicted, capped, refused).");
 	cmd.requiresEngine = false;
 	cmd.argsSchema = objectSchema();
 	cmd.resultSchema = objectSchema({
@@ -247,6 +247,9 @@ void registerTransactionsCommand(ControlRegistry& registry)
 		{QStringLiteral("cap_bytes"), integerProperty()},
 		{QStringLiteral("evicted"), integerProperty()},
 		{QStringLiteral("capped"), booleanProperty()},
+		// Records a bound could not make fit at all and therefore did not retain
+		// (cluster 5020): the cap is a cap, not a target.
+		{QStringLiteral("refused"), integerProperty()},
 	});
 	cmd.handler = [&registry](const QJsonObject&) {
 		return ControlResult::success(registry.transactionsReport());

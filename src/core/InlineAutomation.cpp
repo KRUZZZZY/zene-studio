@@ -57,7 +57,19 @@ void InlineAutomation::loadSettings( const QDomElement & _this )
 		{
 			automationClip()->loadSettings(
 							node.toElement() );
+			return;
 		}
+	}
+
+	// Reset on absence (cluster new-p9-183): the element carries no automation
+	// for this model, so a model loaded in place must not keep the curve it had.
+	// Only the clip's points go: the clip object is kept, because an editor or a
+	// play handle holds it, and the model stays the clip's registered target. A
+	// model that never had a clip is left without one - creating it here would
+	// give every control saved without automation a clip of its own.
+	if( m_autoClip != nullptr )
+	{
+		m_autoClip->clear();
 	}
 }
 

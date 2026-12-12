@@ -660,6 +660,74 @@ private slots:
 		QVERIFY(surface.removeTemplate(kUnresolvableTemplate));
 	}
 
+	/*! Luna cluster 2772: controller.template_delete of a name the store does
+	 *  NOT hold removes no file, so it must record no undo step. Before the fix
+	 *  the handler attached an IRREVERSIBLE transaction whatever removeTemplate
+	 *  returned, and the registry records the newest transaction's step - so
+	 *  control.undo answered 'irreversible' for the no-op and the caller's real
+	 *  edit, still on the journal, stayed applied.
+	 *
+	 *  The delete that DOES remove a file is the negative control at the top:
+	 *  it must still record its one honest irreversible step. */
+	void DeletingATemplateThatDoesNotExistRecordsNoUndoStep()
+	{
+		// The template store hangs off the working directory; keep this case in
+		// a directory of its own and put the previous one back on every return
+		// path (the pattern the two template cases above use).
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		ControllerSurface& surface = ControllerSurface::instance();
+		auto invoke = [registry](const char* id, const QJsonObject& args) {
+			return registry->invoke(QString::fromLatin1(id), args);
+		};
+
+		// Negative control: a delete that removes the file still records.
+		QVERIFY(surface.saveTemplate(kTemplate));
+		const ControlResult deleted = invoke("controller.template_delete",
+			{{QStringLiteral("name"), kTemplate}});
+		QVERIFY2(deleted.ok, qPrintable(deleted.errorMessage));
+		QVERIFY(deleted.result.value(QStringLiteral("removed")).toBool());
+		QVERIFY(registry->lastTransaction() != nullptr);
+		QCOMPARE(registry->lastTransaction()->command, QStringLiteral("controller.template_delete"));
+
+		// The real edit whose undo the no-op must not block: one Song
+		// checkpoint, so control.undo has a step to unwind.
+		Song* song = Engine::getSong();
+		const int tempoBefore = song->getTempo();
+		const int wanted = tempoBefore == 133 ? 120 : 133;
+		const ControlResult edited = invoke("transport.set_tempo", {{QStringLiteral("bpm"), wanted}});
+		QVERIFY2(edited.ok, qPrintable(edited.errorMessage));
+		const ControlRegistry::Transaction* record = registry->lastTransaction();
+		QVERIFY(record != nullptr);
+		QVERIFY(record->step != 0);
+		const QString recordedCommand = record->command;  // copies: the list can grow
+		const quint64 recordedStep = record->step;
+
+		// The no-op: nothing of that name is in the store, so no file changes...
+		const ControlResult noop = invoke("controller.template_delete",
+			{{QStringLiteral("name"), QStringLiteral("zene-surface-never-saved")}});
+		QVERIFY2(noop.ok, qPrintable(noop.errorMessage));
+		QVERIFY2(!noop.result.value(QStringLiteral("removed")).toBool(),
+			"a name that is not in the store was reported as removed");
+
+		// ...so the previous edit is still the newest transaction, and one undo
+		// reaches it instead of spending itself on a no-op.
+		QVERIFY(registry->lastTransaction() != nullptr);
+		QCOMPARE(registry->lastTransaction()->command, recordedCommand);
+		QCOMPARE(registry->lastTransaction()->step, recordedStep);
+		const ControlResult undone = invoke("control.undo", QJsonObject());
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(), "nothing was undone");
+		QCOMPARE(undone.result.value(QStringLiteral("undone_command")).toString(), recordedCommand);
+		QCOMPARE(song->getTempo(), tempoBefore);
+	}
+
 	/*! The surface flags survive the project's own serialisation: they are
 	 *  written into the model's <connection> element by
 	 *  MidiController::saveSettings, which is why they are project state and

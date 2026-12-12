@@ -490,10 +490,12 @@ void Song::processNextBuffer()
 	// Ableton Link (docs/LINK-SYNC.md section 7): an engaged session follower sets this block's
 	// frame/tick rate and keeps the play head on the session's beat grid, after the tempo map has had
 	// its say. Hold is the count-in to the session's phase (nothing renders, nothing advances); Released
-	// hands the rate back to the engine's own tempo. With sync off this is one relaxed atomic load.
+	// hands the rate back to the engine's own sources - the map's tempo at the play head, or the
+	// engine's own tempo with no map in force - in that same block (restoreEngineRate). With sync off
+	// this is one relaxed atomic load.
 	const auto followLink = [this](bool rolling) {
 		const LinkPeriod verdict = followLinkSession(*this, rolling);
-		if (verdict == LinkPeriod::Released) { m_tempoMapAppliedTempo = -1; Engine::updateFramesPerTick(); }
+		if (verdict == LinkPeriod::Released) { restoreEngineRate(); }
 		return verdict != LinkPeriod::Hold;
 	};
 
@@ -1590,6 +1592,25 @@ void Song::followTempoMap()
 
 	m_tempoMapAppliedTempo = bpm;
 	Engine::updateFramesPerTickForTempo( bpm );
+}
+
+
+void Song::restoreEngineRate()
+{
+	// The Link follower has stopped setting the frame/tick rate, so this block runs
+	// at the rate its OWN sources give it. The memo is dropped first: it still holds
+	// the tempo the map applied before the session took the rate over, and a
+	// followTempoMap() that saw it would leave the session's rate standing for this
+	// block. Engine::updateFramesPerTick() is that rate when no map is in force (a
+	// map that is empty or inactive writes nothing - followTempoMap's byte-identity
+	// rule), and an active map then overwrites it with its own tempo at the play
+	// head. It has to be done here rather than by the engine alone: with a map in
+	// force the global model is only the tempo of the region BEFORE the map's first
+	// event (docs/TEMPO-MAP.md section 4), so the engine's own tempo is the wrong
+	// rate for this one block and the map would correct it only on the next.
+	m_tempoMapAppliedTempo.store( -1, std::memory_order_relaxed );
+	Engine::updateFramesPerTick();
+	followTempoMap();
 }
 
 

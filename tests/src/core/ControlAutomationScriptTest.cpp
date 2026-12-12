@@ -157,6 +157,10 @@ private slots:
 	//! edits have no registry inverse (SPEC A16).
 	void scriptRunRecordsAnHonestTransaction();
 
+	//! A script.run budget override is scoped to that run: the script sees and may change only its own
+	//! copy, the engine budget is untouched afterwards, and a run without an override still sets it.
+	void scriptRunBudgetOverrideIsScopedToTheRun();
+
 private:
 	static QString qstr(const char* text) { return QString::fromLatin1(text); }
 

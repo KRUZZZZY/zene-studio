@@ -44,6 +44,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <limits>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -519,7 +521,30 @@ void registerSetActiveCommand(ControlRegistry& registry)
 //! ED-151 (0.5.0 L05): a tempo event per hit of a free performance - each kept transient is 'beats'
 //! beats after the one before, so the map's bars land on the playing. Hits closer than a 300 BPM
 //! sixteenth are taken as one.
-std::vector<TempoMapEvent> beatMapEvents(SampleClip& clip, int beats)
+//!
+//! BUG new-p15-33: the offset was added to the clip's first tick in tick_t. That first tick is a
+//! timeline position a project file chooses (`pos` -> SampleClip::loadSettings ->
+//! Clip::movePosition, which clamps at zero only), and a saved clip can put it near tick_t's
+//! maximum - or keep the clip's own origin inside the range while the first hit's source offset
+//! takes it past. Both are read WIDE (SampleClip::timelineTickAt) and added in 64-bit here, and a
+//! mapping that would leave the range is refused by name, with the tick it could not place,
+//! before anything is written.
+qint64 beatMapWideTick(qint64 first, std::size_t index, int beats, int beatTicks)
+{
+	return first + static_cast<qint64>(index) * beats * beatTicks;
+}
+
+//! Is @a tick one the tempo map can carry? Its domain starts at zero (TempoMap::validEvent).
+bool beatMapTickInRange(qint64 tick)
+{
+	return tick >= 0 && tick <= static_cast<qint64>(std::numeric_limits<tick_t>::max());
+}
+
+//! Fill @a events with the beat map of @a clip's performance; false - and @a events left empty -
+//! when a generated tick is outside the range the map can carry, with @a beyond holding that wide
+//! tick (the first hit's own tick when that already leaves the range). True with an empty
+//! @a events when the audio holds fewer than two hits.
+bool beatMapEvents(SampleClip& clip, int beats, std::vector<TempoMapEvent>& events, qint64* beyond)
 {
 	const double rate = std::max(1, clip.sample().sampleRate());
 	std::vector<f_cnt_t> hits;
@@ -527,20 +552,27 @@ std::vector<TempoMapEvent> beatMapEvents(SampleClip& clip, int beats)
 	{
 		if (hits.empty() || (frame - hits.back()) / rate >= 0.05) { hits.push_back(frame); }
 	}
-	std::vector<TempoMapEvent> events;
-	if (hits.size() < 2) { return events; }
-	const tick_t first = clip.timelinePosAt(hits.front()).getTicks();
+	events.clear();
+	if (hits.size() < 2) { return true; }
+	const qint64 first = clip.timelineTickAt(hits.front());
 	const int beatTicks = DefaultTicksPerBar / std::max(1, Engine::getSong()->getTimeSigModel().getDenominator());
 	for (std::size_t i = 0; i + 1 < hits.size() && events.size() + 1 < static_cast<std::size_t>(TempoMap::MaxEvents); ++i)
 	{
 		const double seconds = (hits[i + 1] - hits[i]) / rate;
+		const qint64 wide = beatMapWideTick(first, i, beats, beatTicks);
+		if (!beatMapTickInRange(wide))
+		{
+			*beyond = wide;
+			events.clear();
+			return false;
+		}
 		TempoMapEvent event;
-		event.tick = first + static_cast<tick_t>(i) * beats * beatTicks;
+		event.tick = static_cast<tick_t>(wide);
 		event.hasTempo = true;
 		event.tempo = std::clamp(static_cast<int>(std::lround(60.0 * beats / seconds)), TempoMapMinTempo, TempoMapMaxTempo);
 		events.push_back(event);
 	}
-	return events;
+	return true;
 }
 
 void registerFromClipCommand(ControlRegistry& registry)
@@ -563,7 +595,15 @@ void registerFromClipCommand(ControlRegistry& registry)
 		if (!control::resolveClip(args.value(QStringLiteral("clip")).toString(), &ref, &error)) { return error; }
 		auto* sample = dynamic_cast<SampleClip*>(ref.clip);
 		if (sample == nullptr) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("beat mapping reads a sample clip")); }
-		const std::vector<TempoMapEvent> events = beatMapEvents(*sample, args.value(QStringLiteral("beats")).toInt(1));
+		std::vector<TempoMapEvent> events;
+		qint64 beyond = 0;
+		if (!beatMapEvents(*sample, args.value(QStringLiteral("beats")).toInt(1), events, &beyond))
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("the beat map would run past the last tick the tempo map can carry (%1): "
+					"an event would sit at tick %2")
+					.arg(static_cast<qint64>(std::numeric_limits<tick_t>::max())).arg(beyond));
+		}
 		if (events.empty()) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("fewer than two hits in the clip's audio")); }
 		Song* song = Engine::getSong();
 		const TempoMap before = song->tempoMap().map();

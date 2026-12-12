@@ -305,11 +305,40 @@ public:
 
 	static ScriptEngine* instance();
 
+	/*! The outcome of an asynchronous run (startRun): what the run reported,
+	 *  the Lua log lines it printed, and the instructions it executed. */
+	struct AsyncRunResult
+	{
+		RunResult result = RunResult::ScriptError;
+		QString error;
+		QStringList logs;
+		quint64 instructions = 0;
+	};
+	using AsyncRunCallback = std::function<void(const AsyncRunResult&)>;
+
 	//! Run a script file. A `--! lmms-api <major>.<minor>` header is required.
-	RunResult runFile(const QString& path, QString* error = nullptr);
+	//! \a budget is this run's instruction budget; 0 = the engine's budget.
+	RunResult runFile(const QString& path, QString* error = nullptr, quint64 budget = 0);
 	//! Run a script from memory. The version header is optional here.
+	//! \a budget is this run's instruction budget; 0 = the engine's budget.
 	RunResult runString(const QString& source, QString* error = nullptr,
-				const QString& chunkName = QStringLiteral("=(string)"));
+				const QString& chunkName = QStringLiteral("=(string)"), quint64 budget = 0);
+
+	/*! Start a run on the worker and return at once. Returns false when another
+	 *  run holds the engine (Busy); in that case nothing is called back.
+	 *  \a budget 0 = the engine's budget, read NOW on the calling thread.
+	 *  \a done is called once on this engine's thread when the run ends. See
+	 *  src/core/ScriptEngineAsync.cpp for the thread contract. */
+	bool startRun(const QString& source, const QString& chunkName, quint64 budget,
+				AsyncRunCallback done);
+	//! Ask a running async run to stop: its instruction hook raises "script run
+	//! cancelled" at the next hook step. No effect on a synchronous run.
+	void cancelAsyncRun();
+	//! True from a successful startRun until its completion has been handled.
+	bool asyncRunActive() const { return m_asyncActive.load(std::memory_order_acquire); }
+	//! Block the engine's thread until asyncRunActive() is false, delivering only
+	//! this engine's queued calls meanwhile. Cancel first when it should be short.
+	void waitForAsyncRun();
 
 	//! Apply queued commands at a safe point. Returns the number applied.
 	int processCommands();
@@ -331,6 +360,20 @@ public:
 	//! Instruction budget per script invocation (spec section 5).
 	void setInstructionBudget(quint64 instructions);
 	quint64 instructionBudget() const;
+
+	/*! The budget a RUNNING script reads and sets (lmms.instructionBudget and
+	 *  lmms.setInstructionBudget). A run started with an explicit budget
+	 *  (script.run's `budget`, a livecode schedule's) gets a copy scoped to that
+	 *  run: the script reads its override, and what it sets ends with the run,
+	 *  so the engine budget is untouched - as when the caller set the engine
+	 *  budget and put it back. A run without one reads and sets the engine's.
+	 */
+	quint64 scriptInstructionBudget() const;
+	void setScriptInstructionBudget(quint64 instructions);
+	//! Counts the scoped SYNCHRONOUS runs that ended; lastScopedBudget() is
+	//! what the latest one left its scoped budget at (script.run reports it).
+	quint64 syncBudgetScopeSerial() const { return m_syncScopeSerial.load(std::memory_order_acquire); }
+	quint64 lastScopedBudget() const { return m_scopedBudget.load(std::memory_order_relaxed); }
 
 	/*! Memory budget per script invocation, in bytes - the budget that sits
 	 *  BESIDE the instruction budget (CODE-6).
@@ -357,6 +400,12 @@ public:
 	//! Live bytes the last run's Lua state held when it finished (0 after a
 	//! run that could not open a state).
 	quint64 lastRunMemoryBytes() const { return m_lastRunMemory.load(std::memory_order_relaxed); }
+	//! Lua instructions the last run executed, counted at the instruction
+	//! hook's granularity (an async run also reports it in AsyncRunResult).
+	quint64 lastRunInstructions() const
+	{
+		return m_lastRunInstructions.load(std::memory_order_relaxed);
+	}
 	//! Peak live bytes during the last run - the number that says how close a
 	//! script came to the cap.
 	quint64 lastRunMemoryPeakBytes() const
@@ -463,7 +512,36 @@ private:
 
 	//! \p importRoot: directory `require` may load siblings from; empty = no `require`.
 	RunResult runOnWorker(const QString& source, const QString& chunkName, QString* error,
-				const QString& importRoot = QString());
+				const QString& importRoot = QString(), quint64 budget = 0);
+	//! Run on the worker thread itself (defined where ScriptWorker is complete).
+	RunResult runInWorker(const QString& source, const QString& chunkName, QString* error,
+				quint64 budget);
+
+	//! Async-run plumbing (src/core/ScriptEngineAsync.cpp).
+	void requestApply();
+	void awaitApply();
+	void finishAsyncRun(AsyncRunResult result, const AsyncRunCallback& done);
+	void shutdownAsync();
+	//! True only while an async run executes and was asked to stop, so a cancel
+	//! can never leak into a later synchronous run.
+	bool runCancelled() const
+	{
+		return m_cancelRun.load(std::memory_order_relaxed) && m_asyncRun.load(std::memory_order_acquire);
+	}
+
+	//! Opens a run's budget scope on the worker for the run's lifetime
+	//! (src/core/ScriptEngineAsync.cpp); \a enforced gets the budget it enforces.
+	class BudgetScope
+	{
+	public:
+		BudgetScope(ScriptEngine* engine, quint64 budget, quint64* enforced);
+		~BudgetScope();
+		BudgetScope(const BudgetScope&) = delete;
+		BudgetScope& operator=(const BudgetScope&) = delete;
+
+	private:
+		ScriptEngine* m_engine;
+	};
 
 	void applyCommand(const ScriptCommand& command);
 	void applyCommands(std::size_t max);
@@ -501,8 +579,15 @@ private:
 	}
 
 	std::atomic<bool> m_running{false};
+	std::atomic<bool> m_asyncRun{false};	//!< worker side: an async run is executing
+	std::atomic<bool> m_asyncActive{false};	//!< until the async run's completion is handled
+	std::atomic<bool> m_cancelRun{false};
+	QObject* m_asyncContext{nullptr};	//!< lives in the worker thread; async runs are posted to it
 	std::atomic<bool> m_autoApply{true};
 	std::atomic<quint64> m_instructionBudget{5000000};
+	std::atomic<bool> m_budgetScoped{false};	//!< worker side: the running script has a scoped budget
+	std::atomic<quint64> m_scopedBudget{0};
+	std::atomic<quint64> m_syncScopeSerial{0};
 
 	//! CODE-6: the memory budget and what the last run measured against it.
 	//! Written by the worker thread, read by any thread - the same atomic
@@ -512,9 +597,13 @@ private:
 	std::atomic<quint64> m_lastRunMemoryPeak{0};
 	std::atomic<quint64> m_lastRunMemoryRefusals{0};
 
-	//! Publish one run's memory measurements (worker thread -> everyone).
-	void recordRunMemory(quint64 live, quint64 peak, quint64 refusals)
+	std::atomic<quint64> m_lastRunInstructions{0};
+
+	//! Publish one run's measurements (worker thread -> everyone): memory, and
+	//! the instructions it executed (0 when no state could be opened).
+	void recordRunMemory(quint64 live, quint64 peak, quint64 refusals, quint64 instructions = 0)
 	{
+		m_lastRunInstructions.store(instructions, std::memory_order_relaxed);
 		m_lastRunMemory.store(live, std::memory_order_relaxed);
 		m_lastRunMemoryPeak.store(peak, std::memory_order_relaxed);
 		m_lastRunMemoryRefusals.store(refusals, std::memory_order_relaxed);

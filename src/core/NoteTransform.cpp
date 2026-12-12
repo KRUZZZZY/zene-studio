@@ -336,9 +336,20 @@ int quantizeNotes( const NoteVector& notes, const QuantizeOptions& options )
 		const int velocity = static_cast<int>( note->getVolume() );
 		const int target = gridTarget( pos, static_cast<int>( options.grid ), options.mode );
 
-		int moved = pos + static_cast<int>( std::lround( strength * ( target - pos ) ) );
-		moved = std::max( 0, moved + jitterFor( static_cast<int>( options.humaniseTicks ),
-			options.seed, *note, target, HumaniseTimingSalt ) );
+		// new-p16-147: the jitter is added in 64 bits and the sum is saturated to
+		// the range a tick can hold. tick_t is an int32 (include/LmmsTypes.h), so
+		// a note near its ceiling plus a positive humanise draw overflowed the
+		// addition - undefined behaviour, and in practice a wrap to a large
+		// negative that the floor at 0 turned into tick 0: the note jumped to the
+		// start of the song instead of staying within its jitter bound. The same
+		// saturating bound Note::quantized() applies (src/core/Note.cpp).
+		const std::int64_t quantized = static_cast<std::int64_t>( pos )
+			+ std::lround( strength * ( target - pos ) );
+		const std::int64_t jittered = quantized
+			+ jitterFor( static_cast<int>( options.humaniseTicks ), options.seed, *note, target,
+				HumaniseTimingSalt );
+		const int moved = static_cast<int>( std::clamp( jittered, std::int64_t{ 0 },
+			static_cast<std::int64_t>( std::numeric_limits<tick_t>::max() ) ) );
 		const int newVelocity = std::clamp( velocity + jitterFor( options.humaniseVelocity,
 			options.seed, *note, target, HumaniseVelocitySalt ), static_cast<int>( MinVolume ),
 			static_cast<int>( MaxVolume ) );

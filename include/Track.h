@@ -253,6 +253,11 @@ public:
 	 *  first tick. Follows the tempo map exactly as BounceInPlace's range-to-frames mapping does. */
 	static qint64 frozenTakeSourceFrame(const class TempoMap& map, int globalTempo, tick_t takeStart,
 			tick_t position, int bufferRate, float constantFramesPerTick) noexcept;
+	/*! Narrows a pass's half-open source window [\a sourceIn, \a sourceOut) to the int frame indices Sample
+	 *  holds. A window end beyond INT_MAX is cut to INT_MAX (the playable part of a very long take); false when
+	 *  nothing playable is left (a start that is negative or at/after the cut end), so a pass never reaches
+	 *  Sample with a wrapped bound. Audio-thread safe: pure arithmetic. */
+	static bool frozenTakeSampleWindow(qint64 sourceIn, qint64 sourceOut, int& windowIn, int& windowOut) noexcept;
 
 	/*! SPEC-ARCH-4 1.6.1: the children of this track's own <track> element that
 	 *  the last load did not claim - not this track type's own element, not

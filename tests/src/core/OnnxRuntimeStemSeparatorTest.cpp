@@ -64,6 +64,30 @@ void throwFromPostRunValidation()
 	throw Ort::Exception("injected post-Run output validation failure", ORT_FAIL);
 }
 
+//! A StemSet as a successful run leaves it: four non-null buffers.
+StemSet staleStemSet(std::size_t frames)
+{
+	StemSet stems;
+	const std::vector<SampleFrame> data(frames, SampleFrame(0.5f, -0.5f));
+	for (auto& stem : stems)
+	{
+		stem = std::make_shared<const SampleBuffer>(data, StemModelSampleRate);
+	}
+	return stems;
+}
+
+//! Fails the calling test when @a stems still holds an entry (cluster new-p23-93).
+void verifyNoStemsRemain(const StemSet& stems, const QString& context)
+{
+	for (int s = 0; s < NumStems; ++s)
+	{
+		QVERIFY2(stems[static_cast<std::size_t>(s)] == nullptr,
+			qPrintable(context + QStringLiteral(": the ")
+				+ QLatin1String(stemName(static_cast<Stem>(s)))
+				+ QStringLiteral(" buffer of the previous run survived")));
+	}
+}
+
 // Runs one of the broken four-output stubs (same gains and element count as the good one):
 // the loader must refuse its outputs instead of reading them as planar float stereo blocks.
 void expectOutputLayoutRefused(const QString& fixture)
@@ -183,6 +207,52 @@ private slots:
 			[](float) { return true; }, stems, error);
 		QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Failed));
 		QVERIFY(error.contains(QStringLiteral("44100")));
+	}
+
+	/* Bug (cluster new-p23-93): a separate() that does not succeed may publish
+	 * only what its own run wrote. The failure paths return before the backend
+	 * fills `out`, so a caller that handed it the StemSet of an earlier run saw
+	 * those stems through a failed (or cancelled) call. */
+	void testFailureLeavesNoStaleStems()
+	{
+		const auto mix = makeSineMix(1);
+
+		// A rate the backend refuses.
+		{
+			OnnxRuntimeStemSeparator separator(QStringLiteral(LMMS_TEST_DATA_DIR)
+				+ QStringLiteral("/stub-4stem-linear.onnx"));
+			StemSet stems = staleStemSet(mix->size());
+			QString error;
+			const auto status = separator.separate(*mix, 48000, 16384,
+				StemQuality::Standard, [](float) { return true; }, stems, error);
+			QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Failed));
+			verifyNoStemsRemain(stems, QStringLiteral("refused sample rate"));
+		}
+
+		// A model that is not there.
+		{
+			OnnxRuntimeStemSeparator separator(QStringLiteral("/nonexistent/model.onnx"));
+			StemSet stems = staleStemSet(mix->size());
+			QString error;
+			const auto status = separator.separate(*mix, StemModelSampleRate, 16384,
+				StemQuality::Standard, [](float) { return true; }, stems, error);
+			QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Failed));
+			QVERIFY(!error.isEmpty());
+			verifyNoStemsRemain(stems, QStringLiteral("missing model"));
+		}
+
+		// Cancellation between segments: nothing was published yet.
+		{
+			OnnxRuntimeStemSeparator separator(QStringLiteral(LMMS_TEST_DATA_DIR)
+				+ QStringLiteral("/stub-4stem-linear.onnx"));
+			StemSet stems = staleStemSet(mix->size());
+			QString error;
+			int progressCalls = 0;
+			const auto status = separator.separate(*mix, StemModelSampleRate, 16384,
+				StemQuality::Standard, [&](float) { return ++progressCalls < 2; }, stems, error);
+			QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Cancelled));
+			verifyNoStemsRemain(stems, QStringLiteral("cancelled run"));
+		}
 	}
 
 	void testSeparatesWithTheStubModel()
