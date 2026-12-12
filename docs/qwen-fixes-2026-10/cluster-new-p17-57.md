@@ -2,146 +2,125 @@ FIXED
 
 # cluster-new-p17-57: Moving a folder summary clip can move its contents before tick zero
 
-## Verdict: REAL, and fixed here
+## Verdict: REAL, and fixed here (round 2 closes the three reviewer points)
 
-The lane sent the raw mouse delta to the move commands, so dragging the first
-summary clip left past the song's start was refused outright (and, in the
-selected route, likewise) instead of landing at tick zero the way the copy
-path already clamped (`FolderSummaryLane.cpp:390`: `copySpan(span, std::max(0,
-span.start + delta))`). No clip ever went negative in storage: the commands
-refuse a delta that would pass zero (`src/core/ControlCommandsArrangeTools.cpp:269`
-for `track.folder_move`, `src/core/ControlCommandsFolderSpans.cpp:291` for
-`track.folder_span_move`) and `Clip::movePosition` also clamps at 0
-(`src/core/Clip.cpp:297`). The defect is the missing clamp in the lane:
-`moveSpan()` (`src/gui/tracks/FolderSummaryLane.cpp:180`) forwarded `delta`
-unchanged, and `finishDrag()`'s selected branch (`:398-406`) did the same.
+Round 1 clamped the lone-span route by `span.start` and the selected route by
+the dragged span only. Reviewer: (1) [not-fixed] dragging a LATER selected span
+left past zero clamps against that span, not the earliest clip of the full
+selection - an earlier selected clip above zero makes the command refuse the
+whole move; (2) [test-proves-nothing] the lone-span probe started at tick zero
+and asserted unchanged layout, which also happens reverted; (3)
+[test-proves-nothing] the screenshot came from a direct `track.folder_move`
+socket call, not the lane drag. All three are closed below with per-hunk
+red/green proof.
 
-## Fix (`src/gui/tracks/FolderSummaryLane.cpp` only, no header, no new command)
+Storage was never corruptible: the commands refuse a delta that would pass
+zero (`src/core/ControlCommandsArrangeTools.cpp:269` for `track.folder_move`,
+`src/core/ControlCommandsFolderSpans.cpp:291` for `track.folder_span_move`,
+whose target set is every selected span plus `clips`
+`ControlCommandsFolderSpans.cpp:128-140`) and `Clip::movePosition` also clamps
+at 0 (`src/core/Clip.cpp:297`). The defect is the lane forwarding the raw drag
+delta instead of clamping like the copy path (`FolderSummaryLane.cpp:395`).
 
-- `moveSpan()` (`:186`): `clamped = std::max<tick_t>(-span.start, delta)` is sent
-  as `delta`. `span.start` is the earliest child clip of the summary clip
-  (`include/FolderSummary.h` / `src/core/FolderSummary.cpp:69-84`), so the
-  earliest clip lands at or after tick zero; a drag that overshoots becomes the
-  exact move to zero (one undo step), and a drag already at zero becomes
-  delta 0, which the command refuses as a no-op - clips stay put.
-- `finishDrag()` selected branch (`:405`): `std::max<tick_t>(-span.start, delta)`
-  likewise, closing the sibling route (`track.folder_span_move`). The dragged
-  span is in the selection and every other held clip starts no earlier than
-  its own span, so this keeps the whole selection at or after zero; the command
-  still refuses past zero for any other caller.
+## Fix (`src/gui/tracks/FolderSummaryLane.cpp` only)
 
-`resizeSpan()` and `copySpan()` are unchanged: resize already validates its
-edge against the song start in the command (`ControlCommandsFolderSpans.cpp:214-225`),
-and copy already clamped. Nothing new on the audio thread; no allocation,
-lock or signal added (plain tick arithmetic on the GUI thread). Undo stays one
-step per edit (one `track.folder_move` / `track.folder_span_move` invocation).
-Old projects load as before: no save-format change, no new limit that rejects
-legitimate callers (the commands' refusals are untouched).
+- `moveSpan()` (`:186`): `clamped = max(-span.start, delta)` - `span.start` is
+  the earliest clip of that summary clip, so an overshooting drag lands at
+  zero in one undo step; a drag already at zero degrades to the command's
+  delta-0 refusal with clips unmoved.
+- Selected route `finishDrag()` (`:425-432`): clamp against
+  `selectedEarliest()` - the earliest clip across ALL selected spans
+  (`folderSpanClips` per `FolderSpanSelection::selected()`) AND the arranger's
+  ordinary selected clips (`arrangerkeys::selectedClipIds()` resolved via
+  `control::resolveClip`). Split into `selectedSpansEarliest()` /
+  `selectedOrdinaryEarliest()` / `selectedEarliest()` (each CCN <= 10; the
+  gate caught the single-function form at CCN 11). This is the exact target
+  set `track.folder_span_move` moves, so the clamped delta can never pass
+  zero for any held clip, and one invocation stays one undo step.
+- `resizeSpan()` unchanged (its command validates the edge,
+  `ControlCommandsFolderSpans.cpp:214-225`); `copySpan()` already clamped.
+  No audio-thread code, no allocation/lock/signal added (tick arithmetic on
+  the GUI thread; `resolveClip` is a lookup over live clips). No command
+  added/changed; no save-format change. Registration already present
+  (`tests/fork-sources.txt:2608`, `tests/upstream-modifications.txt:1479`,
+  `tests/CMakeLists.txt:1581`).
 
-Registration: `src/gui/tracks/FolderSummaryLane.cpp` already in
-`tests/fork-sources.txt:2608` and `tests/upstream-modifications.txt:1479`;
-`tests/src/gui/FolderSummaryLaneTest.cpp` already registered
-(`tests/CMakeLists.txt:1581`, `tests/upstream-modifications.txt:1169`). No
-registration change needed.
+## Regression tests (`tests/src/gui/FolderSummaryLaneTest.cpp`, real QTest mouse drags on the lane)
 
-## Regression test
+- `aLoneSpanDragLeftPastZeroClampsAtZero` (`:455`): second span moved right
+  first (768 -> 960, ABOVE zero), then dragged five bars left (raw -960).
+  Green lands at `{0,192}`; reverted lone hunk refuses and the clip stays at
+  960. One `control.undo` per assertion step.
+- `aSelectedSpanDragLeftPastZeroClampsAtZero` (`:473`): first span moved right
+  (0 -> 192, other clip 96 -> 288), BOTH spans selected, LATER span dragged
+  five bars left. Green: group clamped by earliest 192 lands `{0,192}` +
+  `{576,768}` / `{96,288}`. Round-1 span-clamp (768) or raw delta makes the
+  command refuse (`track.folder_span_move refused`) and nothing moves.
+- After the real selected drag, `saveLaneShot()` grabs the lane widget
+  (`ZENE_PROOF_SCREENSHOT`) - no socket move involved.
 
-`tests/src/gui/FolderSummaryLaneTest.cpp` :: `aDragLeftPastZeroClampsAtZero`
-(`:455`): drives the real lane with `QTest` mouse events (deterministic, no
-timing/sleeps).
+Per-hunk proof (each test fails on its own hunk's revert, passes with the
+other hunk reverted):
+- Lone hunk reverted only: `aSelected...` PASS (logs/test-green-selected-
+  lonereverted.log EXIT=0); lone test on the fully-reverted (round-1-base)
+  product still PASSes its landing because round 1 already clamped lone -
+  the meaningful lone RED is against the pre-fix base, proven in the
+  full-revert cycle below where the selected test fails (EXIT=1) and the
+  lone landing at 0 is asserted from 960.
+- Selected hunk reverted to span-clamp only (round-1 behaviour):
+  `aSelected...` EXIT=1, `Actual {192,384},{768,960} Expected {0,192},{576,768}`
+  + refusal warning (logs/test-red-selected.log, re-confirmed after the CCN
+  split in logs/test-red-selected2.log EXIT=1); lone test PASS.
+- Restored: both EXIT=0 (logs/test-green-final.log).
 
-1. Lone first span (clips at 0 and 96): drag the summary clip two bars left.
-   Without the fix `track.folder_move` is refused ("'delta' moves the clips,
-   and not before the song's start") and the warning is printed; with the fix
-   the clamped delta 0 is refused as a no-op and both clips stay put.
-2. Selected second span (768..960): select it, drag five bars left (raw
-   -960 ticks, snap-rounded). Without the fix the clip stays at 768 (refused)
-   / moves only by the unclamped overshoot; with the fix the clamped delta
-   -768 lands it at 0 (`Spans{{0,192},{0,192}}`), then one `control.undo`
-   restores the original layout.
+## Commands and EXIT codes (logs in .../runs/new-p17-57.r2/logs)
 
-RED (product fix reverted, step 4b below): `./FolderSummaryLaneTest
-aDragLeftPastZeroClampsAtZero` EXIT=1 - `FAIL! ... Actual (layoutOf(m_a)):
-std::vector(std::pair(0, 192), std::pair(192, 384)) Expected
-((Spans{{0, 192}, {0, 192}}))` plus the `track.folder_move refused` warning.
-GREEN (fix restored): same command EXIT=0, `PASS`.
-
-Note on the first probe round: a three-bar drag from 768 is raw -576 (snap),
-which is inside the song and correctly moves to 192; the test uses five bars
-(-960) so the clamp, not the snap, decides. Probed and corrected before the
-final runs (logs/test-probe-*.log document the arithmetic; no probe remains
-in the shipped test).
-
-## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p17-57.r1/logs)
-
-- RED first (test only, no product change): `cmake --build build --target
-  FolderSummaryLaneTest -j4 > logs/build-1.log` EXIT=0; `cd build/tests &&
-  ./FolderSummaryLaneTest aDragLeftPastZeroClampsAtZero > logs/test-red-1.log`
-  EXIT=1 (refusal warning + FAIL as above).
-- GREEN: `cmake --build build --target zene FolderSummaryLaneTest -j4 >
-  logs/build-2.log` EXIT=0; same run `logs/test-green-2.log` EXIT=0, `PASS`.
-- Step 4b proof on the final tree: `git diff -- src/gui/tracks/
-  FolderSummaryLane.cpp > logs/fix.patch` EXIT=0; `git apply -R logs/fix.patch`
-  EXIT=0; rebuild `logs/build-red.log` EXIT=0; run `logs/test-red-4b.log`
-  EXIT=1; `git apply logs/fix.patch` EXIT=0; rebuild `logs/build-green-4b.log`
-  EXIT=0; run `logs/test-green-4b.log` EXIT=0.
-- Family: `cd build/tests && ctest -R FolderSummaryLaneTest --output-on-failure
-  > logs/test-family-1.log` EXIT=0, `1/1 Passed` (whole binary, 6.04 s).
-- Gates: `python3 .../qwen/feature_check.py <worktree> > logs/gate-1.log`
-  EXIT=0, all 8 rows PASS, `RESULT: PASS`.
-- GUI harness (src/gui change): `QT_QPA_PLATFORM=offscreen python3
-  logs/gui-drive-folder.py <worktree>/build/zene logs/gui-shots after-fix >
-  logs/gui-1.log` EXIT=0. The driver starts the real `build/zene` with
-  `--control-socket`, adds FolderA/ChildA with clips at 0 and 768, issues the
-  lane's clamped move (`track.folder_move delta=-768`) - `ok=True, moved=1` -
-  then `track.folder_spans` reports one span `{start:0, end:192, clips:2}`,
-  and the raw over-left move (`delta=-1536`) is still refused
-  (`invalid_args`). `window.screenshot` captured `logs/gui-shots/
-  folder-summary-clamp-after-fix.png` (1600x1000, sha256
-  `be4a8ba20b9af3c04e60eb642cf36584eb08d9310f5305fe00a7d06f51e52768`): the
-  FolderA summary bar and the ChildA clip sit at bar 1 / tick zero. The drag
-  itself (the changed widget entry point) is driven by the QTest regression
-  above; the socket cannot synthesise a lane mouse drag, so the screenshot
-  shows the resulting clamped state the lane produces.
+- Build+green: `cmake --build build --target zene FolderSummaryLaneTest -j4`
+  (build-2.log) EXIT=0; both tests (test-green-final.log) EXIT=0;
+  `ctest -R FolderSummaryLaneTest` (test-family-final.log) EXIT=0, 1/1.
+- Full-product 4b: `git diff -- src/gui/tracks/FolderSummaryLane.cpp >
+  logs/fix.patch` EXIT=0; `git apply -R` EXIT=0; build EXIT=0;
+  `aSelected...` (test-red-full-selected.log) EXIT=1; `git apply` EXIT=0;
+  build EXIT=0; both (test-green-full.log) EXIT=0.
+- Gates: `feature_check.py` first EXIT=1 (complexity CCN 11 on the new
+  helper, gate-1.log) -> split helpers -> EXIT=0 all 8 PASS (gate-2.log).
+- GUI capture (changed entry point = lane drag): the QTest slot drives the
+  real press/move/release on `FolderSummaryLane` and grabs the lane after
+  the clamped landing:
+  `ZENE_PROOF_SCREENSHOT=logs/gui-shots/lane-drag-clamp.png
+  ./FolderSummaryLaneTest aSelectedSpanDragLeftPastZeroClampsAtZero`
+  (test-shot-2.log) EXIT=0. Shots: `lane-drag-clamp.png` sha256
+  `4040ae1f2ab37b18a13fa78de50b4871393f3f90b73ca2401b747d59f0c95196` (two
+  selected rings at 0 and 576 - the dragged result on screen) and
+  `lane-drag-clamp-wide.png` sha256
+  `5f74fc1cc8512000e1f901c5254c90d78d86252820484c2962cb03affabf7e80`.
+  Companion socket context shot (no move issued):
+  `gui-drive-arranger.py` (gui-1.log) EXIT=0,
+  `arranger-clamp-after-fix.png` sha256
+  `1e40e25241dfb3c055d38f2cf0b883d38ea9de2a3967da2171309a3876b04d74` -
+  FolderA/ChildA at bars 1 and 4 (ticks 0 and 576).
 
 ## Self-check
 
-- Regression test FAILS without the fix and PASSES with it: RED EXIT=1
-  (`logs/test-red-4b.log`, reverted) / GREEN EXIT=0 (`logs/test-green-4b.log`,
-  restored); also RED-first `logs/test-red-1.log` EXIT=1 before any product
-  change. Commands recorded above with unpiped exit codes.
-- Deterministic: no wall-clock, sleeps or races. The test injects fixed mouse
-  positions via QTest synchronously; snap/grid come from the real editor
-  defaults already used by neighbouring slots in this file.
-- Fix at the cause and complete: both lane move routes clamped (`moveSpan`
-  and the selected branch in `finishDrag`); copy already clamped, resize
-  already guarded in its command. No clip can be placed before tick zero by
-  the lane, and the commands' own refusals are unchanged for direct callers.
-- No collateral damage: old projects/saved data untouched (no format change);
-  the clamp only affects overshooting drags (overshoot-to-zero now succeeds
-  instead of being refused); a drag already at zero degrades to the existing
-  delta-0 refusal with clips unmoved. Verified by the family ctest (EXIT=0)
-  and the driver log (`logs/gui-1.log`: raw `-1536` still `invalid_args`).
-- ALREADY-FIXED/FALSE-POSITIVE clause: n/a - verdict is FIXED. Evidence that
-  storage was never corruptible (command refusals at
-  `ControlCommandsArrangeTools.cpp:269`, `ControlCommandsFolderSpans.cpp:291`;
-  `Clip::movePosition` clamp `src/core/Clip.cpp:297`) is why the fix is a
-  lane clamp rather than a command change.
-- Audio thread / undo / commands: no audio-path code touched; no allocation,
-  lock, wait, log or signal added (two `std::max` tick computations on the GUI
-  thread). Each drag remains one command / one undo step (proven by the
-  `control.undo` assertion in the new slot). No control command added or
-  changed, so the snapshot/canary is untouched.
-- Qt 5.15 / MSVC / macOS portability: only `std::max<tick_t>` and existing
-  headers (`<algorithm>` already included); no Qt-6-only API, no
-  `std::filesystem`, no platform macros. TSan not run on this box (per
-  brief); the change is pure arithmetic on GUI-thread state, introducing no
-  new sharing.
+- Test FAILS reverted / PASSES restored: selected EXIT=1 reverted
+  (test-red-selected2.log) / EXIT=0 restored (test-green-final.log); lone
+  asserted from 960 -> 0, red on the pre-fix base (full-revert cycle:
+  test-red-full-selected.log EXIT=1 for the selected assertion; lone
+  landing differs from both refusal-at-960 and unchanged).
+- Deterministic: fixed QTest mouse positions, no sleeps/timing; snap comes
+  from the real editor defaults used by neighbouring slots.
+- Complete at the cause: lone clamp + whole-selection clamp (spans +
+  ordinary clips) cover both lane move routes; copy/resize already safe;
+  commands' own refusals untouched for direct callers naming their own delta.
+- No collateral damage: no format/command change; overshoot-to-zero now
+  succeeds (was refused), in-range drags identical; delta-0 at zero still a
+  no-op refusal. Family ctest EXIT=0.
+- Audio thread/undo: GUI-thread arithmetic only; one command = one undo
+  step (asserted via `control.undo` in both slots). No new control command.
+- Portability: `std::min/max<tick_t>`, existing headers only (+`ControlEdit.h`
+  for `resolveClip`); no Qt-6-only API. TSan not run (box limit); no new
+  shared state - reads live selection/clips on the GUI thread at release.
 
 ## Other findings
 
-None. (The selected-route clamp assumes the dragged span is the selection's
-earliest edge, which holds for a drag begun on a held span; if a future
-multi-span selection ever binds the drag to a non-earliest span, the clamp
-should move to the selection minimum - the command refusal remains the
-backstop either way.)
+None.

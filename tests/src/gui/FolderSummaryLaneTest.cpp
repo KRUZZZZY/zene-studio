@@ -450,26 +450,49 @@ private slots:
 		QVERIFY(run(QStringLiteral("clip.set_locked"), {{QStringLiteral("clip"), clip}, {QStringLiteral("locked"), false}}).ok);
 	}
 
-	//! new-p17-57: a drag left past tick zero lands at zero (one undo step) instead of being refused,
-	//! on both the lone-span route (track.folder_move) and the selected route (track.folder_span_move).
-	void aDragLeftPastZeroClampsAtZero()
+	//! new-p17-57: a lone summary clip dragged left past tick zero lands at zero (one undo step)
+	//! instead of being refused. Starts ABOVE zero (the second span, moved right first), so the
+	//! clamped landing at 0 differs from both a refusal and an unchanged layout.
+	void aLoneSpanDragLeftPastZeroClampsAtZero()
 	{
 		const Spans a = layoutOf(m_a);
 		const Spans b = layoutOf(m_b);
-		const int oneBar = static_cast<int>(viewOf(m_folder)->trackContainerView()->pixelsPerBar());
-		// Lone first clip (span starts at 0, clips at 0 and 96): two bars left clamps to delta zero.
-		const QPoint from = m_lane->spanRect(m_lane->spans()[0]).center();
-		QTest::mousePress(m_lane, Qt::LeftButton, Qt::NoModifier, from);
-		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, from - QPoint(2 * oneBar, 0));
-		QCOMPARE(layoutOf(m_a), a);
-		QCOMPARE(layoutOf(m_b), b);
-		// Selected second clip (span starts at 768): five bars left clamps to delta -768, not a refusal.
-		QTest::mouseClick(m_lane, Qt::LeftButton, Qt::NoModifier, m_lane->spanRect(m_lane->spans()[1]).center());
-		const QPoint from2 = m_lane->spanRect(m_lane->spans()[1]).center();
-		QTest::mousePress(m_lane, Qt::LeftButton, Qt::NoModifier, from2);
-		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, from2 - QPoint(5 * oneBar, 0));
+		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
+		dragLaneSpan(1, 1);
+		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {960, 1152}}));
+		dragLaneSpan(1, -5);
 		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {0, 192}}));
 		QCOMPARE(layoutOf(m_b), b);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {960, 1152}}));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(layoutOf(m_a), a);
+		QCOMPARE(layoutOf(m_b), b);
+	}
+
+	//! new-p17-57 (round 2): dragging a LATER selected span left past zero clamps against the
+	//! earliest clip of the WHOLE selection, not the dragged span. The earlier selected span sits
+	//! at 192; dragging the later span five bars left must land the group at zero (earliest 192,
+	//! later clip 768 -> 576), in one undo step. Clamping by the dragged span (768) or sending the
+	//! raw delta makes the command refuse the whole move and nothing changes.
+	void aSelectedSpanDragLeftPastZeroClampsAtZero()
+	{
+		const Spans a = layoutOf(m_a);
+		const Spans b = layoutOf(m_b);
+		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
+		dragLaneSpan(0, 1);
+		QCOMPARE(layoutOf(m_a), (Spans{{192, 384}, {768, 960}}));
+		QCOMPARE(layoutOf(m_b), (Spans{{288, 480}}));
+		QTest::mouseClick(m_lane, Qt::LeftButton, Qt::NoModifier, m_lane->spanRect(m_lane->spans()[0]).center());
+		QTest::mouseClick(m_lane, Qt::LeftButton, Qt::ShiftModifier, m_lane->spanRect(m_lane->spans()[1]).center());
+		QCOMPARE(selectedCount(), 2);
+		dragLaneSpan(1, -5);
+		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {576, 768}}));
+		QCOMPARE(layoutOf(m_b), (Spans{{96, 288}}));
+		saveLaneShot();
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(layoutOf(m_a), (Spans{{192, 384}, {768, 960}}));
+		QCOMPARE(layoutOf(m_b), (Spans{{288, 480}}));
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(layoutOf(m_a), a);
 		QCOMPARE(layoutOf(m_b), b);
@@ -482,6 +505,31 @@ private:
 	int selectedCount() const
 	{
 		return run(QStringLiteral("track.folder_spans"), {{QStringLiteral("folder"), control::trackIdOf(m_folder)}}).result.value(QStringLiteral("selected")).toArray().size();
+	}
+
+	//! Drag summary clip @a index by @a bars (real mouse press/release on the lane widget).
+	void dragLaneSpan(int index, int bars)
+	{
+		const int oneBar = static_cast<int>(viewOf(m_folder)->trackContainerView()->pixelsPerBar());
+		const QPoint from = m_lane->spanRect(m_lane->spans().at(static_cast<std::size_t>(index))).center();
+		QTest::mousePress(m_lane, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(m_lane, from + QPoint(bars * oneBar, 0));
+		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, from + QPoint(bars * oneBar, 0));
+	}
+
+	//! Capture the folder lane after the real drag above (ZENE_PROOF_SCREENSHOT; no-op otherwise).
+	void saveLaneShot()
+	{
+		const QString path = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT");
+		if (path.isEmpty()) { return; }
+		const QImage image = m_lane->grab().toImage();
+		QVERIFY2(!image.isNull(), "the folder lane grab is empty");
+		QVERIFY2(image.save(path), qPrintable(QStringLiteral("cannot save the lane shot to ") + path));
+		// Wide arranger around the lane, so the clamped geometry reads in context.
+		const QImage wide = viewOf(m_folder)->getTrackContentWidget()->grab().toImage();
+		QVERIFY2(!wide.isNull(), "the track content grab is empty");
+		const QString widePath = path.left(path.lastIndexOf(QLatin1Char('.'))) + QStringLiteral("-wide.png");
+		QVERIFY2(wide.save(widePath), qPrintable(QStringLiteral("cannot save the wide shot to ") + widePath));
 	}
 
 	//! Press at @a x on the lane and drag by @a ticks.
