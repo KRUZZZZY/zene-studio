@@ -117,24 +117,45 @@ CCN refactor; the r2 pair above is the final code.
 
 ## Self-check
 
-- Q: Did I look beyond the one file/line and cover every sibling path? A: Yes - `fromJson` is the
-  shared boundary for the command (`ControlCommandsNotePlayback.cpp:200`), project load
-  (`ArticulationMap.cpp:131-138`) and the editor's read (`ArticulationMapEditor.cpp:184`); `set()`
-  callers checked (`ArticulationRemap.cpp:99`, editor `:268`, undo lambdas) - all feed validated or
-  pre-checked entries. Evidence in the section above.
-- Q: Does the test fail without the fix and pass with it? A: Yes - RED EXIT=8 at
-  `NotePlaybackTestParts2.h(87)` (`errorKind` 0 vs `InvalidArgs` 3), GREEN EXIT=0; proven again by
-  the patch reverse/re-apply negative control (test-negctl-2.log EXIT=8, test-regreen-2.log EXIT=0)
-  on the final code.
-- Q: Any skip added? A: No. The new slot has no QSKIP/QEXPECT_FAIL; totals show `0 skipped`.
-- Q: Audio thread / undo / commands? A: No product code on the audio thread touched; no command
-  added or changed; a refused set creates no undo step (asserted indirectly: map unchanged).
-- Q: Gates? A: `feature_check.py` EXIT=0, all PASS (feature-check-2.log); `submit_check.py` result
-  recorded after commit in proof.json / session output.
-- Q: Registration? A: No new files; both edited product files were already in
-  `tests/fork-sources.txt:1069,1709`; feature-check fork-sources PASS confirms.
-- Q: GUI change? A: None under `src/gui` was edited (the editor already enforced the rule), so no
-  screenshot harness was run; the GUI test binary was rebuilt and passes in the family run.
+- ? Fails-without / passes-with, with exit codes: YES. RED (no fix): `ctest -R NotePlaybackTest`
+  EXIT=8 (test-red-1.log), `FAIL! ... errorKind Actual 0 vs Expected InvalidArgs 3` at
+  `NotePlaybackTestParts2.h(87)`, Totals 40 passed / 1 failed. GREEN (fix): EXIT=0
+  (test-regreen-2.log, and family run test-green-2.log EXIT=0). Negative control on the final code:
+  `git diff ... > fix.patch` EXIT=0, `git apply -R fix.patch` EXIT=0, build EXIT=0, ctest EXIT=8
+  (test-negctl-2.log, same assertion/totals), `git apply fix.patch` EXIT=0, build EXIT=0, ctest
+  EXIT=0 (test-regreen-2.log).
+- ? Deterministic, no timing/sleeps/races: YES. The slot drives `track.articulations_set` and
+  `ArticulationMap::load` synchronously and asserts the returned `errorKind`, the map contents and
+  the warning text - no clocks, sleeps, threads or allocation counting (the seam is the command
+  boundary itself, `ControlRegistry::invoke`, already used by every neighbouring slot).
+- ? At the cause, every caller/sibling checked: YES. `fromJson` is the single JSON boundary for the
+  command (`src/core/ControlCommandsNotePlayback.cpp:200`), project load
+  (`src/core/ArticulationMap.cpp:131-138` -> `load`:115-...) and the editor's read
+  (`src/gui/noteeditor/ArticulationMapEditor.cpp:184`); the other writers - editor `commit`
+  (`:268`, pre-checks via `nameTaken`), `ArticulationRemap.cpp:99`, undo/redo lambdas
+  (`ControlCommandsNotePlayback.cpp:225-226`) - only ever feed validated/pre-checked entries, so the
+  one check covers all paths and `indexOf` (`ArticulationMap.cpp:41-48`, unchanged) now always
+  returns the unique match. Notes address articulations by 1-based index (`at()`,
+  `InstrumentTrackNotes.cpp:280`), untouched.
+- ? No collateral damage: valid maps are unaffected (`theMapSavesAndLoadsInOrderThroughTheProjectFile`
+  and the whole family pass); the only newly refused inputs are maps whose later entry was already
+  unreachable by name. A legacy project carrying such a duplicate now loads with none plus the
+  existing "could not be read" warning (the pre-existing treatment of any malformed map) instead of
+  an ambiguous map. No limit was added for other callers: editor-generated names (incl. auto
+  "copy" names via `freeName`) are unique by construction, and undo/redo replay previously
+  validated maps.
+- ? ALREADY-FIXED / FALSE-POSITIVE evidence: NOT APPLICABLE - verdict is FIXED (real bug: accepted
+  duplicate reproduced in RED above; pre-fix acceptance at `ArticulationMap::fromJson` with no
+  name comparison, lookup at `:41-48`).
+- Registration: no new files; edited product files already listed in `tests/fork-sources.txt:1069,1709`;
+  feature-check fork-sources PASS (feature-check-2.log, EXIT=0, all PASS).
+- Audio thread / undo / commands: no audio-thread code touched (check lives on the UI/load threads);
+  no command added or changed; a refused set adds no undo step and leaves the map unchanged
+  (asserted in the slot).
+- GUI: nothing under `src/gui` edited, so no screenshot harness applies; `ArticulationMapEditorTest`
+  rebuilt and passing in the family run (test-green-2.log).
+- Skips: none added (totals show `0 skipped`; the pre-existing `QSKIP` in `ArticulationPlaybackTest`
+  is untouched and unrelated).
 
 ## Other findings
 
