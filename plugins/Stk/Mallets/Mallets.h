@@ -252,8 +252,18 @@ private:
 	std::vector<std::unique_ptr<MalletsVoicePool>> m_pools;
 
 	//! Drops retired pools with no slot in use (cluster new-p21-234);
-	//! control thread only, from the sample-rate-change slot.
+	//! control thread only: from the sample-rate-change slot and from the
+	//! queued call deleteNotePluginData() posts to this thread when the
+	//! last note releases a slot, so a retired pool is freed as soon as it
+	//! goes idle, not only at the next rate change.
 	void pruneRetiredPools();
+
+	//! A queued pruneRetiredPools() call is already on its way to this
+	//! thread; deleteNotePluginData() exchanges it so a burst of note
+	//! endings posts one prune, not one per note. Written on the render
+	//! thread (note release) and cleared at the top of
+	//! pruneRetiredPools() on this thread, hence atomic.
+	std::atomic<bool> m_prunePosted{false};
 
 public:
 #ifdef LMMS_TESTING

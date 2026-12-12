@@ -391,9 +391,11 @@ private slots:
 	//!
 	//! - after one rate change the count is 2 (the sustained note still owns
 	//!   a slot of the retired pool, so it must stay);
-	//! - after the sustained note ends and a further rate change re-prunes,
-	//!   the count is 1, not 3 - both idle retired pools are gone, leaving
-	//!   only the published pool;
+	//! - after the sustained note ends the retired pool is idle and is
+	//!   released on the control thread WITHOUT another sample-rate change
+	//!   (the release posts a queued prune to the instrument's thread; the
+	//!   test pumps that queue deterministically), so the count is 1 - only
+	//!   the published pool remains;
 	//! - a new note is voiced from the new current pool either way.
 	//!
 	//! The count is read through the production LMMS_TESTING seam in
@@ -456,23 +458,17 @@ private slots:
 		QVERIFY2(renderMalletsNote(instrument.get(), sustained, data),
 			"the sustained note lost its voice when the device changed");
 
-		// Release the note; the retired pool is idle again. The next
-		// reconfiguration must prune it, and a fresh note must render from
-		// the newest pool.
+		// Release the note; the retired pool is idle again. It must be
+		// reclaimed on the control thread WITHOUT another sample-rate
+		// change: the release path posts the prune to the instrument's
+		// thread, and draining the event queue here stands in for that
+		// thread's next iteration. A fresh note must render either way.
 		instrument->deleteNotePluginData(sustained);
 		NotePlayHandleManager::release(sustained);
-		{
-			const auto counts = instrument->malletsVoicePoolSlotsInUseForTesting();
-			QCOMPARE(counts.size(), std::size_t{2});
-			QCOMPARE(counts[0], 0);
-			QCOMPARE(counts[1], 0);
-		}
-		const sample_rate_t thirdRate = secondRate == 44100 ? 32000 : 44100;
-		device->setSampleRateForTesting(thirdRate);
-		emit engine->sampleRateChanged();
+		QCoreApplication::processEvents();
 		// The published pool plus every retired pool still serving a note:
 		// none is serving now, so only the published pool remains. Without
-		// the prune the count would be poolsAtStart + 2 here.
+		// the release-triggered prune the count would still be 2 here.
 		QCOMPARE(instrument->malletsVoicePoolCountForTesting(), poolsAtStart);
 		{
 			const auto counts = instrument->malletsVoicePoolSlotsInUseForTesting();
