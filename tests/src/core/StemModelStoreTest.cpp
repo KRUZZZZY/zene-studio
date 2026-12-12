@@ -782,6 +782,7 @@ private slots:
 		QVERIFY2(!control::stemStartJob(sourcePath, 0, DefaultStemQuality, &jobId, &job, &error),
 			"stem.job_start must refuse once the model is gone");
 		QVERIFY2(!error.isEmpty(), "the refusal must name the reason");
+		QCOMPARE(error, gone.value(QStringLiteral("error")).toString());
 		const auto jobsAfter = control::stemJobs(0, false, &found).value(
 			QStringLiteral("count")).toInt();
 		QCOMPARE(jobsAfter, jobsBefore);
