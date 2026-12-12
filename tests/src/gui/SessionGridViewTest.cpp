@@ -71,6 +71,13 @@ using namespace lmms::gui;
 namespace
 {
 
+//! QDragMoveEvent/QDragEnterEvent position: QPointF on Qt >= 6.12, QPoint on Qt 5.15 - 6.11 (cluster new-p9-420).
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+using DragPos = QPointF;
+#else
+using DragPos = QPoint;
+#endif
+
 ControlResult run(const QString& id, const QJsonObject& args = QJsonObject())
 {
 	return ControlRegistry::instance()->invoke(id, args);
@@ -641,7 +648,7 @@ private slots:
 		QMimeData mime;
 		mime.setUrls({QUrl::fromLocalFile(file)});
 
-		QDragEnterEvent enter(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragEnterEvent enter(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &enter);
 		QVERIFY(enter.isAccepted());
 		QCOMPARE(view.dropPreviewCell(), 0);
@@ -650,7 +657,7 @@ private slots:
 
 		// Cluster new-p9-420: the pointer moving over the cell (DragMove) must be accepted and keep the preview,
 		// or Qt can cancel the drag the DragEnter accepted.
-		QDragMoveEvent move(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragMoveEvent move(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &move);
 		QVERIFY2(move.isAccepted(), "DragMove over a valid audio file must be accepted");
 		QCOMPARE(view.dropPreviewCell(), 0);
@@ -662,12 +669,12 @@ private slots:
 		QFile textFile(dir.filePath(QStringLiteral("notes.txt")));
 		QVERIFY(textFile.open(QIODevice::WriteOnly));
 		textFile.close();
-		QDragMoveEvent invalidMove(QPoint(4, 4), Qt::CopyAction, &invalidMime, Qt::LeftButton, Qt::NoModifier);
+		QDragMoveEvent invalidMove(DragPos(4, 4), Qt::CopyAction, &invalidMime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &invalidMove);
 		QVERIFY(!invalidMove.isAccepted());
 		QCOMPARE(view.dropPreviewCell(), -1);
 
-		QDragMoveEvent moveAgain(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragMoveEvent moveAgain(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &moveAgain);
 		QVERIFY(moveAgain.isAccepted());
 		QCOMPARE(view.dropPreviewCell(), 0);
@@ -700,7 +707,7 @@ private slots:
 		QCOMPARE(view.dropPreviewCell(), -1);
 		QVERIFY(!cell->text().contains(QStringLiteral("Replace")));
 
-		QDragEnterEvent again(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragEnterEvent again(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &again);
 		QDropEvent drop(QPointF(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &drop);

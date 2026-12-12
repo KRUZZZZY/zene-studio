@@ -16,9 +16,11 @@ handler, which ignores it; Qt can then cancel the accepted drag and the drop pre
   MouseButtonPress/KeyPress, so DragMove reached `QWidget::eventFilter` and the QToolButton
   default `dragMoveEvent`, which ignores it.
 - `src/gui/SessionGridView.cpp:241`: cells `setAcceptDrops(true)`, so moves are delivered.
-- Qt docs (qt_documentation_search "QDragMoveEvent", Qt 6.12): QDragMoveEvent is sent while a
-  drag is in progress, QDragEnterEvent inherits from it; the widget must accept proposed
-  actions on moves to keep the drag.
+- Qt docs (qt_documentation_search "QDragMoveEvent", Qt 6.12; also 6.8.7 and 5.15.18):
+  QDragMoveEvent is sent while a drag is in progress, QDragEnterEvent inherits from it; the
+  widget must accept proposed actions on moves to keep the drag. Constructor position type:
+  `const QPoint &` on Qt 5.15 and 6.8.7, `QPointF` on Qt 6.12 (the `QPoint` overload in
+  6.12's `qevent.h` is the deprecated compat) — round 3 uses a version-conditional alias.
 
 ## Fix
 `src/gui/SessionGridDrop.cpp`: merge DragMove into the DragEnter branch. One
@@ -32,8 +34,10 @@ DragLeave/Drop, undo (`finishDrop`/`undoMark`) unchanged; GUI thread only, no re
 ## Regression test
 Extended `aDropOnAFilledCellShowsTheReplacementAndUndoes` in
 `tests/src/gui/SessionGridViewTest.cpp` (deterministic, no timing/sleeps):
-after the accepted DragEnter, send `QDragMoveEvent(QPointF(4,4), Qt::CopyAction, &mime,
-Qt::LeftButton, Qt::NoModifier)` to the cell; assert `move.isAccepted()`,
+after the accepted DragEnter, send `QDragMoveEvent(DragPos(4,4), Qt::CopyAction, &mime,
+Qt::LeftButton, Qt::NoModifier)` to the cell (round 3: `DragPos` is `QPointF` on Qt >= 6.12,
+`QPoint` below, matching the constructor signature on Qt 5.15/6.8/6.12); assert
+`move.isAccepted()`,
 `view.dropPreviewCell()==0`, "Replace kick" still shown. Negative: DragMove with a non-audio
 file (notes.txt) must be unaccepted and clear the preview; then a valid DragMove re-previews
 before the existing DragLeave/Drop flow. A `ZENE_SESSION_DROP_SHOT`-gated capture drives the
@@ -94,6 +98,32 @@ same state for the GUI harness screenshot (env unset in normal runs: no-op).
   (undoable)." and the dashed replace-preview outline on the track-1/scene-1 cell.
 - Product code and test code are unchanged from round 1 (commit `ee28f9dac`); only the
   report and the proof manifest were corrected.
+
+### Round 3 (r3 log folder; CI: QDragMoveEvent position must be QPoint on Qt 5.15/6.8)
+- Checkpoint followed literally: `src/gui/SessionGridDrop.cpp` untouched (DragMove merged
+  into the DragEnter branch at line 103, revalidates, accepts, refreshes preview). In
+  `tests/src/gui/SessionGridViewTest.cpp` added, in the anonymous namespace near the top:
+  `using DragPos = QPointF;` under `#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)`, else
+  `using DragPos = QPoint;`; used it at all three QDragMoveEvent sites and both
+  QDragEnterEvent sites; `QDropEvent(QPointF)` unchanged. Assertions unchanged.
+- API evidence: official docs for 6.8.7 and 5.15.18 both declare
+  `QDragMoveEvent(const QPoint &pos, ...)`; the installed Qt 6.12 `qevent.h` declares both
+  `const QPoint &` (deprecated compat) and `QPointF` overloads, so `DragPos` picks the
+  non-deprecated one there. Qt 5.15 headers are not installed on this box (only Qt 6.12),
+  so the 5.15 branch is verified by API inspection, not a local build.
+- Re-ran everything this session into the r3 log folder:
+  `cmake --build build --target SessionGridViewTest -j4` → EXIT=0 (`logs/build-1.log`);
+  `ctest -R SessionGridViewTest -V` → EXIT=0 (`logs/test-green-1.log`), Totals: 22 passed.
+  4b: `git diff be86a89e2f HEAD -- src/gui/SessionGridDrop.cpp > logs/fix.patch && git apply -R logs/fix.patch`
+  → EXIT=0; rebuild → EXIT=0 (`logs/build-2-revert.log`); ctest → EXIT=8
+  (`logs/test-4b-red.log`), same `move.isAccepted()` FAIL, Totals: 21 passed, 1 failed.
+  `git apply logs/fix.patch` → EXIT=0; `cmake --build build --target SessionGridViewTest zene -j4`
+  → EXIT=0 (`logs/build-3-green.log`); ctest → EXIT=0 (`logs/test-4b-green.log`), 22 passed.
+- Harness capture re-run → EXIT=0 (`logs/test-shot-run.log`); sha256
+  `01188be0a38e51f2bb2d32d36e82742913b06de493c542d872cacbd7a65447e3` (unchanged content),
+  opened and verified: "Drop to replace kick … with snare.wav (undoable)." + dashed outline.
+- Report lines updated to match the final code (Qt-docs evidence, `DragPos` in the test
+  description, and this round-3 section).
 
 ## Self-check
 - The regression test FAILS with the product change reverted and PASSES with it: 4b above —
