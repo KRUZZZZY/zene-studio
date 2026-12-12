@@ -257,16 +257,21 @@ public:
 
 	/*! 0.5.0 Q050-040 (L07): the clip this note was triggered from, so the chase check can tell a
 	 *  same-key note at the same clip-relative position in another overlapping clip apart from this
-	 *  one. Null for live-input, keyswitch and arpeggio/stacking handles, which come from no clip. */
+	 *  one. Null for live-input, keyswitch and arpeggio/stacking handles, which come from no clip.
+	 *  Only an identity tag: the handle can outlive the clip, so the pointer may dangle and must never
+	 *  be dereferenced - use originatesFrom() to ask whether a live clip is the origin. */
 	const MidiClip* clip() const
 	{
 		return m_clip;
 	}
 
-	void setClip(const MidiClip* clip)
-	{
-		m_clip = clip;
-	}
+	//! Record the originating clip and its playbackSerial() (a live clip; audio thread, no allocation).
+	void setClip(const MidiClip* clip);
+
+	/*! True when this handle was triggered from @a clip itself. Compares the serial stored by setClip()
+	 *  with the clip's own and never dereferences the stored pointer (which may dangle once the clip is
+	 *  deleted), so a clip built later at the same address is not mistaken for the origin. */
+	bool originatesFrom(const MidiClip* clip) const;
 
 	/*! Q050-040 r4: the Note::id() of the clip note this handle was triggered from (-1 for a handle that
 	 *  comes from no clip note). The handle IS a copy of the note, so its own id() is a fresh one; this
@@ -510,8 +515,11 @@ private:
 	int m_midiChannel;
 	Origin m_origin;
 
-	//! 0.5.0 Q050-040: the originating clip instance (see clip()); null outside clip playback.
+	//! 0.5.0 Q050-040: the originating clip instance (see clip()); null outside clip playback. An identity
+	//! tag only - it may dangle once the clip is deleted; m_clipSerial is what tells instances apart.
 	const MidiClip* m_clip = nullptr;
+	//! new-p15-139: the originating clip's MidiClip::playbackSerial() when setClip() ran, 0 for no clip.
+	std::uint64_t m_clipSerial = 0;
 	//! 0.5.0 Q050-040 r4: the originating clip note's Note::id(), -1 outside clip playback (see sourceNoteId()).
 	int m_sourceNoteId = -1;
 

@@ -469,6 +469,56 @@ void AudioEngine::disposePlayHandle(PlayHandle* handle, bool realtime) noexcept
 	else { delete handle; }
 }
 
+
+
+void AudioEngine::refuseStagedPlayHandle(PlayHandle* handle, LocklessListElement* staged) noexcept
+{
+	if (!RealtimeScope::isActive())
+	{
+		m_newPlayHandles.free(staged);
+		disposePlayHandle(handle, false);
+		return;
+	}
+	// Both of these releases are realtime-safe; anything else would free or delete on the audio thread.
+	if (m_sampleVoicePool != nullptr && m_sampleVoicePool->find(handle) != nullptr)
+	{
+		m_newPlayHandles.free(staged);
+		disposePlayHandle(handle, true);
+		return;
+	}
+	if (handle->handOverToOwner())
+	{
+		m_newPlayHandles.free(staged);
+		return;
+	}
+	// The element is already reserved, so parking needs no capacity and cannot fail.
+	staged->next = m_refusedPlayHandles.load(std::memory_order_relaxed);
+	while (!m_refusedPlayHandles.compare_exchange_weak(staged->next, staged,
+		std::memory_order_release, std::memory_order_relaxed))
+	{
+		// compare_exchange_weak refreshed staged->next
+	}
+}
+
+
+
+void AudioEngine::reclaimRefusedPlayHandles() noexcept
+{
+	LocklessListElement* e = m_refusedPlayHandles.exchange(nullptr, std::memory_order_acquire);
+	if (e == nullptr) { return; }
+	// A handle's destructor may touch its track (a note leaving its instrument), so keep the render out.
+	// The change lock is recursive: the removal paths already hold it.
+	requestChangeInModel();
+	while (e != nullptr)
+	{
+		LocklessListElement* const next = e->next;
+		disposePlayHandle(e->value, false);
+		m_newPlayHandles.free(e);
+		e = next;
+	}
+	doneChangeInModel();
+}
+
 static thread_local bool s_renderingThread = false;
 
 #ifdef LMMS_TESTING
@@ -569,6 +619,8 @@ AudioEngine::AudioEngine(bool renderOnly)
 		// Q050-016 round 3: free the expression-stream snapshots the render path
 		// retired (a playing handle held the last reference) - here, off it.
 		MpeStreamSnapshot::reclaimRetired();
+		// Cluster new-p17-223: dispose the handles a realtime producer parked after its bus refused them.
+		reclaimRefusedPlayHandles();
 		// Cluster new-p15-253: the single control-thread activation, free and port point
 		// (serviceAudioBusHandlesOnControlThread). The control thread is the one that may
 		// allocate and call the device.
@@ -617,6 +669,9 @@ AudioEngine::~AudioEngine()
 		m_workers[w]->wait();
 	}
 
+	// Cluster new-p17-223: the workers are joined; parked refused handles go before the voice pool and
+	// the staging list's allocator.
+	reclaimRefusedPlayHandles();
 	// The pooled bus unregisters its device port in its destructor, so it must go before the device.
 	m_sampleVoicePool.reset();
 	// Q050-277: the MIDI clock's capture sender must be done with the client (an in-flight send finished, nothing
@@ -1349,6 +1404,7 @@ void AudioEngine::clear()
 void AudioEngine::clearNewPlayHandles()
 {
 	requestChangeInModel();
+	reclaimRefusedPlayHandles();
 	for( LocklessListElement * e = m_newPlayHandles.popList(); e; )
 	{
 		PlayHandle* const handle = e->value;
@@ -1779,10 +1835,22 @@ bool AudioEngine::addPlayHandle( PlayHandle* handle )
 		|| handle->type() == PlayHandle::Type::InputMonitorHandle
 		|| handle->type() == PlayHandle::Type::SessionCellHandle || !criticalXRuns())
 	{
-		if (m_newPlayHandles.push(handle))
+		// Cluster new-p17-223: reserve the staging slot, then ask the bus. Publish only an add the bus
+		// accepted; a dropped bus edit must not leave a staged handle that the bus never lists.
+		if (LocklessListElement* const staged = m_newPlayHandles.reserve(handle))
 		{
-			handle->audioBusHandle()->addPlayHandle(handle);
-			return true;
+			if (handle->audioBusHandle()->addPlayHandle(handle))
+			{
+				m_newPlayHandles.publish(staged);
+				return true;
+			}
+			if (handle->type() == PlayHandle::Type::InputMonitorHandle)
+			{
+				m_newPlayHandles.free(staged);  // the caller keeps ownership
+				return false;
+			}
+			refuseStagedPlayHandle(handle, staged);
+			return false;
 		}
 
 		if (handle->type() == PlayHandle::Type::InputMonitorHandle)
@@ -1858,6 +1926,8 @@ void AudioEngine::topUpPlayHandleCapacityOnControlThread()
 void AudioEngine::removePlayHandle(PlayHandle * ph)
 {
 	requestChangeInModel();
+	// Cluster new-p17-223: a parked refused handle must not outlive the track this removal tears down.
+	if (!RealtimeScope::isActive()) { reclaimRefusedPlayHandles(); }
 	// check thread affinity as we must not delete play-handles
 	// which were created in a thread different than the audio engine thread
 	if (ph->affinityMatters() && ph->affinity() == QThread::currentThread())
@@ -1913,6 +1983,8 @@ void AudioEngine::removePlayHandle(PlayHandle * ph)
 void AudioEngine::removePlayHandlesOfTypes(Track * track, PlayHandle::Types types)
 {
 	requestChangeInModel();
+	// Cluster new-p17-223: a parked refused handle must not outlive the track this removal tears down.
+	if (!RealtimeScope::isActive()) { reclaimRefusedPlayHandles(); }
 	PlayHandleList::Iterator it = m_playHandles.begin();
 	while( it != m_playHandles.end() )
 	{

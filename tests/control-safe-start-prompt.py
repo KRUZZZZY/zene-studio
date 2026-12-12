@@ -17,7 +17,11 @@ can reach:
   4. without a marker there is no notice and nothing is skipped - the notice is caused by the
      crash, not by startup;
   5. the session switch the notice's "Load Plug-ins Anyway" button calls is reachable in that
-     same instance (`safestart.set_skip`), and reports back what it did.
+     same instance (`safestart.set_skip`), and reports back what it did;
+  6. (cluster gui-1211) with NO project on the command line and `openlastproject` OFF, safe
+     start still reopens the project the crash marker names - the marker's project is the
+     project safe-start loads (include/SafeStart.h), not only the recent-projects preference;
+     without a marker the same launch opens the default project.
 
 With `--active-window-proof` the crash case runs on a platform that activates windows (the
 `vnc` QPA plugin, port from ZENE_VNC_PORT) and additionally requires
@@ -102,27 +106,34 @@ def prepare(root, binary, plant_marker=True):
     return app, workspace, module, project
 
 
-def start_like_a_person(app, workspace, project, extra_env):
+def start_like_a_person(app, workspace, project, extra_env, argv_project=True):
     """The harness's own instance, started with the project on the command line - the way a
     person reopens the file an unclean exit left behind (H.start_instance fixes its argv, and
-    `zene <project>` is the product's own way to open one at startup)."""
+    `zene <project>` is the product's own way to open one at startup).
+
+    `argv_project=False` starts it the way a person relaunches after a crash: no project on
+    the command line at all, so what opens is whatever startup decides - which is exactly
+    what cluster gui-1211 is about."""
     instance = H.Instance(app, workingdir=workspace, extra_env=extra_env)
     instance._stderr = open(instance.stderr_path, "wb")
     instance._stdout = open(instance.stdout_path, "wb")
-    command = [app, "--config", instance.config_path, "--control-socket", instance.socket_path,
-               project]
+    command = [app, "--config", instance.config_path, "--control-socket", instance.socket_path]
+    if argv_project:
+        command.append(project)
     instance.process = subprocess.Popen(command, stdout=instance._stdout, stderr=instance._stderr,
                                         env=instance.env(), cwd=instance.tmp)
     H.register_instance(instance)
     return instance
 
 
-def drive(app, workspace, project, outdir, label, commands=None, extra_env=None):
+def drive(app, workspace, project, outdir, label, commands=None, extra_env=None,
+          argv_project=True):
     """Start the instance with the project, read the notice back while it is up, capture the
     arranger and the active window, then quit. Returns (log, state, shots, extra)."""
     transcript = H.Transcript()
     os.makedirs(outdir, exist_ok=True)
-    instance = start_like_a_person(app, workspace, project, extra_env or {})
+    instance = start_like_a_person(app, workspace, project, extra_env or {},
+                                   argv_project=argv_project)
     with instance:
         H.wait_for_socket(instance)
         client = H.connect(instance)
@@ -229,6 +240,37 @@ def lift_the_skip(client):
     return {"off": off, "on": on}
 
 
+def case_safe_start_reopens_the_marker_project(problems, binary, root, outdir):
+    """gui-1211: relaunched after a crash with NO project on the command line and
+    openlastproject OFF, safe start reopens the project the marker names. The harness
+    config writes no openlastproject at all, so the preference is off (the default
+    project used to open instead - Luna's observation)."""
+    app, workspace, module, project = prepare(os.path.join(root, "reopen"), binary)
+    log, state, shots, _ = drive(app, workspace, project, os.path.join(outdir, "reopen"),
+                                 "reopen", argv_project=False)
+    check(problems, "the relaunch runs safe", state.get("safe_start") is True,
+          "safe_start=%r" % state.get("safe_start"))
+    check(problems, "safe start reopens the project the crash marker names",
+          (state.get("project_path") or "").endswith("crashed.mmp"),
+          repr(state.get("project_path")))
+    check(problems, "and its third-party instance was skipped on that load",
+          module in skipped_files(state), "skipped=%r" % (skipped_files(state),))
+
+
+def case_no_marker_no_reopen(problems, binary, root, outdir):
+    """The negative control for gui-1211: the same relaunch with no crash marker opens
+    the default project, so the reopen above is caused by the marker, not by startup."""
+    app, workspace, module, project = prepare(os.path.join(root, "no-reopen"), binary,
+                                              plant_marker=False)
+    log, state, shots, _ = drive(app, workspace, project, os.path.join(outdir, "no-reopen"),
+                                 "no-reopen", argv_project=False)
+    check(problems, "an ordinary relaunch does not run safe", state.get("safe_start") is False,
+          repr(state.get("safe_start")))
+    check(problems, "and does not open the marker-named project",
+          not (state.get("project_path") or "").endswith("crashed.mmp"),
+          repr(state.get("project_path")))
+
+
 def case_the_switch_the_button_calls(problems, binary, root, outdir):
     """The button's answer is this switch: reachable, typed and reported in the same instance."""
     app, workspace, module, project = prepare(os.path.join(root, "switch"), binary)
@@ -263,6 +305,8 @@ def main(argv):
                        active_window_proof=proof)
     case_without_a_marker(problems, binary, root, outdir)
     case_the_switch_the_button_calls(problems, binary, root, outdir)
+    case_safe_start_reopens_the_marker_project(problems, binary, root, outdir)
+    case_no_marker_no_reopen(problems, binary, root, outdir)
     print()
     if problems:
         print("FAIL: %d check(s) did not hold: %s" % (len(problems), "; ".join(problems)))

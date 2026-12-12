@@ -35,6 +35,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Instrument.h"
+#include "InstrumentLayerZoneRemap.h"
 #include "InstrumentTrack.h"
 #include "MidiEvent.h"
 #include "Mixer.h"
@@ -365,17 +366,21 @@ void InstrumentLayers::loadSettings(const QDomElement& parent)
 	if (element.isNull()) { publishMix(); return; }
 	m_mix[0] = readMix(element);
 	int index = 0;
+	std::vector<int> slotOf;  // per saved entry: the slot it loaded into, or 0 when it was skipped
 	for (QDomElement entry = element.firstChildElement(QStringLiteral("layer"));
 		!entry.isNull() && index < MaxLayers; entry = entry.nextSiblingElement(QStringLiteral("layer")))
 	{
 		const QDomElement element = entry.firstChildElement(QStringLiteral("track"));
+		slotOf.push_back(0);
 		if (InstrumentTrack* track = newLayerTrack(&element))
 		{
 			adopt(track, ++index);
+			slotOf.back() = index;
 			m_mix[static_cast<std::size_t>(index)] = readMix(entry);
 		}
 	}
-	m_zones.loadSettings(element, layerCount() + 1);
+	// A skipped entry compacts the slots, so the saved zone chains are renamed to where their layers went.
+	m_zones.loadSettings(zonesWithLoadedChains(element, slotOf).documentElement(), layerCount() + 1);  // the temporary outlives the call
 	publishMix();
 }
 

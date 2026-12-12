@@ -882,7 +882,7 @@ int main( int argc, char * * argv )
 			// and an empty document is not a document: refusing here is what
 			// keeps a corrupt or truncated file from reading as a successful
 			// dump of an empty project.
-			const QString d = qUncompress( stored );
+			const QByteArray d = qUncompress( stored );
 			if( d.isEmpty() )
 			{
 				fprintf( stderr, "dump: %s is not a compressed project document\n",
@@ -890,7 +890,13 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			binaryStdout();
-			printf( "%s\n", d.toUtf8().constData() );
+			// The document IS the output: the bytes are written as they are and
+			// nothing is appended to them. printf("%s\n") added a newline of its
+			// own, so `--compress` then `--dump` returned one byte more than it
+			// was given and the v1 round trip was not the identity (cluster
+			// new-p12-122). A document that ends in '\n' keeps that '\n' because
+			// it is one of the document's bytes, not one the writer adds.
+			fwrite( d.constData(), sizeof( char ), d.size(), stdout );
 
 			return EXIT_SUCCESS;
 		}
@@ -1885,6 +1891,55 @@ int main( int argc, char * * argv )
 				crashreporter::endSession();
 				safestart::endSession();
 				return EXIT_SUCCESS;
+			}
+		}
+		// Safe start (cluster gui-1211): this launch runs safe, so the project
+		// it loads is the one the crashed session had open - the marker's
+		// project (include/SafeStart.h: "loads the project with THIRD-PARTY
+		// PLUGIN INSTANCES SKIPPED"). The open-last-project preference must
+		// not gate it: with the preference off the crashed session's project
+		// was named in the notice and then a default project opened instead.
+		// An explicit file, an import, a queued file and an offered recovery
+		// all outrank it (they are the branches above and in the condition),
+		// and a marker naming a missing file or a template falls through to
+		// the preference exactly as the recent-projects branch does. An
+		// acknowledged crash is not a safe start, so it never forces the
+		// reopen.
+		else if( safestart::safeStartActive() &&
+			!safestart::lastSession().projectPath.empty() &&
+			!recoveryFilePresent )
+		{
+			const QString crashedProject = QString::fromStdString(
+				safestart::lastSession().projectPath );
+			const QFileInfo crashedFile( crashedProject );
+
+			if( crashedFile.exists() &&
+				crashedFile.suffix().toLower() != "mpt" )
+			{
+				Engine::getSong()->loadProject( crashedProject );
+			}
+			else if( ConfigManager::inst()->
+					value( "app", "openlastproject" ).toInt() &&
+				!ConfigManager::inst()->
+					recentlyOpenedProjects().isEmpty() )
+			{
+				QString f = ConfigManager::inst()->
+						recentlyOpenedProjects().first();
+				QFileInfo recentFile( f );
+
+				if ( recentFile.exists() &&
+					recentFile.suffix().toLower() != "mpt" )
+				{
+					Engine::getSong()->loadProject( f );
+				}
+				else
+				{
+					Engine::getSong()->createNewProject();
+				}
+			}
+			else
+			{
+				Engine::getSong()->createNewProject();
 			}
 		}
 		// If enabled, open last project if there is one. Else, create

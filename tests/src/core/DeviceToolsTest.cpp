@@ -364,9 +364,74 @@ private slots:
 	//! A device saves its list through Effect::saveSettings and reads it back through loadSettings. With two
 	//! models under one key the saved value must be the first model's: the second is refused at registration.
 	void aRepeatedSaveKeyKeepsTheFirstModelsValueThroughTheDeviceSave();
+
+	//! new-p22-11: NaN compares false against every bound, so a crossover that is not a finite number would
+	//! pass the range test and be stored. rack.split refuses it, keeps the split it had and takes no undo step;
+	//! in-range frequencies still apply.
+	void aNonFiniteCrossoverIsRefused();
+
+	//! new-p22-11 (the other way in): a project element states crossovers as text, and Qt reads "nan" as a NaN
+	//! float. Loading one drops it - a NaN has no clamped value - while an out-of-range frequency keeps its clamp.
+	void aNonFiniteStoredCrossoverIsDroppedOnLoad();
 };
 
 #include "DeviceToolsTestParts1.h"
+
+void DeviceToolsTest::aNonFiniteCrossoverIsRefused() {
+	// A fresh channel, so the split starts at "none" whatever the cases before this one did.
+	const int index = Engine::mixer()->createChannel();
+	QVERIFY(index > 0);
+	Rack& rack = channel(index)->m_rack;
+	QVERIFY(rack.addChain() >= 1);
+	QCOMPARE(rack.split().mode, RackSplitMode::None);
+	ProjectJournal* journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	const int depthBefore = journal->undoDepth();
+	const QJsonObject bands{{QStringLiteral("channel"), ch(index)}, {QStringLiteral("mode"), QStringLiteral("bands")}};
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const double infinity = std::numeric_limits<double>::infinity();
+	for (const double hz : {nan, infinity, -infinity})
+	{
+		QJsonObject refused = bands;
+		refused.insert(QStringLiteral("crossovers"), QJsonArray{hz});
+		QCOMPARE(run(QStringLiteral("rack.split"), refused).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(rack.split().mode, RackSplitMode::None);
+		QCOMPARE(rack.split().crossoverCount, 0);
+		QCOMPARE(journal->undoDepth(), depthBefore);
+	}
+	// One bad frequency refuses the whole array: the 1000 before the NaN is not stored either.
+	QJsonObject mixed = bands;
+	mixed.insert(QStringLiteral("crossovers"), QJsonArray{1000.0, nan});
+	QCOMPARE(run(QStringLiteral("rack.split"), mixed).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(rack.split().crossoverCount, 0);
+	// In-range frequencies still apply, as exactly one undo step, and the undo puts the split back.
+	QJsonObject inRange = bands;
+	inRange.insert(QStringLiteral("crossovers"), QJsonArray{1000.0, 15000.0});
+	const ControlResult applied = run(QStringLiteral("rack.split"), inRange);
+	QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+	QCOMPARE(rack.split().mode, RackSplitMode::Bands);
+	QCOMPARE(rack.split().crossoverCount, 2);
+	QCOMPARE(rack.split().crossovers[0], 1000.f);
+	QCOMPARE(rack.split().crossovers[1], 15000.f);
+	QCOMPARE(journal->undoDepth(), depthBefore + 1);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(rack.split().mode, RackSplitMode::None);
+	QCOMPARE(journal->undoDepth(), depthBefore);
+}
+
+void DeviceToolsTest::aNonFiniteStoredCrossoverIsDroppedOnLoad() {
+	QDomDocument doc;
+	QDomElement element = doc.createElement(QStringLiteral("rack"));
+	element.setAttribute(QStringLiteral("split"), QStringLiteral("bands"));
+	element.setAttribute(QStringLiteral("crossovers"), QStringLiteral("nan,1000,40000"));
+	RackSplit loaded;
+	loaded.load(element);
+	QCOMPARE(loaded.mode, RackSplitMode::Bands);
+	// The NaN is dropped where it is read; 40 kHz is out of range but finite, so it keeps its clamp.
+	QCOMPARE(loaded.crossoverCount, 2);
+	QCOMPARE(loaded.crossovers[0], 1000.f);
+	QCOMPARE(loaded.crossovers[1], RackSplit::MaxCrossoverHz);
+}
 
 QTEST_MAIN(DeviceToolsTest)
 #include "DeviceToolsTest.moc"

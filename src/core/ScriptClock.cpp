@@ -3,11 +3,11 @@
  *                   bounded fire behind the `livecode.*` group (board card #708).
  *
  * See include/ScriptClock.h for where this sits and what it deliberately does
- * not touch. The one rule every function here keeps: the audio thread is never
- * on this object's path, and the only script route out of it is
- * ScriptEngine::runString - the explicit-trigger path, with the per-fire
- * instruction budget applied and restored exactly the way script.run applies
- * and restores its own `budget` argument (src/core/ControlCommandsScript.cpp).
+ * not touch. The rules every function here keeps: the audio thread is never on
+ * this object's path; pollOnce observes and queues and never runs Lua; at most
+ * one hook fire is in progress at a time, started through
+ * ScriptEngine::startRun with its per-fire budget passed as an argument; and the
+ * fires owed to the schedules go in rotation.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -325,6 +325,7 @@ bool ScriptClock::removeSchedule(const QString& id, QString* error)
 	for (std::size_t index = 0; index < m_schedules.size(); ++index)
 	{
 		if (m_schedules[index].id != id) { continue; }
+		if (m_inFlight && m_inFlightId == id) { ScriptEngine::instance()->cancelAsyncRun(); }
 		m_schedules.erase(m_schedules.begin() + static_cast<std::ptrdiff_t>(index));
 		syncTimer();
 		return true;
@@ -369,50 +370,101 @@ QString ScriptClock::newScheduleId()
 	return id;
 }
 
-void ScriptClock::runEntry(ScriptSchedule& entry, int count, qint64 pos)
-{
-	ScriptEngine* engine = ScriptEngine::instance();
-	// The budget is per fire, applied and put back the way script.run applies
-	// and puts back its own `budget` argument: an override shapes these runs
-	// and not the process, and budget 0 means "inherit what the engine holds".
-	const quint64 previous = engine->instructionBudget();
-	if (entry.budget > 0)
-	{
-		engine->setInstructionBudget(static_cast<quint64>(entry.budget));
-	}
-	for (int fired = 0; fired < count; ++fired)
-	{
-		QString error;
-		const ScriptEngine::RunResult result = engine->runString(entry.source, &error,
-			QStringLiteral("=(livecode:%1)").arg(entry.id));
-		const QStringList logs = engine->takeLogMessages();
-		entry.lastFirePos = pos;
-		entry.fires++;
-		if (result == ScriptEngine::RunResult::Ok) { continue; }
-		if (result == ScriptEngine::RunResult::Busy)
-		{
-			// Another run was already on the worker; the boundary is dropped,
-			// counted, and the schedule stays armed for the next one.
-			entry.fires--;
-			m_busySkips++;
-			continue;
-		}
-		entry.errors++;
-		// Classify the raw runString error BEFORE folding in script-controlled
-		// log lines: user log text must not masquerade as an engine failure kind.
-		entry.lastError = foldLogs(error, logs);
-		entry.lastErrorKind = errorKindFor(error);
-		if (entry.lastErrorKind == QLatin1String("budget")) { entry.budgetExceeded++; }
-	}
-	if (entry.budget > 0) { engine->setInstructionBudget(previous); }
-}
-
-void ScriptClock::fireHook(const QString& hook, int count, qint64 pos)
+void ScriptClock::queueHook(const QString& hook, int count)
 {
 	for (ScriptSchedule& entry : m_schedules)
 	{
-		if (entry.hook == hook) { runEntry(entry, count, pos); }
+		if (entry.hook != hook) { continue; }
+		const int queued = std::min(count, MaxPendingFires - entry.pending);
+		entry.pending += queued;
+		entry.pollBudgetSkips += static_cast<quint64>(count - queued);
 	}
+}
+
+std::vector<std::size_t> ScriptClock::dispatchOrder() const
+{
+	std::vector<std::size_t> order;
+	order.reserve(m_schedules.size());
+	for (const char* hook : {HookTransport, HookBar, HookBeat})
+	{
+		const QString name = QString::fromLatin1(hook);
+		for (std::size_t index = 0; index < m_schedules.size(); ++index)
+		{
+			if (m_schedules[index].hook == name) { order.push_back(index); }
+		}
+	}
+	return order;
+}
+
+void ScriptClock::startNextFire(qint64 pos)
+{
+	if (m_inFlight) { return; }
+	const std::vector<std::size_t> order = dispatchOrder();
+	const std::size_t total = order.size();
+	if (total == 0) { return; }
+	for (std::size_t step = 0; step < total; ++step)
+	{
+		const std::size_t slot = (m_cursor + step) % total;
+		ScriptSchedule& entry = m_schedules[order[slot]];
+		if (entry.pending == 0) { continue; }
+		// Busy: the fire stays owed and the cursor stays, so the next attempt
+		// offers the same schedule again.
+		if (!startFire(entry, pos)) { return; }
+		// The cursor moves after EVERY start, so a heavy schedule takes one turn.
+		m_cursor = (slot + 1) % total;
+		return;
+	}
+}
+
+bool ScriptClock::startFire(ScriptSchedule& entry, qint64 pos)
+{
+	const QString id = entry.id;
+	const bool started = ScriptEngine::instance()->startRun(entry.source,
+		QStringLiteral("=(livecode:%1)").arg(id), static_cast<quint64>(entry.budget),
+		[this, id, pos](const ScriptEngine::AsyncRunResult& result) { onFireDone(id, pos, result); });
+	if (!started)
+	{
+		m_busySkips++;
+		return false;
+	}
+	entry.pending--;
+	m_inFlight = true;
+	m_inFlightId = id;
+	return true;
+}
+
+void ScriptClock::onFireDone(const QString& id, qint64 pos, const ScriptEngine::AsyncRunResult& result)
+{
+	m_inFlight = false;
+	m_inFlightId.clear();
+	// The schedule may have been removed or edited while the fire ran: find it
+	// by id, and record nothing when it is gone.
+	for (ScriptSchedule& entry : m_schedules)
+	{
+		if (entry.id != id) { continue; }
+		entry.lastFirePos = pos;
+		entry.fires++;
+		if (result.result == ScriptEngine::RunResult::Ok) { break; }
+		entry.errors++;
+		// Classify the raw error BEFORE folding in script-controlled log lines:
+		// user log text must not masquerade as an engine failure kind.
+		entry.lastError = foldLogs(result.error, result.logs);
+		entry.lastErrorKind = errorKindFor(result.error);
+		if (entry.lastErrorKind == QLatin1String("budget")) { entry.budgetExceeded++; }
+		break;
+	}
+	startNextFire(m_pos);
+}
+
+void ScriptClock::shutdown()
+{
+	if (m_timer != nullptr) { m_timer->stop(); }
+	for (ScriptSchedule& entry : m_schedules) { entry.pending = 0; }
+	if (!m_inFlight) { return; }
+	// Only now is the engine reached: instance() would otherwise construct it.
+	ScriptEngine* engine = ScriptEngine::instance();
+	engine->cancelAsyncRun();
+	engine->waitForAsyncRun();
 }
 
 void ScriptClock::pollOnce()
@@ -437,11 +489,12 @@ void ScriptClock::pollOnce()
 
 	if (events.playEdge || events.stopEdge)
 	{
-		fireHook(QString::fromLatin1(HookTransport),
-			(events.playEdge ? 1 : 0) + (events.stopEdge ? 1 : 0), pos);
+		queueHook(QString::fromLatin1(HookTransport),
+			(events.playEdge ? 1 : 0) + (events.stopEdge ? 1 : 0));
 	}
-	if (events.bars > 0) { fireHook(QString::fromLatin1(HookBar), events.bars, pos); }
-	if (events.beats > 0) { fireHook(QString::fromLatin1(HookBeat), events.beats, pos); }
+	if (events.bars > 0) { queueHook(QString::fromLatin1(HookBar), events.bars); }
+	if (events.beats > 0) { queueHook(QString::fromLatin1(HookBeat), events.beats); }
+	startNextFire(pos);
 }
 
 QJsonObject ScriptClock::stateJson() const
@@ -455,6 +508,8 @@ QJsonObject ScriptClock::stateJson() const
 	out.insert(QStringLiteral("next_bar_ticks"), m_grid.nextBar());
 	out.insert(QStringLiteral("next_beat_ticks"), m_grid.nextBeat());
 	out.insert(QStringLiteral("count"), static_cast<qint64>(m_schedules.size()));
+	out.insert(QStringLiteral("in_flight"), m_inFlight);
+	out.insert(QStringLiteral("in_flight_id"), m_inFlightId);
 
 	QJsonArray schedules;
 	quint64 fires = 0;
@@ -470,6 +525,8 @@ QJsonObject ScriptClock::stateJson() const
 		one.insert(QStringLiteral("fires"), static_cast<qint64>(entry.fires));
 		one.insert(QStringLiteral("errors"), static_cast<qint64>(entry.errors));
 		one.insert(QStringLiteral("budget_exceeded"), static_cast<qint64>(entry.budgetExceeded));
+		one.insert(QStringLiteral("poll_budget_skips"), static_cast<qint64>(entry.pollBudgetSkips));
+		one.insert(QStringLiteral("pending_fires"), entry.pending);
 		one.insert(QStringLiteral("last_fire_ticks"), entry.lastFirePos);
 		one.insert(QStringLiteral("last_error"), entry.lastError);
 		one.insert(QStringLiteral("last_error_kind"), entry.lastErrorKind);

@@ -620,15 +620,23 @@ void MainWindow::finalize()
 	// already resolves; see tests/agent-surface-gate.py).
 	//
 	// telemetry.consent declares `requires: display, human`, so the registry
-	// refuses it for any unattended caller before the handler runs: an agent can
+	// refuses it for any automated caller before the handler runs: an agent can
 	// read the telemetry state with telemetry.status but can never consent on
-	// the user's behalf, and can never open a modal screen nobody is there to
-	// answer.
+	// the user's behalf. The direct menu call bypasses that refusal (the
+	// browseHelp arrangement): a person clicked, and the handler refuses only
+	// where no display exists to answer the screen.
 	telemetryAction->setProperty( "controlCommand", QStringLiteral( "telemetry.consent" ) );
-	connect( telemetryAction, &QAction::triggered, this, [] {
-		openTelemetryConsentScreen();
+	connect( telemetryAction, &QAction::triggered, this, [this] {
+		const ControlResult opened = openTelemetryConsentScreen();
+		if (!opened.ok)
+		{
+			// The screen stays refused only on a display-less run; say so on the
+			// status bar, as dispatchShellCommand does, instead of closing the
+			// menu on nothing. Never a modal box: this code also runs there.
+			statusBar()->showMessage( tr( "Could not run telemetry.consent: %1" ).arg( opened.errorMessage ), 8000 );
+		}
 	} );
-#endif
+#endif // ZENE_TELEMETRY_ENABLED
 
 	// The header's project and metronome buttons. Each names the command it implements
 	// (M3.2), and the window switches that used to sit beside them are the footer's now.

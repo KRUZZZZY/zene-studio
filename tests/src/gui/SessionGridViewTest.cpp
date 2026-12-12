@@ -261,6 +261,124 @@ private slots:
 		run(QStringLiteral("session.stop_all"));
 	}
 
+	/*! cluster new-p15-201: Enter is the two halves of one press. A Gate cell launches while the key is
+	 *  down and lets go when it comes up, as it does under the mouse, so a held mode plays for the whole
+	 *  hold; one click() - a press and a release in the same event - could never hold one. Auto-repeat of
+	 *  either half is swallowed, and the mouse keeps both of its own. */
+	void enterHoldsACellUntilTheKeyComesUp()
+	{
+		// Puts the cell and the session back even when an assertion leaves the test early.
+		struct GateRestorer
+		{
+			~GateRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("gate"));
+
+		SessionGridView view;
+		view.refresh();
+		QToolButton* cell = view.cellButton(0, 0);
+		QVERIFY(cell != nullptr);
+		QSignalSpy pressed(cell, &QToolButton::pressed);
+		QSignalSpy released(cell, &QToolButton::released);
+
+		QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &down);
+		QVERIFY2(pressed.count() == 1, "one Enter press should press the cell once");
+		QVERIFY2(released.count() == 0, "the cell let go while Enter was still held: no Gate or Repeat cell can be held");
+
+		// The auto-repeat of a held key is the same press: not a second one, and never a release.
+		QKeyEvent again(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &again);
+		QCOMPARE(pressed.count(), 1);
+		QCOMPARE(released.count(), 0);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);  // held: the engine plays this column
+
+		QKeyEvent up(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &up);
+		QCOMPARE(released.count(), 1);
+		QCOMPARE(pressed.count(), 1);
+		QKeyEvent upAgain(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &upAgain);
+		QCOMPARE(released.count(), 1);  // the auto-repeat release is not a second release
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+
+		// The mouse keeps its own two halves: the other path into the same commands.
+		QTest::mousePress(cell, Qt::LeftButton);
+		QCOMPARE(pressed.count(), 2);
+		QCOMPARE(released.count(), 1);
+		QTest::mouseRelease(cell, Qt::LeftButton);
+		QCOMPARE(released.count(), 2);
+	}
+
+	/*! Cluster new-p15-201, round 2: the cell Enter pressed is the one let go, wherever the focus is by the
+	 *  time the key comes up. A release sent to whatever cell has the focus would leave the launched one
+	 *  playing for good; losing the focus, and a rebuild that replaces every button, take the key-up away
+	 *  the same way, so each of those lets go of the held cell as well - once. */
+	void enterReleasesTheHeldCellWhereverTheFocusWent()
+	{
+		// Puts the cell, the mode and the grid back even when an assertion leaves the test early.
+		struct HeldRestorer
+		{
+			~HeldRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+				run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		SessionGridView view;
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.refresh();
+		QToolButton* gate = view.cellButton(0, 0);
+		QToolButton* next = view.cellButton(1, 0);
+		QVERIFY(gate != nullptr && next != nullptr);
+		QSignalSpy gateReleased(gate, &QToolButton::released);
+		QSignalSpy nextReleased(next, &QToolButton::released);
+		QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+
+		// Held on (0,0), then Right moves the focus to (1,0): the cell that lets go is the one that launched.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QCOMPARE(gateReleased.count(), 0);
+		QTest::keyClick(gate, Qt::Key_Right);
+		QTRY_VERIFY(next->hasFocus());
+		QVERIFY2(gateReleased.count() == 1, "the cell Enter pressed was not let go when the focus moved");
+		QCOMPARE(nextReleased.count(), 0);  // the newly focused cell was never held
+		QApplication::sendEvent(next, &release);  // the real key-up lands on the cell that has the focus now
+		QCOMPARE(gateReleased.count(), 1);  // and is not a second release of the launched cell
+		QCOMPARE(nextReleased.count(), 0);  // nor a release of a cell that never launched
+
+		// Focus lost to a control outside the grid: the key-up can no longer arrive, so the held cell lets go.
+		next->setFocus();
+		QApplication::sendEvent(next, &press);
+		QCOMPARE(nextReleased.count(), 0);
+		view.sceneButton(0)->setFocus();
+		QTRY_VERIFY(view.sceneButton(0)->hasFocus());
+		QVERIFY2(nextReleased.count() == 1, "the held cell was not let go when the focus left the grid");
+
+		// A rebuild replaces every button: the held cell lets go there too, and the clip really stops.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 3}}).ok);
+		view.refresh();  // the grid is another size: rebuild
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+	}
+
 	void theGridLaunchesAndStopsWhatTheSocketReports()
 	{
 		SessionGridView view;

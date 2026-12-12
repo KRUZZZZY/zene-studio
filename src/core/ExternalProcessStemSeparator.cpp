@@ -237,6 +237,10 @@ StemSeparator::Status ExternalProcessStemSeparator::separate(const SampleBuffer&
 	StemSet& out,
 	QString& error)
 {
+	// The caller may hand in the StemSet of an earlier run (StemSeparator.h). Only
+	// Success promises a full set, and every refusal below returns before readStems()
+	// has filled all NumStems entries, so nothing from that run may survive here.
+	out.fill(nullptr);
 	if (m_python.isEmpty())
 	{
 		// Deferred discovery: the constructor must stay cheap (it can run on the

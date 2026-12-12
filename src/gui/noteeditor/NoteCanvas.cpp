@@ -278,6 +278,12 @@ bool NoteCanvas::onStartHandle(const Note& note, const QPoint& pos) const
 void NoteCanvas::resizeEvent(QResizeEvent*)
 {
 	m_state.grid.setViewport(width(), height());
+	// gui-1211: layout can give the canvas its usable size after the editor's own resize check
+	// ran (the parent is resized before its children are laid out), leaving a clip opened on a
+	// small canvas unfitted at the default rows. Retry the deferred fit now that we are sized;
+	// fitIfPending is a no-op without a pending fit or below its size floor, and an explicit
+	// zoom (setZoom) has already cleared the flag, so it cannot resurrect a cancelled fit.
+	m_editor->fitIfPending();
 }
 
 void NoteCanvas::paintEvent(QPaintEvent* event)
