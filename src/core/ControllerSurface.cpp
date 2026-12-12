@@ -39,6 +39,42 @@
 namespace lmms
 {
 
+namespace
+{
+
+//! Every live AutomatableModel in the open project answering to
+//! \a targetName, in breadth-first order. The walk resolveTarget() has
+//! always made, collecting rather than stopping at the first match so a
+//! caller can tell "one", "none" and "ambiguous" apart.
+QVector<AutomatableModel*> modelsNamed(const QString& targetName)
+{
+	QVector<AutomatableModel*> result;
+	if (targetName.isEmpty())
+	{
+		return result;
+	}
+	Song* song = Engine::getSong();
+	if (song == nullptr)
+	{
+		return result;
+	}
+	QList<QObject*> queue;
+	queue.append(song);
+	while (!queue.isEmpty())
+	{
+		QObject* obj = queue.takeFirst();
+		auto* am = dynamic_cast<AutomatableModel*>(obj);
+		if (am != nullptr && am->fullDisplayName() == targetName)
+		{
+			result.append(am);
+		}
+		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
+	}
+	return result;
+}
+
+} // namespace
+
 QJsonObject ControllerTemplateBinding::toJson() const
 {
 	QJsonObject obj;
@@ -170,6 +206,16 @@ int ControllerSurface::applyTemplate(const QString& name)
 		return 0;
 	}
 
+	// Ambiguous target names refuse the whole template before anything is
+	// bound (cluster new-p17-268): two bindings for one name resolving to
+	// the first matching model would let the later one replace the earlier
+	// on that model - setControllerConnection() deletes the connection it
+	// replaces - while the count below reported both as bound.
+	if (!ambiguousTemplateTargets(t).isEmpty())
+	{
+		return 0;
+	}
+
 	int created = 0;
 	for (const auto& b : t.bindings)
 	{
@@ -262,29 +308,41 @@ QVector<ControllerTemplateBinding> ControllerSurface::currentBindings() const
 
 AutomatableModel* ControllerSurface::resolveTarget(const QString& targetName) const
 {
-	if (targetName.isEmpty())
+	// A display name is not an identity: when two live controls answer to
+	// the same name there is no right first match, so an ambiguous name
+	// resolves to nothing (the caller refuses it, by name, rather than
+	// binding whichever control the walk happened to meet first).
+	const QVector<AutomatableModel*> matches = modelsNamed(targetName);
+	return matches.size() == 1 ? matches.first() : nullptr;
+}
+
+int ControllerSurface::countTargetMatches(const QString& targetName) const
+{
+	return modelsNamed(targetName).size();
+}
+
+QStringList ControllerSurface::ambiguousTemplateTargets(const ControllerTemplate& loaded) const
+{
+	QStringList names;
+	for (const ControllerTemplateBinding& binding : loaded.bindings)
 	{
-		return nullptr;
+		names.append(binding.targetName);
 	}
-	Song* song = Engine::getSong();
-	if (song == nullptr)
+
+	QStringList ambiguous;
+	for (const QString& name : names)
 	{
-		return nullptr;
-	}
-	// Breadth-first search over the QObject tree starting at the song.
-	QList<QObject*> queue;
-	queue.append(song);
-	while (!queue.isEmpty())
-	{
-		QObject* obj = queue.takeFirst();
-		auto* am = dynamic_cast<AutomatableModel*>(obj);
-		if (am != nullptr && am->fullDisplayName() == targetName)
+		if (name.isEmpty() || ambiguous.contains(name))
 		{
-			return am;
+			continue;
 		}
-		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
+		const int inProject = countTargetMatches(name);
+		if (inProject > 0 && (names.count(name) > 1 || inProject > 1))
+		{
+			ambiguous.append(name);
+		}
 	}
-	return nullptr;
+	return ambiguous;
 }
 
 } // namespace lmms

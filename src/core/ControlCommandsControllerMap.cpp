@@ -66,8 +66,23 @@ AutomatableModel* parameterOf(const QJsonObject& args, ControlResult* error)
 	AutomatableModel* model = ControllerSurface::instance().resolveTarget(name);
 	if (model == nullptr)
 	{
-		*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no parameter named '%1' (give track + parameter, "
-			"or the name controller.surface_state shows)").arg(name));
+		// resolveTarget() answers nullptr for an ambiguous name as well as
+		// for an absent one; the two refusals say different things, and
+		// "no parameter named" for a name two parameters share would send
+		// the caller looking for a parameter that is plainly there.
+		const int matches = ControllerSurface::instance().countTargetMatches(name);
+		if (matches > 1)
+		{
+			*error = ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("the name '%1' is ambiguous: %2 parameters in this project "
+					"share it, so naming it cannot pick one; give track + parameter instead")
+					.arg(name).arg(matches));
+		}
+		else
+		{
+			*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no parameter named '%1' (give track + parameter, "
+				"or the name controller.surface_state shows)").arg(name));
+		}
 	}
 	return model;
 }
