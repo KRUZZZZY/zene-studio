@@ -48,9 +48,12 @@ QString inputStatus(const audioio::Destination& destination, const DeviceChannel
 {
 	if (destination.none()) { return QStringLiteral("none"); }
 	if (destination.start + destination.width > device.inputs) { return QStringLiteral("beyond_device"); }
+	if (device.capture) { return QStringLiteral("ok"); }
 	// Without an open capture device the return reads the engine's stereo input bus, which only a backend
-	// that feeds it (the Dummy's loopback, say) fills.
-	return device.capture ? QStringLiteral("ok") : QStringLiteral("stereo_bus");
+	// that feeds it (the Dummy's loopback, say) fills. A bus nothing has fed since the device start -
+	// every backend that never pushes input - carries silence, so the route is no_capture, not a bus
+	// that receives signal (cluster new-p8-78).
+	return device.stereoBus ? QStringLiteral("stereo_bus") : QStringLiteral("no_capture");
 }
 
 } // namespace
@@ -70,6 +73,13 @@ DeviceChannels deviceChannels()
 	const AudioInputPath::Live live = AudioInputPath::live();
 	out.capture = live.open && live.channels > 0;
 	out.inputs = out.capture ? live.channels : AudioInputPath::DefaultChannels;
+	// The stereo bus counts as fed once input frames have been drained since the
+	// device start (inputStreamStarted; reset by every device start) - the same
+	// fact render.realtime's refusal already reads. It needs no backend name:
+	// whatever pushed the frames - the Dummy loopback, a backend that feeds the
+	// bus without publishing a capture - has fed it, and a backend that never
+	// pushes input has not.
+	out.stereoBus = engine != nullptr && engine->inputStreamStarted();
 	return out;
 }
 

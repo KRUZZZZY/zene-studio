@@ -71,6 +71,13 @@ struct DeviceChannels
 	bool multichannel = false;
 	int inputs = 0;          //!< the inputs it delivers: the capture's channels, or the stereo bus's two
 	bool capture = false;    //!< a capture device is open
+	//! No capture open, but the engine's stereo input bus has been fed since the
+	//! device start (AudioEngine::inputStreamStarted): frames were pushed and a
+	//! period rendered them - the Dummy loopback path, or a backend that feeds
+	//! the bus without publishing a capture. False on every backend that never
+	//! pushes input: its bus carries silence, so an input route on it is not
+	//! available (cluster new-p8-78).
+	bool stereoBus = false;
 };
 
 DeviceChannels deviceChannels();
@@ -80,8 +87,10 @@ audioio::Setup currentSetup();
 /*! A routing target as a reply: its label (a bus name where one matches), its channels, and whether the
  *  device can carry it - "ok", "none", "beyond_device" (the device opened fewer channels: raise the
  *  count with audio.io_setup and reopen the device) or "stereo_backend" (this backend opens a stereo
- *  pair only; the route plays nowhere). @a inputs reads it against the inputs instead (then "no_capture"
- *  when nothing captures). */
+ *  pair only; the route plays nowhere). @a inputs reads it against the inputs instead: "ok" when a
+ *  capture device is open, "stereo_bus" when the engine's stereo input bus has been fed with no
+ *  capture open (the Dummy's loopback, say), and "no_capture" when nothing feeds an input - that
+ *  route receives no signal and is not available. */
 QJsonObject destinationJson(const audioio::Destination& destination, const audioio::Setup& setup,
 	const DeviceChannels& device, bool inputs = false);
 
