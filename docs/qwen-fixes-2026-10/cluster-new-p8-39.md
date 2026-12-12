@@ -13,18 +13,25 @@ previously selected notes when `additive:true`. So with note A selected and a
 filter matching only note B, the actual selection (flags and store) was A+B but
 the reply listed only B.
 
-Fix (`src/core/ControlCommandsNoteShape.cpp:470-526`):
+Fix (`src/core/ControlCommandsNoteShape.cpp:499-516`; net +1 code line, file
+at exactly the 500-code-line gate limit, see below):
 
-- New helper `selectedIds` (`:471-479`) returns the ids of notes whose selection
-  flag is set, in clip order — the same way the sibling `note.select` reports
-  its resulting selection (`src/core/ControlCommandsNoteSelect.cpp:54-62,129-143`).
-- `selectWhere` now sets the flags/store exactly as before (retained additive
-  notes in `wanted` at `:502`, hits/group-mates flagged at `:511-515`,
-  `control::selectNotes` at `:519`), then builds `selected` from the resulting
-  flags (`:523`) instead of from the hit list.
-- `matched` (direct filter-hit count, `:507-508`), `previous`, the store write
-  and the no-checkpoint view-state behaviour are unchanged. Non-additive calls
-  clear the flags first (`:504`), so their `selected` is unchanged.
+- After `matchedCount` is captured from the direct hits (`:497`) and the hits
+  are group-expanded (`:498`), the retained additive positions in `wanted`
+  are appended to `matched` (`:504`), sorted (existing line, now `:505`) and
+  de-duplicated with `std::unique` (`:506`). The existing loop then flags
+  every position in that merged list and builds `selected` from it — so
+  `selected` is the whole resulting selection (retained previous notes +
+  hits + their group mates), in clip order.
+- The loop's now-redundant `wanted.contains` append is gone, and the merged
+  list itself is handed to `control::selectNotes(clipId, *clip, matched)`
+  (`:516`), so the reply, the flags and the store all describe the same set.
+- `matched` (direct filter-hit count), `previous`, the store write and the
+  no-checkpoint view-state behaviour are unchanged. Non-additive calls leave
+  `wanted` empty (`:491` only fills it when additive) and clear the flags
+  first (`:493`), so their `selected` is unchanged. This matches the sibling
+  `note.select`, which reports its resulting (not requested-only) selection
+  (`src/core/ControlCommandsNoteSelect.cpp:129-143`).
 
 Regression test `select_whereAdditiveReportsTheWholeResultingSelection` in
 `tests/src/core/NoteShapeValidationTest.cpp:423-461`: note at index 2 selected,
@@ -56,16 +63,36 @@ command was run unpiped with output redirected to the named log.
 | 12 | With fix: `ctest -R '^NoteShapeValidationTest$' --output-on-failure > .../logs/test-5-restored.log 2>&1; echo EXIT=$?` | test-5-restored.log | 0 |
 | 13 | `ctest -R '^(NoteShapeValidationTest\|NoteEditingCommandsTest\|NoteSelectionIdentityTest)$' --output-on-failure > .../logs/test-6-family-restored.log 2>&1; echo EXIT=$?` | test-6-family-restored.log | 0 |
 | 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p8-39 > .../logs/feature-check-1.log 2>&1; echo EXIT=$?` | feature-check-1.log | 0 |
+| 15 | `bash tests/file-length-gate.sh --check > .../logs/file-length-check-1.log 2>&1; echo EXIT=$?` — first implementation reached 507 code lines (base 499), gate FAIL; restructured to the compact merge above | file-length-check-1.log | 1 |
+| 16 | `bash tests/file-length-gate.sh --check > .../logs/file-length-check-2.log 2>&1; echo EXIT=$?` — `src/core/ControlCommandsNoteShape.cpp` now 500 code lines, `PASS (check mode: no regressions)` | file-length-check-2.log | 0 |
+| 17 | `cmake --build build --target zene NoteShapeValidationTest -j4 > .../logs/build-6-green2.log 2>&1; echo EXIT=$?` then `ctest -R '^NoteShapeValidationTest$' --output-on-failure > .../logs/test-7-green2.log 2>&1; echo EXIT=$?` (from `build/tests`) | build-6-green2.log, test-7-green2.log | 0, 0 |
+| 18 | `git diff be86a89e2 -- src/core/ControlCommandsNoteShape.cpp > .../logs/fix.patch; echo EXIT=$?` then `git apply -R .../logs/fix.patch; echo EXIT=$?`; rebuild `build-7-reverted2.log` (0); `ctest -R '^NoteShapeValidationTest$' --output-on-failure > .../logs/test-8-reverted2.log 2>&1; echo EXIT=$?` | test-8-reverted2.log | 0, 0, **8** |
+| 19 | `git apply .../logs/fix.patch; echo EXIT=$?`; rebuild `build-8-restored2.log` (0); `ctest -R '^NoteShapeValidationTest$' --output-on-failure > .../logs/test-9-restored2.log 2>&1; echo EXIT=$?` | test-9-restored2.log | 0, 0 |
+| 20 | `ctest -R '^(NoteShapeValidationTest\|NoteEditingCommandsTest\|NoteSelectionIdentityTest)$' --output-on-failure > .../logs/test-10-family2.log 2>&1; echo EXIT=$?` (from `build/tests`) | test-10-family2.log | 0 |
+| 21 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p8-39 > .../logs/feature-check-3.log 2>&1; echo EXIT=$?` — intermediate merge-loop shape: `FAIL complexity lmms::selectWhere CCN 11`; restructured to the branch-free append/sort/unique merge above (also dropping the loop's redundant contains-append) | feature-check-3.log | 1 |
+| 22 | `cmake --build build --target zene NoteShapeValidationTest -j4 > .../logs/build-9-green3.log 2>&1; echo EXIT=$?` then `ctest -R '^NoteShapeValidationTest$' --output-on-failure > .../logs/test-11-green3.log 2>&1; echo EXIT=$?` (from `build/tests`) | build-9-green3.log, test-11-green3.log | 0, 0 |
+| 23 | `git diff be86a89e2 -- src/core/ControlCommandsNoteShape.cpp > .../logs/fix.patch; echo EXIT=$?` then `git apply -R .../logs/fix.patch; echo EXIT=$?`; rebuild `build-10-reverted3.log` (0); `ctest -R '^NoteShapeValidationTest$' --output-on-failure > .../logs/test-12-reverted3.log 2>&1; echo EXIT=$?` | test-12-reverted3.log | 0, 0, **8** |
+| 24 | `git apply .../logs/fix.patch; echo EXIT=$?`; rebuild `build-11-restored3.log` (0); `ctest -R '^NoteShapeValidationTest$' --output-on-failure > .../logs/test-13-restored3.log 2>&1; echo EXIT=$?` | test-13-restored3.log | 0, 0 |
+| 25 | `ctest -R '^(NoteShapeValidationTest\|NoteEditingCommandsTest\|NoteSelectionIdentityTest)$' --output-on-failure > .../logs/test-14-family3.log 2>&1; echo EXIT=$?` (from `build/tests`) | test-14-family3.log | 0 |
+| 26 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p8-39 > .../logs/feature-check-4.log 2>&1; echo EXIT=$?` | feature-check-4.log | 0 |
 
-RED evidence (test-1-red.log, also test-4-reverted.log):
+RED evidence (test-1-red.log, test-4-reverted.log, test-8-reverted2.log and,
+for the final branch-free merge implementation, test-12-reverted3.log):
 `FAIL! NoteShapeValidationTest::select_whereAdditiveReportsTheWholeResultingSelection()`
 Actual `selected`: `QJsonArray(["note-106"])` (only the hit);
 Expected: `QJsonArray(["note-106","note-110"])` (hit + retained).
 
-GREEN evidence (test-2-green.log, test-5-restored.log): all slots pass;
-family run (test-3-family.log, test-6-family-restored.log): 3/3 CTest tests pass.
+GREEN evidence (test-2-green.log, test-5-restored.log, test-7-green2.log,
+test-9-restored2.log, test-11-green3.log, test-13-restored3.log): all slots pass;
+family runs (test-3-family.log, test-6-family-restored.log, test-10-family2.log,
+test-14-family3.log): 3/3 CTest tests pass.
 
-Gate evidence (feature-check-1.log): `fork-sources PASS`, `all-sources-reproduce PASS`,
+Gate evidence (feature-check-4.log, `RESULT: PASS`, exit 0 — the final run;
+feature-check-1.log and feature-check-2.log also passed on earlier shapes, and
+feature-check-3.log records the intermediate CCN 11 failure that prompted the
+branch-free merge; file-length-check-2.log, exit 0, at exactly 500 code lines
+for `src/core/ControlCommandsNoteShape.cpp`):
+`fork-sources PASS`, `all-sources-reproduce PASS`,
 `no-upstream-regression PASS`, `check-namespace PASS`, `no-tautology PASS`,
 `doc-figures PASS`, `complexity PASS (no new item)`, `file-length PASS (no new item)`,
 `RESULT: PASS`, exit 0. Both changed files were already registered in
@@ -74,12 +101,40 @@ Gate evidence (feature-check-1.log): `fork-sources PASS`, `all-sources-reproduce
 
 ## Self-check
 
+Answers to the submit-check ASK items, with evidence:
+
+1. Regression test fails without the fix and passes with it: RED exit 8 in
+   test-1-red.log / test-4-reverted.log / test-8-reverted2.log /
+   test-12-reverted3.log (product patch reverted via `git apply -R fix.patch`,
+   rebuilt, ctest run from `build/tests`); GREEN exit 0 in test-2-green.log /
+   test-5-restored.log / test-7-green2.log / test-9-restored2.log /
+   test-11-green3.log / test-13-restored3.log (patch re-applied, rebuilt).
+2. Deterministic: the test drives the real `note.select_where` command
+   synchronously through `ControlRegistry::invoke` on an in-memory clip; no
+   sleeps, no wall clock, no audio rendering, no races. The only injected
+   state is `notes()[2]->setSelected(true)` before the call.
+3. Fix at the cause and complete: the cause was `selected` being built from
+   the hit list while `wanted`/the store included retained additive notes.
+   The merge at `src/core/ControlCommandsNoteShape.cpp:504-506` makes the built
+   list, the flags and the store agree. Siblings checked: `note.select`
+   already reports its resulting selection (kept consistent); a search for
+   other `additive` selection paths found only this handler; group-mate
+   expansion still comes from `withGroupMates` before the merge and is
+   covered by `select_whereBringsAlongGroupMates` (still passing).
+4. No collateral damage: no project/saved data is written by this view-state
+   command and nothing about loading changed; no limit or check was added
+   anywhere (the only added code line merges already-validated indices);
+   non-additive behaviour is asserted unchanged in the new test and by the
+   existing slots. The file-length gate passes at exactly 500 code lines
+   (file-length-check-2.log, exit 0) — no baseline was re-anchored.
+5. ALREADY-FIXED/FALSE-POSITIVE branch: not applicable — verdict is FIXED;
+   the pre-fix code is cited at the top of this report.
+
 - Realtime/audio thread: no. The change is in a control-command handler
-  (`selectWhere`), runs on the control thread, and adds one pass over the
-  clip's notes building a `QJsonArray` — the same work the old reply-building
-  loop already did per hit. Nothing on the audio thread changed.
+  (`selectWhere`), runs on the control thread, and adds an append/sort/unique
+  over the already-retained `wanted` indices. Nothing on the audio thread changed.
 - Undo: unchanged. `note.select_where` is view state with no checkpoint
-  (`src/core/ControlCommandsNoteShape.cpp:481`); no undo step is added or removed.
+  (`src/core/ControlCommandsNoteShape.cpp:470`); no undo step is added or removed.
 - Commands/schema: no command added or changed; only the contents of the
   existing `selected` reply field for the additive case now match the actual
   resulting selection (flags and `control::selectNotes` store, which already
