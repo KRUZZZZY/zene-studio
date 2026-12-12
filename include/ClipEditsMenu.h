@@ -56,7 +56,8 @@ LMMS_EXPORT void addClipRecordAction(QMenu* menu, Clip* clip);
 /*! A clip's source-window edits by the playhead and the beat: Trim start to playhead / Trim end to
  *  playhead (clip.trim - the same edit the left- and right-edge drags make, offered only when the
  *  playhead is inside the clip) and Slip content -1 beat / +1 beat (clip.slip, the content moves inside
- *  a clip that stays put). Each is one control.undo step. */
+ *  a clip that stays put). None is offered on a clip locked against editing (EditLocks, itself or its
+ *  track). Each is one control.undo step. */
 LMMS_EXPORT void addClipTrimActions(QMenu* menu, Clip* clip);
 
 /*! Q050-036: a "Warp mode" submenu on an audio clip's menu - the five spec modes Beats, Tones,
