@@ -4447,3 +4447,5 @@ docs/qwen-fixes-2026-10/cluster-new-p16-192.md
 tests/src/core/MixerCrossfaderPositionTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p22-34.md
 docs/qwen-fixes-2026-10/cluster-new-p9-238.md
+# cluster new-p15-208 (2026-12): the SideBar close callback must not dereference a destroyed toolbar button (fork-NEW regression).
+tests/src/gui/SideBarCloseLifetimeTest.cpp

@@ -1472,6 +1472,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/PluginCompatEditorProbe.cpp
 	# BUG new-p9-242: LV2 help subwindows are destroyed with the view that owns them.
 	src/gui/Lv2ViewBaseLifetimeTest.cpp
+	# cluster new-p15-208: a tab widget's close outliving its SideBar toolbar must not dereference the freed button.
+	src/gui/SideBarCloseLifetimeTest.cpp
 	# 0.5.0 L11 / L12 (W3): the project menu's new entries, a track's lock, the gallery, the browser's remembered sources.
 	src/gui/LibraryMenusTest.cpp
 	# 0.5.0 L11 (Q050-316.1): the Search view's tempo range and key facets, driven as a
@@ -4657,6 +4659,7 @@ set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=o
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(Lv2ViewBaseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(SideBarCloseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LibraryMenusTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserTempoKeyGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
