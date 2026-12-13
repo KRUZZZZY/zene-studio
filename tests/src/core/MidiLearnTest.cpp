@@ -26,6 +26,7 @@
 
 #include <QDomDocument>
 #include <QPointer>
+#include <QScopedPointer>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -179,6 +180,36 @@ private slots:
 		target.setControllerConnection(nullptr);
 		QVERIFY2(second.isNull(), "the connection the model gave up was not disposed of");
 		QVERIFY(target.controllerConnection() == nullptr);
+	}
+
+	//! Cluster new-p23-49: pointing a connection at the controller it already
+	//! drives is a no-op. The unguarded path removed the controller from the
+	//! connection, added it back and connected valueChanged() a second time, so
+	//! one controller change reached the model twice. An LFO is the non-owned,
+	//! non-Dummy controller type whose valueChanged() the connection shares; the
+	//! signal is emitted directly, so no clock, timer or render thread is used.
+	void settingAnUnownedControllerToItselfDoesNotDoubleConnect()
+	{
+		QScopedPointer<Controller> lfo(Controller::create(Controller::ControllerType::Lfo, nullptr));
+		QVERIFY(lfo != nullptr);
+
+		{
+			ControllerConnection connection(lfo.data());
+			QCOMPARE(connection.getController(), lfo.data());
+			QCOMPARE(lfo->connectionCount(), 1);
+
+			QSignalSpy spy(&connection, SIGNAL(valueChanged()));
+			lfo->valueChanged();
+			QCOMPARE(spy.count(), 1);
+
+			connection.setController(lfo.data());
+
+			QCOMPARE(connection.getController(), lfo.data());
+			QCOMPARE(lfo->connectionCount(), 1);
+			spy.clear();
+			lfo->valueChanged();
+			QCOMPARE(spy.count(), 1);
+		}
 	}
 
 	//! Cluster new-p14-73: setting a connection to the MIDI controller it already
