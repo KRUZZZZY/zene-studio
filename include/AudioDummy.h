@@ -93,7 +93,16 @@ public:
 private:
 	void startProcessingImpl() override
 	{
-		start();
+		// gui-1211: like every other QThread audio backend (AudioAlsa, AudioOss,
+		// AudioPulseAudio, AudioSndio), the render thread starts ahead of the host's
+		// default priority. At the inherited priority a loaded host can starve the
+		// sleeping thread past its period, and the engine records a late period for
+		// a render whose work took a small fraction of the period (12.19 ms and
+		// 6.20 ms against a 5.80 ms period in train-63). Regression:
+		// DummyPacingTest::theRenderThreadStartsAtHighPriority. On Linux the request
+		// alone changes no kernel scheduling (round 2): run() raises the thread itself
+		// to SCHED_FIFO where permitted - see raiseRenderThreadScheduling() below.
+		start( QThread::HighPriority );
 	}
 
 	void stopProcessingImpl() override
@@ -101,10 +110,24 @@ private:
 		stopProcessingThread( this );
 	}
 
+	/*! gui-1211 (round 2): QThread::HighPriority only records a requested priority - on
+	 *  Linux it leaves an unprivileged thread in SCHED_OTHER at its inherited nice value
+	 *  (measured this session: kernel policy and nice identical for Normal and High). So
+	 *  the render thread raises ITSELF here, once, before the paced loop: SCHED_FIFO at the
+	 *  middle of the realtime range, bounded by RLIMIT_RTPRIO, falling back to SCHED_RR and
+	 *  then to the untouched timesharing class where realtime priorities are not permitted.
+	 *  Runs once at thread start, never per period. Regression:
+	 *  DummyPacingTest::theRenderThreadReallyRunsFifo (reads sched_getscheduler() back). */
+	void raiseRenderThreadScheduling()
+	{
+		realtimememory::raiseCurrentThreadToRealtime();
+	}
+
 	void run() override
 	{
 		crashreporter::installAlternateStackForCurrentThread();
 		realtimememory::lockCurrentThreadStack();
+		raiseRenderThreadScheduling();
 		// Paced against an absolute deadline, not "a period minus the render time": each sleep's
 		// overshoot used to be lost for good, so a host with coarse sleep slack (macOS) drifted
 		// far below real time - two bars in 25 s on the hosted macos-arm64 runner (run
