@@ -160,7 +160,8 @@ QJsonObject masteringRunReportJson(const MasteringJob& job)
 	out.insert(QStringLiteral("candidate_count"), candidates.size());
 	out.insert(QStringLiteral("candidates"), candidates);
 	// The design's whole claim, and it is COUNTED by the render machinery
-	// (ProjectRenderer::renderCount) rather than by the job's bookkeeping.
+	// (the job's own manager's captured per-renderer runs) rather than by
+	// the job's bookkeeping or a process-wide counter delta.
 	out.insert(QStringLiteral("render_count"), job.renderCount());
 	out.insert(QStringLiteral("sample_rate"), static_cast<int>(job.sampleRate()));
 	out.insert(QStringLiteral("source_render_file"), job.sourceRenderFile());

@@ -328,11 +328,14 @@ bool MasteringJob::renderSourceMix(QString* error)
 	// its own event loop rather than quitting the application.
 	QEventLoop loop;
 	QObject::connect(&manager, &RenderManager::finished, &loop, &QEventLoop::quit);
-	const int rendersBefore = ProjectRenderer::renderCount();
 	manager.renderProject();
 	loop.exec();
-	// Counted by the render machinery itself, never by this job's bookkeeping.
-	m_renderCount += ProjectRenderer::renderCount() - rendersBefore;
+	// Counted by the render machinery itself, never by this job's bookkeeping:
+	// this manager's captured count of its own renderer's runs, so a render
+	// started elsewhere during the wait above is not attributed to this job
+	// (the process-wide ProjectRenderer::renderCount() delta could not tell
+	// the two apart - new-p15-110).
+	m_renderCount += manager.renderCount();
 
 	if (!QFileInfo::exists(m_sourceRenderFile))
 	{

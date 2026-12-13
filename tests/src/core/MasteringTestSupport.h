@@ -29,22 +29,28 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QJsonObject>
 #include <QPair>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QString>
 #include <QTextStream>
+#include <QTimer>
 #include <QVector>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include <sndfile.h>
 
 #include "LmmsTypes.h"
+#include "MasteringJob.h"
+#include "OutputSettings.h"
+#include "ProjectRenderer.h"
 #include "SampleFrame.h"
 
 namespace lmms
@@ -323,6 +329,67 @@ inline CliRun runCli(const QString& workDirectory, const QStringList& arguments)
 	run.exitCode = process.exitCode();
 	run.output = process.readAllStandardOutput() + process.readAllStandardError();
 	return run;
+}
+
+//! True when one row of the report document carries the report's own identity,
+//! target and verdicts. Compared field by field rather than by whole object, so
+//! a failure names the field that moved.
+inline bool rowFieldsMatch(const QJsonObject& row, const MasteringCandidateReport& report)
+{
+	if (row.value(QStringLiteral("name")).toString() != report.name) { return false; }
+	if (row.value(QStringLiteral("file")).toString() != report.outputFile) { return false; }
+	if (row.value(QStringLiteral("target")).toObject().value(QStringLiteral("name")).toString()
+			!= report.targetName)
+	{
+		return false;
+	}
+	if (row.value(QStringLiteral("loudness_pass")).toBool() != report.lufsPass) { return false; }
+	if (row.value(QStringLiteral("true_peak_pass")).toBool() != report.truePeakPass) { return false; }
+	return row.value(QStringLiteral("short_term_flag")).toBool() == report.shortTermWarn;
+}
+
+//! True when the row's four readings are the report's four readings.
+inline bool rowReadingsMatch(const QJsonObject& row, const MasteringCandidateReport& report)
+{
+	const QJsonObject metrics = row.value(QStringLiteral("metrics")).toObject();
+	const auto near = [](double written, float measured) {
+		return std::fabs(written - static_cast<double>(measured)) <= 1e-4;
+	};
+	return near(metrics.value(QStringLiteral("lufs_i")).toDouble(), report.metrics.integratedLufs)
+		&& near(metrics.value(QStringLiteral("true_peak_dbtp")).toDouble(),
+			report.metrics.truePeakDbtp)
+		&& near(metrics.value(QStringLiteral("short_term_max_lufs")).toDouble(),
+			report.metrics.shortTermMaxLufs)
+		&& near(metrics.value(QStringLiteral("crest_factor_db")).toDouble(),
+			report.metrics.crestFactorDb);
+}
+
+//! True when one document row is the run's own row, in every field.
+inline bool reportRowMatches(const QJsonObject& row, const MasteringCandidateReport& report)
+{
+	return rowFieldsMatch(row, report) && rowReadingsMatch(row, report);
+}
+
+/**
+ * Runs a foreign ProjectRenderer to completion on a zero timer delivered
+ * inside the caller's nested event loop, and stores it in \a foreign.
+ * The renderer is started directly on its thread, bypassing the audio
+ * device swap a second RenderManager would perform (concurrent renders
+ * sharing the one audio device are not supported and are not under test);
+ * its run() still increments the process-wide render counter, which is
+ * the shared-state interference under test. Waiting inside the timer
+ * handler makes the increment land deterministically inside the caller's
+ * wait window, with no sleep or wall-clock timing.
+ */
+inline void runForeignRenderDuringWait(const QObject* context, const OutputSettings& settings,
+	const QString& path, std::unique_ptr<ProjectRenderer>& foreign)
+{
+	QTimer::singleShot(0, context, [&foreign, &settings, path]() {
+		foreign = std::make_unique<ProjectRenderer>(settings,
+			ProjectRenderer::ExportFileFormat::Wave, path);
+		foreign->start();
+		foreign->wait();
+	});
 }
 
 } // namespace masteringtest

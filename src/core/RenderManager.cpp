@@ -65,7 +65,13 @@ void RenderManager::abortProcessing()
 void RenderManager::renderNextTrack()
 {
 	// The finished renderer's verdict has to be taken HERE, before the reset below
-	// destroys it: ProjectRenderer reports the write/close failure in hasWriteError().
+	// destroys it: ProjectRenderer reports the write/close failure in hasWriteError(),
+	// and its own run count in runCount() - the per-instance attribution this
+	// manager's renderCount() accumulates across the queue.
+	if (m_activeRenderer)
+	{
+		m_renderCount += m_activeRenderer->runCount();
+	}
 	if (m_activeRenderer && m_activeRenderer->hasWriteError())
 	{
 		m_writeFailed = true;
