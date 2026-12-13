@@ -278,21 +278,39 @@ void CollabTransportTest::throttledUntrackedEditIsRetried() {
 	});
 
 	m_session = collab::CollabSession::instance();
+	// The grace and throttle checks read injected timestamps, and this test drives the watch
+	// itself, so no wall-clock window decides an outcome (the promoting-bar failure at the
+	// old qWait arrangement: slow latches consumed the three-second budget before the check).
+	m_session->stopWatchForTesting();
+	m_session->setNowMsForTesting(100'000);
 	const ControlResult joined = m_session->join(inviteFor(CollabRole::Editor, m_editorKey).encode(), QStringLiteral("Sync test"));
 	QVERIFY2(joined.ok, qPrintable(joined.errorMessage));
 	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 1, 10000);
 	QTRY_COMPARE_WITH_TIMEOUT(song->getTempo(), hostTempo, 10000);
-	QTest::qWait(1600);  // The snapshot grace period has elapsed.
 
+	// Inside the snapshot grace (which ends at 101500 on the injected clock) the edit is not
+	// tracked and the fingerprint is kept for later; past it, the first edit re-syncs at once.
+	collab::CollabSessionTestAccess::poll(m_session);
 	Engine::projectJournal()->addJournalAction([] {}, [] {});
+	collab::CollabSessionTestAccess::poll(m_session);
+	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 1, 500);
+	m_session->setNowMsForTesting(103'000);
+	Engine::projectJournal()->addJournalAction([] {}, [] {});
+	collab::CollabSessionTestAccess::poll(m_session);
 	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 2, 5000);
 	QTRY_COMPARE_WITH_TIMEOUT(song->getTempo(), resyncTempo, 5000);  // The first resync snapshot arrived.
-	QTest::qWait(1600);  // Expire snapshot grace while staying inside the three-second request interval.
 
+	// A second edit inside the three-second auto-resync interval (last request at 103000) is
+	// pending, not sent; at exactly the interval end the retry fires.
+	m_session->setNowMsForTesting(104'600);
+	collab::CollabSessionTestAccess::poll(m_session);
 	Engine::projectJournal()->addJournalAction([] {}, [] {});
-	QTest::qWait(350);  // Let the journal watch observe it while the request is throttled.
+	m_session->setNowMsForTesting(105'999);
+	collab::CollabSessionTestAccess::poll(m_session);
 	QCOMPARE(snapshotsSent, 2);
-	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 3, 2500);
+	m_session->setNowMsForTesting(106'000);
+	collab::CollabSessionTestAccess::poll(m_session);
+	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 3, 5000);
 }
 void CollabTransportTest::completeOversizedLineIsRejected() {
 	QTcpServer server;

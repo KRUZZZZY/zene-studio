@@ -94,6 +94,11 @@ struct CollabClientTestAccess
 	}
 };
 
+struct CollabSessionTestAccess
+{
+	static void poll(CollabSession* session) { session->pollJournal(); }
+};
+
 } // namespace lmms::collab
 
 namespace
