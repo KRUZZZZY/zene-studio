@@ -84,6 +84,10 @@ public:
 	}
 
 	bool isOpen() const { return m_port != nullptr; }
+	//! The port this surface opened, or nullptr when it has none (no engine before startup or after
+	//! teardown). A surface that answers a controller points its channel here: MidiPort::processOutEvent
+	//! sends only an out-event whose channel is the port's own (see MidiPort::pointOutputChannelAt).
+	MidiPort* port() const { return m_port.get(); }
 	//! Whether the input names a port the MIDI client has (review L10-L03-L02-1 #7: an empty or unknown
 	//! name opens the surface but nothing will ever arrive - said so, not hidden).
 	bool subscribed() const
