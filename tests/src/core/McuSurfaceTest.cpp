@@ -193,6 +193,56 @@ private slots:
 		qDeleteAll(made);
 	}
 
+	/*! Cluster new-p18-52: a track deletion leaves the bank past the end of the track list, and the
+	 *  strips show the bank clamped to the tracks that are left. A channel press has to move from the
+	 *  bank they show: computed from the raw bank the first press clamps straight back onto itself and
+	 *  visibly does nothing. */
+	void bankButtonsMoveFromTheBankTheStripsShow()
+	{
+		Song* song = Engine::getSong();
+		QList<Track*> made;
+		for (int i = 0; i < 10; ++i) { made.append(Track::create(Track::Type::Instrument, song)); }
+		QCOMPARE(static_cast<int>(song->tracks().size()), 10);
+		McuSurface* surface = McuSurface::connect(QString(), QString());
+		QVERIFY(surface != nullptr);
+		const auto drop = qScopeGuard([&made] { McuSurface::disconnect(); qDeleteAll(made); made.clear(); });
+		surface->setBank(9);
+		QCOMPARE(surface->bank(), 9);
+		for (int i = 0; i < 8; ++i) { delete made.takeLast(); }
+		QCOMPARE(static_cast<int>(song->tracks().size()), 2);
+		QCOMPARE(surface->bank(), 1);  // what the strips show
+		QCOMPARE(surface->stripTrack(0), made.at(1));
+
+		surface->apply({mcu::Kind::ChannelLeft, -1, 0, true});
+		QCOMPARE(surface->bank(), 0);  // one track back, not clamped onto the bank it was already on
+		QCOMPARE(surface->stripTrack(0), made.at(0));
+
+		// The end of the track list still stops the page: two presses cannot walk past the last track.
+		surface->apply({mcu::Kind::ChannelRight, -1, 0, true});
+		surface->apply({mcu::Kind::ChannelRight, -1, 0, true});
+		QCOMPARE(surface->bank(), 1);
+	}
+
+	/*! Cluster new-p18-52, the page buttons' half: BankLeft is a page of eight tracks back from the
+	 *  bank the strips show, not from a bank the deleted tracks left behind. */
+	void bankPageButtonsMoveFromTheBankTheStripsShow()
+	{
+		Song* song = Engine::getSong();
+		QList<Track*> made;
+		for (int i = 0; i < 20; ++i) { made.append(Track::create(Track::Type::Instrument, song)); }
+		QCOMPARE(static_cast<int>(song->tracks().size()), 20);
+		McuSurface* surface = McuSurface::connect(QString(), QString());
+		QVERIFY(surface != nullptr);
+		const auto drop = qScopeGuard([&made] { McuSurface::disconnect(); qDeleteAll(made); made.clear(); });
+		surface->setBank(19);
+		QCOMPARE(surface->bank(), 19);
+		for (int i = 0; i < 10; ++i) { delete made.takeLast(); }
+		QCOMPARE(surface->bank(), 9);
+		surface->apply({mcu::Kind::BankLeft, -1, 0, true});
+		QCOMPARE(surface->bank(), 1);  // nine minus one page of eight
+		QCOMPARE(surface->stripTrack(0), made.at(1));
+	}
+
 	void invalidFaderTouchDoesNotCorruptTheBank()
 	{
 		McuSurface* surface = McuSurface::connect(QString(), QString());
