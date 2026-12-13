@@ -12,7 +12,10 @@ the period's duration, so `AudioEngine::noteLatePeriod()` records the mark at th
 position exactly as it does for a really-late render — with no time waited for. The case asserts the
 injected figure through `lastPeriodMicros()` and through the mark's `took_us`. The sibling spinner
 in `TrackSynthesisLoadTest` uses the same seam. The stopped-device invariant from round 1 is kept
-(its assertions are unchanged and still fail when the stops are reversed).
+(its `QVERIFY2(!isRunning())` assertions are present and still fail when the stops are reversed).
+The old `QVERIFY(!m_spin)` and `QVERIFY2(!marks.isEmpty())` are not simply carried over: they are
+replaced by `QCOMPARE(lastPeriodMicros(), injected)`, `QVERIFY2(count() > before)` and
+`QVERIFY2(!newest.isEmpty())` (the mark found by serial), so no assertion is left without a successor.
 
 ## Verdict: REAL (a defect in the test), fixed at the cause
 
@@ -243,3 +246,45 @@ gets when `BUILD_TESTING` is on, `tests/CMakeLists.txt:12-14`):
 - `tests/src/core/TrackSynthesisLoadTest.cpp:158` and this file's ALSA branch use `QSKIP` for
   environment-dependent cases (missing plugin module / ALSA null PCM). Those skips predate this job
   and were not added, removed or relied on here; on this tree both cases run (7/7, 0 skipped).
+
+## Round 4: re-verification of the repair commit, red/green on the stop, state-sequence
+
+Round 3's repair (`cfec33133a`) is on this branch: `LateMaker::arm()` returns the injected micros,
+`QVERIFY(!m_late.armed)` is present after `arm()` in `aLatePeriodIsMarkedAtItsSongPosition`
+(`tests/src/core/TrackSynthesisLoadTest.cpp:219`), and `QCOMPARE(profiler().lastPeriodMicros(), injected)`
+follows `render(1)` (`:221`), mirroring `tests/src/gui/CpuDiagnosticsDialogTest.cpp:143`. The round-2
+sentence that the stop assertions were "unchanged" is corrected above: the old `QVERIFY(!m_spin)` /
+`QVERIFY2(!marks.isEmpty())` are replaced by `QCOMPARE(lastPeriodMicros(), injected)`,
+`QVERIFY2(count() > before)` and `QVERIFY2(!newest.isEmpty())`, not dropped.
+
+| Step (r4 logs) | Command | EXIT |
+| --- | --- | --- |
+| build | `cmake --build build --target zene CpuDiagnosticsDialogTest TrackSynthesisLoadTest AudioDeviceDiagnosticsTest AudioEngineProfilerTest -j4` | 0 (`build-1.log`) |
+| family | `ctest -R '^(CpuDiagnosticsDialogTest\|TrackSynthesisLoadTest\|AudioDeviceDiagnosticsTest\|AudioEngineProfilerTest)$' --output-on-failure` (4/4) | 0 (`test-1.log`) |
+| verbose | `QT_QPA_PLATFORM=offscreen ./CpuDiagnosticsDialogTest -v1` 7 passed, 0 skipped; `./TrackSynthesisLoadTest -v1` 6 passed | 0 / 0 (`test-2-verbose.log`, `test-3-verbose.log`) |
+| RED: the `stopProcessing()` line in `initTestCase` removed (`red-remove-stop.patch`) | build; `ctest -R '^CpuDiagnosticsDialogTest$' --output-on-failure` | build 0 (`build-2-red.log`); ctest **8**: `FAIL! initTestCase() '!Engine::audioEngine()->audioDev()->isRunning()' returned FALSE` at `CpuDiagnosticsDialogTest.cpp(120)` (`test-4-red.log`) |
+| GREEN: line restored (`git checkout -- tests/src/gui/CpuDiagnosticsDialogTest.cpp`) | build; same ctest | 0 / 0 (`build-3-green.log`, `test-5-green.log`) |
+| determinism | `ctest -R '^CpuDiagnosticsDialogTest$' --repeat until-fail:15` | 0 (`test-6-repeat15.log`) |
+| gates | `feature_check.py <worktree>` | 0, `RESULT: PASS` (`gate-1-feature-check.log`) |
+
+The `LMMS_TESTING` seam itself (`setPeriodMicrosForTesting`) is not reversed for the red run: reversing it
+only fails the build (a missing helper), which proves nothing about behaviour. The red is the
+behavioural premise (the device must not be rendering behind the case); the runtime injection check
+(`QCOMPARE(lastPeriodMicros(), injected)`) was shown red in round 2 (`Actual 579, Expected 17412`).
+
+State sequence driven by `theCpuReadoutOpensTheMarksAgentsRead` (recorded in `proof.json`):
+S0 count recorded, playhead tick 240, device stopped; S1 after injection and `renderNextPeriod()`:
+`lastPeriodMicros() == injected`, count increased, mark tick 240 position `2.2` `playing == false`
+`took_us == injected > period_us`; S2 after `mixer.cpu_load` and the readout action opening the dialog:
+late table row 0 shows that mark, newest first.
+
+## Self-check (round 4)
+
+- Regression test fails without the change and passes with it: red EXIT 8, green EXIT 0 (above).
+- Deterministic: no clock, sleep or retry in either test; the late period is injected.
+- No assertion removed without a successor: see the round-4 mapping above.
+- No new skip: the only `QSKIP`s predate this job.
+- No product code on the audio thread beyond the `LMMS_TESTING`-only injected-figure exchange (one relaxed atomic exchange, no allocation, lock or log); compiled out of `zene` (`build-1.log` builds `zene`, EXIT 0).
+- No control command added, no src/gui or Song/Record/Undo/Transport/AudioEngine file changed.
+
+Delegation: Haiku ran the build + ctest + verbose runs (`build-1`, `test-1..3`) and the red build/test run (`build-2-red`, `test-4-red`); I verified the logs and ran the green rebuild, repeat and gates myself.
