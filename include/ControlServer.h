@@ -126,23 +126,22 @@ public:
 	void close();
 
 #ifdef LMMS_TESTING
-	//! Test seam (cluster 5012): invoked by listen() at two points of stale
-	//! removal, so a test can deterministically replace the path in exactly
-	//! the windows a concurrent starter's bind lands in: stage 0 after the
-	//! path was classified stale, stage 1 after the classified stale socket
-	//! passed its final identity/liveness check, immediately before it is
-	//! unlinked. Shipping builds have no seam.
+	//! Test seam (cluster 5012): listen() calls the installed hook from the
+	//! window between classifying a stale socket path and removing it, so a
+	//! test can run a competing starter exactly there. Stage 0: path
+	//! classified stale, removal not yet done. Stage 1: a starter found the
+	//! start-up lock held by another starter (it will keep waiting). Shipping
+	//! builds have no seam.
 	using StaleSocketRemovalTestHook = void (*)(void* context, int stage);
 	static void setStaleSocketRemovalTestHook(StaleSocketRemovalTestHook hook, void* context)
 	{
 		s_staleSocketRemovalTestContext.store(context, std::memory_order_relaxed);
 		s_staleSocketRemovalTestHook.store(hook, std::memory_order_release);
 	}
-	//! Fires the installed seam for \p stage (0/1 above); public only so the
-	//! stale-removal helper in ControlServerSocket.cpp can reach stage 1.
-	static void notifyStaleSocketRemovalTestHook(bool unlinkStale, int stage)
+	//! Fires the installed hook for \p stage; public so the socket helpers in
+	//! ControlServerSocket.cpp can reach it.
+	static void notifyStaleSocketRemovalTestHook(int stage)
 	{
-		if (!unlinkStale) { return; }
 		if (const auto hook = s_staleSocketRemovalTestHook.load(std::memory_order_acquire))
 		{
 			hook(s_staleSocketRemovalTestContext.load(std::memory_order_relaxed), stage);
