@@ -33,27 +33,27 @@ audio thread, adds no control command, and does not alter save/load formats — 
 
 ## Regression test
 
-`MixerStripTest::resettingAStripClearsItsChannelNote` (`tests/src/core/MixerStripTest.cpp`), inserted after
-`clearingAChannelResetsItsStripSettings`: sets `m_note` on channel 3, then exercises both entry points —
-pass 0 `mixerstrip::reset(*c)`, pass 1 `Engine::mixer()->clearChannel(3)` — and asserts the note is empty.
+`ConsoleStripTest::resettingAStripClearsItsChannelNote` (`tests/src/core/ConsoleStripTest.cpp`), right after
+the sibling `resettingAStripClearsItsEqFilterHistory` (new-p14-186): sets `m_note` on channel 3, then
+exercises both entry points — pass 0 `mixerstrip::reset(*c)`, pass 1 `Engine::mixer()->clearChannel(3)` —
+and asserts the note is empty. (An earlier draft in `MixerStripTest.cpp` was moved here: that file already
+exceeds the 500-line gate, and the gate counts any file the change touches as new.)
 
 RED (before fix):
-- `cmake --build build -j4 --target MixerStripTest` EXIT=0 (logs/build-1.log)
-- `ctest -R MixerStripTest --output-on-failure` from build/tests EXIT=8 (logs/test-1-red.log)
-- Single case: `./build/tests/MixerStripTest resettingAStripClearsItsChannelNote` EXIT=1,
-  `FAIL! ... 'c->m_note.isEmpty()' returned FALSE. Loc: [../../tests/src/core/MixerStripTest.cpp(453)]` (logs/test-2-red-single.log)
+- `./build/tests/ConsoleStripTest resettingAStripClearsItsChannelNote` EXIT=1 — `'c->m_note.isEmpty()' returned FALSE` (logs/test-6-red.log)
 
 GREEN (after fix):
-- `cmake --build build -j4 --target zene MixerStripTest` EXIT=0 (logs/build-2-green.log)
-- `ctest -R MixerStripTest --output-on-failure` from build/tests EXIT=0, 1/1 passed (logs/test-3-green.log)
+- `ctest -R "ConsoleStripTest|MixerStripTest" --output-on-failure` from build/tests EXIT=0 (logs/test-7-green.log)
 
 ## Procedure 4b (test catches the bug)
 
-- `git diff -- src/core/MixerStrip.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` EXIT=0
-- rebuild `MixerStripTest` EXIT=0 (logs/build-3-revert.log)
-- `./build/tests/MixerStripTest resettingAStripClearsItsChannelNote` EXIT=1 (logs/test-4-reverted.log)
-- `git apply .../logs/fix.patch` EXIT=0; rebuild EXIT=0 (logs/build-4-restored.log)
-- `ctest -R MixerStripTest` EXIT=0 (logs/test-5-green2.log)
+The product patch was saved with `git diff HEAD~1 HEAD -- src/core/MixerStrip.cpp > .../logs/fix.patch`
+(the fix is committed, so a plain `git diff` is empty).
+
+- `git apply -R .../logs/fix.patch` APPLY_REVERSE_EXIT=0; rebuild `ConsoleStripTest` BUILD_EXIT=0 (logs/build-6-red.log)
+- `./build/tests/ConsoleStripTest resettingAStripClearsItsChannelNote` EXIT=1 (logs/test-6-red.log)
+- `git apply .../logs/fix.patch` APPLY_EXIT=0; rebuild `zene ConsoleStripTest MixerStripTest` BUILD_EXIT=0 (logs/build-7-green.log)
+- `ctest -R "ConsoleStripTest|MixerStripTest"` EXIT=0 (logs/test-7-green.log)
 
 ## Gates
 
@@ -61,7 +61,7 @@ GREEN (after fix):
 
 ## Self-check
 
-- Pre-existing `git status` was clean; only `src/core/MixerStrip.cpp`, `tests/src/core/MixerStripTest.cpp`
+- Pre-existing `git status` was clean; only `src/core/MixerStrip.cpp`, `tests/src/core/ConsoleStripTest.cpp`
   and this report are staged/committed.
 - The fix covers both reset entry points (direct `mixerstrip::reset` and `Mixer::clearChannel` through it):
   the regression test exercises both passes.

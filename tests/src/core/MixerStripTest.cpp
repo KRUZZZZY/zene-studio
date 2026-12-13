@@ -440,20 +440,6 @@ private slots:
 		QCOMPARE(master->m_crossfadeSideModel.value(), 0);
 	}
 
-	//! Cluster new-p14-185-port: mixerstrip::reset() (and Mixer::clearChannel() through it) returned every
-	//! persisted strip setting to its default but left the channel note behind, so a cleared or reused
-	//! channel kept showing the previous note in its tooltip (MixerStrip.cpp: save/load round-trip "note").
-	void resettingAStripClearsItsChannelNote()
-	{
-		for (int pass = 0; pass < 2; ++pass)  // 0: mixerstrip::reset, 1: Mixer::clearChannel
-		{
-			MixerChannel* c = channel(3);
-			c->m_note = QStringLiteral("Kick bus - watch clip");
-			if (pass == 0) { mixerstrip::reset(*c); } else { Engine::mixer()->clearChannel(3); }
-			QVERIFY(c->m_note.isEmpty());
-		}
-	}
-
 	//! A non-finite persisted strip float must load as the same default a missing attribute gets.
 	void nonFiniteStripSettingsAreReplaced()
 	{
