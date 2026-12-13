@@ -23,9 +23,10 @@
  */
 
 /*! The export dialog's Render quality group, in the dialog itself: its Dither and Resampling
- *  combos start at the current selection, and choosing sets it through export.set_dither /
- *  export.set_src_quality - what export.get_settings reports and what the next render's
- *  OutputSettings inherits (ExportRenderSettings). */
+ *  combos start at the current selection. Dither is applied through export.set_dither (an atomic
+ *  store). Resampling is staged in the combo and handed to this render's OutputSettings, so the
+ *  expensive retained converter pool is only reconfigured while a render actually needs the
+ *  choice - and put back when that render retires (cluster gui-1211). */
 
 #include <QtTest>
 
@@ -40,6 +41,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
+#include "AudioResampler.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ExportProjectDialog.h"
@@ -107,6 +109,23 @@ QStringList expectedPageRows(ProjectRenderer::ExportFileFormat format)
 	}
 }
 
+//! Review evidence only: with ZENE_EXPORT_DIALOG_SHOT set, writes the shown dialog there through
+//! the product's window.screenshot (the dialog's own grab() offscreen, where no window is
+//! "active"). Without it nothing is written, so a normal run leaves no file behind.
+void captureDialogIfAsked(ExportProjectDialog& dialog)
+{
+	const QString shot = qEnvironmentVariable("ZENE_EXPORT_DIALOG_SHOT");
+	if (shot.isEmpty()) { return; }
+	dialog.show();
+	dialog.activateWindow();
+	QCoreApplication::processEvents();
+	const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+	const QSize takenSize(taken.result.value(QStringLiteral("width")).toInt(),
+		taken.result.value(QStringLiteral("height")).toInt());
+	if (!taken.ok || takenSize != dialog.size()) { dialog.grab().save(shot, "PNG"); }
+}
+
 } // namespace
 
 class ExportQualityControlsTest : public QObject
@@ -141,19 +160,99 @@ private slots:
 
 		dither->setCurrentIndex(dither->findData(QStringLiteral("noise_shaped")));
 		resampling->setCurrentIndex(resampling->findData(QStringLiteral("sinc_best")));
+
+		// Dither is applied at once (an atomic store); the Resampling choice is only remembered.
 		const QJsonObject settings = ControlRegistry::instance()->invoke(QStringLiteral("export.get_settings"), QJsonObject{}).result;
 		QCOMPARE(settings.value(QStringLiteral("dither_mode")).toString(), QStringLiteral("noise_shaped"));
-		QCOMPARE(settings.value(QStringLiteral("src_quality")).toString(), QStringLiteral("sinc_best"));
+		QCOMPARE(settings.value(QStringLiteral("src_quality_staged")).toString(), QStringLiteral("sinc_best"));
 
-		// The next render's settings, built the way the dialog builds them, inherit the choice.
+		// The next render's settings, built the way the dialog builds them, inherit the dither.
 		const OutputSettings next(44100, 160, OutputSettings::BitDepth::Depth16Bit);
 		QCOMPARE(next.ditherMode(), ExportRenderSettings::ditherMode());
 		QVERIFY(next.dither());
+
+		// This dialog's render carries the staged resampling choice.
+		QCOMPARE(dialog.exportSettings().srcQuality(), SrcQuality::SincBest);
+		QCOMPARE(dialog.exportSettings().ditherMode(), DitherMode::NoiseShaped);
 
 		// A second dialog opens on the selection, not on the defaults.
 		ExportProjectDialog again(QStringLiteral("/tmp/unused.wav"), ExportProjectDialog::Mode::ExportProject);
 		QCOMPARE(comboNamed(again, QStringLiteral("Resampling"))->currentData().toString(), QStringLiteral("sinc_best"));
 	}
+
+	/*! Choosing in the dialog must not reconfigure the live converter pool (cluster gui-1211): the
+	 *  expensive Sinc-best pool is built only while a render needs it and retired with it. The sweep
+	 *  saw +300 MB RSS that never came back because the dialog applied the choice eagerly and the
+	 *  render then captured it as its pre-render selection. */
+	void choosingResamplingDoesNotReconfigureThePool()
+	{
+		ExportRenderSettings::reset();
+		ExportProjectDialog dialog(QStringLiteral("/tmp/unused.wav"), ExportProjectDialog::Mode::ExportProject);
+		QComboBox* resampling = comboNamed(dialog, QStringLiteral("Resampling"));
+		QVERIFY(resampling != nullptr);
+		resampling->setCurrentIndex(resampling->findData(QStringLiteral("sinc_best")));
+
+		const QJsonObject settings = ControlRegistry::instance()->invoke(QStringLiteral("export.get_settings"), QJsonObject{}).result;
+		QCOMPARE(settings.value(QStringLiteral("src_quality")).toString(), QStringLiteral("linear"));
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::Linear);
+		const AudioResampler voice(AudioResampler::RealtimeVoiceTag{});
+		QCOMPARE(voice.mode(), AudioResampler::Mode::Linear);
+	}
+
+	//! export.stage_src_quality only remembers the choice, and refuses a name it does not know.
+	void stagingASrcQualityIsRememberedNotApplied()
+	{
+		ExportRenderSettings::reset();
+		const ControlResult staged = ControlRegistry::instance()->invoke(
+			QStringLiteral("export.stage_src_quality"), {{QStringLiteral("src_quality"), QStringLiteral("sinc_medium")}});
+		QVERIFY2(staged.ok, "export.stage_src_quality refused a valid quality");
+		QCOMPARE(staged.result.value(QStringLiteral("src_quality_staged")).toString(), QStringLiteral("sinc_medium"));
+		QCOMPARE(staged.result.value(QStringLiteral("src_quality")).toString(), QStringLiteral("linear"));
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::Linear);
+
+		const ControlResult bad = ControlRegistry::instance()->invoke(
+			QStringLiteral("export.stage_src_quality"), {{QStringLiteral("src_quality"), QStringLiteral("bogus")}});
+		QVERIFY(!bad.ok);
+		const QJsonObject settings = ControlRegistry::instance()->invoke(QStringLiteral("export.get_settings"), QJsonObject{}).result;
+		QCOMPARE(settings.value(QStringLiteral("src_quality_staged")).toString(), QStringLiteral("sinc_medium"));
+
+		ExportRenderSettings::reset();
+		const QJsonObject cleared = ControlRegistry::instance()->invoke(QStringLiteral("export.get_settings"), QJsonObject{}).result;
+		QCOMPARE(cleared.value(QStringLiteral("src_quality_staged")).toString(), QStringLiteral("linear"));
+	}
+
+	//! A render handed the dialog's staged choice publishes it for its
+	//! lifetime and retires it back to the pre-render quality afterwards.
+	void aDialogStagedChoiceAppliesOnlyDuringItsRender()
+	{
+		ExportRenderSettings::reset();
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		ExportProjectDialog dialog(dir.filePath(QStringLiteral("staged.wav")),
+			ExportProjectDialog::Mode::ExportProject);
+		QComboBox* resampling = comboNamed(dialog, QStringLiteral("Resampling"));
+		QVERIFY(resampling != nullptr);
+		resampling->setCurrentIndex(resampling->findData(QStringLiteral("sinc_best")));
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::Linear);
+		captureDialogIfAsked(dialog);
+
+		auto renderer = std::make_unique<ProjectRenderer>(dialog.exportSettings(),
+			ProjectRenderer::ExportFileFormat::Wave, dir.filePath(QStringLiteral("staged.wav")));
+		QVERIFY(renderer->isReady());
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::SincBest);
+		{
+			const AudioResampler voice(AudioResampler::RealtimeVoiceTag{});
+			QCOMPARE(voice.mode(), AudioResampler::Mode::SincBest);
+		}
+
+		renderer.reset();
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::Linear);
+		{
+			const AudioResampler voice(AudioResampler::RealtimeVoiceTag{});
+			QCOMPARE(voice.mode(), AudioResampler::Mode::Linear);
+		}
+	}
+
 
 	/*! Cluster 2252: the quality controls must not change an active render. Dither and Resampling set
 	 *  process-wide settings (export.set_dither / export.set_src_quality) that an in-flight render uses and
