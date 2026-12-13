@@ -117,7 +117,9 @@ Gates:
   quoted above; RED run fails at the exact assertion this session (EXIT=8).
 - Deterministic regression test: fails without the fix (EXIT=8, both the initial
   RED and the 4b revert), passes with it (EXIT=0). No sleeps/timing; the primary
-  assertion reads `isEnabled()` synchronously after `close()`.
+  assertion reads `isEnabled()` synchronously after `close()`, before any
+  `processEvents()` can run the DeferredDelete. Seam: the existing
+  `#define private public` test seam reaches `server.m_notifier` directly.
 - Fix at the cause, siblings checked: the only other `deleteLater()` on a socket
   notifier in src/core is `Client::retire()` (ControlServer.cpp:187-188), which
   already disables first; the listener site now matches it. Windows path has no
@@ -132,6 +134,9 @@ Gates:
   (feature_check fork-sources PASS). Gates pass (EXIT=0 above).
 - Skipped test cases: none added. The new case returns early on non-UNIX
   platforms so no `QSKIP` was added; on this POSIX host it runs fully.
+- ALREADY-FIXED / FALSE-POSITIVE item: not applicable — the verdict is FIXED,
+  and the pre-fix code citation above (ControlServerSocket.cpp:496-505) plus the
+  RED runs are the evidence the bug was live on this branch.
 
 ## Other findings
 
