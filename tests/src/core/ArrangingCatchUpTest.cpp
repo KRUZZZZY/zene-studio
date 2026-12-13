@@ -90,6 +90,16 @@ float summed(SampleClip* clip, f_cnt_t frame)
 	return value[0] + value[1];
 }
 
+//! The inverse of the newest transaction, exactly as control.transactions reports it - the
+//! record a client re-issues as 'op' with 'args', not a descriptor the test builds itself.
+QJsonObject lastRecordedInverse()
+{
+	const QJsonArray records = run(QStringLiteral("control.transactions"))
+		.result.value(QStringLiteral("transactions")).toArray();
+	if (records.isEmpty()) { return QJsonObject(); }
+	return records.at(records.size() - 1).toObject().value(QStringLiteral("inverse")).toObject();
+}
+
 QStringList trackNames()
 {
 	QStringList out;
@@ -220,6 +230,38 @@ private slots:
 		QCOMPARE(clip->sampleWindow().sourceIn, f_cnt_t{0});
 		QCOMPARE(clip->leadFrames(), f_cnt_t{0});  // reset on absence
 		QCOMPARE(clip->startPosition().getTicks(), 0);
+	}
+
+	/*! cluster new-p11-23: the transaction's ADVERTISED inverse must restore the clip it
+	 *  recorded. A client re-issues control.transactions' newest 'inverse.args' as
+	 *  'inverse.op', and it does so while the arrangement's zero-crossing snap is ON - the
+	 *  state in which the old record ('clip.trim' with no 'zero_crossing') fell back to the
+	 *  global snap, took the frame path and moved the source window instead of restoring it. */
+	void theTrimInverseRestoresTheClipWithTheSnapOn()
+	{
+		SampleClip* clip = freshClip();
+		const int endBefore = clip->endPosition().getTicks();
+		const bool snapBefore = arrangement::modes().snapToZeroCrossings;
+		QVERIFY(run(QStringLiteral("arrangement.modes"),
+			{{QStringLiteral("snap_to_zero_crossings"), true}}).ok);
+		const ControlResult trimmed = run(QStringLiteral("clip.trim"),
+			{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("start"), 37},
+				{QStringLiteral("end"), 51}, {QStringLiteral("zero_crossing"), false}});
+		QVERIFY2(trimmed.ok, qPrintable(trimmed.errorMessage));
+		QCOMPARE(clip->startPosition().getTicks(), 37);
+		QCOMPARE(clip->sampleWindow().sourceIn, f_cnt_t{0});  // the tick path wrote no window
+		const QJsonObject inverse = lastRecordedInverse();
+		QVERIFY2(!inverse.isEmpty(), "clip.trim recorded no inverse");
+		const ControlResult restored = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(restored.ok, qPrintable(restored.errorMessage));
+		QCOMPARE(clip->startPosition().getTicks(), 0);
+		QCOMPARE(clip->endPosition().getTicks(), endBefore);
+		QCOMPARE(clip->startTimeOffset().getTicks(), 0);
+		QCOMPARE(clip->sampleWindow().sourceIn, f_cnt_t{0});
+		QCOMPARE(clip->leadFrames(), f_cnt_t{0});
+		QVERIFY(run(QStringLiteral("arrangement.modes"),
+			{{QStringLiteral("snap_to_zero_crossings"), snapBefore}}).ok);
 	}
 
 	void anEndFramesTrimWithoutAnEndIsRefused()
