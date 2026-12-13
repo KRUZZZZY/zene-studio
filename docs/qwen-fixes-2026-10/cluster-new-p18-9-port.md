@@ -159,8 +159,26 @@ lane guard (EXIT 97, "run ctest from <lane>/build/tests"); rerun from
 - **Sibling commands in the changed command file** (`src/core/ControlCommandsSampleTools.cpp`):
   `sample.crop` and `sample.make_unique` take only `clip` (no integer argument);
   `clip.fade_curve` already declares `points` as `integerProperty(2, 1024)`
-  (line 203 after the fix) — both untouched. `clip.speed` is the only command in
+  (line 209 after the fix) — both untouched. `clip.speed` is the only command in
   the file whose schema changed.
+- **The other `sample.*` commands** (submit-check ASK; checked one by one, none
+  shares this defect): `sample.amplify` (`ControlCommandsSampleEdit.cpp:173-178`,
+  `gain_db` is a `numberProperty` refused unless finite and in -60..24 at
+  190-197), `sample.normalize` (223-228, `numberProperty`, same finite/range
+  refusal at 242-249), `sample.reverse` (296-298, `clip` only — no numeric
+  argument), `sample.fade` (341-347, `clip` + `direction` enum — no numeric
+  argument), `sample.generate` (`ControlCommandsSample.cpp:218-229`,
+  `position`/`length` bounded `integerProperty(0..MaxSongLength)` /
+  `(1..MaxSongLength)`, `frequency`/`amplitude` numbers range-checked in the
+  handler), `sample.spectrogram` (`ControlCommandsAudioAnalysis.cpp:201-202`,
+  `rows` 1..1024 / `bands` 4..256 bounded), `sample.split_stereo`
+  (`ControlCommandsSampleStereo.cpp:240-246`, strings only), `sample.edit_range`
+  (`ControlCommandsSampleRange.cpp:300-302`, `from`/`to` are the unbounded
+  `integerProperty()` and are read with `toInt()` at 217-218 — but the default
+  is 0, not the current value, and a value past `INT_MAX` answers 0, so
+  `to <= from` refuses it (221-226) instead of silently keeping anything;
+  a representable `to` is clamped to the source size at 219. Not the reported
+  defect, and not changed here.)
 - **Registration:** no new product file and no inherited file changed
   (`ControlCommandsSampleTools.cpp` is already fork-NEW in
   `tests/fork-sources.txt:1986`); the gate confirms both lists reproduce
@@ -185,3 +203,9 @@ lane guard (EXIT 97, "run ctest from <lane>/build/tests"); rerun from
 - `clip.fade_curve`'s `points` is read with `toInt(64)` and clamped 2..1024
   (`ControlCommandsSampleTools.cpp:120`) behind a bounded schema
   `integerProperty(2, 1024)` — safe, listed for completeness.
+- `sample.edit_range`'s `from`/`to` are the other unbounded `integerProperty()`
+  reads in the sample group (`ControlCommandsSampleRange.cpp:300-302`, read at
+  217-218). They default to 0 rather than the current value, so an out-of-range
+  whole number is refused (see the Self-check sibling list), not silently kept.
+  Bounding them to `tickProperty()` would make the refusal a schema
+  `invalid_args` instead of the handler's; left as its own change.
