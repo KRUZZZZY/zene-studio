@@ -138,10 +138,12 @@ public:
 		s_staleSocketRemovalTestContext.store(context, std::memory_order_relaxed);
 		s_staleSocketRemovalTestHook.store(hook, std::memory_order_release);
 	}
-	//! Fires the installed hook for \p stage; public so the socket helpers in
+	//! Fires the installed hook for \p stage when \p unlinkStale (a stale socket
+	//! is about to be removed); public so the socket helpers in
 	//! ControlServerSocket.cpp can reach it.
-	static void notifyStaleSocketRemovalTestHook(int stage)
+	static void notifyStaleSocketRemovalTestHook(bool unlinkStale, int stage)
 	{
+		if (!unlinkStale) { return; }
 		if (const auto hook = s_staleSocketRemovalTestHook.load(std::memory_order_acquire))
 		{
 			hook(s_staleSocketRemovalTestContext.load(std::memory_order_relaxed), stage);
