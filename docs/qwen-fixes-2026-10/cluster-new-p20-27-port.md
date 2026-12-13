@@ -148,9 +148,12 @@ is a control-surface handler, not audio-thread code; the new lines are one integ
 comparison and a read-only `warpState()` - no allocation, free, lock, wait, log or
 signal was added to any render path.
 
-**6. Sibling commands in the command file changed - `warp.add`, `warp.move`,
-`warp.remove`, `warp.set`, `warp.stretch` (and `warp.quantize`, registered from
-its own file).** `warp.move` is the one that changed. `warp.add`: a marker is
+**6. Sibling commands in the command file changed - `warp.add`, `warp.list`,
+`warp.move`, `warp.remove`, `warp.set`, `warp.stretch`, and `warp.quantize`
+(registered from its own file).** `warp.list` is read-only (`warpList`,
+`src/core/ControlCommandsWarpEdit.cpp`-adjacent `warp.list` handler in
+`src/core/ControlCommandsWarp.cpp:349-356`): it writes nothing and takes no
+checkpoint, so it cannot be a no-op checkpoint - not affected. `warp.move` is the one that changed. `warp.add`: a marker is
 addressed by its unique source frame, and `WarpMarkers::set` refuses an equal or
 out-of-order frame, so an add always changes the map (and the 128-marker cap is
 checked before its checkpoint) - not affected. `warp.remove`: always removes an
@@ -164,15 +167,48 @@ already-quantised map writes the same markers and still takes its checkpoint
 (`src/core/ControlCommandsWarpQuantize.cpp:115-118`) - a separate defect, not fixed
 here (Other findings).
 
-**7. Pre-submit check.** Run after the commit (see the completion-check entry
-below); the command and its exit code are recorded there and in the session log.
+**7. Pre-submit check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-27-port new-p20-27-port`
+-> EXIT **0**, log `submit-1.log`: `PASS commits on the branch`, `PASS working
+tree clean`, `PASS report docs/qwen-fixes-2026-10/cluster-new-p20-27-port.md`,
+`PASS tests added or changed - tests/src/core/ControlWarpCommandsTest.cpp`,
+`PASS gates (feature_check.py)`, `RESULT: PASS - submit`, with six ASK items.
+Each ASK is answered here with evidence: (1) fails-without/passes-with is
+Self-check 1 above (`test-4-without-fix.log` EXIT 8, `test-5-with-fix.log`
+EXIT 0); (2) determinism and the injected values are Self-check 2 above; (3)
+caller/sibling completeness is Self-check 3 above; (4) no collateral damage is
+Self-check 4 above; (5) the ALREADY-FIXED / FALSE-POSITIVE conditional does not
+apply - the verdict is FIXED, and the code evidence for the real defect is the
+`Evidence` section (pre-fix `src/core/ControlCommandsWarpEdit.cpp:241-242`
+checkpointing unconditionally, against `ProjectJournal::undo()` at
+`src/core/ProjectJournal.cpp:136-176` and the `warp.stretch` guard model at
+`src/core/ControlCommandsWarpEdit.cpp:449`); (6) every sibling command named by
+the check is covered in Self-check 6 below.
 
 ## Completion check
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-27-port new-p20-27-port`
-was run after the commit; its full output is in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p20-27-port.r2/logs/submit-1.log`.
-To be filled with the observed result before the final answer (see Self-check 7).
+-> EXIT **0**, log `submit-1.log` (verbatim):
+
+```
+PRE-SUBMIT CHECK for new-p20-27-port
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p20-27-port.md
+  PASS  tests added or changed - tests/src/core/ControlWarpCommandsTest.cpp
+  PASS  gates (feature_check.py)
+ASK (answer each in the report's 'Self-check' section, with the evidence):
+  ?     The regression test FAILS with your product change reverted and PASSES with it (exit codes).
+  ?     The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).
+  ?     The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.
+  ?     No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.
+  ?     If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.
+  ?     Sibling commands in the command files you changed - confirm each is consistent with your fix (or say why it is not affected): warp.add, warp.list, warp.move, warp.quantize, warp.remove, warp.set, warp.stretch
+RESULT: PASS - submit
+```
+
+The six `?` items are answered in Self-check items 1-7 above (item 7 maps each
+ASK to its evidence; item 6 below names every sibling the check lists).
 
 ## Other findings
 
