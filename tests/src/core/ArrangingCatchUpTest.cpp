@@ -39,7 +39,9 @@
 #include <QJsonArray>
 #include <QTemporaryDir>
 
+#include <cfenv>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #include "ArrangementEdits.h"
@@ -293,6 +295,60 @@ private slots:
 		QVERIFY2(arrangement::trimTailToFrame(beyond, past, &why), qPrintable(why));
 		QCOMPARE(beyond->sampleWindow().sourceOut, size);  // the window stops at the source...
 		QCOMPARE(beyond->endPosition().getTicks(), endAtSource);  // ...and the timeline stops with it
+	}
+
+	/*! cluster new-p16-199: a head trim at a frame the clip's audio does not hold is refused - but
+	 *  the fix must refuse it BEFORE the start's tick is placed. That tick comes from a double, and a
+	 *  frame far past the source puts it outside tick_t, where the conversion is undefined: on x86-64
+	 *  it raises FE_INVALID and yields INT_MIN, on other targets any tick at all. The FP flag is the
+	 *  witness (Linux x86-64 only, as ControlNoteScaleVerbsTest does); the refusal and the untouched
+	 *  clip are checked everywhere. */
+	void aHeadTrimPastTheSourceIsRefusedBeforeTheTickIsPlaced()
+	{
+		SampleClip* clip = freshClip();
+		const auto window = clip->sampleWindow();
+		const tick_t startTick = clip->startPosition().getTicks();
+		QString why;
+#if defined(__linux__) && defined(__x86_64__)
+		std::fenv_t savedEnvironment;
+		QVERIFY(std::fegetenv(&savedEnvironment) == 0);
+		QVERIFY(std::feclearexcept(FE_ALL_EXCEPT) == 0);
+#endif
+		const bool trimmed = arrangement::trimHeadToFrame(clip, std::numeric_limits<f_cnt_t>::max(), &why);
+#if defined(__linux__) && defined(__x86_64__)
+		const int invalidExceptions = std::fetestexcept(FE_INVALID);
+		QVERIFY(std::fesetenv(&savedEnvironment) == 0);
+#endif
+		QVERIFY2(!trimmed, "the largest frame was taken as a start");
+		QVERIFY(!why.isEmpty());
+		QCOMPARE(clip->sampleWindow().sourceIn, window.sourceIn);
+		QCOMPARE(clip->sampleWindow().sourceOut, window.sourceOut);
+		QCOMPARE(clip->startPosition().getTicks(), startTick);
+		QCOMPARE(clip->leadFrames(), f_cnt_t{0});
+#if defined(__linux__) && defined(__x86_64__)
+		QVERIFY2(invalidExceptions == 0, "the refused frame's tick was converted before the range check");
+#endif
+	}
+
+	/*! The frame check that now runs first refuses nothing extra: the first frame past the window is
+	 *  refused with the reason it always gave, and a frame inside the audio still moves the start with
+	 *  the sub-tick remainder in the lead. */
+	void aHeadTrimInsideTheSourceStillMovesTheStart()
+	{
+		SampleClip* clip = freshClip();
+		const auto window = clip->sampleWindow();
+		QString why;
+		QVERIFY(!arrangement::trimHeadToFrame(clip, window.sourceOut, &why, true));
+		QVERIFY(!why.isEmpty());
+		const f_cnt_t inside = window.sourceIn + 50;
+		QVERIFY(inside < window.sourceOut);
+		QVERIFY2(arrangement::trimHeadToFrame(clip, inside, &why, true), qPrintable(why));  // checkOnly writes nothing
+		QCOMPARE(clip->sampleWindow().sourceIn, window.sourceIn);
+		QVERIFY2(arrangement::trimHeadToFrame(clip, inside, &why), qPrintable(why));
+		QCOMPARE(clip->sampleWindow().sourceIn, inside);
+		QCOMPARE(clip->sampleWindow().sourceOut, window.sourceOut);
+		QVERIFY(clip->leadFrames() > 0);
+		QVERIFY(clip->leadFrames() < static_cast<f_cnt_t>(clip->clipFramesPerTick()));
 	}
 
 	void theLeadSavesLoadsAndIsResetWhenAbsent()
