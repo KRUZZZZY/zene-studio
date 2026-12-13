@@ -72,6 +72,18 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+// The unreadable-marker fixture needs one file handle: the deny-share one that
+// makes a second open of the marker fail on Windows (see UnreadableMarker).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <string>
 #endif
 
 namespace
@@ -83,6 +95,83 @@ using namespace lmms::safestart;
 //! file need not exist: the predicate resolves what a path really is when it
 //! can and falls back to its absolute form.
 const std::string ThirdPartyPath = "/tmp/some-user-drop-in/libtotallythirdparty.so";
+
+//! Plant the marker a crashed run leaves behind, the way the other cases do.
+bool plantCrashedMarker(const QString& path)
+{
+	QFile marker(path);
+	if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
+	return marker.write("Zene Studio safe-start marker v1\npid=4249\ntime_unix=1700000003\n") > 0;
+}
+
+//! True when the object at \a path can be opened for reading. The unreadable
+//! marker cases assert this PRECONDITION instead of assuming the machine can
+//! produce it.
+bool opensForReading(const QString& path)
+{
+	QFile file(path);
+	const bool opened = file.open(QIODevice::ReadOnly);
+	if (opened) { file.close(); }
+	return opened;
+}
+
+//! Put the marker out of reach of a READ for the lifetime of the object, with
+//! the fixture each supported platform can actually produce, and lift it again
+//! on destruction so the clean-exit half of the case has a marker its unlink can
+//! remove. The file itself stays in place the whole time: the case is about a
+//! marker that EXISTS and cannot be read, not about a missing one.
+//!   * POSIX: take every permission bit away from the file (EACCES).
+//!   * Windows: QFile::setPermissions is not a fixture there - Qt's own
+//!     documentation (https://doc.qt.io/qt-6/qfile.html, Qt 6.12) says "On
+//!     Windows, Qt will set only the legacy read-only flag, and that only when
+//!     none of the Write* flags are passed. Qt does not manipulate access
+//!     control lists (ACLs)", so the file would stay readable. The Windows
+//!     fixture is therefore a handle opened with NO sharing: any other open,
+//!     including the read in readMarker(), fails with ERROR_SHARING_VIOLATION.
+class UnreadableMarker
+{
+public:
+	explicit UnreadableMarker(const QString& path) : m_path(path)
+	{
+#ifdef Q_OS_WIN
+		const std::wstring native = m_path.toStdWString();
+		m_handle = ::CreateFileW(native.c_str(), GENERIC_READ, 0, nullptr,
+			OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+#else
+		m_restore = QFile::permissions(m_path);
+		QFile::setPermissions(m_path, QFileDevice::Permissions());
+#endif
+	}
+
+	~UnreadableMarker()
+	{
+#ifdef Q_OS_WIN
+		if (m_handle != INVALID_HANDLE_VALUE) { ::CloseHandle(m_handle); }
+#else
+		QFile::setPermissions(m_path, m_restore);
+#endif
+	}
+
+	UnreadableMarker(const UnreadableMarker&) = delete;
+	UnreadableMarker& operator=(const UnreadableMarker&) = delete;
+
+	//! True when the fixture really took the marker out of reach of a read.
+	bool isUnreadable() const
+	{
+#ifdef Q_OS_WIN
+		if (m_handle == INVALID_HANDLE_VALUE) { return false; }
+#endif
+		return !opensForReading(m_path);
+	}
+
+private:
+	QString m_path;
+#ifdef Q_OS_WIN
+	HANDLE m_handle = INVALID_HANDLE_VALUE;
+#else
+	QFileDevice::Permissions m_restore = QFileDevice::Permissions();
+#endif
+};
 
 #ifndef Q_OS_WIN
 
@@ -1107,6 +1196,73 @@ private slots:
 		QVERIFY2(!isInstalled(), "a failed install leaves the module uninstalled");
 		QVERIFY2(previousRunExitedCleanly(),
 			"the stale snapshot of a session that no longer exists must not answer after a failed install");
+	}
+
+	// -----------------------------------------------------------------------
+	// 11. AN UNREADABLE MARKER IS STILL A MARKER (cluster 5297). The marker's
+	//     PRESENCE is the signal and its content is only the diagnostic, so a
+	//     marker that is on disk and cannot be opened must NOT be read as "the
+	//     previous run exited cleanly": that reading is the one failure mode the
+	//     whole feature exists to prevent (include/SafeStart.h, SessionRecord).
+	//     The unreadable state is produced by UnreadableMarker, which uses the
+	//     fixture each platform can really produce (POSIX permissions, a
+	//     deny-share handle on Windows) and asserts it took effect.
+	// -----------------------------------------------------------------------
+	void anUnreadableMarkerStillMakesTheSessionSafe()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+		const QString path = QString::fromStdString(markerPath());
+		QVERIFY2(plantCrashedMarker(path), "could not plant a crashed run's marker");
+		{
+			const UnreadableMarker unreadable(path);
+			QVERIFY2(unreadable.isUnreadable(),
+				"the fixture could not put the marker out of reach of a read on this platform");
+
+			beginSession();
+
+			QVERIFY2(lastSession().present,
+				"the marker is on disk, so its record is real even when its content cannot be read");
+			QVERIFY2(safeStartActive(),
+				"an unreadable marker must not be read as 'the previous run exited cleanly'");
+			QVERIFY2(!previousRunExitedCleanly(),
+				"the launch after a crash must report the previous run as unclean, readable or not");
+			QCOMPARE(safeStartRunCount(), 1ULL);
+		}
+
+		// The degraded reading is not sticky: a clean exit still clears the
+		// state, so the next launch is a normal one. The fixture is lifted by
+		// now, so the unlink succeeds on every platform.
+		endSession();
+		QVERIFY2(previousRunExitedCleanly(), "a clean exit clears the marker, unreadable or not");
+	}
+
+	// -----------------------------------------------------------------------
+	// 12. The same contract without depending on the uid: with a NON-EMPTY
+	//     DIRECTORY in the marker's place the object exists and cannot be
+	//     opened for reading on every platform this build supports (a
+	//     privileged uid does not bypass EISDIR), so a context that ignores
+	//     permissions still exercises "exists, unopenable".
+	// -----------------------------------------------------------------------
+	void anUnopenableMarkerStillMakesTheSessionSafe()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+		const QString path = QString::fromStdString(markerPath());
+		QVERIFY2(QDir().mkpath(path + QStringLiteral("/occupied")),
+			"could not plant an unopenable object at the marker's path");
+		QVERIFY2(!opensForReading(path),
+			"the precondition broke: a directory at the marker's path opened for reading");
+
+		beginSession();
+
+		QVERIFY2(lastSession().present,
+			"whatever is at the marker's path, its existence is what the module reads as a crash");
+		QVERIFY2(safeStartActive(), "an unopenable marker must still make the session a safe start");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"an unopenable marker must not be reported as a clean previous run");
 	}
 
 };
