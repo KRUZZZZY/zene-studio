@@ -46,6 +46,7 @@
 #include <QPointer>
 #include <QMenu>
 #include <QPushButton>
+#include <QSlider>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -68,6 +69,7 @@
 #include "MacroKnobs.h"
 #include "MainWindow.h"
 #include "Mixer.h"
+#include "MixerOptions.h"
 #include "PinConnector.h"
 #include "MixerChannelLcdSpinBox.h"
 #include "MixerChannelView.h"
@@ -1066,6 +1068,110 @@ private slots:
 		const QString problem = lmms::test::mixerModeVisibilityProblem(bar(), window);
 		QVERIFY2(problem.isEmpty(), qPrintable(problem));
 		QVERIFY(bar()->findChild<QPushButton*>(QStringLiteral("mixerModeMatrix")) != nullptr);
+	}
+
+	//! Q050-341-port: the branch check's "Port: Crossfader slider in the mixer". The crossfader's
+	//! engine (MixerOptions, mixer.crossfader, its audio stage) works, but the mixer itself offered
+	//! no slider for it - putting a channel on a side, then moving the fader, meant the command
+	//! socket or a menu form. The mode bar carries the slider now, the way it carries every other
+	//! mode, and moves through the same command, so one undo step undoes a drag.
+	void theCrossfaderSliderDrivesTheCrossfaderPosition()
+	{
+		MixerOptions& options = MixerOptions::instance();
+		const float original = options.crossfader();
+		options.setCrossfader(0.f);
+		syncMixer();
+		QSlider* slider = bar()->findChild<QSlider*>(QStringLiteral("mixerCrossfader"));
+		QVERIFY2(slider != nullptr, "the mixer has no crossfader slider");
+		QVERIFY(slider->isVisibleTo(bar()));
+		QCOMPARE(slider->minimum(), -100);
+		QCOMPARE(slider->maximum(), 100);
+		QCOMPARE(slider->value(), 0);
+		QVERIFY(!announcedName(slider).isEmpty());
+		QVERIFY(announcedName(slider).contains(QStringLiteral("Crossfader")));
+		QCOMPARE(slider->focusPolicy(), Qt::StrongFocus);
+
+		// A drag commits only on release: the same bargain SurroundPanner's sliders make, so one
+		// drag is one command and one undo step, not one per pixel. (A real mouse drag cannot be
+		// driven on the offscreen platform - QSlider clears its down state without a grab - so the
+		// drag's commit is driven through the slider's own release signal, after a value change a
+		// down-slider would make; the valueChanged-while-down path is guarded in the bar.)
+		slider->setValue(50);
+		QCOMPARE(options.crossfader(), 0.5f);
+		emit slider->sliderReleased();
+		QCOMPARE(options.crossfader(), 0.5f);
+		const float dragged = options.crossfader();
+		// Undo and redo across the commit: the value change above took the position to 0.5; the
+		// release committed 0.5 again, which the command stores as its own step (0.5 -> 0.5), so
+		// the first undo replays that same-value step and the second reaches centre. Either way
+		// the slider follows the store at the next pass.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(options.crossfader(), dragged);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(options.crossfader(), 0.f);
+		syncMixer();  // the view's pass is what moves the slider to the restored position
+		QCOMPARE(slider->value(), 0);
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(options.crossfader(), dragged);
+		syncMixer();
+		QCOMPARE(slider->value(), qRound(100 * dragged));
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(options.crossfader(), dragged);
+
+		// The other end of the travel, and centre again.
+		slider->setValue(-100);
+		emit slider->sliderReleased();
+		QCOMPARE(options.crossfader(), -1.f);
+		QCOMPARE(slider->value(), -100);
+		slider->setValue(0);
+		emit slider->sliderReleased();
+		QCOMPARE(options.crossfader(), 0.f);
+		QCOMPARE(slider->value(), 0);
+
+		// A keyboard step (no drag) commits at once, not on release. Driven as a person drives it:
+		// focus the slider, then its own arrow key - Qt's slider handling moves it one single step
+		// and the bar commits that step through mixer.crossfader.
+		QVERIFY(activateMainWindow());
+		slider->setFocus();
+		QTRY_VERIFY(slider->hasFocus());
+		slider->setValue(24);
+		QCOMPARE(options.crossfader(), 0.24f);
+		QTest::keyClick(slider, Qt::Key_Right);
+		QCOMPARE(options.crossfader(), 0.25f);
+		QCOMPARE(slider->value(), 25);
+		QTest::keyClick(slider, Qt::Key_Left);
+		QCOMPARE(options.crossfader(), 0.24f);
+		QCOMPARE(slider->value(), 24);
+
+		// A change made elsewhere - the command, a project load - moves the slider at the next pass.
+		QVERIFY(run(QStringLiteral("mixer.crossfader"), {{QStringLiteral("position"), -0.75}}).ok);
+		syncMixer();
+		QCOMPARE(slider->value(), -75);
+		QCOMPARE(options.crossfader(), -0.75f);
+
+		options.setCrossfader(original);
+		syncMixer();
+		QCOMPARE(slider->value(), qRound(original * 100));
+
+		// The picture that shows it in use: the slider driven off centre, then the window captured
+		// through window.screenshot (the home the finding's screenshot comes from). window="main"
+		// renders the main window even on a platform with no active window; "active" is the
+		// fallback when it has focus.
+		slider->setValue(50);
+		QCOMPARE(options.crossfader(), 0.5f);
+		syncMixer();
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+		if (!dir.isEmpty())
+		{
+			const QString path = QDir(dir).filePath(QStringLiteral("mixer-crossfader.png"));
+			const ControlResult shot = run(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("main")}});
+			QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+			QVERIFY2(QFileInfo::exists(path), qPrintable(path));
+			qInfo() << "window.screenshot of the crossfader slider:" << path;
+		}
+		options.setCrossfader(original);
+		syncMixer();
 	}
 
 private:

@@ -34,6 +34,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QToolButton>
 
 #include "ChannelPickDialog.h"
@@ -44,6 +45,7 @@
 #include "Mixer.h"
 #include "MixerHardwareMenu.h"
 #include "MixerListen.h"
+#include "MixerOptions.h"
 #include "MixerModeBarLayout.h"
 #include "MixerOverlays.h"
 #include "MixerRoutingMatrix.h"
@@ -138,6 +140,35 @@ MixerModeBar::MixerModeBar(QWidget* parent) :
 		setOption(QStringLiteral("follow_selection"), on);
 	});
 	layout->addUnit({m_follow});
+	// Q050-341-port: the crossfader - the position its side channels mix at (MX-172). The channels
+	// go on the sides from their strip menus; the fader itself belongs to the mixer, here on the
+	// bar with the other modes. A drag commits on release only (SurroundPanner's bargain), so one
+	// drag is one mixer.crossfader call and one undo step; a keyboard step commits at once.
+	auto* crossfaderCaption = new QLabel(tr("Crossfader:"), this);
+	m_crossfader = new QSlider(Qt::Horizontal, this);
+	m_crossfader->setObjectName(QStringLiteral("mixerCrossfader"));
+	m_crossfader->setMinimum(-100);
+	m_crossfader->setMaximum(100);
+	m_crossfader->setSingleStep(1);
+	m_crossfader->setPageStep(10);
+	m_crossfader->setTracking(true);
+	m_crossfader->setFocusPolicy(Qt::StrongFocus);
+	m_crossfader->setMinimumWidth(120);
+	m_crossfader->setMinimumHeight(tokens::targetSize());
+	m_crossfader->setAccessibleName(tr("Crossfader"));
+	m_crossfader->setAccessibleDescription(tr("Side A and side B: -100 is side A only, 0 both sides full, 100 side B only"));
+	m_crossfader->setToolTip(tr("Crossfader: the mix of the channels on sides A and B (-100..100, 0 is both full)"));
+	m_crossfader->setProperty("controlCommand", QStringLiteral("mixer.crossfader"));
+	crossfaderCaption->setBuddy(m_crossfader);
+	const auto commitCrossfader = [this] {
+		runCommand(this, CommandCall{QStringLiteral("mixer.crossfader"),
+			{{QStringLiteral("position"), m_crossfader->value() / 100.0}}, {}, QString(), false});
+	};
+	connect(m_crossfader, &QSlider::sliderReleased, this, commitCrossfader);
+	connect(m_crossfader, &QSlider::valueChanged, this, [this, commitCrossfader](int) {
+		if (!m_crossfader->isSliderDown()) { commitCrossfader(); }
+	});
+	layout->addUnit({crossfaderCaption, m_crossfader});
 	layout->pushRight();
 	m_faders = addChip(layout, QStringLiteral("mixerModeFaders"), tr("What every fader drives: its channel's volume, or its send to one return"), &MixerModeBar::fillFaders);
 	m_solo = addChip(layout, QStringLiteral("mixerModeSolo"), tr("The solo mode: whether a solo unsolos the others"), &MixerModeBar::fillSolo);
@@ -307,6 +338,14 @@ void MixerModeBar::refresh(const mixerstripinfo::Context& context)
 		m_follow->setChecked(mixerviewoptions::followSelection());
 	}
 	m_follow->setEnabled(options.filter == QLatin1String("selected") || mixerviewoptions::followSelection());
+	// Q050-341-port: the crossfader follows a change made elsewhere (the command, a load, an undo)
+	// - quietly, so the follower's own valueChanged cannot fire a second command for it.
+	const int crossfader = qRound(100 * MixerOptions::instance().crossfader());
+	if (crossfader != m_crossfader->value())
+	{
+		const QSignalBlocker quiet(m_crossfader);
+		m_crossfader->setValue(crossfader);
+	}
 	refreshChips(context);
 }
 

@@ -35,6 +35,7 @@ class QButtonGroup;
 class QComboBox;
 class QMenu;
 class QPushButton;
+class QSlider;
 class QToolButton;
 
 namespace lmms::gui
@@ -68,6 +69,9 @@ public:
 	QPushButton* densityButton(const QString& density) const { return m_densityButtons.value(density); }
 	QComboBox* filterBox() const { return m_filter; }
 	QPushButton* followButton() const { return m_follow; }
+	//! Q050-341-port: the crossfader slider (mixer.crossfader's position); moves the channels put
+	//! on its sides, and follows a change made elsewhere. nullptr never - built with the bar.
+	QSlider* crossfaderSlider() const { return m_crossfader; }
 	QToolButton* fadersButton() const { return m_faders; }
 	QToolButton* soloButton() const { return m_solo; }
 	QToolButton* listenButton() const { return m_listen; }
@@ -107,6 +111,7 @@ private:
 	QToolButton* m_listen = nullptr;
 	QToolButton* m_master = nullptr;
 	QToolButton* m_zones = nullptr;  //!< Q050-227.1: the dock layout
+	QSlider* m_crossfader = nullptr;  //!< Q050-341-port: the crossfader position
 };
 
 } // namespace lmms::gui
