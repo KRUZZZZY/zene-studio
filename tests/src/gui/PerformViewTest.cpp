@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -37,6 +38,7 @@
 #include <QMenuBar>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QWindow>
 
 #include <functional>
 #include <limits>
@@ -148,6 +150,16 @@ private:
 	ControlCommand* m_command;
 	std::function<ControlResult(const QJsonObject&)> m_handler;
 };
+
+ControlResult failedLearn(const QJsonObject&)
+{
+	return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("no controller is connected (session.bindings_connect)"));
+}
+
+ControlResult successfulLearn(const QJsonObject& args)
+{
+	return ControlResult::success({{QStringLiteral("learning"), args}});
+}
 
 } // namespace
 
@@ -481,11 +493,11 @@ private slots:
 		view->learnButton()->setChecked(true);
 		QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
 		QVERIFY2(view->statusLine().contains(QStringLiteral("no controller")), qPrintable(view->statusLine()));
-		QVERIFY(!view->learnButton()->isChecked());
+		QVERIFY(view->learnButton()->isChecked());  // a refused learn stays armed, so the press can be retried
 		QCOMPARE(playingScene(0), -1);  // a press while learning launches nothing
 		LaunchBindings* bindings = LaunchBindings::connect(QString(), QString());
-		view->learnButton()->setChecked(true);
 		QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
+		QVERIFY(!view->learnButton()->isChecked());  // a successful learn request disarms
 		QVERIFY(view->statusLine().contains(QStringLiteral("Drop")));
 		bindings->applyNote(LaunchNote{0, 64, true});
 		QCOMPARE(LaunchBindings::bindings().size(), 1);
@@ -496,6 +508,63 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the binding is one undo step
 		QVERIFY(LaunchBindings::bindings().isEmpty());
 		LaunchBindings::disconnect();
+	}
+
+	//! A refused session.bind_learn keeps Learn MIDI armed on both the scene and the Stop All paths, so
+	//! the next press retries the binding instead of launching or stopping; a successful request disarms.
+	void failedLearnKeepsMIDIArmForSceneAndStopAll()
+	{
+		PerformView* view = PerformView::instance(true);
+		view->show();
+		view->refresh();
+		view->learnButton()->setChecked(true);
+		{
+			CommandHandlerOverride failure(QStringLiteral("session.bind_learn"), failedLearn);
+			QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
+			QVERIFY2(view->statusLine().contains(QStringLiteral("no controller")), qPrintable(view->statusLine()));
+			QVERIFY(view->learnButton()->isChecked());
+			QCOMPARE(playingScene(0), -1);  // the refused press launched nothing
+			// Proof capture, off by default: ZENE_PROOF_SCREENSHOT=<absolute .png> writes this window after
+			// the refused press, through window.screenshot with Perform active (the same handler the socket uses).
+			if (const QString shot = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT"); !shot.isEmpty())
+			{
+				QWidget* mainWindow = getGUI()->mainWindow();
+				mainWindow->hide();  // window.screenshot 'active' must name this view, not the main window behind it
+				view->hide();
+				view->show();
+				view->raise();
+				view->activateWindow();
+				if (QWindow* handle = view->windowHandle()) { handle->requestActivate(); }
+				view->learnButton()->setFocus();
+				QCoreApplication::processEvents();
+				QVERIFY(QTest::qWaitForWindowActive(view));
+				QWidget* active = QApplication::activeWindow();
+				QVERIFY2(active == view, qPrintable(QStringLiteral("active=%1 viewActive=%2").arg(active != nullptr ? active->objectName() : QStringLiteral("null"))
+					.arg(view->isActiveWindow())));
+				const ControlResult saved = runShown(QStringLiteral("window.screenshot"),
+					{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+				mainWindow->show();
+				QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+			}
+			QTest::mouseClick(view->stopAllButton(), Qt::LeftButton);
+			QVERIFY2(view->statusLine().contains(QStringLiteral("no controller")), qPrintable(view->statusLine()));
+			QVERIFY(view->learnButton()->isChecked());
+		}
+		QCOMPARE(playingScene(0), -1);
+		{
+			CommandHandlerOverride success(QStringLiteral("session.bind_learn"), successfulLearn);
+			QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
+		}
+		QVERIFY(!view->learnButton()->isChecked());
+		QVERIFY2(view->statusLine().contains(QStringLiteral("Drop")), qPrintable(view->statusLine()));
+		view->learnButton()->setChecked(true);
+		{
+			CommandHandlerOverride success(QStringLiteral("session.bind_learn"), successfulLearn);
+			QTest::mouseClick(view->stopAllButton(), Qt::LeftButton);
+		}
+		QVERIFY(!view->learnButton()->isChecked());
+		QVERIFY2(view->statusLine().contains(QStringLiteral("Stop All")), qPrintable(view->statusLine()));
+		view->hide();
 	}
 
 	//! Every button runs a command and says which (the agent-surface rule TakeLanesPanelTest holds panels to).

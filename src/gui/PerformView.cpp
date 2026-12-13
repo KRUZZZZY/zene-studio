@@ -440,9 +440,9 @@ void PerformView::pressScene(int scene)
 {
 	if (m_learn->isChecked())
 	{
-		m_learn->setChecked(false);
 		const ControlResult learning = run(QStringLiteral("session.bind_learn"),
 			{{QStringLiteral("action"), QStringLiteral("scene")}, {QStringLiteral("scene"), scene}});
+		if (learning.ok) { m_learn->setChecked(false); }
 		m_notice = learning.ok ? tr("Play a note on the controller to bind it to %1").arg(sceneLabel(scene)) : learning.errorMessage;
 		refresh();
 		return;
@@ -456,8 +456,8 @@ void PerformView::pressStopAll()
 {
 	if (m_learn->isChecked())
 	{
-		m_learn->setChecked(false);
 		const ControlResult learning = run(QStringLiteral("session.bind_learn"), {{QStringLiteral("action"), QStringLiteral("stop_all")}});
+		if (learning.ok) { m_learn->setChecked(false); }
 		m_notice = learning.ok ? tr("Play a note on the controller to bind it to Stop All") : learning.errorMessage;
 		refresh();
 		return;
