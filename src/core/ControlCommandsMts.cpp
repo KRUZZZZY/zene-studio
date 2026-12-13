@@ -14,11 +14,11 @@
  * src/core/ControlReversibilityTableMts.cpp):
  *   mts.get_state    not_mutating - the table and the MTS-ESP status.
  *   mts.load_scale   snapshot     - parse an .scl, build + ACTIVATE;
- *                                   inverse = mts.set_tuning, the before-state.
+ *                                   inverse = control.undo (empty args), whose
+ *                                   replay restores the before-state.
  *   mts.load_keymap  snapshot     - parse a .kbm, rebuild content (active flag
  *                                   preserved); same inverse.
- *   mts.set_tuning   snapshot     - the whole-table writer AND the inverse
- *                                   every mutating verb records; its args are
+ *   mts.set_tuning   snapshot     - the whole-table writer; its args are
  *                                   the stated cap: 128 finite frequencies +
  *                                   active + source <= 256 characters.
  *   mts.set_note     snapshot     - one entry (MTS-ESP per-note tuning).
@@ -30,9 +30,11 @@
  * SessionTuning flips a buffer (a refusal returns before the engine call, so
  * it writes nothing), records ONE engine undo step (control::addUndoStep -
  * the stack Ctrl+Z unwinds) whose closure replays that state, and names
- * mts.set_tuning as the inverse command. control.undo therefore puts the
- * table - and, through the retune walk, the SOUND - back; proved by
- * invoke -> undo -> read-back in tests/src/core/SessionTuningTest.cpp.
+ * control.undo (empty args) as the inverse command: the replay restores the
+ * table, the Scale/Keymap it was built from and the MTS-ESP master flag.
+ * control.undo therefore puts the table - and, through the retune walk, the
+ * SOUND - back; proved by invoke -> undo -> read-back in
+ * tests/src/core/SessionTuningTest.cpp.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -87,8 +89,8 @@ QJsonObject withTransaction(const QJsonObject& state, const QJsonObject& transac
 //! mts.get_state's payload - the bounded state (the snapshot itself) plus the
 //! observability around it: what the table was built from, and the MTS-ESP
 //! publication status. SessionTuning::stateJson() is EXACTLY the three keys
-//! mts.set_tuning's schema accepts, so it doubles as `before` and as the
-//! inverse's args without a translation anywhere.
+//! mts.set_tuning's schema accepts, so it doubles as the `before` snapshot the
+//! undo closure replays through setState without a translation anywhere.
 QJsonObject fullState()
 {
 	SessionTuning* tuning = SessionTuning::instance();
