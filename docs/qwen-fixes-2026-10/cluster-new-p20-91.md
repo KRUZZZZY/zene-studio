@@ -38,43 +38,52 @@ entry) extended with the new-p20-91 reason in this commit.
 
 `tests/src/core/MpeNoteStorageTest.cpp`: existing
 `streamPointOffsetsStay64BitPast2ToThe31Frames` updated to the optional API (in-period and
->2^31 exactness and the pre-period clamp preserved; past-end now `!has_value()`), plus new
+>2^31 exactness and the pre-period clamp preserved; past-end now absent), plus new
 `streamPointPastPeriodEndReportsNoOffset` (past-end and at-end are absent; in-period returns
 the exact offset). Deterministic pure math, no sleeps/timing.
 
-Procedure 4b proof (product files only reversed/reapplied via fix.patch):
-- RED (initial, test written against old API): `cmake --build build --target MpeNoteStorageTest -j4`
-  EXIT=2 (`build-red-1.log`): 12 `has_value`/`value is of non-class type` errors -- the new
-  assertions cannot compile against the `f_cnt_t` return.
-- GREEN: `cmake --build build --target MpeNoteStorageTest MpePlaybackTest zene -j4` EXIT=0
-  (`build-green-1.log`); `ctest -R MpeNoteStorageTest` EXIT=0 and `ctest -R MpePlaybackTest`
-  EXIT=0 from `build/tests` (`test-green-1.log`, `test-mpeplayback-1.log`).
-- 4b reverse: `git diff -- include/NotePlayHandle.h src/core/MpeExpressionStreamPlayback.cpp > fix.patch`
-  EXIT=0; `git apply -R fix.patch` EXIT=0; rebuild EXIT=2 (`build-proof-red2.log`, same 12
-  errors). Note: the stale pre-fix binary left by the failed build still passes if run
-  directly (`test-proof-red2.log` EXIT=0) -- a build failure, not a test pass; the RED
-  evidence is the compile failure against the old API. A runtime RED via the old binary is
-  not possible for an API-type change.
-- 4b forward: `git apply fix.patch` EXIT=0; rebuild `MpeNoteStorageTest MpePlaybackTest zene`
-  EXIT=0 (`build-final.log`); `ctest -R MpeNoteStorageTest` EXIT=0 and
-  `ctest -R MpePlaybackTest` EXIT=0 from `build/tests` (`test-final.log`).
+Round 2 (reviewer send-back: round-1 RED was a compile failure, proving nothing at
+runtime): the test now compiles against BOTH return types. `AdaptedOffset` +
+`adaptOffset()`/`mpeOffset()` overloads (test file lines 52-80) normalise the result:
+`std::optional` -> present/value or absent; the old `f_cnt_t` sentinel -> present
+`UINT64_MAX`, which the absence assertions (`!present`) reject at runtime. All round-1
+assertions are preserved in adapted form, including
+`QVERIFY( !mpeOffset( 10, 0, 100, 0, 24000.0 ).present )`.
 
-(Note: an early 4b attempt ran ctest from the worktree root; bunny-guard refused with
-EXIT=97 in `test-proof-red.log`/`test-proof-green.log`. All reported results above are from
-`build/tests` as required.)
+Procedure 4b proof, r2 logs (product files only reversed/reapplied;
+`git diff be86a89e2f HEAD -- include/NotePlayHandle.h src/core/MpeExpressionStreamPlayback.cpp`):
+- GREEN (fix present): `cmake --build build --target MpeNoteStorageTest MpePlaybackTest zene -j4`
+  EXIT=0 (`build-1.log`); `ctest -R MpeNoteStorageTest` EXIT=0 (`test-1.log`),
+  `ctest -R MpePlaybackTest` EXIT=0 (`test-2.log`), from `build/tests`.
+- RED (product change reversed): `git apply -R fix.patch` EXIT=0;
+  `cmake --build build --target MpeNoteStorageTest -j4` EXIT=0 (`build-red-1.log` -- it
+  compiles now); `ctest -R MpeNoteStorageTest` EXIT=8 (`test-red-1.log`):
+  `FAIL! streamPointOffsetsStay64BitPast2ToThe31Frames() '!mpeOffset( 10, 0, 100, 0, ...).present' returned FALSE`
+  and `FAIL! streamPointPastPeriodEndReportsNoOffset() '!pastEnd.present' returned FALSE`
+  (9 passed, 2 failed). This is a runtime failure of the same test binary, not a compile
+  error.
+- GREEN (restored): `git apply fix.patch` EXIT=0;
+  `cmake --build build --target MpeNoteStorageTest MpePlaybackTest zene -j4` EXIT=0
+  (`build-green-2.log`); `ctest -R MpeNoteStorageTest` EXIT=0 (`test-green-2.log`),
+  `ctest -R MpePlaybackTest` EXIT=0 (`test-green-3.log`).
 
-Gates: `python3 feature_check.py <worktree>` EXIT=0 (`feature-check-2.log`), RESULT: PASS
-(after the upstream-modifications.txt registration; earlier run in `feature-check.log` also
-PASS before that edit).
+Round-1 history (superseded): the original test called `.has_value()`/`.value()` directly,
+so the pre-fix build failed to compile (EXIT=2) and the stale binary passed -- the reviewer
+correctly sent that back as test-proves-nothing. An early r1 attempt also ran ctest from
+the worktree root (bunny-guard EXIT=97); all results here are from `build/tests`.
+
+Gates: `python3 feature_check.py <worktree>` EXIT=0 (`feature-check-1.log`), RESULT: PASS.
 
 ## Self-check
 
 - "Is the verdict backed by code I read this session?" Yes: `LmmsTypes.h:43`,
   `NotePlayHandle.h:424-428` (pre-fix), `MpeExpressionStreamPlayback.cpp:213-235,277-296`
   (pre-fix), `TimePos.h:135-146`, test lines 651-674 -- all read this session.
-- "Does the regression test fail without the fix and pass with it?" Yes, by compile error
-  against the old `f_cnt_t` API (EXIT=2, 12 errors) and pass with the fix (ctest EXIT=0);
-  see 4b above and its stale-binary caveat.
+- "Does the regression test fail without the fix and pass with it?" Yes, at runtime:
+  with only the product change reversed (`git apply -R fix.patch` EXIT=0), the same test
+  builds (EXIT=0) and fails with `ctest` EXIT=8 (`test-red-1.log`, two FAIL! lines);
+  restored (`git apply fix.patch` EXIT=0) it passes with `ctest` EXIT=0. The
+  `AdaptedOffset` helpers let one test source compile against both return types.
 - "Did I check every caller/sibling?" Yes: fff multi_grep found the single product caller;
   it now checks the optional and skips. Downstream `sendMpeExpressionAxisEvent` and
   `TimePos::fromFrames` unchanged and not relied upon for safety.
@@ -82,14 +91,17 @@ PASS before that edit).
   pre-period clamp are byte-identical to before (existing >2^31 assertions preserved).
 - "Realtime/undo/commands?" `std::optional` return only; no new allocation/lock/log/signal
   on the audio thread; no control command added; no undo surface touched.
+- "Is the test deterministic (no timing/sleeps/races)?" Yes: pure arithmetic on injected
+  tick/frame arguments through `mpeStreamPointOffset()`; no clock, sleep, thread or audio
+  device involved.
 - "Registration and gates?" `tests/upstream-modifications.txt:2829` updated with reason;
-  `feature_check.py` EXIT=0 PASS. `submit_check.py <worktree> new-p20-91` EXIT=0 RESULT: PASS
-  (`submit-check-1.log`); its five ASK items are answered by the bullets above/below:
-  (1) RED/GREEN exit codes -- see "Regression test" (RED build EXIT=2, GREEN ctest EXIT=0);
-  (2) deterministic pure math on injected tick/frame values, no sleeps (see test);
-  (3) single caller + downstream checked (see "Verdict and evidence");
-  (4) no format change, in-period/clamp behaviour unchanged (see test);
-  (5) not applicable -- verdict is FIXED, evidence above.
+  `feature_check.py` EXIT=0 PASS (`feature-check-1.log`). `submit_check.py` run after this
+  commit; the tip report commit answers its ASK items here:
+  (1) RED/GREEN exit codes -- runtime RED EXIT=8 / GREEN EXIT=0, see "Regression test";
+  (2) deterministic -- bullet above;
+  (3) single caller + downstream checked -- see "Verdict and evidence";
+  (4) no format change, in-period/clamp unchanged -- bullet above;
+  (5) n/a -- verdict FIXED, evidence above.
 
 ## Other findings
 

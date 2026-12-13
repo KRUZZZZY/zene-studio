@@ -49,6 +49,40 @@
 namespace
 {
 
+// new-p20-91 (round 2): the regression must compile AND RUN against both the
+// old f_cnt_t return (where absence was the -1 sentinel, i.e. UINT64_MAX) and
+// the fixed std::optional<f_cnt_t> return, so the pre-fix failure is a runtime
+// assertion failure, not a compile error. Normalising through these small
+// helpers keeps every assertion below identical in both worlds: the old
+// sentinel is adapted to a present value, which the absence assertions reject.
+struct AdaptedOffset
+{
+	bool present;
+	lmms::f_cnt_t value;
+};
+
+inline AdaptedOffset adaptOffset( std::optional<lmms::f_cnt_t> offset )
+{
+	if( offset.has_value() )
+	{
+		return { true, offset.value() };
+	}
+	return { false, 0 };
+}
+
+inline AdaptedOffset adaptOffset( lmms::f_cnt_t offset )
+{
+	return { true, offset };
+}
+
+inline AdaptedOffset mpeOffset( lmms::tick_t tick, lmms::f_cnt_t startFrame,
+	lmms::f_cnt_t framesThisPeriod, lmms::f_cnt_t periodStart, double framesPerTick )
+{
+	return adaptOffset( lmms::NotePlayHandle::mpeStreamPointOffset(
+		tick, startFrame, framesThisPeriod, periodStart, framesPerTick ) );
+}
+
+
 QString nodeToString( const QDomNode& node )
 {
 	QString out;
@@ -653,44 +687,47 @@ private slots:
 		using namespace lmms;
 
 		// tick * framesPerTick overflows 32 bits: 100000 * 24000 = 2.4e9.
-		const auto at = NotePlayHandle::mpeStreamPointOffset(
+		const AdaptedOffset at = mpeOffset(
 			100000, 0, static_cast<f_cnt_t>( 3000000000ULL ), 0, 24000.0 );
-		QVERIFY( at.has_value() );
-		QCOMPARE( at.value(), static_cast<f_cnt_t>( 2400000000ULL ) );
-		QVERIFY( at.value() > static_cast<f_cnt_t>( 2147483647ULL ) );
+		QVERIFY( at.present );
+		QCOMPARE( at.value, static_cast<f_cnt_t>( 2400000000ULL ) );
+		QVERIFY( at.value > static_cast<f_cnt_t>( 2147483647ULL ) );
 
 		// ... and so does a period that STARTS past 2^31: the point at tick
 		// 208334 names frame 208334 * 24000 = 5000016000, 100 into the period.
-		const auto late = NotePlayHandle::mpeStreamPointOffset(
+		const AdaptedOffset late = mpeOffset(
 			208334, static_cast<f_cnt_t>( 5000015900ULL ), 4096, 7, 24000.0 );
-		QVERIFY( late.has_value() );
-		QCOMPARE( late.value(), static_cast<f_cnt_t>( 107 ) );
+		QVERIFY( late.present );
+		QCOMPARE( late.value, static_cast<f_cnt_t>( 107 ) );
 
 		// A point before the period clamps to its start; one past its end is
 		// not in it.
-		const auto clamped = NotePlayHandle::mpeStreamPointOffset( 0,
+		const AdaptedOffset clamped = mpeOffset( 0,
 			static_cast<f_cnt_t>( 5000015900ULL ), 4096, 7, 24000.0 );
-		QVERIFY( clamped.has_value() );
-		QCOMPARE( clamped.value(), static_cast<f_cnt_t>( 7 ) );
-		QVERIFY( !NotePlayHandle::mpeStreamPointOffset( 10, 0, 100, 0, 24000.0 ).has_value() );
+		QVERIFY( clamped.present );
+		QCOMPARE( clamped.value, static_cast<f_cnt_t>( 7 ) );
+		QVERIFY( !mpeOffset( 10, 0, 100, 0, 24000.0 ).present );
 	}
 
 	//! new-p20-91: a point past the period end must report absence, not a
 	//! valid-looking frame count. f_cnt_t is uint64_t, so the old -1 sentinel
 	//! became UINT64_MAX and a caller's `offset < 0` check could never fire.
+	//! The AdaptedOffset helpers above let this same test compile and run
+	//! against the old f_cnt_t API, where the sentinel adapts to a present
+	//! UINT64_MAX and the absence assertions fail at runtime.
 	void streamPointPastPeriodEndReportsNoOffset()
 	{
 		using namespace lmms;
 
-		const auto pastEnd = NotePlayHandle::mpeStreamPointOffset( 10, 0, 100, 0, 24000.0 );
-		QVERIFY( !pastEnd.has_value() );
+		const AdaptedOffset pastEnd = mpeOffset( 10, 0, 100, 0, 24000.0 );
+		QVERIFY( !pastEnd.present );
 
-		const auto atEnd = NotePlayHandle::mpeStreamPointOffset( 1, 0, 24000, 5, 24000.0 );
-		QVERIFY( !atEnd.has_value() );
+		const AdaptedOffset atEnd = mpeOffset( 1, 0, 24000, 5, 24000.0 );
+		QVERIFY( !atEnd.present );
 
-		const auto inPeriod = NotePlayHandle::mpeStreamPointOffset( 1, 0, 24001, 5, 24000.0 );
-		QVERIFY( inPeriod.has_value() );
-		QCOMPARE( inPeriod.value(), static_cast<f_cnt_t>( 24005 ) );
+		const AdaptedOffset inPeriod = mpeOffset( 1, 0, 24001, 5, 24000.0 );
+		QVERIFY( inPeriod.present );
+		QCOMPARE( inPeriod.value, static_cast<f_cnt_t>( 24005 ) );
 	}
 };
 
