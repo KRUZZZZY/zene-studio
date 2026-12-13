@@ -450,15 +450,28 @@ namespace
 //! running time.
 constexpr f_cnt_t SfxrMaxSynthFramesPerOutputFrame = 64;
 
+//! What one note keeps between periods: its synth, the fraction of a synth frame the pitch owes from earlier
+//! periods, and the last frame it played (new-p16-229).
+struct SfxrNoteState
+{
+	explicit SfxrNoteState(const SfxrInstrument* instrument) : synth{instrument} {}
+
+	SfxrSynth synth;
+	double pitchCarry = 0.0;  //!< fractional synth frames owed from earlier periods
+	SampleFrame held{};       //!< last synth frame rendered, held through a period that renders none
+};
+
 //! Fills @a frameNum frames of @a out from @a pitchedFrameNum synth frames, each output frame taking the synth
 //! frame at the same relative position, as the per-period buffer did. The synth runs through a fixed block
-//! on the stack, still all @a pitchedFrameNum frames of it, so no period allocates (round 6).
-void renderPitched(SfxrSynth& synth, SampleFrame* out, f_cnt_t frameNum, f_cnt_t pitchedFrameNum)
+//! on the stack, still all @a pitchedFrameNum frames of it, so no period allocates (round 6). A period with
+//! no synth frame holds the last frame the note played, as the sample-and-hold mapping does inside a period.
+void renderPitched(SfxrNoteState& state, SampleFrame* out, f_cnt_t frameNum, f_cnt_t pitchedFrameNum)
 {
+	SfxrSynth& synth = state.synth;
 	const f_cnt_t pitched = pitchedFrameNum;
 	if (pitched == 0)
 	{
-		zeroSampleFrames(out, frameNum);  // the old buffer was empty here, and read past its end
+		std::fill(out, out + frameNum, state.held);
 		return;
 	}
 	std::array<SampleFrame, 256> block;
@@ -476,6 +489,59 @@ void renderPitched(SfxrSynth& synth, SampleFrame* out, f_cnt_t frameNum, f_cnt_t
 		out[i] = block[source - blockStart];
 	}
 	if (blockEnd < pitched) { synth.update(nullptr, static_cast<int32_t>(pitched - blockEnd)); }
+	state.held = out[frameNum - 1];
+}
+
+//! The truncated synth frame count a period has always rendered: the float product (pitch ratio times the
+//! period's frames) truncated, divided by the engine's rate ratio and truncated again. Kept in double so it
+//! can be compared with the ceiling BEFORE any conversion to f_cnt_t.
+double originalSynthFrames(float product, float rateScale)
+{
+	double frames = std::trunc(static_cast<double>(product));
+	if (rateScale != 0.0f) { frames = std::trunc(static_cast<double>(static_cast<float>(frames) / rateScale)); }
+	return frames;
+}
+
+//! The whole synth frames a period that the truncating arithmetic rounds to zero is owed: the exact count
+//! is added to what earlier periods left over and its integer part is rendered (new-p16-229). A count that
+//! is not positive and finite has nothing to carry.
+f_cnt_t carriedSynthFrames(SfxrNoteState& state, float product, float rateScale)
+{
+	double exact = static_cast<double>(product);
+	if (rateScale != 0.0f) { exact /= static_cast<double>(rateScale); }
+	if (!(exact > 0.0) || !std::isfinite(exact))
+	{
+		state.pitchCarry = 0.0;
+		return 0;
+	}
+	state.pitchCarry += exact;
+	const double whole = std::floor(state.pitchCarry);
+	state.pitchCarry -= whole;
+	return static_cast<f_cnt_t>(whole);
+}
+
+//! The synth frames this period renders. A period the truncating arithmetic gives at least one frame
+//! renders exactly that count, as it always did, so an ordinary note is unchanged. Only a period that
+//! arithmetic rounds to zero - a pitch needing under one synth frame per period - carries its fraction into
+//! the next period, so the synth still advances (new-p16-229). The count is clamped in double BEFORE the
+//! conversion: a tuning may be any frequency a float holds, which makes it larger than f_cnt_t can represent,
+//! and converting such a value - or a non-finite one - is undefined (new-p16-228). Neither a clamped nor an
+//! ordinary count has a fraction to carry.
+f_cnt_t synthFramesForPeriod(SfxrNoteState& state, float product, float rateScale, f_cnt_t ceiling)
+{
+	if (ceiling == 0) { return 0; }  // an empty period renders nothing and keeps what is owed
+	const double original = originalSynthFrames(product, rateScale);
+	if (!(original < static_cast<double>(ceiling)))
+	{
+		state.pitchCarry = 0.0;
+		return ceiling;  // at or above the ceiling, and non-finite counts too
+	}
+	if (original > 0.0)
+	{
+		state.pitchCarry = 0.0;
+		return static_cast<f_cnt_t>(original);
+	}
+	return carriedSynthFrames(state, product, rateScale);
 }
 
 } // namespace
@@ -488,9 +554,9 @@ void SfxrInstrument::playNoteImpl(NotePlayHandle* _n, std::span<SampleFrame> out
 	const f_cnt_t offset = _n->noteOffset();
 	if (!_n->m_pluginData)
 	{
-		_n->m_pluginData = new SfxrSynth( this );
+		_n->m_pluginData = new SfxrNoteState( this );
 	}
-	else if( static_cast<SfxrSynth*>(_n->m_pluginData)->isPlaying() == false )
+	else if( static_cast<SfxrNoteState*>(_n->m_pluginData)->synth.isPlaying() == false )
 	{
 		zeroSampleFrames(out.data() + offset, frameNum);
 		_n->noteOff();
@@ -500,19 +566,16 @@ void SfxrInstrument::playNoteImpl(NotePlayHandle* _n, std::span<SampleFrame> out
 	const auto baseFreq = instrumentTrack()->baseFreq();
 	const float rateScale = currentSampleRate / 44100;
 
-	// The synth frames this period needs, in the arithmetic this line always used: the pitch ratio times the
-	// period's frames, truncated, then divided by the engine's rate ratio and truncated again. The count is
-	// clamped in double BEFORE the conversion: a tuning may be any frequency a float holds, which makes it
-	// larger than f_cnt_t can represent, and converting such a value - or a non-finite one - is undefined.
-	// The ceiling keeps one period's synthesis finite (new-p16-228).
-	double pitchedFrames = std::trunc(static_cast<double>(_n->frequency() / baseFreq * static_cast<float>(frameNum)));
-	if (rateScale != 0.0f) { pitchedFrames = std::trunc(static_cast<double>(static_cast<float>(pitchedFrames) / rateScale)); }
-	const f_cnt_t pitchedCeiling = frameNum * SfxrMaxSynthFramesPerOutputFrame;
-	const f_cnt_t pitchedFrameNum = !(pitchedFrames < static_cast<double>(pitchedCeiling))
-		? pitchedCeiling  // at or above the ceiling, and non-finite counts too
-		: static_cast<f_cnt_t>(pitchedFrames > 0.0 ? pitchedFrames : 0.0);
+	// The synth frames this period needs: the pitch ratio times the period's frames, divided by the engine's
+	// rate ratio. A period that count truncates to at least one frame renders exactly that, as it always did.
+	// Only a period it truncates to zero carries its exact fraction into the next one, so a low note whose
+	// period needs under one synth frame still advances the synth, and a period that renders none holds the
+	// last frame (new-p16-229). The ceiling keeps one period's synthesis finite (new-p16-228).
+	auto& state = *static_cast<SfxrNoteState*>(_n->m_pluginData);
+	const float product = _n->frequency() / baseFreq * static_cast<float>(frameNum);
+	const f_cnt_t pitchedFrameNum = synthFramesForPeriod(state, product, rateScale, frameNum * SfxrMaxSynthFramesPerOutputFrame);
 
-	renderPitched(*static_cast<SfxrSynth*>(_n->m_pluginData), out.data() + offset, frameNum, pitchedFrameNum);
+	renderPitched(state, out.data() + offset, frameNum, pitchedFrameNum);
 
 	applyRelease(out.data(), _n);
 }
@@ -522,7 +585,7 @@ void SfxrInstrument::playNoteImpl(NotePlayHandle* _n, std::span<SampleFrame> out
 
 void SfxrInstrument::deleteNotePluginData( NotePlayHandle * _n )
 {
-	delete static_cast<SfxrSynth *>( _n->m_pluginData );
+	delete static_cast<SfxrNoteState *>( _n->m_pluginData );
 }
 
 
