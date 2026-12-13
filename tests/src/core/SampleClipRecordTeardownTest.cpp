@@ -45,15 +45,21 @@
  *  the dummy audio thread is still rendering when the process tears its statics down and
  *  races AudioEngineWorkerThread::workerThreads in drainDeferredPlayHandleEdits() - a
  *  segfault after every case has passed (cluster testfix-SampleClipRecordTeardownTest;
- *  same defect as docs/m0-blocker-fixes-2026-10-09/heap-audioports.md).
+ *  same defect as docs/m0-blocker-fixes-2026-10-09/heap-audioports.md). Round 2: that exit
+ *  race is timing-dependent, so an ordinary run passes without the cleanup. The third case
+ *  below makes the missing teardown deterministic instead: it leaves a LIVE engine behind
+ *  for cleanupTestCase() (destroy + re-init), asserts the cleanupTestCase slot exists in the
+ *  meta-object, and an atexit guard fails the process if the engine is still alive at exit.
  */
 
 #include <QtTest>
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
+#include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "SampleClip.h"
@@ -65,6 +71,26 @@
 
 namespace
 {
+
+//! Set in initTestCase() so the atexit guard knows teardown is owed. Cleared when the engine
+//! is gone (by the lifecycle case or by cleanupTestCase). The guard fires at exit, which is
+//! exactly when "still rendering during static teardown" matters.
+std::atomic<bool> g_engineTeardownOwed{false};
+
+//! atexit guard: an engine still alive at process exit means cleanupTestCase() did not run
+//! (round-1 review: the bare exit segfault is racy and misses the defect on ordinary runs).
+//! Fails the process with a message instead of depending on whether the use-after-free
+//! happens to fault. Reads only the Engine statics and the atomic - safe this early in exit.
+void failIfEngineAliveAtExit()
+{
+	if (lmms::Engine::audioEngine() != nullptr || lmms::Engine::getSong() != nullptr)
+	{
+		std::fprintf(stderr,
+			"SampleClipRecordTeardownTest: engine still alive at process exit; "
+			"cleanupTestCase() must destroy it before statics are torn down\n");
+		std::_Exit(3);
+	}
+}
 
 //! An armed clip with both record-handle slots filled, taken out of its track's clip list so the
 //! test alone deletes it (the same removal Track::loadTrack performs when an armed clip is rebuilt),
@@ -97,6 +123,10 @@ private slots:
 		// arranges with QT_QPA_PLATFORM=offscreen, as for RecordingRealtimeTest.
 		lmms::Engine::init(true);
 		QVERIFY2(lmms::Engine::audioEngine() != nullptr, "engine failed to initialise");
+		// The engine is now owed a teardown: register the atexit guard that fails the
+		// process if cleanupTestCase() leaves it alive (see failIfEngineAliveAtExit).
+		g_engineTeardownOwed.store(true, std::memory_order_release);
+		QVERIFY(std::atexit(&failIfEngineAliveAtExit) == 0);
 	}
 
 	//! Join the audio device thread and tear the engine down before the process does:
@@ -104,9 +134,55 @@ private slots:
 	//! stopProcessing()), so without this the render thread is still iterating the static
 	//! worker list while static teardown frees it, and the process segfaults after every
 	//! case has passed (docs/m0-blocker-fixes-2026-10-09/heap-audioports.md).
+	//! Idempotent on purpose: Engine::destroy() dereferences s_projectJournal first
+	//! (src/core/Engine.cpp:119), so a second call would crash; the lifecycle case below
+	//! destroys and re-inits, and this guard keeps a double teardown safe (the
+	//! DelayControlsTest precedent at tests/src/plugins/DelayControlsTest.cpp:60).
 	void cleanupTestCase()
 	{
+		if (lmms::Engine::getSong() != nullptr)
+		{
+			lmms::Engine::destroy();
+			g_engineTeardownOwed.store(false, std::memory_order_release);
+		}
+	}
+
+	//! Cluster testfix-SampleClipRecordTeardownTest (round 2): the missing-teardown defect
+	//! is detected deterministically, not by hoping the exit-time race faults. This case
+	//! (a) proves the cleanupTestCase slot exists in the meta-object, so removing it fails
+	//! here; (b) proves the engine is a live, rendering engine (device isRunning), so the
+	//! atexit guard has something real to forbid; (c) destroys and re-inits the engine and
+	//! leaves a LIVE engine for cleanupTestCase() - if that slot is gone or empty, the
+	//! atexit guard fails the process at exit, on every run, without allocator tricks.
+	void engineTeardownIsOwnedByCleanupTestCase()
+	{
+		// (a) The slot must exist: QtTest invokes cleanupTestCase only when it does.
+		const int slotIndex = metaObject()->indexOfSlot("cleanupTestCase()");
+		QVERIFY2(slotIndex >= 0,
+			"cleanupTestCase() slot is missing, so the engine started in initTestCase() "
+			"would still be rendering during static teardown");
+
+		// (b) The premise: a real, running engine whose render thread must be joined.
+		lmms::AudioEngine* engine = lmms::Engine::audioEngine();
+		QVERIFY(engine != nullptr);
+		QVERIFY2(engine->audioDev() != nullptr && engine->audioDev()->isRunning(),
+			"the device is not running, so there is no render thread to join");
+
+		// (c) Leave a live engine for cleanupTestCase(): destroy, then re-init. After
+		// destroy() the statics are null (deleteHelper, include/Engine.h:143-148), so the
+		// re-init below is a fresh start, not a double-init.
 		lmms::Engine::destroy();
+		QVERIFY2(lmms::Engine::audioEngine() == nullptr && lmms::Engine::getSong() == nullptr,
+			"destroy() left a live engine behind");
+		g_engineTeardownOwed.store(false, std::memory_order_release);
+		lmms::Engine::init(true);
+		QVERIFY2(lmms::Engine::audioEngine() != nullptr, "re-init failed");
+		QVERIFY2(lmms::Engine::audioEngine()->audioDev() != nullptr
+			&& lmms::Engine::audioEngine()->audioDev()->isRunning(),
+			"the re-initialised device is not running");
+		g_engineTeardownOwed.store(true, std::memory_order_release);
+		// Deliberately no teardown here: cleanupTestCase() owns it, and the atexit guard
+		// fails the process if it does not happen.
 	}
 
 	//! The teardown completes the takes the clip was carrying: an unclaimed handle queues its
