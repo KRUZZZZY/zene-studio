@@ -69,7 +69,7 @@ void saveSource(QDomDocument& doc, QDomElement& modulatorElement, const Modulato
 		// float::max_digits10 significant digits, so a step value round-trips
 		// exactly; six of them quietly rounded every step on the way through.
 		QStringList values;
-		for (int i = 0; i < source.stepCount; ++i)
+		for (int i = 0; i < std::clamp(source.stepCount, 0, ModulatorSource::MaxSteps); ++i)
 		{
 			values << QString::number(source.steps[static_cast<std::size_t>(i)], 'g',
 				std::numeric_limits<float>::max_digits10);
@@ -349,7 +349,8 @@ double extraShape(const ModulatorSource& source, double cycles)
 			return modulationRandomAt(n) + (modulationRandomAt(n + 1) - modulationRandomAt(n)) * t;
 		}
 		case ModulationShape::Steps:
-			return source.stepCount > 0 ? source.steps[static_cast<std::size_t>(n % source.stepCount)] : 0.0;
+			// Bounded to the array: n % an oversized stepCount would index past steps[].
+			return source.stepCount > 0 ? source.steps[static_cast<std::size_t>(n % std::min(source.stepCount, ModulatorSource::MaxSteps))] : 0.0;
 		case ModulationShape::Formula: return evaluateFormula(source.formula, phase, cycles);  // MX-118
 		case ModulationShape::Envelope:
 		{
@@ -423,13 +424,11 @@ bool ModulationLayer::validSource(const ModulatorSource& source, QString* why) c
 	}
 	if (!(source.phase >= 0.0f) || !(source.phase < 1.0f))
 	{
-		if (why != nullptr)
-		{
-			*why = QStringLiteral("'phase' %1 is outside 0..1 (0.5 is half way round)")
-				.arg(static_cast<double>(source.phase));
-		}
+		if (why != nullptr) { *why = QStringLiteral("'phase' %1 is outside 0..1 (0.5 is half way round)").arg(static_cast<double>(source.phase)); }
 		return false;
 	}
+	// stepCount names entries of the fixed steps[] array; outside 0..MaxSteps every reader indexes past it.
+	if (source.stepCount < 0 || source.stepCount > ModulatorSource::MaxSteps) { if (why != nullptr) { *why = QStringLiteral("'steps' count %1 is outside 0..%2").arg(source.stepCount).arg(ModulatorSource::MaxSteps); } return false; }
 	return true;
 }
 
