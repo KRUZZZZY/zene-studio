@@ -1,7 +1,8 @@
 FIXED
 
 Cluster new-p17-169: MTS-ESP could report success while continuing to publish an old table.
-Round 2 addresses the round-1 review: undo/redo of a mutation that automatically
+Round 3 is a cleanup-and-prove pass over round 2 (see "Round 3" below); the product
+fix itself is unchanged. Round 2 addressed the round-1 review: undo/redo of a mutation that automatically
 disarmed the master, and regression coverage that exercises the armed transitions
 on a host without libMTS.so via a controllable-backend seam.
 
@@ -83,7 +84,48 @@ not the master publication...)` — arm and holed-disarm assertions pass first, 
 the armed transition genuinely executes. GREEN: EXIT=0; whole
 `ctest -R SessionTuning` family EXIT=0.
 
-## Commands run (EXIT codes, unpiped; logs in the r2 log folder)
+## Round 3 (cleanup and prove; no product-logic change)
+
+Product commit `3340733779`:
+
+1. Three stale texts said the transaction's inverse was `mts.set_tuning`; commit
+   `563332f84f` had already made it `control.undo` with empty args, whose replay restores
+   the table, the Scale/Keymap metadata and the master flag. Corrected to say so in:
+   `src/core/ControlCommandsMts.cpp` (file header: the `mts.load_scale`/`mts.set_tuning`
+   rows and the A16 paragraph; and the `fullState()` comment) and
+   `src/core/ControlReversibilityTableMts.cpp` (file header and the `MTS_MECHANISM()` row text).
+2. `src/gui/SessionTuningMenu.cpp` `refusalWords()` (the default branch, `mts.master_set`):
+   forward line is now reason-neutral, "Map every key (or reset to 12-TET) if the table has
+   unmapped keys; otherwise install the MTS-ESP library, then try again." It does not match on
+   the error string. The "Other findings" item from round 2 is therefore closed. No GUI harness
+   screenshot was taken: the changed line is a string literal in a refusal path the menu cannot
+   reach on this host (the master item is disabled without libMTS.so, `SessionTuningMenu.cpp:146`);
+   `SessionTuningMenuTest` still passes (below). That is unverified visually.
+3. Build note: the existing configured `build/` tree was rebuilt incrementally
+   (`SessionTuningTest`, `zene`, the reversibility tests); a from-scratch build directory was
+   not created (a full Qt/DAW build at -j4 on a shared box). Stale-binary risk is covered by each
+   run building its target first (exit 0 logged).
+
+Isolated red/green, using patches that remove one half of the round-2 fix each
+(`fix-undo-capture.patch` = remove the two `setMtsMaster(masterBefore/After, ...)` lines from the
+undo/redo closures in `ControlCommandsMts.cpp`; `fix-publish-disarm.patch` = remove
+`MTS_DeregisterMaster(); m_masterEnabled = false;` from the holed branch of `publishToMtsEsp()`):
+
+- `git apply fix-undo-capture.patch` -> EXIT=0; `cmake --build build --target SessionTuningTest -j4` -> EXIT=0 (`build-r1.log`);
+  `ctest -R '^SessionTuningTest$' --output-on-failure` (build/tests) -> EXIT=8 (`test-r1-undo-capture-reverted.log`):
+  `masterSetRefusesTableWithUnmappedKeys() 'masterArmed()' returned FALSE. (undoing the holed load restored the table but not the master publication it had automatically disarmed)`, `SessionTuningTest.cpp(1871)`; 35 passed, 1 failed.
+  `git apply -R fix-undo-capture.patch` -> EXIT=0, status clean.
+- `git apply fix-publish-disarm.patch` -> EXIT=0; build `SessionTuningTest` -> EXIT=0 (`build-r2.log`);
+  `ctest -R '^SessionTuningTest$' --output-on-failure` -> EXIT=8 (`test-r2-publish-disarm-reverted.log`):
+  `masterSetRefusesTableWithUnmappedKeys() '!masterArmed()' returned FALSE. (mts_master still claims publication after a holed table replaced the published one)`, `SessionTuningTest.cpp(1857)`; 35 passed, 1 failed.
+  `git apply -R fix-publish-disarm.patch` -> EXIT=0, status clean.
+- Both restored: `cmake --build build --target SessionTuningTest zene -j4` -> EXIT=0 (`build-g2.log`);
+  `ctest -R '^SessionTuningTest$' --output-on-failure` -> EXIT=0 (`test-g2-restored.log`).
+- Family (after the text edits, before the reverts) `cmake --build build --target SessionTuningTest SessionTuningPublicationTest SessionTuningMenuTest ReversibilityContractTest ReversibilityRecordBoundsTest ReversibilityUndoTest ControlArmReversibilityTest -j4` -> EXIT=0 (`build-g1.log`);
+  `ctest -R 'SessionTuning|^Reversibility(Contract|RecordBounds|Undo)Test$|^ControlArmReversibilityTest$'` -> EXIT=0, 7/7 passed (`test-g1.log`): ControlArmReversibilityTest, SessionTuningTest, SessionTuningPublicationTest, ReversibilityContractTest, ReversibilityRecordBoundsTest, ReversibilityUndoTest, SessionTuningMenuTest.
+- Family plus the zene-driven canaries after the final restore: `ctest -R 'SessionTuning|^Reversibility(Contract|RecordBounds|Undo)Test$|^ControlArmReversibilityTest$|^ControlCommandsSnapshot$|^ControlReversibilityTranscript$'` -> EXIT=8, 8/9 passed (`test-g3-family.log`). `ControlCommandsSnapshot` PASSED (the canary did not move). `ControlReversibilityTranscript` FAILED with `section D could not run: plugin.list offered no loadable effect` and `section E could not run: plugin.list offered no 'amplifier' device` (`plugin.list` returned `loadable_count: 0, total: 11`): a plugin-environment failure in sections that do not touch `mts.*`. I did not run it on an unmodified tree, so "pre-existing on this host" is inferred from the message, not measured.
+
+## Round 2 commands run (EXIT codes, unpiped; logs in the r2 log folder)
 
 - `cmake --build build --target SessionTuningTest -j4` (RED build) -> EXIT=0 (`build-1.log`)
 - `ctest -R '^SessionTuningTest$' --output-on-failure` from `build/tests` -> EXIT=8 (`test-1-red.log`, seam assertion)
@@ -136,16 +178,10 @@ the armed transition genuinely executes. GREEN: EXIT=0; whole
   undo remains one honest step per mutation (flag restoration is inside the
   same recorded step, not a second step).
 - Verdict FIXED, so the ALREADY-FIXED/FALSE-POSITIVE citation item does not apply.
-- GUI: no `src/gui` file changed, so no screenshot obligation; the menu's
-  `mts_master`-keyed text/checkbox is now truthful via the core flag (round-1
-  note on its refusal forward-line remains under Other findings).
+- GUI: round 3 changed one string literal in `src/gui/SessionTuningMenu.cpp` (`refusalWords()`
+  default branch); no behaviour or layout change, `SessionTuningMenuTest` passes. No screenshot:
+  the refusal is unreachable through the menu on this host (see Round 3 item 2).
 
 ## Other findings
 
-- `src/gui/SessionTuningMenu.cpp:85`: the default refusal forward-line for
-  `mts.master_set` always advises installing the MTS-ESP library, which is
-  wrong advice for a hole refusal on a box that has the library (the full
-  reason, naming unmapped keys, is shown above it). Not fixed here: the armed
-  state behind that refusal is unreachable through the menu on a library-less
-  box (the menu disables the master item, `SessionTuningMenu.cpp:146`), so a
-  GUI change could not be honestly screenshot-verified in this environment.
+- `ControlReversibilityTranscript` fails on this host for plugin availability (see Round 3); not touched here.
