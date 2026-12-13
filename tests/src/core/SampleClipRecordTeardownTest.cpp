@@ -40,6 +40,12 @@
  *      change lock, and SampleRecordHandle::takesReaped() reports the handles whose take was
  *      queued - never on elapsed time; the deadline only turns a missing lock into a failure
  *      instead of a hang.
+ *
+ *  The engine started in initTestCase() is destroyed in cleanupTestCase(): without that,
+ *  the dummy audio thread is still rendering when the process tears its statics down and
+ *  races AudioEngineWorkerThread::workerThreads in drainDeferredPlayHandleEdits() - a
+ *  segfault after every case has passed (cluster testfix-SampleClipRecordTeardownTest;
+ *  same defect as docs/m0-blocker-fixes-2026-10-09/heap-audioports.md).
  */
 
 #include <QtTest>
@@ -91,6 +97,16 @@ private slots:
 		// arranges with QT_QPA_PLATFORM=offscreen, as for RecordingRealtimeTest.
 		lmms::Engine::init(true);
 		QVERIFY2(lmms::Engine::audioEngine() != nullptr, "engine failed to initialise");
+	}
+
+	//! Join the audio device thread and tear the engine down before the process does:
+	//! initTestCase() started a real engine (its dummy device thread renders until
+	//! stopProcessing()), so without this the render thread is still iterating the static
+	//! worker list while static teardown frees it, and the process segfaults after every
+	//! case has passed (docs/m0-blocker-fixes-2026-10-09/heap-audioports.md).
+	void cleanupTestCase()
+	{
+		lmms::Engine::destroy();
 	}
 
 	//! The teardown completes the takes the clip was carrying: an unclaimed handle queues its
@@ -151,6 +167,12 @@ private slots:
 			while (engine->modelChangeWaiters() == 0 && !deleted.load(std::memory_order_acquire)
 				&& std::chrono::steady_clock::now() < deadline)
 			{
+				// Yield instead of spinning: under load a tight loop can starve the
+				// deleter thread that must reach the lock (the sibling tests at
+				// tests/src/plugins/PatmanLoadTest.cpp and tests/src/core/RackTest.cpp
+				// poll the same seam this way). The decision is still on the state
+				// (modelChangeWaiters/deleted), never on elapsed time.
+				std::this_thread::yield();
 			}
 			reachedTheLock = engine->modelChangeWaiters() > 0;
 			// The frees that happened while the period still owned the model.
