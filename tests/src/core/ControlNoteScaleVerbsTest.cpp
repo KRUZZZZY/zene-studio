@@ -1296,6 +1296,51 @@ private slots:
 
 		REV_UNDO_OR_FAIL();
 	}
+
+	//! A context root outside 0..11 must still publish as its pitch class, never
+	//! index scaleRootNames() out of range (Luna cluster new-p21-104-port).
+	void scaleContextStateToleratesARootOutsideTheKeyRange()
+	{
+		const int roots[] = {99, -1, 12};
+		const int published[] = {3, 11, 0};
+		const char* names[] = {"D#", "B", "C"};
+		const char* masks[] = {"101101011010", "010110101011", "101011010101"};
+		control::scaleContext().scale = QStringLiteral("Major");
+		for (int index = 0; index < 3; ++index)
+		{
+			control::scaleContext().root = roots[index];
+			const QJsonObject state = control::scaleContextState();
+			QCOMPARE(state.value(QStringLiteral("root")).toInt(), published[index]);
+			QCOMPARE(state.value(QStringLiteral("root_name")).toString(),
+				QString::fromLatin1(names[index]));
+			QCOMPARE(state.value(QStringLiteral("mask")).toString(),
+				QString::fromLatin1(masks[index]));
+			const ControlResult viaCommand = run(QStringLiteral("scale.get_state"));
+			QVERIFY2(viaCommand.ok, qPrintable(viaCommand.errorMessage));
+			QCOMPARE(viaCommand.result.value(QStringLiteral("resolved_root")).toInt(),
+				published[index]);
+			QCOMPARE(viaCommand.result.value(QStringLiteral("resolved_root_name")).toString(),
+				QString::fromLatin1(names[index]));
+		}
+		control::scaleContext().root = 0;
+	}
+
+	//! The one writer that takes its root from stored project data must refuse a
+	//! pitch class outside 0..11 instead of writing it into the context.
+	void fromDetectedKeyRefusesAPitchClassOutsideTheKeyRange()
+	{
+		control::scaleContext().root = 4;
+		control::scaleContext().scale = QStringLiteral("Minor");
+		Engine::getSong()->projectKey().set(QStringLiteral("?"), 99,
+			QStringLiteral("Major"), 1.0, 0.5, QStringLiteral("test"),
+			QStringLiteral("/tmp/test-key.json"));
+		const ControlResult applied = run(QStringLiteral("scale.from_detected_key"));
+		QVERIFY(!applied.ok);
+		QCOMPARE(applied.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(control::scaleContext().root, 4);
+		QCOMPARE(control::scaleContext().scale, QStringLiteral("Minor"));
+		Engine::getSong()->projectKey().clear();
+	}
 };
 
 QTEST_GUILESS_MAIN(ControlNoteScaleVerbsTest)
