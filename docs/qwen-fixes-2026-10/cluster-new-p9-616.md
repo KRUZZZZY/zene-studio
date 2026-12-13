@@ -136,6 +136,21 @@ file ends with a newline), following the precedent of the Beats.hpp entry at
 
 ## Self-check
 
+- Regression test fails without the fix and passes with it: procedure 4b
+  above - reverted product patch gives ctest EXIT=8 (test-4-red.log, the two
+  shared-timer cases FAIL), restored patch gives EXIT=0 (test-5-green.log);
+  the initial RED run before any fix was likewise EXIT=8 (test-1.log).
+- Deterministic: only `io_context::poll()` with injected 0 ms / 1 h
+  expiries (test file :123-129); no sleeps, `run()` waits or threads.
+- Fix at the cause and complete: both initiation overloads in
+  `impl/cancel_after.hpp` and the identical sibling in
+  `impl/cancel_at.hpp`, plus the broken `partial_cancel_after_timer`
+  overload, were changed together (see Fix above); callers searched - no
+  product caller of either explicit-timer adapter exists.
+- No collateral damage / no new limit: see below; single and sequential
+  supplied-timer use still times out normally.
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable - the verdict is
+  FIXED, with the pre-fix code cited under "Evidence" above.
 - Realtime/audio thread: no product audio code changes. The changed headers
   are only instantiated from operation initiation (Link session thread), and
   constructing a per-operation timer is exactly what the non-timer overload
