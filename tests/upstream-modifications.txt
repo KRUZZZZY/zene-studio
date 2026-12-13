@@ -6559,3 +6559,4 @@ tests/fork-sources.txt	cluster new-p23-115: adds the new sfizz AVX gain alignmen
 tests/all-sources.txt	cluster new-p23-115: rederive from the header recipe to add the new AVX gain alignment regression to the whole-tree scope.
 src/core/main.cpp	BUG new-p23-145: `rendertracks` without -o is refused before the project loads or any session marker is armed, like `master`; it used to take the project file as its output directory and die on "<project>.mmp/<n>_<track>.wav". -o stays optional for `render` and required for `exportstems` as before, and the --help text says so; regression MainCliStartupTest::missingTrackOutputIsRejectedBeforeSessionStartup.
 tests/CMakeLists.txt	cluster new-p23-145 QA: register the focused rendertracks CLI regression and normal-path test.
+tests/src/core/CollabTransportTest.cpp	cluster new-p16-330: proves a close and a goodbye stop the drain timer and drop the queued snapshot, and that a late frame is rejected, without a transport.
