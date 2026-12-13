@@ -164,6 +164,7 @@ void CollabClient::leave()
 	m_inflight.clear();
 	m_backlog.clear();
 	m_backlogBytes = 0;
+	m_drain->stop();
 	m_haveSnapshot = false;
 	m_peerId = 0;
 	if (m_state != State::Idle) { setState(State::Idle, QString()); }
@@ -195,6 +196,11 @@ void CollabClient::onEncrypted()
 void CollabClient::onClosed(const QString& reason)
 {
 	if (m_link != nullptr) { m_link->deleteLater(); m_link = nullptr; }
+	// A frame queued before the close has no session left to apply it to, and the drain timer must not dispatch it
+	// into the project that is local again.
+	m_backlog.clear();
+	m_backlogBytes = 0;
+	m_drain->stop();
 	m_haveSnapshot = false;
 	m_peers = QJsonArray();
 	emit peersChanged();
@@ -203,6 +209,9 @@ void CollabClient::onClosed(const QString& reason)
 
 void CollabClient::onMessage(const QJsonObject& message, const QByteArray& line)
 {
+	// Only a joined session has a stream: a frame the transport delivered after a close belongs to no session and
+	// must not reach the snapshot or command sinks.
+	if (m_state != State::Joined) { return; }
 	if (m_backlog.size() >= MaxBacklogMessages || line.size() > MaxBacklogBytes - m_backlogBytes)
 	{
 		m_backlog.clear();
@@ -218,14 +227,17 @@ void CollabClient::onMessage(const QJsonObject& message, const QByteArray& line)
 
 void CollabClient::drainBacklog()
 {
+	// What was queued for a session that has since closed, said goodbye or been left must not be applied to the
+	// project that is local again: the state is re-checked after every dispatch, and a stray timer applies nothing.
+	if (m_state != State::Joined) { return; }
 	// The main loop is level 1; anything deeper is a nested loop some handler or dialog is running.
-	while (!m_backlog.isEmpty() && QThread::currentThread()->loopLevel() <= 1)
+	while (m_state == State::Joined && !m_backlog.isEmpty() && QThread::currentThread()->loopLevel() <= 1)
 	{
 		const BacklogEntry entry = m_backlog.takeFirst();
 		m_backlogBytes -= entry.bytes;
 		dispatch(entry.message);
 	}
-	if (!m_backlog.isEmpty()) { m_drain->start(); }
+	if (m_state == State::Joined && !m_backlog.isEmpty()) { m_drain->start(); }
 }
 
 void CollabClient::dispatch(const QJsonObject& message)
@@ -318,6 +330,11 @@ void CollabClient::onBye(const QJsonObject& message)
 {
 	const QString reason = message.value(QStringLiteral("reason")).toString();
 	if (m_link != nullptr) { m_link->disconnect(this); m_link->close(reason); m_link->deleteLater(); m_link = nullptr; }
+	// The host ended the session: a frame it queued before the goodbye describes a project this peer no longer
+	// shares, so it is dropped with the timer that would have dispatched it.
+	m_backlog.clear();
+	m_backlogBytes = 0;
+	m_drain->stop();
 	m_haveSnapshot = false;
 	m_peers = QJsonArray();
 	emit peersChanged();
