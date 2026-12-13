@@ -83,10 +83,37 @@ Gates:
   tests/upstream-modifications.txt in the same commit, file ends with newline.
 - Realtime/undo/commands: no audio-thread, undo, or command-registry change;
   both parsers run on the loader/worker path only. No control commands added.
-- Tests: no skips added; the regression is deterministic (pure string inputs,
-  no timing, no races). The one failing family slot is pre-existing and
+- Tests: no skips added. The one failing family slot is pre-existing and
   unrelated (missing plugin module in this build tree), cited above.
 - Gates: feature_check EXIT=0 (feature-check-2.log).
+
+Answers to the submit check's ASK items:
+
+1. *Regression fails reverted / passes applied (exit codes).* Proved by the
+   4b revert cycle on the final patch: `git apply -R logs/fix.patch` EXIT=0,
+   rebuild EXIT=0, `./ScriptEngineTest versionHeaderIgnoresStringContents`
+   EXIT=1 (4b2-red-1.log: Actual "9.0"), `./ScriptStabilisationTest
+   manifestIgnoresStringContents` EXIT=1 (4b2-red-2.log); `git apply
+   logs/fix.patch` EXIT=0, rebuild EXIT=0, both slots EXIT=0
+   (4b2-green-1.log, 4b2-green-2.log).
+2. *Deterministic.* The slots feed pure string literals to
+   `parseVersionHeader`/`parseManifest` plus one `runFile` on a
+   `QTemporaryDir` file; no wall-clock, sleeps, threads, or races are
+   involved, so no seam or injected timestamp was needed.
+3. *At the cause, complete.* The only callers are
+   `ScriptEngine::runFile` (`src/core/ScriptEngine.cpp:336`) for the version
+   header and `ScriptPackages::scan`/`parseManifest` for the manifest; both
+   parsers were fixed with the same lexer. A tree-wide search for `--!`
+   declaration patterns found no other parser of this family.
+4. *No collateral damage.* No new limit was added: the version window stays
+   4096 characters, the manifest window stays 4096 bytes with its
+   complete-line cut, and header placement outside strings (including after
+   code and after padding, pinned by `manifestWindowIsMeasuredInBytes` and
+   `testVersionHeader`) is unchanged — the full family passes except the
+   pre-existing plugin-module slot. Shipped scripts declare on line 1 and
+   still parse (`testHelloScript` et al. pass).
+5. *ALREADY-FIXED/FALSE-POSITIVE evidence.* Not applicable: the verdict is
+   FIXED (real defect, evidence above).
 
 ## Other findings
 
