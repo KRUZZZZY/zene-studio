@@ -60,6 +60,20 @@ QString qualityWireName(SrcQuality quality)
 	return QString::fromLatin1(srcQualityName(quality));
 }
 
+//! Parses a wire quality name. On failure @a message names the accepted names, taken from the
+//! enum's own table so the refusal has no second list to drift against.
+bool parseSrcQualityArg(const QString& requested, SrcQuality* parsed, QString* message)
+{
+	if (srcQualityFromName(requested.toLatin1().constData(), parsed)) { return true; }
+	QStringList names;
+	for (int i = 0; i <= static_cast<int>(SrcQuality::SincBest); ++i)
+	{
+		names << QString::fromLatin1(srcQualityName(static_cast<SrcQuality>(i)));
+	}
+	*message = QStringLiteral("unknown src_quality '%1'; expected one of %2").arg(requested, names.join(QStringLiteral(", ")));
+	return false;
+}
+
 //! export.get_settings' payload, also used as the result half of the two
 //! setters so a caller sees the new state without a second round trip.
 QJsonObject exportSettingsJson()
@@ -72,6 +86,9 @@ QJsonObject exportSettingsJson()
 	result.insert(QStringLiteral("dither_mode_choices"), QJsonArray::fromStringList(ditherModeNames()));
 	result.insert(QStringLiteral("src_quality"), qualityWireName(ExportRenderSettings::srcQuality()));
 	result.insert(QStringLiteral("src_quality_choices"), srcQualityChoices());
+	// The remembered Resampling choice (cluster gui-1211), which is NOT the quality the
+	// converter pool is built for: the export dialog opens on it and hands it to its render.
+	result.insert(QStringLiteral("src_quality_staged"), qualityWireName(ExportRenderSettings::stagedSrcQuality()));
 	// Feature row 24: the render path's EBU R128 loudness report, which used to
 	// be reachable only from the export dialog's checkbox and the CLI's
 	// `--loudness-report` flag - the second half of the audit's complaint about
@@ -103,6 +120,7 @@ void registerExportGetSettings(ControlRegistry& registry)
 		{QStringLiteral("dither_mode_choices"), arrayProperty()},
 		{QStringLiteral("src_quality"), stringProperty()},
 		{QStringLiteral("src_quality_choices"), arrayProperty()},
+		{QStringLiteral("src_quality_staged"), stringProperty()},
 		{QStringLiteral("loudness_report"), booleanProperty()},
 	});
 	// A read of a process-wide value: it answers before an engine exists, which
@@ -144,6 +162,7 @@ void registerExportSetDither(ControlRegistry& registry)
 		{QStringLiteral("previous_mode"), stringProperty()},
 		{QStringLiteral("src_quality"), stringProperty()},
 		{QStringLiteral("src_quality_choices"), arrayProperty()},
+		{QStringLiteral("src_quality_staged"), stringProperty()},
 		{QStringLiteral("loudness_report"), booleanProperty()},
 	});
 	cmd.mutating = true;
@@ -219,24 +238,17 @@ void registerExportSetSrcQuality(ControlRegistry& registry)
 		{QStringLiteral("dither_mode"), stringProperty()},
 		{QStringLiteral("dither_mode_choices"), arrayProperty()},
 		{QStringLiteral("src_quality_choices"), arrayProperty()},
+		{QStringLiteral("src_quality_staged"), stringProperty()},
 		{QStringLiteral("loudness_report"), booleanProperty()},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		const QString requested = args.value(QStringLiteral("src_quality")).toString();
 		SrcQuality parsed = SrcQuality::Linear;
-		if (!srcQualityFromName(requested.toLatin1().constData(), &parsed))
+		QString message;
+		if (!parseSrcQualityArg(requested, &parsed, &message))
 		{
-			// The wire names are the enum's own, so the refusal can name them
-			// without a second list to drift against.
-			QStringList names;
-			for (int i = 0; i <= static_cast<int>(SrcQuality::SincBest); ++i)
-			{
-				names << QString::fromLatin1(srcQualityName(static_cast<SrcQuality>(i)));
-			}
-			return ControlResult::failure(ControlErrorKind::InvalidArgs,
-				QStringLiteral("unknown src_quality '%1'; expected one of %2")
-					.arg(requested, names.join(QStringLiteral(", "))));
+			return ControlResult::failure(ControlErrorKind::InvalidArgs, message);
 		}
 
 		const SrcQuality previous = ExportRenderSettings::srcQuality();
@@ -264,6 +276,66 @@ void registerExportSetSrcQuality(ControlRegistry& registry)
 		transaction.insert(QStringLiteral("mechanism"),
 			QStringLiteral("action checkpoint: the recorded undo step restores the previous "
 				"converter selection, exactly as this command sets the new one"));
+		result.insert(QStringLiteral("__transaction"), transaction);
+		return ControlResult::success(result);
+	};
+	registry.registerCommand(cmd);
+}
+
+void registerExportStageSrcQuality(ControlRegistry& registry)
+{
+	ControlCommand cmd;
+	cmd.id = QStringLiteral("export.stage_src_quality");
+	cmd.group = QStringLiteral("export");
+	cmd.verb = QStringLiteral("stage_src_quality");
+	cmd.description = QStringLiteral("Remember the Resampling choice for the next export WITHOUT applying "
+		"it: 'linear', 'sinc_fastest', 'sinc_medium' or 'sinc_best'. This is what the export dialog's "
+		"Resampling combo runs. Unlike export.set_src_quality it does not reconfigure the engine's "
+		"retained sample-rate converters (the whole realtime voice pool); it only stores the choice, "
+		"reported as `src_quality_staged` by export.get_settings. The dialog hands the staged value "
+		"to its render, which applies it for the render's lifetime and puts the previous converter "
+		"selection back when it ends, so a Sinc-best choice is not left resident after the export.");
+	cmd.argsSchema = objectSchema({
+		{QStringLiteral("src_quality"), stringProperty()},
+	}, {QStringLiteral("src_quality")});
+	cmd.resultSchema = objectSchema({
+		{QStringLiteral("src_quality_staged"), stringProperty()},
+		{QStringLiteral("previous"), stringProperty()},
+		{QStringLiteral("dither"), booleanProperty()},
+		{QStringLiteral("dither_mode"), stringProperty()},
+		{QStringLiteral("dither_mode_choices"), arrayProperty()},
+		{QStringLiteral("src_quality"), stringProperty()},
+		{QStringLiteral("src_quality_choices"), arrayProperty()},
+		{QStringLiteral("loudness_report"), booleanProperty()},
+	});
+	cmd.mutating = true;
+	cmd.handler = [](const QJsonObject& args) {
+		SrcQuality requested = SrcQuality::Linear;
+		QString message;
+		if (!parseSrcQualityArg(args.value(QStringLiteral("src_quality")).toString(), &requested, &message))
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs, message);
+		}
+		const SrcQuality previous = ExportRenderSettings::stagedSrcQuality();
+		control::addUndoStep(
+			[previous]() { ExportRenderSettings::setStagedSrcQuality(previous); },
+			[requested]() { ExportRenderSettings::setStagedSrcQuality(requested); });
+		ExportRenderSettings::setStagedSrcQuality(requested);
+
+		QJsonObject result = exportSettingsJson();
+		result.insert(QStringLiteral("previous"), qualityWireName(previous));
+
+		QJsonObject transaction;
+		transaction.insert(QStringLiteral("before"),
+			QJsonObject{{QStringLiteral("src_quality_staged"), qualityWireName(previous)}});
+		transaction.insert(QStringLiteral("inverse"),
+			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.stage_src_quality")},
+				{QStringLiteral("args"),
+					QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}}}});
+		transaction.insert(QStringLiteral("reversible"), true);
+		transaction.insert(QStringLiteral("mechanism"),
+			QStringLiteral("action checkpoint: the recorded undo step restores the previous staged "
+				"selection, exactly as this command sets the new one"));
 		result.insert(QStringLiteral("__transaction"), transaction);
 		return ControlResult::success(result);
 	};
@@ -299,6 +371,7 @@ void registerExportSetLoudnessReport(ControlRegistry& registry)
 		{QStringLiteral("dither_mode_choices"), arrayProperty()},
 		{QStringLiteral("src_quality"), stringProperty()},
 		{QStringLiteral("src_quality_choices"), arrayProperty()},
+		{QStringLiteral("src_quality_staged"), stringProperty()},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
@@ -341,6 +414,7 @@ void registerExportCommands(ControlRegistry& registry)
 	registerExportGetSettings(registry);
 	registerExportSetDither(registry);
 	registerExportSetSrcQuality(registry);
+	registerExportStageSrcQuality(registry);
 	// Feature row 24: the render-path loudness report, so the half of the
 	// feature that only the export dialog's checkbox could reach is drivable
 	// from the socket too.
