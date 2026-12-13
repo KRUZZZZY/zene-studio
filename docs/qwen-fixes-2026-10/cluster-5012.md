@@ -1,187 +1,97 @@
 FIXED
 
-# Cluster 5012 — Concurrent startup can unlink a live control socket
+# Cluster 5012 - Concurrent startup can unlink a live control socket (round 3)
 
-## Verdict evidence
+## Verdict: REAL
 
-REAL, confirmed in code. Round 1's fix (commit `db12744009`) rechecked the
-classified `(device, inode)` immediately before a by-name `unlink()`. The
-reviewer's re-review was correct that this still leaves a check-to-unlink
-window: two starters can both pass the final check, the first removes the
-stale socket and binds a live one, and the second's by-name unlink then
-deletes that live socket's directory entry. Round 2 closes that window by
-removing the by-name unlink from stale removal entirely:
+`ControlServer::listen()` (`src/core/ControlServerSocket.cpp`) classified the
+socket path in `mayBindPath()` and unlinked it later, by name, in
+`openBoundSocket()` (`if (unlinkStale) ::unlink(address.sun_path)`). Two starters on the
+same leftover socket could both classify it stale; the first unlinked it and bound
+a live socket; the second then unlinked that live socket and bound its own, leaving
+the first listening on a path nothing could reach. Rounds 1-2 added an identity
+check and then a rename-claim; the reviewer showed that any check made before a
+by-name unlink leaves a check-to-unlink window. Round 3 removes that code
+entirely and serializes the starters instead.
 
-- `src/core/ControlServerSocket.cpp:336` `removeStaleSocketIfUnchanged`
-  now works by atomic claim: generate an absent claim pathname in the
-  socket's own directory (`freshStaleClaimPath`, `:283` — short
-  `.zstale.<pid>.<counter>` component, so same filesystem and independent
-  of the socket basename's length), then `rename(path, claim)` at `:345`
-  moves whatever entry is at the path in one kernel operation.
-- The claimed entry is verified under the claim name
-  (`claimedEntryIsUnchangedStale`, checked at `:351`): same (device, inode)
-  as classified at `src/core/ControlServerSocket.cpp:225`, still a socket,
-  still no live listener (probe repeated through the claim pathname; only
-  skipped when the claim pathname itself exceeds `sun_path`, where identity
-  still decides). Only the claim name — ours alone — is unlinked, at `:360`.
-  There is no instant at which a replacement's entry at the socket path is
-  unlinked by this code, whichever side of the check it arrived on:
-  arrival before the claim is caught by the identity check on the claimed
-  entry; arrival after the check (path free during the claim hold) makes
-  our subsequent `bind()` fail `EADDRINUSE` and refuse, entry untouched.
-- On mismatch the claimed entry is restored without overwriting any
-  occupant: `restoreClaimedEntry` (`:301`) re-links it to the path at `:303`
-  (`link()` fails `EEXIST` rather than replacing, then only the claim name
-  is unlinked); where `link()` refuses the inode it falls back to renaming
-  back only while the path is absent. The caller refuses typed `refused`.
-- Siblings kept consistent from round 1: the failed-pin cleanup unlinks
-  only while the path still holds the just-bound inode
-  (`unlinkBoundSocketIfStillOurs`), and `close()` likewise
-  (`boundInodeState`). The Windows named-pipe transport has no
-  stale-unlink analogue and is unchanged.
+## The fix (`src/core/ControlServerSocket.cpp`, class `StartupLock`)
 
-Precise residuals (not claimed closed): (a) in the mismatch case the live
-replacement's pathname briefly points at the claim name instead of the
-socket path — connecting clients in that microsecond window get `ENOENT`;
-the listener itself is never unlinked and its entry is restored. (b) In a
-triple race where a third binder takes the path during the claim hold, the
-restore declines to overwrite it and the claimed entry is left at its
-claim name (preserved, unreachable by the socket path; no entry unlinked).
-(c) A hostile same-directory writer pre-creating the pid-and-counter claim
-candidates could force refusals; honest concurrent starters have distinct
-pids/counters. Local TSan does not run on this box; the race reasoning
-above is by construction (single rename + claim-name-only unlink), and
-the deterministic interleavings below are driven at both seam stages.
+- Every start on a Unix path takes an advisory `flock(LOCK_EX|LOCK_NB)` on the
+  sidecar `<path>.lock` (opened `O_CLOEXEC|O_NOFOLLOW`, mode 0600, never
+  unlinked), polling 200 x 10 ms (about 2 s) while another starter holds it; on
+  timeout it refuses (`refused`) and touches nothing.
+- The lock is held in `listen()` from just after the first classification until
+  `listen()` returns, i.e. across the re-classification, the stale unlink, bind,
+  chmod and listen. The path is classified AGAIN under the lock and that second
+  verdict is the one acted on, so a second starter sees the first one's live
+  socket and is refused. A first classification that already refuses (live
+  socket, directory, regular file, symlink) returns before the lock, so refused
+  paths gain no sidecar file.
+- The kernel drops the lock when the holder dies, so a crashed starter cannot
+  wedge the path.
+- The rename/claim/restore code and the inode identity plumbing from rounds 1-2
+  are gone; `openBoundSocket`, `classifySocketPath`, `mayBindPath` are
+  back to their base form. Windows (named pipe) is untouched.
 
-## Regression test
+## Regression (`tests/src/core/ControlServerStaleSocketRaceTest.cpp`)
 
-`tests/src/core/ControlServerStaleSocketRaceTest.cpp`, target
-`ControlServerStaleSocketRaceTest` (registered round 1 in
-`tests/CMakeLists.txt` `LMMS_TESTS`, `tests/fork-sources.txt`,
-`tests/all-sources.txt`, with the upstream-ledger reason line). Round 2
-adds a Linux-only `--wrap=unlink` injector for this target
-(`tests/CMakeLists.txt`, `ZENE_STALE_RACE_WRAP_UNLINK`) and a stage-1 slot.
+Seam (committed separately in 82c63c81df, so reversing the fix keeps it): the
+`LMMS_TESTING` hook `ControlServer::setStaleSocketRemovalTestHook`, called in
+`listen()` between classification and removal (stage 0). The fix adds stage 1
+(lock found held). The hook is a synchronisation point only.
 
-Injectors, both synchronous on the test thread (no sleeps, wall clock,
-threads or second process):
+- `competingStarterCannotUnlinkLiveSocket`: in the hook the first starter starts a
+  second `ControlServer::listen()` on another thread and waits on a condition
+  variable for an EVENT (second reports lock held, or second finished). Asserts:
+  the second did not finish inside the window, the stale socket was still
+  there, the first listen succeeded, the second ended `Refused`, the first's
+  inode is at the path, the first still listens and accepts a connection.
+- `startupLockHeldElsewhereRefusesWithoutTouchingPath`: a foreign flock holder
+  on `<path>.lock`; listen() must refuse and leave the stale socket byte-identical.
+  (Takes ~2 s: the bounded poll runs out.)
+- `unchangedStaleSocketIsStillCleanedUp`: ordinary crash recovery still works.
 
-1. Product seam `ControlServer::setStaleSocketRemovalTestHook`
-   (`include/ControlServer.h:135`, notify at `:143`): stage 0 after
-   classification, stage 1 after the final check passes, immediately
-   before the unlink (`src/core/ControlServerSocket.cpp:358`).
-2. Linux `--wrap=unlink` interposer in the test binary
-   (`tests/src/core/ControlServerStaleSocketRaceTest.cpp:262`): injects
-   the replacement at the first `unlink()` the product performs inside
-   `listen()`. It is entirely test-side, so it still injects when the
-   product change (seam included) is reversed — the reversed-product run
-   below fails on the `listen()` outcome, with the replacement actually
-   installed and then unlinked by the old code. On the fixed code the
-   first unlink is `unlink(claimName)` after the check, so the wrap alone
-   drives the check-to-unlink interleaving; where the seam also fires
-   first, the single-injection guard makes the wrap a no-op.
+No sleeps or wall-clock assertions in the test; no QSKIP/QEXPECT_FAIL.
 
-`listen()` runs unconditionally in every slot — injection install success
-is never asserted before it (the round-1 flaw the reviewer flagged).
+## Evidence (commands and exit codes, logs in /home/kruzzzzy/.config/kads/zene/state/runs/5012.r3/logs)
 
-| Path | Case | Expected |
+| step | command | EXIT |
 |---|---|---|
-| normal | unchanged stale socket (`:449`) | claimed, verified, unlinked, bound over; `close()` unlinks only our inode |
-| failure (race, pre-claim) | live listener swapped in at stage 0 (`:346`) | claim mismatch → restored, `listen()` false `refused`, same inode, still accepts, `close()` touches nothing |
-| failure (race, pre-claim) | regular file swapped in at stage 0 (`:379`) | mismatch → restored byte-identical, `refused` |
-| failure (race, post-check) | live listener swapped in at stage 1 / first unlink (`:413`) | `listen()` false `refused` (bind arbitration), replacement same inode, still accepts |
-| exhaustion / reconfiguration | free path, directory, symlink, live-at-classify, exit ownership | unchanged behaviour (existing `ControlSocketPathSafety` cases; local results below) |
-| audio thread | — | no audio-path code touched; `listen()` is startup/main-thread only; seam compiled out of shipping builds (`LMMS_TESTING` only) |
-| platform | POSIX `AF_UNIX` only | rename/link/lstat are POSIX; macOS uses the seam injector (link-restore has a rename fallback); the wrap injector is Linux-only by CMake gate, with the seam always also armed; Windows slots are documented empty bodies (named-pipe path has no stale-file race) |
+| RED build (seam only, no lock) | `cmake --build build --target ControlServerStaleSocketRaceTest -j4` > build-r3-red.log | 0 |
+| RED test | `ctest -R ControlServerStaleSocketRaceTest` (build/tests) > test-r3-red.log | 8 (2 FAIL: `!race.secondFinishedInWindow` at test .cpp:255, `!server.listen(...)` at :290; 3 pass) |
+| GREEN build | `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` > build-r3-green.log | 0 |
+| GREEN test | `ctest -R ControlServerStaleSocketRaceTest` > test-r3-green.log | 0 |
+| 4b reverse | `git diff -- src/core/ControlServerSocket.cpp include/ControlServer.h > fix.patch; git apply -R fix.patch` | 0 / 0 |
+| 4b reversed build | `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` > build-r3-rev.log | 0 |
+| 4b reversed test | `ctest -R ControlServerStaleSocketRaceTest` > test-r3-rev.log | 8 (same 2 behavioural FAILs) |
+| 4b reapply | `git apply fix.patch` | 0 |
+| 4b re-green build / test | same build / ctest > build-r3-green2.log / test-r3-green2.log | 0 / 0 |
 
-## Commands and EXIT codes
+The reversed-product run builds (the seam and test compile without the fix) and
+fails on behaviour: with no lock the second starter completes inside the first's
+window.
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/5012.r2/logs`.
-Builds from the worktree root; `ctest` always from `build/tests`.
-No reported command was piped.
+## Family
 
-GREEN (round-2 code):
+`ctest -R "ControlServer|ControlSocket|ControlPath|ControlSurface"` (test-r3-family.log,
+EXIT 8): ControlServerStaleSocketRaceTest passes; ControlPathRulesTest,
+ControlSurfaceReferenceTest, ControlServerDrainTest were "Not Run" (not built
+yet) and were then built and run separately: build-r3-family2.log / test-r3-family2.log,
+all 3 passed ("100% tests passed out of 3").
+ControlSocketIntegration and ControlSocketPathSafety FAIL, but they fail
+identically WITHOUT the fix (test-r3-rev-baseline.log, fix reversed): same six
+`FAIL:` lines in ControlSocketPathSafety (typed refusal not found on stderr,
+stale-unlink line not in the app log, ...) and
+`plugin.list is not broken down by format` in ControlSocketIntegration. They are
+pre-existing / environmental and not caused by this change (see Other findings).
 
-| Command | Log | EXIT |
-|---|---|---|
-| `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` | `build-2-green.log` | 0 |
-| `ctest -R '^ControlServerStaleSocketRaceTest$' --output-on-failure` | `test-1-green.log` | 0 |
-| `./ControlServerStaleSocketRaceTest` (verbose, cwd `build/tests`) | `test-2-green-verbose.log` | 0 (6 passed, 0 failed — all 4 slots incl. stage-1) |
+Race analysis: TSan does not run on this box; the design is reasoned: the flock
+is a kernel-serialized critical section, so classification, unlink, bind and
+listen of one starter are atomic with respect to every other starter that takes
+the lock; a non-cooperating process (not using this lock) is outside the model.
+No audio-thread code is touched; the poll runs on the starting thread only.
 
-Literal 4b vs the pre-fix base (`8e48d6bd35`), product files only:
+## Other findings
 
-| Command | Log | EXIT |
-|---|---|---|
-| `git diff 8e48d6bd35 -- include/ControlServer.h src/core/ControlServerSocket.cpp > .../5012.r2/logs/fix.patch` | — | 0 |
-| `git apply -R .../logs/fix.patch` | — | 0 |
-| `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` | `build-3-red-literal.log` | 0 |
-| `ctest -R '^ControlServerStaleSocketRaceTest$' --output-on-failure` | `test-3-red-literal.log` | **8** — all 3 race slots fail at the `listen()` outcome assertion (old code bound over the wrap-injected replacement), unchanged-stale slot passes; no hook-install failure anywhere |
-| `git apply .../logs/fix.patch` | — | 0 |
-| `cmake --build build --target ControlServerStaleSocketRaceTest zene ControlServerDrainTest ControlShutdownHookTest -j4` | `build-4-green-restored.log` | 0 |
-| `ctest -R '^(ControlServerStaleSocketRaceTest\|ControlServerDrainTest\|ControlShutdownHookTest)$' --output-on-failure` | `test-4-green-restored.log` | **0** (3/3) |
-
-Gates and collateral:
-
-| Command | Log | EXIT |
-|---|---|---|
-| `python3 .../feature_check.py <worktree>` | `feature-check-1.log` | 0 (all 8 rows PASS) |
-| `ctest -R '^ControlSocketPathSafety$' --output-on-failure` | `test-5-pathsafety.log` | 8 — same six pre-existing local failures as round 1's baseline comparison, same reasons (stale case rechecked: instance listens, only the missing `qWarning` log line fails it); no `.zstale` claim litter in output |
-| `git diff --cached --check` | — | 0 |
-
-Round 1 history (commit `db12744009`, on this branch): its literal
-reversed-product run failed at hook installation — that is the flaw this
-round's test-side wrap injector and unconditional `listen()` remove.
-
-## Self-check
-
-- **Regression test fails with the product change reverted and passes
-  with it (exit codes).** Yes: patch reversed to the pre-fix base,
-  `test-3-red-literal.log` EXIT=8 with all three race slots failing on
-  the behavioural assertion (`listen()` succeeded over the injected
-  replacement); restored, `test-4-green-restored.log` EXIT=0. The wrap
-  injector is test-side, so the reversed run exercises the old
-  unlink-by-name behaviour instead of dying at hook installation.
-- **Deterministic (no wall-clock, sleeps or races).** Injections are
-  synchronous: product seam stages 0/1 and the Linux `--wrap=unlink`
-  first-unlink interposer, all on the `listen()` thread. The
-  post-check slot's replacement is installed either by stage 1 (before
-  the claim unlink) or by the wrap (at that unlink) — either way before
-  the product's unlink executes, by construction.
-- **Fix at the cause and complete: callers and siblings checked.**
-  `removeStaleSocketIfUnchanged`'s only caller chain is
-  `removeClassifiedStaleSocket` ← `openBoundSocket` ← `listen()` (the
-  sole bind path); the claim-name unlink is the only stale unlink left.
-  Siblings: free-path bind (no claim taken, `bind()` arbitrates),
-  failed-pin cleanup and `close()` (both inode-conditional, unchanged
-  this round), Windows pipe (no analogue). Claim-name collision,
-  too-long claim pathname, and triple-race restore are handled or
-  stated above.
-- **No collateral damage.** Unchanged stale sockets still recover
-  (slot `:449` + Python stale case listens); free paths never take a
-  claim; no new limit rejects legitimate callers (a near-`sun_path`
-  stale path falls back to identity-only verification, never a longer
-  probe buffer); no project/save format change; no control commands
-  added (`commands_snapshot.json` untouched).
-- **ALREADY-FIXED / FALSE-POSITIVE?** N/A — verdict FIXED; round 1's
-  recheck-before-unlink was real but incomplete, as evidenced by the
-  stage-1 slot passing only under the claim design.
-- **Audio thread / undo.** Nothing added runs on the audio thread;
-  `listen()` is startup code. The atomic counter is function-local in
-  the claim candidate generator, taken only on the stale path. No undo
-  surface touched.
-
-## Other findings (not fixed here)
-
-- `ControlSocketPathSafety` still fails six cases locally
-  (`test-5-pathsafety.log`, EXIT=8) for the round-1-established
-  pre-existing reason: Qt `qWarning` lines (typed JSON refusal, stale
-  unlink log) do not reach stderr/the app log in this environment, on
-  both base and fixed binaries (round-1 baseline equality, logs in the
-  r1 run folder). Behaviour itself verified correct (refusals, intact
-  files, stale recovery listens). Not touched — weakening the test is
-  forbidden.
-- Residuals (b)/(c) under Verdict evidence: third-binder-during-claim
-  leaves the claimed entry at its claim name, and hostile claim-name
-  pre-creation can force refusals. Both require an active same-directory
-  writer inside a microsecond window; no honest concurrent starter
-  (two Zene instances) can reach them, and the finding's scenario is
-  closed.
+- ControlSocketPathSafety / ControlSocketIntegration fail on this tree with and
+  without this change (see above); not investigated here.
