@@ -57,3 +57,11 @@ No timing: the edit is injected synchronously between the press and release even
 - The test run prints `QObject::connect: No such slot lmms::SampleClip::updateLength()` warnings in other slots; not investigated.
 
 Delegation: Haiku ran the red build+ctest, the green build+ctest and the zene build, and reported exit codes and failing slots; I read `test-green.log` and the red failure details myself.
+
+## Self-check
+
+- Red/green: with the product change reversed the new slot failed (ctest EXIT=8, `FolderSummaryLaneTest.cpp:455`); with it applied ctest EXIT=0 (`test-red.log`, `test-green.log`).
+- Deterministic: no timers or sleeps. The only "concurrent" edit is `track.folder_move` called synchronously via `ControlRegistry` between `QTest::mousePress` and `QTest::mouseRelease`, with fixed ticks (delta 1000, release one bar of pixels).
+- Cause and completeness: the cause was the index identity of `m_dragged`; it is now the span value and every use of it (press, move, release, paint) was converted. `contextMenuEvent` already captures the span by value. `finishDrag`/`clickSpan` receive the matched span from the fresh list, so they act on current bounds.
+- Collateral: no saved data, command, schema or header API other than the private `m_dragged` member changed. A drag whose span is unchanged behaves as before (same index/span, same commands); other existing slots (drag, ctrl-drag copy, edge resize, selected-span move) still pass (17 passed, 0 failed). The new cancel only triggers when no equal span (start, end, clip count) remains. Residual: an edit that changes the span's content but leaves start/end/clip count identical is not detected; that span is still the same stretch, so acting on it is the intended target.
+- Verdict is FIXED (not ALREADY-FIXED / FALSE-POSITIVE).
