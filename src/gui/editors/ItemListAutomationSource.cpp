@@ -122,7 +122,9 @@ public:
 
 	void select(const QList<int>& rows) override
 	{
-		if (m_editor == nullptr) { return; }
+		// One key point in the automation editor: several rows are a pick the list keeps for itself, so the editor's
+		// point stays where it was (the note area, which holds several notes, selects them all instead).
+		if (rows.size() > 1 || m_editor == nullptr) { return; }
 		m_editor->setKeyPoint(rows.isEmpty() || rows.first() >= rowCount() ? -1 : tickOf(rows.first()));
 	}
 
