@@ -132,6 +132,8 @@ private slots:
 		while (Engine::mixer()->numChannels() <= 1) { Engine::mixer()->createChannel(); }
 		EffectChain* chain = &Engine::mixer()->mixerChannel(1)->m_fxChain;
 		QVERIFY(chain->effects().empty());
+		// The chain was switched off before this append: that is the switch the step puts back.
+		const bool chainWasEnabled = chain->isEnabled();
 		Effect* loaded = new LoadUndoEffect(chain);
 		chain->appendEffect(loaded);
 		QVERIFY(chain->isEnabled());
@@ -140,7 +142,7 @@ private slots:
 		entry.format = QStringLiteral("builtin");
 		entry.kind = QStringLiteral("effect");
 		entry.loadable = true;
-		control::journalEffectLoad(chain, loaded, entry, 0);
+		control::journalEffectLoad(chain, loaded, entry, 0, chainWasEnabled);
 
 		ProjectJournal* journal = Engine::projectJournal();
 		const int depth = journal->undoDepth();

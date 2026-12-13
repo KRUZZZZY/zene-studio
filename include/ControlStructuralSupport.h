@@ -192,6 +192,15 @@ LMMS_EXPORT void detachEffect(EffectChain* chain, Effect* effect);
  *  and whose redo instantiates \a entry at \a slot again (plugin.load,
  *  plugin.replace, a script's loadEffect).
  *
+ *  \a chainWasEnabled is the chain's own on/off switch as it stood BEFORE the
+ *  device was appended, and the CALLER must capture it there: appending a device
+ *  switches a chain on (EffectChain::appendEffect) and taking the last one back
+ *  off switches it off again (EffectChain::removeEffect), so an undo that only
+ *  removed the device left an empty chain the user had switched ON switched OFF,
+ *  and the undo of a load onto a chain that was OFF switched it ON (new-p14-80).
+ *  The undo puts the captured value back without a journal checkpoint of its own;
+ *  the redo appends again, which is what leaves the chain on as the load did.
+ *
  *  Both this step and journalEffectRemoval()'s hold no chain pointer: they find
  *  the chain again by its owner's id (the track or mixer channel, and the rack
  *  chain) every time they run, and the device by its slot. A track.remove and its
@@ -199,7 +208,8 @@ LMMS_EXPORT void detachEffect(EffectChain* chain, Effect* effect);
  *  the same id, so a kept EffectChain* or Effect* would name freed memory. A step
  *  whose chain is gone does nothing.
  */
-LMMS_EXPORT void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot);
+LMMS_EXPORT void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot,
+	bool chainWasEnabled);
 
 //! Find a recorded chain again by its owner's address; an unaddressable chain is guarded until deleted.
 LMMS_EXPORT std::function<EffectChain*()> recordedChainFinder(EffectChain* chain);

@@ -162,6 +162,9 @@ ControlResult loadEffect(const ControlTarget& target, const ControlDeviceEntry& 
 	ControlResult error;
 	EffectChain* chain = resolveDeviceChain(target, args, &error);
 	if (chain == nullptr) { return error; }
+	// The chain's switch as it stood before the append: appending a device switches a chain on, and the load's
+	// undo - which takes that device off again - must put the switch back where the user left it (new-p14-80).
+	const bool chainWasEnabled = chain->isEnabled();
 	Effect* effect = controlInstantiateDevice(entry, chain, &error);
 	if (effect == nullptr) { return error; }
 	const int position = args.contains(QStringLiteral("position")) ? args.value(QStringLiteral("position")).toInt() : -1;
@@ -173,7 +176,7 @@ ControlResult loadEffect(const ControlTarget& target, const ControlDeviceEntry& 
 	// instrument REPLACEMENT has no such inverse: see loadInstrument.) The step
 	// finds the chain again by its target's id and the device by its slot: a
 	// removed track and its undo rebuild both as new objects.
-	control::journalEffectLoad(chain, effect, entry, index);
+	control::journalEffectLoad(chain, effect, entry, index, chainWasEnabled);
 
 	QJsonObject result;
 	result.insert(QStringLiteral("target"), target.id);
