@@ -31,7 +31,9 @@
 #include <QVBoxLayout>
 
 #include "AutomatableButton.h"
+#include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "Fader.h"
 #include "Mixer.h"
@@ -184,9 +186,21 @@ void populateVcaMenu(QMenu* menu, mix_ch_t channelIndex, std::function<void()> c
 		entry->setCheckable(true);
 		const bool member = group->contains(channelIndex);  // a channel can be in several groups (review L20 #2)
 		entry->setChecked(member);
-		const QString groupId = QStringLiteral("vca-%1").arg(group->id());
-		QObject::connect(entry, &QAction::triggered, menu, [run, groupId, channelId, member]() {
-			run(member ? QStringLiteral("vca.unassign") : QStringLiteral("vca.assign"),
+		const int groupNumericId = group->id();
+		const QString groupId = QStringLiteral("vca-%1").arg(groupNumericId);
+		// Membership is resolved when the action is TRIGGERED, not captured here: another
+		// client (the control socket, undo, a second window) can assign or unassign the
+		// channel while this menu is open, and dispatching on the stale construction-time
+		// state would issue the opposite operation (new-p15-234).
+		QObject::connect(entry, &QAction::triggered, menu, [run, groupId, channelId, groupNumericId]() {
+			Mixer* liveMixer = Engine::mixer();
+			ControlResult channelError;
+			MixerChannel* liveChannel = liveMixer == nullptr ? nullptr
+				: control::resolveMixerChannel(channelId, &channelError);
+			VcaGroup* liveGroup = liveMixer == nullptr ? nullptr : liveMixer->vcaGroup(groupNumericId);
+			if (liveChannel == nullptr || liveGroup == nullptr) { return; }
+			const bool nowMember = liveGroup->contains(static_cast<mix_ch_t>(liveChannel->index()));
+			run(nowMember ? QStringLiteral("vca.unassign") : QStringLiteral("vca.assign"),
 				QJsonObject{{QStringLiteral("group"), groupId}, {QStringLiteral("channel"), channelId}});
 		});
 	}
