@@ -17,8 +17,9 @@ Evidence (this session, read in the worktree):
 - Sole production caller: src/core/ModulationLayer.cpp:353
   `case ModulationShape::Formula: return evaluateFormula(source.formula, phase, cycles);`
 
-Fix (src/core/ModulationFormula.cpp:281-295): after each binary and unary op at the dispatch
-site, store `std::isfinite(result) ? result : 0.0` instead of the raw result. This scrubs pow
+Fix (src/core/ModulationFormula.cpp:43-45 helper, :289/:293 dispatch): after each binary and
+unary op at the dispatch site, store `finiteOrZero(result)` (a small helper, so evaluateFormula
+stays within the CCN gate) instead of the raw result. This scrubs pow
 overflow and NaN, sin/cos-of-Inf inputs, etc., uniformly where produced — matching the div/mod/
 sqrt precedent — so no min/max special-casing was needed and intermediates are not clamped
 (clamping still happens only on the final value). Allocation-free (isfinite only); the Op enum
@@ -44,10 +45,11 @@ Commands and EXIT codes (logs in .../runs/new-p15-136.r1/logs/):
 - test-1-red.log: ctest -R ModulatorToolsTest --output-on-failure (from build/tests) -> EXIT=8
   (FAIL! nonFiniteIntermediatesReadAsZeroBeforeMinMax; Totals 11 passed, 1 failed)
 - build-2-green.log -> EXIT=0; test-2-green.log -> EXIT=0 (all ModulatorToolsTest pass)
-- Step 4b: git diff -- src/core/ModulationFormula.cpp > logs/fix.patch (DIFF_EXIT=0);
-  git apply -R logs/fix.patch -> APPLY_R_EXIT=0; rebuilt (build-3-reverted.log EXIT=0);
-  test-3-reverted-red.log -> EXIT=8. Then git apply logs/fix.patch -> APPLY_EXIT=0;
-  rebuilt (build-4-restored.log EXIT=0); test-4-restored-green.log -> EXIT=0.
+- Step 4b (final helper form): git diff 7c6da9819d -- src/core/ModulationFormula.cpp >
+  logs/fix.patch (DIFF_EXIT=0); git apply -R logs/fix.patch -> APPLY_R_EXIT=0; rebuilt
+  (build-14-reverted.log EXIT=0); test-13-reverted-red.log -> EXIT=1 (FAIL!
+  nonFiniteIntermediates...; Totals 11 passed, 1 failed). Then git apply logs/fix.patch ->
+  APPLY_EXIT=0; rebuilt (build-15-restored.log EXIT=0); test-14-restored-green.log -> EXIT=0.
   The test therefore fails without the product change and passes with it.
 - feature_check.py -> EXIT=0, RESULT: PASS (fork-sources, complexities, file-length all PASS;
   no FAIL lines). Saved in feature-check.log.

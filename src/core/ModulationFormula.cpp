@@ -40,6 +40,10 @@ constexpr double kPi = 3.14159265358979323846;
 
 double fraction(double a) { return a - std::floor(a); }
 
+//! A non-finite value reads as 0, where it is produced (as div/mod/sqrt already do), so a
+//! following min/max cannot hide it and the outcome does not depend on operand position.
+double finiteOrZero(double value) { return std::isfinite(value) ? value : 0.0; }
+
 //! rand's whole number: @a a's floor, held inside int64's range (a cast outside it is undefined), 0 when not finite.
 std::int64_t wholeNumber(double a)
 {
@@ -282,16 +286,11 @@ double evaluateFormula(const FormulaProgram& program, double phase, double cycle
 		{
 			const double b = stack[static_cast<std::size_t>(top--)];
 			double& a = stack[static_cast<std::size_t>(top)];
-			// A non-finite result reads as 0 here, where it is produced (as
-			// div/mod/sqrt already do), so a following min/max cannot hide it
-			// and the outcome does not depend on operand position.
-			const double result = kBinary[static_cast<int>(op) - static_cast<int>(Op::Add)](a, b);
-			a = std::isfinite(result) ? result : 0.0;
+			a = finiteOrZero(kBinary[static_cast<int>(op) - static_cast<int>(Op::Add)](a, b));
 			continue;
 		}
 		double& a = stack[static_cast<std::size_t>(top)];
-		const double result = kUnary[static_cast<int>(op) - static_cast<int>(Op::Negate)](a);
-		a = std::isfinite(result) ? result : 0.0;
+		a = finiteOrZero(kUnary[static_cast<int>(op) - static_cast<int>(Op::Negate)](a));
 	}
 	const double value = top >= 0 ? stack[static_cast<std::size_t>(top)] : 0.0;
 	return std::isfinite(value) ? std::clamp(value, -1.0, 1.0) : 0.0;
