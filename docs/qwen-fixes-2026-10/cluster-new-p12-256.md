@@ -84,17 +84,28 @@ Regression tests (deterministic; no sleeps, no wall-clock decisions):
   temp file and no new job remain. Before the fix this failed with
   `'progress.isNull()' returned FALSE. (destroying the controller must
   close/delete its preparation dialog)`.
-- GUI proof: `tests/src/gui/StemSplitBackgroundTest.cpp:111`
-  `saveShotIfAsked()` (env-gated `STEM_SPLIT_SHOT`, the established
-  `window.screenshot window=active` → `grab()` fallback of
-  `src/gui/ControlCommandsShell.cpp`'s `window.screenshot` handler) captures
-  the real preparation progress dialog in use — "Preparing the clip's audio..."
-  with Cancel — immediately before the controller that owns it is destroyed;
-  the test then asserts that dialog is gone. Log line (test-8-shot.log):
-  `captured the stem-split progress dialog with its own grab() (no active
-  window here)`. PNG sha256
-  `1f1f296df9173c550ff3c175d2fafe14aef8da785c352826190548db4a0ac5b2`, opened
-  and visually confirmed to show that dialog.
+- GUI proof (r2 lifecycle, addressing the reviewer's test-proves-nothing
+  point — r1's PNG showed only the pre-destruction state):
+  `tests/src/gui/StemSplitBackgroundTest.cpp:112` `grabWidget()` (the
+  established `window.screenshot window=active` → `grab()` fallback of
+  `src/gui/ControlCommandsShell.cpp`'s `window.screenshot` handler) is used
+  by `:139` `captureDialogProof()` (called BEFORE the controller is
+  destroyed, `destroyingControllerClosesPreparationDialog` at :424) and by
+  `:151` `saveLifecycleShot()` (called AFTER, on the surviving parent
+  window). One PNG stacks the two states: top = the real preparation
+  progress dialog in use ("Preparing the clip's audio..." with Cancel)
+  BEFORE destruction; bottom = the surviving parent window ("Surviving
+  parent window - the dialog must be gone after controller destruction")
+  AFTER destruction with no dialog on it. Log lines (r2 `test-6-final.log`):
+  `captured with the widget's own grab() (no active window here)` ×2 and
+  `wrote the lifecycle proof (dialog before destruction, surviving parent
+  after)`. PNG sha256
+  `95bd54a8e7cdbd244c7e894bb634d3ab44c14b01ab200ae8e89a98ac572bbfe0`
+  (10058 bytes), opened and visually confirmed to show both states in that
+  order — the visual proof of the driven lifecycle the reviewer asked for.
+  The interaction is driven through the real widget path: a
+  `StemSplitController` parented to a shown `QWidget` starts a split on a
+  held in-memory clip; no control command triggers the dialog.
 
 Evidence (all commands run from the worktree
 /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p12-256,
@@ -115,6 +126,20 @@ logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p12-256.r1/logs):
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (logs `gates-1.log`, `gates-2.log`) | 0 | `RESULT: PASS`; all 8 rows PASS, complexity/file-length "no new item in your files" |
 | Pre-submit (before commit) | `python3 .../submit_check.py <worktree> new-p12-256` (log `submit-1.log`) | 1 | FAIL only on not-yet-committed/report-missing items; `gates (feature_check.py)` PASS. Re-run after commit (below) |
 
+Round 2 (logs in .../runs/new-p12-256.r2/logs; reviewer: r1 screenshot
+showed only the pre-destruction state). Product code unchanged from r1
+(`9326e54a2a`); only the test's proof capture changed
+(`tests/src/gui/StemSplitBackgroundTest.cpp`).
+
+| Step | Command | EXIT | Result |
+| --- | --- | --- | --- |
+| Lifecycle proof build | `cmake --build build -j4 --target StemSplitBackgroundTest` (log `build-2-shot.log` initially EXIT 2 — first draft kept a namespace-scope `QPixmap`, which aborts at static-init before main: gdb backtrace `QPixmap::QPixmap()` ← `_GLOBAL__sub_I_StemSplitBackgroundTest.cpp`; fixed by passing the before-pixmap by value) then `build-4-shot2.log` | 0 | built |
+| Lifecycle proof run | `STEM_SPLIT_SHOT=.../r2/logs/stem-split-lifecycle.png ctest -R "StemSplitBackgroundTest" -V` in `build/tests` (logs `test-4-shot2.log`) | 0 | `9 passed`; both `grab()` captures logged; PNG written and opened (dialog before, surviving parent after) |
+| RED proof (r2) | `git diff be86a89e2f -- src/gui/StemSplitController.cpp include/StemSplitController.h > r2/logs/fix.patch` (EXIT 0); `git apply -R` (EXIT 0); rebuild (log `build-5-reverted.log` EXIT 0); `ctest -R "StemSplitPipelineTest|StemSplitBackgroundTest" -V` (log `test-5-reverted.log`) | 8 | both new tests FAIL on the orphaned-dialog assertion; all other tests pass |
+| GREEN proof (r2) | `git apply r2/logs/fix.patch` (EXIT 0); rebuild (log `build-6-final.log` EXIT 0); `STEM_SPLIT_SHOT=... ctest -R "StemSplitPipelineTest|StemSplitBackgroundTest|StemSplitMenuTest" -V` (log `test-6-final.log`) | 0 | 3/3 passed (18/4/9); both new tests PASS; lifecycle PNG re-written, sha256 `95bd54a8...`, visually re-confirmed |
+| Gates (r2) | `feature_check.py <worktree>` (log `gates-1.log`) | 0 | `RESULT: PASS` (6 changed files vs base) |
+| Submit check (r2) | `submit_check.py <worktree> new-p12-256` (log `submit-2.log`) | 0 | `RESULT: PASS - submit` — re-run after the r2 commit |
+
 Local TSan does not run on this box (AGENTS.md); the race reasoning: the
 preparation worker holds `QPointer<StemSplitController>` and the shared
 `Preparation`, and its report checks `controller == nullptr` before touching
@@ -133,7 +158,11 @@ receivers on destruction, so no lambda can run against the dying controller.
   EXIT 8 with exactly the two new tests failing on the orphaned-dialog
   assertion (`test-6-reverted.log`), every pre-existing test in both files
   still passing. `git apply logs/fix.patch` (EXIT 0) → rebuild EXIT 0 →
-  family ctest EXIT 0 (`test-7-final.log`, `test-9-final-family.log`). The
+  family ctest EXIT 0 (`test-7-final.log`, `test-9-final-family.log`).
+  Re-proven identically in r2 against the committed tree (`git diff
+  be86a89e2f -- <product files> > r2/logs/fix.patch`, `git apply -R` EXIT 0 →
+  EXIT 8, `test-5-reverted.log`; `git apply` EXIT 0 → EXIT 0,
+  `test-6-final.log`). The
   earlier standalone RED runs (`test-3-red-background.log`,
   `test-4-red-pipeline2.log`, both EXIT 8) show the same failures before the
   fix ever existed; the patch-reversal proof above is the formal 4b check.
