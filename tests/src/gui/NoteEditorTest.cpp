@@ -491,6 +491,34 @@ private slots:
 		QCOMPARE(static_cast<int>(note->getVolume()), 110);
 	}
 
+	void anAltWheelKeepsFractionalNotchesUntilTheyMakeWholeOnes()
+	{
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		QCOMPARE(static_cast<int>(note->getVolume()), 100);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPointF at(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		// A high-resolution wheel sends eight 15-unit events per notch: the first seven must not move
+		// the velocity at all, and the eighth completes one notch (+5). The old sign-only code moved
+		// it by a full step on the very first event.
+		for (int i = 0; i < 7; ++i)
+		{
+			QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+			QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			QCOMPARE(static_cast<int>(note->getVolume()), 100);
+		}
+		QWheelEvent eighth(at, at, QPoint(0, 0), QPoint(0, 15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(m_editor->canvas(), &eighth);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+		// The same holds going down: one -15 event is only a fraction of a notch and changes nothing.
+		QWheelEvent down(at, at, QPoint(0, 0), QPoint(0, -15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(m_editor->canvas(), &down);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+	}
+
 	void aTrackpadWheelScrollsAndZoomsWhereAMouseWheelDoes()
 	{
 		NoteCanvas* canvas = m_editor->canvas();
