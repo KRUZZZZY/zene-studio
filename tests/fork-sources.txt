@@ -4471,3 +4471,10 @@ docs/qwen-fixes-2026-10/cluster-new-p9-238.md
 # Q050-336 (R-recording-62): the capture docs must agree with AudioAlsa's capture thread and the
 # record commands' bounds - a docs gate that reads the code constants and the record.* sources.
 tests/alsa-capture-docs-agree.py
+# cluster new-p10-408 (2026-11): the Win32 create path of SystemSemaphore.cpp is compiled against
+# tests/win32stub/windows.h and driven on every host, so a stale ERROR_ALREADY_EXISTS left by an
+# earlier call can no longer refuse a semaphore that CreateSemaphoreA() created. Stub, regression
+# and report are fork-NEW.
+tests/src/core/Win32SemaphoreCreateTest.cpp
+tests/win32stub/windows.h
+docs/qwen-fixes-2026-10/cluster-new-p10-408.md
