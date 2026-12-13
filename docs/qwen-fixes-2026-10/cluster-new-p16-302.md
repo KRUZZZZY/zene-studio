@@ -86,93 +86,105 @@ All in `tests/src/gui/AutomationClipDisconnectTest.cpp` (CTest #535):
   undo restores target+value, redo removes.
 - `disconnectStaleAddsNoStep` — NEW: a stale disconnect action and a bare
   `removeObject` of an absent model add NO step and change nothing.
-- `disconnectGuiCapture` — NEW: shows the real clip view, drives its own
-  `disconnectObject`, captures the main window via `QWidget::grab()` to
-  `$ZENE_DISCONNECT_SHOT/disconnect-after.png` (only when the env var is set;
-  hermetic otherwise). The captured image shows the formerly-connected clip
-  with the "Drag a control while pressing <Ctrl>" label — the no-target state
-  that replaces the connected target's name after the disconnect.
+- `disconnectViaMenuAndCtrlZRestores` — round 2 GUI proof: sends a real
+  `QContextMenuEvent` to the clip view, finds the Disconnect entry for the
+  target in the open menu's Connections submenu and triggers it, then presses
+  Ctrl+Z as a typed key on the window (`QTest::keyClick`, Edit > Undo's
+  application-wide shortcut). Asserts the target is gone with `undoDepth()==1`,
+  then restored by the key (same pointer, `valueAt(0)==25`). Every assertion
+  runs in ordinary runs; only the image write (`saveShot`) is conditional on
+  `$ZENE_DISCONNECT_SHOT`. Round 1's `disconnectGuiCapture` (slot invocation
+  behind an env-var early-return) is replaced by this test.
+- `dropOnClipViewConnectsWithOneUndoStep` — round 2: drops the exact
+  `StringPairDrag::createMimeData("automatable_model", id)` payload on the
+  clip view through `QDragEnterEvent`/`QDropEvent` dispatch. Asserts one step,
+  a duplicate drop adds none, undo disconnects, redo reconnects.
+- `dropOnEditorWindowConnectsWithOneUndoStep` — round 2: the same drive on
+  `AutomationEditorWindow::dropEvent` (the clip made current first).
 - `addObjectWaitsForRenderPublication` / `removeObjectWaitsForRenderPublication`
   / `disconnectActionRemovesTarget` — round 0, unchanged, still pass.
 
-The drop-connect checkpoints (`dropEvent` in both views) have no unit test:
-driving a real `QDropEvent` with the string-pair MIME through the offscreen
-widgets is not available in this harness without inventing a drag, and the
-reviewer's item 4 allows either the symmetric fix (done) or a scoped-out test.
-The symmetric fix is in; its behaviour (checkpoint only for a new target) is
-the same liveness test the disconnect path uses.
+Neither changed drop handler calls `accept()` on the event, so the drop tests
+prove the connection by reading back the clip's target list after dispatch
+(the behavioural proof), not by the event's accepted flag.
 
 ## Test matrix
 
 | Case | Covered by | Evidence |
 |---|---|---|
-| Normal disconnect (GUI slot) | `disconnectActionIsOneUndoStep`, `disconnectActionRemovesTarget` | test-10 PASS |
-| Direct `removeObject` one step | `removeObjectIsOneUndoStep` | test-10 PASS; test-9 RED without fix |
-| Undo restore (target + value) | both undo tests | test-10 PASS |
-| Redo removal | both undo tests | test-10 PASS |
-| Stale/absent no-op, no dishonest step | `disconnectStaleAddsNoStep` | test-10 PASS |
-| Drop-connect checkpoint | code only (see above) | — |
-| Older project/saved data | `loadSettings` clear is a no-op for a fresh clip; `UndoHistoryPersistenceTest` in family PASS | test-11 PASS |
+| Normal disconnect (GUI menu) | `disconnectViaMenuAndCtrlZRestores` (real context menu + Ctrl+Z key) | test-9 PASS; test-7 (no env) PASS |
+| Normal disconnect (slot) | `disconnectActionIsOneUndoStep`, `disconnectActionRemovesTarget` | test-9 PASS |
+| Direct `removeObject` one step | `removeObjectIsOneUndoStep` | test-9 PASS; test-8 RED without fix |
+| Undo restore (target + value) | menu/Ctrl+Z test, both undo tests | test-9 PASS |
+| Redo removal | both undo tests, both drop tests | test-9 PASS |
+| Stale/absent no-op, no dishonest step | `disconnectStaleAddsNoStep` | test-9 PASS |
+| Drop-connect checkpoint (clip view) | `dropOnClipViewConnectsWithOneUndoStep` | test-9 PASS; test-8 RED (`undoDepth 0`) |
+| Drop-connect checkpoint (editor window) | `dropOnEditorWindowConnectsWithOneUndoStep` | test-9 PASS; test-8 RED (`undoDepth 0`) |
+| Older project/saved data | `loadSettings` clear is a no-op for a fresh clip; `UndoHistoryPersistenceTest` in family PASS | test-10-family PASS |
 | Realtime | `removeObject` runs on the GUI/control thread only; it takes the existing target-change guard + a journal serialisation off the audio thread. No new allocation/lock on the render path | code read; `AutomationClipDisconnectTest` concurrency cases PASS |
 
 ## Run evidence
 
-Logs under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-302.r1/logs/`.
-Each command ran unpiped with its `EXIT=` recorded.
+Logs under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-302.r2/logs/`.
+Round 1 logs are in the sibling `new-p16-302.r1/logs/` folder. Each command ran
+unpiped with its `EXIT=` recorded.
 
 | Step | Command | Log | EXIT |
 |---|---|---|---|
-| Build (with fix) | `cmake --build build --target zene AutomationClipDisconnectTest -j4` | build-1-green.log | 0 |
-| Test (with fix) | `ctest -R '^AutomationClipDisconnectTest$'` from build/tests | test-1-green.log | 0 |
-| Save fix patch | `git diff -- src/core/AutomationClip.cpp src/core/ProjectJournal.cpp src/gui/clips/AutomationClipView.cpp src/gui/editors/AutomationEditor.cpp > logs/fix.patch` | fix.patch | 0 |
+| Build (GUI tests, with fix) | `cmake --build build --target AutomationClipDisconnectTest -j4` | build-1.log … build-6.log | 0 |
+| Test (with fix, shots) | `ZENE_DISCONNECT_SHOT=<logs>/shots ctest -R '^AutomationClipDisconnectTest$'` from build/tests | test-1.log (early drop-accept failure, fixed in test), test-3.log, test-4.log, test-5.log, test-6.log | 0 (final) |
+| Test (with fix, NO shot env — assertions still run) | `ctest -R '^AutomationClipDisconnectTest$'` | test-7-noenv.log | 0 |
+| Save fix patch | `git diff HEAD~1 -- src/core/AutomationClip.cpp src/core/ProjectJournal.cpp src/gui/clips/AutomationClipView.cpp src/gui/editors/AutomationEditor.cpp > logs/fix.patch` | fix.patch | 0 |
 | Reverse fix | `git apply -R logs/fix.patch` | — | 0 |
-| Build (reversed) | `cmake --build build --target zene AutomationClipDisconnectTest -j4` | build-2-red.log | 0 |
-| RED (reversed) | `ctest -R '^AutomationClipDisconnectTest$'` | test-2-red.log | 8 |
-| Reapply + build | `git apply logs/fix.patch` then build | build-3-green.log | 0 |
-| GREEN (restored) | `ctest -R '^AutomationClipDisconnectTest$'` | test-3-green.log | 0 |
-| Reverse ProjectJournal only | `git apply -R` of the ProjectJournal hunk, build, test | test-4-red-norestore.log | 0 (still PASSED — see item 3 note) |
-| Family build | `cmake --build build --target AutomationModesTest AutomationEditorEditingTest AutomationPreFirstValueTest AutomationTrackTest UndoBoundsTest UndoHistoryPersistenceTest UndoHistoryOptionsTest -j4` | build-6-family.log | 0 |
-| Family | `ctest -R '^(AutomationClipDisconnectTest\|AutomationModesTest\|AutomationEditorEditingTest\|AutomationPreFirstValueTest\|AutomationTrackTest\|UndoBoundsTest\|UndoHistoryPersistenceTest\|UndoHistoryOptionsTest)$' -j2` | test-6-family.log, test-11-family-final.log | 0 (8/8) |
-| GUI harness | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene logs/shots` | screenshot-1.log | 0 |
-| GUI capture test | `ZENE_DISCONNECT_SHOT=logs/shots ctest -R '^AutomationClipDisconnectTest$'` | test-7-gui.log, test-8-green-final.log, test-10-green-final.log | 0 |
-| Final RED (patch reversed at final tree) | build + `ctest -R '^AutomationClipDisconnectTest$'` | build-9-red-final.log, test-9-red-final.log | 8 |
-| Final GREEN (patch reapplied) | build + `ctest` with shot env | build-10-green-final.log, test-10-green-final.log | 0 |
-| Feature gate | `python3 .../feature_check.py <worktree>` | gate-1.log, gate-2.log | 0 |
+| Build (reversed) | `cmake --build build --target zene AutomationClipDisconnectTest -j4` | build-7-red.log | 0 |
+| RED (reversed) | `ctest -R '^AutomationClipDisconnectTest$'` | test-8-red.log | 8 |
+| Reapply + build | `git apply logs/fix.patch` then build | build-8-green.log | 0 |
+| GREEN (restored, shots) | `ZENE_DISCONNECT_SHOT=<logs>/shots ctest -R '^AutomationClipDisconnectTest$'` | test-9-green.log | 0 |
+| Family build | `cmake --build build --target AutomationModesTest AutomationEditorEditingTest AutomationPreFirstValueTest AutomationTrackTest UndoBoundsTest UndoHistoryPersistenceTest UndoHistoryOptionsTest -j4` | build-9-family.log | 0 |
+| Family | `ctest -R '^(AutomationClipDisconnectTest\|AutomationModesTest\|AutomationEditorEditingTest\|AutomationPreFirstValueTest\|AutomationTrackTest\|UndoBoundsTest\|UndoHistoryPersistenceTest\|UndoHistoryOptionsTest)$' -j2` | test-10-family.log | 0 (8/8) |
+| Feature gate | `python3 .../feature_check.py <worktree>` | gate-1.log | 0 |
 
-RED detail (`test-2-red.log` / `test-9-red-final.log`):
-`FAIL! : AutomationClipDisconnectTest::removeObjectIsOneUndoStep() Compared
-values are not the same — Actual (journal->undoDepth()): 0, Expected (1)`.
-The round-0 tests (`disconnectActionIsOneUndoStep` etc.) still pass in the RED
-state because round 0's view-side checkpoint is part of the reverted patch —
-the new direct-`removeObject` test is the one that isolates item 1.
+RED detail (`test-8-red.log`): three failures, all `undoDepth 0 != 1` —
+`dropOnClipViewConnectsWithOneUndoStep` (line 475),
+`dropOnEditorWindowConnectsWithOneUndoStep` (line 519) and
+`removeObjectIsOneUndoStep` (line 590). The menu/Ctrl+Z test still passes in
+the RED state because round 0/1's view-side checkpoint for the menu path is
+part of the reverted patch set's complement — the three tests above isolate
+the round-1 product changes (in-API checkpoint + both drop checkpoints).
 
-Screenshot: `logs/shots/disconnect-after.png`, sha256
-`59195ece913ab70005fc9d31665c31510be0233e7950c9163de021a876cc5eba` (final run,
-test-10; `sha256sum` EXIT=0). Opened and verified this session: the arranger
-shows four automation clips; the driven clip (bottom row, 2 bars wide) reads
-"Drag a control while pressing <Ctrl>" — the disconnected, no-target state.
-Driver command (recorded in the artifact note):
+Screenshots (all opened and verified this session; driver:
 `ZENE_DISCONNECT_SHOT=<logs>/shots ctest -R '^AutomationClipDisconnectTest$'`
-from `build/tests`, which shows the clip view, invokes its `disconnectObject`
-slot with the menu's action payload, and grabs the main window.
+from `build/tests`, EXIT=0, test-9-green.log; `sha256sum` EXIT=0):
+- `disconnect-after-menu.png` `1aa1edb5…02b40c` — clip shows the drag-hint
+  label after the menu Disconnect.
+- `disconnect-undone-restored.png` `52cfd8e9…48e618` — same clip reads
+  "Disconnect proof knob" after Ctrl+Z: the restored target.
+- `drop-clipview-connected.png` `b75c87ab…896e` — the drop-connected clip
+  reads "Drop proof knob".
+- `drop-editor-connected.png` `d3dd2490…867` — the automation panel is
+  revealed (its tab active) with "Editor drop knob" connected.
 
 Registry: `tests/upstream-modifications.txt` gained four round-2 rows
 (`AutomationClipView.cpp`, `AutomationClip.cpp`, `ProjectJournal.cpp`,
-`AutomationEditor.cpp`); the file still ends with a newline (last byte `0a`,
-checked with `tail -c1 | od`). The test file is already in
-`tests/fork-sources.txt`. Feature gate PASS (gate-2.log, EXIT=0): 6 changed
-files, RESULT: PASS.
+`AutomationEditor.cpp`); the file still ends with a newline. The test file is
+already in `tests/fork-sources.txt`. Feature gate PASS (gate-1.log, EXIT=0):
+8 changed files, RESULT: PASS.
 
 ## Self-check
 
-1. Reverse RED/GREEN at the final tree (4b procedure): `git apply -R fix.patch`
-   → build EXIT=0 → test EXIT=8 (`undoDepth 0 != 1`); `git apply fix.patch` →
-   build EXIT=0 → test EXIT=0. Both runs recorded above.
-2. Determinism: fixed target (`FloatModel{25.0f, 0.0f, 100.0f, 0.01f}`), fixed
-   point at tick 0, synchronous slot invocation and undo/redo. No sleeps, no
-   wall-clock assertions; the only wait is the existing bounded view-creation
-   guard `QTRY_VERIFY_WITH_TIMEOUT(viewOf(clip) != nullptr, 5000)`, which is a
-   readiness guard, not a timing proof.
+1. Reverse RED/GREEN at the final tree (4b procedure, round 2): the product
+   patch (from `HEAD~1`) reversed → build EXIT=0
+   (`build-7-red.log`) → test EXIT=8 (`test-8-red.log`: both drop tests and
+   `removeObjectIsOneUndoStep` fail at `undoDepth 0 != 1`); reapplied → build
+   EXIT=0 (`build-8-green.log`) → test EXIT=0 (`test-9-green.log`). Round 1's
+   reversal is recorded in the r1 logs.
+2. Determinism: fixed targets (`FloatModel{25.0f, 0.0f, 100.0f}` and
+   `{0.5f, 0.0f, 1.0f}`) with fixed display names, fixed point at tick 0,
+   synchronous menu-event dispatch, key click and undo/redo. No sleeps, no
+   wall-clock assertions; the only waits are the existing bounded
+   view-creation guard and `qWaitForWindowActive` for the typed key. The
+   no-env run (test-7-noenv.log) proves the GUI cases execute their
+   assertions unconditionally.
 3. Cause and completeness: the cause was a missing journal checkpoint on the
    disconnect path. The checkpoint now lives inside `removeObject` (item 1),
    so the GUI disconnect, a bare API removal, and the track-role detach
@@ -203,18 +215,22 @@ files, RESULT: PASS.
    allocation on any render path.
 6. Registration/gates: four round-2 rows in `tests/upstream-modifications.txt`
    (same commit), trailing newline kept; test file already registered.
-   `feature_check.py` RESULT: PASS, EXIT=0 (gate-2.log).
-7. GUI proof: the changed GUI entry points are `AutomationClipView::disconnectObject`,
-   `AutomationClipView::dropEvent` and `AutomationEditorWindow::dropEvent`.
-   The disconnect slot was driven in `disconnectGuiCapture` and the resulting
-   window state captured (`disconnect-after.png`, sha256 above, opened and
-   checked). The two drop handlers were changed symmetrically but are not
-   reachable from the control socket (no drag command exists), so no
-   socket/screenshot drive exists for them; the disconnect entry point, which
-   is the reported behaviour, is driven and captured. I did not run a
-   `window.screenshot` automation drive that invokes `disconnectObject` —
-   the socket has no verb for it; the in-process widget drive above is the
-   entry point itself.
+   `feature_check.py` RESULT: PASS, EXIT=0 (gate-1.log, round 2).
+7. GUI proof (round 2, answering the test-proves-nothing send-back): every
+   changed GUI entry point is driven through its real widget path and its
+   resulting state captured — the Connections menu item sighted and triggered
+   inside the open menu (`disconnect-after-menu.png`), Ctrl+Z as a typed key
+   restoring the target (`disconnect-undone-restored.png`, clip reads
+   "Disconnect proof knob"), a dispatched drag/drop on the clip view
+   (`drop-clipview-connected.png`, "Drop proof knob") and on the automation
+   editor window (`drop-editor-connected.png`, automation panel revealed,
+   "Editor drop knob"). The capture test no longer returns early: with
+   `$ZENE_DISCONNECT_SHOT` unset all behavioural assertions still run and the
+   suite passes (test-7-noenv.log, EXIT=0); only `saveShot`'s image write is
+   conditional. No control-socket verb exists for these widget entry points,
+   so the in-process drives above are the entry points themselves; the
+   control-shell harness was NOT used for this proof (it drives window
+   views, not the clip menu).
 8. Build scope: Linux/Qt6 offscreen only; no other platform built this round
    (the changes use no Qt-6-only API).
 
