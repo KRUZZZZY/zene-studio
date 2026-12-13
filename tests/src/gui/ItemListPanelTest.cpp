@@ -500,6 +500,37 @@ private slots:
 		QVERIFY(ItemListPanel::find(nullptr, QStringLiteral("notes")) == nullptr);
 	}
 
+	void reopeningAClosingPanelMakesAFreshOne()
+	{
+		// new-p15-88: WA_DeleteOnClose defers the old panel's deletion to the next event-loop
+		// turn. Reopening before that turn must not reuse the closing panel (it would vanish
+		// when the queued delete lands); open() must make a fresh one instead.
+		QPointer<ItemListPanel> closing = m_panel;
+		m_panel->close();  // deferred delete queued; no event processed yet, so the old panel still exists
+		QVERIFY(!closing.isNull());
+		QCOMPARE(ItemListPanel::find(m_editor->canvas(), QStringLiteral("notes")), static_cast<ItemListPanel*>(nullptr));
+
+		ItemListPanel* reopened = ItemListPanel::open(m_editor->canvas(), QStringLiteral("notes"),
+			[this](QObject* parent) { return itemlists::notes(m_editor, parent); });
+		QVERIFY(reopened != nullptr);
+		QVERIFY(reopened != closing);
+		reopened->show();
+		QVERIFY(reopened->isVisible());
+
+		// The queued deferred delete removes only the closing panel, never the reopened one.
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY(closing.isNull());
+		QVERIFY(!reopened->isHidden());
+		QCOMPARE(ItemListPanel::find(m_editor->canvas(), QStringLiteral("notes")), reopened);
+
+		// The normal toggle still works through the command, now on the fresh panel.
+		const ControlResult closed = invoke(QStringLiteral("window.item_list"), {{QStringLiteral("surface"), QStringLiteral("notes")}});
+		QVERIFY2(closed.ok, qPrintable(closed.errorMessage));
+		QVERIFY(!closed.result.value(QStringLiteral("visible")).toBool());
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(ItemListPanel::find(m_editor->canvas(), QStringLiteral("notes")), static_cast<ItemListPanel*>(nullptr));
+	}
+
 	void theAuditRunsItsChecksSeparately()
 	{
 		QWidget root;
