@@ -73,14 +73,18 @@ using namespace menuparts;
 namespace
 {
 
-//! The clip after @a clip on its track, by start position; nullptr when it is the last.
-Clip* nextClip(Clip* clip)
+//! The next SampleClip after @a clip on its track that overlaps it, by start position; nullptr
+//! when there is none. clip.crossfade requires an overlap (strict <, so touching is not
+//! overlapping), so a later clip that merely follows without overlapping is not a target.
+SampleClip* nextClip(Clip* clip)
 {
-	Clip* best = nullptr;
+	SampleClip* best = nullptr;
 	for (Clip* other : clip->getTrack()->getClips())
 	{
-		if (other == clip || other->startPosition() <= clip->startPosition()) { continue; }
-		if (best == nullptr || other->startPosition() < best->startPosition()) { best = other; }
+		auto* sample = dynamic_cast<SampleClip*>(other);
+		if (sample == nullptr || other == clip || other->startPosition() <= clip->startPosition()) { continue; }
+		if (!(clip->startPosition() < other->endPosition() && other->startPosition() < clip->endPosition())) { continue; }
+		if (best == nullptr || other->startPosition() < best->startPosition()) { best = sample; }
 	}
 	return best;
 }
@@ -224,7 +228,7 @@ void sampleClipMenus(QMenu* menu, Clip* clip, const QJsonObject& self)
 		{{QStringLiteral("from"), control::trackIdOf(clip->getTrack())}, {QStringLiteral("tail"), 0.0}});
 	add(process, "Pre-Fades...", "clip.pre_fade", self, true);  // W3 (ED-179)
 	add(process, "Rotate Content...", "note.rotate", self, true, {{QStringLiteral("amount"), 48}});  // ED-028: turned with wrap-around
-	Clip* next = nextClip(clip);
+	SampleClip* next = nextClip(clip);
 	QAction* fade = add(menu, "Crossfade Into Next Clip...", "clip.crossfade",
 		{{QStringLiteral("out"), id}, {QStringLiteral("in"), next != nullptr ? control::clipIdOf(next) : QString()}}, true);
 	fade->setEnabled(fade->isEnabled() && next != nullptr);

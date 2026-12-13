@@ -154,6 +154,39 @@ private slots:
 		ShellCommandMenus::populateClip(&alone, m_alone);
 		QVERIFY2(!menuAction(&alone, QStringLiteral("Crossfade Editor..."))->isEnabled(), "a clip nothing overlaps offered the editor");
 
+		// "Crossfade Into Next Clip..." must be offered only into a next clip that actually
+		// overlaps this one: m_first (0..192) overlaps m_second (144..336), but m_second's
+		// next clip m_alone starts at 960 with no overlap, so it must be disabled there.
+		QMenu firstMenu;
+		ShellCommandMenus::populateClip(&firstMenu, m_first);
+		QAction* intoNextFromFirst = menuAction(&firstMenu, QStringLiteral("Crossfade Into Next Clip..."));
+		QVERIFY(intoNextFromFirst != nullptr);
+		QVERIFY2(intoNextFromFirst->isEnabled(), "overlapping next clip was not offered a crossfade");
+		QMenu secondMenu;
+		ShellCommandMenus::populateClip(&secondMenu, m_second);
+		QAction* intoNextFromSecond = menuAction(&secondMenu, QStringLiteral("Crossfade Into Next Clip..."));
+		QVERIFY(intoNextFromSecond != nullptr);
+		QVERIFY2(!intoNextFromSecond->isEnabled(), "non-overlapping next clip was offered a crossfade");
+		QMenu aloneMenu;
+		ShellCommandMenus::populateClip(&aloneMenu, m_alone);
+		QAction* intoNextFromAlone = menuAction(&aloneMenu, QStringLiteral("Crossfade Into Next Clip..."));
+		QVERIFY(intoNextFromAlone != nullptr);
+		QVERIFY2(!intoNextFromAlone->isEnabled(), "last clip offered a crossfade into a next clip");
+
+		// Triggering the enabled entry runs its form with the overlapping next clip as "in".
+		QCOMPARE(intoNextFromFirst->property("controlCommand").toString(), QStringLiteral("clip.crossfade"));
+		intoNextFromFirst->trigger();
+		bool formSeen = false;
+		for (QWidget* window : QApplication::topLevelWidgets())
+		{
+			if (window->windowTitle().contains(QStringLiteral("Crossfade Into Next Clip")))
+			{
+				formSeen = true;
+				window->close();
+			}
+		}
+		QVERIFY2(formSeen, "triggering 'Crossfade Into Next Clip...' opened no form");
+
 		editor->trigger();  // opens the editor on the pair, in start order
 		CrossfadeEditorDialog* open = nullptr;
 		for (QWidget* window : QApplication::topLevelWidgets())
