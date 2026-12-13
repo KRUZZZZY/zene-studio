@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -87,6 +88,17 @@ void SampleSelectionView::setRange(int from, int to)
 	emit selectionChanged();
 }
 
+void SampleSelectionView::setSourceFrames(int frames)
+{
+	const int clamped = std::clamp(frames, 0, std::numeric_limits<int>::max());
+	if (clamped == m_frames) { return; }
+	m_frames = clamped;
+	m_anchor = m_end = 0;
+	m_viewFrom = m_viewSpan = 0;
+	update();
+	emit selectionChanged();
+}
+
 int SampleSelectionView::viewFrames() const
 {
 	return m_viewSpan > 0 ? m_viewSpan : m_frames;
@@ -112,28 +124,29 @@ SampleSelectionView::Edge SampleSelectionView::edgeAt(int x) const
 	return toEnd <= toStart ? Edge::End : Edge::Start;
 }
 
-void SampleSelectionView::setView(int first, int span)
+void SampleSelectionView::setView(qint64 first, qint64 span)
 {
-	const int least = std::min(m_frames, std::max(1, width()));  // a frame a pixel at the most
-	span = std::clamp(span, least, std::max(least, m_frames));
-	m_viewSpan = span >= m_frames ? 0 : span;
-	m_viewFrom = std::clamp(first, 0, std::max(0, m_frames - viewFrames()));
+	const qint64 least = std::min<qint64>(m_frames, std::max(1, width()));  // a frame a pixel at the most
+	span = std::clamp(span, least, std::max<qint64>(least, m_frames));
+	m_viewSpan = static_cast<int>(span >= m_frames ? 0 : span);
+	m_viewFrom = static_cast<int>(std::clamp<qint64>(first, 0, std::max<qint64>(0, m_frames - viewFrames())));
 	update();
 }
 
 void SampleSelectionView::zoomBy(double factor, int anchorX)
 {
 	if (m_frames <= 0 || factor <= 0.0) { return; }
-	const int anchor = frameAt(anchorX);
-	const int span = static_cast<int>(std::lround(viewFrames() / factor));
-	setView(anchor - static_cast<int>(std::lround(static_cast<double>(anchorX) / std::max(1, width()) * span)), span);
+	const qint64 anchor = frameAt(anchorX);
+	const qint64 span = sampleeditor::detail::zoomedSpan(viewFrames(), factor);
+	setView(anchor - static_cast<qint64>(std::lround(static_cast<double>(anchorX) / std::max(1, width()) * span)), span);
 }
 
 void SampleSelectionView::zoomToSelection()
 {
 	if (to() <= from()) { return; }
-	const int pad = (to() - from()) / 20;  // a little room either side, so both handles show
-	setView(from() - pad, to() - from() + 2 * pad);
+	// A little room either side, so both handles show.
+	setView(static_cast<qint64>(from()) - sampleeditor::detail::selectionPad(from(), to()),
+		sampleeditor::detail::selectionViewSpan(from(), to()));
 }
 
 void SampleSelectionView::showAll()
@@ -284,7 +297,7 @@ void SampleSelectionView::wheelEvent(QWheelEvent* event)
 	const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->angleDelta().x();
 	if (delta == 0 || m_frames <= 0) { return; }
 	if (event->modifiers().testFlag(Qt::ControlModifier)) { zoomBy(delta > 0 ? 1.25 : 0.8, static_cast<int>(event->position().x())); }
-	else { setView(m_viewFrom - static_cast<int>(static_cast<qint64>(delta) * viewFrames() / 1200), viewFrames()); }  // a notch: a tenth
+	else { setView(m_viewFrom - static_cast<qint64>(delta) * viewFrames() / 1200, viewFrames()); }  // a notch: a tenth
 	event->accept();
 }
 
