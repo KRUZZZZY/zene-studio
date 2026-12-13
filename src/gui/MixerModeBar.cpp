@@ -164,9 +164,18 @@ MixerModeBar::MixerModeBar(QWidget* parent) :
 		runCommand(this, CommandCall{QStringLiteral("mixer.crossfader"),
 			{{QStringLiteral("position"), m_crossfader->value() / 100.0}}, {}, QString(), false});
 	};
-	connect(m_crossfader, &QSlider::sliderReleased, this, commitCrossfader);
+	// Q050-341-port (QA round 3): the held flag and the commit ride the slider's own
+	// pressed/released signals, not an isSliderDown() poll - refresh() below reads the flag, so a
+	// view pass during the drag leaves the handle (and the uncommitted value) alone, and the
+	// release is the one commit. valueChanged while held commits nothing; a keyboard step (no
+	// press) commits at once.
+	connect(m_crossfader, &QSlider::sliderPressed, this, [this] { m_crossfaderHeld = true; });
+	connect(m_crossfader, &QSlider::sliderReleased, this, [this, commitCrossfader] {
+		m_crossfaderHeld = false;
+		commitCrossfader();
+	});
 	connect(m_crossfader, &QSlider::valueChanged, this, [this, commitCrossfader](int) {
-		if (!m_crossfader->isSliderDown()) { commitCrossfader(); }
+		if (!m_crossfaderHeld) { commitCrossfader(); }
 	});
 	layout->addUnit({crossfaderCaption, m_crossfader});
 	layout->pushRight();
@@ -339,9 +348,11 @@ void MixerModeBar::refresh(const mixerstripinfo::Context& context)
 	}
 	m_follow->setEnabled(options.filter == QLatin1String("selected") || mixerviewoptions::followSelection());
 	// Q050-341-port: the crossfader follows a change made elsewhere (the command, a load, an undo)
-	// - quietly, so the follower's own valueChanged cannot fire a second command for it.
+	// - quietly, so the follower's own valueChanged cannot fire a second command for it. While a
+	// drag is held the handle keeps the person's value (QA round 3); it resyncs from the store
+	// here once the release has committed, which is the same value.
 	const int crossfader = qRound(100 * MixerOptions::instance().crossfader());
-	if (!m_crossfader->isSliderDown() && crossfader != m_crossfader->value())
+	if (!m_crossfaderHeld && crossfader != m_crossfader->value())
 	{
 		const QSignalBlocker quiet(m_crossfader);
 		m_crossfader->setValue(crossfader);

@@ -112,6 +112,12 @@ private:
 	QToolButton* m_master = nullptr;
 	QToolButton* m_zones = nullptr;  //!< Q050-227.1: the dock layout
 	QSlider* m_crossfader = nullptr;  //!< Q050-341-port: the crossfader position
+	//! Q050-341-port (QA round 3): a drag is in progress, from sliderPressed to sliderReleased.
+	//! refresh() must not follow the store while this is set: the view's half-second sync would
+	//! snap the handle back mid-drag and the release would commit the stale value. Set from the
+	//! slider's own signals, not polled from isSliderDown(), whose state offscreen Qt clears
+	//! without a mouse grab - a held drag must survive a refresh regardless of the platform.
+	bool m_crossfaderHeld = false;
 };
 
 } // namespace lmms::gui

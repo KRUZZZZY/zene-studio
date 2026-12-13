@@ -1070,28 +1070,47 @@ private slots:
 		QVERIFY(bar()->findChild<QPushButton*>(QStringLiteral("mixerModeMatrix")) != nullptr);
 	}
 
-	//! Q050-341-port: the branch check's "Port: Crossfader slider in the mixer". The crossfader's
-	//! engine (MixerOptions, mixer.crossfader, its audio stage) works, but the mixer itself offered
-	//! no slider for it - putting a channel on a side, then moving the fader, meant the command
-	//! socket or a menu form. The mode bar carries the slider now, the way it carries every other
-	//! mode, and moves through the same command, so one undo step undoes a drag.
+	//! Q050-341-port / QA round 3: a mixer refresh must not reset the crossfader slider while a
+	//! drag is held. MixerView's half-second sync (syncWithMixer -> MixerModeBar::refresh) used to
+	//! follow the store unconditionally, so a refresh mid-drag snapped the handle back to the
+	//! stored position and the release then committed that stale value. Driven with real mouse
+	//! events on the slider's handle, the way a person drags it.
 	void crossfaderDragSurvivesMixerRefresh()
 	{
+		QVERIFY(activateMainWindow());
 		MixerOptions& options = MixerOptions::instance();
 		const float original = options.crossfader();
 		options.setCrossfader(0.f);
 		syncMixer();
 		QSlider* slider = bar()->findChild<QSlider*>(QStringLiteral("mixerCrossfader"));
-		QVERIFY(slider);
-		slider->setSliderDown(true);
-		slider->setValue(50);
+		QVERIFY(slider != nullptr);
+		QCOMPARE(slider->value(), 0);
+		// Pressed on the handle (value 0, the groove's centre): the drag starts. (Measured on
+		// this platform: a groove press off the handle emits neither pressed nor released - it
+		// page-steps and commits at once - so the held drag a person makes is the handle press,
+		// and the bar holds it from sliderPressed rather than polling isSliderDown(), whose
+		// state depends on Qt's mouse grab.)
+		const QPoint pressPoint = slider->rect().center();
+		QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, pressPoint);
+		QVERIFY(slider->isSliderDown());
+		const int targetX = slider->rect().left() + (slider->width() * 3) / 4;
+		QTest::mouseMove(slider, QPoint(targetX, slider->rect().center().y()));
+		QVERIFY(slider->value() != 0);
+		QCOMPARE(options.crossfader(), 0.f);  // a held drag commits nothing yet
+		const int draggedValue = slider->value();
+		// The view's refresh passes - the half-second sync a real drag spans.
+		syncMixer();
+		QCOMPARE(slider->value(), draggedValue);  // the held value survives the refresh
 		QCOMPARE(options.crossfader(), 0.f);
 		syncMixer();
-		QCOMPARE(slider->value(), 50);
-		slider->setSliderDown(false);
-		QCOMPARE(options.crossfader(), 0.5f);
+		QCOMPARE(slider->value(), draggedValue);
+		// Release commits once, and one undo step takes it back.
+		QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, QPoint(targetX, slider->rect().center().y()));
+		QCOMPARE(options.crossfader(), draggedValue / 100.f);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(options.crossfader(), 0.f);
+		syncMixer();
+		QCOMPARE(slider->value(), 0);
 		options.setCrossfader(original);
 		syncMixer();
 	}
@@ -1113,10 +1132,9 @@ private slots:
 		QCOMPARE(slider->focusPolicy(), Qt::StrongFocus);
 
 		// A drag commits only on release: the same bargain SurroundPanner's sliders make, so one
-		// drag is one command and one undo step, not one per pixel. (A real mouse drag cannot be
-		// driven on the offscreen platform - QSlider clears its down state without a grab - so the
-		// drag's commit is driven through the slider's own release signal, after a value change a
-		// down-slider would make; the valueChanged-while-down path is guarded in the bar.)
+		// drag is one command and one undo step, not one per pixel. (A real handle drag is driven
+		// in crossfaderDragSurvivesMixerRefresh above; here the value change plus the release
+		// signal is the release commit.)
 		slider->setValue(50);
 		QCOMPARE(options.crossfader(), 0.5f);
 		emit slider->sliderReleased();

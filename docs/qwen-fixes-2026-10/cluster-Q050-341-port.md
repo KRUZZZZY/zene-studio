@@ -111,12 +111,14 @@ Gates (unpiped): `fork-sources PASS`, `all-sources-reproduce PASS`, `no-upstream
 `check-namespace PASS`, `no-tautology PASS`, `doc-figures PASS`, `complexity PASS (no new item)`,
 `file-length PASS (no new item)` — RESULT: PASS.
 
-Not run, and why: a real mouse drag (`QTest::mousePress` on the slider does not set `isSliderDown`
-on the offscreen platform — measured, `isSliderDown()` false after a press — so the drag's
-release-commit is driven through the slider's own `sliderReleased` signal, and the
-valueChanged-while-down guard is the same two lines `SurroundPanner` uses). TSan does not run on
-this box; the fix is UI-thread only and the store it reads is an existing atomic, so there is no
-new race to reason about beyond the one already reviewed at `MixerOptions.h:64-65`.
+Not run (round 2, since corrected in round 3): a real mouse drag was claimed undriveable because
+a groove press off the handle leaves `isSliderDown()` false. Round 3 measured the signal order
+directly (probe log `test-12-probe.log`): a handle press emits `sliderPressed` with
+`isSliderDown()` true, the move emits `valueChanged` with the store untouched, and the release
+commits; a groove press page-steps and commits at once, emitting neither. The round-3 test drives
+the real handle drag (`crossfaderDragSurvivesMixerRefresh`). TSan does not run on this box; the
+fix is UI-thread only and the store it reads is an existing atomic, so there is no new race to
+reason about beyond the one already reviewed at `MixerOptions.h:64-65`.
 
 ## Self-check
 
@@ -177,8 +179,12 @@ new race to reason about beyond the one already reviewed at `MixerOptions.h:64-6
    shifting the value (slider follows after a sync pass — the view's own 2 Hz pass, not a stored
    generation), a change with no drag in progress (follower uses a signal blocker, so no second
    command), and the bar's wrap layout (the two gui-1030 narrow-panel tests in the family pass,
-   test-13). Not tried: a real pointer drag (offscreen platform cannot set `isSliderDown` —
-   measured, stated in "Not run").
+   test-13). Round 3 adds the held-drag edge: a real handle press+move held across two refresh
+   passes keeps its value and commits one undoable step on release
+   (`crossfaderDragSurvivesMixerRefresh`, test-14/test-16 exit 0; against the round-2 code with
+   no guard it fails — value 57 reset to 0, test-15-red exit 8). Answers item 1's reversal for
+   this round: the product hunks were reversed to the committed round-2 code (`17bce3d9ce`),
+   rebuilt, and the test failed at the refresh assertion; restored, it passes.
 7. **The GUI test drives the visible control and the same command ran.** The test focuses the
    real slider and presses its arrow keys (`QTest::keyClick(slider, Qt::Key_Right/Left)`), and
    drives value+release on it; the assertion is on the store after the slider's own commit
@@ -200,10 +206,11 @@ document, and the check's own first WARN confirms none was added.
 
 ## Other findings
 
-- During test authoring I measured that `QTest::mousePress` on a `QSlider` under the offscreen
-  platform leaves `isSliderDown()` false, so a real drag cannot be driven in a test here; the
-  SurroundPanner sliders use the same release-commit pattern and their tests drive them by
-  `setValue` too. Not changed here.
+- Round 2's claim that a real drag cannot be driven offscreen was wrong for a handle press
+  (round 3 probe, `test-12-probe.log`): the press emits `sliderPressed` with `isSliderDown()`
+  true and the move drags. Only a groove press off the handle behaves differently (page-step,
+  immediate commit, no pressed/released). Corrected in the feature record and above; the bar now
+  holds by an explicit `sliderPressed` flag regardless.
 - `window.screenshot` with `window="active"` is refused on the offscreen platform when no
   top-level window is active ("the window could not be rendered"), while `window="main"` works.
   The test uses `"main"`. Not a product bug to fix in this unit.
