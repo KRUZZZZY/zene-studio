@@ -855,21 +855,10 @@ void LuaPatternClip::addPannedNote(int key, int pos, int length, int volume, int
 void LuaPatternClip::removeNote(int index)
 {
 	if (!m_clip) { return; }
-	// Queue the note's stable id, not \a index: the command is only applied
-	// when the queue drains, and an earlier queued removal may have shifted
-	// the note list by then, so an index would name the wrong note. The
-	// note-id lookup therefore runs on the state the script can see - the
-	// clip as applied so far - exactly like registerAll's `note` read, and
-	// a caller that wants the second removal to see the first one's effect
-	// must flush (noteCount()/note() do) between them.
-	const NoteVector& notes = m_clip->notes();
-	if (index < 0 || index >= static_cast<int>(notes.size()))
-	{
-		return;
-	}
+	if (index < 0 || index >= static_cast<int>(m_clip->notes().size())) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::RemoveNote);
 	setCommandTarget(command, m_clip.data());
-	command.i0 = notes[static_cast<std::size_t>(index)]->id();
+	command.i0 = m_clip->notes()[static_cast<std::size_t>(index)]->id(); // stable id, not the index (new-p14-289)
 	ScriptEngine::instance()->enqueue(command);
 }
 

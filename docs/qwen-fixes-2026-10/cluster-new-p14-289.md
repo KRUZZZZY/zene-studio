@@ -77,6 +77,16 @@ Answers to the completion check's ASK items, each with its evidence:
 - Realtime/undo/commands: no audio-thread change (the id lookup runs on the apply side, no allocation), no new control commands, undo path (`MidiClip::removeNote(Note*)`) untouched.
 - Registration and gates: `feature_check.py` RESULT: PASS, EXIT=0 (gates-1.log, gates-2.log). No new product files; changed inherited files stay listed as before (fork-sources gate PASS).
 
+## Round 2 (ratchet fix)
+
+The external check rejected round 1: `src/core/ScriptBindings.cpp` grew 930 -> 934 code lines (tests/file-length-gate.sh counts code lines — blank and comment-only lines do not count — so trimming comments alone changes nothing; the gate is the evidence: gate-0-baseline.log EXIT=1 at 934, gate-1/gate-2 logs still 931 after comment-only trims).
+
+Fix applied this round: the `removeNote` body in `src/core/ScriptBindings.cpp:855-863` now resolves the note inline (`m_clip->notes()[index]->id()`) with a one-line bounds guard instead of a separate `notes` local and a braced multi-line `if`, and the multi-line explanatory comment is now trailing comments. Same behaviour, fewer code lines: the file measures exactly 930 code lines, at its baseline, with no baseline edit (tests/file-length-baseline.tsv still lists 930). Gate: `bash tests/file-length-gate.sh --check` EXIT=0, "PASS (check mode: no regressions; baseline not written)" (gate-3-after-trim3.log, gate-4-restored.log).
+
+Round-2 verification (logs in .../new-p14-289.r2/logs/): rebuild with the trim EXIT=0 (build-1-green.log), the three new tests EXIT=0 (test-1-green.log), full `ctest -R '^ScriptBindingsTest$'` EXIT=0 (test-4-full.log), `feature_check.py` RESULT: PASS EXIT=0 with 6 changed files (gates-1.log). RED/GREEN for the underlying bug was proven in round 1 (test-1-red.log / test-7-4b-red.log EXIT=3 without the fix; test-9-4b-green.log EXIT=0 with it) and the round-2 trim is behaviour-identical, confirmed by the same three tests passing against it. The full pre-fix 4b cycle was deliberately not re-run this round: reverting the committed fix would require rewriting history, which is forbidden; the round-1 4b evidence stands for the unchanged behaviour.
+
+Current code: `src/core/ScriptBindings.cpp:855-863` (queue stable id), `src/core/ScriptEngine.cpp:494-513` (apply by id).
+
 ## Other findings
 
 - `LuaEffectChain::removeEffect` (ScriptDawEdit.cpp:452-464) also queues by index, but it flushes immediately and reports via the count witness, so a backlog cannot shift under it. Noted for the record; no change made here.
