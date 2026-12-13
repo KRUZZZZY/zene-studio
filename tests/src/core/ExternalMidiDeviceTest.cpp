@@ -34,6 +34,7 @@
 #include <QJsonArray>
 #include <QTemporaryDir>
 
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
@@ -76,6 +77,28 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
 }
+
+//! Sets a ConfigManager value for the length of a test and puts the old one back when it leaves: a failed
+//! QVERIFY returns from the test function, so a plain set/restore pair would leave the value behind.
+class ConfigValueForTest
+{
+public:
+	ConfigValueForTest(const QString& cls, const QString& attribute, const QString& value) :
+		m_cls(cls),
+		m_attribute(attribute),
+		m_previous(ConfigManager::inst()->value(cls, attribute))
+	{
+		ConfigManager::inst()->setValue(cls, attribute, value);
+	}
+	~ConfigValueForTest() { ConfigManager::inst()->setValue(m_cls, m_attribute, m_previous); }
+	ConfigValueForTest(const ConfigValueForTest&) = delete;
+	ConfigValueForTest& operator=(const ConfigValueForTest&) = delete;
+
+private:
+	QString m_cls;
+	QString m_attribute;
+	QString m_previous;
+};
 
 QString text(const MidiEvent& e)
 {
@@ -464,6 +487,54 @@ private slots:
 	{
 		Track* sample = Track::create(Track::Type::Sample, Engine::getSong());
 		QCOMPARE(run(QStringLiteral("device.external_get_state"), {{QStringLiteral("track"), control::trackIdOf(sample)}}).errorKind, ControlErrorKind::Refused);
+	}
+
+	//! BUG 5 (new-p23-36): track.midi_out writes the track's MidiPort - the output flag, the subscribed
+	//! ports and the channel - and nothing in it marks the project modified. The writable flag reaches
+	//! Song::setModified() only through MidiPort::updateMidiPortMode (src/core/midi/MidiPort.cpp:488-491),
+	//! which runs when that flag CHANGES, and a subscribed port is a map entry no model sees. The one
+	//! other thing that dirties a project here is a Track checkpoint's save path, which flips the readable
+	//! flag through InstrumentTrack::autoAssignMidiDevice (src/tracks/InstrumentTrack.cpp:1239-1252) -
+	//! switched off with the auto-assignment setting, as on a session with no auto-assigned device, what
+	//! is asserted below is the command's own marking. Without it, changing the channel of a port that
+	//! already sends out left the project clean: a close dropped the change without a prompt.
+	void midiOutSettingsMarkTheProjectModified()
+	{
+		const ConfigValueForTest noAutoAssign(QStringLiteral("midi"), QStringLiteral("midiautoassign"),
+			QStringLiteral("none"));
+		InstrumentTrack* track = newTrack();
+		Song* song = Engine::getSong();
+		const auto clean = [song]() { song->noteProjectSaved(song->projectFileName()); };
+		const auto midiOut = [track](const QJsonObject& args) {
+			QJsonObject withTrack = args;
+			withTrack.insert(QStringLiteral("track"), id(track));
+			return run(QStringLiteral("track.midi_out"), withTrack);
+		};
+
+		clean();
+		QVERIFY2(!song->isModified(), "the test could not mark the project clean");
+		QVERIFY(midiOut({{QStringLiteral("channel"), 3}}).ok);
+		QVERIFY2(song->isModified(), "enabling the MIDI output left the project clean");
+
+		// the port already sends out: this call only changes the channel
+		clean();
+		QVERIFY(midiOut({{QStringLiteral("channel"), 5}}).ok);
+		QCOMPARE(track->midiPort()->outputChannel(), 5);
+		QVERIFY2(song->isModified(), "a channel change left the project clean");
+
+		clean();
+		QVERIFY(midiOut({{QStringLiteral("enabled"), false}}).ok);
+		QVERIFY2(song->isModified(), "stopping the MIDI output left the project clean");
+
+		// a refused call changes nothing, so it must leave a clean project clean
+		clean();
+		QCOMPARE(midiOut({{QStringLiteral("port"), QStringLiteral("no such port")}}).errorKind, ControlErrorKind::NotFound);
+		QVERIFY2(!song->isModified(), "a refused track.midi_out dirtied the project");
+
+		// so must the report-only form
+		clean();
+		QCOMPARE(midiOut({}).result.value(QStringLiteral("enabled")).toBool(), false);
+		QVERIFY2(!song->isModified(), "the report-only track.midi_out dirtied the project");
 	}
 };
 
