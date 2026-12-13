@@ -83,8 +83,13 @@ PASS before that edit).
 - "Realtime/undo/commands?" `std::optional` return only; no new allocation/lock/log/signal
   on the audio thread; no control command added; no undo surface touched.
 - "Registration and gates?" `tests/upstream-modifications.txt:2829` updated with reason;
-  `feature_check.py` EXIT=0 PASS. `submit_check.py` run after this report is committed;
-  its output is not in this file.
+  `feature_check.py` EXIT=0 PASS. `submit_check.py <worktree> new-p20-91` EXIT=0 RESULT: PASS
+  (`submit-check-1.log`); its five ASK items are answered by the bullets above/below:
+  (1) RED/GREEN exit codes -- see "Regression test" (RED build EXIT=2, GREEN ctest EXIT=0);
+  (2) deterministic pure math on injected tick/frame values, no sleeps (see test);
+  (3) single caller + downstream checked (see "Verdict and evidence");
+  (4) no format change, in-period/clamp behaviour unchanged (see test);
+  (5) not applicable -- verdict is FIXED, evidence above.
 
 ## Other findings
 
