@@ -216,6 +216,35 @@ private slots:
 		QVERIFY2(field->toolTip().contains(QStringLiteral("global tempo 129")), qPrintable(field->toolTip()));
 	}
 
+	//! Cluster 4546: a wheel step and an arrow-key step are each one honest undo step.
+	//! ReadoutField::step() makes no explicit checkpoint and relies on
+	//! AutomatableModel::setValue's default (journal=true): it must push the
+	//! pre-change value before mutating, so exactly one undoDepth per step, and
+	//! control.undo restores the prior tempo. An explicit checkpoint in step()
+	//! would double-push and fail the exact +1, as it would if the implicit
+	//! journalling were ever turned off.
+	void wheelAndArrowStepsAreUndoable()
+	{
+		TransportReadouts readouts;
+		ReadoutField* field = readouts.tempo();
+		QVERIFY(field != nullptr);
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+
+		wheelUp(field);
+		QCOMPARE(Engine::getSong()->tempoModel().value(), kGlobalTempo + 1);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore + 1);
+
+		QTest::keyClick(field, Qt::Key_Up);
+		QCOMPARE(Engine::getSong()->tempoModel().value(), kGlobalTempo + 2);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore + 2);
+
+		QVERIFY(Engine::projectJournal()->canUndo());
+		Engine::projectJournal()->undo();
+		QCOMPARE(Engine::getSong()->tempoModel().value(), kGlobalTempo + 1);
+		Engine::projectJournal()->undo();
+		QCOMPARE(Engine::getSong()->tempoModel().value(), kGlobalTempo);
+	}
+
 	//! The drag twin of the wheel case: three pixels-per-step up moves the shown global
 	//! value by three, and the field follows.
 	void dragPastAMapEventEditsTheShownGlobalTempo()
