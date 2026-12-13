@@ -44,7 +44,6 @@
 
 #if defined(Q_OS_UNIX)
 #include <fcntl.h>
-#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -298,91 +297,16 @@ BoundInode boundInodeState(const char* nativePath, quint64 device, quint64 inode
 	return BoundInode::Replaced;
 }
 
-//! Serializes concurrent starters on ONE control socket path (cluster 5012).
-//!
-//! Classifying a stale socket and unlinking it by name are separate steps, so
-//! with two starters the slower one could unlink the faster one's freshly
-//! bound live socket: no check made before a by-name unlink can close that
-//! window. Instead every start holds an advisory flock on the sidecar
-//! "<path>.lock" across classification, stale removal, bind, chmod and
-//! listen; the second starter waits, then classifies the path only after the
-//! first has finished, sees a LIVE socket and is refused. The sidecar is
-//! never unlinked (unlinking a lock file races its holders), is CLOEXEC and
-//! 0600, and the kernel drops the lock if the holder dies.
-class StartupLock
+//! Cluster 5012 test seam: tell the LMMS_TESTING hook that the path was
+//! classified and a stale socket is about to be removed. Compiled out of
+//! shipping builds; kept out of listen() so its complexity does not grow.
+void notifyStaleClassified(bool unlinkStale)
 {
-public:
-	StartupLock() = default;
-	StartupLock(const StartupLock&) = delete;
-	StartupLock& operator=(const StartupLock&) = delete;
-	~StartupLock() { release(); }
-
-	//! Take the lock for \p nativePath, polling at most MaxPolls * PollMicros
-	//! (about 2 s) while another starter holds it. False with \p error set.
-	bool acquire(const QByteArray& nativePath, QString* error)
-	{
-		const QByteArray lockPath = nativePath + ".lock";
-		m_fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-		if (m_fd < 0) { return fail(error, QString::fromLocal8Bit(std::strerror(errno))); }
-		for (int poll = 0; poll < MaxPolls; ++poll)
-		{
-			if (::flock(m_fd, LOCK_EX | LOCK_NB) == 0) { return true; }
-			if (errno != EWOULDBLOCK && errno != EINTR)
-			{
-				return fail(error, QString::fromLocal8Bit(std::strerror(errno)));
-			}
-			noteContended(poll);
-			::usleep(PollMicros);
-		}
-		return fail(error, QStringLiteral("another instance is starting on this control socket path"));
-	}
-
-private:
-	static constexpr int MaxPolls = 200;
-	static constexpr useconds_t PollMicros = 10000;
-
-	static void noteContended(int poll)
-	{
 #ifdef LMMS_TESTING
-		if (poll == 0) { ControlServer::notifyStaleSocketRemovalTestHook(true, 1); }
+	ControlServer::notifyStaleSocketRemovalTestHook(unlinkStale, 0);
 #else
-		Q_UNUSED(poll);
+	Q_UNUSED(unlinkStale);
 #endif
-	}
-
-	bool fail(QString* error, const QString& message)
-	{
-		release();
-		if (error) { *error = message; }
-		return false;
-	}
-
-	void release()
-	{
-		if (m_fd >= 0) { ::close(m_fd); } // closing drops the flock
-		m_fd = -1;
-	}
-
-	int m_fd = -1;
-};
-
-//! Decide whether \p path may be bound, and take \p lock for the rest of
-//! listen() (cluster 5012). The path is classified once without the lock only
-//! to refuse the paths that need no lock (a live socket, a directory, a file:
-//! those gain no sidecar), then AGAIN under the lock, because the verdict an
-//! unlocked classification reached may be stale by now: the second verdict is
-//! the one acted on. False with \p kind / \p message set on any refusal,
-//! including a start-up lock that stays held by another starter.
-bool prepareBind(const QString& path, const char* nativePath, StartupLock* lock,
-	bool* unlinkStale, ControlErrorKind* kind, QString* message)
-{
-	if (!mayBindPath(path, nativePath, unlinkStale, kind, message)) { return false; }
-	if (!lock->acquire(QByteArray(nativePath), message))
-	{
-		*kind = ControlErrorKind::Refused;
-		return false;
-	}
-	return mayBindPath(path, nativePath, unlinkStale, kind, message);
 }
 
 } // namespace
@@ -499,17 +423,14 @@ bool ControlServer::listen(const QString& path, QString* error)
 	ControlErrorKind refusalKind = ControlErrorKind::None;
 	QString refusal;
 	bool unlinkStale = false;
-	StartupLock startupLock;
-	if (!prepareBind(path, nativePath.constData(), &startupLock, &unlinkStale, &refusalKind, &refusal))
+	if (!mayBindPath(path, nativePath.constData(), &unlinkStale, &refusalKind, &refusal))
 	{
 		return fail(refusalKind, refusal);
 	}
 
-#ifdef LMMS_TESTING
-	// Cluster 5012 seam: the window between the stale classification above and
-	// the removal in openBoundSocket(), where a competing starter lands.
-	notifyStaleSocketRemovalTestHook(unlinkStale, 0);
-#endif
+	// Cluster 5012 seam: the window between the stale classification above
+	// and the removal in openBoundSocket(), where a competing starter lands.
+	notifyStaleClassified(unlinkStale);
 
 	QString detail;
 	const int fd = openBoundSocket(nativePath, unlinkStale, &detail);
