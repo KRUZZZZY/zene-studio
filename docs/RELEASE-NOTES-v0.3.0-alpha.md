@@ -1148,8 +1148,10 @@ after merging `050/m0-train-26`, 2026-11-12): `record.midi_capture_commit` adds 
 
 **gui-1129** (a layer zone's key and velocity ranges edited from its row, 2026-11-29): `rack.layer_zone_set` adds one `true_inverse` row (one Layers journal checkpoint per edit, taken before the zone is written back) - `rows=949 true_inverse=469 snapshot=42 irreversible=25 not_mutating=413` in the block's reference configuration; a build with the wasm sandbox off, like this lane's, measures 940 rows = 468 + 39 + 25 + 408.
 
+**gui-1211** (the export dialog's Resampling choice staged instead of applied, 2026-12-12): `export.stage_src_quality` adds one `true_inverse` row (one recorded undo step restoring the previous staged selection; it reconfigures nothing) - `rows=950 true_inverse=470 snapshot=42 irreversible=25 not_mutating=413` in the block's reference configuration; a build with the wasm sandbox off, like this lane's, measures 941 rows = 469 + 39 + 25 + 408.
+
 <!-- A16-HISTOGRAM-BEGIN
-     measured: rows=949 true_inverse=469 snapshot=42 irreversible=25 not_mutating=413
+     measured: rows=950 true_inverse=470 snapshot=42 irreversible=25 not_mutating=413
      configuration: telemetry.status wasm.load session.get_state stem.get_state app.update_check_get
      option telemetry.status rows=2 not_mutating=2
      option wasm.load rows=9 true_inverse=1 snapshot=3 not_mutating=5
