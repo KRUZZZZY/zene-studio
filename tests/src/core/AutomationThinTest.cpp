@@ -17,8 +17,11 @@
 #include <functional>
 #include <type_traits>
 
+#include <QDomDocument>
+
 #include "AudioEngine.h"
 #include "AutomationClip.h"
+#include "AutomationNode.h"
 #include "AutomationTrack.h"
 #include "Engine.h"
 #include "Song.h"
@@ -86,6 +89,71 @@ private slots:
 		QCOMPARE(removed, 1);
 		QVERIFY(clip->getTimeMap().contains(50));
 		QVERIFY(!clip->getTimeMap().contains(75));
+	}
+
+	/*! An out-of-range curve value in saved data must fall back to Clip (the clip's own
+	 *  progression, the default every legacy node has), not clamp onto the last enumerator:
+	 *  curve="999" used to load as Bend, silently reshaping the segment exponentially.
+	 *  The same guard in setCurve covers the command path, where an unknown curve name
+	 *  reaches it as indexOf's -1. Valid values (including the Bend boundary) load as before. */
+	void anInvalidCurveEnumLoadsAsClipNotBend()
+	{
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("time"));
+		AutomationNode node;
+
+		element.setAttribute(QStringLiteral("curve"), QStringLiteral("4"));
+		element.setAttribute(QStringLiteral("bend"), QStringLiteral("0.5"));
+		node.loadCurve(element);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Bend);
+		QCOMPARE(node.bend(), 0.5f);
+
+		element.setAttribute(QStringLiteral("curve"), QStringLiteral("5"));
+		node.loadCurve(element);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Clip);
+		QCOMPARE(node.bend(), 0.f);
+
+		element.setAttribute(QStringLiteral("curve"), QStringLiteral("999"));
+		node.loadCurve(element);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Clip);
+
+		element.setAttribute(QStringLiteral("curve"), QStringLiteral("-1"));
+		node.loadCurve(element);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Clip);
+
+		const QDomElement bare = doc.createElement(QStringLiteral("time"));
+		node.loadCurve(bare);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Clip);
+
+		node.setCurve(static_cast<AutomationNode::Curve>(-1), 0.5f);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Clip);
+		node.setCurve(static_cast<AutomationNode::Curve>(999), 0.5f);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Clip);
+		QCOMPARE(node.bend(), 0.f);
+
+		node.setCurve(AutomationNode::Curve::Hold);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Hold);
+		node.setCurve(AutomationNode::Curve::Bend, 2.f);
+		QCOMPARE(node.curve(), AutomationNode::Curve::Bend);
+		QCOMPARE(node.bend(), 1.f);
+
+		auto* track = new AutomationTrack(Engine::getSong());
+		auto* clip = static_cast<AutomationClip*>(track->createClip(TimePos(0)));
+		clip->setProgressionType(AutomationClip::ProgressionType::Linear);
+		clip->putValue(TimePos(0), 0.f, false, true);
+		clip->putValue(TimePos(100), 100.f, false, true);
+		clip->getTimeMap()[0].setCurve(AutomationNode::Curve::Bend, 0.5f);
+		QDomDocument savedDoc;
+		QDomElement root = savedDoc.createElement(QStringLiteral("root"));
+		const QDomElement saved = clip->saveState(savedDoc, root);
+		QDomElement timeElement = saved.firstChildElement(QStringLiteral("time"));
+		QVERIFY(!timeElement.isNull());
+		timeElement.setAttribute(QStringLiteral("curve"), QStringLiteral("999"));
+		auto* loadedTrack = new AutomationTrack(Engine::getSong());
+		auto* loaded = static_cast<AutomationClip*>(loadedTrack->createClip(TimePos(0)));
+		loaded->restoreState(saved);
+		QCOMPARE(loaded->getTimeMap().value(0).curve(), AutomationNode::Curve::Clip);
+		QCOMPARE(loaded->valueAt(TimePos(50)), 50.f);
 	}
 
 	//! A zigzag of growing amplitude, value (-1)^i * i at tick i: against the chord of any range [0, m] the
