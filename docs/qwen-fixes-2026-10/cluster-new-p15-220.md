@@ -85,7 +85,8 @@ synchronous (direct-connection) signal delivery.
 | 7 | 4b GREEN: `git apply logs/fix.patch` (EXIT 0), `cmake --build build --target zene KnobKeyboardTest -j4` (EXIT 0, `build-5-green4b.log`), `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 0 | `test-6-green4b.log` — `100% tests passed out of 1` |
 | 8 | Screenshot: `ZENE_PROOF_SCREENSHOT=<logs>/tempo-sync-bar-editor.png QT_QPA_PLATFORM=offscreen ./KnobKeyboardTest aReboundTempoSyncBarModelEditorDoesNotDisableSyncOnItsOldModel` (from `build/tests`, after the 4b GREEN rebuild) | 0 | `test-7-screenshot.log`; PNG sha256 `d74080d3b76553cbcd98c30358c732fac0f9d9e0d1759206c400bd4c52941d59` (584 bytes) |
 | 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-1-feature-check.log` — 8/8 PASS |
-| 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-220` (pre-commit run, `submit-1.log`) | 1 | expected FAILs only: nothing committed yet, clean tree, this report missing, tests-not-committed; re-run after commit below |
+| 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-220` (pre-commit run, `submit-1.log`) | 1 | expected FAILs only: nothing committed yet, clean tree, this report missing, tests-not-committed |
+| 11 | Same submit check re-run on the committed tree (commit `9236361772`, `submit-2.log`) | 0 | `RESULT: PASS - submit` — all items PASS; the five ASK items are answered in the Self-check below |
 
 Screenshot honesty note: the PNG is `QWidget::grab()` of the driven
 `TempoSyncBarModelEditor` itself (label "Time") taken inside the regression test right
