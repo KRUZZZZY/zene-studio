@@ -100,8 +100,19 @@ public:
 		void* userData) noexcept;
 #endif
 
+	/*! The Resampling choice REMEMBERED for the next render (cluster gui-1211),
+	 *  as opposed to `srcQuality()`, which is the quality the retained converter
+	 *  pool is built for right now. Storing it reconfigures nothing - there is no
+	 *  listener behind it, just an atomic - so the export dialog can remember a
+	 *  Sinc-best choice without making the whole realtime voice pool resident.
+	 *  Only a render applies it: the dialog puts it in its OutputSettings, and
+	 *  ProjectRenderer publishes it for the render's lifetime and retires it back
+	 *  to the pre-render quality. */
+	static SrcQuality stagedSrcQuality() noexcept;
+	static void setStagedSrcQuality(SrcQuality quality) noexcept;
+
 	//! Back to the compile-time defaults: dither off, `SrcQuality::Linear`,
-	//! loudness report OFF. Every live publication is dropped too: `reset()`
+	//! loudness report OFF, staged quality `Linear`. Every live publication is dropped too: `reset()`
 	//! promises the defaults, and a renderer constructed before it must not put a
 	//! selection from before it back afterwards.
 	static void reset() noexcept;
@@ -147,6 +158,7 @@ private:
 	static std::atomic<int> s_ditherMode;
 	static std::atomic<int> s_srcQuality;
 	static std::atomic<int> s_proposedSrcQuality;
+	static std::atomic<int> s_stagedSrcQuality;
 	static std::atomic<bool> s_loudnessReport;
 	static std::atomic<SrcQualityListener> s_srcQualityListener;
 	static std::atomic<std::uint64_t> s_srcQualityPropagationFailures;
