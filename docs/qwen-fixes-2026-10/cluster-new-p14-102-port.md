@@ -100,6 +100,43 @@ confirm it).
 
 ## Other findings
 
+## Self-check
+
+- **Regression test fails without the fix and passes with it (exit codes).** Without the
+  product change: build EXIT 0 (`build-5-negative.log`), ctest EXIT 8 (`test-6-negative.log`,
+  same assertion as the original RED run, `test-1-red.log` EXIT 8). With the fix restored
+  (`git apply …/fix.patch` EXIT 0, rebuild EXIT 0): ctest EXIT 0 (`test-7-restored.log`;
+  also `test-2-green.log` EXIT 0).
+- **Deterministic: no wall-clock timing, sleeps or races.** The test drives the dialog's own
+  combo boxes (`exportChannelsCombo`, `exportFileFormatCombo`) via `setCurrentIndex`, whose
+  `currentIndexChanged` signals run the handlers synchronously, and asserts the widget and
+  `exportSettings()` state immediately. No `QTest::qWait`, no timers; the only wait-shaped
+  call is `qWaitForWindowExposed` for the screenshot-capable shown dialog, which polls event
+  exposure, not a duration. The 5.1 master is set synchronously through
+  `mixer.channel_format` and restored to stereo at the end of the slot.
+- **Fix at the cause, complete across callers and siblings.** The cause was that only the
+  channel-mode handler maintained loudness availability while the file-format handler also
+  determines the effective (surround vs stereo) export. Both handlers now call the single
+  helper `updateLoudnessReportAvailability()` (`src/gui/modals/ExportProjectDialog.cpp:386`),
+  so every path that moves either combo — direct user changes and `showPresetSettings()`
+  preset application (`:473`, format first, channels second) — converges on the same state.
+  `exportSettings()` was checked and needed no change: it already reads the channels combo
+  only for WAV (`:424-429`) and the checkbox state, which the helper now keeps consistent
+  with the effective export. `surroundexport::refusal()` remains the safety net at Start.
+- **No collateral damage.** The change is confined to widget enabled/checked state inside
+  the export dialog: no project or saved-data format changes, no new limits or checks, no
+  control commands, no audio-thread code. The whole `ExportProjectDialog` /
+  `ExportQualityControls` ctest family passes (EXIT 0, `test-5-family.log`), including the
+  preset round-trip, render and silent-report slots. A deliberately unticked loudness
+  report stays unticked when switching back from Surround, exactly as the pre-existing
+  channel-switch path behaved.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED. The
+  defect was reproduced on this branch before the fix (RED ctest EXIT 8 at
+  `tests/src/gui/ExportProjectDialogPresetTest.cpp:482`), so it was neither already fixed
+  nor a false positive.
+
+## Other findings (continued)
+
 - In the screenshot captured immediately after switching the format to FLAC, the old
   "Channels" row is still painted (and the compression-level row is not visible). Looking at
   `onFileFormatChanged()` (`src/gui/modals/ExportProjectDialog.cpp:326-332` region):
