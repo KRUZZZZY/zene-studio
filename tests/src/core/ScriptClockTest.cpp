@@ -147,6 +147,20 @@ private slots:
 	//! A crossing excess larger than int is reported with the bounded maximum.
 	void coalescedCountSaturates();
 
+	//! A negative position is on the same absolute grid: the first bar
+	//! boundary after tick -1 is 0, so bar 0 fires when playback reaches it.
+	//! Truncating division named the interval AFTER the one the tick is in, so
+	//! the regrid stored 192 and skipped the bar line at 0.
+	void negativePositionsKeepTheZeroBoundary();
+
+	//! More than one stride below zero the same rule holds: -193 anchors on
+	//! -192, the boundary playback crosses next, not on 0.
+	void negativePositionsAnchorMoreThanOneStrideBack();
+
+	//! The cap's re-anchor uses the same floor rule: a coalesced jump landing
+	//! at -100 leaves tick 0 as the next bar boundary, not 192.
+	void negativePositionsCoalesceToTheNextBoundary();
+
 	//! Degenerate strides (meter arithmetic that produced 0) detect nothing
 	//! rather than dividing by zero.
 	void degenerateStridesAreInert();
@@ -322,6 +336,57 @@ void ScriptClockTest::coalescedCountSaturates()
 	QCOMPARE(jump.bars, ScriptClockGrid::CrossCap);
 	QCOMPARE(jump.beats, ScriptClockGrid::CrossCap);
 	QCOMPARE(jump.coalesced, std::numeric_limits<int>::max());
+}
+
+void ScriptClockTest::negativePositionsKeepTheZeroBoundary()
+{
+	ScriptClockGrid grid;
+	park(grid);
+	grid.advance(true, 500, 192, 48);            // playing, well past bar 2
+
+	// A seek back to tick -1: the first bar boundary after it is 0, one tick
+	// away - not 192. The regrid fires nothing, but it must ANCHOR on 0.
+	const ScriptTickEvents seek = grid.advance(true, -1, 192, 48);
+	QCOMPARE(seek.bars, 0);
+	QCOMPARE(seek.beats, 0);
+	QCOMPARE(seek.regrids, 1);
+	QCOMPARE(grid.nextBar(), static_cast<qint64>(0));
+	QCOMPARE(grid.nextBeat(), static_cast<qint64>(0));
+
+	// And that boundary fires when playback reaches it.
+	const ScriptTickEvents atZero = grid.advance(true, 0, 192, 48);
+	QCOMPARE(atZero.bars, 1);
+	QCOMPARE(atZero.beats, 1);
+	QCOMPARE(grid.nextBar(), static_cast<qint64>(192));
+	QCOMPARE(grid.nextBeat(), static_cast<qint64>(48));
+}
+
+void ScriptClockTest::negativePositionsAnchorMoreThanOneStrideBack()
+{
+	ScriptClockGrid grid;
+	grid.advance(true, -193, 192, 48);           // first observation, playing
+
+	QCOMPARE(grid.nextBar(), static_cast<qint64>(-192));
+
+	const ScriptTickEvents crossed = grid.advance(true, -192, 192, 48);
+	QCOMPARE(crossed.bars, 1);
+	QCOMPARE(grid.nextBar(), static_cast<qint64>(0));
+}
+
+void ScriptClockTest::negativePositionsCoalesceToTheNextBoundary()
+{
+	ScriptClockGrid grid;
+	grid.advance(true, -2000, 192, 48);          // anchored nine bars below zero
+
+	// Nine bars forward in one observation: the cap burns, the excess is
+	// counted, and the grid re-anchors where playback landed.
+	const ScriptTickEvents jump = grid.advance(true, -100, 192, 48);
+	QCOMPARE(jump.bars, ScriptClockGrid::CrossCap);
+	QCOMPARE(grid.nextBar(), static_cast<qint64>(0));
+
+	// The zero bar line the jump landed in front of still fires.
+	const ScriptTickEvents atZero = grid.advance(true, 0, 192, 48);
+	QCOMPARE(atZero.bars, 1);
 }
 
 void ScriptClockTest::degenerateStridesAreInert()
