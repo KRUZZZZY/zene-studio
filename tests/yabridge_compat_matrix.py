@@ -26,6 +26,10 @@ default folders are what is exercised - no plugin.paths_set override:
 Give --root a SHORT path: the bridge's endpoint sockets live under it and a long one fails with
 "File name too long". What a cell means is in tests/plugin_compat_lib.py. Only combinations this runner actually
 exercised may appear in the results; tests/plugin-compat-matrix-gate.py is what keeps the published page to that.
+
+Exit code: with --baseline, 1 when a pass regressed. Without one, 1 when any measured cell is fail or not_run
+(a display-less run records editor not_run and therefore exits 1 - the published run always has a display), so
+the exit code means the same thing the matrix says. The results file is written either way.
 """
 import argparse
 import datetime
@@ -89,6 +93,10 @@ def bridge_env(home, root):
 
 def copy_windows_plugins(args, subjects, home):
     common = home / ".wine" / "drive_c" / "Program Files" / "Common Files"
+    # Both standard folders must exist for yabridgectl add even when the selected subjects use only one format
+    # (measured: a VST3-only --only run failed with "Directory could not be found" for the CLAP folder).
+    for sub in ("VST3", "CLAP"):
+        (common / sub).mkdir(parents=True, exist_ok=True)
     for subject in subjects["subjects"]:
         src = pathlib.Path(args.root) / subject["package_dir"] / subject["zip_path"]
         dst = common / ("VST3" if subject["format"] == "vst3" else "CLAP") / src.name
@@ -347,11 +355,13 @@ def main():
     parser.add_argument("--pin", action="store_true", help="record each plug-in binary's sha256 in the subjects file after the run")
     args = parser.parse_args()
     subjects = L.load_json(args.subjects)
-    if args.only:
-        subjects["subjects"] = [s for s in subjects["subjects"] if s["id"] in args.only]
     if args.fetch:
         fetch_all(args, subjects)
+    # Setup syncs the full pinned set; --only narrows only what is measured (a VST3-only selection must not leave
+    # the CLAP folder empty for yabridgectl to reject - measured in round 2 setup).
     home = setup_home(args, subjects)
+    if args.only:
+        subjects["subjects"] = [s for s in subjects["subjects"] if s["id"] in args.only]
     results = {"schema": 1, "run": environment(args, subjects, home), "rows": run_all(args, subjects, home)}
     if args.out:
         L.write_json(args.out, results)
@@ -361,7 +371,14 @@ def main():
         for subject in full["subjects"]:
             subject["binary_sha256"] = pins.get(subject["id"], subject.get("binary_sha256", ""))
         L.write_json(args.subjects, full)
-    return report_changes(L.compare_results(L.load_json(args.baseline), results, L.YB_STEPS)) if args.baseline else 0
+    if args.baseline:
+        return report_changes(L.compare_results(L.load_json(args.baseline), results, L.YB_STEPS))
+    incomplete = ["%s/%s=%s" % (row["id"], step, L.outcome_of(row, step)) for row in results["rows"]
+                  for step in L.YB_STEPS if L.outcome_of(row, step) in ("fail", "not_run")]
+    if incomplete:
+        print("%d cell(s) did not pass: %s" % (len(incomplete), ", ".join(incomplete)))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

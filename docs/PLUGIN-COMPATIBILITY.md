@@ -85,7 +85,7 @@ those default folders, with no `plugin.paths_set` override. The wrappers resolve
 `~/.local/share/yabridge` (or `$XDG_DATA_HOME/yabridge`) and need a session `XDG_RUNTIME_DIR`; without one the
 bridge fails to initialise.
 
-- **Run on:** 2026-12-12T22:59:37Z UTC, CachyOS, kernel 7.3.4-1-cachyos, x86_64; editor display Xvnc :99 1280x800x24 (virtual X server, software rendering)
+- **Run on:** 2026-12-13T00:16:14Z UTC, CachyOS, kernel 7.3.4-1-cachyos, x86_64; editor display Xvnc :99 1280x800x24 (virtual X server, software rendering)
 - **Zene build:** 0.4.0-alpha.11124+be86a89 (sha256 `0fc1d64687da8648...`)
 
 ### Yabridge matrix

@@ -17,6 +17,12 @@
  * throwaway home would hide a working bridge ("Could not find 'libyabridge-vst3.so'"). When it is set the probe
  * keeps its throwaway CONFIG and working directory but presents that home to the plug-in loaders instead.
  *
+ * ZENE_COMPAT_PROBE_REQUIRE (Q050-098 round 2) turns the printed outcome into an assertion: when set, the probe
+ * FAILS (nonzero exit) unless the subject is listed and its editor outcome is pass. The matrix drivers leave it
+ * unset - they record fail/not_run cells and keep going - while tests/yabridge_editor_probe_regression.py sets
+ * it, which is what makes the bridged-home behaviour above a regression test instead of a printed result that
+ * passes either way (the round-1 probe printed listed:false with "3 passed, 0 failed").
+ *
  * This file is part of Zene Studio, derived from LMMS - https://lmms.io
  *
  * This program is free software; you can redistribute it and/or
@@ -174,19 +180,28 @@ private slots:
 		result.insert(QStringLiteral("listed"), !device.isEmpty());
 		result.insert(QStringLiteral("paths_set"), pathsSet);
 		result.insert(QStringLiteral("rescan"), rescanned.ok ? QJsonValue(rescanned.result) : QJsonValue(rescanned.errorMessage));
+		QJsonObject editor;
 		if (device.isEmpty())
 		{
-			result.insert(QStringLiteral("editor"), outcome(QStringLiteral("not_run"), QStringLiteral("the host does not list this plug-in")));
+			editor = outcome(QStringLiteral("not_run"), QStringLiteral("the host does not list this plug-in"));
 		}
 		else
 		{
 			const QString track = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}}).result.value(QStringLiteral("track")).toString();
 			const ControlResult loaded = run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), track}, {QStringLiteral("device"), device}});
-			result.insert(QStringLiteral("editor"), loaded.ok ? openEditor(track, loaded.result.value(QStringLiteral("id")).toString())
-				: outcome(QStringLiteral("not_run"), QStringLiteral("plugin.load refused: ") + loaded.errorMessage));
+			editor = loaded.ok ? openEditor(track, loaded.result.value(QStringLiteral("id")).toString())
+				: outcome(QStringLiteral("not_run"), QStringLiteral("plugin.load refused: ") + loaded.errorMessage);
 		}
+		result.insert(QStringLiteral("editor"), editor);
 		std::printf("COMPAT_PROBE_RESULT %s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
 		std::fflush(stdout);
+		// ZENE_COMPAT_PROBE_REQUIRE: the printed cell becomes the assertion (see the header). Without it this
+		// slot passes whatever the outcome was - by design for the matrix drivers, which record the cell.
+		if (!qgetenv("ZENE_COMPAT_PROBE_REQUIRE").isEmpty())
+		{
+			QVERIFY2(!device.isEmpty(), "ZENE_COMPAT_PROBE_REQUIRE: the subject is not listed - a bridged home that the loaders cannot resolve looks exactly like this");
+			QCOMPARE(editor.value(QStringLiteral("outcome")).toString(), QStringLiteral("pass"));
+		}
 	}
 };
 
