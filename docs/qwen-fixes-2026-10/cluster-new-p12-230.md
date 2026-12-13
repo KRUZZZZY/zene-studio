@@ -118,3 +118,45 @@ Answers to the submit check's ASK items:
 ## Other findings
 
 None.
+
+## Round 2 (reviewer sendback addressed)
+
+The reviewer found three edge cases in the round-1 lexer; the follow-up
+commit `fd1de87` ("qa-fix(new-p12-230): finish Lua header scanning") fixes
+all three in both parsers, and this round re-verified them from scratch:
+
+1. *A declaration inside a string stopped the scan* — both parsers now use
+   `globalMatch` and take the first match outside a string
+   (`ScriptApiVersion.cpp:200-205`, `ScriptPackage.cpp:244-255`).
+2. *`--x[` mistaken for a long comment* — `levelledBracket`/
+   `levelledBracketLevel` now require the opening `[` at the given position
+   (`ScriptApiVersion.cpp:89`, `ScriptPackage.cpp:132`).
+3. *CR-terminated line comments* — `skipComment`/`skipLuaComment` end a line
+   comment at the first `\r` or `\n` (`ScriptApiVersion.cpp:115-118`,
+   `ScriptPackage.cpp:157-160`).
+
+Regression coverage for each case was added to both slots
+(`versionHeaderIgnoresStringContents`, `manifestIgnoresStringContents`).
+
+Round-2 verification (logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-230.r2/logs/`):
+- GREEN at HEAD: build (build-1.log) EXIT=0; both slots EXIT=0
+  (green-1.log, green-2.log).
+- RED by reverting the full product diff to the pre-fix base
+  (`git diff 7c6da9819d HEAD -- <product files> > logs/fix.patch` EXIT=0,
+  `git apply -R` EXIT=0, rebuild build-red.log EXIT=0):
+  `./ScriptEngineTest versionHeaderIgnoresStringContents` EXIT=1
+  (red-1.log, Actual "9.0" vs "0.1" at ScriptEngineTest.cpp:213);
+  `./ScriptStabilisationTest manifestIgnoresStringContents` EXIT=1
+  (red-2.log, Actual "fake" vs "arp" at ScriptStabilisationTest.cpp:774).
+- GREEN re-applied (`git apply` EXIT=0, rebuild build-green.log EXIT=0):
+  both slots EXIT=0 (4b-green-1.log, 4b-green-2.log).
+- Family: `ctest -R "^(ScriptEngineTest|ScriptStabilisationTest|ScriptImportTest)$"`
+  (test-family-1.log) EXIT=0 — 100% passed out of 3 (the pre-existing
+  plugin-module slot passed in this run).
+- `feature_check.py` (feature-check-1.log) EXIT=0 — all eight gates PASS.
+
+The round-1 notes above are unchanged except where round 2 supersedes them;
+the Self-check answers 1–5 still hold, with the round-2 exit codes in this
+section. Qt 5 / Windows / macOS builds were not run locally; the changed
+code uses only QtCore APIs present in both.
