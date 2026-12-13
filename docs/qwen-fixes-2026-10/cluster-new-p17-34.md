@@ -2,128 +2,112 @@ FIXED
 
 # Cluster new-p17-34 - a transport loop can make a valid launch pair look empty
 
-## Verdict: REAL (round 2 addresses the round-1 review points below)
+## Verdict: REAL (round 3: Song::enforceLoop is the single source of the loop distance)
 
-Round 1 stamped each ring event with the loop pass and multiplied the pass
-delta by the START's loop length, published by Song before the scheduler
-period. The reviewer showed two defects in that design, both fixed here:
+While the song transport loops, its position goes back to the loop start at
+each wrap, so a launch recorded before the boundary and stopped after it reads
+`stop <= start` and the landing pass consumed it as an empty span
+(src/core/ControlCommandsSessionRecordInternal.h `landPairEvents`). Rounds 1-2
+rebuilt the travelled distance in the recorder from wrap counts and a loop-length
+callback; the reviewer found it still wrong when the loop changes mid-launch or a reset
+lands at a wrap. Round 3 removes that reconstruction.
 
-1. **Reset at a wrap.** `consumeResetRequest` (src/core/SessionScheduler.cpp,
-   called first in `processAudio`) records its stop at the PREVIOUS period's
-   `m_positionTicks` (src/core/SessionFollow.cpp), but round 1's stamp read
-   the NEW wrap count Song had just published, adding a spurious loop length.
-2. **Loop-length edits.** Multiplying every wrap by the start's old length
-   mismeasures a launch during which the loop was lengthened (or enabled):
-   start 700, loop extended 768 -> 960, stop 100 after the wrap must be 360
-   ticks, round 1 gave 168.
+## Fix
+- `src/core/Song.cpp` `Song::enforceLoop`: at each wrap (same `wrapping && playedToEnd`
+  condition as `m_loopWraps`) `m_loopDistance += getPlayPos().getTicks() - begin.getTicks()`
+  - the ticks the jump back discards, at the loop points in force when the wrap fires.
+  Only Song-mode wraps count (Pattern / MIDI-clip play: the session clock free-runs).
+  `m_loopDistance` is an audio-thread-only `std::int64_t` (include/Song.h).
+- `include/SessionScheduler.h`: `SessionClockContext::loopDistance`, filled in
+  `Song::processNextBuffer` beside `positionTicks`.
+- `src/core/SessionScheduler.cpp` `advanceClock`: `m_recorder.setLoopOffset(snapshot.loopDistance)`,
+  which runs AFTER `consumeResetRequest` (processAudio's first step), so a reset stop
+  recorded at the previous period's tick keeps the previous period's stamp.
+- `include/SessionArrangementRecorder.h`: `Event::loopOffset` stamping in `push()` and
+  `landStopTick` (ControlCommandsSessionRecordInternal.h) kept; `syncLoopClock`, the
+  loop-length callback, `setLoopLengthSource`, `m_lastWraps`, `m_loopSeen` and their
+  definition in SessionFollow.cpp are deleted (SessionFollow.cpp is back to its base content).
+- Landing: stop tick = stop.tick + (stop.loopOffset - start.loopOffset). Equal stamps
+  (no wrap between, or a seek back) unfold nothing - identical to before.
 
-## Fix (round 2: travelled loop distance, synced after reset consumption)
-- `include/SessionArrangementRecorder.h`: `Event` now carries `loopOffset`,
-  the cumulative loop distance travelled up to that event. `push()` stamps it
-  on every event from every producer, as before.
-- `src/core/SessionFollow.cpp:435` `syncLoopClock()`: once per period, folds
-  every wrap published since the last call (`MidiTakeCapture::publishedWraps()`,
-  the publication Song already makes every period) into the offset at the
-  length in effect NOW - the length those wraps travelled at, so an extension
-  or a late enable counts exactly (a backwards counter rebaselines; the sum
-  saturates instead of overflowing).
-- `src/core/SessionScheduler.cpp:430`: the sync runs inside `advanceClock`,
-  which `processAudio` calls AFTER `consumeResetRequest`. A reset processed
-  in the first period after a wrap therefore records its stop with the
-  previous period's tick AND the previous period's offset - tick and stamp
-  describe the same timeline point (proven below: moving the sync before
-  consumption reproduces the reviewer's 828 instead of 60).
-- `src/core/Song.cpp:120,170`: the loop length comes from a provider Song
-  installs once in its constructor (timeline loop length, 0 when disabled) -
-  replacing round 1's per-period publish before the scheduler.
-- `src/core/ControlCommandsSessionRecordInternal.h` (`landStopTick`): a
-  pair's stop unfolds by `stop.loopOffset - start.loopOffset`. Equal offsets
-  (no wrap, or a seek back) unfold nothing, exactly as before; the checkpoint
-  length gate, validation and one-step undo see the unfolded pair, unchanged.
-
-Audio thread: sync = one relaxed atomic load + (only when a wrap elapsed) one
-provider call reading three timeline scalars + scalar arithmetic; push adds
-one field copy. No allocation, lock, wait or logging. The provider pointer is
-written once in Song's constructor before audio processing; the offset state
-is producer-thread only and the consumer reads only stamped ring slots
-(published by the existing release store). TSan does not run on this box.
-No serialized format, schema or command changes; old projects load as before.
+Audio thread: one int64 add per wrap, one int64 copy per period, one field copy per
+push. No allocation, lock, wait or logging. `m_loopDistance` is written by
+`enforceLoop` and read by `processNextBuffer`, both on the render thread; the recorder
+offset is producer-thread only and the consumer reads only stamped ring slots (existing
+release store). TSan does not run on this box; reasoned above. No schema, save-format or
+control-command change.
 
 ## Regression test
-`tests/src/core/ControlSessionRecordLandLoopTest.cpp` (#823), reworked for
-round 2 to use ONLY pre-existing APIs (`MidiTakeCapture::publishPosition`,
-Timeline setters, scheduler + land command), so it compiles and runs with the
-product change fully reversed - an executable negative control:
-- one-wrap and two-wrap spans land as one clip at full duration (144 / 1106);
-- a launch inside a later pass keeps its wrapped ticks (900, 192);
-- loop lengthened 768 -> 960 during a launch: stop at 100 lands 360 (not 168);
-- loop enabled during a launch: same 360;
-- reset processed in the first period after a wrap: stop stays tick-consistent,
-  length 60 (not 828).
+`tests/src/core/ControlSessionRecordLandLoopTest.cpp` (ctest #823). It drives the
+production order: every period is a real `AudioEngine::renderNextPeriod()` (scheduler
+period, then the wrapping Song render, then the next scheduler period), with the real
+timeline setters and `session.arrangement_record_land`. Expected lengths come from song
+positions read between periods and loop geometry, not from product bookkeeping. It uses no
+name the fix adds. Count-driven; no sleeps or wall clock.
+Cases: one wrap (loop [48,96), 90 -> stop; length stop+48-90); two wraps; later-pass launch
+(no wrap, wrapped ticks kept); loop lengthened 96 -> 120 during the launch (wrap covers
+120); loop edited between two wraps (96 + 120); loop enabled during the launch; reset
+processed in the first period after a wrap (length = wrap period's start - 80, no loop
+length added).
 
-## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p17-34.r2/logs)
-- RED on round-1 product: `cmake --build build --target ControlSessionRecordLandLoopTest -j4 > build-1.log` EXIT=0;
-  `cd build/tests && ctest -R ControlSessionRecordLandLoopTest --output-on-failure > test-1.log` EXIT=8
-  (4 span cases FAIL clips=0; guard and reset pass, as predicted for round 1).
-- GREEN: `build-2.log` EXIT=0; `test-2.log` EXIT=0 (6/6).
-- Siblings: build of SessionArrangementRecordTest/SessionSchedulerTest/SessionSceneFollowTest/
-  ControlSessionRecordLandTest/ControlSessionRecordLandUndoTest/ControlSessionRecordLandPlaybackTest/zene
-  (`build-3.log`) EXIT=0; family ctest (`test-3.log`) EXIT=0, 7/7 passed.
-- Reset-ordering proof (selective break): sync moved before `consumeResetRequest`;
-  `build-4.log` EXIT=0; `test-4.log` EXIT=8 - only the reset case fails, length 828 vs 60.
-  Temporary line removed afterwards.
-- Prescribed 4b (executable this time): `git diff -- <5 product files> > logs/fix.patch` DIFF_EXIT=0 (295 lines);
-  `git apply -R logs/fix.patch` EXIT=0; rebuild `build-5.log` EXIT=0 (compiles on round-1 product);
-  `ctest -R ControlSessionRecordLandLoopTest > test-5.log` EXIT=8 (4 span cases FAIL);
-  `git apply logs/fix.patch` EXIT=0; rebuild `build-6.log` EXIT=0 (incl. zene);
-  `ctest -R 'ControlSessionRecordLandLoopTest|ControlSessionRecordLandTest' > test-6.log` EXIT=0.
-- Gates: `feature_check.py > gates-1.log` EXIT=0 - fork-sources, all-sources-reproduce,
-  no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity and
-  file-length all PASS (12 changed files vs the branch base).
-
-Round-1 history (same cluster, previous commit): the original empty-span bug, the
-pass-stamp design, its RED/GREEN logs (r1 logs build-1..14/test-1..10, gates-4 EXIT=0)
-and the companion-binary registration are in git history; this round replaces the stamp
-mechanism and extends the same binary's cases.
+## Commands (logs: /home/kruzzzzy/.config/kads/zene/state/runs/new-p17-34.r3/logs)
+- GREEN: `cmake --build build --target ControlSessionRecordLandLoopTest` build-2.log EXIT=0;
+  `ctest -R ControlSessionRecordLandLoopTest` test-2.log EXIT=0; direct run test-direct-1.log
+  EXIT=0 (9 passed, 0 failed).
+- 4b negative control, whole product change reversed (base 8e48d6bd35):
+  `git diff 8e48d6bd35 HEAD -- <7 product files> > logs/fix.patch` EXIT=0 (204 lines);
+  `git apply -R logs/fix.patch` EXIT=0; `cmake --build build --target ControlSessionRecordLandLoopTest`
+  build-3.log EXIT=0 (the test compiles on the unfixed product);
+  `./ControlSessionRecordLandLoopTest > test-3.log` EXIT=5: 5 FAIL! (one-wrap, two-wrap,
+  lengthened, edited-between-wraps, enabled-during), each `clips` Actual 0 Expected 1
+  (ControlSessionRecordLandLoopTest.cpp:153); later-pass and reset cases pass (guards).
+  `git apply logs/fix.patch` EXIT=0; build-4.log EXIT=0 (zene + 7 tests);
+  `./ControlSessionRecordLandLoopTest > test-4.log` EXIT=0 (9 passed, 0 failed).
+- Reset-ordering control (selective break: `setLoopOffset` moved before
+  `consumeResetRequest()`): build-5.log EXIT=0; test-6.log EXIT=1 - only the reset case
+  fails, length Actual 111 vs Expected 15 (spurious 96-tick loop). Reverted
+  (`git checkout -- src/core/SessionScheduler.cpp`), tree clean.
+- Siblings: build-6.log EXIT=0 (zene, ControlSessionRecordLandLoopTest, SessionSchedulerRenderTest,
+  SessionSchedulerTest); `ctest -R 'ControlSessionRecordLand|SessionArrangementRecord|SessionScheduler|SessionSceneFollow'`
+  test-7.log EXIT=0, 8/8 passed (incl. SessionSchedulerRenderTest, ControlSessionRecordLandTest/Undo/Playback).
+  build-7.log EXIT=0; `ctest -R '^(NotePlaybackTest|UnmuteChaseTest)$'` test-9.log EXIT=0, 2/2
+  (both exercise loop wraps through Song). (test-8.log EXIT=8 is only a too-broad regex
+  naming tests that were never built; not a failure of these changes.)
+- Gates: `feature_check.py > gates-1.log` EXIT=0, RESULT: PASS (fork-sources, all-sources-reproduce,
+  no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length).
 
 ## Not verified / limitations
-- TSan does not run locally (reasoning above).
-- If the loop length changed twice with wraps in between and no scheduler period ran
-  in between (periods are ~10ms; the sync runs every period), the elapsed wraps count
-  at the length current at the sync. A length edit landing between a wrap and the next
-  period's sync is within that same one-period window.
-- Follow Actions whose action tick crosses the loop end still never become due under
-  the wrapped clock (pre-existing; see Other findings).
+- TSan does not run locally.
+- Enabling a loop while the play head is already past its end is a seek (existing
+  `enforceLoop(..., false)` at the top of `processNextBuffer`), not a wrap: it adds no
+  distance, same as any seek back before this fix.
+- Only the full affected-target set listed above was rebuilt and run; the whole ctest suite was not.
 
 ## Other findings
 - Same wrapped-tick pattern in the sibling WF-055 audio take recorder:
-  `SessionAudioRecorder::slotStopped` span `stopTick - startTick`
-  (src/core/SessionAudioRecorder.cpp:165) and fixed-length stop scheduling
-  `startedTick + length` (src/core/SessionFollow.cpp, afterLaunchEvents). Not touched here.
-- The Follow Action due-check across a wrap noted above.
+  `SessionAudioRecorder::slotStopped` (`stopTick - startTick`, src/core/SessionAudioRecorder.cpp:165)
+  and fixed-length stop scheduling `startedTick + length` (src/core/SessionFollow.cpp
+  afterLaunchEvents). Not touched here.
+- Follow Actions whose action tick crosses the loop end never become due under the wrapped
+  clock (pre-existing).
 
 ## Self-check
-- RED/GREEN (executable): with the product change reversed (`git apply -R fix.patch`)
-  the test BUILDS (build-5.log EXIT=0) and FAILS (test-5.log EXIT=8, 4 span cases);
-  reapplied, it passes (test-6.log EXIT=0, and test-2.log 6/6). The reset-ordering
-  hazard is separately proven: sync-before-consume gives 828 vs 60 (test-4.log EXIT=8).
-- Deterministic: injected ticks/wrap counts/loop points only; dummy render thread
-  stopped; no sleeps, wall clock or races. The seam used is the pre-existing
-  `MidiTakeCapture::publishPosition` publication plus Timeline setters.
-- Complete: stamping still funnels through the single `push()` (launch, stop,
-  retrigger, follow, scene-follow, reset, takeover all covered); the distance sync
-  runs every scheduler period, so length edits and late loop-enables during a launch
-  count at their actual lengths (both cases tested); reset stops keep tick/stamp
-  consistency in both consumption paths (top-of-period before sync, and in-drain after
-  the period's advance). The status handler shares the same pairing.
-- No collateral damage: no saved-data/schema/command change; equal-offset pairs are
-  identical to before (later-pass guard case + all pre-existing land tests pass);
-  standalone scheduler use without a Song provider stamps offset 0 (identity);
-  a backwards published wrap counter rebaselines instead of exploding.
-- Realtime/undo/commands: audio-thread work is scalar-only (one relaxed load, one
-  provider read of three timeline scalars on wrap periods, one field copy per push);
-  undo stays the one composite checkpoint (unfolded pairs now reach it correctly);
+- RED/GREEN executable: whole product reversed -> test builds (build-3.log EXIT=0) and fails
+  5 cases (test-3.log EXIT=5); fix restored -> 9/9 (test-4.log EXIT=0). Reset-ordering hazard
+  separately proven red (test-6.log, 111 vs 15).
+- Deterministic: real render periods counted, positions read between periods; no sleeps,
+  wall clock or races; dummy render thread stopped so the test is the only producer.
+- Complete: all pushes still stamp through `push()`; both reset consumption paths (top of
+  `processAudio`, and the in-drain `advanceClock` with its matching `ctx.positionTicks`) keep
+  tick and stamp consistent; Pattern/MIDI-clip wraps excluded. `clockOf` (control thread,
+  ControlCommandsSessionShared.h) leaves `loopDistance` 0 and is never fed to the recorder.
+- No collateral damage: no save/schema/command change; pairs with equal stamps behave as before
+  (later-pass case + existing land tests pass).
+- Realtime/undo/commands: scalar-only audio work; undo is still the one composite checkpoint;
   no control command added.
-- Registration/gates: no new files this round (companion binary and both manifests
-  were registered in round 1 and remain); feature_check.py EXIT=0 all PASS (gates-1.log).
-- Not ALREADY-FIXED/FALSE-POSITIVE; no GUI files changed, so no screenshot applies.
+- Registration/gates: no new files this round (companion test registered in round 1); gates PASS.
+- No GUI files changed, so no screenshot applies. Not ALREADY-FIXED/FALSE-POSITIVE.
+- Delegation: Haiku ran the first red/green build+test cycles (build-1..4 / test-1..5; its first
+  run found my `QVERIFY2` in a non-void helper, fixed by me); I ran the selective-break and sibling
+  builds myself; I verified Haiku's reports against the logs (its summary of test-3.log was
+  muddled - the log itself shows 5 FAIL!).
