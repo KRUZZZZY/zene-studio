@@ -87,6 +87,13 @@ timeout (same log overwritten, EXIT=0).
 | 11 | `cmake --build build --target zene PerformViewTest -j4` | 0 | `build-7-proof-green.log` |
 | 12 | `ctest -R '^PerformViewTest$' --output-on-failure` — must PASS | 0 | `test-4-proof-green.log` |
 | 13 | `python3 …/qwen/feature_check.py <worktree>` | 0 | `gate-1.log` |
+| 14 | from the committed tree (`7769a81254`): `git diff HEAD^ HEAD -- src/gui/PerformView.cpp > …/fix-committed.patch && git apply -R …/fix-committed.patch && cmake --build build --target PerformViewTest -j4` (EXIT=0) then `ctest -R '^PerformViewTest$'` in `build/tests` — the manifest's `red_command` | 8 | `build-8-proof-red.log`, `test-5-proof-red-committed.log` |
+| 15 | `git apply …/fix-committed.patch` (EXIT=0), rebuild `zene PerformViewTest`, then the same `ctest` — the manifest's `green_command`; tree clean afterwards | 0 | `build-9-proof-green-committed.log`, `test-6-proof-green-committed.log` |
+
+Row 14's first `ctest` attempt from the worktree root was refused by the lane guard
+(EXIT=97, `test-5-proof-red-committed.log` overwritten by the correct rerun from
+`build/tests`); `fix-committed.patch` is byte-identical to the pre-commit `fix.patch`
+(`diff` EXIT=0, `PATCHES_IDENTICAL`).
 
 RED verbatim (row 9, `test-3-proof-red.log`):
 
