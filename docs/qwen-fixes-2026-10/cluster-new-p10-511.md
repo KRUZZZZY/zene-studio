@@ -203,9 +203,12 @@ recorded under Self-check below.
 - `feature_check.py` on the unmodified tree before the report commit:
   EXIT=0, `RESULT: PASS` (all eight gates PASS; "no new item in your
   files" for complexity and file-length) — `gate-1-feature-check.log`.
-- `submit_check.py` after the report commit: see the appended run below
-  (recorded after the commit because the check requires a committed tree
-  and a clean `git status`).
+- `submit_check.py` after the report commit
+  (`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-511 > $LOGS/check-1-submit.log 2>&1; echo EXIT=$?`):
+  EXIT=0, `RESULT: PASS - submit` — PASS on commits on the branch, working
+  tree clean, report, tests (claim-only closure) and gates; the five ASK
+  items are the Self-check above. (Re-running it after this paragraph is
+  appended also passes; the tree contains only this report.)
 
 ## Other findings
 
