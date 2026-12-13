@@ -99,3 +99,46 @@ No audio-thread code is touched; the poll runs on the starting thread only.
 
 - ControlSocketPathSafety / ControlSocketIntegration fail on this tree with and
   without this change (see above); not investigated here.
+
+## Self-check
+
+- **Reverted -> FAIL, restored -> PASS (exit codes).** With `fix.patch` (the product diff
+  between the seam commit and the fix commit) reversed, the test builds (EXIT 0) and
+  `ctest -R ControlServerStaleSocketRaceTest` exits 8 with two behavioural failures
+  (`!race.secondFinishedInWindow`, `!server.listen(...)`), logs test-r3-v3-rev.log; re-applied it
+  exits 0 (test-r3-v3-green2.log). The failure is behavioural, not a missing hook: the seam
+  (`ControlServer::setStaleSocketRemovalTestHook` + the call in `listen()`) is committed
+  separately and survives the reversal.
+- **Deterministic.** No sleeps, timers or wall-clock assertions in the test. The seam is the
+  LMMS_TESTING hook called in `listen()` between classification and removal (stage 0) and when
+  the start-up lock is found held (stage 1); the first starter's hook launches the competitor and
+  blocks on a condition variable until an EVENT arrives (competitor reported the lock held, or
+  the competitor finished). Outcome assertions follow `join`. The only wall-clock in the suite is
+  the product's bounded lock poll (200 x 10 ms) which `startupLockHeldElsewhere...` lets run out;
+  nothing asserts how long it took.
+- **Cause and completeness.** The cause is a by-name unlink of a path whose stale verdict was
+  reached without excluding other starters; rounds 1-2 narrowed the window with identity
+  checks and a rename-claim and the reviewer showed a window remains, so round 3 removes the
+  removal-race instead of narrowing it. `openBoundSocket` has one caller (`listen()`), and
+  `listen()` is the only entry that unlinks a stale socket, so every start path takes the lock.
+  The failed-pin cleanup unlink in `listen()` runs under the same lock. `close()` unlinks only
+  while the path still holds the inode this instance bound (unchanged, pre-existing) and does not
+  take the lock. Windows (named pipe, `listenWin32`) has no filesystem path to race on and is
+  untouched. Limit of the model: a process that does not use this lock (another program, an old
+  build) is not excluded; that is stated, not claimed away.
+- **Collateral damage.** No saved data or project format is touched. A start that previously
+  succeeded still does: on a free or stale path the only differences are the sidecar file
+  `<path>.lock` (0600, CLOEXEC, left in the socket's directory after the first start, never
+  unlinked) and a second classification. Paths that the first classification already refuses
+  (live socket, directory, regular file, symlink) return before the lock is taken, so they gain
+  no sidecar. The lock path is a regular file, so it adds no new sun_path length limit; creating
+  it needs the same directory permission bind() already needs. A contended start now waits up to
+  about 2 s and then refuses `refused` instead of racing. Family tests: ControlPathRulesTest,
+  ControlSurfaceReferenceTest, ControlServerDrainTest and the race test pass (test-r3-v3-green.log,
+  4/4); ControlSocketIntegration and ControlSocketPathSafety fail identically with and without the
+  fix (see Family).
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable, the verdict is FIXED.
+
+Delegation: Haiku built and ran the red run, the first green run, the family run, the first
+reversal cycle and the extra family tests (5 starts, all read back from logs); the final
+reversal cycle was run directly after the Haiku start budget was spent.
