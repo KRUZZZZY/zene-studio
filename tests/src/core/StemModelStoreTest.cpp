@@ -31,6 +31,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QNetworkProxy>
 #include <QSslCertificate>
@@ -419,6 +420,58 @@ private slots:
 
 		if (previous.isEmpty()) { qunsetenv("LMMS_STEM_MODEL"); }
 		else { qputenv("LMMS_STEM_MODEL", previous); }
+	}
+
+	/*! Luna cluster new-p16-240: when LMMS_STEM_MODEL names a path that is not
+	 *  there, the first-use fetch used to download the pinned model into
+	 *  defaultModelDir() and report success - while defaultModelPath(), the path
+	 *  every backend opens, stayed the missing override. Success for a model the
+	 *  separation still cannot find is a lie, and 166 MB went to a directory
+	 *  nothing reads. The fetch must refuse, and say which explicit path it will
+	 *  not download over.
+	 *  No network enters this: the managed directory cannot even be created (its
+	 *  parent is a regular file), so the pre-fix code fails at mkpath() and the
+	 *  refusal is proved by its reason, deterministically. */
+	void testAMissingExplicitModelPathIsNeverFetchedOver()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const auto previousModel = qgetenv("LMMS_STEM_MODEL");
+		const auto previousDir = qgetenv("LMMS_STEM_MODEL_DIR");
+
+		const auto blocker = writeFile(dir.filePath(QStringLiteral("not-a-directory")),
+			QByteArrayLiteral("a regular file where the model directory would go"));
+		QVERIFY(!blocker.isEmpty());
+		const auto managedDir = dir.filePath(QStringLiteral("not-a-directory/models"));
+		qputenv("LMMS_STEM_MODEL_DIR", managedDir.toUtf8());
+
+		// Set, and missing: the operator's own path, which separation reads.
+		const auto explicitPath = dir.filePath(QStringLiteral("operator.onnx"));
+		qputenv("LMMS_STEM_MODEL", explicitPath.toUtf8());
+		QVERIFY(!StemModelStore::isModelPresent(explicitPath));
+		QVERIFY(!StemModelStore::isOffline());
+
+		std::atomic<bool> cancel{false};
+		QString error;
+		const bool fetched = StemModelStore::fetchDefaultModelIfMissing(cancel, {}, &error);
+
+		// A download lands in defaultModelDir(); the model is read from
+		// defaultModelPath(). Nothing this call can do makes them the same file.
+		QVERIFY2(!fetched, "a fetch that cannot make defaultModelPath() available reported success");
+		QVERIFY2(error.contains(QStringLiteral("LMMS_STEM_MODEL")),
+			qPrintable(QStringLiteral("the refusal must name the explicit path it will not "
+				"download over, got: ") + error));
+		QVERIFY2(error.contains(explicitPath),
+			qPrintable(QStringLiteral("the refusal must name '%1', got: ").arg(explicitPath) + error));
+		QVERIFY2(!QFileInfo::exists(managedDir),
+			"the fetch touched the managed model directory it would have downloaded into");
+		// The gate the front ends consult says the same thing.
+		QVERIFY(!StemModelStore::canFetchDefaultModel());
+
+		if (previousModel.isEmpty()) { qunsetenv("LMMS_STEM_MODEL"); }
+		else { qputenv("LMMS_STEM_MODEL", previousModel); }
+		if (previousDir.isEmpty()) { qunsetenv("LMMS_STEM_MODEL_DIR"); }
+		else { qputenv("LMMS_STEM_MODEL_DIR", previousDir); }
 	}
 
 	/*! Luna cluster new-p12-255: two downloads of one model into one directory
