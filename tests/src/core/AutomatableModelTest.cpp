@@ -171,6 +171,63 @@ private slots: // tests
 		QVERIFY(m1.countLinks() == 2);
 	}
 
+	//! new-p8-274: a relative (trim) clip offsets the MANUAL value on every
+	//! run. A run that applied 50 + 15 leaves 65 in the model (Song's apply
+	//! pass writes it with the automated flag) and stopping does not restore
+	//! 50, so capturing the shown value at the next run re-applied the trim
+	//! (65 + 15 = 80). The base must ignore automated writes, follow manual
+	//! ones, stay fixed inside its run, and re-read the manual value for
+	//! run 0 (stopped / export) instead of keeping a stale capture.
+	void trimBaseIgnoresAutomatedWritesFromPreviousRuns()
+	{
+		using namespace lmms;
+
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QCOMPARE(model.trimBase(1), 50.f);
+		model.setValue(65.f, true);  // an automated write, as Song's apply pass makes
+		QCOMPARE(model.trimBase(2), 50.f);
+
+		model.setValue(70.f);  // a manual move between runs becomes the next base
+		QCOMPARE(model.trimBase(3), 70.f);
+
+		// A manual write of the very value an automated run left behind adopts
+		// it: the person, not the last run, now owns that value.
+		model.setValue(85.f, true);
+		model.setValue(85.f);
+		QCOMPARE(model.trimBase(4), 85.f);
+
+		// Kept for the run: a manual move inside run 4 does not re-base run 4.
+		model.setValue(90.f);
+		QCOMPARE(model.trimBase(4), 85.f);
+		QCOMPARE(model.trimBase(5), 90.f);
+
+		// Run 0 re-reads the manual base, and automated writes leave it alone.
+		model.setValue(40.f);
+		QCOMPARE(model.trimBase(0), 40.f);
+		model.setValue(55.f, true);
+		QCOMPARE(model.trimBase(0), 40.f);
+	}
+
+	//! new-p8-274 sibling: linked models share values, so they must share the
+	//! manual base too - including when the link adopts a shown value that an
+	//! automated run left in the source model.
+	void trimBaseAgreesAcrossLinkedModels()
+	{
+		using namespace lmms;
+
+		FloatModel source(10.f, 0.f, 100.f, 1.f);
+		FloatModel linked(0.f, 0.f, 100.f, 1.f);
+		source.setValue(30.f, true);  // shown value left by automation; manual base is still 10
+		linked.linkToModel(&source);  // adopts the shown 30 on both sides of the link
+		linked.setValue(55.f, true);  // automated write through the link
+		QCOMPARE(source.trimBase(11), 30.f);
+		QCOMPARE(linked.trimBase(11), 30.f);
+
+		linked.setValue(40.f);  // a manual write through the link moves both bases
+		QCOMPARE(source.trimBase(12), 40.f);
+		QCOMPARE(linked.trimBase(12), 40.f);
+	}
+
 	//! Cluster 2647: valueBuffer() fills its period cache from the published
 	//! automation ramp without holding the legacy per-model mutex. The probe runs
 	//! immediately after that read and uses tryLock(0), so this check has no wait,

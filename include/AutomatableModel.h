@@ -485,14 +485,42 @@ public:
 	static jo_id_t lastTouched();
 
 	/*! 0.5.0 ED-199: what a relative (trim) automation clip offsets when no absolute clip sets this
-	 *  parameter - its own value when transport run @a run first reached it, kept for the run.
-	 *  Audio thread; two plain members, no allocation. */
+	 *  parameter - the manual value when transport run @a run first reached it, kept for the run.
+	 *  The manual value is the last value written without the automated flag
+	 *  (m_manualValue): an automated write from a previous run leaves its
+	 *  result in the model, and capturing that would apply the trim again on
+	 *  every replay (50 + 15 = 65, then 65 + 15 = 80). A live controller is
+	 *  the exception: it is read at the run's first reach exactly as before,
+	 *  because a controller move never passes through setValue(). Run 0
+	 *  (stopped, an export) re-reads a manual base on every query, so a
+	 *  manual move while stopped is not masked by a stale capture; automated
+	 *  writes never change the manual base, so re-reading it mid-export
+	 *  cannot drift. Audio thread; plain members plus one relaxed atomic
+	 *  load, no allocation. */
 	float trimBase(quint64 run)
 	{
-		if (m_trimRun != run)
+		if (m_trimRun != run || (run == 0 && m_trimBaseFromManual))
 		{
 			m_trimRun = run;
-			m_trimBase = value<float>();
+			const auto drivenByController = [this] {
+				if (!m_useControllerValue) { return false; }
+				if (m_controllerConnection != nullptr) { return true; }
+				for (auto next = m_nextLink; next != this; next = next->m_nextLink)
+				{
+					if (next->controllerConnection() && next->useControllerValue()) { return true; }
+				}
+				return false;
+			}();
+			if (drivenByController)
+			{
+				m_trimBase = value<float>();
+				m_trimBaseFromManual = false;
+			}
+			else
+			{
+				m_trimBase = m_manualValue.load(std::memory_order_relaxed);
+				m_trimBaseFromManual = true;
+			}
 		}
 		return m_trimBase;
 	}
@@ -581,6 +609,13 @@ private:
 	static std::atomic<jo_id_t> s_lastTouched;
 	float m_trimBase = 0.f;  //!< ED-199, see trimBase()
 	quint64 m_trimRun = ~quint64{0};  //!< no token: run 0 (stopped, an export) must read the value too
+	//! Last value written by a non-automated setValue() (a person, a command, a
+	//! load): the stable base a relative clip offsets. Automated writes leave
+	//! it alone, so a replay cannot re-base on the previous run's result.
+	//! Relaxed atomic like m_trimOffset: written under the model change guard,
+	//! read on the audio thread in trimBase().
+	std::atomic<float> m_manualValue{0.0f};
+	bool m_trimBaseFromManual = false;  //!< whether m_trimBase was captured from m_manualValue
 	// dynamicCast implementation
 	template<class Target>
 	struct DCastVisitor : public ModelVisitor
@@ -607,7 +642,7 @@ private:
 		loadSettings( element, "value" );
 	}
 
-	void setValueInternal(const float value);
+	void setValueInternal(const float value, const bool isAutomated = false);
 
 	//! linking is stored in a linked list ring
 	//! @return the model whose `m_nextLink` is `this`,
