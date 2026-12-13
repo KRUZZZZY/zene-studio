@@ -69,24 +69,47 @@ Commands and EXIT codes (all build/test output in the run log folder, unpiped):
 | `zene` rebuild | `cmake --build build --target zene -j4 > .../logs/build-6-zene.log 2>&1` | 0 |
 | GUI proof (control socket driver) | `python3 .../tmp/gui_proof.py > .../logs/gui-proof.log 2>&1` | 0 |
 | Gates | `python3 .../qwen/feature_check.py <worktree> > .../logs/feature-check.log 2>&1` | 0 |
+| r2 Zyn build | `cmake --build build --target zynaddsubfx RemoteZynAddSubFx -j4 > .../logs/build-1-zyn.log 2>&1` | 0 |
+| r2 GUI proof (real crash) | `python3 .../tmp/gui_proof_r2.py > .../logs/gui-proof-r2.log 2>&1` | 0 |
+| r2 GREEN single | `./DevicePanelTest aRebuiltCardDoesNotInheritAStaleHostingWarning > .../logs/test-1-green-single.log 2>&1` | 0 |
+| r2 family | `ctest -R DevicePanelTest --output-on-failure > .../logs/test-2-family.log 2>&1` | 0 |
+| r2 4b no-fix run | `./DevicePanelTest aRebuiltCardDoesNotInheritAStaleHostingWarning > .../logs/test-3-nofix-red.log 2>&1` | 1 |
+| r2 4b restored run | `./DevicePanelTest aRebuiltCardDoesNotInheritAStaleHostingWarning > .../logs/test-4-restored-green.log 2>&1` | 0 |
+| r2 gates | `python3 .../qwen/feature_check.py <worktree> > .../logs/feature-check.log 2>&1` | 0 |
 
 RED failure (logs/test-2-red.log and logs/test-5-nofix-red.log):
 `FAIL! ... Compared values are not the same — Actual (hosting): "crashed", Expected: ""` at
 DevicePanelTest.cpp:1550. GREEN: `Totals: 3 passed, 0 failed` (logs/test-3-green.log);
 family: `100% tests passed out of 1` (logs/test-4-family.log).
+Round-2 re-verification (r2 logs): no-fix `Totals: 2 passed, 1 failed` with the same
+`Actual: "crashed"` assertion (test-3-nofix-red.log, EXIT=1); restored `Totals: 3 passed, 0 failed`
+(test-4-restored-green.log, EXIT=0); family `100% tests passed out of 1` (test-2-family.log, EXIT=0).
 
 ## GUI proof
 
-Driver: the control-socket harness (`tests/control_socket_harness.py`) launching the real build
-`zene` binary. It created a mixer channel (`ch-9`), loaded the Amplifier (`fx-10`), selected the
-channel (`window.select`), revealed the Devices panel (`window.focus_panel {panel: devices}`),
-saved and reopened the project, re-selected, and captured `window.screenshot {window: main}`.
-Result: the reloaded Amplifier card shows state "On" with no crashed/quarantined warning;
-`window.select`'s `devices.cards[0].state.hosting == ""`. Screenshot:
-`logs/gui-proof-new-p16-55.png`, sha256 `581076351ccfdf60d955493ee6eea7f915fe12c2daf6eba19b3402f1682313b7`
-(opened and checked this session: Devices panel, Amplifier card, "On").
+Round 1 drove only a healthy Amplifier after reload, without establishing the cached warning —
+the reviewer correctly sent that back as test-proves-nothing. Round 2 drives the real transition
+on the real `zene` binary over its control socket (`tests/control_socket_harness.py`,
+`gui_proof_r2.py`):
 
-Driver command (in `note` of the proof manifest): `python3 /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-55.r1/tmp/gui_proof.py > /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-55.r1/logs/gui-proof.log 2>&1` — EXIT=0.
+1. `track.add {instrument: zynaddsubfx}` → `trk-9`.
+2. `oop.set_mode {target: trk-9, plugin: inst, mode: separate-process}` → real
+   `RemoteZynAddSubFx` client pid 9830 (`client_process_id` in the reply).
+3. SIGKILL that pid → `oop.get_state` reports `client-exited` (`crashes: 1`, exit code 9).
+4. `window.select {track: trk-9}` → card `state.hosting == "crashed"`,
+   text `"Crashed - restart it from Hosting"`; screenshot
+   `logs/gui-proof-new-p16-55-crashed-before.png`
+   (sha256 `55ca7034de3277881c540dc6f1a029f3ff6b03419af000af74d5a70b29c0d5d2`, opened and checked:
+   ZynAddSubFX card shows the crashed warning).
+5. `project.save` + `project.open` (ids reset, file ids re-applied: same `trk-9|inst` key).
+6. `window.select` again immediately (before any 500 ms poll refresh) → rebuilt card
+   `state.hosting == ""`, text `""`; screenshot
+   `logs/gui-proof-new-p16-55-healthy-after.png`
+   (sha256 `ce31b5b5c2c10811df42d1ffbc24a0922c0159a68773167dded4824279f7eb49`, opened and checked:
+   same card, no warning line).
+
+Driver command (in `note` of the proof manifest): `python3 /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-55.r2/tmp/gui_proof_r2.py > /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-55.r2/logs/gui-proof-r2.log 2>&1` — EXIT=0.
+The round-1 healthy-only capture (`logs/gui-proof-new-p16-55.png` in the r1 log folder) is superseded by the pair above.
 
 ## Registration
 
