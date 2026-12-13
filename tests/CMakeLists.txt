@@ -1619,6 +1619,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/SurroundPannerTest.cpp
 	# M0 coverage: a device's menu (insert, replace, copy, A/B, parameters), the channel picker and the picker organiser.
 	src/gui/EffectDeviceMenuTest.cpp
+	# cluster new-p17-55: the device menu's toggle entries act on the state at click time, not the state captured at build.
+	src/gui/EffectDeviceMenuToggleTest.cpp
 	src/gui/EffectPickerOrganiserTest.cpp
 	# gui-1201: the channel picker's empty state - the Mixer bar's Pick... on a project that has only the master.
 	src/gui/ChannelPickDialogTest.cpp
@@ -3252,6 +3254,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "PluginControlDialogsTest"
 		# The device menu acts on real amplifier, recorder and convolution reverb effects.
 		OR LMMS_TEST_NAME STREQUAL "EffectDeviceMenuTest"
+		OR LMMS_TEST_NAME STREQUAL "EffectDeviceMenuToggleTest"
 		OR LMMS_TEST_NAME STREQUAL "EffectPickerOrganiserTest"
 		OR LMMS_TEST_NAME STREQUAL "PluginNativeEditorTest"
 		OR LMMS_TEST_NAME STREQUAL "PluginGestureUndoTest"
@@ -4763,6 +4766,7 @@ set_tests_properties(MixerBusFreezeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(MixerMaskingReportWindowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SurroundPannerTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectDeviceMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(EffectDeviceMenuToggleTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ChannelPickDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectPickerOrganiserTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginNativeEditorTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
