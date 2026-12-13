@@ -257,7 +257,9 @@ curve reaches the mixer, effect chains and instrument tracks at every frame insi
 clips keep their per-tick step, and a CubicHermite curve is approximated as one straight segment per tick.
 Each audio block's ramp holds 32 knots; a block that needs more has the surplus knots refused and counted
 (<code>automation.ramp_get</code> reports <code>refused_knots</code>), and a clip in a pattern is refused by
-<code>automation.ramp_set</code> because a pattern has no single block timeline. A project file's
+<code>automation.ramp_set</code> when it is asked for sample accuracy, because a pattern has no single block
+timeline: such a clip always renders at block precision, so <code>automation.ramp_get</code> reports it as
+<code>block</code> and a <code>block</code> request is answered <code>changed: false</code>. A project file's
 <code>sample_accurate</code> attribute or <code>automation.ramp_set</code> is the only way to set it; there is
 no interface toggle.</p>
 

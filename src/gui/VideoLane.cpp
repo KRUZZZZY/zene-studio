@@ -55,11 +55,17 @@ namespace
 
 const QSize ThumbnailBox(96, 54);  //!< what each thumbnail is decoded to fit; drawn into its tile
 
-//! A tile's width: the lane's height at the clip's aspect (16:9 while it is unknown).
+//! No tile is wider than this, whatever the project's saved dimensions claim: the lane is a few hundred pixels
+//! wide, and a saved width that is far too large must not put the tile arithmetic out of range.
+constexpr qint64 MaxTileWidth = 4096;
+
+//! A tile's width: the lane's height at the clip's aspect (16:9 while it is unknown), clamped to 8..MaxTileWidth.
 int tileWidth(int height, const VideoAttachment& clip)
 {
-	const int width = clip.width > 0 && clip.height > 0 ? height * clip.width / clip.height : height * 16 / 9;
-	return std::max(8, width);
+	// Widened: the dimensions are read from the project file, so their product can be far outside int.
+	const qint64 width = clip.width > 0 && clip.height > 0
+		? static_cast<qint64>(height) * clip.width / clip.height : static_cast<qint64>(height) * 16 / 9;
+	return static_cast<int>(std::clamp<qint64>(width, 8, MaxTileWidth));
 }
 
 } // namespace
