@@ -93,6 +93,31 @@ unfixed tree — no sleeps, no wall-clock, deterministic integer expectations.
 
 ## Self-check
 
+Answers to the submit check's ASK items, in its order:
+
+1. Fails without / passes with: yes — with the product patch reverse-applied the
+   test run exits 8 (test-3.log: actual 200, expected 250 in all three new slots);
+   with it re-applied the same command exits 0 (test-4.log). Commands recorded above.
+2. Deterministic: yes — no sleeps, timers or threads are involved. The seam is the
+   real instrument's public handleMidiEvent driven directly with injected MidiEvent
+   values (RPN CCs 100/101, data entry CC 6/38, pitch bends 0/8192/16383) and the
+   assertions read the resulting integer range/bend/F-number fields.
+3. At the cause and complete: the change is inside the one RPN handler that dropped
+   CC 38. Callers/siblings checked: the only in-tree sender of this RPN,
+   InstrumentTrack::updatePitchRange (InstrumentTrack.cpp:906-916, MSB-only), keeps
+   its exact previous result because RPN selection restarts the cents part; external
+   hardware/MIDI-file senders in either byte order now get semitones*100+cents; data
+   entry under any other RPN is ignored exactly as before (pinned by
+   pitchBendSensitivityResetAndOtherRpn); no other plugin handles this RPN in-tree
+   (tree search found only OpulenZ and InstrumentTrack).
+4. No collateral damage: pitchBendRange was already a runtime-only field with a
+   100-cent default; the new parts initialise to the same 100 cents and
+   saveSettings/loadSettings are untouched, so saved projects load identically.
+   No new limit or check is added (cents are not clamped, matching the existing
+   MSB handling), so no legitimate caller is rejected or altered.
+5. ALREADY-FIXED/FALSE-POSITIVE evidence: not applicable — the verdict is FIXED
+   (the bug was reproduced on this branch first: test-1.log, actual 200 vs 250).
+
 - Test fails without the fix and passes with it: yes, mechanically proven above
   (test-3.log EXIT=8 without, test-4.log EXIT=0 with; procedure 4b commands recorded).
 - No skip added: the test file contains no QSKIP/QEXPECT_FAIL/GTEST_SKIP/xfail
