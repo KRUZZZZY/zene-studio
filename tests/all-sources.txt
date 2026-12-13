@@ -2937,6 +2937,7 @@ tests/src/core/BrowserCatalogQueryTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
+tests/src/core/BrowserIndexLoadTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserPreviewWindowTest.cpp
 tests/src/core/BrowserTempoKeyTest.cpp
@@ -3526,6 +3527,7 @@ tests/src/gui/AutomationModeMenuTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp
 tests/src/gui/BitInvaderViewLengthTest.cpp
 tests/src/gui/BrowserDragUrlTest.cpp
+tests/src/gui/BrowserIndexErrorViewTest.cpp
 tests/src/gui/BrowserProjectMediaTest.cpp
 tests/src/gui/BrowserSearchRowsTest.cpp
 tests/src/gui/BrowserTagMenuTest.cpp

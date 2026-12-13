@@ -998,6 +998,10 @@ src/core/ControlPathRulesTest.cpp
 	# cluster new-p15-286: the same short write for the library's index store - a save the kernel cuts
 	# short is refused, the previous index stays on disk, and the scan reports the failure.
 	src/core/BrowserIndexStoreWriteTest.cpp
+	# cluster new-p8-288: the READ side of the same store - a truncated, non-object or empty
+	# browser-index.json is reported (Status::error, browser.index_status), not read as an empty
+	# index that loaded; a rescan rebuilds it, and a valid store past MaxEntries still loads.
+	src/core/BrowserIndexLoadTest.cpp
 	# Focused regressions for track preset command replies.
 	src/core/TrackPresetCommandsTest.cpp
 	# R2.4: the punch region's frame-accurate audio gate (include/PunchWindow.h).
@@ -1492,6 +1496,11 @@ src/core/ControlPathRulesTest.cpp
 	# same files, and an unknown tempo never matches an active range. Its own executable
 	# because LibraryMenusTest is at the file-length ratchet.
 	src/gui/BrowserTempoKeyGuiTest.cpp
+	# cluster new-p8-288 (round 2): the Search view shows the library index's own error - a
+	# damaged browser-index.json is reported on the scan line beside Rescan Library, not
+	# passed off as an index never built, and the same poll shows the index once the store
+	# is readable again.
+	src/gui/BrowserIndexErrorViewTest.cpp
 	# 0.5.0 L12 (Q050-317.1): Project Tools > Mastering Release... - the release page is the
 	# registered mastering.sequence_list, and its edits and an agent's are the same commands.
 	src/gui/MasteringReleaseGuiTest.cpp
