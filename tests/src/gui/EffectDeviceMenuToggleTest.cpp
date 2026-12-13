@@ -87,8 +87,10 @@ private slots:
 		QVERIFY(getGUI() != nullptr);
 		ControlRegistry::setReady(true);
 		while (Engine::mixer()->numChannels() < 5) { Engine::mixer()->createChannel(); }
+		// This host must load the build's own amplifier module (the test target is registered with the
+		// plugin directory, tests/CMakeLists.txt): a missing module is a build failure, not a skip.
 		m_probe = Effect::instantiate(QStringLiteral("amplifier"), &chain(1), nullptr);
-		m_haveModules = m_probe != nullptr && m_probe->isOkay();
+		QVERIFY2(m_probe != nullptr && m_probe->isOkay(), "this host loads no amplifier module");
 		delete m_probe;
 		m_probe = nullptr;
 	}
@@ -109,7 +111,6 @@ private slots:
 	//! the entry must still flip it, not re-assert the already-current value as a no-op success.
 	void aToggleEntryTogglesTheCurrentStateNotTheStateWhenTheMenuWasBuilt()
 	{
-		if (!m_haveModules) { QSKIP("this host loads no effect module"); }
 		Effect* effect = add(1, QStringLiteral("amplifier"));
 		QVERIFY(effect != nullptr);
 		const QJsonObject device{{QStringLiteral("target"), deviceAddress(effect).value(QStringLiteral("target"))},
@@ -166,7 +167,7 @@ private slots:
 	void aStaleFoldEntryUnfoldsTheCardItWasBuiltFor()
 	{
 		Effect* effect = add(1, QStringLiteral("amplifier"));
-		if (effect == nullptr) { QSKIP("this host loads no effect module"); }
+		QVERIFY(effect != nullptr);
 		const QJsonObject device{{QStringLiteral("target"), deviceAddress(effect).value(QStringLiteral("target"))},
 			{QStringLiteral("plugin"), control::effectIdOf(effect)}};
 
@@ -241,7 +242,6 @@ private:
 
 	QTemporaryDir m_home;
 	Effect* m_probe = nullptr;
-	bool m_haveModules = false;
 };
 
 QTEST_MAIN(EffectDeviceMenuToggleTest)

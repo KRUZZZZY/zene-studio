@@ -31,6 +31,15 @@ passes the button's live `on`), `DeviceCard.cpp:310-322` + `:274` (fold button p
 state and the command decides). No other menu entry in this file captured a value and inverted it:
 the A/B `Toggle A/B` already sends `action=toggle` (`src/gui/EffectDeviceMenu.cpp:229-235`).
 
+## Round 2 (reviewer send-back)
+
+The external weakening check flagged two `QSKIP`s I had copied into the new test file
+(`if (!m_haveModules) { QSKIP(...) }` and `if (effect == nullptr) { QSKIP(...) }`). Both are
+removed: the amplifier module is now asserted in `initTestCase()` (this test target is registered
+with the plugin directory in `tests/CMakeLists.txt`, so a missing module is a build failure, never
+a skip), and the capture case asserts `effect != nullptr` directly. `m_haveModules` is gone. The
+re-proof below is the round-2 run (r2 log folder); the round-1 logs remain in the r1 folder.
+
 ## Regression test
 
 New file `tests/src/gui/EffectDeviceMenuToggleTest.cpp` (the existing `EffectDeviceMenuTest.cpp`
@@ -46,27 +55,25 @@ registered in `tests/CMakeLists.txt` beside `EffectDeviceMenuTest` and in `tests
    acted on with the product's own `window.screenshot` (grab() fallback on this offscreen platform,
    the `ChannelPickDialogTest.cpp` pattern). Screenshot:
    `<logs>/shots/effect-device-menu-fold-unfolds.png`, sha256
-   `2b43eb615af78f47bd2642bea748d553f5792496df2e21b4ed09b5b0799edcd0` — the unfolded Amplifier card
-   with its parameters (Wet/Dry mix, Panning, Right gain, Volume, Left gain) drawn. I opened the PNG
-   this session and verified it shows that state.
+   `2b43eb615af78f47bd2642bea748d553f5792496df2e21b4ed09b5b0799edcd0` (identical in the round-2
+   capture) — the unfolded Amplifier card with its parameters (Wet/Dry mix, Panning, Right gain,
+   Volume, Left gain) drawn. I opened the PNG this session and verified it shows that state.
 
-## Evidence (commands and EXIT codes; logs in the run log folder)
+## Evidence (commands and EXIT codes)
+
+Round 2 (current; logs in `new-p17-55.r2/logs/`):
 
 | step | command | EXIT | log |
 |---|---|---|---|
-| RED (test first, product untouched; needed the amplifier/insertrecorder modules built) | `cmake --build build --target amplifier insertrecorder -j4` then `ctest -R EffectDeviceMenuTest` | build 0, test 8 | `03-build-plugins.log`, `04-test-red2.log` (`Fold sent the captured inverse...`) |
-| GREEN | `cmake --build build --target EffectDeviceMenuToggleTest EffectDeviceMenuTest -j4` (after `rebuild_cache`, EXIT 0, `18-rebuild-cache.log`; a direct `cmake -S . -B build` is refused by bunny-guard, `17-reconfigure.log`, EXIT 97) | 0 | `19-build-toggle2.log` |
-| RED without fix (procedure 4b) | `git diff -- src/gui/EffectDeviceMenu.cpp > fix.patch && git apply -R fix.patch` (EXIT 0), rebuild (EXIT 0), `ctest -R 'EffectDeviceMenuToggleTest$'` | 8 | `21-build-red-toggle.log`, `22-test-red-toggle.log` (both new cases FAIL at the stale-inverse assertion) |
-| GREEN with fix (4b) | `git apply fix.patch` (EXIT 0), rebuild `EffectDeviceMenuToggleTest EffectDeviceMenuTest DevicePanelTest DeviceToolsChainTest zene` (EXIT 0) | 0 | `23-build-green-toggle.log` |
-| Family | `ctest -R 'EffectDeviceMenuToggleTest$\|EffectDeviceMenuTest$\|DevicePanelTest$\|DeviceToolsChainTest$'` | 0 (4/4 passed) | `24-test-family-final.log` |
-| Capture | same family run with `QWEN_CAPTURE_DIR=<logs>/shots` | 0 | `24-test-family-final.log`, PNG above |
-| Gates | `python3 feature_check.py <worktree>` | 1, then 0 after staging the new file (all-sources derives from `git ls-files`) | `15-feature-check.log` (file-length FAIL on the old home of the cases), `25-feature-check2.log` (fork-sources/all-sources FAIL: unregistered path), `26-feature-check3.log` (all PASS) |
+| GREEN (skip removed) | `cmake --build build --target EffectDeviceMenuToggleTest -j4`; `ctest -R 'EffectDeviceMenuToggleTest$'` | 0, 0 | `01-build-green.log`, `02-test-green.log` |
+| RED without fix (4b) | `git diff be86a89e2f HEAD -- src/gui/EffectDeviceMenu.cpp > fix.patch && git apply -R fix.patch` (EXIT 0), rebuild (EXIT 0), `ctest -R 'EffectDeviceMenuToggleTest$'` | 8 | `03-build-red.log`, `04-test-red.log` (both cases FAIL at the stale-inverse assertion; `Totals: 2 passed, 2 failed, 0 skipped`) |
+| GREEN with fix (4b) | `git apply fix.patch` (EXIT 0), rebuild `EffectDeviceMenuToggleTest EffectDeviceMenuTest DevicePanelTest DeviceToolsChainTest zene` (EXIT 0) | 0 | `05-build-green2.log` |
+| Family | `QWEN_CAPTURE_DIR=<r2>/logs/shots ctest -R 'EffectDeviceMenuToggleTest$\|EffectDeviceMenuTest$\|DevicePanelTest$\|DeviceToolsChainTest$'` | 0 (4/4 passed) | `06-test-family.log`; PNG above (sha256 as cited) |
+| Gates | `python3 feature_check.py <worktree>` | 0 (all 8 PASS) | `07-feature-check.log` |
 
-Note on log numbering: 01/02 are the first RED attempt (no effect modules in the build tree — every
-module case skipped; the failure was `effect != nullptr`, not the bug), superseded by 03/04 once the
-modules were built. 05-14 are the same proof run against the cases' first home in
-`EffectDeviceMenuTest.cpp`; 16-26 repeat it for the final standalone file, which is what the table
-above cites.
+Round 1 history (r1 logs, superseded): the same RED/GREEN/family proof against the cases' first
+home in `EffectDeviceMenuTest.cpp` (logs 01-14), then against the standalone file (16-26); gates
+needed two registration fixes (file-length, then staging for the `git ls-files`-derived manifest).
 
 ## Self-check
 
@@ -78,14 +85,18 @@ above cites.
   it); exhaustion/reconfiguration: none applicable (no limits added, no saved data touched);
   audio-thread constraints: GUI-side dispatch only, nothing new on the audio thread, no new
   allocations or locks there; platform: offscreen Qt test, same as the sibling menu tests.
-- **RED/GREEN proof**: `22-test-red-toggle.log` EXIT=8 (fix reverse-applied), `24-test-family-final.log`
-  EXIT=0 (fix applied) — both seen this session, with the exact assertion text.
+- **RED/GREEN proof**: r2 `04-test-red.log` EXIT=8 (fix reverse-applied; `Totals: 2 passed, 2 failed,
+  0 skipped`), r2 `06-test-family.log` EXIT=0 (fix applied) — both seen this session, with the exact
+  assertion text. The test is deterministic: no sleeps or timing; the modal-free menu is triggered
+  synchronously and the flip-behind-its-back is a direct command invocation before the trigger.
 - **Fix at the cause, complete**: all three captured-inverse sites in the file fixed; siblings
   checked (DeviceCard fold/delta, A/B toggle) and already correct. No new control command, so the
   ControlCommandsSnapshot canary is unmoved.
 - **No collateral damage**: labels, check states and command ids unchanged; `DevicePanelTest`,
   `DeviceToolsChainTest` and the full `EffectDeviceMenuTest` pass in the family run.
-- **Gates**: `26-feature-check3.log` — all 8 rows PASS, EXIT=0.
+- **Gates**: r2 `07-feature-check.log` — all 8 rows PASS, EXIT=0.
+- **No skips added**: the round-1 `QSKIP`s were removed (see Round 2 above); the new test file
+  contains no `QSKIP`/`QEXPECT_FAIL`, and `04-test-red.log` shows `0 skipped`.
 - **GUI evidence**: the changed entries were triggered directly (not via a control command) and the
   resulting card state captured and opened/verified — see the Regression test section.
 - **Screenshot driver command** (also in proof.json `note`):
