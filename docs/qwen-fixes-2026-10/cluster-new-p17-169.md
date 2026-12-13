@@ -185,3 +185,5 @@ undo/redo closures in `ControlCommandsMts.cpp`; `fix-publish-disarm.patch` = rem
 ## Other findings
 
 - `ControlReversibilityTranscript` fails on this host for plugin availability (see Round 3); not touched here.
+
+Delegation: Haiku ran the green build/ctest family and the red/green patch-apply/build/test sequence (I read the logs and git status myself); I made all edits, the revert patches, the report and the manifest.
