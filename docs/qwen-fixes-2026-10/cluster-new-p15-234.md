@@ -44,7 +44,8 @@ test commands ran from its `build/tests`. Logs are in
 | 4b rebuild (fix) | `cmake --build build --target VcaStripViewTest zene -j4` | 0 | `build-green2-1.log` |
 | Proof shot run | `VCA_MENU_PROOF_DIR=<worktree root> ./VcaStripViewTest aMemberToggleFollowsMembershipAtTriggerTime` | 0 | `test-shot-1.log`; `vca-menu-member-toggle.png` written at the worktree root (sha256 `c82aa56b7f9cb2044a8196686be88ee096d0ac0a37b0c8fc41cf8993ee4b2860`) — opened and checked: the `Keys` group entry shown checked, plus "New VCA group" |
 | Full test after refactor | `ctest -R VcaStripViewTest --output-on-failure` | 0 | `test-green3-1.log` |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py .../kads-new-p15-234` | 0 | `gates-1.log`: all PASS including complexity (`no new item in your files`), `RESULT: PASS` |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py .../kads-new-p15-234` | 0 | `gates-3.log`: all PASS including complexity (`no new item in your files`) and no-upstream-regression, `RESULT: PASS` |
+| Gate 6 declaration | append `vca-menu-member-toggle.png` entry to `tests/upstream-modifications.txt` | 0 | the proof PNG is a new file, not inherited code; without the declaration Gate 6 flagged it `VIOLATION: undeclared change` (`gates-2.log` exit 1); with it declared, `gates-3.log` exit 0 |
 
 ## Self-check
 
@@ -86,9 +87,11 @@ test commands ran from its `build/tests`. Logs are in
   manifest `note`.
 - **Registration / gates.** `src/gui/VcaStripView.cpp` is already listed in
   `tests/fork-sources.txt:2548`, and the test file is already registered in
-  `tests/CMakeLists.txt:1833`; no registration change needed, and
-  `tests/complexity-baseline.tsv` was not touched. `feature_check.py` exit 0, all
-  PASS (`gates-1.log`).
+  `tests/CMakeLists.txt:1833`. The proof PNG `vca-menu-member-toggle.png` is a new
+  file and is declared in `tests/upstream-modifications.txt` (last line, with
+  reason); Gate 6 flagged it undeclared (`gates-2.log`, exit 1) and passes once
+  declared (`gates-3.log`, exit 0). `tests/complexity-baseline.tsv` was not touched.
+  `feature_check.py` exit 0, all PASS (`gates-3.log`).
 
 ## Other findings
 
@@ -99,5 +102,7 @@ test commands ran from its `build/tests`. Logs are in
 - `src/gui/VcaStripView.cpp` — resolve membership at trigger time, via file-local helpers.
 - `tests/src/gui/VcaStripViewTest.cpp` — `aMemberToggleFollowsMembershipAtTriggerTime`
   plus the `VCA_MENU_PROOF_DIR` screenshot helper.
-- `vca-menu-member-toggle.png` — proof screenshot of the driven menu.
+- `vca-menu-member-toggle.png` — proof screenshot of the driven menu (declared in
+  `tests/upstream-modifications.txt`).
+- `tests/upstream-modifications.txt` — Gate 6 declaration for the proof PNG.
 - `docs/qwen-fixes-2026-10/cluster-new-p15-234.md` (this report).
