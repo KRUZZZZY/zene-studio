@@ -4503,3 +4503,6 @@ tests/alsa-capture-docs-agree.py
 tests/src/core/Win32SemaphoreCreateTest.cpp
 tests/win32stub/windows.h
 docs/qwen-fixes-2026-10/cluster-new-p10-408.md
+# cluster new-p22-37 (BUG 14): the fix and verification report for mixer.create_return refusing an empty or blank
+# name; the regression lives in tests/src/core/MixingRoutingTest.cpp, already registered above.
+docs/qwen-fixes-2026-10/cluster-new-p22-37.md
