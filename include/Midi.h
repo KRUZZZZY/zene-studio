@@ -89,6 +89,7 @@ enum MidiStandardControllers
 	MidiControllerFootController = 4,
 	MidiControllerPortamentoTime = 5,
 	MidiControllerDataEntry = 6,
+	MidiControllerDataEntryLSB = 38,
 	MidiControllerMainVolume = 7,
 	MidiControllerBalance = 8,
 	MidiControllerPan = 10,

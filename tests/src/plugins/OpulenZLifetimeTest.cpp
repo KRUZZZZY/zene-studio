@@ -51,7 +51,9 @@
 #include "InstrumentView.h"
 #include "NotePlayHandle.h"
 #include "PlayHandle.h"
+#include "MidiEvent.h"
 #include "Song.h"
+#include "TimePos.h"
 #include "Track.h"
 
 #include "embed.h"
@@ -188,6 +190,32 @@ public:
 namespace lmms
 {
 
+// CC 38 is the Data Entry LSB controller (the cents part of a pitch-bend
+// sensitivity RPN). It is spelled as a literal here so this test still
+// compiles and fails on its assertions against a tree without the fix.
+constexpr int DataEntryLsbController = 38;
+
+void sendControlChange(OpulenzInstrument* instrument, int controller, int value)
+{
+	instrument->handleMidiEvent(
+		MidiEvent(MidiControlChange, 0, static_cast<int16_t>(controller),
+			static_cast<int16_t>(value)),
+		TimePos(0), 0);
+}
+
+void selectRegisteredParameter(OpulenzInstrument* instrument, int msb, int lsb)
+{
+	sendControlChange(instrument, MidiControllerRegisteredParameterNumberMSB, msb);
+	sendControlChange(instrument, MidiControllerRegisteredParameterNumberLSB, lsb);
+}
+
+void sendPitchBend(OpulenzInstrument* instrument, int value)
+{
+	instrument->handleMidiEvent(
+		MidiEvent(MidiPitchBend, 0, static_cast<int16_t>(value), 0),
+		TimePos(0), 0);
+}
+
 class OpulenZLifetimeTest : public QObject
 {
 	Q_OBJECT
@@ -211,6 +239,9 @@ private slots:
 	}
 
 	void teardownRemovesThePlayHandlesBeforeTheEmulatorIsFreed();
+	void pitchBendSensitivityIncludesDataEntryCents();
+	void pitchBendSensitivityCentsBeforeSemitones();
+	void pitchBendSensitivityResetAndOtherRpn();
 };
 
 void OpulenZLifetimeTest::teardownRemovesThePlayHandlesBeforeTheEmulatorIsFreed()
@@ -255,6 +286,82 @@ void OpulenZLifetimeTest::teardownRemovesThePlayHandlesBeforeTheEmulatorIsFreed(
 	QVERIFY2(!g_events.emulatorDestroyedWhileMutexHeld,
 		"the emulator was freed while the emulator mutex was held: a callback inside "
 		"playImpl() would use the freed emulator");
+}
+
+void OpulenZLifetimeTest::pitchBendSensitivityIncludesDataEntryCents()
+{
+	auto track = std::make_unique<InstrumentTrack>(Engine::getSong());
+	auto instrumentOwner = std::make_unique<OpulenzInstrument>(track.get());
+	auto* instrument = instrumentOwner.get();
+	instrument->setParent(nullptr);
+
+	QCOMPARE(instrument->pitchBendRange, 100);
+
+	// The reported scenario: select RPN 0,0, send Data Entry MSB 2 and
+	// LSB 50, then bend. The range must be 2.5 semitones (250 cents),
+	// not the plain two semitones the MSB alone gives.
+	selectRegisteredParameter(instrument, 0, 0);
+	sendControlChange(instrument, MidiControllerDataEntry, 2);
+	QCOMPARE(instrument->pitchBendRange, 200);
+	sendControlChange(instrument, DataEntryLsbController, 50);
+	QCOMPARE(instrument->pitchBendRange, 250);
+
+	const int neutralFnum = instrument->fnums[69];
+	sendPitchBend(instrument, 16383);
+	QCOMPARE(instrument->pitchbend, 249);
+	QVERIFY(instrument->fnums[69] > neutralFnum);
+
+	sendPitchBend(instrument, 8192);
+	QCOMPARE(instrument->pitchbend, 0);
+}
+
+void OpulenZLifetimeTest::pitchBendSensitivityCentsBeforeSemitones()
+{
+	auto track = std::make_unique<InstrumentTrack>(Engine::getSong());
+	auto instrumentOwner = std::make_unique<OpulenzInstrument>(track.get());
+	auto* instrument = instrumentOwner.get();
+	instrument->setParent(nullptr);
+
+	// 14-bit RPN senders put the LSB before the MSB; the cents part must
+	// survive that order too, not only the MSB-first order above.
+	selectRegisteredParameter(instrument, 0, 0);
+	sendControlChange(instrument, DataEntryLsbController, 50);
+	sendControlChange(instrument, MidiControllerDataEntry, 2);
+	QCOMPARE(instrument->pitchBendRange, 250);
+
+	sendPitchBend(instrument, 0);
+	QCOMPARE(instrument->pitchbend, -250);
+}
+
+void OpulenZLifetimeTest::pitchBendSensitivityResetAndOtherRpn()
+{
+	auto track = std::make_unique<InstrumentTrack>(Engine::getSong());
+	auto instrumentOwner = std::make_unique<OpulenzInstrument>(track.get());
+	auto* instrument = instrumentOwner.get();
+	instrument->setParent(nullptr);
+
+	selectRegisteredParameter(instrument, 0, 0);
+	sendControlChange(instrument, MidiControllerDataEntry, 2);
+	sendControlChange(instrument, DataEntryLsbController, 50);
+	QCOMPARE(instrument->pitchBendRange, 250);
+
+	// Reselecting the RPN starts a new data-entry transaction: a sender
+	// that then transmits only the MSB (as InstrumentTrack does with the
+	// track's integer pitch range) gets exactly those semitones, with no
+	// stale cents carried over from the previous transaction.
+	selectRegisteredParameter(instrument, 0, 0);
+	sendControlChange(instrument, MidiControllerDataEntry, 3);
+	QCOMPARE(instrument->pitchBendRange, 300);
+
+	// Data entry for a different RPN (0,1: channel fine tuning, which this
+	// instrument does not implement) must not move the bend range.
+	selectRegisteredParameter(instrument, 0, 1);
+	sendControlChange(instrument, MidiControllerDataEntry, 9);
+	sendControlChange(instrument, DataEntryLsbController, 99);
+	QCOMPARE(instrument->pitchBendRange, 300);
+
+	sendPitchBend(instrument, 16383);
+	QCOMPARE(instrument->pitchbend, 299);
 }
 
 } // namespace lmms
