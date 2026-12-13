@@ -548,28 +548,9 @@ private slots:
 	//! cell named e.g. "Seed Intro kick.wav") must save as exactly that name through its own menu, not as
 	//! "Seed Intro kick.wav.wav". Accepting the form's prefilled default is the reported repro; the
 	//! case-insensitive guard is also checked through the command with an upper-case extension.
-	void aCellNameThatAlreadyEndsInWavIsNotDoubled()
-	{
-		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
-			{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), m_tone},
-			{QStringLiteral("name"), QStringLiteral("Seed Intro kick.wav")}}).ok);
-		SessionGridView view; view.refresh(); QMenu menu; view.populateMenu(&menu, view.cellButton(0, 0));
-		while (CommandForm* stale = visibleForm()) { stale->hide(); }  // an earlier test's refused-save form may still be open
-		QAction* save = menuAction(&menu, {QStringLiteral("Save to Library...")});
-		QVERIFY2(save != nullptr, "a populated audio cell's menu has no Save to Library... entry");
-		save->trigger(); CommandForm* form = visibleForm();
-		QVERIFY2(form != nullptr, "Save to Library... opened no form");
-		QJsonObject args; QString error; QVERIFY2(form->collect(&args, &error), qPrintable(error));
-		QCOMPARE(args.value(QStringLiteral("name")).toString(), QStringLiteral("Seed Intro kick.wav"));
-		clickRun(form);
-		const QString saved = QDir(ConfigManager::inst()->userSamplesDir()).filePath(QStringLiteral("Clips/Seed Intro kick.wav"));
-		QVERIFY2(QFileInfo::exists(saved), qPrintable(saved));
-		QVERIFY2(!QFileInfo::exists(saved + QStringLiteral(".wav")), "the .wav extension was doubled");
-		QVERIFY(run(QStringLiteral("control.undo")).ok); QVERIFY(!QFileInfo::exists(saved));
-		const QString upper = run(QStringLiteral("browser.save_clip"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
-			{QStringLiteral("name"), QStringLiteral("Upper.WAV")}}).result.value(QStringLiteral("path")).toString();
-		QCOMPARE(QFileInfo(upper).fileName(), QStringLiteral("Upper.WAV")); QVERIFY(run(QStringLiteral("control.undo")).ok);
-	}
+	//! (Its body is in SessionLibrarySaveTestParts1.h, as is the next slot's, so this file stays under
+	//! the 500-code-line file-length ratchet.)
+	void aCellNameThatAlreadyEndsInWavIsNotDoubled();
 
 	/*! The default folder is <user samples>/Clips, not <user samples>Clips: a save that leaves 'dir' out
 	 *  puts its entry where the Samples browser and the command's own description say it goes. The default is
@@ -577,26 +558,7 @@ private slots:
 	 *  ends in a separator - SAMPLES_PATH is "samples/" (ConfigManager.h:46) and setWorkingDir() normalises
 	 *  the working directory with ensureTrailingSlash() (ConfigManager.cpp:248). This pins that contract from
 	 *  the outside: the entry lands inside the samples directory, and nothing appears beside it. */
-	void theDefaultFolderSitsInsideTheSamplesDirectory()
-	{
-		const QString samples = ConfigManager::inst()->userSamplesDir();
-		QVERIFY2(samples.endsWith(QLatin1Char('/')), qPrintable(samples));  // the separator the default leans on
-		setSource(0, 0, m_tone);
-		const QString name = QStringLiteral("default-folder");
-		const QString path = QDir(QDir(samples).filePath(QStringLiteral("Clips"))).filePath(name + QStringLiteral(".wav"));
-		// What a missing separator would produce: the clips written beside the samples folder, not inside it.
-		const QString beside = samples.chopped(1) + QStringLiteral("Clips/") + name + QStringLiteral(".wav");
-		QVERIFY2(!QFileInfo::exists(beside), qPrintable(beside));
-
-		const ControlResult saved = run(QStringLiteral("browser.save_clip"), {{QStringLiteral("track"), 0},
-			{QStringLiteral("scene"), 0}, {QStringLiteral("name"), name}});
-		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
-		QCOMPARE(saved.result.value(QStringLiteral("path")).toString(), path);
-		QVERIFY2(QFileInfo::exists(path), qPrintable(path));
-		QVERIFY2(!QFileInfo::exists(beside), "the default folder was built beside the samples directory, not inside it");
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QVERIFY2(!QFileInfo::exists(path), "undo left the default-folder entry behind");
-	}
+	void theDefaultFolderSitsInsideTheSamplesDirectory();
 
 private:
 	//! The index in m_out where @a clip's own first sound begins, or npos when it is not there.
@@ -666,6 +628,8 @@ private:
 	QString m_tone;
 	std::vector<SampleFrame> m_out;
 };
+
+#include "SessionLibrarySaveTestParts1.h"
 
 QTEST_MAIN(SessionLibrarySaveTest)
 #include "SessionLibrarySaveTest.moc"
