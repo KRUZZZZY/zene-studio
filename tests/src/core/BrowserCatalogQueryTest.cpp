@@ -70,6 +70,30 @@ QString writeLv2Bundle(const QString& directory)
 	return bundle;
 }
 
+/*! Removes a directory's permissions for the length of one case and puts them
+ *  back when it ends: the walk must not be able to list it, and the temporary
+ *  tree must still be removable afterwards, whatever the assertions did.
+ */
+class LockedDirectory
+{
+public:
+	explicit LockedDirectory(const QString& path)
+		: m_path(path), m_permissions(QFileInfo(path).permissions())
+	{
+		QFile::setPermissions(m_path, QFileDevice::Permissions());
+	}
+	~LockedDirectory() { QFile::setPermissions(m_path, m_permissions); }
+	LockedDirectory(const LockedDirectory&) = delete;
+	LockedDirectory& operator=(const LockedDirectory&) = delete;
+
+	//! True when the permissions are really gone, so an unlistable directory is what the case measures.
+	bool isLocked() const { return !QFileInfo(m_path).isReadable(); }
+
+private:
+	QString m_path;
+	QFileDevice::Permissions m_permissions;
+};
+
 } // namespace
 
 class BrowserCatalogQueryTest : public QObject
@@ -585,6 +609,53 @@ private slots:
 		QCOMPARE(result.probed, BrowserMaxProbes);
 		QCOMPARE(result.matched, BrowserMaxProbes);
 		QVERIFY(result.truncated);
+	}
+
+	//! A directory the process cannot read is a hole in the walk: matching files
+	//! below it are never looked at, so the result may not report a complete
+	//! answer. `truncated` is what a caller reads as "this is a prefix of what the
+	//! folder holds", and it must hold for the hole whether the hole is a
+	//! directory below the queried root or the queried root itself.
+	void unreadableDirectoryMarksTheAnswerIncomplete()
+	{
+#ifdef Q_OS_UNIX
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		// Two roots: one that hides nothing, and one holding a directory whose
+		// entries no process but the owner (with read permission) can list.
+		const QString plain = QDir(dir.path()).filePath(QStringLiteral("plain"));
+		const QString hollow = QDir(dir.path()).filePath(QStringLiteral("hollow"));
+		const QString locked = QDir(hollow).filePath(QStringLiteral("locked"));
+		QVERIFY(QDir().mkpath(plain));
+		QVERIFY(QDir().mkpath(locked));
+		writeFixture(plain, QStringLiteral("kick_48k.wav"), WaveSpec());
+		writeFixture(hollow, QStringLiteral("kick_48k.wav"), WaveSpec());
+		writeFixture(locked, QStringLiteral("hidden_48k.wav"), WaveSpec());
+
+		// The control: a tree with nothing to hide in answers complete.
+		BrowserQuery query;
+		query.path = plain;
+		query.text = QStringLiteral("48k");
+		const BrowserQueryResult complete = runBrowserQuery(query);
+		QCOMPARE(complete.matched, 1);
+		QVERIFY2(!complete.truncated, "a readable tree was reported incomplete");
+
+		LockedDirectory lock(locked);
+		QVERIFY2(lock.isLocked(), "the fixture directory stayed readable, so it could not hide anything");
+
+		// The file under the lock is not in the answer (nothing can open it), and
+		// the answer says it is a prefix of what the root holds.
+		query.path = hollow;
+		const BrowserQueryResult hiding = runBrowserQuery(query);
+		QCOMPARE(hiding.matched, 1);
+		QVERIFY2(hiding.truncated, "a file below an unreadable directory was skipped without a word");
+
+		// The same hole at the root: the query points AT the unreadable directory.
+		query.path = locked;
+		const BrowserQueryResult unlistable = runBrowserQuery(query);
+		QCOMPARE(unlistable.matched, 0);
+		QVERIFY2(unlistable.truncated, "an unreadable root answered a complete, empty result");
+#endif
 	}
 
 private:
