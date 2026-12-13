@@ -35,7 +35,6 @@
 #include <QProcessEnvironment>
 #include <QString>
 #include <QTextStream>
-#include <QTimer>
 #include <QVector>
 
 #include <algorithm>
@@ -52,6 +51,7 @@
 #include "OutputSettings.h"
 #include "ProjectRenderer.h"
 #include "SampleFrame.h"
+#include "Song.h"
 
 namespace lmms
 {
@@ -371,25 +371,36 @@ inline bool reportRowMatches(const QJsonObject& row, const MasteringCandidateRep
 }
 
 /**
- * Runs a foreign ProjectRenderer to completion on a zero timer delivered
- * inside the caller's nested event loop, and stores it in \a foreign.
- * The renderer is started directly on its thread, bypassing the audio
- * device swap a second RenderManager would perform (concurrent renders
- * sharing the one audio device are not supported and are not under test);
- * its run() still increments the process-wide render counter, which is
- * the shared-state interference under test. Waiting inside the timer
- * handler makes the increment land deterministically inside the caller's
- * wait window, with no sleep or wall-clock timing.
+ * Runs a foreign ProjectRenderer to completion from a one-shot
+ * Song::exportPreparing handler, and stores it in \a foreign.
+ *
+ * The seam is that signal's documented timing: ProjectRenderer::
+ * startProcessing() emits it on the main thread BEFORE the render thread
+ * is started (src/core/ProjectRenderer.cpp:270-275), so the handler runs
+ * the foreign render - thread started and joined with wait() - entirely
+ * before the caller's render thread exists. There is no overlap and no
+ * concurrent access to the shared Song/AudioEngine render state, and no
+ * sleep or wall-clock timing: the ordering is by construction. The
+ * foreign increment still lands inside the caller's measurement window
+ * (after the caller's render has been set up, before its own render
+ * runs), which is the interference under test. The renderer is started
+ * directly on its thread, bypassing the audio-device swap a second
+ * RenderManager's startProcessing() would perform. The caller owns the
+ * returned connection and must disconnect it once its render has run
+ * (the handler captures the caller's \a foreign by reference).
  */
-inline void runForeignRenderDuringWait(const QObject* context, const OutputSettings& settings,
-	const QString& path, std::unique_ptr<ProjectRenderer>& foreign)
+inline QMetaObject::Connection runForeignRenderOnExportPreparing(Song* song,
+	const OutputSettings& settings, const QString& path,
+	std::unique_ptr<ProjectRenderer>& foreign)
 {
-	QTimer::singleShot(0, context, [&foreign, &settings, path]() {
-		foreign = std::make_unique<ProjectRenderer>(settings,
-			ProjectRenderer::ExportFileFormat::Wave, path);
-		foreign->start();
-		foreign->wait();
-	});
+	return QObject::connect(song, &Song::exportPreparing,
+		[&foreign, &settings, path]() {
+			if (foreign != nullptr) { return; }
+			foreign = std::make_unique<ProjectRenderer>(settings,
+				ProjectRenderer::ExportFileFormat::Wave, path);
+			foreign->start();
+			foreign->wait();
+		});
 }
 
 } // namespace masteringtest

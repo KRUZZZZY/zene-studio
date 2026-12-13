@@ -227,14 +227,13 @@ private slots:
 	}
 
 	//! new-p15-110: the job's count is its OWN render, not a delta of the
-	//! process-wide counter. A foreign renderer runs (via a zero timer
-	//! delivered inside the job's nested event loop, and waited to
-	//! completion there, so its run() increment lands deterministically
-	//! inside the job's wait window) while the job renders. The foreign
-	//! renderer is started directly on its thread, bypassing the audio
-	//! device swap a second RenderManager would perform: concurrent
-	//! renders sharing the one audio device are not supported and are not
-	//! what is under test - the shared counter increment in run() is.
+	//! process-wide counter. A foreign renderer runs to completion from
+	//! the one-shot Song::exportPreparing seam (see
+	//! runForeignRenderOnExportPreparing): that signal fires inside the
+	//! job renderer's startProcessing(), after the job's measurement
+	//! window has opened but before its render thread is started, so the
+	//! foreign run() increment lands inside the window with no concurrent
+	//! render and no shared Song/AudioEngine state under contention.
 	//! The job must still report exactly one render; the process-wide
 	//! counter must still count both.
 	void unrelatedRenderDuringJobIsNotCountedAsJobsRender()
@@ -242,13 +241,16 @@ private slots:
 		ProjectRenderer::resetRenderCount();
 		const QString foreignPath = m_dir.filePath(QStringLiteral("foreign-render.wav"));
 		std::unique_ptr<ProjectRenderer> foreign;
-		runForeignRenderDuringWait(this, m_outputSettings, foreignPath, foreign);
+		const QMetaObject::Connection foreignConnection = runForeignRenderOnExportPreparing(
+			Engine::getSong(), m_outputSettings, foreignPath, foreign);
 
 		MasteringJob job(m_outputSettings, ProjectRenderer::ExportFileFormat::Wave,
 			m_dir.filePath(QStringLiteral("foreign-counted")),
 			{MasteringJob::defaultCandidates().first()});
 		QString error;
-		QVERIFY2(job.run(&error), qPrintable(error));
+		const bool ran = job.run(&error);
+		QObject::disconnect(foreignConnection);
+		QVERIFY2(ran, qPrintable(error));
 
 		QVERIFY2(foreign != nullptr, "the foreign render never ran inside the job's wait window");
 		QCOMPARE(job.reports().size(), 1);

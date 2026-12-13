@@ -52,36 +52,46 @@ concurrent-render interference is a pre-existing separate hazard.
 
 `tests/src/core/MasteringTest.cpp::unrelatedRenderDuringJobIsNotCountedAsJobsRender`
 (next to `reusingJobReportsOnlyTheCurrentRunRenderCount`), with the starter
-in `tests/src/core/MasteringTestSupport.h::runForeignRenderDuringWait`
-(the report-row helpers moved there unchanged so `MasteringTest.cpp` stays
-under the 500-code-line gate: 486 now).
+in `tests/src/core/MasteringTestSupport.h::runForeignRenderOnExportPreparing`
+(the report-row helpers live there unchanged so `MasteringTest.cpp` stays
+under the 500-code-line gate).
 
-The foreign renderer is started on a zero `QTimer` delivered inside the
-job's nested event loop and waited to completion inside that handler, so its
-`run()` increment lands deterministically inside the job's wait window —
-no sleep, no wall-clock timing. It is started directly on its own thread,
-bypassing the audio-device swap a second `RenderManager` would perform
-(the unsupported concurrent-render hazard above); the process-wide counter
-increment in `run()` — the shared state under test — is identical.
-Asserts: job run succeeds, 1 report, `job.renderCount()==1`,
+Round 2 replaced the round-1 timer-based setup (which overlapped two real
+render threads on shared Song/AudioEngine state — reviewers rightly sent
+it back as not race-free) with a synchronized seam. `Song::exportPreparing`
+is documented and emitted on the main thread inside
+`ProjectRenderer::startProcessing()` *before* the render thread is started
+(`src/core/ProjectRenderer.cpp:270-275`, `include/Song.h:1037`). The test
+connects a one-shot handler to it: during the job's own
+`startProcessing()`, after the job's measurement window has opened, the
+handler runs a foreign `ProjectRenderer` to completion and joins it
+(`start()` + `wait()`) while the job thread does not yet exist — no
+concurrent access to Song/AudioEngine render state, no sleep, no
+wall-clock timing. The foreign renderer is started directly, bypassing
+the audio-device swap a second `RenderManager` would perform; its `run()`
+still increments the process-wide counter, which is the interference
+under test. The connection is returned to the slot and disconnected
+immediately after `job.run()`, on success and failure alike.
+Asserts (preserved): job run succeeds, 1 report, `job.renderCount()==1`,
 `ProjectRenderer::renderCount()==2`.
 
-RED without the fix (final restructured test, logs/test-7.log):
+RED without the fix (product reverted from the round-1 commit, r2
+logs/test-3.log; the test uses only pre-fix APIs, so it compiles and
+fails at runtime on the old product):
 
 ```
 FAIL!  : MasteringTest::unrelatedRenderDuringJobIsNotCountedAsJobsRender() Compared values are not the same
    Actual   (job.renderCount()): 2
    Expected (1)                : 1
-   Loc: [../../tests/src/core/MasteringTest.cpp(255)]
-Totals: 19 passed, 1 failed, 0 skipped
+   Loc: [../../tests/src/core/MasteringTest.cpp(257)]
 ```
 
-GREEN with the fix (logs/test-8.log): `MasteringTest` passed, exit 0,
+GREEN with the fix (r2 logs/test-4.log): `MasteringTest` passed, exit 0,
 including the pre-existing `oneRenderFeedsEveryCandidate` (job==1 and
 global==1) and `reusingJobReportsOnlyTheCurrentRunRenderCount`
 (job==1, global==2 after two runs). Sibling family `StemExportTest`
-(queued `RenderManager` renders) also passed (logs/test-5.log, exit 0);
-`zene` rebuilt (logs/build-8.log, exit 0).
+(queued `RenderManager` renders) also passed (r2 logs/test-6.log, exit 0);
+`zene` rebuilt (r2 logs/build-4.log, exit 0).
 
 ## Commands run (worktree root unless noted; logs in the run's logs folder)
 
@@ -101,15 +111,33 @@ global==1) and `reusingJobReportsOnlyTheCurrentRunRenderCount`
 | 12 | `git apply logs/fix.patch` (0), rebuild `MasteringTest zene` (logs/build-8.log, 0), ctest (logs/test-8.log) | 0 |
 | 13 | `python3 .../feature_check.py <worktree>` (logs/feature-check-2.log) | 0 (all 8 gates PASS) |
 
+Round 2 (r2 logs folder; test seam replaced, product change unchanged):
+
+| # | command | EXIT |
+|---|---------|------|
+| 14 | `cmake --build build --target MasteringTest -j4` (r2 logs/build-1.log) | 0 (then SEGFAULT in test: lambda captured helper-local connection by ref — fixed by returning the connection to the caller) |
+| 15 | ctest `MasteringTest` (r2 logs/test-2.log, after connection fix) | 0 |
+| 16 | `git diff be86a89e2f HEAD -- <6 product files> > r2/logs/fix.patch && git apply -R r2/logs/fix.patch` (0), rebuild (r2 logs/build-3.log, 0), ctest (r2 logs/test-3.log) | 8 (job==2 FAIL at MasteringTest.cpp:257) |
+| 17 | `git apply r2/logs/fix.patch` (0), rebuild `MasteringTest zene` (r2 logs/build-4.log, 0), ctest (r2 logs/test-4.log) | 0 |
+| 18 | build `StemExportTest` (r2 logs/build-6.log) + ctest (r2 logs/test-6.log) | 0 / 0 |
+| 19 | `python3 .../feature_check.py <worktree>` (r2 logs/feature-check-1.log) | 0 (all 8 gates PASS) |
+
 ## Self-check
 
 - ALREADY-FIXED / FALSE-POSITIVE evidence ask: not applicable — verdict is
   FIXED on a REAL defect (pre-fix code cited above; RED job==2 observed).
-- Deterministic test, no sleeps/races: the foreign render is triggered by a
-  zero timer inside the job's own event loop and joined (`QThread::wait`)
-  inside that handler before the job's wait can end, so its counter
-  increment is inside the snapshot window by construction (evidence:
-  RED job==2 on unmodified product, logs/test-1.log and logs/test-7.log).
+- Deterministic test, no sleeps/races: the foreign render runs from the
+  one-shot `Song::exportPreparing` handler, which `startProcessing()`
+  emits on the main thread before starting the job's render thread
+  (`src/core/ProjectRenderer.cpp:270-275`); the handler starts and joins
+  the foreign thread (`wait()`) before that thread exists, so the two
+  renders never overlap and never touch shared Song/AudioEngine render
+  state concurrently, while the foreign increment still lands inside the
+  job's measurement window by construction (evidence: RED job==2 with the
+  product reverted, r2 logs/test-3.log; GREEN r2 logs/test-4.log). The
+  round-1 zero-timer overlapping setup was removed for exactly the race
+  reviewers flagged. The slot disconnects the returned connection right
+  after `job.run()` on all paths, so no handler outlives the slot.
   TSan note: local TSan does not run on this box (per brief); the new
   counter is a single relaxed atomic incremented only on the render thread
   and read only after `finished()` through the manager capture, the same
@@ -130,7 +158,8 @@ global==1) and `reusingJobReportsOnlyTheCurrentRunRenderCount`
   fork-added `MasteringJob`/`MasteringReport` needed no entry. Gates:
   fork-sources, all-sources-reproduce, no-upstream-regression,
   check-namespace, no-tautology, doc-figures, complexity, file-length all
-  PASS (logs/feature-check-2.log, exit 0).
+  PASS (logs/feature-check-2.log, exit 0; re-run round 2 as r2
+  logs/feature-check-1.log, exit 0).
 - Not-ready renderer path: contributes 0 because `runCount()` is only
   incremented in `run()`, which a not-ready renderer never reaches
   (`RenderManager::render` else-branch captures 0 via the same
