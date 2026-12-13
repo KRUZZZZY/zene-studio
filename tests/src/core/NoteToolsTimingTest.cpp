@@ -32,6 +32,7 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <vector>
 
 #include "ControlRegistry.h"
@@ -125,6 +126,34 @@ private slots:
 		QVERIFY2(run(QStringLiteral("note.restore_timing"), self(clip)).ok, "note.restore_timing refused");
 		QCOMPARE(grace->pos().getTicks(), tick_t{45});  // the grace note stays where the flam put it
 		QCOMPARE(source->pos().getTicks(), tick_t{0});
+	}
+
+	//! Cluster new-p22-43-port: 'updown' over exactly three notes must keep the middle
+	//! voice. The updown order is [60, 64, 67, 64] (no repeated endpoints), so eight
+	//! 12-tick steps sound 60, 64, 67, 64, 60, 64, 67, 64 - the middle voice is present.
+	//! Lives here because NoteToolsTest.cpp is at its file-length ratchet (above).
+	void updownArpeggiateOfThreeNotesKeepsTheMiddleVoice()
+	{
+		MidiClip* clip = emptyClip();
+		for (const int key : {60, 64, 67}) { clip->addNote(Note(TimePos(96), TimePos(0), key), false); }
+		QJsonObject args = self(clip);
+		args.insert(QStringLiteral("rate"), 12);
+		args.insert(QStringLiteral("pattern"), QStringLiteral("updown"));
+		QVERIFY2(run(QStringLiteral("note.arpeggiate"), args).ok, "note.arpeggiate updown refused");
+		QCOMPARE(clip->notes().size(), std::size_t{8});  // 96 ticks at 12 a step
+		const QList<int> want{60, 64, 67, 64, 60, 64, 67, 64};
+		for (qsizetype i = 0; i < want.size(); ++i)
+		{
+			QCOMPARE(clip->notes()[i]->key(), want[i]);
+			QCOMPARE(clip->notes()[i]->pos().getTicks(), tick_t{static_cast<int>(i * 12)});
+		}
+		// One undo step puts the three-note chord back.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(clip->notes().size(), std::size_t{3});
+		QList<int> keys;
+		for (const Note* note : clip->notes()) { keys << note->key(); }
+		std::sort(keys.begin(), keys.end());
+		QCOMPARE(keys, (QList<int>{60, 64, 67}));
 	}
 
 	void anArpeggioStepKeepsNoTimingOfItsChord()

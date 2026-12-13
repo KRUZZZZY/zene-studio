@@ -396,6 +396,44 @@ void NotePlaybackTest::lyricsAndGroups() {
 	QCOMPARE(run(QStringLiteral("note.group"), {{QStringLiteral("clip"), clip}, {QStringLiteral("scope"), QStringLiteral("clip")}}).result
 		.value(QStringLiteral("group")).toInt(), 1);
 }
+void NotePlaybackTest::upDownArpeggioOfThreeToneChordKeepsTheMiddleTone() {
+	oneNote();
+	for (const auto direction : {InstrumentFunctionArpeggio::ArpDirection::UpAndDown, InstrumentFunctionArpeggio::ArpDirection::DownAndUp})
+	{
+		QDomDocument doc;
+		QDomElement trackSettings = doc.createElement(QStringLiteral("instrumenttrack"));
+		QDomElement arpeggio = doc.createElement(QStringLiteral("arpeggiator"));
+		arpeggio.setAttribute(QStringLiteral("arp-enabled"), 1);
+		arpeggio.setAttribute(QStringLiteral("arp"), 1); // The "Major" chord: three tones {0, 4, 7}.
+		arpeggio.setAttribute(QStringLiteral("arprange"), 1);
+		arpeggio.setAttribute(QStringLiteral("arprepeats"), 1);
+		arpeggio.setAttribute(QStringLiteral("arpdir"), static_cast<int>(direction));
+		arpeggio.setAttribute(QStringLiteral("arptime"), 25);
+		trackSettings.appendChild(arpeggio);
+		m_track->loadTrackSpecificSettings(trackSettings);
+		QVERIFY(m_track->isArpeggioEnabled());
+
+		// Render whole periods offline and record every key that sounds, so a dropped
+		// middle tone is seen. Up-and-down cycles 60, 64, 67, 64; down-and-up inverts it.
+		Song* song = Engine::getSong();
+		song->setPlayPos(0, Song::PlayMode::Song);
+		song->playSong();
+		QList<int> sounded;
+		for (int period = 0; period < 256; ++period)
+		{
+			Engine::audioEngine()->renderNextPeriod();
+			for (int key : handleKeys(m_track)) { if (!sounded.contains(key)) { sounded << key; } }
+		}
+		song->stop();
+		for (int period = 0; period < 64 && !handleKeys(m_track).isEmpty(); ++period) { Engine::audioEngine()->renderNextPeriod(); }
+
+		std::sort(sounded.begin(), sounded.end());
+		QStringList soundedText;
+		for (int key : sounded) { soundedText << QString::number(key); }
+		QVERIFY2(sounded.contains(60) && sounded.contains(64) && sounded.contains(67),
+			qPrintable(QStringLiteral("direction %1 sounded keys: %2").arg(static_cast<int>(direction)).arg(soundedText.join(QLatin1Char(' ')))));
+	}
+}
 void NotePlaybackTest::emptyPerNoteLyricsDoNotCreateAnUndoStep() {
 	oneNote();
 	const QString clip = control::clipIdOf(m_clip);
