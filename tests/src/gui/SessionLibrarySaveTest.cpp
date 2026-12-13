@@ -571,6 +571,33 @@ private slots:
 		QCOMPARE(QFileInfo(upper).fileName(), QStringLiteral("Upper.WAV")); QVERIFY(run(QStringLiteral("control.undo")).ok);
 	}
 
+	/*! The default folder is <user samples>/Clips, not <user samples>Clips: a save that leaves 'dir' out
+	 *  puts its entry where the Samples browser and the command's own description say it goes. The default is
+	 *  built as ConfigManager::userSamplesDir() + "Clips", which is only correct because that accessor always
+	 *  ends in a separator - SAMPLES_PATH is "samples/" (ConfigManager.h:46) and setWorkingDir() normalises
+	 *  the working directory with ensureTrailingSlash() (ConfigManager.cpp:248). This pins that contract from
+	 *  the outside: the entry lands inside the samples directory, and nothing appears beside it. */
+	void theDefaultFolderSitsInsideTheSamplesDirectory()
+	{
+		const QString samples = ConfigManager::inst()->userSamplesDir();
+		QVERIFY2(samples.endsWith(QLatin1Char('/')), qPrintable(samples));  // the separator the default leans on
+		setSource(0, 0, m_tone);
+		const QString name = QStringLiteral("default-folder");
+		const QString path = QDir(QDir(samples).filePath(QStringLiteral("Clips"))).filePath(name + QStringLiteral(".wav"));
+		// What a missing separator would produce: the clips written beside the samples folder, not inside it.
+		const QString beside = samples.chopped(1) + QStringLiteral("Clips/") + name + QStringLiteral(".wav");
+		QVERIFY2(!QFileInfo::exists(beside), qPrintable(beside));
+
+		const ControlResult saved = run(QStringLiteral("browser.save_clip"), {{QStringLiteral("track"), 0},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("name"), name}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		QCOMPARE(saved.result.value(QStringLiteral("path")).toString(), path);
+		QVERIFY2(QFileInfo::exists(path), qPrintable(path));
+		QVERIFY2(!QFileInfo::exists(beside), "the default folder was built beside the samples directory, not inside it");
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY2(!QFileInfo::exists(path), "undo left the default-folder entry behind");
+	}
+
 private:
 	//! The index in m_out where @a clip's own first sound begins, or npos when it is not there.
 	std::size_t clipStart(const std::vector<SampleFrame>& clip) const

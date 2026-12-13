@@ -38,11 +38,14 @@ part of the value being concatenated onto:
 
 No reachable input makes the separator disappear: there is no public setter
 for the `"samples/"` suffix, and `setWorkingDir` re-adds a trailing slash to
-the prefix. A regression test through the public `browser.save_clip` command
-therefore cannot fail on the unmodified code — which the existing test suite
-already demonstrates (next section). That is why this is a FALSE-POSITIVE
-rather than a FIXED defensive rewrite: the concatenation looks separator-less
-in isolation, but the constant it appends to carries the separator.
+the prefix. That is why this is a FALSE-POSITIVE rather than a FIXED
+defensive rewrite: the concatenation looks separator-less in isolation, but
+the constant it appends to carries the separator. To pin that contract (and
+to prove the pin is not a tautology), this round adds the slot
+`theDefaultFolderSitsInsideTheSamplesDirectory`
+(`tests/src/gui/SessionLibrarySaveTest.cpp:580-599`, transplant-adapted from
+`c9185bec0c`): it passes on the unmodified code and fails under a mutant that
+removes the separator (see Self-check).
 
 ## Empirical reproduction attempt (unmodified code)
 
@@ -54,6 +57,15 @@ that `browser.query` with `root=samples` lists it (`:224-229`). If the
 separator were missing, the file would land in a sibling `samplesClips`
 directory and both assertions would fail. The test passes on the unmodified
 branch (see Commands), confirming the separator is present in practice.
+
+The new slot `theDefaultFolderSitsInsideTheSamplesDirectory`
+(`tests/src/gui/SessionLibrarySaveTest.cpp:580-599`) states the same contract
+directly for a save with no `dir`: `userSamplesDir()` ends in `/` (`:583`),
+the reply's `path` is exactly `<user samples>/Clips/default-folder.wav`
+(`:594`), nothing appears at the beside-the-samples `samplesClips/` path
+before or after (`:589`, `:596`), and one undo removes the entry (`:597-598`).
+It drives the command through the file's existing `run()` helper and fixture
+(`setSource`, `m_tone`); no product code changed.
 
 ## Callers and siblings checked
 
@@ -73,35 +85,50 @@ branch (see Commands), confirming the separator is present in practice.
 
 ## Commands run (EXIT codes from this session, logs in the run log folder)
 
-- `cmake --build build --target SessionLibrarySaveTest -j4 > .../logs/02-build-SessionLibrarySaveTest.log 2>&1; echo EXIT=$?`
-  — first attempt hit the 120 s shell timeout and was terminated mid-compile
-  (log 02, `Terminated`); rerun with a 45-minute timeout:
-  `cmake --build build --target SessionLibrarySaveTest -j4 > .../logs/03-build-SessionLibrarySaveTest.log 2>&1; echo EXIT=$?` → EXIT=0.
-- `cd build/tests && ctest -R SessionLibrarySaveTest --output-on-failure > .../logs/04-test-SessionLibrarySaveTest.log 2>&1; echo EXIT=$?` → EXIT=0
-  (`1/1 Test #676: SessionLibrarySaveTest ........... Passed 2.39 sec`).
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-7-port > .../logs/05-feature-check.log 2>&1; echo EXIT=$?` → EXIT=0
-  (`RESULT: PASS`, all 8 gates PASS; run before the report was added, with
-  0 changed files).
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-7-port new-p23-7-port > .../logs/06-submit-check-precommit.log 2>&1; echo EXIT=$?` → EXIT=1
-  (pre-commit: missing report/commits FAILs expected; `gates PASS`).
-  Final submit check after committing this report is logged in
-  `.../logs/07-submit-check.log` (see Self-check).
+Round 3 (r3) logs, all under
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-7-port.r3/logs/`:
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-7-port.r2/logs/`
-(logs 01 ctest listing, 02 terminated build, 03 build, 04 test, 05 gates,
-06 pre-commit submit check, 07 final submit check).
+- `git show c9185bec0c -- tests/src/gui/SessionLibrarySaveTest.cpp > .../logs/01-slot-from-c9185bec0c.diff` → EXIT=0
+  (source of the transplanted slot; report source in log 02).
+- GREEN (unmodified product, new slot): `cmake --build build --target SessionLibrarySaveTest -j4 > .../logs/03-build-green.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `cd build/tests && ctest -R SessionLibrarySaveTest --output-on-failure > .../logs/04-test-green.log 2>&1; echo EXIT=$?` → EXIT=0
+  (`1/1 Test #676: SessionLibrarySaveTest ........... Passed 3.97 sec`).
+- Mutant-RED (separator removed to simulate the hypothesised defect):
+  `git diff -- src/core/ControlCommandsLibraryClips.cpp > .../logs/mutant.patch` → EXIT=0
+  (patch: `:230` `userSamplesDir().chopped(1) + "Clips"`);
+  `cmake --build build --target SessionLibrarySaveTest -j4 > .../logs/05-build-mutant.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `cd build/tests && ctest -R SessionLibrarySaveTest --output-on-failure > .../logs/06-test-mutant-red.log 2>&1; echo EXIT=$?` → **EXIT=8**.
+  The new slot fails at `SessionLibrarySaveTest.cpp:594` with actual
+  `.../samplesClips/default-folder.wav` vs expected
+  `.../samples/Clips/default-folder.wav` (log 06, lines 85-88); six other
+  default-dir slots fail too (Totals: 5 passed, 7 failed).
+- Restore + GREEN: `git apply -R .../logs/mutant.patch` → EXIT=0 (resulting
+  `git diff -- src/core/ControlCommandsLibraryClips.cpp` empty);
+  `cmake --build build --target SessionLibrarySaveTest -j4 > .../logs/07-build-restored.log 2>&1; echo EXIT=$?` → EXIT=0;
+  `cd build/tests && ctest -R SessionLibrarySaveTest --output-on-failure > .../logs/08-test-restored-green.log 2>&1; echo EXIT=$?` → EXIT=0.
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-7-port > .../logs/09-feature-check.log 2>&1; echo EXIT=$?` → EXIT=0
+  (`RESULT: PASS`, all 8 gates PASS, with the changed test file).
+- Final submit check after committing this update is logged in
+  `.../logs/10-submit-check.log` (see Self-check).
 
-No product, test or list file was changed; this report is the only diff.
+Round 2 evidence (r2 logs 03-07) is superseded by the r3 runs above except
+for the code-line chain, which is unchanged on this base.
+
+No product or list file was changed. The only code change is the one added
+test slot in `tests/src/gui/SessionLibrarySaveTest.cpp` (already registered
+at `tests/CMakeLists.txt:1852` and `tests/fork-sources.txt:3981`, so no
+registration change was needed), plus this report update. The mutant patch
+was applied only to prove the slot, then reversed and never committed.
 
 ## Self-check
 
-- **Regression test FAILS with the product change reverted and PASSES with it:** Not applicable — the verdict is FALSE-POSITIVE and no product code changed, so there is no fix to revert. The nearest empirical check (existing `SessionLibrarySaveTest`, default-dir assertions at `tests/src/gui/SessionLibrarySaveTest.cpp:222-223`) passes on the unmodified code (EXIT=0, log 04), which is exactly the evidence that no separator is missing in practice. A RED test is impossible through the public command because the trailing slash is guaranteed by `SAMPLES_PATH` for every input (see verdict section).
-- **Deterministic test:** No test was added. The evidence is input-independent string construction (`ConfigManager.h:46` + `:126-129` → `ControlCommandsLibraryClips.cpp:230`); no wall-clock timing, sleeps or races are involved. The existing `SessionLibrarySaveTest` run is deterministic (fixed fixture WAV, offscreen Qt).
-- **Fix at the cause and complete; every caller and sibling checked:** Nothing was changed. Every caller/sibling of the flagged concatenation was checked and is consistent with the same trailing-slash contract: `src/core/TakeRecorder.cpp:253`, `src/gui/shell/BrowserPanel.cpp:325`, and the test expectations listed above. The only default-directory construction in product code is `ControlCommandsLibraryClips.cpp:230`.
-- **No collateral damage:** No code changed, so old projects and saved data load exactly as before; no new limit or check was added.
-- **ALREADY-FIXED / FALSE-POSITIVE evidence:** `include/ConfigManager.h:46` (`SAMPLES_PATH = "samples/"`), `include/ConfigManager.h:126-129` (`userSamplesDir() = workingDir() + SAMPLES_PATH`), and `src/core/ControlCommandsLibraryClips.cpp:230` (the flagged concatenation) together prove the separator between `samples` and `Clips` is always present. Reinforced by `src/core/ConfigManager.cpp:246-249` (`setWorkingDir` trailing-slash enforcement) and the passing default-dir assertions in `tests/src/gui/SessionLibrarySaveTest.cpp:222-223`.
-- **Gates:** `feature_check.py` EXIT=0 before the report (log 05); the final `submit_check.py` runs it again internally and its result is recorded in log 07. Realtime/undo: no audio-thread, undo or control-command code was touched (diff is this report only), so those constraints are unaffected; Local TSan does not run on this box and no race claim is made.
+- **Regression test FAILS with the product change reverted and PASSES with it:** There is no product fix to revert (FALSE-POSITIVE, no product change), so the RED run is the mutant that reproduces the hypothesised defect: patching `ControlCommandsLibraryClips.cpp:230` to `userSamplesDir().chopped(1) + "Clips"` (`mutant.patch`, generated EXIT=0), rebuild EXIT=0 (log 05), then `ctest -R SessionLibrarySaveTest` → **EXIT=8** (log 06; new slot fails at `SessionLibrarySaveTest.cpp:594`, actual `.../samplesClips/default-folder.wav`). Restoring with `git apply -R mutant.patch` EXIT=0, rebuild EXIT=0 (log 07), same ctest → **EXIT=0** (log 08; also EXIT=0 before the mutant, log 04). The slot is `theDefaultFolderSitsInsideTheSamplesDirectory` in `tests/src/gui/SessionLibrarySaveTest.cpp:580-599`.
+- **Deterministic test:** The new slot is a synchronous sequence through the file's existing `run()` helper (`ControlRegistry::invoke`), `setSource(0, 0, m_tone)` and plain `QFileInfo`/`QDir` checks, ending in one `control.undo`; the expected path is derived from `ConfigManager::inst()->userSamplesDir()` under the fixture's private `QTemporaryDir`, never hard-coded. No wall-clock timing, sleeps, threads or races.
+- **Fix at the cause and complete; every caller and sibling checked:** No product code changed, so no caller moved. The flagged subject was checked end to end: `ControlCommandsLibraryClips.cpp:230` is the only default-directory construction in product code, and every caller/sibling is consistent with the same trailing-slash contract: `src/core/TakeRecorder.cpp:253` (`QDir(...).filePath("Recordings")`), `src/gui/shell/BrowserPanel.cpp:325` (`userSamplesDir() + "*"`), and the test expectations listed above.
+- **No collateral damage:** No product code, limit or check changed, so old projects and saved data load exactly as before and nothing can be newly rejected. The only code edit is the added test slot; the whole `SessionLibrarySaveTest` binary passes on the restored code (log 08, EXIT=0).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** `include/ConfigManager.h:46` (`SAMPLES_PATH = "samples/"`), `include/ConfigManager.h:126-129` (`userSamplesDir() = workingDir() + SAMPLES_PATH`), and `src/core/ControlCommandsLibraryClips.cpp:230` (the flagged concatenation) together prove the separator between `samples` and `Clips` is always present. Reinforced by `src/core/ConfigManager.cpp:246-249` (`setWorkingDir` trailing-slash enforcement), the passing default-dir assertions in `tests/src/gui/SessionLibrarySaveTest.cpp:222-223`, and the new slot at `:580-599` (passes unmodified, fails under the separator-removing mutant, logs 04/06/08).
+- **Gates:** `feature_check.py` EXIT=0 with the changed test file (log 09, RESULT: PASS); the final `submit_check.py` runs it again internally and its result is recorded in log 10. Realtime/undo: no audio-thread or control-command code was touched (test-only change; the slot itself checks that the save is one undo step), so those constraints are unaffected; Local TSan does not run on this box and no race claim is made.
 
 ## Other findings
 
-- Style only (not a defect, not changed here): `src/core/ControlCommandsLibraryClips.cpp:230` is the one product site that appends a bare `"Clips"` to `userSamplesDir()` instead of using the `QDir(...).filePath("Clips")` idiom used at `src/core/TakeRecorder.cpp:253`. Rewriting it that way would make the invariant local to the call site, but it would change no observable behaviour and no deterministic regression test can fail without it, so it does not belong in a bug-fix commit. A future cleanup could adopt it alongside any other change to `targetPath`.
+- Style only (not a defect, not changed here): `src/core/ControlCommandsLibraryClips.cpp:230` is the one product site that appends a bare `"Clips"` to `userSamplesDir()` instead of using the `QDir(...).filePath("Clips")` idiom used at `src/core/TakeRecorder.cpp:253`. Rewriting it that way would make the invariant local to the call site, but it would change no observable behaviour on this base (the new slot at `SessionLibrarySaveTest.cpp:580-599` now pins the contract and fails under a separator-removing mutant), so it does not belong in this no-product-change verdict. A future cleanup could adopt it alongside any other change to `targetPath`.
