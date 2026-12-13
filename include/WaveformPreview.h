@@ -25,10 +25,12 @@
 #ifndef LMMS_GUI_WAVEFORM_PREVIEW_H
 #define LMMS_GUI_WAVEFORM_PREVIEW_H
 
+#include <QList>
 #include <QString>
 #include <QVector>
 #include <QWidget>
 
+#include "BrowserPeakCache.h"
 #include "lmms_export.h"
 
 namespace lmms::gui
@@ -66,6 +68,13 @@ private:
 	QString m_path;
 	QString m_message;
 	QVector<QPair<float, float>> m_peaks;
+	/*! The same buckets as \a m_peaks, with the answer's own frame length and span: the
+	 *  width is mapped to the file's frames, not to one bucket per column. The answer's
+	 *  spans are ceiling-sized, so the last ones can run past the end of the file and a
+	 *  bucket per column would compress the waveform and draw a silent tail. */
+	QList<BrowserPeak> m_buckets;
+	qint64 m_frames = 0;
+	qint64 m_bucketFrames = 0;
 	double m_seconds = 0;
 };
 

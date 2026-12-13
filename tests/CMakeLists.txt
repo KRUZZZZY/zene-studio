@@ -1779,6 +1779,10 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/ExportProjectDialogPresetTest.cpp
 	# Q050-010: the waveform view and Rescan Plugins as tasks the Tasks list shows and stops.
 	src/gui/BackgroundTasksGuiTest.cpp
+	# Cluster new-p17-244: the browser's waveform covers the whole file across the whole width -
+	# the thumbnail command and the WaveformPreview widget on a frame count that is not a
+	# multiple of the bucket count.
+	src/gui/WaveformWidthGuiTest.cpp
 	# Edit > Plugin Quarantine (plugin.scan_cache_* / plugin.scan_start), over a throwaway scan-cache file.
 	src/gui/PluginQuarantineMenuTest.cpp
 	# cluster gui-1129: the safe-start prompt after a crash - offered once, and what each answer does.
@@ -4651,6 +4655,7 @@ set_tests_properties(LaneReadoutTest SampleEditorDialogTest SampleEditorDocsTest
 	ShellHomesTest TaskCenterTest TaskIndicatorTest CPULoadWidgetTest NStateButtonActivationTest RecordRemainingTest TransportTempoReadoutTest CpuDiagnosticsDialogTest RecordModeMenuTest CanvasKeyboardTest ItemListPanelTest ItemListButtonsTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BackgroundTasksGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(WaveformWidthGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerSelectionIdentityTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackSynthesisLoadTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AudioDeviceDiagnosticsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" RUN_SERIAL TRUE)
