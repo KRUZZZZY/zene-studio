@@ -174,6 +174,32 @@ private slots:
 		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
 	}
 
+	/*! An int64 whole number past INT_MAX passed the integer schema (an unbounded
+	 *  integerProperty) but QJsonValue::toInt(default) answers the default outside
+	 *  the int range, so the call silently kept the current value as if nothing
+	 *  was asked. Large arguments are refused; ordinary ones still clamp/write. */
+	void aHugeSpeedArgumentIsRefusedNotSilentlyKept()
+	{
+		SampleClip* clip = aClip(m_track, 8640);
+		const QString id = control::clipIdOf(clip);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), 150}, {QStringLiteral("to"), 200}}).ok);
+		QCOMPARE(clip->clipEdits().speedFrom, 150);
+		QCOMPARE(clip->clipEdits().speedTo, 200);
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult huge = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("from"), 3000000000.0}, {QStringLiteral("to"), 3000000000.0},
+			{QStringLiteral("fade_in"), 3000000000.0}, {QStringLiteral("fade_out"), 3000000000.0}});
+		QVERIFY(!huge.ok);
+		QCOMPARE(huge.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(clip->clipEdits().speedFrom, 150);
+		QCOMPARE(clip->clipEdits().speedTo, 200);
+		QCOMPARE(clip->clipEdits().speedInTicks, 0);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), 25}, {QStringLiteral("to"), 400}}).ok);
+		QCOMPARE(clip->clipEdits().speedFrom, 25);
+		QCOMPARE(clip->clipEdits().speedTo, 400);
+	}
+
 	void theFadeCurve()
 	{
 		SampleClip* clip = aClip(m_track, 3840);
