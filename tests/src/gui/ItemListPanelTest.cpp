@@ -27,6 +27,7 @@
  *  selection follows both ways. Theme 17: the audit runs its checks separately (duplicate names among them), and
  *  announcements follow the level, the repeat window and the song's transitions. */
 
+#include <algorithm>
 #include <stdexcept>
 
 #include <QtTest>
@@ -86,6 +87,23 @@ bool edit(ItemListPanel* panel, int row, int column, const QString& text)
 {
 	QAbstractItemModel* model = panel->table()->model();
 	return model->setData(model->index(row, column), text, Qt::EditRole);
+}
+
+//! A click on the first cell of @a row, in the list's table, with @a modifiers held: what a user's mouse does.
+void clickRow(ItemListPanel* panel, int row, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+	QTableView* table = panel->table();
+	const QModelIndex index = table->model()->index(row, 0);
+	QTest::mouseClick(table->viewport(), Qt::LeftButton, modifiers, table->visualRect(index).center());
+}
+
+//! The rows the list shows as selected, in row order.
+QList<int> chosenRowNumbers(ItemListPanel* panel)
+{
+	QList<int> rows;
+	for (const QModelIndex& index : panel->table()->selectionModel()->selectedRows()) { rows.append(index.row()); }
+	std::sort(rows.begin(), rows.end());
+	return rows;
 }
 
 } // namespace
@@ -356,6 +374,39 @@ private slots:
 
 		QTRY_VERIFY(!noteAt(m_clip, 0, 64)->selected());
 		QVERIFY(table->selectionModel()->selectedRows().isEmpty());
+	}
+
+	// cluster new-p18-41: the notes list selects several notes, as its source's note.select and note.remove_many do.
+	void ctrlClickSelectsASecondNoteRow()
+	{
+		clickRow(m_panel, 0);
+		QTRY_VERIFY(noteAt(m_clip, 0, 60)->selected());
+		clickRow(m_panel, 1, Qt::ControlModifier);
+		QCOMPARE(chosenRowNumbers(m_panel), (QList<int>{0, 1}));
+		// The note area's own selection holds both, so the canvas draws the pick the list shows.
+		QTRY_VERIFY(noteAt(m_clip, 0, 64)->selected());
+		QVERIFY(noteAt(m_clip, 0, 60)->selected());
+		QVERIFY(!noteAt(m_clip, 192, 62)->selected());
+	}
+
+	void theListShowsEveryNoteTheCanvasHasSelected()
+	{
+		QVERIFY(invoke(QStringLiteral("note.select"), {{QStringLiteral("clip"), m_editor->clipId()},
+			{QStringLiteral("notes"), QJsonArray{control::noteIdOf(noteAt(m_clip, 0, 60)), control::noteIdOf(noteAt(m_clip, 0, 64))}}}).ok);
+		m_panel->reload();
+		QCOMPARE(chosenRowNumbers(m_panel), (QList<int>{0, 1}));
+	}
+
+	void deleteRemovesEveryChosenNoteInOneStep()
+	{
+		clickRow(m_panel, 0);
+		clickRow(m_panel, 1, Qt::ControlModifier);
+		clickRow(m_panel, 2, Qt::ControlModifier);
+		QCOMPARE(chosenRowNumbers(m_panel), (QList<int>{0, 1, 2}));
+		QVERIFY(m_panel->removeItems());
+		QCOMPARE(m_clip->notes().size(), std::size_t{0});
+		QVERIFY(undo());  // several notes removed by one Delete are one undo step
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
 	void theControllerListEditsTheLane()

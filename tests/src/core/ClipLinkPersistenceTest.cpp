@@ -49,12 +49,113 @@
 #include <QTemporaryDir>
 
 #include "ClipLinkTestSupport.h"
+#include "ClipLinks.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "MidiClip.h"
+#include "Note.h"
 #include "Song.h"
 
 using namespace lmms;
 using namespace cliplinktest;
+
+namespace
+{
+
+// A scene of a linked group whose members are addressed by id; `error` is empty
+// when the scene was built, and says which step failed otherwise.
+struct LinkScene
+{
+	QString a;
+	QString b;
+	QString c;
+	int group = 0;
+	QString error;
+};
+
+ControlResult invokeOp(const QString& op, const QJsonObject& args)
+{
+	return ControlRegistry::instance()->invoke(op, args);
+}
+
+ControlResult linkClips(const QString& anchor, const QJsonArray& others)
+{
+	return invokeOp(QStringLiteral("clip.link_create"),
+		QJsonObject{{QStringLiteral("clip"), anchor}, {QStringLiteral("clips"), others}});
+}
+
+ControlResult clipOp(const QString& op, const QString& clip)
+{
+	return invokeOp(op, QJsonObject{{QStringLiteral("clip"), clip}});
+}
+
+bool noteAdded(const QString& clip, int key, int position)
+{
+	return invokeOp(QStringLiteral("note.add"),
+		QJsonObject{{QStringLiteral("clip"), clip}, {QStringLiteral("key"), key},
+			{QStringLiteral("position"), position}, {QStringLiteral("length"), 24}}).ok;
+}
+
+//! Links clips named @a prefix (two, or three with @a withThird); a is the anchor.
+LinkScene linkedScene(const QString& prefix, bool withThird)
+{
+	LinkScene scene;
+	scene.a = addMidiClip(prefix + QStringLiteral(" A"));
+	scene.b = addMidiClip(prefix + QStringLiteral(" B"));
+	QJsonArray others{scene.b};
+	if (withThird)
+	{
+		scene.c = addMidiClip(prefix + QStringLiteral(" C"));
+		others.append(scene.c);
+	}
+	const ControlResult linked = linkClips(scene.a, others);
+	if (!linked.ok) { scene.error = linked.errorMessage; return scene; }
+	scene.group = linked.result.value(QStringLiteral("group")).toInt();
+	return scene;
+}
+
+//! Gives member b a note of its OWN through the engine clip with mirroring
+//! suspended - note.add (and the clip's own addNote) would mirror it to the whole
+//! group - so that b holds 2 notes while every other member holds 1. Returns an error text, empty on success.
+QString makeBDivergent(const LinkScene& scene)
+{
+	if (!noteAdded(scene.a, 69, 0)) { return QStringLiteral("note.add on a was refused"); }
+	if (noteCount(scene.b) != 1) { return QStringLiteral("the shared note did not reach b"); }
+	control::ClipRef ref;
+	ControlResult resolveError;
+	MidiClip* clip = control::resolveMidiClip(scene.b, &ref, &resolveError);
+	if (clip == nullptr) { return QStringLiteral("b is not a MIDI clip"); }
+	{
+		const ClipLinks::MirroringSuspension suspension;
+		clip->addNote(Note(TimePos(24), TimePos(96), 72), false);
+	}
+	if (noteCount(scene.b) != 2 || noteCount(scene.a) != 1)
+	{
+		return QStringLiteral("b did not diverge: b has %1 notes, a has %2")
+			.arg(noteCount(scene.b)).arg(noteCount(scene.a));
+	}
+	return QString();
+}
+
+//! Re-issues the inverse the last transaction recorded, exactly as a client holding
+//! only the journal entry would. The inverse is copied FIRST: the transaction
+//! pointer may dangle once invoke() runs.
+ControlResult replayInverse(ControlRegistry* registry)
+{
+	const ControlRegistry::Transaction* last = registry->lastTransaction();
+	if (last == nullptr)
+	{
+		ControlResult none;
+		none.errorMessage = QStringLiteral("no transaction was recorded");
+		return none;
+	}
+	const QJsonObject inverse = last->inverse;
+	return registry->invoke(inverse.value(QStringLiteral("op")).toString(),
+		inverse.value(QStringLiteral("args")).toObject());
+}
+
+} // namespace
 
 class ClipLinkPersistenceTest : public QObject
 {
@@ -222,6 +323,96 @@ private slots:
 	// 6. SPEC A16: one undo takes the whole group back
 	// -----------------------------------------------------------------------
 
+	// Cluster 2761: the inverse a link command records must restore the journal
+	// checkpoint the command took (membership AND notes). Recording a content-
+	// adopting command instead (clip.link_create re-issued for a removed member,
+	// clip.link_remove for a newcomer, clip.link_sync for a sync) makes replaying
+	// the inverse overwrite a diverged member's own notes or leave them lost.
+
+	void aReplayedUnlinkInverseKeepsTheRemovedClipsOwnNotes()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const LinkScene scene = linkedScene(QStringLiteral("inverse unlink"), false);
+		QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+		const QString diverged = makeBDivergent(scene);
+		QVERIFY2(diverged.isEmpty(), qPrintable(diverged));
+
+		const ControlResult removed = clipOp(QStringLiteral("clip.link_remove"), scene.b);
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QCOMPARE(noteCount(scene.b), 2);
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(noteCount(scene.b), 2);
+		QCOMPARE(noteCount(scene.a), 1);
+		QCOMPARE(clipLinkId(scene.a), scene.group);
+		QCOMPARE(clipLinkId(scene.b), scene.group);
+	}
+
+	void aReplayedMakeUniqueInverseKeepsTheClipsOwnNotes()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const LinkScene scene = linkedScene(QStringLiteral("inverse unique"), true);
+		QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+		const QString diverged = makeBDivergent(scene);
+		QVERIFY2(diverged.isEmpty(), qPrintable(diverged));
+
+		const ControlResult unique = clipOp(QStringLiteral("clip.link_make_unique"), scene.b);
+		QVERIFY2(unique.ok, qPrintable(unique.errorMessage));
+		QCOMPARE(noteCount(scene.b), 2);
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(noteCount(scene.b), 2);
+		QCOMPARE(noteCount(scene.a), 1);
+		QCOMPARE(noteCount(scene.c), 1);
+		QCOMPARE(clipLinkId(scene.a), scene.group);
+		QCOMPARE(clipLinkId(scene.b), scene.group);
+		QCOMPARE(clipLinkId(scene.c), scene.group);
+	}
+
+	void aReplayedLinkCreateInverseRestoresTheNewcomersNotes()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("inverse create A"));
+		const QString b = addMidiClip(QStringLiteral("inverse create B"));
+		QVERIFY(noteAdded(a, 69, 0));
+		QVERIFY(noteAdded(b, 60, 0));
+		QVERIFY(noteAdded(b, 64, 96));
+		QCOMPARE(noteCount(a), 1);
+		QCOMPARE(noteCount(b), 2);
+
+		const ControlResult linked = linkClips(a, QJsonArray{b});
+		QVERIFY2(linked.ok, qPrintable(linked.errorMessage));
+		QCOMPARE(noteCount(b), 1);
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(noteCount(b), 2);
+		QCOMPARE(noteCount(a), 1);
+		QCOMPARE(clipLinkId(a), 0);
+		QCOMPARE(clipLinkId(b), 0);
+	}
+
+	void aReplayedLinkSyncInverseRestoresTheDivergentMember()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const LinkScene scene = linkedScene(QStringLiteral("inverse sync"), false);
+		QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+		const QString diverged = makeBDivergent(scene);
+		QVERIFY2(diverged.isEmpty(), qPrintable(diverged));
+
+		const ControlResult synced = clipOp(QStringLiteral("clip.link_sync"), scene.a);
+		QVERIFY2(synced.ok, qPrintable(synced.errorMessage));
+		QCOMPARE(noteCount(scene.b), 1);
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(noteCount(scene.b), 2);
+		QCOMPARE(noteCount(scene.a), 1);
+		QCOMPARE(clipLinkId(scene.a), scene.group);
+		QCOMPARE(clipLinkId(scene.b), scene.group);
+	}
 
 private:
 	QTemporaryDir m_dir;

@@ -187,14 +187,20 @@ bool g_capper = false;
 int g_capperNoteOns = 0;
 int g_capperLastPeriod = 0;
 
-//! Host's IdIsUIVisible (RemoteMessageIDs), answered by every mode with "1".
+//! Host's IdToggleUI and IdIsUIVisible (RemoteMessageIDs). The editor starts visible, so every mode answers
+//! "1" until a toggle arrives; a toggle flips that answer, exactly as the real client flips its window on the
+//! same message (RemoteVstPlugin::processMessage()).
+constexpr int IdToggleUIWire = 17;
 constexpr int IdIsUIVisibleWire = 18;
+bool g_uiVisible = true;
 
-//! The arguments of the visibility answer for the current query: none in "emptyquery" mode.
+//! The arguments of the visibility answer for the current query: none in "emptyquery" mode, and "latequery"
+//! keeps its fixed first-"1"-then-"0" sequence.
 std::vector<std::string> visibilityAnswer()
 {
 	if (g_emptyQuery) { return {}; }
-	return {g_lateQuery && g_queriesSeen > 1 ? "0" : "1"};
+	if (g_lateQuery) { return {g_queriesSeen > 1 ? "0" : "1"}; }
+	return {g_uiVisible ? "1" : "0"};
 }
 
 //! "midi" mode: the client counts the IdMidiEvent messages it receives, and in each period asks for
@@ -442,6 +448,9 @@ auto handleMessage(const Message& message) -> bool
 		}
 		break;
 
+	case IdToggleUIWire:
+		g_uiVisible = !g_uiVisible;
+		break;
 	case IdIsUIVisibleWire:
 		if (g_deafQuery) { break; }
 		++g_queriesSeen;

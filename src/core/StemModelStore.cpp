@@ -258,6 +258,20 @@ bool StemModelStore::fetchDefaultModelIfMissing(const std::atomic<bool>& cancel,
 	// that download() replaces it. download() verifies its .part and only then
 	// removes the old file, so a repair never leaves the project with nothing.
 	if (defaultModelUsable()) { return true; }
+	// The policy canFetchDefaultModel() states in full: an explicit model path is
+	// the operator's, so a fetch never replaces it - missing is not free to fill.
+	// A download lands in defaultModelDir() while every backend opens
+	// defaultModelPath(), so fetching here would report success for a model the
+	// separation still cannot find (Luna new-p16-240).
+	const auto explicitPath = qEnvironmentVariable("LMMS_STEM_MODEL");
+	if (!explicitPath.isEmpty())
+	{
+		setError(error, QStringLiteral("Refusing to fetch the default model: LMMS_STEM_MODEL names "
+			"'%1', which is missing or empty. An explicit model path is the operator's, so nothing is "
+			"downloaded over it; place the model at that path or unset LMMS_STEM_MODEL.")
+			.arg(explicitPath));
+		return false;
+	}
 	const StemModelSpec spec = defaultModelSpec();
 	return download(spec, defaultModelDir(),
 		[&progress, &spec](qint64 received, qint64 total)

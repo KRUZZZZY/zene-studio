@@ -41,6 +41,8 @@
 
 #include <QtTest>
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -81,6 +83,28 @@ QString writeFixture(const QString& directory, const QString& name, const WaveSp
 QStringList tagListOf(const QString& path)
 {
 	return BrowserTagStore::instance().tagsOf(path);
+}
+
+//! Whether \a answer's bucket \a index carries the fixture's single-frame burst:
+//! one sample of the burst's amplitude beside the silence around it.
+bool bucketCarriesBurst(const BrowserPeakCache::Answer& answer, int index)
+{
+	if (index < 0 || index >= answer.peaks.size()) { return false; }
+	const BrowserPeak& peak = answer.peaks.at(index);
+	// The fixture alternates the burst's sign with the frame parity, so a
+	// bucket that holds only the burst is that amplitude on one side and the
+	// silence around it on the other.
+	return qAbs(std::max(qAbs(peak.min), qAbs(peak.max)) - kBurstAmplitude) < 0.001
+		&& qAbs(std::min(qAbs(peak.min), qAbs(peak.max))) < 0.001;
+}
+
+//! Whether \a answer's bucket \a index is silence, which a span that holds no
+//! frame of the file - or only silent ones - has to be.
+bool bucketIsSilent(const BrowserPeakCache::Answer& answer, int index)
+{
+	return index >= 0 && index < answer.peaks.size()
+		&& qAbs(answer.peaks.at(index).max) < 0.001
+		&& qAbs(answer.peaks.at(index).min) < 0.001;
 }
 
 /*! Writes a FLAC file whose STREAMINFO header declares \a declaredFrames frames
@@ -341,6 +365,75 @@ private slots:
 		QCOMPARE(answer.peaks.at(kBurstBucket32 + 1).min, 0.0f);
 		QCOMPARE(answer.peaks.at(0).max, 0.0f);
 		QCOMPARE(answer.peaks.at(answer.buckets - 1).min, 0.0f);
+	}
+
+	/*! A frame's peak lands in the bucket the answer reports for that frame:
+	 *  bucket i covers frames [i * bucketFrames, (i + 1) * bucketFrames), so the
+	 *  two numbers cannot disagree when the frame count is not a multiple of the
+	 *  bucket count.
+	 *
+	 *  The five-frame file is smaller than BaseBuckets, so each stored peak is
+	 *  exactly one frame and the assertion is about the aggregation alone. At
+	 *  two buckets it reports three frames per bucket: frames 0-2 and 3-4. Its
+	 *  only peak is at frame 2, the last frame of bucket 0 - an even split of
+	 *  the stored peaks would put it in bucket 1 instead. The last case is
+	 *  longer than BaseBuckets, where one stored peak holds more than one frame.
+	 */
+	void coarseBucketsCoverTheFramesTheyReport()
+	{
+		WaveSpec spec;
+		spec.frames = 5;
+		spec.channels = 1;
+		spec.burstStartFrame = 2;
+		spec.burstFrames = 1;
+		const QString path = writeFixture(m_dir.path(), QStringLiteral("five-frames.wav"), spec);
+		QVERIFY2(QFileInfo::exists(path), "the five-frame fixture was not written");
+
+		BrowserPeakCache& cache = BrowserPeakCache::instance();
+		cache.clear();
+		BrowserPeakCache::Answer answer;
+		QString why;
+
+		QVERIFY2(cache.peaksFor(path, 2, &answer, &why), qPrintable(why));
+		QCOMPARE(answer.frames, qint64(5));
+		QCOMPARE(answer.buckets, 2);
+		QCOMPARE(answer.bucketFrames, qint64(3));
+		QCOMPARE(answer.peaks.size(), 2);
+		QVERIFY2(bucketCarriesBurst(answer, 0), "frame 2 is one of the frames 0-2 the "
+			"answer reports for bucket 0, so its peak belongs to bucket 0");
+		QVERIFY2(bucketIsSilent(answer, 1), "bucket 0's report covers frame 2, so the "
+			"silence of frames 3-4 leaves bucket 1 silent");
+
+		// Four buckets of two frames: frame 2 opens bucket 1, and the fourth
+		// span begins at frame 6, past the last frame of the file.
+		QVERIFY2(cache.peaksFor(path, 4, &answer, &why), qPrintable(why));
+		QCOMPARE(answer.buckets, 4);
+		QCOMPARE(answer.bucketFrames, qint64(2));
+		QCOMPARE(answer.peaks.size(), 4);
+		QVERIFY2(bucketIsSilent(answer, 0), "frames 0-1 are silence");
+		QVERIFY2(bucketCarriesBurst(answer, 1), "frame 2 is the first frame of the "
+			"frames 2-3 the answer reports for bucket 1");
+		QVERIFY2(bucketIsSilent(answer, 3), "bucket 3's report begins at frame 6, past "
+			"the end of the file, so it covers no frame and is silence");
+
+		// A file longer than BaseBuckets stores more than one frame per peak. At
+		// three buckets of 684 frames, frame 683 is still bucket 0.
+		WaveSpec longer;
+		longer.frames = 2050;
+		longer.channels = 1;
+		longer.burstStartFrame = 683;
+		longer.burstFrames = 1;
+		const QString longPath = writeFixture(m_dir.path(), QStringLiteral("long-frame.wav"), longer);
+		QVERIFY2(QFileInfo::exists(longPath), "the long fixture was not written");
+		cache.clear();
+		QVERIFY2(cache.peaksFor(longPath, 3, &answer, &why), qPrintable(why));
+		QCOMPARE(answer.frames, qint64(2050));
+		QCOMPARE(answer.buckets, 3);
+		QCOMPARE(answer.bucketFrames, qint64(684));
+		QVERIFY2(bucketCarriesBurst(answer, 0), "frame 683 is the last frame of the "
+			"frames 0-683 the answer reports for bucket 0");
+		cache.forget(longPath);
+		cache.forget(path);
 	}
 
 	//! The cache is observable: the second call is a hit, and a file whose size

@@ -105,6 +105,24 @@ constexpr int DefaultPublishIntervalMs = 100;
 constexpr quint16 DefaultPort = 20808;
 constexpr const char* DefaultGroup = "224.76.78.75";
 
+/*! The largest announcement this model publishes, and the datagram every
+ *  transport must be able to receive: src/core/LinkUdpTransport.cpp reads each
+ *  datagram into a buffer this long, and ::recv() keeps that many bytes and
+ *  DISCARDS the rest. A bigger packet reaches a peer as truncated JSON, which
+ *  decodePacket() refuses, so the budget has to hold where the packet is
+ *  PRODUCED. ONE number, named here so the sender and the receiver cannot drift
+ *  apart. */
+constexpr int MaxDatagramBytes = 2048;
+
+/*! How long the human label in an announcement may be (`setInstanceName`). An
+ *  announcement is ~200 bytes of JSON plus its two variable strings - the peer
+ *  id (`zene-<pid>-<random>`) and this label - so a name bounded to this many
+ *  characters keeps the whole packet an order of magnitude inside
+ *  MaxDatagramBytes, even when every character is escaped. A host name plus a
+ *  pid, which is what an instance is called before a caller renames it, is
+ *  about 30 characters. */
+constexpr int MaxInstanceNameChars = 64;
+
 //! One announcement, as it travels between instances (JSON over UDP).
 struct LinkPeerPacket
 {
@@ -238,7 +256,14 @@ public:
 
 	QString peerId() const { return m_peerId; }
 	QString instanceName() const { return m_name; }
-	void setInstanceName(const QString& name) { m_name = name; }
+	/*! Rename this instance. The label travels in every announcement, so it is
+	 *  cut to link::MaxInstanceNameChars: an unbounded name makes the packet
+	 *  longer than a peer's receive buffer, the peer drops the truncated JSON,
+	 *  and this instance is in nobody's session while its own transport still
+	 *  reports itself available. The cut never leaves half a surrogate pair.
+	 *  `instanceName()` reports the bounded value, so what is reported is what
+	 *  peers read. */
+	void setInstanceName(const QString& name);
 
 	double sessionTempo() const;
 	/*! Declare a session tempo: the timeline is re-anchored so the beat count

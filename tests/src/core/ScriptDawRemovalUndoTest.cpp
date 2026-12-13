@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <memory>
+#include "AudioEngine.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
@@ -526,6 +527,77 @@ private slots:
 		journal->redo();
 		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
 		QVERIFY(chain->effects().front() == second);
+
+		mixer->deleteChannel(index);
+		engine->takeLogMessages();
+	}
+
+	/*! BUG 13, new-p9-91: the redo of a RECORDED removal must not fall back to
+	 *  the slot when its undo built no device.
+	 *
+	 *  The case above shows the rule; this one drives the product's own step. The
+	 *  removal goes through the script binding, so the redo that runs is
+	 *  journalRemovalDocument()'s and the decision is the engine's. Chain
+	 *  [X, B], both the same native device; X (slot 0) is removed, and its undo
+	 *  cannot attach the re-instantiated device (the audio engine refuses the
+	 *  model registration - attachRecordedDevice's own failure path, driven
+	 *  through its test seam), so the undo builds nothing and B is left at slot
+	 *  0. removeRecordedEffect()'s slot fallback then identified B as "the device
+	 *  at the recorded slot with the recorded plugin" and the redo took away a
+	 *  sibling the removal never touched. */
+	void aRedoOfARemovalWhoseUndoBuiltNothingRemovesNoSibling()
+	{
+		QString device;
+		QString deviceName;
+		// An assertion, not a skip: this case is the product-level pin for the
+		// redo rule, so a build without a loadable effect module must fail here
+		// rather than retire the case silently.
+		QVERIFY2(loadableDevice(&device, &deviceName),
+			"this build lists no loadable effect module, so the case cannot run");
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		Mixer* mixer = Engine::mixer();
+		const int index = mixer->createChannel();
+		EffectChain* chain = &mixer->mixerChannel(index)->m_fxChain;
+		ScriptEngine* engine = ScriptEngine::instance();
+		QString error;
+		QCOMPARE(int(engine->runString(qstr(
+			"local chain = zene.mixer():channel(%1):chain()\n"
+			"chain:loadEffect(\"%2\")\n"
+			"chain:loadEffect(\"%2\")\n").arg(index).arg(device), &error)),
+			int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QCOMPARE(static_cast<int>(chain->effects().size()), 2);
+		QCOMPARE(QString::fromUtf8(chain->effects().at(0)->descriptor()->name), deviceName);
+		QCOMPARE(QString::fromUtf8(chain->effects().at(1)->descriptor()->name), deviceName);
+		Effect* second = chain->effects().at(1);
+
+		journal->clearJournal();
+		QCOMPARE(int(engine->runString(qstr(
+			"zene.mixer():channel(%1):chain():removeEffect(0)\n").arg(index), &error)),
+			int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
+		QVERIFY(chain->effects().front() == second);
+		QCOMPARE(journal->undoDepth(), 1);  // the removal, and nothing else
+
+		// The undo's rebuild cannot attach its device: the audio engine refuses
+		// the model registration, so no device joins the chain and `made` stays
+		// null for the redo.
+		control::clearStructuralRestoreFailure();
+		Engine::audioEngine()->setAutomatableModelRegistrationFailureForTest(true);
+		const auto registrationSeam = qScopeGuard(
+			[] { Engine::audioEngine()->setAutomatableModelRegistrationFailureForTest(false); });
+
+		journal->undo();
+		QCOMPARE(static_cast<int>(chain->effects().size()), 1);  // the undo built nothing
+		QVERIFY(chain->effects().front() == second);
+		QVERIFY(control::takeStructuralRestoreFailure().has_value());
+
+		Engine::audioEngine()->setAutomatableModelRegistrationFailureForTest(false);
+		journal->redo();
+		QCOMPARE(static_cast<int>(chain->effects().size()), 1);  // the redo removes nothing ...
+		QVERIFY(chain->effects().front() == second);             // ... and the sibling is still B
 
 		mixer->deleteChannel(index);
 		engine->takeLogMessages();

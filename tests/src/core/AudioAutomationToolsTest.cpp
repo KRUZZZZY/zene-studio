@@ -131,6 +131,49 @@ private slots:
 		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
 	}
 
+	/*! ED-179 (new-p22-70): a tape start and a tape stop are the clip's whole speed envelope. Each ramp may be as
+	 *  long as the clip, but the pair must fit inside it: two ramps that overlap leave no stretch playing at the
+	 *  speed asked for, so the clip's envelope is ambiguous - the refusal the gain fades make for the same shape
+	 *  (checkFadesFit, ControlCommandsClipEdits.cpp), not a clamp. A refused pair writes nothing and adds no undo
+	 *  step. */
+	void aSpeedFadePairMustFitTheClip()
+	{
+		SampleClip* clip = aClip(m_track, 5760);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		const int tapeStart = length / 2;
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), tapeStart}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, tapeStart);
+		const int depth = Engine::projectJournal()->undoDepth();
+		const ControlResult overlap = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("fade_in"), tapeStart}, {QStringLiteral("fade_out"), length - tapeStart + 1}});
+		QVERIFY(!overlap.ok);
+		QCOMPARE(overlap.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(overlap.errorMessage.contains(QStringLiteral("overlap")), qPrintable(overlap.errorMessage));
+		QCOMPARE(clip->clipEdits().speedInTicks, tapeStart);  // the refused pair wrote nothing
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);  // and added no undo step
+	}
+
+	/*! A pair that exactly fills the clip is legal, and one ramp on its own is still clamped to the clip's length,
+	 *  as before the fit check (a tape start on a clip shorter than the fade asked for). Both keep working. */
+	void aSpeedFadePairMayFillTheWholeClip()
+	{
+		SampleClip* clip = aClip(m_track, 6720);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), length / 2},
+			{QStringLiteral("fade_out"), length - length / 2}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, length / 2);
+		QCOMPARE(clip->clipEdits().speedOutTicks, length - length / 2);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), length * 3},
+			{QStringLiteral("fade_out"), 0}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, length);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+	}
+
 	void theFadeCurve()
 	{
 		SampleClip* clip = aClip(m_track, 3840);

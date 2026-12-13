@@ -28,6 +28,7 @@
  *  playhead across the lanes. */
 
 #include <QtTest>
+#include <QMouseEvent>
 
 #include "ControlRegistry.h"
 #include "ControllerLaneView.h"
@@ -160,6 +161,40 @@ private slots:
 		lane->grab();  // the scale, the stems and the header paint without a pointer
 	}
 
+	//! BUG new-p9-309: the lane's head and foot padding (2 and 3 rows) needs five rows. A shorter lane used to hand
+	//! std::clamp reversed bounds, and a lane with no height divided by zero. The whole height is the pointer's window
+	//! then, so the lane's top row reads its maximum and its bottom row one row up from the minimum. A pointer press
+	//! on the lane itself starts the stroke whose value it reads.
+	void aCollapsedLaneReadsAcrossTheRowsItHas()
+	{
+		m_editor->setLane(NoteLane::Velocity);
+		NoteLaneView* lane = m_editor->laneView();
+		const Note* note = m_clip->notes()[0];
+		const int x = static_cast<int>(m_editor->state().grid.xOfTick(note->pos().getTicks()));
+		lane->setFixedHeight(4);
+		QCOMPARE(lane->height(), 4);
+		QCOMPARE(pointerValueAt(lane, *note, x, 0), 200);
+		QCOMPARE(pointerValueAt(lane, *note, x, 3), 50);
+		lane->cancelDrag();
+		// Five rows is the shortest lane the padding fits in: unchanged, both ends read the one padded row.
+		lane->setFixedHeight(5);
+		QCOMPARE(lane->height(), 5);
+		QCOMPARE(pointerValueAt(lane, *note, x, 0), 120);
+		QCOMPARE(pointerValueAt(lane, *note, x, 4), 120);
+		lane->cancelDrag();
+		// No rows at all - a lane the layout has not given a height yet - answers; it does not divide by zero.
+		lane->setFixedHeight(0);
+		QCOMPARE(lane->height(), 0);
+		QCOMPARE(pointerValueAt(lane, *note, x, 0), 200);
+		lane->cancelDrag();
+		// The declared height still maps as it did: 2 px of head and 3 px of foot out of 96.
+		lane->setFixedHeight(lane->sizeHint().height());
+		QCOMPARE(lane->height(), lanescale::laneHeight());
+		QCOMPARE(pointerValueAt(lane, *note, x, 0), 196);
+		QCOMPARE(pointerValueAt(lane, *note, x, lane->height() - 1), 6);
+		lane->cancelDrag();
+	}
+
 	void theControllerLaneReadsOutItsCurve()
 	{
 		m_editor->setControllerLane(QStringLiteral("cc:1"));
@@ -259,6 +294,17 @@ private slots:
 	}
 
 private:
+	//! The value a pointer press at (@a x, @a y) gives @a note in @a lane - the lane's own mapping, read from the
+	//! stroke the press starts. The event goes straight to the lane, so a lane with no visible rows still answers.
+	static int pointerValueAt(NoteLaneView* lane, const Note& note, int x, int y)
+	{
+		const QPoint at(x, y);
+		QMouseEvent press(QEvent::MouseButtonPress, at, lane->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton,
+			Qt::NoModifier);
+		QCoreApplication::sendEvent(lane, &press);
+		return lane->shownValue(note);
+	}
+
 	//! How many rows of @a lane's column @a x are drawn in the playhead's colour.
 	static int playheadRows(QWidget* lane, int x)
 	{

@@ -44,8 +44,12 @@ namespace
 
 constexpr int Grid = 3;  // a 64th note in ticks: everything is quantised to it
 
+//! The nearest 64th to @a ticks, rounded the same way on both sides of zero. `(ticks + Grid / 2)` alone adds the
+//! half step before a division that truncates TOWARD ZERO, so it rounded a negative tick UP: -3, already on a grid
+//! line, came out as 0 and -5 as -3, which drew a note lying before the clip's tick 0 inside the score's first bar.
+//! Taking the half step off a negative tick first makes it round half away from zero. Positive ticks are unchanged.
 //! Snapped in 64 bits: `ticks + Grid / 2` overflows an int at the top of the tick range.
-std::int64_t snapped(std::int64_t ticks) { return (ticks + Grid / 2) / Grid * Grid; }
+std::int64_t snapped(std::int64_t ticks) { return (ticks < 0 ? ticks - Grid / 2 : ticks + Grid / 2) / Grid * Grid; }
 
 //! The latest tick (after snapping) a score can hold with a bar's worth of room, so that the bar arithmetic
 //! (`end + barTicks - 1`, `bars * barTicks`) stays inside an int. Past it the score is refused (3471).
@@ -93,18 +97,23 @@ std::optional<Starts> startsOf(const MidiClip& clip, std::int64_t barTicks)
 }
 
 //! The chords of each voice. A chord's notes share one duration in MusicXML, so the notes starting together are
-//! split by length (W6): the first voice takes, at every start, the shortest ones - with notes of one length that
-//! is every note, the single voice this export always wrote - and each longer length goes to the next voice up.
+//! split by length (W6), shortest first, and each length goes to the lowest voice that has finished sounding its
+//! previous chord - with notes of one length that never overlap that is the single voice this export always wrote.
+//! A voice still sounding is never reused: laidOut() would cut its note short at the new chord, so when every voice
+//! is busy (a held note under a changing chord) a new voice is opened and the held note keeps its voice and length.
 std::vector<Voice> chordsByVoice(const Starts& starts)
 {
 	std::vector<Voice> voices(1);
+	std::vector<int> ends(1, 0);  // where each voice's last chord stops sounding
 	for (const auto& [start, lengths] : starts)
 	{
-		std::size_t voice = 0;
 		for (const auto& [length, keys] : lengths)
 		{
-			if (voice == voices.size()) { voices.emplace_back(); }
-			voices[voice++].push_back({start, length, keys});
+			std::size_t voice = 0;
+			while (voice < voices.size() && ends[voice] > start) { ++voice; }
+			if (voice == voices.size()) { voices.emplace_back(); ends.push_back(0); }
+			voices[voice].push_back({start, length, keys});
+			ends[voice] = start + length;
 		}
 	}
 	return voices;

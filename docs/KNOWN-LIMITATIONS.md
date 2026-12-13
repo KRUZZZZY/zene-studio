@@ -947,9 +947,31 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
   registered ctest `MpePlaybackTest`. That test is a measured comparison, not a smoke test: one audio block
   rendered with the expression against the same block without it, and the level has to move by the ratio the
   expression asks for.
-- **Recording is a two-track prototype.** Two input channels captured into two tracks, with the capture path
-  hardware-verified. Arbitrary input counts and input monitoring are not implemented, and the default Linux
-  ALSA backend has **no capture path at all** — recording needs JACK or SDL.
+- **Recording captures on four backends (ALSA, JACK, SDL, PortAudio), within fixed bounds.** The default Linux
+  ALSA backend **has** a capture path: `AudioAlsa` opens a second PCM on a capture thread of its own
+  (`bool AudioAlsa::openCapture()`, `std::thread(&AudioAlsa::captureLoop, this)`, `snd_pcm_readi`) and
+  publishes every block through `AudioDevice::publishCaptured` into `AudioInputPath`, which the record routes
+  read. The bounds are the engine's own: **128 capture channels** (`AudioInputPath::MaxChannels`) and
+  **64 simultaneous record routes** (`MultiTrackRecorder::MaxRoutes`). `record.input_set` refuses a channel
+  count above the maximum with a typed error rather than clamping it, `record.arm_track` refuses a route number
+  at or above the route capacity, `record.get_state` reports the route count the engine prepared, and
+  `track.set_arm` maps a track position onto that same bound;
+  `record.input_get_state` reports what the device actually granted - `capture_capable`, `capture_open`,
+  `capture_reason`, the channels and rate granted, the staged and dropped counters - instead of assuming it.
+  **JACK is a separate case:** since R2.3 (2026-09-29) its process callback interleaves every input port into
+  the same publisher, so JACK feeds the N-channel path and the capture state too, proven against a live
+  `jackd -d dummy` by `ControlJackCapture`, and JACK is still the only backend that reports real device
+  latencies. SDL and PortAudio publish their own input device; OSS, sndio and PulseAudio have no capture path.
+  The bounds themselves are held: `RecordingInputPathTest` refuses the channel and route counts at the
+  limit, `CapturePublisherTest` carries a captured block into the N-channel path and the stereo bus, and
+  `AudioAlsaCaptureErrorTest` drives the ALSA capture open path on a null device.
+  The real-interface half stays hardware-bound and unverified here: whether an interface opens, how many
+  channels it grants and whether it delivers frames is this machine's answer - reported by
+  `record.input_get_state`, never assumed.
+  *(Updated 2026-11-04, Q050-336: this bullet used to say the ALSA backend had no capture path and that
+  recording needed JACK or SDL. That was the 2026-09-19 audit's measurement, taken before the 0.3.0 capture
+  path shipped; it is superseded by the capture thread above, and `docs/CAPTURE-LIMITS.md` carries the same
+  dated correction.)*
   *(Updated 2026-09-29, R2.1: input monitoring IS implemented - `track.set_monitor off|auto|in`, reported by
   `track.get_state`. An audio track monitors its record route's input channel through its own devices and
   fader; `auto` passes while the track is armed and not playing a clip. An instrument track takes `off` or
@@ -1905,13 +1927,14 @@ feature works with no network at all.
   its progress and its stems. The job, model and write verbs are `not_mutating` and leave no transaction;
   the one editing verb, `stem.tracks_create`, records a `true_inverse` transaction whose inverse removes
   all four tracks — a job itself is still not a document, and a written stem is an output.
-- **`stem.model_download` carries a DECLARED BOUND.** A performing transfer (an explicitly pinned spec)
-  runs on the control surface's own thread, so the surface does not answer — `control.ping` included —
-  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md:120-126` records for
-  `render.render` and the bounce/freeze commands, and the deferred-reply fix that document designs is
-  **not built in this release**. A stem job does not need this verb, because it fetches on its own
-  worker. The transfer's performing path is **not exercised by any registered proof**: the proof runs
-  with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
+- **`stem.model_download` runs a performing transfer as a background task** (cluster new-p11-65). A call
+  that has to transfer (an explicitly pinned spec, the file not already in place, not offline) returns at
+  once with a `task` id; `app.tasks` lists it as kind `model_download` with its progress, `app.task_cancel`
+  stops it, and it ends done, failed or cancelled, so the control surface keeps answering — `control.ping`
+  included — while it runs. A file already in place and an offline refusal need no transfer and still
+  answer synchronously. A stem job does not need this verb, because it fetches on its own worker. The
+  transfer is covered by the ctest `StemModelDownloadTaskTest` against a local HTTPS server; the registered
+  proof below runs with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
   (`tests/control-stem-commands.py`), which drives the real pipeline over `--control-socket` on the
   committed stub ONNX graph, and which **skips** (exit 77) on a host with no python onnxruntime rather
   than passing.
@@ -2568,11 +2591,25 @@ measured by `ScriptClockTest` or the `ControlLivecodeCommands` transcript:
 - **The source is snapshotted at schedule time**: editing the file behind a `path` changes nothing
   until `livecode.schedule` runs again for that id (the live edit is re-scheduling it - replace in
   place, one slot).
-- **Every fire is budget-bounded** (per-fire instruction budget; `budget: 0` inherits the engine's
-  5,000,000): a runaway hits `instruction budget exceeded`, recorded typed in `last_error` /
-  `budget_exceeded` - and a schedule that ALWAYS overruns still costs its control thread that budget
-  on every bar (bounded, not free). The audio thread is never on this path, which the transcript's
-  negative control proves by reading the play head advancing across the overrun.
+- **Every fire is budget-bounded** (per-fire instruction budget, passed to that run only; `budget: 0`
+  inherits the engine's 5,000,000). A nonzero budget is scoped to its fire, as a `script.run` `budget`
+  is to its run: `lmms.instructionBudget()` reads it, and an `lmms.setInstructionBudget()` inside the
+  run ends with it, leaving the engine budget untouched. A runaway hits `instruction budget exceeded`, recorded typed in
+  `last_error` / `budget_exceeded`. A schedule that ALWAYS overruns still occupies the script worker for
+  that budget on every bar (bounded, not free), but it no longer blocks the UI thread. The audio thread
+  is never on this path, which the transcript's negative control proves by reading the play head
+  advancing across the overrun.
+- **Hook fires run asynchronously, one at a time, in rotation.** `pollOnce` runs no Lua: it queues the
+  fires the crossed boundaries owe (`pending_fires`) and starts the next one on the script worker,
+  returning at once (`in_flight` / `in_flight_id` in `livecode.get_state`). A heavy fire no longer
+  blocks the UI thread, and removing its schedule cancels the run. The cursor moves after every start,
+  so a heavy schedule takes one turn and cannot starve the ones after it. A schedule owes at most
+  `CrossCap` fires; the excess crossings are counted as `poll_budget_skips`, and a start refused
+  because the worker was busy leaves the fire owed (`busy_skips`).
+- **A hook's reads of engine objects are not serialised against UI edits.** While a fire runs the UI
+  thread stays live, so a script that READS engine objects (for example a model's value) is not held
+  still by a parked control thread the way a synchronous `script.run` is; its edits still go through
+  the queued apply side on the UI thread.
 - **Two hard caps, both stated in the live-code panel.** A single source is capped at 65,536 UTF-8 bytes
   (`ScriptClock::SourceByteCap`) and the registry holds at most 64 schedules
   (`ScriptClock::MaxScheduleCount`); scheduling past either is a typed refusal and changes nothing. The

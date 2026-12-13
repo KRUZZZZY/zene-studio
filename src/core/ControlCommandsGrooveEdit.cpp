@@ -118,6 +118,41 @@ bool readQuantizeMode(const QJsonObject& args, NoteTransform::QuantizeMode* out,
 }
 
 
+/*! The notes a quantise may move: which ones ('scope') and where they may start
+ *  ('start'..'end', half-open).
+ *
+ *  A SUPPLIED window must be forward. Both bounds pass their own schema - each
+ *  is a tick in 0..INT_MAX - so a reversed pair such as {start: 1000, end: 500}
+ *  is well-typed and still selects no note at all; the command would then report
+ *  success having moved nothing, AFTER it had checkpointed the clip. So a reversed
+ *  or empty window is a REFUSAL, taken before anything is read or journalled - the
+ *  rule the comp.* range check applies (ControlCommandsCompEdits.cpp:91), and the
+ *  I4 rule that a violated bound is rejected rather than guessed at.
+ */
+struct QuantizeWindow
+{
+	bool selection = false;
+	int start = 0;
+	int end = std::numeric_limits<int>::max();
+};
+
+bool readQuantizeWindow(const QJsonObject& args, QuantizeWindow* out, ControlResult* error)
+{
+	out->selection = args.value(QStringLiteral("scope")).toString() == QStringLiteral("selection");
+	const bool supplied = args.contains(QStringLiteral("start")) || args.contains(QStringLiteral("end"));
+	out->start = args.value(QStringLiteral("start")).toInt(0);
+	out->end = args.value(QStringLiteral("end")).toInt(std::numeric_limits<int>::max());
+	if (supplied && out->end <= out->start)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'end' (%1) must be greater than 'start' (%2); the window is half-open, "
+				"so a reversed or empty one selects no note").arg(out->end).arg(out->start));
+		return false;
+	}
+	return true;
+}
+
+
 /*! Reads the optional humanise arguments.
  *
  *  The timing jitter is capped at `(grid - 1) / 2`: past that a jittered note
@@ -208,6 +243,20 @@ bool readGrooveRandom(const QJsonObject& args, GrooveRandom* out, ControlResult*
 	return true;
 }
 
+//! The notes an apply moves: every note of the clip, or only the selected ones
+//! when 'scope' is 'selection' - the same scope groove.quantize takes below.
+//! Absent reads as the whole clip, which is what every existing caller asked for.
+NoteVector applyTargets(const MidiClip& clip, const QJsonObject& args)
+{
+	const bool selection = args.value(QStringLiteral("scope")).toString() == QStringLiteral("selection");
+	NoteVector targets;
+	for (Note* note : clip.notes())
+	{
+		if (!selection || note->selected()) { targets.push_back(note); }
+	}
+	return targets;
+}
+
 ControlResult grooveApply(const QJsonObject& args)
 {
 	GroovePool* pool = projectGroovePool();
@@ -248,7 +297,8 @@ ControlResult grooveApply(const QJsonObject& args)
 	const NoteSnapshot before = snapshotNotes(*clip);
 	const QJsonObject beforeState = grooveClipBefore(ref, *clip);
 	clip->addJournalCheckPoint();
-	applyGroove(clip->notes(), applied, strength, randomTicks, randomVelocity, seed);
+	const NoteVector targets = applyTargets(*clip, args);
+	applyGroove(targets, applied, strength, randomTicks, randomVelocity, seed);
 	// The notes moved, so the clip's own order (position, then key) has to be
 	// restored - the call note.move makes after it moves one note.
 	clip->rearrangeAllNotes();
@@ -274,17 +324,17 @@ ControlResult grooveApply(const QJsonObject& args)
 
 
 /*! 0.5.0 L07 quantise options: the notes a quantise moves - every note, or the selection
- *  ('scope'), and only those starting in 'start'..'end' when given. */
-NoteVector quantizeTargets(const MidiClip& clip, const QJsonObject& args)
+ *  ('scope'), and only those starting inside the window read by readQuantizeWindow. */
+NoteVector quantizeTargets(const MidiClip& clip, const QuantizeWindow& window)
 {
-	const bool selection = args.value(QStringLiteral("scope")).toString() == QStringLiteral("selection");
-	const int start = args.value(QStringLiteral("start")).toInt(0);
-	const int end = args.value(QStringLiteral("end")).toInt(std::numeric_limits<int>::max());
 	NoteVector out;
 	for (Note* note : clip.notes())
 	{
 		const int pos = note->pos().getTicks();
-		if ((!selection || note->selected()) && pos >= start && pos < end) { out.push_back(note); }
+		if ((!window.selection || note->selected()) && pos >= window.start && pos < window.end)
+		{
+			out.push_back(note);
+		}
 	}
 	return out;
 }
@@ -342,6 +392,10 @@ ControlResult grooveQuantize(const QJsonObject& args)
 	}
 	if (!readStrength(args, &options.strength, &error)) { return error; }
 	if (!readQuantizeMode(args, &options.mode, &error)) { return error; }
+	// The window, read BEFORE the checkpoint: a reversed one is a refusal, so it
+	// must not leave an undo step behind for an edit it never made.
+	QuantizeWindow window;
+	if (!readQuantizeWindow(args, &window, &error)) { return error; }
 	if (!readHumanise(args, options.grid, &options, &error)) { return error; }
 	// Like 'strength', a value that is not a number reads as -1 and is refused rather than read as 0.
 	const double swing = args.contains(QStringLiteral("swing")) ? args.value(QStringLiteral("swing")).toDouble(-1.0) : 0.0;
@@ -353,7 +407,7 @@ ControlResult grooveQuantize(const QJsonObject& args)
 	const NoteSnapshot before = snapshotNotes(*clip);
 	const QJsonObject beforeState = grooveClipBefore(ref, *clip);
 	clip->addJournalCheckPoint();
-	const NoteVector targets = quantizeTargets(*clip, args);
+	const NoteVector targets = quantizeTargets(*clip, window);
 	const std::vector<tick_t> steps = quantizeSteps(targets, options);
 	NoteTransform::quantizeNotes(targets, options);
 	applySwing(targets, steps, options.grid, swing);
@@ -394,11 +448,13 @@ void registerGrooveApply(ControlRegistry& registry)
 		"nothing left to do. 'random_ticks' (0..192, default 0) and 'random_velocity' "
 		"(0..200, default 0) add a jitter on top of the groove, drawn from each note's own "
 		"identity and 'seed', so the same call on the same notes reproduces the same take. "
-		"Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo "
+		"'scope' ('clip' default, or 'selection') limits the apply to the clip's selected "
+		"notes. Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo "
 		"restores every position and velocity.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("clip"), stringProperty()},
 		{QStringLiteral("name"), stringProperty()},
+		{QStringLiteral("scope"), enumProperty({QStringLiteral("clip"), QStringLiteral("selection")})},
 		{QStringLiteral("strength"), numberProperty()},
 		{QStringLiteral("random_ticks"), integerProperty(0, GrooveTemplate::MaxStepTicks)},
 		{QStringLiteral("random_velocity"), integerProperty(0, 200)},
@@ -436,7 +492,9 @@ void registerGrooveQuantize(ControlRegistry& registry)
 		"each note's own identity, so the SAME call on the same notes reproduces the same "
 		"take; and it is a jitter, so applying it again on top of itself rolls again rather "
 		"than being a no-op. 0.5.0: 'swing' (0..1) delays the notes on odd grid steps by up to half "
-		"a step; 'scope' (clip or selection) and 'start'/'end' (ticks) limit which notes move. "
+		"a step; 'scope' (clip or selection) and 'start'/'end' (ticks) limit which notes move, and a "
+		"window must be FORWARD ('end' greater than 'start') - a reversed or empty one is refused "
+		"rather than silently moving nothing. "
 		"Reversible through the ProjectJournal (MidiClip checkpoint).");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("clip"), stringProperty()},

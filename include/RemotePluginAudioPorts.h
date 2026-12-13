@@ -160,15 +160,22 @@ protected:
 		// Update the shared memory audio buffer in RemotePlugin
 		if (!m_buffers) { return; }
 
+		// The access table of a static configuration has exactly `inputs + outputs` entries, but the
+		// counts come from the remote client. Refuse a mismatch before the shared block is sized or
+		// the table is written (an assert compiles out and the loop below would write past the table).
+		if constexpr (settings.staticChannelCount())
+		{
+			if (channelsIn != settings.inputs || channelsOut != settings.outputs)
+			{
+				deactivateViews();
+				return;
+			}
+		}
+
 		SampleT* ptr = m_buffers->updateAudioBuffer(channelsIn, channelsOut, frames);
 		if (!ptr)
 		{
-			// Error occurred. Reset m_frames as well: initialized() is
-			// `m_frames != 0`, so a stale frame count would keep reporting the
-			// buffers as ACTIVE while m_insOuts is null, and the router's send
-			// would then dereference the null pointer table.
-			m_insOuts = nullptr;
-			m_frames = 0;
+			deactivateViews();
 			return;
 		}
 
@@ -177,12 +184,6 @@ protected:
 		if constexpr (!settings.staticChannelCount())
 		{
 			m_accessBuffer.resize(channels);
-		}
-		else
-		{
-			// If channel counts are known at compile time, they should never change
-			assert(channelsIn == settings.inputs);
-			assert(channelsOut == settings.outputs);
 		}
 
 		for (ch_cnt_t channel = 0; channel < channels; ++channel)
@@ -198,6 +199,15 @@ protected:
 	}
 
 private:
+	//! Reset m_frames as well as the table: initialized() is `m_frames != 0`, so a stale frame
+	//! count would keep reporting the buffers as ACTIVE while m_insOuts is null, and the router's
+	//! send would then dereference the null pointer table.
+	void deactivateViews()
+	{
+		m_insOuts = nullptr;
+		m_frames = 0;
+	}
+
 	// Views into RemotePlugin's shared memory buffer
 	detail::AccessBufferType<settings> m_accessBuffer;
 	SampleT** m_insOuts = nullptr;

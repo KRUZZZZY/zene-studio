@@ -162,14 +162,37 @@ void ProjectJournal::pruneSnapshots()
 	const int keep = capturing
 		? planPersist( stepSnapshots(), m_snapshotPolicy->keepSteps(), m_snapshotPolicy->keepBytes() ).saved
 		: 0;
+	// Whether a step ABOVE @a index still holds the very same capture (the same
+	// state, not a copy of it): dropping this step's reference would then free
+	// nothing at all.
+	const auto heldByNewerStep = [this]( int index ) {
+		for( int newer = index + 1; newer < m_undoCheckPoints.size(); ++newer )
+		{
+			if( m_undoCheckPoints.at( newer ).snapshot == m_undoCheckPoints.at( index ).snapshot ) { return true; }
+		}
+		return false;
+	};
 	// Everything below the newest `keep` steps loses its snapshot (the size is
 	// remembered so a save can say why); with persistence off, all of them -
 	// and then they were never available to a save at all.
 	for( int i = m_undoCheckPoints.size() - 1 - keep; i >= 0; --i )
 	{
 		CheckPoint & step = m_undoCheckPoints[i];
+		if( !capturing )
+		{
+			step.snapshot.reset();
+			step.snapshotBytes = -1;
+			continue;
+		}
+		// A state a NEWER step still holds is not this step's to drop, because it
+		// is the EARLIEST copy that a merge keeps (mergeCheckpointsFrom,
+		// coalesceTopStepIntoPrevious). One edit hands its single capture
+		// (m_pendingSnapshot) to every step it pushes, so pruning the first of
+		// those copies here left the one step the command merged into with no
+		// snapshot at all - a history the edit HAD captured and the save did not
+		// get, even though the bound had not freed a single byte by dropping it.
+		if( step.snapshot && heldByNewerStep( i ) ) { continue; }
 		step.snapshot.reset();
-		if( !capturing ) { step.snapshotBytes = -1; }
 	}
 }
 

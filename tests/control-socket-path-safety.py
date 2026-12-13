@@ -70,6 +70,7 @@ from control_socket_harness import (  # noqa: E402
     Timeout, Transcript, connect, finish, ok, start_instance, wait_ready,
 )
 from control_socket_flows import read_cap_refusal, read_pipelined_reply  # noqa: E402
+from control_socket_path_logging import quiet_refusal_case, quiet_stale_notice_case  # noqa: E402
 
 # A refusal is immediate (measured: exit 1 within a second); this bound is for the
 # PRE-FIX binary, which does not refuse at all and keeps running: the control run
@@ -435,11 +436,11 @@ def case_live_socket(binary):
     return outcome(name, problems)
 
 
-def case_exit_ownership(binary):
+def case_exit_ownership(binary, extra_env=None):
     """close() must not unlink a path it no longer owns (fuzz audit F1, the deletion half)."""
-    name = "a socket that replaced ours survives our clean exit"
+    name = "a socket that replaced ours survives our clean exit" + (" with Qt warnings muted" if extra_env else "")
     problems = Problems()
-    instance = start_instance(binary)
+    instance = start_instance(binary, extra_env=extra_env)
     try:
         path = instance.socket_path
         transcript = Transcript()
@@ -565,8 +566,11 @@ def main():
         case_symlink(binary),
         case_live_socket(binary),
         case_exit_ownership(binary),
+        case_exit_ownership(binary, extra_env={"QT_LOGGING_RULES": "default.warning=false"}),
         case_request_line_cap(binary),
         case_large_reply_to_a_slow_peer(binary),
+        quiet_refusal_case(sys.modules[__name__], binary),
+        quiet_stale_notice_case(sys.modules[__name__], binary),
     ])
 
 

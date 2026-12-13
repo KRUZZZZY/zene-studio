@@ -33,9 +33,12 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QKeySequence>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QAction>
+#include <QMainWindow>
 #include <QMenu>
 #include <QPointer>
 #include <QSpinBox>
@@ -44,6 +47,7 @@
 #include "ControlRegistry.h"
 #include "DrumRackPanel.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "TrackFolderMenu.h"
 
@@ -83,6 +87,16 @@ DrumRackPanel* openPanel()
 		if (auto* panel = qobject_cast<DrumRackPanel*>(widget); panel != nullptr && panel->isVisible()) { return panel; }
 	}
 	return nullptr;
+}
+
+//! Closes a panel a failed case left open, so the next case opens its own.
+void closeOpenPanels()
+{
+	while (DrumRackPanel* panel = openPanel())
+	{
+		panel->close();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	}
 }
 
 //! Type @a text into @a widget as a person does: select what is there, type, press Return.
@@ -141,6 +155,54 @@ void saveShotIfAsked(DrumRackPanel* panel)
 	qInfo() << "captured the pad panel with its own grab() (no active window on this platform):" << path;
 	QVERIFY(panel->grab().save(path, "PNG"));
 }
+
+//! Makes @a window the active window, as a file dialog's close can leave another one.
+void takeActivation(QWidget* window)
+{
+	window->show();
+	window->raise();
+	window->activateWindow();
+	QCoreApplication::processEvents();
+}
+
+//! A sample chooser that first activates @a other (what the dialog's close does), then answers @a file.
+std::function<QString(QWidget*)> answerAfterTakingActivation(QWidget* other, const QString& file)
+{
+	return [other, file](QWidget*) {
+		takeActivation(other);
+		return file;
+	};
+}
+
+//! A main window carrying the application-wide Undo action as MainWindow's Edit menu does
+//! (Qt::ApplicationShortcut, installed with addAction), and a one-pad drum rack whose pad panel is
+//! opened on it as the Folder menu opens it in a session with a main window.
+struct HostedRack
+{
+	explicit HostedRack(const QString& name)
+	{
+		auto* undo = new QAction(&host);
+		undo->setShortcut(QKeySequence(QKeySequence::Undo));
+		undo->setShortcutContext(Qt::ApplicationShortcut);
+		QObject::connect(undo, &QAction::triggered, &host, [] { run(QStringLiteral("control.undo")); });
+		host.addAction(undo);
+		host.show();
+		const ControlResult made = run(QStringLiteral("track.drum_rack"), {{QStringLiteral("name"), name},
+			{QStringLiteral("pads"), QJsonArray{QJsonObject{{QStringLiteral("sample"), sample("bassdrum01.ogg")}}}}});
+		folder = made.result.value(QStringLiteral("folder")).toString();
+		if (!made.ok) { return; }
+		panel = showDrumRackPanel(&host, folder);
+	}
+
+	QJsonArray pads() const
+	{
+		return run(QStringLiteral("track.drum_rack_get_state"), {{QStringLiteral("track"), folder}}).result.value(QStringLiteral("pads")).toArray();
+	}
+
+	QMainWindow host;
+	QString folder;
+	DrumRackPanel* panel = nullptr;
+};
 
 } // namespace
 
@@ -332,6 +394,46 @@ private slots:
 		panel->close();
 	}
 
+	//! gui-1203: Effects > Add Effect on the kick pad and then on the snare pad, the panel closed, then the call
+	//! Ctrl+Z makes (ProjectJournal::undo): the snare's effect goes, the kick's stays; a second undo takes the kick's.
+	void ctrlZTakesBackThePadEffectsOneAtATime()
+	{
+		const ControlResult made = run(QStringLiteral("track.drum_rack"), {{QStringLiteral("name"), QStringLiteral("Undo")},
+			{QStringLiteral("pads"), QJsonArray{QJsonObject{{QStringLiteral("sample"), sample("bassdrum01.ogg")}},
+				QJsonObject{{QStringLiteral("sample"), sample("snare01.ogg")}}}}});
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		const QString folder = made.result.value(QStringLiteral("folder")).toString();
+		const auto chainSize = [folder](int pad) {
+			return run(QStringLiteral("track.drum_rack_get_state"), {{QStringLiteral("track"), folder}}).result
+				.value(QStringLiteral("pads")).toArray().at(pad).toObject().value(QStringLiteral("chain")).toArray().size();
+		};
+		const QString amplifier = effectDisplayName(QStringLiteral("amplifier"));
+		QVERIFY2(!amplifier.isEmpty(), "the build lists no amplifier module");
+
+		QMenu menu;
+		addTrackFolderMenu(&menu, Engine::getSong()->findTrackById(folder.section(QLatin1Char('-'), 1).toInt()));
+		actionIn(&menu, QObject::tr("Drum Rack Pads..."))->trigger();
+		DrumRackPanel* panel = openPanel();
+		QVERIFY(panel != nullptr);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY2(journal->isJournalling(), "the journal is not recording while the panel is open");
+		const int before = journal->undoDepth();
+		actionIn(panel->effectsButton(0)->menu(), amplifier)->trigger();
+		actionIn(panel->effectsButton(1)->menu(), amplifier)->trigger();
+		QCOMPARE(chainSize(0), 1);
+		QCOMPARE(chainSize(1), 1);
+		QVERIFY2(journal->undoDepth() > before, "the effect adds left no undo step");
+		panel->close();
+
+		journal->undo();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(chainSize(1), 0);
+		QCOMPARE(chainSize(0), 1);
+		journal->undo();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(chainSize(0), 0);
+	}
+
 	//! gui-1202: every success line of this panel reads the control's own action - the sweep saw
 	//! "track.drum_rack_pad_add: done" and "plugin.load: done" after adding a pad and an effect.
 	void theStatusLineNamesTheActionNotTheCommand()
@@ -380,6 +482,65 @@ private slots:
 		QVERIFY2(panel->statusText().contains(QStringLiteral("no sample file")), qPrintable(panel->statusText()));
 		QVERIFY2(!panel->statusText().contains(QStringLiteral(": done")), qPrintable(panel->statusText()));
 		panel->close();
+	}
+
+	//! gui-1211: the sample question can take the window activation away (a file dialog that closes
+	//! and hands it to nothing, or to a window behind the panel), and the application-wide Undo
+	//! shortcut is answered only while the panel - or some window of the application - is active.
+	//! The test does not activate the panel: the chooser seam activates ANOTHER window, as the
+	//! dialog's close can, and the panel must come back active, chosen or cancelled, so that
+	//! Ctrl+Z (MainWindow's Undo, installed here on the host) removes exactly the last pad.
+	void padAddKeepsThePanelActiveSoCtrlZRemovesTheLastPad()
+	{
+		closeOpenPanels();
+		HostedRack rack(QStringLiteral("KeysActive"));
+		QVERIFY2(!rack.folder.isEmpty(), "the drum rack was not made");
+		QVERIFY(rack.panel != nullptr);
+		QWidget other;
+		other.setWindowTitle(QStringLiteral("not the panel"));
+		takeActivation(&other);
+		QVERIFY2(QApplication::activeWindow() == &other, "the seam must really take the activation");
+
+		DrumRackPanel::setSampleChooser(answerAfterTakingActivation(&other, QString()));
+		QTest::mouseClick(rack.panel->addButton(), Qt::LeftButton);
+		QCoreApplication::processEvents();  // the window system's activation events, delivered
+		QCOMPARE(QApplication::activeWindow(), static_cast<QWidget*>(rack.panel));
+		QCOMPARE(rack.pads().size(), 1);
+
+		takeActivation(&other);
+		DrumRackPanel::setSampleChooser(answerAfterTakingActivation(&other, sample("snare01.ogg")));
+		QTest::mouseClick(rack.panel->addButton(), Qt::LeftButton);
+		QCoreApplication::processEvents();  // the window system's activation events, delivered
+		QCOMPARE(QApplication::activeWindow(), static_cast<QWidget*>(rack.panel));
+		QCOMPARE(rack.pads().size(), 2);
+
+		QTest::keyClick(QApplication::activeWindow(), Qt::Key_Z, Qt::ControlModifier);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		rack.panel->refresh();
+		QCOMPARE(rack.pads().size(), 1);
+		QCOMPARE(rack.panel->rowCount(), 1);
+		saveShotIfAsked(rack.panel);
+		rack.panel->close();
+	}
+
+	//! gui-1211: closing the panel hands the activation to the main window it belongs to, so the
+	//! Ctrl+Z that follows is answered by the main window's Undo and removes exactly the last pad.
+	void closingThePanelHandsTheActivationToTheMainWindow()
+	{
+		closeOpenPanels();
+		HostedRack rack(QStringLiteral("KeysClose"));
+		QVERIFY2(!rack.folder.isEmpty(), "the drum rack was not made");
+		QVERIFY(rack.panel != nullptr);
+		DrumRackPanel::setSampleChooser([](QWidget*) { return sample("snare01.ogg"); });
+		QTest::mouseClick(rack.panel->addButton(), Qt::LeftButton);
+		QCOMPARE(rack.pads().size(), 2);
+
+		rack.panel->close();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCoreApplication::processEvents();  // the window system's activation events, delivered
+		QCOMPARE(QApplication::activeWindow(), static_cast<QWidget*>(&rack.host));
+		QTest::keyClick(QApplication::activeWindow(), Qt::Key_Z, Qt::ControlModifier);
+		QCOMPARE(rack.pads().size(), 1);
 	}
 };
 
