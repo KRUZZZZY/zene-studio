@@ -202,6 +202,55 @@ private slots:
 		QCOMPARE(ScriptEngine::parseVersionHeader("print(1)"), QString());
 	}
 
+	//! cluster new-p12-230: a `--! ...-api` line inside a Lua string literal is
+	//! string CONTENT, not a header - the parser must not mistake it for one.
+	//! The real header still parses from the leading comment area, before any
+	//! code; a code-first script whose only "header" lives in a string declares
+	//! no version (and the loader must refuse it, not honour the string).
+	void versionHeaderIgnoresStringContents()
+	{
+		using namespace lmms;
+		// The reported shape: valid leading header, then a long string whose
+		// second line looks like a 9.0 header. The regex matched the string
+		// line first (Multiline ^) and the loader rejected the script.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("--! zene-api 0.1\nlocal s = [[\n--! zene-api 9.0\n]]\n")),
+			QStringLiteral("0.1"));
+		// A code-first script: the string is the only candidate, so no header.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("local s = [[\n--! zene-api 9.0\n]]\nprint(s)\n")),
+			QString());
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("local s = [==[\n--! lmms-api 9.0\n]==]\n")),
+			QString());
+		// A header line after code still declares (placement outside strings
+		// is unchanged by this fix); only string contents are excluded.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("print(1)\n--! zene-api 9.0\n")), QStringLiteral("9.0"));
+		// Comments and blank lines before the header are the leading area:
+		// the header still parses there.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("-- a comment\n\n--! zene-api 0.2\nprint(1)\n")),
+			QStringLiteral("0.2"));
+		// Inside a block COMMENT the line is still comment text: it declares.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("--[[ block\n--! zene-api 9.0\n]]\n--! zene-api 0.1\n")),
+			QStringLiteral("9.0"));
+		// runFile integration: the string-contents case must RUN, not be
+		// refused as requiring API 9.0.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("string-header.lua"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		file.write(QStringLiteral("--! zene-api %1\nlocal s = [[\n--! zene-api 9.0\n]]\nprint('string header script ran')\n")
+			.arg(QString::fromLatin1(ZENE_LUA_API_MAJOR_MINOR_STRING)).toUtf8());
+		file.close();
+		QString error;
+		QCOMPARE(int(ScriptEngine::instance()->runFile(path, &error)), int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+	}
+
 	// --- G1: engine runs a script, output observed via LuaLog ---
 
 	void testHelloScript()
