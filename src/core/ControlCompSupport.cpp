@@ -73,7 +73,16 @@ bool slipAccepted(const Track* track, int srcpos, ControlResult* error)
 		return false;
 	}
 	// 0.5.0 E2: a slip sounds on an AUDIO take only; a MIDI take is gated per note and has no slipped read.
-	if (srcpos != 0 && track != nullptr && track->type() != Track::Type::Sample)
+	// Cluster new-p22-92: a request that names no track has no audio read either. It is refused with the
+	// rest instead of skipping the check - the rule is about the sample track the slip plays on, so the
+	// absence of that track cannot satisfy it.
+	if (srcpos != 0 && track == nullptr)
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a slip ('srcpos' %1) plays on an audio "
+			"track's takes only; none was given").arg(srcpos));
+		return false;
+	}
+	if (srcpos != 0 && track->type() != Track::Type::Sample)
 	{
 		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a slip ('srcpos' %1) plays on an audio "
 			"track's takes only; %2 is not one, and its takes are comped by note").arg(srcpos).arg(trackIdOf(track)));
