@@ -5514,6 +5514,15 @@ if(LMMS_HAVE_GIG AND PART_C_GIG_FILE AND NOT WIN32)
 	set_tests_properties(GigPlayerReportsAFailedOpen PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+# Cluster new-p10-163: the random dimension selects from its zone count, not
+# its bit width. Registered only where the module is built and a test host
+# can load it, the same condition as the slot itself.
+if(LMMS_HAVE_GIG AND PART_C_GIG_FILE AND NOT WIN32)
+	add_test(NAME GigPlayerRandomDimension
+		COMMAND PluginPortsMigrationTest gigplayerRandomDimensionUsesZoneCount)
+	set_tests_properties(GigPlayerRandomDimension PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 # Cluster new-p9-326: the focused OpulenZ held-note regression. It runs in the
 # PluginPortsMigrationTest executable (the plugin-module host it needs lives
 # there), so the registration is a second ctest entry over the same binary.

@@ -1220,6 +1220,7 @@ private slots:
 	void sf2DialogRejectsAFilteredOutProgram();
 	void gigPatchDialogPreviewsSelectedProgram();
 	void gigKeyboardDimensionUsesPressedKey();
+	void gigplayerRandomDimensionUsesZoneCount();
 	void rmsHelperCopiesHaveIndependentBuffers();
 	void sf2FailureTestChecksPluginModuleHostBeforeLoading();
 	void sf2FailedLoadPreservesCurrentFontAndSource();
@@ -7826,6 +7827,90 @@ void PluginPortsMigrationTest::gigKeyboardDimensionUsesPressedKey()
 	QVERIFY2(lowKeyPeak > 1e-4f, "keyboard-dimension fixture zone zero did not render");
 	QVERIFY2(highKeyPeak < 1e-6f,
 		"high note used zone zero instead of its keyboard dimension zone");
+#endif
+}
+
+
+//! A random dimension has to select from its zones, not from its bit width.
+//!
+//! libgig's dimension definition carries both: `bits` is the width that
+//! encodes the zones (3 bits encode 8 zones) and `zones` is the zone count
+//! itself (dimension_def_t in gig.h). The random-dimension fixture declares
+//! 3 bits / 8 zones, with zones 0-2 silent and zones 3-7 at a constant
+//! level. The player's LCG starts from a fixed seed, so the zones it picks
+//! for successive notes are deterministic: with the zone count it reaches
+//! zones 3-7 within a few notes, with the bit width it can only ever pick
+//! 0-2 and every note is silent. Playing 32 notes therefore separates the
+//! two: any audible energy proves a zone at or above the bit width was
+//! selected, and total silence proves only zones 0-2 were reachable.
+void PluginPortsMigrationTest::gigplayerRandomDimensionUsesZoneCount()
+{
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+
+	const QString gigFile = QDir{QString{QT_TESTCASE_SOURCEDIR}}
+		.filePath(QStringLiteral("data/gigproof/random-dimension.gig"));
+	QVERIFY2(QFileInfo::exists(gigFile), qPrintable(gigFile));
+
+	partc::prepareInstrumentEnvironment("gigplayer");
+	auto* track = new lmms::InstrumentTrack(lmms::Engine::getSong());
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track, nullptr));
+	QVERIFY(instrument != nullptr);
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("instrument"));
+	QDomElement saved = instrument->saveState(doc, root);
+	saved.setAttribute(QStringLiteral("src"), gigFile);
+	saved.setAttribute(QStringLiteral("patch"), QStringLiteral("0"));
+	saved.setAttribute(QStringLiteral("bank"), QStringLiteral("0"));
+	instrument->restoreState(saved);
+
+	constexpr int Notes = 32;
+	constexpr int Periods = 4;
+	const auto frames = lmms::Engine::audioEngine()->framesPerPeriod();
+	lmms::InstrumentTrack* instrumentTrack = instrument->instrumentTrack();
+	const lmms::Note note{lmms::TimePos{static_cast<lmms::tick_t>(frames * Periods)},
+		lmms::TimePos{0}, lmms::DefaultKey};
+
+	std::vector<lmms::NotePlayHandle*> handles;
+	for (int i = 0; i < Notes; ++i)
+	{
+		handles.push_back(lmms::NotePlayHandleManager::acquire(
+			instrumentTrack, 0, frames * Periods, note));
+	}
+
+	std::vector<lmms::SampleFrame> data(static_cast<std::size_t>(frames));
+	double energy = 0.0;
+	for (int period = 0; period < Periods; ++period)
+	{
+		std::fill(data.begin(), data.end(), lmms::SampleFrame{0.0f, 0.0f});
+		const std::span<lmms::SampleFrame> span{data};
+		if (period == 0)
+		{
+			for (auto* handle : handles) { instrument->playNote(handle, span); }
+		}
+		instrument->play(span);
+		for (const auto& frame : data)
+		{
+			energy += std::fabs(frame.left()) + std::fabs(frame.right());
+		}
+	}
+
+	for (auto* handle : handles) { lmms::NotePlayHandleManager::release(handle); }
+	delete instrument;
+	delete track;
+
+	QVERIFY2(energy > 1e-4,
+		qPrintable(QString{"no note reached a random zone at or above the bit width: "
+			"32 notes rendered %1 in total, so the random fraction was multiplied "
+			"by the 3-bit width instead of the 8-zone count and only the silent "
+			"zones 0-2 were ever selected"}
+			.arg(energy, 0, 'g', 8)));
 #endif
 }
 
