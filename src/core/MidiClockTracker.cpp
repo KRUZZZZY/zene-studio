@@ -199,7 +199,12 @@ void MidiClockTracker::received(MidiClockMessage message, quint32 value,
 		// a caller never reads a tempo from a clock that has stopped.
 		case MidiClockMessage::Stop: { unlock(); return; }
 		case MidiClockMessage::SongPosition: { m_songPosition.store(static_cast<int>(value)); return; }
-		case MidiClockMessage::TimeCode: { m_timeCode.store(static_cast<int>(value)); return; }
+		// BUG 11 (new-p10-243): an F1 data byte is not the quarter-frame value.
+		// Bits 4-6 name the frame part and bits 0-3 are the value, which is what
+		// lastTimeCode() is documented as (include/MidiClock.h) and what a caller
+		// reassembling a time code needs; storing the whole byte reported 37 for
+		// the quarter frame 0x25.
+		case MidiClockMessage::TimeCode: { m_timeCode.store(static_cast<int>(value & 0x0F)); return; }
 		case MidiClockMessage::Clock:
 		case MidiClockMessage::None: { return; }
 	}

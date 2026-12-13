@@ -142,8 +142,9 @@ public:
 
 	//! One clock pulse (0xF8) observed at \a timestampNs on a monotonic clock.
 	void pulse(quint64 timestampNs) noexcept;
-	//! Any other clock-family message, with its payload (SPP beats / an MTC
-	//! quarter-frame nibble; ignored for the one-byte messages).
+	//! Any other clock-family message, with its payload (SPP beats / an F1 data
+	//! byte, whose low nibble is the quarter-frame value and whose bits 4-6 name
+	//! the frame part; ignored for the one-byte messages).
 	void received(MidiClockMessage message, quint32 value, quint64 timestampNs) noexcept;
 	//! Age the tracker against \a timestampNs; the audio period calls this so a
 	//! clock that simply STOPS arriving loses its lock.
