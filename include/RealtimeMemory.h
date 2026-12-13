@@ -103,6 +103,20 @@ LMMS_EXPORT void addRegion(const void* address, std::size_t size);
  *  start of a render or worker thread, never per period. Does nothing before apply() or in None mode. */
 LMMS_EXPORT void lockCurrentThreadStack();
 
+/*! gui-1211: the SCHED_FIFO priority a render or worker thread asks for: the middle of the realtime range
+ *  [@a lowest, @a highest], @a levelsAboveMiddle higher (the pool's workers ask for one more than the render
+ *  thread, so a worker holding a job can never be kept off a core by the render thread spinning on it), kept inside the
+ *  range and below a finite, non-zero RLIMIT_RTPRIO soft limit (@a limit, with @a unlimited set for RLIM_INFINITY).
+ *  Pure, so the choice is tested without a kernel. */
+LMMS_EXPORT int realtimePriorityFor(int lowest, int highest, std::uint64_t limit, bool unlimited, int levelsAboveMiddle);
+
+/*! gui-1211: puts the CALLING thread in the realtime class where the OS permits it: SCHED_FIFO, else SCHED_RR,
+ *  at realtimePriorityFor() of the host's range and RLIMIT_RTPRIO. QThread::setPriority / start(priority) only
+ *  record a request on Linux and leave an unprivileged thread in the timesharing class, so the render thread and
+ *  the worker pool call this themselves, once, at thread start, never per period. Where no realtime class is
+ *  permitted, and off Linux, the thread keeps its class. Returns whether a realtime class was applied. */
+LMMS_EXPORT bool raiseCurrentThreadToRealtime(int levelsAboveMiddle = 0) noexcept;
+
 //! "all", "render buffers only (limit N MB)" or "none".
 LMMS_EXPORT QString summaryText(const Result& result);
 
