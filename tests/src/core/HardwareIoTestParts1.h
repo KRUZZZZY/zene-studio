@@ -267,6 +267,13 @@ void HardwareIoTest::oversizedInsertLatencyIsRefusedAndKeepsTheCurrentFigure() {
 	QVERIFY(ok(QStringLiteral("mixer.hardware_insert"),
 		{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("latency_frames"), -2}}));
 	QCOMPARE(insert.settings().latencyOverride, -1);
+	// An oversized negative (below INT_MIN) takes the same sentinel path, never an overflow cast.
+	QVERIFY(ok(QStringLiteral("mixer.hardware_insert"),
+		{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("latency_frames"), 300}}));
+	QVERIFY(ok(QStringLiteral("mixer.hardware_insert"),
+		{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("latency_frames"), -2147483649.0}}));
+	QCOMPARE(insert.settings().latencyOverride, -1);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 }
