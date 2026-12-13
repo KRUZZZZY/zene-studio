@@ -256,7 +256,10 @@ SampleClip* CrossfadeEditorDialog::inClip() const { return m_in.data(); }
 int CrossfadeEditorDialog::overlap() const
 {
 	if (m_out.isNull() || m_in.isNull()) { return 0; }
-	return std::max(0, std::min(m_out->endPosition().getTicks(), m_in->endPosition().getTicks()) - m_in->startPosition().getTicks());
+	// The ticks the two clips share: the later start to the earlier end, whichever order they were handed in (the
+	// same span clip.crossfade computes for this pair).
+	return std::max(0, std::min(m_out->endPosition().getTicks(), m_in->endPosition().getTicks())
+		- std::max(m_out->startPosition().getTicks(), m_in->startPosition().getTicks()));
 }
 
 CrossfadeSide CrossfadeEditorDialog::outSide() const { return {m_outLength->value(), shapeOf(m_outShape)}; }
