@@ -366,6 +366,21 @@ private:
 	int m_fd = -1;
 };
 
+//! Take \p lock for \p nativePath, then classify the path again under it
+//! (mayBindPath): the verdict an earlier, unlocked classification reached may
+//! be stale by now. False with \p kind / \p message set when the lock cannot
+//! be taken (refused) or the path no longer may be bound.
+bool lockAndReclassify(const QString& path, const char* nativePath, StartupLock* lock,
+	bool* unlinkStale, ControlErrorKind* kind, QString* message)
+{
+	if (!lock->acquire(QByteArray(nativePath), message))
+	{
+		*kind = ControlErrorKind::Refused;
+		return false;
+	}
+	return mayBindPath(path, nativePath, unlinkStale, kind, message);
+}
+
 } // namespace
 #endif
 
@@ -488,13 +503,10 @@ bool ControlServer::listen(const QString& path, QString* error)
 	// the start-up lock from here to listen() and classify AGAIN under it:
 	// that second verdict is the one acted on (cluster 5012).
 	StartupLock startupLock;
-	QString lockError;
-	if (!startupLock.acquire(nativePath, &lockError)) { return fail(ControlErrorKind::Refused, lockError); }
-	if (!mayBindPath(path, nativePath.constData(), &unlinkStale, &refusalKind, &refusal))
+	if (!lockAndReclassify(path, nativePath.constData(), &startupLock, &unlinkStale, &refusalKind, &refusal))
 	{
 		return fail(refusalKind, refusal);
 	}
-
 #ifdef LMMS_TESTING
 	// Cluster 5012 seam: the window between the stale classification above and
 	// the removal in openBoundSocket(), where a competing starter lands.
