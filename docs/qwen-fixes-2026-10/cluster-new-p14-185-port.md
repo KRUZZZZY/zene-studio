@@ -57,7 +57,7 @@ The product patch was saved with `git diff HEAD~1 HEAD -- src/core/MixerStrip.cp
 
 ## Gates
 
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT=0 — see logs/gates.log.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT=0, RESULT: PASS (logs/gates2.log; an earlier run failed only on file-length for the test file, now moved).
 
 ## Self-check
 
