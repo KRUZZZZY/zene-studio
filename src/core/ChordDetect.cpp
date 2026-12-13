@@ -27,6 +27,8 @@
 #include "ChordDetect.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 
 #include "ChordVocabulary.h"
 
@@ -71,26 +73,36 @@ struct Slice
 
 /*! Collects the slice beginning at \a from and returns the index of the first
  *  note it did NOT take. Split out of detectChords() so one function does not
- *  carry both the grouping and the naming (Gate 4's complexity ratchet). */
+ *  carry both the grouping and the naming (Gate 4's complexity ratchet).
+ *
+ *  A position is a SIGNED tick, and the two ends of that range are 4294967295
+ *  ticks apart - a distance tick_t cannot hold. The window comparison and the
+ *  slice's span are therefore computed in 64 bits: in tick_t the difference
+ *  wraps to a negative number and a note four billion ticks away is taken into
+ *  the slice as if it sounded with the first one. The reported span is a
+ *  tick_t, so a span past its maximum is pinned there rather than wrapped. */
 std::size_t collectSlice(const std::vector<const Note*>& ordered, std::size_t from,
 	tick_t window, Slice* out)
 {
 	out->pos = ordered[from]->pos().getTicks();
-	tick_t end = out->pos;
+	std::int64_t end = out->pos;
 	out->bass = ordered[from]->key();
 	std::size_t next = from;
-	while (next < ordered.size() && ordered[next]->pos().getTicks() - out->pos <= window)
+	while (next < ordered.size()
+		&& static_cast<std::int64_t>(ordered[next]->pos().getTicks()) - out->pos
+			<= static_cast<std::int64_t>(window))
 	{
 		const Note* note = ordered[next];
 		++out->notes;
 		out->bass = std::min(out->bass, note->key());
-		const tick_t noteEnd = note->pos().getTicks()
+		const std::int64_t noteEnd = static_cast<std::int64_t>(note->pos().getTicks())
 			+ std::max<tick_t>(1, note->length().getTicks());
 		end = std::max(end, noteEnd);
 		out->classes.push_back(ChordVocabulary::pitchClassOf(note->key()));
 		++next;
 	}
-	out->length = end - out->pos;
+	out->length = static_cast<tick_t>(std::min<std::int64_t>(end - out->pos,
+		std::numeric_limits<tick_t>::max()));
 	return next;
 }
 
