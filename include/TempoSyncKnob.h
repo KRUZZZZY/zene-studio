@@ -101,6 +101,10 @@ private:
 
 	QPointer<MeterDialog> m_custom;
 
+	//! The model modelChanged() last bound this knob's signals to, so rebinding or
+	//! detaching can disconnect sliderMoved -> disableSync() from the previous model.
+	QPointer<TempoSyncKnobModel> m_boundModel;
+
 } ;
 
 

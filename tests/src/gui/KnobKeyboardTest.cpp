@@ -330,6 +330,74 @@ private slots:
 		QCOMPARE(editor.syncDescription(), QStringLiteral("Synced to Quarter Note"));
 	}
 
+	//! cluster new-p15-220: rebinding the editor from one model to another must drop the
+	//! sliderMoved -> disableSync() connection to the old model. Moving the slider (a real
+	//! Right-arrow key step, which emits sliderMoved) disables sync on the bound model only;
+	//! the old model, still alive, keeps its sync. Detaching must drop the connection too.
+	void aReboundTempoSyncBarModelEditorDoesNotDisableSyncOnItsOldModel()
+	{
+		TempoSyncKnobModel first(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncKnobModel second(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncBarModelEditor editor(QStringLiteral("Time"), &first);
+		editor.resize(240, 32);
+		editor.show();
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&editor, Qt::Key_Right);  // normal path: sliderMoved disables sync
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::None);
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		editor.setModel(&second);  // rebind: first is no longer the editor's model
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&editor, Qt::Key_Right);
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::None);
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+
+		if (qEnvironmentVariableIsSet("ZENE_PROOF_SCREENSHOT"))
+		{
+			QVERIFY(editor.grab().save(qEnvironmentVariable("ZENE_PROOF_SCREENSHOT")));
+		}
+
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		qtWarnings.clear();
+		const auto oldHandler = qInstallMessageHandler(collectQtWarning);
+		editor.setModel(nullptr);  // detach: no model may receive disableSync() any more
+		qInstallMessageHandler(oldHandler);
+		QVERIFY(QMetaObject::invokeMethod(&editor, "sliderMoved", Qt::DirectConnection, Q_ARG(float, 42.f)));
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+	}
+
+	//! The knob sibling of the bar editor binds the same two connections in modelChanged();
+	//! the same rebind/detach rule must hold there.
+	void aReboundTempoSyncKnobDoesNotDisableSyncOnItsOldModel()
+	{
+		TempoSyncKnobModel first(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncKnobModel second(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncKnob knob(KnobType::Bright26);
+		knob.setModel(&first);
+		knob.show();
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&knob, Qt::Key_Right);  // normal path: sliderMoved disables sync
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::None);
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		knob.setModel(&second);  // rebind: first is no longer the knob's model
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&knob, Qt::Key_Right);
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::None);
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		qtWarnings.clear();
+		const auto oldHandler = qInstallMessageHandler(collectQtWarning);
+		knob.setModel(nullptr);  // detach: no model may receive disableSync() any more
+		qInstallMessageHandler(oldHandler);
+		QVERIFY(QMetaObject::invokeMethod(&knob, "sliderMoved", Qt::DirectConnection, Q_ARG(float, 42.f)));
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+	}
+
 	//! cluster new-p21-214: LfoControllerDialog::modelChanged() dereferenced the result of
 	//! castModel<LfoController>() at once, for every knob and button group. ModelView::setModel()
 	//! calls modelChanged() for whatever it is handed, so a detached model crashed the dialog.
