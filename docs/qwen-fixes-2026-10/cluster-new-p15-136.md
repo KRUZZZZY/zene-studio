@@ -40,19 +40,26 @@ per-operation zeroing (max(0.5,0)=0.5), so it cannot be the regression test; the
 discriminate. Deterministic: literal formulas through compileFormula/evaluateFormula, no
 clock, sleep or thread.
 
-Commands and EXIT codes (logs in .../runs/new-p15-136.r1/logs/):
+Commands and EXIT codes (logs in .../runs/new-p15-136.r1/logs/; numbered logs 17-20 are this
+session's independent re-verification of the earlier session's committed fix):
 - build-1-red.log: cmake --build build --target ModulatorToolsTest -j4 -> EXIT=0
 - test-1-red.log: ctest -R ModulatorToolsTest --output-on-failure (from build/tests) -> EXIT=8
-  (FAIL! nonFiniteIntermediatesReadAsZeroBeforeMinMax; Totals 11 passed, 1 failed)
+  (FAIL! nonFiniteIntermediatesReadAsZeroBeforeMinMax)
 - build-2-green.log -> EXIT=0; test-2-green.log -> EXIT=0 (all ModulatorToolsTest pass)
 - Step 4b (final helper form): git diff 7c6da9819d -- src/core/ModulationFormula.cpp >
   logs/fix.patch (DIFF_EXIT=0); git apply -R logs/fix.patch -> APPLY_R_EXIT=0; rebuilt
   (build-14-reverted.log EXIT=0); test-13-reverted-red.log -> EXIT=1 (FAIL!
-  nonFiniteIntermediates...; Totals 11 passed, 1 failed). Then git apply logs/fix.patch ->
-  APPLY_EXIT=0; rebuilt (build-15-restored.log EXIT=0); test-14-restored-green.log -> EXIT=0.
+  nonFiniteIntermediates...). Then git apply logs/fix.patch -> APPLY_EXIT=0; rebuilt
+  (build-15-restored.log EXIT=0); test-14-restored-green.log -> EXIT=0.
   The test therefore fails without the product change and passes with it.
+- This session re-run: build-17-green.log (rebuild with fix) EXIT=0; test-15-green-rerun.log
+  ctest -R ModulatorToolsTest (from build/tests) EXIT=0. Then git apply -R logs/fix.patch
+  (APPLY_R_EXIT=0; only src/core/ModulationFormula.cpp modified), build-18-reverted.log
+  EXIT=0, test-16-reverted-red.log EXIT=8 (test failed on the reverted binary). Then
+  git apply logs/fix.patch (APPLY_EXIT=0), build-19-restored.log EXIT=0,
+  test-17-restored-green.log EXIT=0, build-20-zene.log (target zene) EXIT=0.
 - feature_check.py -> EXIT=0, RESULT: PASS (fork-sources, complexities, file-length all PASS;
-  no FAIL lines). Saved in feature-check.log.
+  no FAIL lines). Saved in feature-check.log / feature-check-3.log.
 - submit_check.py -> see Self-check below.
 
 Realtime/undo: evaluateFormula is audio-thread noexcept code (include/ModulationFormula.h:77);
@@ -61,9 +68,19 @@ added; undo/serialization untouched (formula text recompiled on load).
 
 ## Self-check
 - REAL with evidence: contract at include/ModulationFormula.h:47-48 vs evaluator at
-  src/core/ModulationFormula.cpp:73-75,285,289,292 (pre-fix lines).
-- Regression test fails without the fix (EXIT=8, test-1-red/build-3) and passes with it
-  (EXIT=0, test-2/test-4). No skips, sleeps, or wall-clock dependence.
+  src/core/ModulationFormula.cpp:73-75,285,289,292 (pre-fix lines). This session re-read
+  include/ModulationFormula.h:47-48, src/core/ModulationFormula.cpp:271-297 and the sole
+  production caller src/core/ModulationLayer.cpp:353 (fff grep for evaluateFormula:
+  definition, ModulationLayer.cpp:353, test helper only).
+- The regression test FAILS with the product change reverted and PASSES with it:
+  this session, `git apply -R logs/fix.patch` -> APPLY_R_EXIT=0, rebuild EXIT=0,
+  ctest EXIT=8 (test-16-reverted-red.log); `git apply logs/fix.patch` -> APPLY_EXIT=0,
+  rebuild EXIT=0, ctest EXIT=0 (test-17-restored-green.log).
+- Deterministic: no wall-clock timing, sleeps or races. The test compiles literal
+  formula strings through compileFormula and evaluates them via evaluateFormula with
+  fixed phase/cycles arguments (seam: the existing value() helper at
+  tests/src/core/ModulatorToolsTest.cpp:56-62); pow NaN/Inf are platform-deterministic
+  IEEE results, not races or clocks.
 - Fix at the cause, at the single dispatch in evaluateFormula; covers binary and unary results,
   hence min/max, pow, and all siblings. No enum/table reordering.
 - No collateral damage: final-only clamp unchanged; existing div-by-zero assertion
@@ -71,4 +88,5 @@ added; undo/serialization untouched (formula text recompiled on load).
   format unchanged.
 - Registration: no new files; tests/src/core/ModulatorToolsTest.cpp and
   src/core/ModulationFormula.cpp were already registered (feature_check fork-sources PASS).
-- submit_check.py result: see run output in the session log (filled from the actual run).
+- submit_check.py result: see run output in the session log, and this session's re-run
+  (submit-check after the report refresh).
