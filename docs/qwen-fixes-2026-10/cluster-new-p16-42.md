@@ -87,6 +87,34 @@ Gates:
 
 ## Self-check
 
+- Red/green proof: with the product fix reverted (`git apply -R fix.patch`, rebuild) the
+  new test FAILS, ctest EXIT=8 (test-10-red-final.log); with it applied (`git apply`,
+  rebuild) it PASSES, ctest EXIT=0 (test-11-family-final.log). First RED before any fix
+  was likewise EXIT=8 (test-1.log).
+- Determinism: pure value test - no Engine, threads, sleeps or wall clock. Injected
+  values only: `stepCount = MaxSteps + 5` (and -3), `outputAt` evaluated at the fixed
+  time 17.5s at rate 1Hz, steps[0]=1 / steps[1]=-0.5.
+- Cause and siblings: cause is the missing stepCount check in `validSource`
+  (`ModulationLayer.cpp`); every reader of `stepCount` in `src/core` was enumerated
+  (`saveSource`, `extraShape`, `modulationSourceJson`, `rateSetInverse`, plus the two
+  already-clamping writers `readSource`/`readExtraSource`) and all four unbounded
+  readers are now bounded, so a source that bypasses validation still cannot index
+  past `steps[]` anywhere.
+- Sibling commands (all reply through the now-bounded `modulationSourceJson`/
+  `modulationLayerJson`): `modulator.create` and `modulator.rate_set` consult
+  `validSource` (now incl. stepCount) and their arg parser already clamped;
+  `modulator.get_state` is read-only over the bounded serializer; `modulator.remove`,
+  `modulator.target_set`, `modulator.target_remove`, `modulator.depth_set`,
+  `modulator.per_sample_set` never write a source (routes/depth only);
+  `modulator.formula_set` and `modulator.trigger_set`
+  (`ControlCommandsModulatorTools.cpp:130-162`) copy the existing source and change
+  only formula/shape resp. triggerTrack, preserving stepCount;
+  `modulator.voice_set` and `modulator.instrument_target_set`
+  (`ControlCommandsModulatorVoices.cpp`) likewise preserve the existing source.
+  `ModulatorToolsTest`, `ControlModulatorCommandsTest` and `ModulatorPanelTest` all
+  pass in the family run (test-11-family-final.log EXIT=0).
+- ALREADY-FIXED/FALSE-POSITIVE item: not applicable - verdict is FIXED. (The loading
+  half was already clamped at `ModulationLayer.cpp:173` pre-fix; cited above.)
 - Registration: no new product file; the three changed product files are fork-NEW and
   already listed in `tests/fork-sources.txt` (ControlCommandsModulator.cpp:1876,
   ControlModulationSupport.cpp:2041, ModulationLayer.cpp:2210); test file already
