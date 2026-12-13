@@ -29,6 +29,7 @@
 #include "ChordVocabulary.h"
 
 #include <algorithm>
+#include <cstdint>
 
 #include "Note.h" // NumKeys, and the engine's own octave convention
 
@@ -297,10 +298,15 @@ int keyOf(int pitchClass, int octave)
 	// Note.h's own convention: DefaultMiddleKey == Octave::Octave_4 + Key::C,
 	// and the Octave enum's ordinal runs from Octave_m1 (0), so the multiplier
 	// is (octave + 1) and keyOf(0, 4) is 60.
-	const int key = 12 * (octave + 1) + foldToClass(pitchClass);
+	//
+	// In 64 bits: the octave is a plain int and 12 * (octave + 1) is not
+	// representable in int near either end of its range, so an int sum cannot
+	// honour the header's clamp (and signed overflow is undefined behaviour).
+	const std::int64_t key = 12 * (static_cast<std::int64_t>(octave) + 1)
+		+ foldToClass(pitchClass);
 	if (key < 0) { return 0; }
 	if (key > NumKeys - 1) { return NumKeys - 1; }
-	return key;
+	return static_cast<int>(key);
 }
 
 } // namespace ChordVocabulary
