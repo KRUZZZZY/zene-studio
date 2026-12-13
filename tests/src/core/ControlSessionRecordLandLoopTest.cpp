@@ -27,9 +27,10 @@
  *  Cluster new-p17-34: while the song transport loops, its position goes
  *  backwards at the wrap, so a launch started before the loop boundary and
  *  stopped after it reads stop <= start as raw ticks - and the landing pass
- *  consumed it as an empty span, without a clip. The recorder now stamps
- *  each event with the loop distance travelled up to it, and the pairing
- *  unfolds the stop by the distance between the two events.
+ *  consumed it as an empty span, without a clip. Song::enforceLoop now keeps
+ *  the distance each wrap covered, the scheduler stamps every recorded event
+ *  with that running total, and the landing pass unfolds a stop by the
+ *  distance between its stamp and its start's.
  *
  *  The pairing and the clips themselves are proven beside this file, in
  *  tests/src/core/ControlSessionRecordLandTest.cpp - which is over the
@@ -39,14 +40,17 @@
  *  ctest number is three digits, where the LandTest binary's is padded and
  *  invisible to the negative-control harness.
  *
- *  The scheduler is driven by hand, as in ControlSessionRecordLandTest.cpp:
- *  the dummy render thread is stopped, so the injected clock is the only
- *  producer. Each period publishes the wrap count through the pre-existing
- *  MidiTakeCapture::publishPosition seam (the same publication
- *  Song::processNextBuffer makes every period) and sets the song timeline's
- *  loop through its existing setters, so this file compiles and runs
- *  against a product without the fix - where the span cases fail - exactly
- *  as the mechanical negative control needs. No wall clock, no sleeps.
+ *  THE PRODUCTION ORDER, not a hand-fed clock: every period is a real
+ *  AudioEngine::renderNextPeriod(), so Song::processNextBuffer runs the
+ *  scheduler period first and renders (and wraps) the song after it, and the
+ *  next period's scheduler sees the wrapped position - exactly the order the
+ *  audio thread runs. The loop is set through the timeline's own setters,
+ *  and the expected lengths are computed from the song positions read
+ *  between periods and the loop geometry, never from the product's own
+ *  bookkeeping. Nothing here uses a name the fix adds, so the file compiles
+ *  against the product without it and fails on its clip assertions. The
+ *  render is count-driven (a period is 256 frames, a tick longer than a
+ *  period): no wall clock, no sleeps.
  */
 
 #include <QtTest>
@@ -57,7 +61,6 @@
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
-#include "MidiTakeCapture.h"
 #include "SessionArrangementRecorder.h"
 #include "SessionScheduler.h"
 #include "Song.h"
@@ -73,32 +76,45 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-SessionArrangementRecorder& recorder() { return Engine::getSong()->sessionScheduler().arrangementRecorder(); }
+Song* song() { return Engine::getSong(); }
+
+SessionArrangementRecorder& recorder() { return song()->sessionScheduler().arrangementRecorder(); }
+
+tick_t position() { return song()->getPlayPos(Song::PlayMode::Song).getTicks(); }
+
+void renderPeriod() { Engine::audioEngine()->renderNextPeriod(); }
 
 //! The song timeline's loop region, through its existing setters.
 void setLoop(tick_t begin, tick_t end, bool enabled)
 {
-	Timeline& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	Timeline& timeline = song()->getTimeline(Song::PlayMode::Song);
 	timeline.setLoopPoints(TimePos(begin), TimePos(end));
 	timeline.setLoopEnabled(enabled);
 }
 
-//! One scheduler period at @a positionTicks in loop pass @a wraps, publishing the wrap count
-//! first - the publication Song::processNextBuffer makes during the previous period's rendering.
-void period(SessionScheduler& scheduler, SessionClockContext& ctx, tick_t positionTicks, std::uint64_t wraps)
+//! Renders periods until the song's position reaches @a target; false if it never does.
+bool renderUntil(tick_t target)
 {
-	MidiTakeCapture::publishPosition(positionTicks, wraps);
-	ctx.positionTicks = positionTicks;
-	scheduler.processAudio(ctx, 16);
+	for (int period = 0; period < 4000; ++period)
+	{
+		if (position() >= target) { return true; }
+		renderPeriod();
+	}
+	return false;
 }
 
-SessionClockContext runningClock()
+//! Renders periods until the transport wraps its loop once more. Returns the song position read before the
+//! wrapping period (-1 if no wrap came).
+tick_t renderToWrap()
 {
-	SessionClockContext ctx;
-	ctx.ticksPerBar = 192;
-	ctx.framesPerTick = 1.0f;
-	ctx.transportRunning = true;
-	return ctx;
+	const auto wraps = song()->loopWraps();
+	for (int period = 0; period < 4000; ++period)
+	{
+		const tick_t before = position();
+		renderPeriod();
+		if (song()->loopWraps() != wraps) { return before; }
+	}
+	return -1;
 }
 
 } // namespace
@@ -107,8 +123,39 @@ class ControlSessionRecordLandLoopTest : public QObject
 {
 	Q_OBJECT
 
-	Song* m_song = nullptr;
 	Track* m_first = nullptr;
+
+	//! Starts the transport at @a startTick and launches cell (0,0): the launch lands at that tick.
+	void launchAt(tick_t startTick)
+	{
+		song()->setPlayPos(startTick, Song::PlayMode::Song);
+		song()->playSong();
+		QCOMPARE(position(), startTick);
+		QVERIFY(song()->sessionScheduler().requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		renderPeriod();
+	}
+
+	//! Stops the cell at the current position and returns the position the stop is recorded at.
+	tick_t stopHere()
+	{
+		const tick_t at = position();
+		const bool accepted = song()->sessionScheduler().requestStop(0, 0, LaunchMode::Trigger, LaunchQuantisation::None);
+		renderPeriod();
+		// A refused stop leaves no stop event, so the clip assertions fail; this value is then never used.
+		return accepted ? at : tick_t{-1};
+	}
+
+	//! Lands the ring and expects exactly one clip at @a start, @a length ticks long.
+	void expectOneClip(tick_t start, tick_t length)
+	{
+		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
+		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
+		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
+		QCOMPARE(landed.result.value(QStringLiteral("collapsed")).toInt(), 0);
+		QCOMPARE(m_first->getClips().size(), size_t{1});
+		QCOMPARE(static_cast<int>(m_first->getClips().front()->startPosition().getTicks()), static_cast<int>(start));
+		QCOMPARE(static_cast<int>(m_first->getClips().front()->length().getTicks()), static_cast<int>(length));
+	}
 
 private slots:
 	void initTestCase()
@@ -118,7 +165,6 @@ private slots:
 		// reach the same scheduler, so the periods below are its only producer.
 		Engine::audioEngine()->audioDev()->stopProcessing();
 		ControlRegistry::setReady(true);
-		m_song = Engine::getSong();
 	}
 
 	void cleanupTestCase()
@@ -130,9 +176,10 @@ private slots:
 	//! One song track, a 2x2 session grid with a MIDI cell on (0,0), and an armed, empty ring.
 	void init()
 	{
-		m_song->clearProject();
-		m_first = Track::create(Track::Type::Instrument, m_song);
-		QVERIFY(Track::create(Track::Type::Pattern, m_song) != nullptr);
+		song()->stop();
+		song()->clearProject();
+		m_first = Track::create(Track::Type::Instrument, song());
+		QVERIFY(Track::create(Track::Type::Pattern, song()) != nullptr);
 		QVERIFY(run(QStringLiteral("session.set_grid"),
 			{{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
 		QVERIFY(run(QStringLiteral("session.set_slot"),
@@ -146,142 +193,102 @@ private slots:
 	void cleanup()
 	{
 		recorder().setArmed(false);
-		// Rebaseline the published wrap count: the next case's first period absorbs
-		// its own base count, so cases do not depend on execution order.
-		MidiTakeCapture::publishPosition(0, 0);
+		song()->stop();
+		setLoop(0, 192, false);
 	}
 
-	//! Loop [768, 1536): launched at 1440 in one pass, stopped at 816 in the next.
-	//! 96 ticks to the loop end, then 48 into the next pass: one clip, length 144.
+	//! Loop [48, 96): launched at 90, stopped in the next pass. The wrap covers 96 - 48 = 48 ticks.
 	void aLaunchSpanningOneLoopWrapLandsAsOneClip()
 	{
-		setLoop(768, 1536, true);
-		SessionScheduler& scheduler = m_song->sessionScheduler();
-		SessionClockContext ctx = runningClock();
-		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 1440, 3);
-		period(scheduler, ctx, 800, 4);
-		QVERIFY(scheduler.requestStop(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 816, 4);
-
-		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
-		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
-		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
-		QCOMPARE(landed.result.value(QStringLiteral("collapsed")).toInt(), 0);
-		QCOMPARE(m_first->getClips().size(), size_t{1});
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->startPosition().getTicks()), 1440);
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->length().getTicks()), 144);
+		setLoop(48, 96, true);
+		launchAt(90);
+		QVERIFY(renderToWrap() >= 0);
+		QVERIFY(renderUntil(60));
+		const tick_t stopped = stopHere();
+		QVERIFY(stopped < 90);  // the raw stop is below the start: the shape that used to read as empty
+		expectOneClip(90, stopped + 48 - 90);
 	}
 
-	//! The same launch held over TWO wraps, stopped at 1010 two passes on:
-	//! (1536 - 1440) + 768 + (1010 - 768) = 1106 ticks, in the one clip.
+	//! The same launch held over TWO wraps: the distance is two passes of the loop.
 	void aLaunchSpanningTwoLoopWrapsLandsWithItsFullLength()
 	{
-		setLoop(768, 1536, true);
-		SessionScheduler& scheduler = m_song->sessionScheduler();
-		SessionClockContext ctx = runningClock();
-		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 1440, 3);
-		period(scheduler, ctx, 800, 4);
-		period(scheduler, ctx, 1000, 5);
-		QVERIFY(scheduler.requestStop(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 1010, 5);
-
-		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
-		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
-		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
-		QCOMPARE(m_first->getClips().size(), size_t{1});
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->startPosition().getTicks()), 1440);
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->length().getTicks()), 1106);
+		setLoop(48, 96, true);
+		launchAt(90);
+		QVERIFY(renderToWrap() >= 0);
+		QVERIFY(renderToWrap() >= 0);
+		QVERIFY(renderUntil(70));
+		const tick_t stopped = stopHere();
+		expectOneClip(90, stopped + 2 * 48 - 90);
 	}
 
-	//! A launch and stop inside ONE later pass keep their wrapped ticks: the
-	//! travelled-distance stamp anchors the pair in the loop, it does not
-	//! shift later performances past the loop end.
+	//! A launch and stop inside ONE later pass keep their wrapped ticks: no wrap lies between them.
 	void aLaunchInsideALaterPassKeepsItsWrappedTicks()
 	{
-		setLoop(768, 1536, true);
-		SessionScheduler& scheduler = m_song->sessionScheduler();
-		SessionClockContext ctx = runningClock();
-		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 900, 7);
-		QVERIFY(scheduler.requestStop(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 1092, 7);
-
-		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
-		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
-		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
-		QCOMPARE(m_first->getClips().size(), size_t{1});
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->startPosition().getTicks()), 900);
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->length().getTicks()), 192);
+		setLoop(48, 96, true);
+		song()->setPlayPos(48, Song::PlayMode::Song);
+		song()->playSong();
+		QVERIFY(renderToWrap() >= 0);
+		QVERIFY(renderUntil(54));
+		const tick_t started = position();
+		QVERIFY(song()->sessionScheduler().requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		renderPeriod();
+		QVERIFY(renderUntil(started + 20));
+		const tick_t stopped = stopHere();
+		expectOneClip(started, stopped - started);
 	}
 
-	//! The loop end is extended (768 -> 960) DURING the launch, before the wrap:
-	//! the distance across that wrap is the NEW length, so a stop at 100 after
-	//! the wrap makes (960 - 700) + 100 = 360 ticks, not the old length's 168.
+	//! The loop end is extended (96 -> 120) DURING the launch, before the wrap: the wrap covers the NEW
+	//! length (120 - 0), not the length the launch started under.
 	void aLoopLengthenedDuringALaunchCountsTheNewLengthAtTheWrap()
 	{
-		setLoop(0, 768, true);
-		SessionScheduler& scheduler = m_song->sessionScheduler();
-		SessionClockContext ctx = runningClock();
-		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 700, 3);
-		setLoop(0, 960, true);
-		QVERIFY(scheduler.requestStop(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 100, 4);
-
-		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
-		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
-		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
-		QCOMPARE(m_first->getClips().size(), size_t{1});
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->startPosition().getTicks()), 700);
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->length().getTicks()), 360);
+		setLoop(0, 96, true);
+		launchAt(80);
+		setLoop(0, 120, true);
+		QVERIFY(renderToWrap() >= 0);
+		QVERIFY(renderUntil(30));
+		const tick_t stopped = stopHere();
+		expectOneClip(80, stopped + 120 - 80);
 	}
 
-	//! The loop is ENABLED only after the launch: the wrap that follows counts
-	//! at the length in effect for it, the same 360 ticks as above.
+	//! The loop is edited between two wraps of ONE launch: the first wrap covers 96, the second 120.
+	void eachWrapCountsTheLengthItActuallyCovered()
+	{
+		setLoop(0, 96, true);
+		launchAt(80);
+		QVERIFY(renderToWrap() >= 0);
+		setLoop(0, 120, true);
+		QVERIFY(renderToWrap() >= 0);
+		QVERIFY(renderUntil(30));
+		const tick_t stopped = stopHere();
+		expectOneClip(80, stopped + 96 + 120 - 80);
+	}
+
+	//! The loop is ENABLED only after the launch, with the play head still inside it: the wrap that
+	//! follows covers the loop's length.
 	void aLoopEnabledDuringALaunchCountsTheWrapItAdds()
 	{
-		setLoop(0, 960, false);
-		SessionScheduler& scheduler = m_song->sessionScheduler();
-		SessionClockContext ctx = runningClock();
-		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 700, 3);
-		setLoop(0, 960, true);
-		QVERIFY(scheduler.requestStop(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 100, 4);
-
-		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
-		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
-		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
-		QCOMPARE(m_first->getClips().size(), size_t{1});
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->startPosition().getTicks()), 700);
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->length().getTicks()), 360);
+		setLoop(0, 96, false);
+		launchAt(80);
+		QVERIFY(renderUntil(84));
+		setLoop(0, 96, true);
+		QVERIFY(renderToWrap() >= 0);
+		QVERIFY(renderUntil(30));
+		const tick_t stopped = stopHere();
+		expectOneClip(80, stopped + 96 - 80);
 	}
 
-	//! A reset processed in the first period AFTER the wrap: its stop carries
-	//! the previous period's tick (1500, pre-wrap), so its travelled distance
-	//! must be the pre-wrap reading - no spurious loop length. Length 60.
+	//! A reset processed in the first period AFTER the wrap: its stop carries the tick the scheduler
+	//! last saw (the wrapping period's start, before the wrap), so it must carry that period's loop
+	//! distance too - no loop length is added to the clip.
 	void aResetAtTheWrapKeepsItsStopConsistentWithItsTick()
 	{
-		setLoop(768, 1536, true);
-		SessionScheduler& scheduler = m_song->sessionScheduler();
-		SessionClockContext ctx = runningClock();
-		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
-		period(scheduler, ctx, 1440, 3);
-		period(scheduler, ctx, 1500, 3);
-		// The wrap happens (published for the next period), then the reset lands.
-		MidiTakeCapture::publishPosition(800, 4);
-		scheduler.reset();
-		ctx.positionTicks = 800;
-		scheduler.processAudio(ctx, 16);
-
-		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
-		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
-		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
-		QCOMPARE(m_first->getClips().size(), size_t{1});
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->startPosition().getTicks()), 1440);
-		QCOMPARE(static_cast<int>(m_first->getClips().front()->length().getTicks()), 60);
+		setLoop(0, 96, true);
+		launchAt(80);
+		const tick_t wrapPeriodStart = renderToWrap();
+		QVERIFY(wrapPeriodStart >= 80);
+		song()->sessionScheduler().reset();
+		renderPeriod();
+		expectOneClip(80, wrapPeriodStart - 80);
 	}
 };
 

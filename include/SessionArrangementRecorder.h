@@ -98,9 +98,9 @@ public:
 		int patternId = -1;
 		const SampleBuffer* audioClip = nullptr;
 		ContentKind contentKind = ContentKind::Unspecified;
-		//! The loop distance travelled up to this event: the sum of the lengths
+		//! The loop distance travelled up to this event: the sum of the distances
 		//! of every transport loop wrap elapsed when it fired (see
-		//! syncLoopClock()). A song position inside a repeating loop goes
+		//! setLoopOffset()). A song position inside a repeating loop goes
 		//! backwards at the wrap, so the raw ticks alone cannot say whether a
 		//! stop below its start crossed the boundary or the performer sought
 		//! back; the difference of two events' offsets is the distance the
@@ -137,30 +137,15 @@ public:
 	void setArmed( bool armed ) noexcept { m_armed.store( armed, std::memory_order_seq_cst ); }
 	bool armed() const noexcept { return m_armed.load( std::memory_order_seq_cst ); }
 
-	//! Reads the transport loop's current length in ticks (0 when no loop is
-	//! enabled). Supplied once by Song's constructor (see syncLoopClock()).
-	using LoopLengthFn = tick_t ( * )( void* ) noexcept;
-
-	/*! Installs the loop-length source syncLoopClock() reads. Written once,
-	 *  by Song's constructor on the thread that builds the song - before any
-	 *  audio period runs - and read only by syncLoopClock() afterwards. */
-	void setLoopLengthSource( LoopLengthFn fn, void* ctx ) noexcept
-	{
-		m_loopLengthFn = fn;
-		m_loopLengthCtx = ctx;
-	}
-
-	/*! Folds every transport loop wrap published since the last call into
-	 *  m_loopOffset, at the length in effect now: Song publishes the wrap
-	 *  count every period (MidiTakeCapture::publishPosition) and may have
-	 *  edited the loop points since, so the current length is the length the
-	 *  elapsed wraps travelled at - including a loop enabled only after a
-	 *  launch started. Audio thread, once per scheduler period from
-	 *  SessionScheduler::advanceClock - which runs AFTER consumeResetRequest,
-	 *  so a reset stop recorded at the previous period's tick keeps the
-	 *  previous period's offset and its tick and stamp stay consistent.
-	 *  A backwards wrap count (a counter reset) rebaselines without adding. */
-	void syncLoopClock() noexcept;
+	/*! Sets the loop distance the next pushed events are stamped with: the
+	 *  ticks the transport travelled across every loop wrap Song::enforceLoop
+	 *  has played, each at the distance that wrap actually covered (Song keeps
+	 *  the running total, SessionClockContext::loopDistance carries it here).
+	 *  Audio thread, once per scheduler period from SessionScheduler::advanceClock
+	 *  - which runs AFTER consumeResetRequest, so a reset stop recorded at the
+	 *  previous period's tick keeps the previous period's offset, and its tick
+	 *  and stamp stay consistent even in the first period after a wrap. */
+	void setLoopOffset( std::int64_t loopOffset ) noexcept { m_loopOffset = loopOffset; }
 
 #ifdef LMMS_TESTING
 	/*! Test seams (clusters 2495 / 4926). The push hook runs after the producer
@@ -372,14 +357,9 @@ private:
 	std::atomic<std::uint64_t> m_recorded{ 0 };
 	std::atomic<std::uint64_t> m_dropped{ 0 };
 	std::atomic<bool> m_armed{ false };
-	//! Loop-distance state (see syncLoopClock()): producer-thread only,
-	//! written by syncLoopClock() and read by push() on that same thread;
-	//! the consumer reads only the stamped ring slots.
+	//! The loop distance push() stamps (see setLoopOffset()): audio thread only,
+	//! written and read by the producer; the consumer reads the stamped slots.
 	std::int64_t m_loopOffset = 0;
-	std::uint32_t m_lastWraps = 0;
-	bool m_loopSeen = false;
-	LoopLengthFn m_loopLengthFn = nullptr;
-	void* m_loopLengthCtx = nullptr;
 	//! Producers between their armed read and their publish. Audio thread
 	//! increments/decrements; the model thread reads it to fence a disarm.
 	std::atomic<std::size_t> m_producerInFlight{ 0 };

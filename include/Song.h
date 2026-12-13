@@ -866,6 +866,10 @@ private:
 	std::atomic<int> m_tempoMapAppliedTempo{-1};
 	//! The loop wraps the audio thread played (loopWraps()).
 	std::atomic<std::uint64_t> m_loopWraps{0};
+	//! The ticks the transport travelled across every loop wrap (enforceLoop), for Arrangement Record
+	//! (SessionClockContext::loopDistance). Audio thread only: written by enforceLoop, read by the
+	//! session scheduler's period in the same render call.
+	std::int64_t m_loopDistance = 0;
 	//! The modulation layer and its lock-free hand-off to the audio thread
 	//! (#602, docs/MODULATION.md).
 	ModulationLayerPublisher m_modulationLayer;
