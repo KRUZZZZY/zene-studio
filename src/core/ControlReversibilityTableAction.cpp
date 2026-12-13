@@ -453,7 +453,9 @@ const ReversibilityRow kActionRows[] = {
 		"a deleted template has no live object behind it; the pool element is "
 		"the only copy of it",
 		"action checkpoint: the recorded step writes the captured pool back, so "
-		"the removed groove returns at its own position in the pool",
+		"the removed groove returns at its own position in the pool. The "
+		"advertised inverse is control.undo, not a groove.set replay, which "
+		"would append the groove at the end and change the pool order",
 		""),
 	R("groove.rename", RC::TrueInverse, true,
 		"the name is the key, so a rename rewrites a template's identity - the "
