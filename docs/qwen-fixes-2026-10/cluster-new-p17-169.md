@@ -97,10 +97,9 @@ Product commit `3340733779`:
 2. `src/gui/SessionTuningMenu.cpp` `refusalWords()` (the default branch, `mts.master_set`):
    forward line is now reason-neutral, "Map every key (or reset to 12-TET) if the table has
    unmapped keys; otherwise install the MTS-ESP library, then try again." It does not match on
-   the error string. The "Other findings" item from round 2 is therefore closed. No GUI harness
-   screenshot was taken: the changed line is a string literal in a refusal path the menu cannot
-   reach on this host (the master item is disabled without libMTS.so, `SessionTuningMenu.cpp:146`);
-   `SessionTuningMenuTest` still passes (below). That is unverified visually.
+   the error string. The "Other findings" item from round 2 is therefore closed. (Round 3 took no
+   screenshot, calling the path unreachable on this host; round 4 reaches it through the
+   `ZENE_TEST_MTS_ESP_PRESENT` seam, see "Round 4".)
 3. Build note: the existing configured `build/` tree was rebuilt incrementally
    (`SessionTuningTest`, `zene`, the reversibility tests); a from-scratch build directory was
    not created (a full Qt/DAW build at -j4 on a shared box). Stale-binary risk is covered by each
@@ -124,6 +123,39 @@ undo/redo closures in `ControlCommandsMts.cpp`; `fix-publish-disarm.patch` = rem
 - Family (after the text edits, before the reverts) `cmake --build build --target SessionTuningTest SessionTuningPublicationTest SessionTuningMenuTest ReversibilityContractTest ReversibilityRecordBoundsTest ReversibilityUndoTest ControlArmReversibilityTest -j4` -> EXIT=0 (`build-g1.log`);
   `ctest -R 'SessionTuning|^Reversibility(Contract|RecordBounds|Undo)Test$|^ControlArmReversibilityTest$'` -> EXIT=0, 7/7 passed (`test-g1.log`): ControlArmReversibilityTest, SessionTuningTest, SessionTuningPublicationTest, ReversibilityContractTest, ReversibilityRecordBoundsTest, ReversibilityUndoTest, SessionTuningMenuTest.
 - Family plus the zene-driven canaries after the final restore: `ctest -R 'SessionTuning|^Reversibility(Contract|RecordBounds|Undo)Test$|^ControlArmReversibilityTest$|^ControlCommandsSnapshot$|^ControlReversibilityTranscript$'` -> EXIT=8, 8/9 passed (`test-g3-family.log`). `ControlCommandsSnapshot` PASSED (the canary did not move). `ControlReversibilityTranscript` FAILED with `section D could not run: plugin.list offered no loadable effect` and `section E could not run: plugin.list offered no 'amplifier' device` (`plugin.list` returned `loadable_count: 0, total: 11`): a plugin-environment failure in sections that do not touch `mts.*`. I did not run it on an unmodified tree, so "pre-existing on this host" is inferred from the message, not measured.
+
+## Round 4 (GUI proof for the `src/gui/SessionTuningMenu.cpp` string change)
+
+Round 3 was sent back for lacking a GUI-harness screenshot. The earlier claim that the refusal is
+unreachable on this host was wrong: `zene` and the GUI test are built with `LMMS_TESTING`
+(`build/compile_commands.json`: `LMMS_TESTING` present for `SessionTuningMtsEsp.cpp` and
+`SessionTuningMenu.cpp`), so `ZENE_TEST_MTS_ESP_PRESENT=1` makes the menu offer the master entry
+without libMTS.so (absent here: `/usr/local/lib/libMTS.so` missing).
+
+- New GUI regression slot `SessionTuningMenuTest::aRefusedMasterOverUnmappedKeysSaysAReasonNeutralWayForward`
+  (`tests/src/gui/SessionTuningMenuTest.cpp`). It forces library presence (RAII env guard), installs a
+  table with key 60 unmapped via `mts.set_tuning`, re-reads the menu state (`aboutToShow`), asserts the
+  "Publish as MTS-ESP Master" entry is enabled, TRIGGERS that real `QAction`, finds the raised
+  `sessionTuningRefusal` box by the registry's exact reason, and asserts the informative line mentions
+  "unmapped keys", "12-TET" and "MTS-ESP library", and that the refused arm left `mts_master` false and
+  the action unchecked. `captureNotice()` gained an optional env-variable-name parameter (default
+  unchanged); `SESSION_TUNING_MASTER_SHOT` names the PNG. Deterministic: synchronous `trigger()`, no
+  sleeps/timers/threads; the injected values are the holed table and the forced-presence env.
+- RED (only the forward-line text reverted by `fix-gui-text-revert.patch`; the test builds because it
+  uses no new API): `cmake --build build --target SessionTuningMenuTest -j4` EXIT=0 (`build-1-red.log`);
+  `ctest -R '^SessionTuningMenuTest$' --output-on-failure` EXIT=8 (`test-1-red.log`):
+  `forward.contains("unmapped keys") returned FALSE. (Install the MTS-ESP library, then try again.)`,
+  `SessionTuningMenuTest.cpp(485)`, 12 passed 1 failed.
+- GREEN (patch reverted with `git apply -R`, EXIT=0): build EXIT=0 (`build-2-green.log`);
+  `SESSION_TUNING_MASTER_SHOT=<logs>/master-refusal.png ctest -R '^SessionTuningMenuTest$'` EXIT=0
+  (`test-2-green.log`); `ctest -R SessionTuning` EXIT=0, 3/3 (`test-3-family.log`).
+- Screenshot `master-refusal.png` (sha256 `328726251babdb96fd0bb13ac8c98e4903e0de23265f6dbed86030f82edfcb95`),
+  the rendered refusal `QMessageBox` grabbed by `box->grab()` in that test. I opened it: it shows the
+  registry's reason ("the session tuning table has 1 unmapped key(s) (first at key 60 ...") above the new
+  line "Map every key (or reset to 12-TET) if the table has unmapped keys; otherwise install the MTS-ESP
+  library, then try again.". This is the GUI test's own capture seam, as used by cluster gui-1201;
+  it is not the control-socket `window.screenshot` (that cannot press a menu entry: no socket command
+  triggers a menu action).
 
 ## Round 2 commands run (EXIT codes, unpiped; logs in the r2 log folder)
 
@@ -179,11 +211,13 @@ undo/redo closures in `ControlCommandsMts.cpp`; `fix-publish-disarm.patch` = rem
   same recorded step, not a second step).
 - Verdict FIXED, so the ALREADY-FIXED/FALSE-POSITIVE citation item does not apply.
 - GUI: round 3 changed one string literal in `src/gui/SessionTuningMenu.cpp` (`refusalWords()`
-  default branch); no behaviour or layout change, `SessionTuningMenuTest` passes. No screenshot:
-  the refusal is unreachable through the menu on this host (see Round 3 item 2).
+  default branch); no behaviour or layout change. Round 4 adds the GUI regression test and the
+  screenshot of the refusal box (see "Round 4").
 
 ## Other findings
 
 - `ControlReversibilityTranscript` fails on this host for plugin availability (see Round 3); not touched here.
 
-Delegation: Haiku ran the green build/ctest family and the red/green patch-apply/build/test sequence (I read the logs and git status myself); I made all edits, the revert patches, the report and the manifest.
+Delegation (round 3): Haiku ran the green build/ctest family and the red/green patch-apply/build/test sequence (I read the logs and git status myself); I made all edits, the revert patches, the report and the manifest.
+
+Delegation (round 4): Haiku ran the red/green apply-build-test sequence and the screenshot hash; I wrote the test, read its logs, opened the PNG, and wrote the report/manifest.
