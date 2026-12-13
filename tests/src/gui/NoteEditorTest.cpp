@@ -37,6 +37,8 @@
 #include <QToolButton>
 #include <QWheelEvent>
 
+#include <limits>
+
 #include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "ControllerLaneView.h"
@@ -171,6 +173,17 @@ void saveGrooveEvidence(QMenu* grooveMenu, QWidget* editor)
 	painter.drawImage(menuImage.width() + gap, 0, editorImage);
 	painter.end();
 	combined.save(QString::fromLocal8Bit(path), "PNG");
+}
+
+/*! new-p9-87 evidence: the controller lane mid-stroke at the last ticks, written to
+ *  $ZENE_EVIDENCE_PNG when set - the picture a reviewer reads. */
+void saveLaneEvidence(QWidget* lane)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || lane == nullptr) { return; }
+	QCoreApplication::processEvents();
+	const QImage image = lane->grab().toImage();
+	if (!image.isNull()) { image.save(QString::fromLocal8Bit(path), "PNG"); }
 }
 
 } // namespace
@@ -1304,6 +1317,45 @@ private slots:
 		QCOMPARE(m_clip->controllers().lane(ControllerKind::ControlChange, 1)->points.size(), std::size_t{2});  // 36, 48 left
 		m_editor->setControllerLane(QString());
 		QVERIFY(m_editor->laneView()->isVisible());
+	}
+
+	//! new-p9-87: a stroke drawing to the last ticks stays inside the signed tick range. The grid step
+	//! is huge so the unfixed wrap lands in a few dozen bogus negative points instead of sweeping the
+	//! whole int range; the fixed loop steps in 64 bits and ends after the second point.
+	void aStrokeAtTheLastTicksOfTheClipStaysInRange()
+	{
+		constexpr int gridTicks = 100000000;
+		constexpr int firstTick = 2000000000;
+		constexpr int topTick = 2100000000;
+
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		QCoreApplication::processEvents();
+		auto* lane = m_editor->findChild<ControllerLaneView*>(QStringLiteral("noteControllerLane"));
+		QVERIFY(lane != nullptr && lane->isVisible());
+
+		NoteGrid& g = m_editor->state().grid;
+		m_editor->state().gridTicks = gridTicks;
+		g.setScrollTicks(static_cast<double>(firstTick));
+		g.setPixelsPerTick(1.0);
+
+		const QPoint from(1, 3);
+		const QPoint to(gridTicks + 1, lane->height() - 3);        // snapped: topTick
+		const QPoint past(2 * gridTicks + 1, lane->height() - 3);  // tickAtX past INT_MAX: clamped to topTick
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(lane, to);
+		QTest::mouseMove(lane, past);
+		lane->grab();  // paint the stroke: its band end must not step past INT_MAX either
+		saveLaneEvidence(lane);
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, past);
+
+		const ControllerLane* mod = m_clip->controllers().lane(ControllerKind::ControlChange, 1);
+		QVERIFY(mod != nullptr);
+		QCOMPARE(mod->points.size(), std::size_t{2});
+		QCOMPARE(mod->points[0].tick, firstTick);
+		QCOMPARE(mod->points[1].tick, topTick);
+		QVERIFY(undo());
+		QVERIFY(m_clip->controllers().empty());
+		m_editor->setControllerLane(QString());
 	}
 
 	//! ED-130: the lane chooser offers every controller number, not a fixed five, and follows a lane set by command.
