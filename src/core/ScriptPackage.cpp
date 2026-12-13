@@ -129,6 +129,7 @@ std::atomic<qint64> s_entryScriptBytesRead{0};
 // as a declaration. Same lexer as ScriptApiVersion.cpp's header parser.
 int levelledBracketLevel(const QString& head, int open)
 {
+	if (open >= head.size() || head.at(open) != QLatin1Char('[')) { return -1; }
 	int j = open + 1;
 	int lvl = 0;
 	while (j < head.size() && head.at(j) == QLatin1Char('='))
@@ -154,6 +155,8 @@ int skipLuaComment(const QString& head, int at)
 		return levelledEndAt(head, at + 2 + level + 2, level);
 	}
 	const int nl = head.indexOf(QLatin1Char('\n'), at + 2);
+	const int cr = head.indexOf(QLatin1Char('\r'), at + 2);
+	if (cr >= 0 && (nl < 0 || cr < nl)) { return cr + 1; }
 	return nl >= 0 ? nl + 1 : head.size();
 }
 
@@ -237,13 +240,16 @@ ScriptPackage parseManifestBytes(const QByteArray& bytes, bool sourceContinues)
 	// match outside any string literal is honoured; the 4 KB byte window,
 	// its complete-line cut, placement, and name validation are unchanged.
 	const QString head = QString::fromUtf8(manifestWindow(bytes, sourceContinues));
-	const QRegularExpressionMatch match = manifestExpression().match(head);
-	if (!match.hasMatch())
-	{
-		return package;
-	}
 	const QVector<bool> inString = stringLiteralMask(head);
-	if (inString[match.capturedStart(0)])
+	auto matches = manifestExpression().globalMatch(head);
+	QRegularExpressionMatch match;
+	while (matches.hasNext())
+	{
+		match = matches.next();
+		if (!inString[match.capturedStart(0)]) { break; }
+		match = QRegularExpressionMatch();
+	}
+	if (!match.hasMatch())
 	{
 		return package;
 	}

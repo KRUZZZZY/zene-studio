@@ -210,6 +210,12 @@ private slots:
 	void versionHeaderIgnoresStringContents()
 	{
 		using namespace lmms;
+		QCOMPARE(ScriptEngine::parseVersionHeader(QStringLiteral(
+			"local s = [[\n--! zene-api 9.0\n]]\n--! zene-api 0.1\n")), QStringLiteral("0.1"));
+		QCOMPARE(ScriptEngine::parseVersionHeader(QStringLiteral(
+			"--x[\nlocal s = [[\n--! zene-api 9.0\n]]\n")), QString());
+		QCOMPARE(ScriptEngine::parseVersionHeader(QStringLiteral(
+			"-- comment\rlocal s = [[\n--! zene-api 9.0\n]]\n")), QString());
 		// The reported shape: valid leading header, then a long string whose
 		// second line looks like a 9.0 header. The regex matched the string
 		// line first (Multiline ^) and the loader rejected the script.

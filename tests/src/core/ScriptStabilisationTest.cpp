@@ -772,6 +772,13 @@ assert(string.match(lmms.version(), '^%3%.%4$') ~= nil, 'version is not major.mi
 	{
 		using namespace lmms;
 		QCOMPARE(ScriptPackages::parseManifest(QStringLiteral(
+			"local s = [[\n--! lmms-package fake 9.9\n]]\n--! lmms-package arp 0.2\n")).name,
+			QStringLiteral("arp"));
+		QVERIFY(ScriptPackages::parseManifest(QStringLiteral(
+			"--x[\nlocal s = [[\n--! lmms-package fake 9.9\n]]\n")).name.isEmpty());
+		QVERIFY(ScriptPackages::parseManifest(QStringLiteral(
+			"-- comment\rlocal s = [[\n--! lmms-package fake 9.9\n]]\n")).name.isEmpty());
+		QCOMPARE(ScriptPackages::parseManifest(QStringLiteral(
 			"--! lmms-api 0.1\n--! lmms-package arp 0.2\nlocal s = [[\n--! lmms-package evil 9.9\n]]\n")).name,
 			QStringLiteral("arp"));
 		QVERIFY(ScriptPackages::parseManifest(QStringLiteral(

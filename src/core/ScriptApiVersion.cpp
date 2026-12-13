@@ -86,6 +86,7 @@ namespace
 
 int levelledBracket(const QString& head, int open)
 {
+	if (open >= head.size() || head.at(open) != QLatin1Char('[')) { return -1; }
 	int j = open + 1;
 	int lvl = 0;
 	while (j < head.size() && head.at(j) == QLatin1Char('='))
@@ -112,6 +113,8 @@ int skipComment(const QString& head, int at)
 		return levelledEnd(head, content, level);
 	}
 	const int nl = head.indexOf(QLatin1Char('\n'), at + 2);
+	const int cr = head.indexOf(QLatin1Char('\r'), at + 2);
+	if (cr >= 0 && (nl < 0 || cr < nl)) { return cr + 1; }
 	return nl >= 0 ? nl + 1 : head.size();
 }
 
@@ -193,13 +196,14 @@ QString ScriptEngine::parseVersionHeader(const QString& source)
 		QStringLiteral("^--!\\s*(?:zene|lmms)-api\\s+(\\d+\\.\\d+)\\s*$"),
 		QRegularExpression::MultilineOption);
 	const QString head = source.left(4096);
-	const QRegularExpressionMatch match = header.match(head);
-	if (!match.hasMatch())
-	{
-		return QString();
-	}
 	const QVector<bool> inString = stringLiteralMask(head);
-	return inString[match.capturedStart(0)] ? QString() : match.captured(1);
+	auto matches = header.globalMatch(head);
+	while (matches.hasNext())
+	{
+		const auto match = matches.next();
+		if (!inString[match.capturedStart(0)]) { return match.captured(1); }
+	}
+	return QString();
 }
 
 
