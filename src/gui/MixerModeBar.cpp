@@ -341,7 +341,7 @@ void MixerModeBar::refresh(const mixerstripinfo::Context& context)
 	// Q050-341-port: the crossfader follows a change made elsewhere (the command, a load, an undo)
 	// - quietly, so the follower's own valueChanged cannot fire a second command for it.
 	const int crossfader = qRound(100 * MixerOptions::instance().crossfader());
-	if (crossfader != m_crossfader->value())
+	if (!m_crossfader->isSliderDown() && crossfader != m_crossfader->value())
 	{
 		const QSignalBlocker quiet(m_crossfader);
 		m_crossfader->setValue(crossfader);

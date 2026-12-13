@@ -1075,6 +1075,27 @@ private slots:
 	//! no slider for it - putting a channel on a side, then moving the fader, meant the command
 	//! socket or a menu form. The mode bar carries the slider now, the way it carries every other
 	//! mode, and moves through the same command, so one undo step undoes a drag.
+	void crossfaderDragSurvivesMixerRefresh()
+	{
+		MixerOptions& options = MixerOptions::instance();
+		const float original = options.crossfader();
+		options.setCrossfader(0.f);
+		syncMixer();
+		QSlider* slider = bar()->findChild<QSlider*>(QStringLiteral("mixerCrossfader"));
+		QVERIFY(slider);
+		slider->setSliderDown(true);
+		slider->setValue(50);
+		QCOMPARE(options.crossfader(), 0.f);
+		syncMixer();
+		QCOMPARE(slider->value(), 50);
+		slider->setSliderDown(false);
+		QCOMPARE(options.crossfader(), 0.5f);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(options.crossfader(), 0.f);
+		options.setCrossfader(original);
+		syncMixer();
+	}
+
 	void theCrossfaderSliderDrivesTheCrossfaderPosition()
 	{
 		MixerOptions& options = MixerOptions::instance();
