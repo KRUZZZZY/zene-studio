@@ -3700,8 +3700,8 @@ tests/src/gui/SessionCellPlaybackMenuTest.cpp
 tests/src/gui/SessionGridEnterHoldTest.cpp
 tests/src/gui/SessionGridRecordTest.cpp
 tests/src/gui/SessionGridViewTest.cpp
+tests/src/gui/SessionLibraryDefaultFolderTest.cpp
 tests/src/gui/SessionLibrarySaveTest.cpp
-tests/src/gui/SessionLibrarySaveTestParts1.h
 tests/src/gui/SessionSubSceneGridTest.cpp
 tests/src/gui/SessionSyncActionTest.cpp
 tests/src/gui/SessionTransportBarTest.cpp
