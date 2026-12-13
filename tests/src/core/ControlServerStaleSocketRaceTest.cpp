@@ -149,6 +149,10 @@ struct Race
 	bool secondDone = false;     //!< the second starter's listen() returned
 	bool secondOk = true;
 	ControlErrorKind secondKind = ControlErrorKind::None;
+	bool releaseSecond = false;  //!< the test is done: the competitor may close its server
+	bool secondHasSocket = false; //!< the competitor's listen() succeeded and bound a file
+	quint64 secondDevice = 0;     //!< identity of the file the competitor bound
+	quint64 secondInode = 0;
 	std::unique_ptr<QThread> second;
 
 	// Observations taken inside the window.
@@ -158,18 +162,57 @@ struct Race
 	quint64 staleInode = 0;
 };
 
+//! The competitor. A SUCCESSFUL listen() keeps its server (and so its live
+//! listener) open until the test releases it, so the first starter resumes
+//! while the competitor's socket is live; a destructor-time close() would
+//! otherwise end that listener before the first starter could touch it.
 void runSecondStarter(Race* race)
 {
 	ControlServer server(ControlRegistry::instance());
 	QString error;
 	const bool ok = server.listen(race->path, &error);
-	{
-		std::lock_guard<std::mutex> guard(race->mutex);
-		race->secondOk = ok;
-		race->secondKind = server.lastErrorKind();
-		race->secondDone = true;
-	}
+	std::unique_lock<std::mutex> lock(race->mutex);
+	race->secondOk = ok;
+	race->secondKind = server.lastErrorKind();
+	race->secondHasSocket = ok
+		&& socketFileIdentity(race->nativePath, &race->secondDevice, &race->secondInode);
+	race->secondDone = true;
 	race->changed.notify_all();
+	race->changed.wait(lock, [race] { return race->releaseSecond; });
+}
+
+//! Lets the competitor close its server and joins it, however the slot ends.
+struct SecondStarterReleaser
+{
+	Race* race;
+	~SecondStarterReleaser()
+	{
+		{
+			std::lock_guard<std::mutex> guard(race->mutex);
+			race->releaseSecond = true;
+		}
+		race->changed.notify_all();
+		if (race->second) { race->second->wait(); }
+	}
+};
+
+//! Blocks until the competitor's listen() has returned (an event, not a delay):
+//! with the start-up lock it returns once the first starter has finished.
+void waitForSecondStarter(Race* race)
+{
+	std::unique_lock<std::mutex> lock(race->mutex);
+	race->changed.wait(lock, [race] { return race->secondDone; });
+}
+
+//! The competitor's live listener lost its path: it bound a file, and what
+//! is at the path now is a different file (or nothing).
+bool competitorListenerLostItsPath(const Race& race)
+{
+	if (!race.secondHasSocket) { return false; }
+	quint64 device = 0;
+	quint64 inode = 0;
+	return !socketFileIdentity(race.nativePath, &device, &inode)
+		|| device != race.secondDevice || inode != race.secondInode;
 }
 
 //! Stage 0 (first starter, path classified stale): start the competitor and
@@ -245,13 +288,21 @@ void ControlServerStaleSocketRaceTest::competingStarterCannotUnlinkLiveSocket()
 	ControlServer::setStaleSocketRemovalTestHook(&raceHook, &race);
 	HookClearer hookClearer;
 
+	SecondStarterReleaser releaser{&race};
+
 	ControlServer first(ControlRegistry::instance());
 	QString error;
 	const bool firstOk = first.listen(temp.path, &error);
 	ControlServer::setStaleSocketRemovalTestHook(nullptr, nullptr);
-	if (race.second) { race.second->wait(); }
 
+	// The competitor's server is still open here (releaser): its listener, if
+	// it got one, is live while the first starter has run on through
+	// unlink+bind. Nothing below depends on thread timing.
+	waitForSecondStarter(&race);
 	QVERIFY2(race.entered, "the stale-removal window was never reached");
+	QVERIFY2(!competitorListenerLostItsPath(race),
+		"the first starter unlinked the second starter's LIVE socket: the second "
+		"listens on a path nothing can reach");
 	QVERIFY2(!race.secondFinishedInWindow,
 		"a second starter completed while the first was between classifying the "
 		"stale socket and removing it: nothing serializes the two starters");

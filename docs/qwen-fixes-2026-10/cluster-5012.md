@@ -40,12 +40,19 @@ Seam (committed separately in 82c63c81df, so reversing the fix keeps it): the
 `listen()` between classification and removal (stage 0). The fix adds stage 1
 (lock found held). The hook is a synchronisation point only.
 
-- `competingStarterCannotUnlinkLiveSocket`: in the hook the first starter starts a
-  second `ControlServer::listen()` on another thread and waits on a condition
-  variable for an EVENT (second reports lock held, or second finished). Asserts:
-  the second did not finish inside the window, the stale socket was still
-  there, the first listen succeeded, the second ended `Refused`, the first's
-  inode is at the path, the first still listens and accepts a connection.
+- `competingStarterCannotUnlinkLiveSocket` (round 4: the competitor's listener is held live):
+  in the hook the first starter starts a second `ControlServer::listen()` on another
+  thread and waits on a condition variable for an EVENT (second reports the lock held, or
+  second finished). A competitor whose listen() succeeds KEEPS its server (so its live
+  listener) open until the test releases it (`SecondStarterReleaser`), so the paused first
+  starter resumes through unlink+bind while the competitor's socket is live. After the first
+  listen() returns, the test waits for the competitor's listen() to return (event) and asserts
+  FIRST, `!competitorListenerLostItsPath`: the (device, inode) the competitor bound is still
+  what is at the path (reachability of its listener). Then: the competitor did not finish
+  inside the window, the stale socket was still there, the first listen succeeded, the
+  competitor ended `Refused`, the first's inode is at the path, the first still listens and
+  accepts a connection. With the fix reversed, the competitor binds a live socket in the
+  window and the first starter unlinks it: the first assertion fails on exactly that.
 - `startupLockHeldElsewhereRefusesWithoutTouchingPath`: a foreign flock holder
   on `<path>.lock`; listen() must refuse and leave the stale socket byte-identical.
   (Takes ~2 s: the bounded poll runs out.)
@@ -53,27 +60,26 @@ Seam (committed separately in 82c63c81df, so reversing the fix keeps it): the
 
 No sleeps or wall-clock assertions in the test; no QSKIP/QEXPECT_FAIL.
 
-## Evidence (commands and exit codes, logs in /home/kruzzzzy/.config/kads/zene/state/runs/5012.r3/logs)
+## Evidence (round 4; logs in /home/kruzzzzy/.config/kads/zene/state/runs/5012.r4/logs, script cycle.sh)
 
-The seam and the regression are committed separately (82c63c81df, a56a7e6b38 and the seam-helper commit just before the fix) from the fix, so
-reversing the product change (step 4b) keeps the seam and the test compiling.
+The seam is committed separately from the fix (4eb5243df9 is the seam state, 59b775245c the fix),
+so reversing the product diff keeps the seam and the test compiling. `fix.patch` =
+`git diff 4eb5243df9 HEAD -- src/core/ControlServerSocket.cpp include/ControlServer.h` (116 lines).
 
 | step | command | EXIT |
 |---|---|---|
-| RED build (seam only, no lock; 82c63c81df, same behaviour at the seam-helper commit) | `cmake --build build --target ControlServerStaleSocketRaceTest -j4` > build-r3-red.log | 0 |
-| RED test | `ctest -R ControlServerStaleSocketRaceTest` (build/tests) > test-r3-red.log | 8 (2 FAIL: `!race.secondFinishedInWindow` test .cpp:255, `!server.listen(...)` :290; 3 pass) |
-| GREEN build (final fix) | `cmake --build build --target ControlServerStaleSocketRaceTest ControlServerDrainTest ControlPathRulesTest ControlSurfaceReferenceTest zene -j4` > build-r3-v3-green.log | 0 |
-| GREEN test | `ctest -R "ControlServerStaleSocketRaceTest\|ControlServerDrainTest\|ControlPathRulesTest\|ControlSurfaceReferenceTest"` > test-r3-v3-green.log | 0 (4/4 passed) |
-| 4b save | `git diff -- src/core/ControlServerSocket.cpp include/ControlServer.h > fix.patch` (116 lines) | 0 |
-| 4b reverse | `git apply -R fix.patch` | 0 |
-| 4b reversed build | `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` > build-r3-v3-rev.log | 0 |
-| 4b reversed test | `ctest -R ControlServerStaleSocketRaceTest` > test-r3-v3-rev.log | 8 (same 2 behavioural FAILs, 3 passed) |
-| 4b reapply | `git apply fix.patch` | 0 |
-| 4b re-green build / test | same build / ctest > build-r3-v3-green2.log / test-r3-v3-green2.log | 0 / 0 |
+| green build | `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` > build-1-green.log | 0 |
+| green test | `ctest -R ControlServerStaleSocketRaceTest --output-on-failure` (build/tests) > test-1-green.log | 0 |
+| save patch | `git diff 4eb5243df9 HEAD -- <product files> > fix.patch` | 0 |
+| reverse | `git apply -R fix.patch` | 0 |
+| reversed build | same build > build-2-rev.log | 0 |
+| reversed test | same ctest > test-2-rev.log | 8: `!competitorListenerLostItsPath(race)` FALSE ("the first starter unlinked the second starter's LIVE socket") and `!server.listen(...)` FALSE; 3 passed |
+| reapply | `git apply fix.patch` | 0 |
+| re-green build / test | same > build-3-green2.log / test-3-green2.log | 0 / 0 |
 
-The reversed-product run builds (the seam and the test compile without the fix)
-and fails on behaviour: with no lock the second starter completes inside the
-first's window, and a foreign lock holder does not stop listen().
+(An earlier round-4 attempt of the test failed green on `!race.secondOk` because it read the
+competitor's result before the competitor had returned; fixed by waiting for the competitor's
+listen() to return, an event. Its logs were overwritten by this run.)
 
 ## Family
 
@@ -102,18 +108,16 @@ No audio-thread code is touched; the poll runs on the starting thread only.
 
 ## Self-check
 
-- **Reverted -> FAIL, restored -> PASS (exit codes).** With `fix.patch` (the product diff
-  between the seam commit and the fix commit) reversed, the test builds (EXIT 0) and
-  `ctest -R ControlServerStaleSocketRaceTest` exits 8 with two behavioural failures
-  (`!race.secondFinishedInWindow`, `!server.listen(...)`), logs test-r3-v3-rev.log; re-applied it
-  exits 0 (test-r3-v3-green2.log). The failure is behavioural, not a missing hook: the seam
-  (`ControlServer::setStaleSocketRemovalTestHook` + the call in `listen()`) is committed
-  separately and survives the reversal.
+- **Reverted -> FAIL, restored -> PASS (exit codes).** With `fix.patch` reversed the test builds
+  (EXIT 0) and `ctest -R ControlServerStaleSocketRaceTest` exits 8; the first failing assertion is
+  `!competitorListenerLostItsPath(race)`: the competitor's live listener was unlinked by the
+  resumed first starter (test-2-rev.log). Re-applied it exits 0 (test-3-green2.log). The seam
+  survives the reversal, so the failure is behavioural, not a missing hook.
 - **Deterministic.** No sleeps, timers or wall-clock assertions in the test. The seam is the
   LMMS_TESTING hook called in `listen()` between classification and removal (stage 0) and when
   the start-up lock is found held (stage 1); the first starter's hook launches the competitor and
   blocks on a condition variable until an EVENT arrives (competitor reported the lock held, or
-  the competitor finished). Outcome assertions follow `join`. The only wall-clock in the suite is
+  the competitor finished). Outcome assertions follow a wait for the competitor's listen() to return (an event); the competitor is then released and joined. The only wall-clock in the suite is
   the product's bounded lock poll (200 x 10 ms) which `startupLockHeldElsewhere...` lets run out;
   nothing asserts how long it took.
 - **Cause and completeness.** The cause is a by-name unlink of a path whose stale verdict was
@@ -139,6 +143,5 @@ No audio-thread code is touched; the poll runs on the starting thread only.
   fix (see Family).
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable, the verdict is FIXED.
 
-Delegation: Haiku built and ran the red run, the first green run, the family run, the first
-reversal cycle and the extra family tests (5 starts, all read back from logs); the final
-reversal cycle was run directly after the Haiku start budget was spent.
+Delegation: Haiku ran `cycle.sh` (build, ctest, reverse/reapply of fix.patch) twice in round 4; I read
+the resulting logs (test-1/2/3) myself.
