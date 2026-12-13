@@ -6553,3 +6553,7 @@ docs/KNOWN-LIMITATIONS.md	cluster new-p12-8: the pattern-clip entry now says the
 docs/SAMPLE-ACCURATE-AUTOMATION.md	cluster new-p12-8: limitation 2 adds that a pattern clip always renders at block precision, so its reported mode is block and a block request is a no-op rather than a second way in.
 docs/FEATURE-LIST-0.3.0.md	cluster new-p12-8: row 9 says the pattern-clip refusal is the sample mode it cannot render, and that a block request there is answered changed:false.
 data/manual/index.html	cluster new-p12-8: the sample-accurate paragraph says a pattern clip renders at block precision, so automation.ramp_get reports block and a block request is answered changed:false.
+plugins/SfzPlayer/sfizz/src/sfizz/simd/HelpersAVX.cpp	cluster new-p23-115: include the gain array in gainAVX's unaligned-prologue check, so aligned input/output with a misaligned gain array stays on the scalar path as gainSSE, divideSSE, multiplyAddSSE and multiplyMulSSE already do.
+tests/CMakeLists.txt	cluster new-p23-115: registers SfzSimdGainAVXAlignmentTest, which compiles HelpersAVX.cpp with -fsanitize=alignment because the optimiser may fold the aligned gain load into an arithmetic operand and hide the fault.
+tests/fork-sources.txt	cluster new-p23-115: adds the new sfizz AVX gain alignment regression to the fork source scope.
+tests/all-sources.txt	cluster new-p23-115: rederive from the header recipe to add the new AVX gain alignment regression to the whole-tree scope.
