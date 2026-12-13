@@ -675,6 +675,11 @@ src/core/ControlPathRulesTest.cpp
 	# deletion; the ControlMidiReconnect transcript below drives the real binary
 	# and a real external ALSA client.
 	src/core/MidiReconnectTest.cpp
+	# cluster new-p12-129: a device that unplugs and replugs between the
+	# one-second inventory polls keeps the same name in the port list while
+	# its kernel subscription died; reconciliation must detect the missing
+	# subscription independently of name-list differences.
+	src/core/MidiReconnectFastReplugTest.cpp
 	src/core/MixerAbRegressionTest.cpp
 	src/core/MixerConcurrencyTest.cpp
 	src/core/MixerRoutingBackwardCompatTest.cpp
@@ -9936,6 +9941,9 @@ set_tests_properties(RetroMidiCaptureCommandsTest PROPERTIES
 # crashes in its own constructor - so it needs a Qt platform plugin even though
 # nothing opens a window.
 set_tests_properties(MidiReconnectTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Same Engine shape as MidiReconnectTest (cluster new-p12-129).
+set_tests_properties(MidiReconnectFastReplugTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The stable-id tests construct a full Engine and drive project.open/save through
 # the control registry, so they need a Qt platform plugin even though nothing

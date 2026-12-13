@@ -120,6 +120,30 @@ public:
 						const QString & _dest,
 						bool _subscribe = true );
 
+	//! Whether the subscription between \a _port and the port named
+	//! \a _portName still exists in this backend (cluster new-p12-129).
+	/*!
+	 * The port LIST cannot answer this: a device that unplugs and replugs
+	 * between two inventory polls reappears under the very same name while
+	 * the connection itself died with the old client. MidiReconnect asks
+	 * this before trusting "same name, still live", so such a loss is
+	 * detected independently of any name-list difference.
+	 *
+	 * The base answers true - "trust the list" is the previous behaviour,
+	 * kept for every backend that cannot query its connections. Only
+	 * MidiAlsaSeq overrides it (snd_seq_get_port_subscription()). Called
+	 * from MidiReconnect::reconcile() on the thread that owns the port
+	 * list, never from the audio or MIDI-receive thread.
+	 */
+	virtual bool subscriptionPresent( MidiPort * _port, bool _readable,
+						const QString & _portName )
+	{
+		(void) _port;
+		(void) _readable;
+		(void) _portName;
+		return true;
+	}
+
 	// qobject-derived classes can use this for make a slot being
 	// connected to signal of non-raw-MIDI-client if port-lists change
 	virtual void connectRPChanged( QObject *, const char * )

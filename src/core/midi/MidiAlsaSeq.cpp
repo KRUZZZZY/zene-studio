@@ -862,6 +862,60 @@ void MidiAlsaSeq::subscribeWritablePort( MidiPort * _port,
 
 
 
+bool MidiAlsaSeq::subscriptionPresent( MidiPort * _port, bool _readable,
+					const QString & _portName )
+{
+	if( _port == nullptr || !m_portIDs.contains( _port ) )
+	{
+		return true;
+	}
+	const int pid = _readable ? m_portIDs[_port][0] :
+		( m_portIDs[_port][1] < 0 ? m_portIDs[_port][0] : m_portIDs[_port][1] );
+	if( pid < 0 )
+	{
+		return true;
+	}
+
+	m_seqMutex.lock();
+
+	snd_seq_addr_t external;
+	if( snd_seq_parse_address( m_seqHandle, &external,
+			_portName.section( ' ', 0, 0 ).toLatin1().constData() ) )
+	{
+		fprintf( stderr, "error parsing address!\n" );
+		m_seqMutex.unlock();
+		return true;
+	}
+	snd_seq_port_info_t * port_info;
+	snd_seq_port_info_malloc( &port_info );
+	snd_seq_get_port_info( m_seqHandle, pid, port_info );
+	const snd_seq_addr_t * ours = snd_seq_port_info_get_addr( port_info );
+	snd_seq_port_subscribe_t * subs;
+	snd_seq_port_subscribe_malloc( &subs );
+	if( _readable )
+	{
+		snd_seq_port_subscribe_set_sender( subs, &external );
+		snd_seq_port_subscribe_set_dest( subs, ours );
+	}
+	else
+	{
+		snd_seq_port_subscribe_set_sender( subs, ours );
+		snd_seq_port_subscribe_set_dest( subs, &external );
+	}
+	// 0 exactly when the kernel still holds this connection - the test
+	// aconnect applies before subscribing again. A device that cycled
+	// between one-second polls drops it while keeping the same name in
+	// the list, which is the loss reconcile() cannot see from names alone.
+	const bool present = snd_seq_get_port_subscription( m_seqHandle, subs ) == 0;
+	snd_seq_port_subscribe_free( subs );
+	snd_seq_port_info_free( port_info );
+
+	m_seqMutex.unlock();
+	return present;
+}
+
+
+
 /*! The name of the sequencer port \a addr sends from, resolved ONCE per address
  *  (Q050-026). The same device sends every clock pulse, and resolving per pulse
  *  would put two allocations and an ioctl in front of 24 messages a second. The

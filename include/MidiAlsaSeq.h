@@ -176,6 +176,13 @@ public:
 	void subscribeWritablePort( MidiPort * _port,
 						const QString & _dest,
 						bool _subscribe = true ) override;
+	//! Whether the kernel still holds the \a _port <-> \a _portName
+	//! subscription (snd_seq_get_port_subscription(); cluster
+	//! new-p12-129). Unjudgeable states (no sequencer port ids, an
+	//! unparseable address) answer true, preserving the name-list-trusting
+	//! behaviour; only a positively absent subscription answers false.
+	bool subscriptionPresent( MidiPort * _port, bool _readable,
+						const QString & _portName ) override;
 	void connectRPChanged( QObject * _receiver,
 							const char * _member ) override
 	{
