@@ -3166,6 +3166,7 @@ tests/src/core/MidiAlsaRawShutdownTest.cpp
 tests/src/core/MidiAlsaSeqShutdownTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
+tests/src/core/MidiClockExpiryTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiCommandBindingsTest.cpp
