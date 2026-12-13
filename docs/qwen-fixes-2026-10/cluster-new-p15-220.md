@@ -88,14 +88,58 @@ synchronous (direct-connection) signal delivery.
 | 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-220` (pre-commit run, `submit-1.log`) | 1 | expected FAILs only: nothing committed yet, clean tree, this report missing, tests-not-committed |
 | 11 | Same submit check re-run on the committed tree (commit `9236361772`, `submit-2.log`) | 0 | `RESULT: PASS - submit` — all items PASS; the five ASK items are answered in the Self-check below |
 
-Screenshot honesty note: the PNG is `QWidget::grab()` of the driven
-`TempoSyncBarModelEditor` itself (label "Time") taken inside the regression test right
-after the rebinding key step, when `ZENE_PROOF_SCREENSHOT` is set. This widget does not
-paint sync state (its sync description travels via the `syncDescriptionChanged` signal,
-`src/gui/widgets/TempoSyncBarModelEditor.cpp:184`), so the picture shows the driven widget
-and its label, while the changed state — the old model's `syncMode()` — is model-internal
-and is what the test asserts. I opened the PNG and checked it shows that widget; it does
-not by itself prove the syncMode assertion.
+Screenshot honesty note (superseded by Round 2 below): the round-1 PNG was
+`QWidget::grab()` of the driven editor alone (label "Time"), taken inside the regression
+test right after the rebinding key step, when `ZENE_PROOF_SCREENSHOT` is set. The reviewer
+sent it back because the old model's sync state was asserted at
+`tests/src/gui/KnobKeyboardTest.cpp:355` but not visible in the capture. I had opened that
+PNG and agreed it showed only the widget. Round 2 replaces it (next section); the round-1
+commands above and their logs are unchanged history.
+
+## Round 2 — GUI proof that visibly exposes the old model's sync state (r2 logs)
+
+Send-back addressed: `[test-proves-nothing] The screenshot shows only the editor label and
+does not expose whether the old model retained tempo sync…` The fix, assertions and
+regression coverage are unchanged; only the capture inside
+`KnobKeyboardTest::aReboundTempoSyncBarModelEditorDoesNotDisableSyncOnItsOldModel`
+changed, plus a registration line. The capture now runs *before* the two `QCOMPARE`s
+(so a failing build captures too) and shows a window containing:
+
+- a probe bar editor bound to the **old model A**, with a label under it driven live by
+  that editor's `syncDescriptionChanged` signal (`Old model A sync: …`), seeded from
+  `probe.syncDescription()` at capture time — no hard-coded result text;
+- the driven rebound editor (bound to model B), with a matching `Model B sync: …` label
+  driven by its own `syncDescriptionChanged`.
+
+I opened both captures this session:
+
+- **Green** (`tempo-sync-rebind-green.png`, sha256
+  `fb0826cdcdfa239d5ec5e5cf994c87ca123180e2a84b6d83a3706f569ac16da1`, 11314 bytes):
+  `Old model A sync: Synced to Quarter Note` and `Model B sync: Tempo Sync` — A retained
+  sync after the rebound editor's key step disabled B.
+- **Red** (fix reversed, `tempo-sync-rebind-red.png`, sha256
+  `05629bdf5986882fde0b1e5b1c69893ce31613365c98ee9a13ec1e5178e2437d`):
+  `Old model A sync: Tempo Sync` and `Model B sync: Tempo Sync` — A also lost sync.
+
+The only difference between the two pictures is A's sync line, which is exactly the
+reported bug. Round-2 commands (logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-220.r2/logs`):
+
+| # | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| R1 | `cmake --build build --target KnobKeyboardTest -j4` (capture reworked, fix present) | 0 | `build-1.log` |
+| R2 | `ZENE_PROOF_SCREENSHOT=<r2logs>/tempo-sync-rebind-green.png QT_QPA_PLATFORM=offscreen ./KnobKeyboardTest aReboundTempoSyncBarModelEditorDoesNotDisableSyncOnItsOldModel` (from `build/tests`) | 0 | `test-1-green-screenshot.log`; green hash above |
+| R3 | 4b RED: `git diff 7c6da9819d 9236361772 -- <4 product files> > <r2logs>/fix.patch` (EXIT 0) `&& git apply -R <r2logs>/fix.patch` (EXIT 0), rebuild (EXIT 0, `build-2-red.log`), `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | **8** | `test-2-red.log` — `Totals: 46 passed, 2 failed` |
+| R4 | Red single-slot capture (same driver as R2, output `tempo-sync-rebind-red.png`) | 1 | `test-3-red-screenshot.log` — exit 1 is the QtTest assertion failure itself; the PNG was written before the `QCOMPARE`s and shows A's lost sync |
+| R5 | 4b GREEN: `git apply <r2logs>/fix.patch` (EXIT 0, product diff vs HEAD empty afterwards), `cmake --build build --target zene KnobKeyboardTest -j4` (EXIT 0, `build-3-green.log`), `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 0 | `test-4-green.log` — `100% tests passed out of 1` |
+| R6 | Green re-capture (same driver as R2) | 0 | `test-5-green-screenshot.log`; hash identical to R2 |
+| R7 | `cd build/tests && ctest -R 'Knob\|TempoSync' --output-on-failure` | 0 | `test-6-family.log` — 4/4 passed |
+| R8 | `python3 …/feature_check.py <worktree>` | 0 | `gate-1-feature-check.log` — 8/8 PASS |
+
+Proof manifest for round 2 (`new-p15-220.r2/logs/proof.json`) names the final commit,
+carries the same two regression-test artifacts (red EXIT 8 / green EXIT 0, commands
+adjusted to the r2 `fix.patch`), and two screenshot artifacts (green and red) whose
+`note` fields carry the driver command. No product code changed in round 2.
 
 ## Self-check
 
