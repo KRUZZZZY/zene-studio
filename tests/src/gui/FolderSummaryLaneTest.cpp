@@ -439,6 +439,26 @@ private slots:
 		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
 	}
 
+	void aDragCancelsWhenAnotherEditReorderedTheSpans()
+	{
+		const QPoint from = m_lane->spanRect(m_lane->spans()[0]).center();
+		const QPoint to = from + QPoint(static_cast<int>(viewOf(m_folder)->trackContainerView()->pixelsPerBar()), 0);
+		QTest::mousePress(m_lane, Qt::LeftButton, Qt::NoModifier, from);
+		// While the button is down a control command moves the pressed span past the other: index 0 is now a different span.
+		const QJsonObject move{{QStringLiteral("folder"), control::trackIdOf(m_folder)}, {QStringLiteral("delta"), 1000},
+			{QStringLiteral("start"), 0}, {QStringLiteral("end"), 288}};
+		QVERIFY(run(QStringLiteral("track.folder_move"), move).ok);
+		QCOMPARE(m_lane->spans()[0].start, tick_t{768});
+		const Spans a = layoutOf(m_a);
+		const Spans b = layoutOf(m_b);
+		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, to);
+		QCOMPARE(layoutOf(m_a), a);  // the release acted on nothing: it did not move the span now at index 0
+		QCOMPARE(layoutOf(m_b), b);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // only the control edit is there to undo
+		QCOMPARE(startsOf(m_a), (std::vector<tick_t>{0, 768}));
+		QCOMPARE(startsOf(m_b), (std::vector<tick_t>{96}));
+	}
+
 	void aLockedChildRefusesTheGroupEdit()
 	{
 		const Spans a = layoutOf(m_a);

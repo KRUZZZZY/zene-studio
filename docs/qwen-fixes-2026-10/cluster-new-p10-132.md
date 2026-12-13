@@ -1,0 +1,59 @@
+FIXED
+
+# Cluster new-p10-132: a folder drag can act on a different span after concurrent edits
+
+## Verdict: REAL
+
+`FolderSummaryLane` kept the dragged summary clip as an index (`int m_dragged`). `mouseReleaseEvent` recomputed
+`spans()` and took `all[m_dragged]`. A control command that moves, resizes or deletes a span between press and
+release (`track.folder_move`, `range.delete`, ...) reorders the list, so the release moved, copied, resized or
+deleted a different span. Before the fix the only guard was `index >= all.size()` (the old
+`FolderSummaryLane.cpp:381`), which cannot tell that the span at the index changed.
+
+## Fix
+
+- `include/FolderSummaryLane.h`: `m_dragged` is now `std::optional<FolderSpan>`, the span as it was at the press.
+- `src/gui/tracks/FolderSummaryLane.cpp`: new `sameSpan()` in the anonymous namespace (`sameSpans` uses it); `mousePressEvent`
+  stores `spans()[index]`; `mouseReleaseEvent` takes and clears `m_dragged`, finds an equal span in the fresh
+  `spans()` and cancels (`update()`, no command) when none matches, otherwise uses the matched span for
+  `clickSpan`/`finishDrag`; `paintEvent` marks the dragged span by `sameSpan`; the `m_dragged < 0` checks are `!m_dragged`.
+- `FolderSummary.h` is untouched. No control command added; nothing here is on the audio thread (GUI-thread widget code).
+- Siblings checked: `m_dragged` has no other readers (`paintEvent`, `mouseMoveEvent`, release only). `contextMenuEvent`
+  copies the `FolderSpan` by value at the menu, not an index, so it has no stale-index window.
+
+## Regression test
+
+`tests/src/gui/FolderSummaryLaneTest.cpp` slot `aDragCancelsWhenAnotherEditReorderedTheSpans`: press on span 0, run
+`track.folder_move` (start 0, end 288, delta 1000) through the registry so the 768..960 span becomes index 0, release
+with a one-bar delta, assert the layouts of both tracks are unchanged by the release, then undo the control edit.
+No timing: the edit is injected synchronously between the press and release events.
+
+## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p10-132.r2/logs)
+
+- Product change reversed (`git diff -- include/FolderSummaryLane.h src/gui/tracks/FolderSummaryLane.cpp > fix.patch && git apply -R fix.patch`, EXIT=0):
+  - `cmake --build build --target FolderSummaryLaneTest -j4 > build-red.log 2>&1` EXIT=0
+  - `cd build/tests && ctest -R FolderSummaryLaneTest --output-on-failure > test-red.log 2>&1` EXIT=8: `Totals: 15 passed, 2 failed`.
+    The new slot fails at `FolderSummaryLaneTest.cpp:455`: layout was `[(960,1152), (1000,1192)]`, expected
+    `[(768,960), (1000,1192)]`: the release moved the span that had become index 0. The second failure
+    (`aLockedChildRefusesTheGroupEdit`, `:154` `startsOf(m_a)` `[960, 1000]`) is leftover state from the first, because the
+    failing slot never reached its undo.
+- `git apply fix.patch` EXIT=0, then:
+  - `cmake --build build --target FolderSummaryLaneTest -j4 > build-green.log 2>&1` EXIT=0
+  - `ctest -R FolderSummaryLane --output-on-failure > test-green.log 2>&1` EXIT=0: `100% tests passed out of 1`; the
+    Qt `Totals: 17 passed, 0 failed, 0 skipped` line is in `build/tests/Testing/Temporary/LastTest.log`.
+  - `cmake --build build --target zene -j4 > build-zene.log 2>&1` EXIT=0
+- `python3 .../feature_check.py <worktree> > feature-check.log 2>&1` EXIT=0: fork-sources, all-sources-reproduce,
+  no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length all PASS; `RESULT: PASS`.
+
+## Not verified
+
+- Only the offscreen QTest of the lane was run. No separate GUI harness screenshot was taken.
+- No TSan (not available locally); the lane is single-threaded GUI code, and a control command from the socket
+  runs on the GUI thread between events, which is the interleaving the test forces.
+
+## Other findings
+
+- `mouseReleaseEvent` does not check which button was released (a right-button release during a left drag would end it). Not changed.
+- The test run prints `QObject::connect: No such slot lmms::SampleClip::updateLength()` warnings in other slots; not investigated.
+
+Delegation: Haiku ran the red build+ctest, the green build+ctest and the zene build, and reported exit codes and failing slots; I read `test-green.log` and the red failure details myself.
