@@ -4447,3 +4447,5 @@ docs/qwen-fixes-2026-10/cluster-new-p16-192.md
 tests/src/core/MixerCrossfaderPositionTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p22-34.md
 docs/qwen-fixes-2026-10/cluster-new-p9-238.md
+# cluster new-p14-244 (2026-12): ALREADY-FIXED report for the default capture edge at negative ticks (fixed earlier in fb3a380819).
+docs/qwen-fixes-2026-10/cluster-new-p14-244.md
