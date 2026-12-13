@@ -55,21 +55,25 @@ No sleeps or wall-clock assertions in the test; no QSKIP/QEXPECT_FAIL.
 
 ## Evidence (commands and exit codes, logs in /home/kruzzzzy/.config/kads/zene/state/runs/5012.r3/logs)
 
+The seam and the regression are committed separately (82c63c81df, a56a7e6b38) from the fix, so
+reversing the product change (step 4b) keeps the seam and the test compiling.
+
 | step | command | EXIT |
 |---|---|---|
-| RED build (seam only, no lock) | `cmake --build build --target ControlServerStaleSocketRaceTest -j4` > build-r3-red.log | 0 |
-| RED test | `ctest -R ControlServerStaleSocketRaceTest` (build/tests) > test-r3-red.log | 8 (2 FAIL: `!race.secondFinishedInWindow` at test .cpp:255, `!server.listen(...)` at :290; 3 pass) |
-| GREEN build | `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` > build-r3-green.log | 0 |
-| GREEN test | `ctest -R ControlServerStaleSocketRaceTest` > test-r3-green.log | 0 |
-| 4b reverse | `git diff -- src/core/ControlServerSocket.cpp include/ControlServer.h > fix.patch; git apply -R fix.patch` | 0 / 0 |
-| 4b reversed build | `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` > build-r3-rev.log | 0 |
-| 4b reversed test | `ctest -R ControlServerStaleSocketRaceTest` > test-r3-rev.log | 8 (same 2 behavioural FAILs) |
+| RED build (seam only, no lock; 82c63c81df) | `cmake --build build --target ControlServerStaleSocketRaceTest -j4` > build-r3-red.log | 0 |
+| RED test | `ctest -R ControlServerStaleSocketRaceTest` (build/tests) > test-r3-red.log | 8 (2 FAIL: `!race.secondFinishedInWindow` test .cpp:255, `!server.listen(...)` :290; 3 pass) |
+| GREEN build (final fix) | `cmake --build build --target ControlServerStaleSocketRaceTest ControlServerDrainTest ControlPathRulesTest ControlSurfaceReferenceTest zene -j4` > build-r3-v2-green.log | 0 |
+| GREEN test | `ctest -R "ControlServerStaleSocketRaceTest\|ControlServerDrainTest\|ControlPathRulesTest\|ControlSurfaceReferenceTest"` > test-r3-v2-green.log | 0 (4/4 passed) |
+| 4b save | `git diff -- src/core/ControlServerSocket.cpp include/ControlServer.h > fix.patch` (116 lines) | 0 |
+| 4b reverse | `git apply -R fix.patch` | 0 |
+| 4b reversed build | `cmake --build build --target ControlServerStaleSocketRaceTest zene -j4` > build-r3-v2-rev.log | 0 |
+| 4b reversed test | `ctest -R ControlServerStaleSocketRaceTest` > test-r3-v2-rev.log | 8 (same 2 behavioural FAILs, 3 passed) |
 | 4b reapply | `git apply fix.patch` | 0 |
-| 4b re-green build / test | same build / ctest > build-r3-green2.log / test-r3-green2.log | 0 / 0 |
+| 4b re-green build / test | same build / ctest > build-r3-v2-green2.log / test-r3-v2-green2.log | 0 / 0 |
 
-The reversed-product run builds (the seam and test compile without the fix) and
-fails on behaviour: with no lock the second starter completes inside the first's
-window.
+The reversed-product run builds (the seam and the test compile without the fix)
+and fails on behaviour: with no lock the second starter completes inside the
+first's window, and a foreign lock holder does not stop listen().
 
 ## Family
 
