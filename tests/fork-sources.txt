@@ -3248,6 +3248,7 @@ tests/src/gui/VideoClipsGuiTest.cpp
 tests/control-video-clips-mcp.py
 tests/src/core/VstSubPluginFeaturesTest.cpp
 tests/src/core/W3EngineTest.cpp
+tests/src/core/W3EngineTestParts1.h
 tests/src/core/WarpQuantizeTest.cpp
 tests/src/core/WideDiscreteBusTest.cpp
 tests/src/core/WidePinRoutingTest.cpp

@@ -507,23 +507,41 @@ private slots:
 		QVERIFY(channel(2)->m_postInserts.chain().effects().empty());
 	}
 
-	void aChannelReceivesAnotherInsideItsChain()
+	void aChannelReceivesAnotherInsideItsChain();
+
+	//! new-p23-40: an omitted `position` must land at the end, an explicit 0 at slot 0.
+	void aReceiveWithoutPositionLandsAtTheEndOfTheChain()
 	{
-		for (const QString& target : {ch(1), QStringLiteral("trk-1")}) { QCOMPARE(run(QStringLiteral("chain.receive"), {{QStringLiteral("target"), target}, {QStringLiteral("from"), ch(1)}}).errorKind, ControlErrorKind::InvalidArgs); }
-		const std::size_t devices = channel(3)->m_fxChain.effects().size();
-		for (const double level : {0.0, 0.5, 1.0, 2.0})
-		{
-			const ControlResult made = run(QStringLiteral("chain.receive"), {{QStringLiteral("target"), ch(3)}, {QStringLiteral("from"), ch(1)},
-				{QStringLiteral("level"), level}});
-			if (!made.ok && made.errorKind == ControlErrorKind::NotFound) { QSKIP("this build has no Receiver module"); }
-			QVERIFY2(made.ok, qPrintable(made.errorMessage));
-			QVERIFY(made.result.value(QStringLiteral("send_created")).toBool());
-			QVERIFY(Engine::mixer()->channelSidechainSend(1, 3) != nullptr);
-			QCOMPARE(channel(3)->m_fxChain.effects().size(), devices + 1);
-			QVERIFY(run(QStringLiteral("control.undo")).ok);
-			QVERIFY(Engine::mixer()->channelSidechainSend(1, 3) == nullptr);
-			QCOMPARE(channel(3)->m_fxChain.effects().size(), devices);
-		}
+		// Seed ch-3 with two devices so the end is not slot 0.
+		QVERIFY(!loadBuiltin(ch(3), QStringLiteral("amplifier")).isEmpty());
+		QVERIFY(!loadBuiltin(ch(3), QStringLiteral("amplifier")).isEmpty());
+		QCOMPARE(channel(3)->m_fxChain.effects().size(), std::size_t{2});
+		const auto seeded = [&](int slot) { return channel(3)->m_fxChain.effects().at(slot)->id(); };
+		const int first = seeded(0);
+		const int second = seeded(1);
+
+		// No position: the Receiver goes last.
+		const ControlResult omitted = run(QStringLiteral("chain.receive"), {{QStringLiteral("target"), ch(3)}, {QStringLiteral("from"), ch(1)}});
+		QVERIFY2(omitted.ok, qPrintable(omitted.errorMessage));
+		QCOMPARE(channel(3)->m_fxChain.effects().size(), std::size_t{3});
+		QCOMPARE(seeded(0), first);
+		QCOMPARE(seeded(1), second);
+		QVERIFY(seeded(2) != first && seeded(2) != second);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(channel(3)->m_fxChain.effects().size(), std::size_t{2});
+		QVERIFY(Engine::mixer()->channelSidechainSend(1, 3) == nullptr);
+
+		// Explicit 0 is a real request for the first slot, not the default.
+		const ControlResult firstSlot = run(QStringLiteral("chain.receive"),
+			{{QStringLiteral("target"), ch(3)}, {QStringLiteral("from"), ch(1)}, {QStringLiteral("position"), 0}});
+		QVERIFY2(firstSlot.ok, qPrintable(firstSlot.errorMessage));
+		QCOMPARE(channel(3)->m_fxChain.effects().size(), std::size_t{3});
+		QCOMPARE(seeded(1), first);
+		QCOMPARE(seeded(2), second);
+		QVERIFY(seeded(0) != first && seeded(0) != second);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(channel(3)->m_fxChain.effects().size(), std::size_t{2});
+		QVERIFY(Engine::mixer()->channelSidechainSend(1, 3) == nullptr);
 	}
 
 	void aReceiveRefusesALevelOutsideItsRange()
@@ -554,47 +572,11 @@ private slots:
 		QCOMPARE(gain(across, 0), 0.5f);  // with the clip's own fade-in: one ramp across its start
 	}
 
-	void aTrimmedClipSoundsItsHiddenAudioBeforeItsStart()
-	{
-		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
-		SampleClip* clip = toneClip(track, 1920);
-		const auto half = static_cast<f_cnt_t>(clip->sample().sampleSize() / 2);
-		clip->setSampleWindow(SampleWindow(half, clip->sample().sampleSize()));  // the first half second hidden
-		QVERIFY(prefades::spanStart(*clip) == clip->startPosition());  // no pre-fade: the clip's own span and window
-		QCOMPARE(prefades::window(*clip, clip->startPosition()).sourceIn, clip->sourceFrameAt(clip->startPosition()));
-		const QString id = control::clipIdOf(clip);
-		const ControlResult set = run(QStringLiteral("clip.pre_fade"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), 24},
-			{QStringLiteral("fade_out"), 24}});
-		QVERIFY2(set.ok, qPrintable(set.errorMessage));
-		QCOMPARE(set.result.value(QStringLiteral("lead_ticks")).toInt(), 24);
-		QCOMPARE(prefades::spanStart(*clip).getTicks(), clip->startPosition().getTicks() - 24);
-		const SampleWindow early = prefades::window(*clip, prefades::spanStart(*clip));
-		QVERIFY(early.sourceIn < half);
-		{
-			SamplePlayHandle handle(clip, early);
-			std::vector<SampleFrame> out(partd::periodFrames());
-			handle.play(out);
-			QVERIFY(out[0][0] == 0.f);  // the fade-in's first frame
-			bool sounds = false;
-			for (int period = 1; period < 8; ++period)  // still inside the pre-fade: the clip starts 24 ticks later
-			{
-				handle.play(out);
-				for (const SampleFrame& frame : out) { sounds = sounds || frame[0] != 0.f; }
-			}
-			QVERIFY2(sounds, "the hidden audio before the clip's start did not sound");
-		}
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QCOMPARE(clip->clipEdits().preFadeInTicks, 0);
-		QVERIFY(prefades::spanStart(*clip) == clip->startPosition());
-		auto* instrument = Track::create(Track::Type::Instrument, Engine::getSong());
-		Clip* midi = instrument->createClip(TimePos(0));
-		QCOMPARE(run(QStringLiteral("clip.pre_fade"), {{QStringLiteral("clip"), control::clipIdOf(midi)}, {QStringLiteral("fade_in"), 24}}).errorKind,
-			ControlErrorKind::InvalidArgs);
-		delete instrument;
-		delete track;
-	}
+	void aTrimmedClipSoundsItsHiddenAudioBeforeItsStart();
 
 };
+
+#include "W3EngineTestParts1.h"
 
 QTEST_MAIN(W3EngineTest)
 #include "W3EngineTest.moc"
