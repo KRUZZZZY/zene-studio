@@ -45,6 +45,19 @@ tree was byte-identical to HEAD after the RED/GREEN proof cycle.
 | Family run | `ctest -R 'RetroMidi\|MidiRetro' --output-on-failure > .../test-8-family.log 2>&1` | 0 | test-8-family.log (3/3 passed: MidiRetroCaptureTest, RetroMidiCaptureCommandsTest, RetroMidiRingTest) |
 | Feature gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-1.log 2>&1` | 0 | gate-1.log (RESULT: PASS, all 8 gates) |
 
+Fresh re-verification on unmodified HEAD (`164a941aeb`) repeated the cycle:
+`cmake --build build --target zene RetroMidiCaptureCommandsTest -j4 > .../build-6-verify.log 2>&1`
+(exit 0), GREEN `ctest -R '^RetroMidiCaptureCommandsTest$' --output-on-failure`
+from `build/tests > .../test-9-verify-green.log` (exit 0), `git apply -R .../fix.patch`
+(exit 0), rebuild `> .../build-7-red.log` (exit 0), RED ctest
+`> .../test-10-red.log` (exit **8**: `Actual (written.windowEnd): -1`,
+`Expected (-10): -10` at `RetroMidiCaptureCommandsTest.cpp(327)`),
+`git apply .../fix.patch` (exit 0), rebuild `> .../build-8-green.log` (exit 0),
+GREEN ctest `> .../test-11-green.log` (exit 0), family
+`ctest -R 'RetroMidi\|MidiRetro' > .../test-12-family.log` (exit 0, 3/3), and
+`feature_check.py > .../gate-4.log` (exit 0, RESULT: PASS). `git status` was
+clean after restoring the patch (no product diff on HEAD).
+
 An earlier family attempt (`test-6-family.log`, `test-7-family.log`) failed only
 because `MidiRetroCaptureTest`/`RetroMidiRingTest` binaries had not been built
 in this worktree ("Unable to find executable", exit 8); after building them
@@ -77,10 +90,11 @@ No product or test source changed in this pass — the fix landed in
    `RetroMidiCaptureCommandsTest::omittedWindowEndAtNegativeTickUsesLatestEvent`
    (already in-tree). With the product hunks of `fb3a380819` reverse-applied
    (`git apply -R fix.patch`, exit 0) and rebuilt (exit 0), `ctest -R
-   '^RetroMidiCaptureCommandsTest$'` exited **8** (`test-4-red.log`:
+   '^RetroMidiCaptureCommandsTest$'` exited **8** (`test-4-red.log`, and again
+   `test-10-red.log` in the fresh re-verification):
    `Actual (written.windowEnd): -1`, `Expected (-10): -10`). With the patch
    restored and rebuilt (exit 0), the same command exited **0**
-   (`test-5-green.log`); on unmodified HEAD it also exited 0
+   (`test-5-green.log`, `test-11-green.log`); on unmodified HEAD it also exited 0
    (`test-3-green-head.log`).
 2. **Deterministic.** The test injects `RetroMidiEvent::tick = -10` directly,
    passes start `-10` and omits the end argument. No wall clock, sleep, thread
