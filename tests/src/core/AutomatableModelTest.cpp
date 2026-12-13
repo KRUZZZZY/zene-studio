@@ -226,6 +226,20 @@ private slots: // tests
 		linked.setValue(40.f);  // a manual write through the link moves both bases
 		QCOMPARE(source.trimBase(12), 40.f);
 		QCOMPARE(linked.trimBase(12), 40.f);
+
+		// The adoption above must reach the source's whole ring, not only the
+		// source model itself: when a third model links into an already-linked
+		// pair whose shown value came from automation, every member of the
+		// merged ring adopts that shown value as its manual base.
+		FloatModel first(10.f, 0.f, 100.f, 1.f);
+		FloatModel peer(0.f, 0.f, 100.f, 1.f);
+		FloatModel late(0.f, 0.f, 100.f, 1.f);
+		peer.linkToModel(&first);
+		first.setValue(30.f, true);  // automated leftover: shown 30, manuals still 10
+		late.linkToModel(&first);    // adopts the shown 30 on the whole ring
+		QCOMPARE(first.trimBase(13), 30.f);
+		QCOMPARE(peer.trimBase(13), 30.f);
+		QCOMPARE(late.trimBase(13), 30.f);
 	}
 
 	//! Cluster 2647: valueBuffer() fills its period cache from the published

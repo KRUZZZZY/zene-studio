@@ -724,10 +724,19 @@ void AutomatableModel::linkToModel(AutomatableModel* other)
 	thisEnd->m_nextLink = other;
 	otherEnd->m_nextLink = this;
 	// This model just adopted the other's shown value as its own (the
-	// setValue() above), so the other adopts it as its manual base too:
-	// linked models must not disagree about the base a relative clip offsets
-	// when the source's shown value came from an earlier automated run.
-	other->m_manualValue.store(other->publishedValue(), std::memory_order_relaxed);
+	// setValue() above), so the other's whole ring adopts it as its manual
+	// base too: linked models must not disagree about the base a relative
+	// clip offsets when the source's shown value came from an earlier
+	// automated run. The rings are merged by now, so the walk from @p other
+	// visits every model of the merged ring exactly once (this ring already
+	// holds the adopted value from the setValue() above; storing the same
+	// fitted value again per model keeps each model's base in its own range).
+	const float adoptedValue = other->publishedValue();
+	for (auto model = other; ; model = model->m_nextLink)
+	{
+		model->m_manualValue.store(model->fittedValue(adoptedValue), std::memory_order_relaxed);
+		if (model->m_nextLink == other) { break; }
+	}
 	invalidateLinkedValueBufferCaches();
 }
 
