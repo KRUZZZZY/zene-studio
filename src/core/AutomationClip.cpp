@@ -236,8 +236,25 @@ bool AutomationClip::removeObject( AutomatableModel * _obj )
 #endif
 	AudioEngine* const engine = Engine::audioEngine();
 	const auto changes = targetChangeGuard( engine );
-	QMutexLocker m(&m_clipMutex);
+	bool willRemove = false;
+	{
+		QMutexLocker m(&m_clipMutex);
+		willRemove = std::find(m_objects.begin(), m_objects.end(), _obj) != m_objects.end();
+	}
+	if (!willRemove) { return false; }
 
+	// One journal checkpoint on the clip itself, before the erase, so
+	// detachTrackAutomation (ControlTrackRoleLinks.cpp) and the GUI
+	// disconnect are undoable too. addJournalCheckPoint serialises the clip,
+	// which takes m_clipMutex again (recursive), so release it first:
+	// serialising while holding it would still work but would leave the
+	// clip locked for the whole XML build. During a command dispatch the
+	// registry folds this checkpoint into the command's single step
+	// (mergeCheckpointsSince), and during a restore journalling is off,
+	// so this adds no dishonest second step there.
+	if (isJournalling()) { addJournalCheckPoint(); }
+
+	QMutexLocker m(&m_clipMutex);
 	auto it = std::find(m_objects.begin(), m_objects.end(), _obj);
 	if (it == m_objects.end()) { return false; }
 

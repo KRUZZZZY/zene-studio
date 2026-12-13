@@ -24,6 +24,7 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 #include <atomic>
@@ -297,6 +298,51 @@ private slots:
 		QVERIFY(clip->objects().empty());
 	}
 
+	//! GUI proof: show the real clip view, drive its own Connections-menu
+	//! action (the QAction the menu builds, triggered through the menu's
+	//! own signal path via disconnectObject), then capture the main window
+	//! so the resulting state is visible. The capture goes to the directory
+	//! ZENE_DISCONNECT_SHOT points at (the log folder); skipped silently
+	//! when unset so the unit test stays hermetic.
+	void disconnectGuiCapture()
+	{
+		const QByteArray shotDir = qgetenv("ZENE_DISCONNECT_SHOT");
+		if (shotDir.isEmpty()) { return; }
+
+		auto* track = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<AutomationClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		FloatModel target{25.0f, 0.0f, 100.0f, 0.01f};
+		clip->addObject(&target, false);
+		clip->putValue(TimePos(0), 25.0f, false);
+		clip->changeLength(TimePos(2, 0));
+
+		QTRY_VERIFY_WITH_TIMEOUT(viewOf(clip) != nullptr, 5000);
+		auto* view = viewOf(clip);
+		view->show();
+		view->activateWindow();
+		QCoreApplication::processEvents();
+
+		auto* journal = Engine::projectJournal();
+		journal->clearJournal();
+
+		QAction disconnect;
+		disconnect.setData(target.id());
+		QVERIFY(QMetaObject::invokeMethod(view, "disconnectObject", Qt::DirectConnection,
+			Q_ARG(QAction*, &disconnect)));
+		QVERIFY(clip->objects().empty());
+		QCOMPARE(journal->undoDepth(), 1);
+
+		// The clip now has no connection: its paint falls back and the
+		// label becomes the drag hint. Capture the whole window.
+		QCoreApplication::processEvents();
+		const QString path = QString::fromLocal8Bit(shotDir) + QStringLiteral("/disconnect-after.png");
+		QVERIFY2(getGUI()->mainWindow()->grab().save(path, "PNG"), "grab() must save the window");
+		QVERIFY(QFileInfo(path).size() > 0);
+		qInfo().noquote() << "captured with QWidget::grab() -> " << path;
+	}
+
 	void disconnectActionIsOneUndoStep()
 	{
 		auto* track = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
@@ -325,6 +371,64 @@ private slots:
 
 		journal->redo();
 		QVERIFY(clip->objects().empty());
+	}
+
+	//! Item 1 direct: a bare removeObject() call (no GUI) takes exactly one
+	//! checkpoint and undo restores the target through resolveAllIDs (item 3:
+	//! the bare <automationclip> root). Without the checkpoint inside
+	//! removeObject this test sees undoDepth 0 and an unrestored target.
+	void removeObjectIsOneUndoStep()
+	{
+		auto* track = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<AutomationClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		FloatModel target{25.0f, 0.0f, 100.0f, 0.01f};
+		clip->addObject(&target, false);
+		clip->putValue(TimePos(0), 25.0f, false);
+
+		auto* journal = Engine::projectJournal();
+		journal->clearJournal();
+
+		QVERIFY(clip->removeObject(&target));
+		QVERIFY(clip->objects().empty());
+		QCOMPARE(journal->undoDepth(), 1);
+
+		journal->undo();
+		QCOMPARE(clip->objects().size(), std::size_t{1});
+		QVERIFY(clip->objects().front().data() == &target);
+		QCOMPARE(clip->valueAt(TimePos(0)), 25.0f);
+
+		journal->redo();
+		QVERIFY(clip->objects().empty());
+	}
+
+	//! Stale guard: disconnecting a model that is NOT a live target must
+	//! not add a step, and removing an absent target must be a no-op.
+	void disconnectStaleAddsNoStep()
+	{
+		auto* track = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<AutomationClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		FloatModel target{0.5f, 0.0f, 1.0f, 0.01f};
+		FloatModel other{0.5f, 0.0f, 1.0f, 0.01f};
+		clip->addObject(&target, false);
+
+		QTRY_VERIFY_WITH_TIMEOUT(viewOf(clip) != nullptr, 5000);
+		auto* journal = Engine::projectJournal();
+		journal->clearJournal();
+
+		QAction stale;
+		stale.setData(other.id());
+		QVERIFY(QMetaObject::invokeMethod(viewOf(clip), "disconnectObject", Qt::DirectConnection,
+			Q_ARG(QAction*, &stale)));
+		QCOMPARE(journal->undoDepth(), 0);
+		QCOMPARE(clip->objects().size(), std::size_t{1});
+
+		QVERIFY(!clip->removeObject(&other));
+		QCOMPARE(journal->undoDepth(), 0);
+		QCOMPARE(clip->objects().size(), std::size_t{1});
 	}
 
 private:
