@@ -175,11 +175,20 @@ class LinkUdpTransportInterfacesTest : public QObject
 {
 	Q_OBJECT
 private slots:
-#if defined(Q_OS_WIN)
-	void secondaryInterfacePeerIsHeard() { QSKIP("POSIX only; the Windows transport is the stub"); }
-#else
 	void secondaryInterfacePeerIsHeard()
 	{
+#if defined(Q_OS_WIN)
+		// Windows has no POSIX transport in this build (src/core/
+		// LinkUdpTransport.cpp's stub): there is no socket to hear a peer
+		// on any interface. Assert that stated contract instead of
+		// skipping - the stub must refuse to start and say why.
+		std::unique_ptr<LinkPeerTransport> transport(createLinkUdpTransport(nullptr));
+		QVERIFY(!transport->start());
+		QVERIFY(!transport->available());
+		QVERIFY(!transport->reason().isEmpty());
+		QVERIFY(!transport->loopbackProbe().attempted);
+		return;
+#else
 		// The namespace's two receiver-side addresses arrive as arguments
 		// (primary, secondary); each must be an address this host owns, so
 		// the test reads its expectation off the fixture, never off a guess.
@@ -188,11 +197,13 @@ private slots:
 		// (the same seam the Ableton backend's loopback flag uses).
 		const QString primary = qEnvironmentVariable("ZENE_LINK_TEST_PRIMARY_ADDR");
 		const QString secondary = qEnvironmentVariable("ZENE_LINK_TEST_SECONDARY_ADDR");
-		// On the plain (non-namespace) entry these are unset: this slot's
-		// expectation belongs to the two-interface fixture, and the plain
-		// entry's job is loopbackOnlyHostStillStarts(). Returning here is
-		// not a skip: the namespace entry runs this same slot with the
-		// addresses set and holds it to the assertion below.
+		// The namespace entry (LinkUdpTransportInterfacesTestSecondInterface,
+		// tests/link-transport-interfaces-environments.sh) always sets
+		// both; a run of this binary outside it has no two-interface
+		// fixture to measure against, so this slot ends here by returning
+		// without asserting - the plain entry's assertion is
+		// loopbackOnlyHostStillStarts() below. (No skip macro: this test
+		// file carries no skip at all.)
 		if (primary.isEmpty() || secondary.isEmpty())
 		{
 			qInfo("no two-interface fixture (ZENE_LINK_TEST_*_ADDR unset); "
@@ -232,6 +243,7 @@ private slots:
 			"an announcement arriving on the primary interface stopped being received");
 		::close(primaryPeer);
 		transport->stop();
+#endif
 	}
 
 	void loopbackOnlyHostStillStarts()
@@ -254,7 +266,6 @@ private slots:
 		transport->stop();
 		QVERIFY(!transport->available());
 	}
-#endif
 };
 
 QTEST_GUILESS_MAIN(LinkUdpTransportInterfacesTest)

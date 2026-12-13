@@ -59,11 +59,11 @@ ScanIpIfAddrs.hpp`) and is a different transport, untouched.
 | failure | host that cannot deliver multicast: `start()` false with a non-empty reason (stated contract) | asserted in `loopbackOnlyHostStillStarts()`; not driven on this host (the existing `AbletonLinkSessionTestMulticastAbsent` entry covers the same shape for the session test: Passed in `test-7-family.log`) |
 | exhaustion / reconfiguration | none added: no pool, limit or state machine; the per-interface loop is bounded by the interface list and frees it (`freeifaddrs`) on every path | n/a |
 | audio thread | nothing new on it: the change runs inside `start()` on the UI thread | n/a |
-| platform | POSIX (`#if !defined(Q_OS_WIN)`); Windows keeps the unavailable stub; macOS/BSD use the same `getifaddrs` API | code-reviewed; CI builds both |
+| platform | POSIX (`#if !defined(Q_OS_WIN)`); Windows keeps the unavailable stub and the test asserts that stub's contract (refuses to start, non-empty reason, no probe attempted); macOS/BSD use the same `getifaddrs` API | Windows branch code-reviewed (no Windows host here); CI builds it |
 
 The regression test is `tests/src/core/LinkUdpTransportInterfacesTest.cpp`
-(slots `secondaryInterfacePeerIsHeard` at `:181` and
-`loopbackOnlyHostStillStarts` at `:237`), driven in a private two-interface
+(slots `secondaryInterfacePeerIsHeard` at `:178` and
+`loopbackOnlyHostStillStarts`), driven in a private two-interface
 network by `tests/link-transport-interfaces-environments.sh` (the same
 namespace seam as `tests/link-session-multicast-environments.sh`): two veth
 pairs, the group routed out of the primary only, the peer bound to and
@@ -89,14 +89,17 @@ All output in the run log folder (`.../new-p10-213.r1/logs/`).
 | `ctest -R ControlLinkCommandsTest` | 0 | `test-9-controllink.log` |
 | `cmake --build build --target zene -j4` | 0 | `build-6-zene.log` |
 | `python3 .../feature_check.py <wt>` | 0 | `feature-check-2.log` — all 8 gates PASS (an earlier run failed `fork-sources`/`all-sources-reproduce` because the new files were unregistered; see Self-check) |
+| **Round 2 (r2 logs):** `git diff be86a89e2f HEAD -- src/core/LinkUdpTransport.cpp > fix.patch && git apply -R fix.patch`, rebuild, `bash tests/link-transport-interfaces-environments.sh build/tests/LinkUdpTransportInterfacesTest` | 1 | `test-3-red.log` — FAIL `secondaryInterfacePeerIsHeard()` at `:232` |
+| **Round 2:** `git apply fix.patch`, rebuild, `ctest -R LinkUdpTransportInterfacesTest` | 0 | `test-4.log` — 2/2 Passed |
+| **Round 2:** `python3 .../feature_check.py <wt>` | 0 | `feature-check-1.log` — all 8 gates PASS |
 
 ## Self-check
 
 `submit_check.py` findings and their evidence (re-run after the report was
 written; see the commit):
 
-- **Registration / gates:** `feature_check.py` PASS ×8 (`feature-check-2.log`,
-  EXIT=0). The first run (`feature-check-1.log`, EXIT=1) failed
+- **Registration / gates:** `feature_check.py` PASS ×8 (`feature-check-2.log`
+  and round-2 `feature-check-1.log`, EXIT=0). The first run (`feature-check-1.log`, EXIT=1) failed
   `all-sources-reproduce` because two new files were not yet in the manifests;
   fixed by deriving `tests/all-sources.txt` from its own header recipe
   (`tests/all-sources-reproduce.sh` now prints REPRODUCES, EXIT=0) and adding
@@ -110,9 +113,12 @@ written; see the commit):
   `seenBefore` + `ipv4Of`, `feature-check-3.log` PASS) with
   RED_EXIT=1 (`test-12-red3.log`) and GREEN_EXIT=0 (`test-13-green3.log`)
   through the prescribed `git apply -R` / `git apply` of `fix-full.patch`
-  (base-to-final product diff). No `QSKIP`/`QEXPECT_FAIL` in the new test
-  (the Windows-only slot is preprocessed out, and the plain entry's early
-  return is a documented qInfo, not a skip).
+  (base-to-final product diff), and re-proven again in round 2 after removing
+  the Windows `QSKIP` (RED_EXIT=1 `r2/test-3-red.log`, GREEN_EXIT=0
+  `r2/test-4.log`, via `r2/fix.patch`): the test file now contains no skip or
+  expected-failure macro at all — on Windows the slot asserts the stub
+  transport's contract, and on POSIX the plain entry's early return (no
+  fixture addresses) is a documented return, not a skip.
 - **Deterministic:** no sleep, poll-for-time or race in the assertion. The
   fixture is the network; the wait is the event loop pumping until the
   asserted payload arrives or a generous bound passes, and the assertion is
