@@ -242,6 +242,16 @@ private slots: // tests
 		QCOMPARE(late.trimBase(13), 30.f);
 	}
 
+	void trimBaseFitsLinkedModelOnUnchangedManualWrite()
+	{
+		using namespace lmms;
+		FloatModel wide(80.f, 0.f, 100.f, 1.f);
+		FloatModel narrow(0.f, 0.f, 50.f, 1.f);
+		narrow.linkToModel(&wide);
+		wide.setValue(80.f);
+		QCOMPARE(narrow.trimBase(1), 50.f);
+	}
+
 	//! Cluster 2647: valueBuffer() fills its period cache from the published
 	//! automation ramp without holding the legacy per-model mutex. The probe runs
 	//! immediately after that read and uses tryLock(0), so this check has no wait,

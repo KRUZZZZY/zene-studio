@@ -508,7 +508,7 @@ void AutomatableModel::setValue(const float value, const bool isAutomated, const
 			m_manualValue.store(fitted, std::memory_order_relaxed);
 			for (auto model = m_nextLink; model != this; model = model->m_nextLink)
 			{
-				model->m_manualValue.store(fitted, std::memory_order_relaxed);
+				model->m_manualValue.store(model->fittedValue(value), std::memory_order_relaxed);
 			}
 		}
 		// TODO check why we need this signal, is there a better solution?
