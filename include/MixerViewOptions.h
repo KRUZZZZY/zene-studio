@@ -109,7 +109,10 @@ LMMS_EXPORT float meterFallOff();
 LMMS_EXPORT int peakHoldMs(const QString& name);
 
 LMMS_EXPORT QJsonObject toJson(const Options& options);
-//! @a args over @a base (the window.mixer_view field names); false with @a error on a bad name.
+/*! @a args over @a base (the window.mixer_view field names); false with @a error on a bad name.
+ *  On false @a base still holds the sanitized result - valid fields applied, each bad enum kept at
+ *  its base value - so saved-config loading can keep the valid fields; a live caller that checks
+ *  the return (window.mixer_view) discards @a base and refuses the call atomically. */
 LMMS_EXPORT bool merge(const QJsonObject& args, Options* base, QString* error);
 
 /*! MX-005: the channels the Selected filter shows. Kept by each channel's stable id (MixerChannel::id()), so
