@@ -106,6 +106,42 @@ original file stays under the 500-code-line ratchet), registered in `tests/fork-
   `feature_check.py` EXIT=1 (complexity: probe CCN 13 - split into helpers, retested green in
   `test-5.log` EXIT=0); second run EXIT=0, all PASS (`logs/feature-check2.log` in the r2 log folder).
 
+## Round 3 (logs: the `new-p9-468.r3` folder)
+Remaining gap found by the diagnostic checkpoint: a begin made on a worker before the application existed sat
+in `m_pending` with no flush posted (no application, so none could be); when the application then started and
+only the application thread called `instance()`, the pull moved the centre but nothing woke the queue, so the
+task was never listed (`PREAPP2 entries=0 running=0`) until some later worker report happened to post a flush.
+- Fix, `src/core/TaskCenter.cpp:108-113` (`moveToApplicationThread`): after the synchronous `moveToThread`
+  to the application thread, post a queued `flushPending` on the centre, so work queued before the move is
+  delivered in order from the application's own loop. An empty queue makes it a no-op. The ordered
+  `m_pending` FIFO and the pre-startup detach (`TaskCenter.cpp:133-135`) are unchanged.
+- New test `aTaskBegunBeforeStartupIsDeliveredWithoutAnotherReport` plus second child-process probe mode
+  `preapp-taskcenter-begin` (`tests/src/core/TaskCenterAffinityTest.h` `preApplicationBeginOnlyProbe`,
+  dispatched from `main()` in `tests/src/core/TaskCenterTest.cpp`): a worker begins before any
+  `QCoreApplication` exists, the application starts, only the application thread calls `instance()`, events
+  are pumped (bounded), and the probe asserts `entries==1`, state Running and affinity == application thread.
+  The existing `preapp-taskcenter` mode (begin before startup, progress and finish after) is kept.
+- RED (product change reversed: `git diff -- src/core/TaskCenter.cpp > logs/fix.patch && git apply -R`,
+  EXIT=0; rebuild `build-2-red.log` EXIT=0; `ctest -R '^TaskCenterTest$'` `test-2-red.log` EXIT=8, 22 passed,
+  1 failed): `FAIL! aTaskBegunBeforeStartupIsDeliveredWithoutAnotherReport ... PREAPP2 entries=0 running=0
+  affinity_ok=1`.
+- GREEN (`git apply logs/fix.patch` EXIT=0; rebuild `build-3-green.log` EXIT=0; `test-3-green.log` EXIT=0).
+  An earlier green run with the fix, before the reversal: `build-1.log` EXIT=0, `test-1.log` EXIT=0.
+- Reviewer's second point (test must catch the missing pre-application detachment): with
+  `made->moveToThread(nullptr)` removed, rebuild `build-4-mutant.log` EXIT=0, `ctest -R '^TaskCenterTest$'`
+  `test-4-mutant.log` EXIT=8 (21 passed, 2 failed): both
+  `aTaskBegunBeforeStartupKeepsItsProgressAfterStartup` (`PREAPP ... affinity_ok=0`) and the new test
+  (`PREAPP2 entries=1 running=1 affinity_ok=0`) fail. The line was then restored (`git diff` shows only the
+  three added lines above).
+- Final tree: rebuild `build-5.log` EXIT=0; `ctest -R 'TaskCenterTest|TaskIndicatorTest|RenderTaskLifecycleTest'`
+  `test-5.log` EXIT=0 (3/3 passed); `feature_check.py` `feature-check-1.log` EXIT=0, RESULT: PASS (all rows PASS).
+- Race reasoning (local TSan does not run here): the added call only posts a queued event to the centre after
+  the move completed on the thread that performed it; `flushPending` takes `m_pendingMutex` itself and is
+  idempotent on an empty queue, and a flush already posted by `onMainThread` or the nullptr-affinity lambda
+  simply finds nothing left to do.
+- Delegation: Haiku ran the builds, ctest runs, the 4b reversal sequence, the detach-removal run and the
+  gates; I wrote the fix, the probe and the report and read each log.
+
 ## Self-check
 - ALREADY-FIXED/FALSE-POSITIVE evidence item: not applicable - the verdict is FIXED (first line above),
   backed by the red/green proof below, not by a no-change claim.

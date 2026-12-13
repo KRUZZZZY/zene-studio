@@ -554,6 +554,7 @@ private slots:
 	void instanceCalledFromTheApplicationThreadMovesAWorkerAffinityBack();
 	void aReportReachesTheApplicationThreadWhenTheAffinityThreadNeverRuns();
 	void aTaskBegunBeforeStartupKeepsItsProgressAfterStartup();
+	void aTaskBegunBeforeStartupIsDeliveredWithoutAnotherReport();
 
 };
 
@@ -569,6 +570,10 @@ int main(int argc, char** argv)
 	if (argc > 1 && std::strcmp(argv[1], "preapp-taskcenter") == 0)
 	{
 		return preApplicationTaskCenterProbe(argc, argv);  // before any application exists, by construction
+	}
+	if (argc > 1 && std::strcmp(argv[1], "preapp-taskcenter-begin") == 0)
+	{
+		return preApplicationBeginOnlyProbe(argc, argv);
 	}
 	QCoreApplication app(argc, argv);
 	QTEST_SET_MAIN_SOURCE_PATH

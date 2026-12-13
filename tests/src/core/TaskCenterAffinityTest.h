@@ -229,18 +229,55 @@ inline int preApplicationTaskCenterProbe(int argc, char** argv)
 		progressDelivered, finished);
 }
 
-void TaskCenterTest::aTaskBegunBeforeStartupKeepsItsProgressAfterStartup()
+/*! Second child-process probe ("preapp-taskcenter-begin"): a worker begins a task before any QCoreApplication
+ *  exists, the application starts, and only the application thread calls instance() - no worker reports again.
+ *  The begin queued before startup must still be delivered by the application's own loop. Prints one PREAPP2 line;
+ *  returns 0 only when exactly one task is listed, it is Running and the centre lives on the application thread. */
+inline int preApplicationBeginOnlyProbe(int argc, char** argv)
+{
+	static int owner = 0;
+	runOnWorkerThread([] {
+		TaskCenter::instance().begin(&owner, 6, {QStringLiteral("index"), QStringLiteral("Index"), {}, {}, false});
+	});
+	QCoreApplication app(argc, argv);
+	TaskCenter& tasks = TaskCenter::instance();  // the application thread alone pulls the centre here
+	TaskInfo task;
+	const bool found = pumpTaskCenterEvents([&task] { return findPreApplicationTask(task); });
+	const std::size_t entries = tasks.tasks().size();
+	const bool running = found && task.state == TaskState::Running;
+	const bool affinityOk = tasks.thread() == app.thread();
+	std::fprintf(stderr, "PREAPP2 entries=%zu running=%d affinity_ok=%d\n", entries, static_cast<int>(running),
+		static_cast<int>(affinityOk));
+	return (entries == 1 && running && affinityOk) ? 0 : 1;
+}
+
+//! Run this test binary as the probe @a mode (a command-line argument) and return its output; @a exitCode gets its exit code.
+inline QString runPreApplicationProbe(const QString& mode, int& exitCode)
 {
 	QProcess probe;
 	probe.setProgram(QCoreApplication::applicationFilePath());
-	probe.setArguments({QStringLiteral("preapp-taskcenter")});
+	probe.setArguments({mode});
 	probe.start();
-	QVERIFY(probe.waitForFinished(30000));  // synchronisation on the child's exit, not a sleep
-	const QString output = QString::fromLocal8Bit(probe.readAllStandardOutput() + probe.readAllStandardError());
+	if (!probe.waitForFinished(30000)) { exitCode = -1; return QStringLiteral("probe did not finish"); }  // the child's exit, not a sleep
+	exitCode = probe.exitStatus() == QProcess::NormalExit ? probe.exitCode() : -2;
+	return QString::fromLocal8Bit(probe.readAllStandardOutput() + probe.readAllStandardError());
+}
+
+void TaskCenterTest::aTaskBegunBeforeStartupKeepsItsProgressAfterStartup()
+{
+	int exitCode = -1;
+	const QString output = runPreApplicationProbe(QStringLiteral("preapp-taskcenter"), exitCode);
 	QVERIFY2(output.contains(QStringLiteral("PREAPP")), qPrintable(output));
-	QCOMPARE(probe.exitStatus(), QProcess::NormalExit);
 	QVERIFY2(output.contains(QStringLiteral("progress_delivered=1")), qPrintable(output));
 	QVERIFY2(output.contains(QStringLiteral("affinity_ok=1")), qPrintable(output));
 	QVERIFY2(output.contains(QStringLiteral("finished=1")), qPrintable(output));
-	QCOMPARE(probe.exitCode(), 0);
+	QVERIFY2(exitCode == 0, qPrintable(output));
+}
+
+void TaskCenterTest::aTaskBegunBeforeStartupIsDeliveredWithoutAnotherReport()
+{
+	int exitCode = -1;
+	const QString output = runPreApplicationProbe(QStringLiteral("preapp-taskcenter-begin"), exitCode);
+	QVERIFY2(output.contains(QStringLiteral("PREAPP2 entries=1 running=1 affinity_ok=1")), qPrintable(output));
+	QVERIFY2(exitCode == 0, qPrintable(output));
 }

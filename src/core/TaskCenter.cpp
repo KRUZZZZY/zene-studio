@@ -108,6 +108,9 @@ void moveToApplicationThread(TaskCenter* center)
 		// Synchronous even when a correction is already queued: that queued move then finds the centre
 		// already home and does nothing, while this caller can rely on the affinity from here on.
 		center->moveToThread(appThread);  // a push from its own thread, or a pull of an affinity-less object
+		// Work queued before this move (a begin made before the application existed) has no report behind it to
+		// wake the application thread: deliver it, in order, from the application's own loop.
+		QMetaObject::invokeMethod(center, "flushPending", Qt::QueuedConnection);
 		return;
 	}
 	if (affinity == appThread || affinityCorrectionQueued()) { return; }
