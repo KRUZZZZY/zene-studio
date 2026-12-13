@@ -335,7 +335,12 @@ void RenderQueue::setReportProbeForTesting(ReportProbe probe)
 
 int RenderQueue::add(RenderJob job)
 {
-	if (!hasCapacity()) { ++m_capacityRefusals; return -1; }
+	if (!hasCapacity())
+	{
+		++m_capacityRefusals;
+		if (job.kind == RenderJob::Kind::Bounce) { BounceInPlace::discardPreparedRender(&job.bounce); }
+		return -1;
+	}
 	job.id = m_nextId++;
 	job.state = RenderJob::State::Queued;
 	job.phase = QStringLiteral("queued");

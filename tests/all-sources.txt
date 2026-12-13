@@ -3318,6 +3318,7 @@ tests/src/core/RemotePluginShmFifoTest.cpp
 tests/src/core/RenderChildConfigTest.cpp
 tests/src/core/RenderJobQueueTest.cpp
 tests/src/core/RenderQueueFreezeRefusalTest.cpp
+tests/src/core/RenderQueueFullRefusalTest.cpp
 tests/src/core/RenderSourceGuardTest.cpp
 tests/src/core/RenderTaskLifecycleTest.cpp
 tests/src/core/RetroAudioCaptureTest.cpp
