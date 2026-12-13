@@ -16,6 +16,7 @@ audio as separate outcomes. Full record: `docs/050-features/Q050-098.md`.
 | 1 | Editor step is measurable for a bridged plug-in | `PluginCompatEditorProbe` before/after the `ZENE_COMPAT_PROBE_HOME` change (logs `editor-probe1.log` / `editor-probe2.log`) | before: `listed:false`, editor `not_run` ("Could not find 'libyabridge-vst3.so'" - the probe's throwaway HOME hid the bridge); after: `listed:true`, editor `pass` ("opened, drew for one second, closed") | n/a (probe prints the cell; shell exit 0 both) |
 | 2 | Publish only combinations actually exercised; include the compatibility matrix result | `python3 tests/plugin-compat-matrix-gate.py` and ctest `PluginCompatMatrixGate` (log `ctest-1.log`); rendered page section in `docs/PLUGIN-COMPATIBILITY.md` | gate PASS: one row per pinned subject, bridge package pinned, binary hashes match, run record names yabridge/Wine versions, every audio pass carries a measured peak, page byte-for-byte the render of the results. Only the six exercised combinations are published | 0 |
 | 2 | Gate fails without the slice (red/green) | gate with `yabridge-subjects.json` + `results-yabridge-linux-x86_64.json` moved away, then restored (logs `gate-red.log` / `gate-green.log`) | red: `FAIL: the yabridge matrix files are missing...` + page mismatch, exit **1**; green after restore, exit **0** | 1 / 0 |
+| 1 | Round 2: bridged-home probe behaviour has a deterministic failing regression test | `python3 tests/yabridge_editor_probe_regression.py --probe build/tests/PluginCompatEditorProbe --home /tmp/zene-yb098/home --display :99` against the probe with only the `startGui()` bridged-home handling reversed+rebuilt, then restored+rebuilt (r2 logs `regression-red.log` / `regression-green-restored.log`) | red: exit **1**, `probe listed=False editor=not_run` (the round-1 probe printed exactly this cell with "3 passed, 0 failed"); green: exit **0**, `listed=True editor=pass`. The probe gained `ZENE_COMPAT_PROBE_REQUIRE` (unlisted/non-pass editor fails the QtTest); matrix drivers leave it unset. Full runner re-run after round-2 changes: all 6 rows pass, exit **0** under the tightened semantics (runner now exits 1 on any fail/not_run cell even without `--baseline`; log `yabridge-run-r2.log`, cells inspected, not just exit code) | 1 / 0 |
 
 Supporting runs, all exit 0: `PluginCompatMatrixGateSelfTest`, `PluginFormatsDocsGate`,
 `PluginFormatsDocsGateSelfTest`, `PluginCompatEditorProbe` ctests (5/5, `ctest-1.log`);
@@ -37,14 +38,20 @@ now state the verified slice and the user setup. Native matrix rows and pins are
 
 - **Each new/changed test fails without the change and passes with it.** Gate: with the yabridge data files
   reverted (moved away), `python3 tests/plugin-compat-matrix-gate.py` exits **1** (`gate-red.log`); restored,
-  exits **0** (`gate-green.log`). Editor probe: pre-change binary produced `listed:false` / editor `not_run`
-  for the same subject and environment (`editor-probe1.log`); post-change `listed:true` / editor `pass`
-  (`editor-probe2.log`). The runner's own first run also red-lit two real defects (silent CLAP Nekobi audio
-  after parameter moves; a probe crash) before the fixes - recorded in the feature doc, not edited away.
+  exits **0** (`gate-green.log`). Editor probe (round 2, the reviewer's point): the round-1 probe printed
+  `listed:false` yet passed, so the probe gained `ZENE_COMPAT_PROBE_REQUIRE` and a driver
+  (`tests/yabridge_editor_probe_regression.py`). With only the `startGui()` bridged-home handling reversed and
+  the probe rebuilt, the driver exits **1** (`regression-red.log`: probe exit 1, `listed=False editor=not_run`);
+  restored and rebuilt, exit **0** (`regression-green-restored.log`: `listed=True editor=pass`). The runner's
+  own first run also red-lit two real defects (silent CLAP Nekobi audio after parameter moves; a probe crash)
+  before the fixes - recorded in the feature doc, not edited away. Round 2 also caught (and fixed) a runner
+  setup bug the new exit semantics exposed: a `--only` VST3 run left the CLAP folder uncreated because setup
+  followed the selection; setup now syncs the full pinned set.
 - **Every acceptance criterion proven by a test I ran.** Criterion 1: the full runner invocation above, exit 0,
   six rows x five steps in the committed results, plus the `--baseline` rerun of `yb-clap-nekobi`, exit 0.
   Criterion 2: `PluginCompatMatrixGate` ctest (in the 5-test ctest run, exit 0) and the direct gate run, exit 0,
   with the red/green reversal at 1/0. `PluginCompatMatrixGateSelfTest` exit 0 covers the gate's own red controls.
+  Round 2 re-ran the full matrix (all cells inspected in the results, exit 0) and the ctest set (5/5, exit 0).
 - **One undo step per edit; honest reversibility.** No new or changed command exists in this unit, so no new
   reversibility class was introduced and no existing one changed: the runner/probe only invoke existing
   commands (`plugin.list`, `plugin.load`, `plugin.param_get/set`, `plugin.state_save/load`,
