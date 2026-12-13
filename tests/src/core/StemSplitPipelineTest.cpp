@@ -770,6 +770,85 @@ subprocess.Popen(
 		delete sourceTrack;
 	}
 
+	/* Bug (cluster new-p12-256): destroying a controller must close its
+	 *  progress dialog and cancel its running job -
+	 *  StemSplitController::~StemSplitController. The dialog is parented
+	 *  to the surviving parent widget, so without controller teardown it
+	 *  stays visible with nothing to update or close it, and the job
+	 *  behind it is never cancelled. The status reader scripts `running`
+	 *  so the real job behind the dialog keeps running until the
+	 *  controller dies; then the REAL stem.job_status must answer
+	 *  cancel_requested/cancelled. */
+	void destroyingControllerClosesDialogAndCancelsJob()
+	{
+		auto* song = Engine::getSong();
+		auto* sourceTrack = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, song));
+		QVERIFY(sourceTrack != nullptr);
+		auto* source = dynamic_cast<SampleClip*>(sourceTrack->createClip(TimePos(0)));
+		QVERIFY(source != nullptr);
+		source->setName(QStringLiteral("Destroy source"));
+		source->setSampleBuffer(makeSineMix(1));
+
+		int jobId = -1;
+		struct Cleanup
+		{
+			int* jobId;
+			~Cleanup()
+			{
+				gui::StemSplitController::setStatusReaderForTest(gui::StemSplitController::StatusReader{});
+				if (*jobId >= 0)
+				{
+					ControlRegistry::instance()->invoke(QStringLiteral("stem.job_cancel"),
+						QJsonObject{{QStringLiteral("job_id"), *jobId}});
+				}
+			}
+		} cleanup{&jobId};
+
+		gui::StemSplitController::setStatusReaderForTest(
+			[&jobId](int submitted) {
+				jobId = submitted;
+				const QJsonObject job{
+					{QStringLiteral("job_id"), submitted},
+					{QStringLiteral("state"), QStringLiteral("running")},
+					{QStringLiteral("progress"), 0.5}};
+				return ControlResult::success(QJsonObject{{QStringLiteral("jobs"), QJsonArray{job}}});
+			});
+
+		QWidget parent;
+		QPointer<QProgressDialog> progress;
+		{
+			auto* controller = new gui::StemSplitController(&parent);
+			controller->splitClipToStems(source);
+			QVERIFY(QThreadPool::globalInstance()->waitForDone(60000));
+			QCoreApplication::sendPostedEvents(QCoreApplication::instance(), QEvent::MetaCall);
+
+			for (QWidget* widget : QApplication::topLevelWidgets())
+			{
+				auto* candidate = qobject_cast<QProgressDialog*>(widget);
+				if (candidate != nullptr && candidate->isVisible()) { progress = candidate; }
+			}
+			QVERIFY(!progress.isNull());
+			QVERIFY(QMetaObject::invokeMethod(controller, "pollJob", Qt::DirectConnection));
+			QVERIFY(jobId >= 0);
+
+			delete controller;
+			QCoreApplication::processEvents();
+		}
+
+		QVERIFY2(progress.isNull(),
+			"destroying the controller must close/delete its progress dialog");
+		const ControlResult status = ControlRegistry::instance()->invoke(
+			QStringLiteral("stem.job_status"), QJsonObject{{QStringLiteral("job_id"), jobId}});
+		QVERIFY2(status.ok, qPrintable(status.errorMessage));
+		const QJsonArray jobs = status.result.value(QStringLiteral("jobs")).toArray();
+		QVERIFY(!jobs.isEmpty());
+		const QString state = jobs.first().toObject().value(QStringLiteral("state")).toString();
+		QVERIFY2(state == QLatin1String("cancel_requested") || state == QLatin1String("cancelled"),
+			qPrintable(QStringLiteral("the job behind the dialog must be cancelled, state is %1").arg(state)));
+
+		delete sourceTrack;
+	}
+
 	void testStemTrackBuilderRejectsAnIncompleteSet()
 	{
 		auto* song = Engine::getSong();

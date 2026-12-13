@@ -103,6 +103,32 @@ bool clickCancel(QProgressDialog* dialog)
 	return true;
 }
 
+//! Writes @a widget as shown to the absolute path in STEM_SPLIT_SHOT when
+//! that names one: through the product's own window.screenshot
+//! (src/gui/ControlCommandsShell.cpp) where this process names the widget
+//! active, else through the widget's own grab() - and it says which.
+//! Nothing is written otherwise.
+bool saveShotIfAsked(QWidget* widget)
+{
+	const QString path = qEnvironmentVariable("STEM_SPLIT_SHOT");
+	if (path.isEmpty()) { return true; }
+	widget->raise();
+	widget->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == widget)
+	{
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok)
+		{
+			qInfo().noquote() << "captured the stem-split progress dialog with window.screenshot window=active:" << path;
+			return true;
+		}
+	}
+	qInfo().noquote() << "captured the stem-split progress dialog with its own grab() (no active window here):" << path;
+	return widget->grab().save(path, "PNG");
+}
+
 //! Accepts any message box (a modal one would hang the test) and records what it said.
 QStringList s_messages;
 void closeMessageBoxes()
@@ -340,6 +366,40 @@ private slots:
 		QVERIFY(clickCancel(dialog));
 		const QString id = newestRow(QStringLiteral("stem-prepare-")).value(QStringLiteral("id")).toString();
 		QCOMPARE(newestRow(id).value(QStringLiteral("state")).toString(), QStringLiteral("cancelled"));
+		settle();
+		QTRY_VERIFY_WITH_TIMEOUT(tempWavs().isEmpty(), 5000);
+		QCOMPARE(run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt(), jobsBefore);
+	}
+
+	/* Bug (cluster new-p12-256): the preparation dialog is the SAME dialog
+	 *  as the job dialog, parented to the window. Destroying the controller
+	 *  while its write is held must close that dialog too - the destructor
+	 *  cancels the preparation worker but never closed the dialog. */
+	void destroyingControllerClosesPreparationDialog()
+	{
+		SampleClip* clip = longInMemoryClip();
+		QVERIFY(clip != nullptr);
+		holdTheWrite();
+		const int jobsBefore = run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt();
+
+		QWidget parent;
+		QPointer<QProgressDialog> progress;
+		{
+			auto* controller = new gui::StemSplitController(&parent);
+			controller->splitClipToStems(clip);
+			QTRY_VERIFY_WITH_TIMEOUT(m_entered.load(), 5000);
+			progress = progressDialog();
+			QVERIFY(!progress.isNull());
+			QCOMPARE(newestRow(QStringLiteral("stem-prepare-")).value(QStringLiteral("state")).toString(),
+				QStringLiteral("running"));
+			QVERIFY(saveShotIfAsked(progress.data()));
+
+			delete controller;
+			QCoreApplication::processEvents();
+		}
+
+		QVERIFY2(progress.isNull(),
+			"destroying the controller must close/delete its preparation dialog");
 		settle();
 		QTRY_VERIFY_WITH_TIMEOUT(tempWavs().isEmpty(), 5000);
 		QCOMPARE(run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt(), jobsBefore);
