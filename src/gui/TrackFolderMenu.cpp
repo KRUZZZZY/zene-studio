@@ -32,6 +32,8 @@
 #include "ControlVocabulary.h"
 #include "DrumRackPanel.h"
 #include "Engine.h"
+#include "GuiApplication.h"
+#include "MainWindow.h"
 #include "Song.h"
 #include "TrackFolder.h"
 #include "UnattendedRun.h"
@@ -106,7 +108,13 @@ void addTrackFolderMenu(QMenu* menu, Track* track)
 		// Q050-066: the folder as a drum rack - its sample pads, added and edited through track.drum_rack_*.
 		QAction* pads = folderMenu->addAction(QObject::tr("Drum Rack Pads..."));
 		pads->setData(QStringLiteral("track.drum_rack_get_state"));
-		QObject::connect(pads, &QAction::triggered, folderMenu, [trackId] { showDrumRackPanel(nullptr, trackId); });
+		// gui-1211: parent the panel to the main window (when there is one) instead of leaving
+		// it an unparented top-level, so closing it hands the keyboard back to the main window
+		// whose undo action then answers Ctrl+Z as before.
+		QObject::connect(pads, &QAction::triggered, folderMenu, [trackId] {
+			QWidget* host = getGUI() != nullptr ? static_cast<QWidget*>(getGUI()->mainWindow()) : nullptr;
+			showDrumRackPanel(host, trackId);
+		});
 		folderMenu->addSeparator();
 	}
 	addMoveTo(folderMenu, track, trackId);
