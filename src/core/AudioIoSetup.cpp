@@ -187,14 +187,16 @@ bool parseChannels(const QString& text, Destination* out, QString* error, bool* 
 	if (!*matched) { return false; }
 	const int first = match.captured(1).toInt();
 	const bool pair = !match.captured(2).isEmpty();
+	const int width = pair ? 2 : 1;
+	// The end channel is compared before it is formed: adding 1 to a maximum-size number
+	// ("2147483647/1") overflows int, so the range check has to answer before the pair check.
+	if (first < 1 || first > MaxChannels - width + 1)
+	{
+		return fail(error, QStringLiteral("outputs are numbered 1..%1").arg(MaxChannels));
+	}
 	if (pair && match.captured(2).toInt() != first + 1)
 	{
 		return fail(error, QStringLiteral("'%1' is not a pair: a stereo pair is two consecutive outputs, like 3/4").arg(text));
-	}
-	const int width = pair ? 2 : 1;
-	if (first < 1 || first - 1 + width > MaxChannels)
-	{
-		return fail(error, QStringLiteral("outputs are numbered 1..%1").arg(MaxChannels));
 	}
 	*out = Destination{first - 1, width};
 	return true;
