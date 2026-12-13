@@ -43,6 +43,7 @@
 #include "ArrangerRulerLanes.h"
 #include "ArrangerZoom.h"
 #include "ClipView.h"
+#include "ComboBoxModel.h"
 #include "DesignTokens.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -135,6 +136,9 @@ private slots:
 		}
 		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 40}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
 		QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok);
+		// The snap size is a setting the tools read: every test starts from the fresh-config default, so a test
+		// that snaps coarser cannot decide what the next one snaps to.
+		m_editor->snappingModel()->setValue(m_editor->snappingModel()->findText(QStringLiteral("1/4 Bar")));
 		QCoreApplication::processEvents();
 	}
 
@@ -328,6 +332,39 @@ private slots:
 		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(4 * Bar), rowY(0)));  // right to left is the same span
 		QVERIFY2(std::abs(visibleTicks() - 4 * Bar) < Bar / 2, qPrintable(QString::number(visibleTicks())));
 		QVERIFY(std::abs(static_cast<int>(m_editor->currentPosition().getTicks()) - 4 * Bar) < Bar / 2);
+	}
+
+	void theZoomToolKeepsTheSpanSnappingWouldCollapse()
+	{
+		// BUG 4 (new-p12-308): a zoom gesture is a view change, not an edit, so the grid must not quantise it.
+		// With snapping at 8 bars, a drag wholly inside one snap interval snapped both ends onto the same
+		// grid line, so the command got a zero-width span and showed another view than the one dragged.
+		QVERIFY(m_editor->snappingModel()->findText(QStringLiteral("8 Bars")) >= 0);
+		m_editor->snappingModel()->setValue(m_editor->snappingModel()->findText(QStringLiteral("8 Bars")));
+		QCOMPARE(m_editor->getSnapSize(), 8.f);
+		Clip* far = m_tracks.at(0)->createClip(TimePos(60 * Bar));
+		far->changeLength(TimePos(2 * Bar));
+		QCoreApplication::processEvents();
+		// Both ends of the gesture snap onto the one grid line, which is what collapsed the zoom's span.
+		QCOMPARE(m_overlay->tickAt(xAt(5 * Bar)), 8 * Bar);
+		QCOMPARE(m_overlay->tickAt(xAt(11 * Bar)), 8 * Bar);
+
+		// A range gesture over the same grid still snaps: it is an edit, and names the two grid lines it spans.
+		m_overlay->setTool(ArrangerRangeOverlay::Tool::Range);
+		QTest::mousePress(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(5 * Bar), rowY(0)));
+		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(13 * Bar), rowY(0)));
+		QCOMPARE(ArrangerRange::instance().start(), 8 * Bar);
+		QCOMPARE(ArrangerRange::instance().end(), 16 * Bar);
+		ArrangerRange::instance().clear();
+
+		// The zoom gesture keeps the ticks under the pointer, so the view fills with the six bars dragged - and
+		// starts where the drag started, not on the grid line both its ends snap onto.
+		m_overlay->setTool(ArrangerRangeOverlay::Tool::Zoom);
+		QTest::mousePress(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(5 * Bar), rowY(0)));
+		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(11 * Bar), rowY(0)));
+		QCOMPARE(static_cast<int>(m_editor->currentPosition().getTicks()), 5 * Bar);
+		QVERIFY2(std::abs(visibleTicks() - 6 * Bar) <= Bar / 4,
+			qPrintable(QStringLiteral("the zoom shows %1 ticks, not the %2 dragged").arg(visibleTicks()).arg(6 * Bar)));
 	}
 
 	void theSmartToolTakesTheDragFromAClipsUpperHalf()

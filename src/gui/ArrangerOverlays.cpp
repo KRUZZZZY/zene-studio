@@ -105,16 +105,26 @@ int ArrangerRangeOverlay::contentLeft() const
 	return views.first()->getTrackContentWidget()->mapTo(parentWidget(), QPoint(0, 0)).x();
 }
 
-tick_t ArrangerRangeOverlay::tickAt(int x) const
+double ArrangerRangeOverlay::ticksUnder(int x) const
 {
 	const float ppb = std::max(1.f, m_editor->pixelsPerBar());
-	const double ticks = m_editor->currentPosition().getTicks() + (x - contentLeft()) * TimePos::ticksPerBar() / ppb;
+	return m_editor->currentPosition().getTicks() + (x - contentLeft()) * TimePos::ticksPerBar() / ppb;
+}
+
+tick_t ArrangerRangeOverlay::tickAt(int x) const
+{
 	const double snap = std::max(1.0, static_cast<double>(m_editor->getSnapSize()) * TimePos::ticksPerBar());
-	const double rounded = std::round(ticks / snap) * snap;
+	const double rounded = std::round(ticksUnder(x) / snap) * snap;
 	// The view's left edge is a tick itself, so snapping can round an edge past the last tick a tick_t holds, and a
 	// floating to integer conversion out of range is undefined. The mapping stops at the tick domain's ends - no point
 	// is negative, and every point inside the range maps as it did before.
 	return static_cast<tick_t>(std::clamp(rounded, 0.0, static_cast<double>(std::numeric_limits<tick_t>::max())));
+}
+
+tick_t ArrangerRangeOverlay::tickAtUnsnapped(int x) const
+{
+	// Clamped to the tick domain like tickAt: the same floating to integer conversion would be undefined past it.
+	return static_cast<tick_t>(std::clamp(ticksUnder(x), 0.0, static_cast<double>(std::numeric_limits<tick_t>::max())));
 }
 
 Track* ArrangerRangeOverlay::trackAt(int y) const
@@ -227,8 +237,10 @@ void ArrangerRangeOverlay::finishGesture(const QPoint& to)
 	case Tool::Zoom:
 		if (std::abs(to.x() - m_from.x()) > 4)
 		{
+			// The span the pointer covered, not the grid's: a zoom is a view change, and snapping both ends
+			// collapsed a drag inside one snap interval onto a single tick (BUG 4, new-p12-308).
 			ControlRegistry::instance()->invoke(QStringLiteral("arrangement.zoom"),
-				{{QStringLiteral("start"), std::min(tickAt(m_from.x()), tickAt(to.x()))}, {QStringLiteral("end"), std::max(tickAt(m_from.x()), tickAt(to.x()))}});
+				{{QStringLiteral("start"), std::min(tickAtUnsnapped(m_from.x()), tickAtUnsnapped(to.x()))}, {QStringLiteral("end"), std::max(tickAtUnsnapped(m_from.x()), tickAtUnsnapped(to.x()))}});
 		}
 		break;
 	default: dispatchRange(to); break;
