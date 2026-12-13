@@ -128,9 +128,12 @@ public:
 	double pendingTempo() const { return m_requestedTempo.load(std::memory_order_acquire); }
 	/*! The transport started, paused or stopped (Song::playbackStateChanged).
 	 *  The audio thread also sees the transport's state each period, but a stop
-	 *  and a start inside ONE period look like no change at all there; this
-	 *  count makes every edge visible. */
-	void noteTransportEdge() { m_transportEdges.fetch_add(1, std::memory_order_release); }
+	 *  and a start inside ONE period look like no change at all there; this log
+	 *  makes every edge visible, in order, with the state it left the transport
+	 *  in - the Song's own (Engine::getSong()), or \a rolling - so a period can
+	 *  commit a stop and the next one the start that followed it. Lock-free. */
+	void noteTransportEdge();
+	void noteTransportEdge(bool rolling);
 	//! True when a period ran within the last 200 ms of \a nowUs (Link clock):
 	//! the audio thread is running, so session changes must go through it.
 	bool audioRunning(std::int64_t nowUs) const;
@@ -145,6 +148,13 @@ public:
 	void beginAppCommit();
 	void endAppCommit();
 	LinkFollowerReading reading() const;
+	/*! True when the session's start/stop state \a playing at \a startTimeUs
+	 *  (LinkTimelinePoint) is one this follower committed for a queued edge the
+	 *  transport had already left again - a stop between a stop and a restart.
+	 *  AbletonLinkBridge must not play that state back into the Song as a peer's
+	 *  command: the Song is already past it, and the next period commits where
+	 *  it is now. Any thread; lock-free. */
+	bool queuedEcho(bool playing, std::int64_t startTimeUs) const;
 
 	// ---- audio thread ------------------------------------------------------
 	LinkPeriod process(Song& song, bool rolling) noexcept;
@@ -153,6 +163,14 @@ public:
 	void setTestSeam(const LinkFollowerSeam* seam) { m_seam.store(seam, std::memory_order_release); }
 
 private:
+	//! The transport edge one period commits (nextEdge).
+	struct EdgeStep
+	{
+		bool edged = false;        //!< commit this period's start/stop state
+		bool rolling = false;      //!< the state this period commits and follows
+		bool intermediate = false; //!< a state a later queued edge leaves again
+	};
+
 	struct PeriodClock
 	{
 		std::int64_t hostUs = 0;
@@ -164,6 +182,9 @@ private:
 	LinkPeriod engagedPeriod(AbletonLinkSession& session, Song& song, bool rolling) noexcept;
 	PeriodClock clockFor(AbletonLinkSession& session) noexcept;
 	std::int64_t filteredHostTime(AbletonLinkSession& session, std::int64_t now, const PeriodClock& clock) noexcept;
+	EdgeStep nextEdge(bool rolling) noexcept;
+	void publishQueuedEdge(bool playing, std::int64_t hostUs) noexcept;
+	LinkPeriod holdForEdge(bool rolling) noexcept;
 	LinkAudioChange takeChange(Song& song, bool rolling, bool edged) noexcept;
 	LinkPeriod lockPeriod(Song& song, const LinkTimelinePoint& point, const PeriodClock& clock,
 		bool started) noexcept;
@@ -182,7 +203,14 @@ private:
 	std::atomic<bool> m_startStopSync{false};
 	std::atomic<double> m_quantum{4.0};
 	std::atomic<double> m_requestedTempo{0.0};
-	std::atomic<std::uint32_t> m_transportEdges{0};
+	/*! noteTransportEdge(): the edge count in the high 32 bits, and in the low
+	 *  32 bit (count % 32) the state edge number `count` left the transport in. */
+	std::atomic<std::uint64_t> m_transportLog{0};
+	//! The last queued (intermediate) edges committed, as hostUs * 2 + playing,
+	//! for queuedEcho(); written by the audio thread only.
+	static constexpr std::uint32_t QueuedEchoSlots = 4;
+	std::atomic<std::int64_t> m_queuedEchoes[QueuedEchoSlots];
+	std::atomic<std::uint32_t> m_queuedEchoCount{0};
 
 	// diagnostics, written by the audio thread
 	std::atomic<std::int64_t> m_lastPeriodUs{0};
