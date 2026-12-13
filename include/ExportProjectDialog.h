@@ -75,6 +75,12 @@ private:
 	void onFileFormatChanged(int index);
 	//! 0.5.0 F7: a surround export carries no loudness report, so choosing it turns the report off.
 	void onChannelModeChanged(int index);
+	//! Cluster new-p14-102-port: the loudness report is unavailable exactly for an effective
+	//! surround export (WAV format with the Surround channel mode). Both the channel mode and
+	//! the file format decide that, so both handlers recompute it here: switching the format
+	//! away from WAV re-enables the report, and switching back to WAV with Surround still
+	//! chosen disables (and clears) it again.
+	void updateLoudnessReportAvailability();
 	//! The channels row, for a WAV export: Stereo always, Surround when the master is surround.
 	void fillChannelModes();
 	void onStartButtonClicked();
