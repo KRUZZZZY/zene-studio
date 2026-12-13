@@ -2928,6 +2928,7 @@ tests/src/core/BasicFiltersSampleRateTest.cpp
 tests/src/core/BatchFreezeTest.cpp
 tests/src/core/BenchmarkBaseline.h
 tests/src/core/BiquadSectionTest.cpp
+tests/src/core/BlockPacer.h
 tests/src/core/BounceInPlaceTest.cpp
 tests/src/core/BounceOutputsTest.cpp
 tests/src/core/BrowserCatalogQueryTest.cpp
