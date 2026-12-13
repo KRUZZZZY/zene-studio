@@ -208,6 +208,10 @@ bool McuSurface::applyMix(const mcu::Input& input)
 
 bool McuSurface::applyBank(mcu::Kind kind)
 {
+	// Paging moves from the bank the strips show, not from m_bank: tracks can be deleted under
+	// m_bank, and a step computed from the bank the deleted tracks left behind clamps back onto
+	// itself, so the first press after a deletion visibly does nothing (cluster new-p18-52).
+	const int first = bank();
 	switch (kind)
 	{
 	case mcu::Kind::BankLeft:
@@ -215,11 +219,11 @@ bool McuSurface::applyBank(mcu::Kind kind)
 	{
 		const int lastPage = std::max(0, (static_cast<int>(bankable().size()) - 1) / mcu::Strips) * mcu::Strips;
 		const int offset = kind == mcu::Kind::BankRight ? mcu::Strips : -mcu::Strips;
-		setBank(std::clamp(m_bank + offset, 0, lastPage));
+		setBank(std::clamp(first + offset, 0, lastPage));
 		return true;
 	}
-	case mcu::Kind::ChannelLeft: setBank(m_bank - 1); return true;
-	case mcu::Kind::ChannelRight: setBank(m_bank + 1); return true;
+	case mcu::Kind::ChannelLeft: setBank(first - 1); return true;
+	case mcu::Kind::ChannelRight: setBank(first + 1); return true;
 	default: return false;
 	}
 }
