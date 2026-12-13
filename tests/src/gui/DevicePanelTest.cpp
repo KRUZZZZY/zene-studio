@@ -517,6 +517,43 @@ private slots:
 		delete track;
 	}
 
+	/*! Changing the selection while the old track's name is being edited must not lose the edit: the
+	 *  editing-finished handler resolves the track and field that created it, not the panel's current
+	 *  selection. When the typed name equals the NEW track's name, the old handler compared against the
+	 *  new track and returned early, losing the rename of the old track (new-p9-198). */
+	void theInspectorRenameSurvivesSelectionChange()
+	{
+		auto* oldTrack = Track::create(Track::Type::Instrument, Engine::getSong());
+		oldTrack->setName(QStringLiteral("Lead"));
+		auto* newTrack = Track::create(Track::Type::Instrument, Engine::getSong());
+		newTrack->setName(QStringLiteral("Bass"));
+		InspectorPanel inspector;
+		inspector.show();
+		ShellSelection::instance()->setTrack(oldTrack);
+		inspector.rebuild();
+		QCoreApplication::processEvents();
+
+		auto* oldField = childNamed<QLineEdit>(&inspector, QStringLiteral("Track name"));
+		QVERIFY(oldField != nullptr);
+		QCOMPARE(oldField->text(), QStringLiteral("Lead"));
+		oldField->setText(QStringLiteral("Bass"));  // equal to the NEW track's name, not the old one's
+		const QPointer<QLineEdit> guarded(oldField);
+
+		ShellSelection::instance()->setTrack(newTrack);
+		inspector.rebuild();  // assigns the new m_track before retiring/hiding the old section
+		QVERIFY(guarded != nullptr);  // deleteLater has not run: no processEvents since the rebuild
+		emit guarded->editingFinished();
+
+		QCOMPARE(oldTrack->name(), QStringLiteral("Bass"));
+		QCOMPARE(newTrack->name(), QStringLiteral("Bass"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(oldTrack->name(), QStringLiteral("Lead"));
+
+		ShellSelection::instance()->setTrack(nullptr);
+		delete oldTrack;
+		delete newTrack;
+	}
+
 	/*! The Inspector's colour swatch follows the track's colour: it was built from the colour the track had
 	 *  when the section was made and never learned another, so a track.set_color from the header, a script
 	 *  or an undo left the Inspector showing the old colour with no selection change to redraw it. */
