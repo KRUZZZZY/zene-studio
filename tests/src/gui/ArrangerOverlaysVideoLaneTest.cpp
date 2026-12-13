@@ -29,6 +29,9 @@
  *  tool of its own. The video lane takes room only while a video is attached, tiles thumbnails from the tick the video
  *  starts at to where it ends, and a click on the strip moves the play position there. */
 
+#include <cmath>
+#include <limits>
+
 #include <QtTest>
 
 #include <QJsonObject>
@@ -193,6 +196,46 @@ private slots:
 		ArrangerRange::instance().clear();
 		QTest::mouseClick(m_overlay, Qt::RightButton, Qt::NoModifier, first);
 		QVERIFY(!range.active());
+	}
+
+	/*! BUG 13 (cluster new-p16-288): the range gesture reads a tick off a viewport x by rounding a double, and the
+	 *  rounding can step past the last tick a `tick_t` holds once the arranger's left edge (SongEditor::scrolled,
+	 *  the slot its scroll bar drives) is at the top of the tick range. A floating to integer conversion out of range
+	 *  is undefined, so the rounded value stopped at the tick domain's ends before it is converted: the gesture's
+	 *  mapping answers the last tick, and the range.set it dispatches (a tick cannot be negative, tickProperty) takes
+	 *  it. Wrapped, the right edge came back negative and the drag selected no range at all. */
+	void aRangeDraggedPastTheLastTickStopsAtIt()
+	{
+		const tick_t last = std::numeric_limits<tick_t>::max();
+		// The left clamp is unchanged: far off the left edge the mapping is tick 0.
+		QCOMPARE(m_overlay->tickAt(-1000000), tick_t{0});
+		QCOMPARE(m_overlay->tickAt(xAt(2 * Bar)), 2 * Bar);
+		const int contentLeft = m_editor->trackViews().first()->getTrackContentWidget()->mapTo(m_overlay->parentWidget(), QPoint(0, 0)).x();
+		const int right = m_overlay->width() - 1;
+		const double ticksPerPixel = static_cast<double>(TimePos::ticksPerBar()) / m_editor->pixelsPerBar();
+		const tick_t span = static_cast<tick_t>(std::lround((right - contentLeft) * ticksPerPixel));
+		const tick_t snap = std::max<tick_t>(1, std::lround(m_editor->getSnapSize() * TimePos::ticksPerBar()));
+		QVERIFY2(span > 4 * snap, qPrintable(QStringLiteral("the drag spans %1 ticks, too few for a %2 tick snap").arg(span).arg(snap)));
+		// The view's left edge a hair under the ceiling, so the press is inside the tick range and the release alone
+		// rounds past it: half the drag is more than a snap, which the span check above keeps true.
+		m_editor->scrolled(static_cast<int>(last - 1 - span / 2));
+		QVERIFY(m_overlay->tickAt(0) < last);
+		m_overlay->setTool(ArrangerRangeOverlay::Tool::Range);
+		const QPoint inside(0, rowY(0));
+		const QPoint past(right, rowY(0));
+		QTest::mousePress(m_overlay, Qt::LeftButton, Qt::NoModifier, inside);
+		QTest::mouseMove(m_overlay, past);
+		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, past);
+		const ArrangerRange& range = ArrangerRange::instance();
+		QVERIFY2(range.active(), "the drag past the last tick selected no range");
+		QCOMPARE(range.end(), last);
+		QVERIFY(range.start() < range.end());
+		QVERIFY2(!m_overlay->rangeRect().isEmpty(), "the range drawn past the last tick has no row");
+		QCOMPARE(m_overlay->tickAt(right), last);
+		ArrangerRange::instance().clear();
+		// Back through the same slot: with no clips the project's scroll bar has no range, so its own value never
+		// moves and init() could not bring the view back for the cases after this one.
+		m_editor->scrolled(0);
 	}
 
 	void anIdleRangeOverlayStopsRepaintingItself()
