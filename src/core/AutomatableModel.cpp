@@ -157,7 +157,7 @@ AutomatableModel::AutomatableModel(
 
 {
 	m_value = fittedValue( val );
-	m_manualValue.store( m_value, std::memory_order_relaxed );
+	storeManualBase( val );
 	m_oldValue = m_value;
 	m_renderValue = m_value;
 	m_publishedValuePair.store(packValuePair(m_value, m_value), std::memory_order_relaxed);
@@ -505,11 +505,10 @@ void AutomatableModel::setValue(const float value, const bool isAutomated, const
 		// stops the next relative run from re-applying its trim on top.
 		if (!isAutomated)
 		{
-			m_manualValue.store(fitted, std::memory_order_relaxed);
-			for (auto model = m_nextLink; model != this; model = model->m_nextLink)
-			{
-				model->m_manualValue.store(model->fittedValue(value), std::memory_order_relaxed);
-			}
+			// The raw (unfitted) value goes to the ring helper, which fits
+			// it per model: this model's fitted value may be out of range
+			// for a linked peer with a narrower range.
+			storeManualBaseForRing(value);
 		}
 		// TODO check why we need this signal, is there a better solution?
 		if (!isAutomated) { emit dataUnchanged(); }
@@ -548,7 +547,7 @@ void AutomatableModel::setValueInternal(const float value, const bool isAutomate
 	// Only a write that is not automation becomes the manual base a relative
 	// clip offsets (see trimBase()); an automated write changes the model's
 	// shown value without touching that base.
-	if (!isAutomated) { m_manualValue.store(m_value, std::memory_order_relaxed); }
+	if (!isAutomated) { storeManualBase(value); }
 	publishValuePair(oldValue, m_value);
 	invalidateValueBufferCache();
 
@@ -732,11 +731,7 @@ void AutomatableModel::linkToModel(AutomatableModel* other)
 	// holds the adopted value from the setValue() above; storing the same
 	// fitted value again per model keeps each model's base in its own range).
 	const float adoptedValue = other->publishedValue();
-	for (auto model = other; ; model = model->m_nextLink)
-	{
-		model->m_manualValue.store(model->fittedValue(adoptedValue), std::memory_order_relaxed);
-		if (model->m_nextLink == other) { break; }
-	}
+	other->storeManualBaseForRing(adoptedValue);
 	invalidateLinkedValueBufferCaches();
 }
 

@@ -252,6 +252,67 @@ private slots: // tests
 		QCOMPARE(narrow.trimBase(1), 50.f);
 	}
 
+	//! new-p8-274 round 2: a manual write through a link fits the raw value
+	//! to EACH linked model's own range before it becomes that model's trim
+	//! base - copying the initiating model's fitted value verbatim would
+	//! put an out-of-range base (80) on a 0..50 peer. Covered for the
+	//! changed-value path in both directions, and for an unchanged manual
+	//! write arriving from the narrower side.
+	void trimBaseFitsLinkedPeersOnChangedAndUnchangedManualWrites()
+	{
+		using namespace lmms;
+
+		// Changed write, wide -> narrow: the narrow peer's base clamps to 50.
+		FloatModel wide(10.f, 0.f, 100.f, 1.f);
+		FloatModel narrow(0.f, 0.f, 50.f, 1.f);
+		narrow.linkToModel(&wide);
+		wide.setValue(30.f, true);
+		wide.setValue(80.f);
+		QCOMPARE(wide.trimBase(21), 80.f);
+		QCOMPARE(narrow.trimBase(21), 50.f);
+
+		// Changed write, narrow -> wide: both bases take the narrow value.
+		narrow.setValue(40.f);
+		QCOMPARE(wide.trimBase(22), 40.f);
+		QCOMPARE(narrow.trimBase(22), 40.f);
+
+		// Unchanged write, narrow -> wide: the narrow peer already shows its
+		// clamped 50 (from an automated 90), a manual write of 50 is
+		// unchanged for it, and the wide peer's base adopts fitted 50.
+		FloatModel wideB(40.f, 0.f, 100.f, 1.f);
+		FloatModel narrowB(0.f, 0.f, 50.f, 1.f);
+		narrowB.linkToModel(&wideB);
+		wideB.setValue(90.f, true);
+		narrowB.setValue(50.f);
+		QCOMPARE(wideB.trimBase(23), 50.f);
+		QCOMPARE(narrowB.trimBase(23), 50.f);
+	}
+
+	//! new-p8-274 round 2: link adoption fits the adopted shown value to
+	//! each ring member's own range, in both directions.
+	void trimBaseFitsLinkedPeersOnLinkAdoption()
+	{
+		using namespace lmms;
+
+		// Narrow linker adopts a wide source's automated leftover of 90:
+		// the narrow base clamps to 50, the wide source's base becomes 90.
+		FloatModel sourceWide(80.f, 0.f, 100.f, 1.f);
+		FloatModel linkerNarrow(0.f, 0.f, 50.f, 1.f);
+		sourceWide.setValue(90.f, true);
+		linkerNarrow.linkToModel(&sourceWide);
+		QCOMPARE(sourceWide.trimBase(31), 90.f);
+		QCOMPARE(linkerNarrow.trimBase(31), 50.f);
+
+		// Wide linker adopts a narrow source's automated leftover of 48:
+		// both bases become 48.
+		FloatModel sourceNarrow(45.f, 0.f, 50.f, 1.f);
+		FloatModel linkerWide(0.f, 0.f, 100.f, 1.f);
+		sourceNarrow.setValue(48.f, true);
+		linkerWide.linkToModel(&sourceNarrow);
+		QCOMPARE(sourceNarrow.trimBase(32), 48.f);
+		QCOMPARE(linkerWide.trimBase(32), 48.f);
+	}
+
 	//! Cluster 2647: valueBuffer() fills its period cache from the published
 	//! automation ramp without holding the legacy per-model mutex. The probe runs
 	//! immediately after that read and uses tryLock(0), so this check has no wait,

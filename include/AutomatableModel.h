@@ -616,6 +616,24 @@ private:
 	//! read on the audio thread in trimBase().
 	std::atomic<float> m_manualValue{0.0f};
 	bool m_trimBaseFromManual = false;  //!< whether m_trimBase was captured from m_manualValue
+	//! Store @p rawValue as this model's manual base, fitted to this model's
+	//! own range/step first. A value fitted for one linked model may be out
+	//! of range for a peer (new-p8-274 round 2), so ring writes always pass
+	//! the raw value in here, never a value already fitted by another model.
+	void storeManualBase( float rawValue )
+	{
+		m_manualValue.store( fittedValue( rawValue ), std::memory_order_relaxed );
+	}
+	//! Store @p rawValue as the manual base of this model and every model
+	//! linked to it, fitted per model (see storeManualBase()).
+	void storeManualBaseForRing( float rawValue )
+	{
+		for ( auto model = this; ; model = model->m_nextLink )
+		{
+			model->storeManualBase( rawValue );
+			if ( model->m_nextLink == this ) { break; }
+		}
+	}
 	// dynamicCast implementation
 	template<class Target>
 	struct DCastVisitor : public ModelVisitor
