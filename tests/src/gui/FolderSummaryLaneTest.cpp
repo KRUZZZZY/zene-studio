@@ -116,6 +116,13 @@ void hover(QWidget* widget, const QPoint& pos)
 	QApplication::sendEvent(widget, &event);
 }
 
+//! Writes the folder's row as drawn now to the absolute path in ZENE_FOLDER_DRAG_SHOT, when that names one.
+void saveShotIfAsked(QWidget* row)
+{
+	const QString path = qEnvironmentVariable("ZENE_FOLDER_DRAG_SHOT");
+	if (!path.isEmpty()) { QVERIFY2(row->grab().save(path, "PNG"), "could not write the screenshot"); }
+}
+
 bool press(int key, Qt::KeyboardModifiers mods)
 {
 	QKeyEvent event(QEvent::KeyPress, key, mods);
@@ -454,6 +461,7 @@ private slots:
 		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, to);
 		QCOMPARE(layoutOf(m_a), a);  // the release acted on nothing: it did not move the span now at index 0
 		QCOMPARE(layoutOf(m_b), b);
+		saveShotIfAsked(m_lane);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);  // only the control edit is there to undo
 		QCOMPARE(startsOf(m_a), (std::vector<tick_t>{0, 768}));
 		QCOMPARE(startsOf(m_b), (std::vector<tick_t>{96}));

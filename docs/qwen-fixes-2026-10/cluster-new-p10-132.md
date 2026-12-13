@@ -45,9 +45,15 @@ No timing: the edit is injected synchronously between the press and release even
 - `python3 .../feature_check.py <worktree> > feature-check.log 2>&1` EXIT=0: fork-sources, all-sources-reproduce,
   no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length all PASS; `RESULT: PASS`.
 
+- Screenshot (round 2): the regression slot writes the lane with `QWidget::grab()` when `ZENE_FOLDER_DRAG_SHOT` is set (after the
+  cancelled release, before the undo). `cmake --build build --target FolderSummaryLaneTest -j4` EXIT=0 (`build-shot.log`);
+  `ZENE_FOLDER_DRAG_SHOT=<logs>/folder-drag-cancel.png ctest -R FolderSummaryLane --output-on-failure` EXIT=0 (`test-shot.log`).
+  The image shows the lane with the two summary clips at their post-control-edit places (the release did not move either).
+  `feature_check.py` re-run after this change: EXIT=0, `RESULT: PASS` (`feature-check2.log`).
+
 ## Not verified
 
-- Only the offscreen QTest of the lane was run. No separate GUI harness screenshot was taken.
+- Only the offscreen QTest of the lane was run; the screenshot is a widget grab from that test, not a `window.screenshot` of a running app.
 - No TSan (not available locally); the lane is single-threaded GUI code, and a control command from the socket
   runs on the GUI thread between events, which is the interleaving the test forces.
 
