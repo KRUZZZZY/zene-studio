@@ -198,8 +198,16 @@ ControlResult launchGroup(const QJsonObject& args)
 	SessionModel* model = sessionModelOrNull(&error);
 	if (model == nullptr) { return error; }
 	const auto& tracks = Engine::getSong()->tracks();
-	const TrackFolder* folder = folderColumn(args.value(QStringLiteral("track")).toInt(-1));
+	const int index = args.value(QStringLiteral("track")).toInt(-1);
+	const TrackFolder* folder = folderColumn(index);
 	if (folder == nullptr) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'track' is the column of a folder track")); }
+	// The grid is its own model, so the folder's column is bounds-checked before it is used: a folder past the
+	// grid's tracks reaches none of its cells, and that is a bad address - not a launch that found nothing.
+	if (index >= model->trackCount())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("track %1 is outside the grid's %2 tracks; session.set_grid resizes it").arg(index).arg(model->trackCount()));
+	}
 	const int scene = args.value(QStringLiteral("scene")).toInt();
 	if (scene < 0 || scene >= model->sceneCount()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("scene %1 is not in the grid").arg(scene)); }
 	QJsonArray launched;
