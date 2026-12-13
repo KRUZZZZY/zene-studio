@@ -186,9 +186,9 @@ void NoteCanvas::wheelOnNote(const Note* note, int amount, Qt::KeyboardModifiers
 	// selection with it when the note is part of one. One note.edit a notch.
 	// The velocity moves by whole notches, not by one step per event: a two-notch event moves two
 	// steps, and a high-resolution wheel's fraction of a notch is kept until it adds up to one.
-	m_wheelNotches += static_cast<double>(amount) / kWheelNotchAngle;
-	const int notches = static_cast<int>(m_wheelNotches);
-	m_wheelNotches -= notches;
+	m_wheelAngle += amount;
+	const int notches = static_cast<int>(m_wheelAngle / kWheelNotchAngle);
+	m_wheelAngle %= kWheelNotchAngle;
 	if (notches == 0) { return; }
 	const int steps = notches;
 	const bool nudge = mods.testFlag(Qt::ShiftModifier);

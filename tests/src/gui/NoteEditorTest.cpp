@@ -519,6 +519,23 @@ private slots:
 		QCOMPARE(static_cast<int>(note->getVolume()), 105);
 	}
 
+	void anAltWheelAccumulatesSingleAngleUnitsExactly()
+	{
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPointF at(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		for (int i = 0; i < 120; ++i)
+		{
+			QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 1), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+			QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			QCOMPARE(static_cast<int>(note->getVolume()), i == 119 ? 105 : 100);
+		}
+	}
+
 	void aTrackpadWheelScrollsAndZoomsWhereAMouseWheelDoes()
 	{
 		NoteCanvas* canvas = m_editor->canvas();

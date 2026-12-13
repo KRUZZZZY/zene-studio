@@ -1,4 +1,12 @@
-ALREADY-FIXED
+FIXED after QA
+
+## QA correction
+
+The earlier fix below still missed an angle-unit precision case: 120 events of
+one unit summed to slightly less than one notch in floating point. QA changed
+the accumulator to integer angle units and added a widget regression for that
+sequence. The original account below describes the submitted attempt before
+this correction.
 
 Cluster 4309 — "Alt-wheel velocity changes do not match wheel distance"
 (`src/gui/noteeditor/NoteCanvasKeys.cpp`, historical line 175).
