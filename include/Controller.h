@@ -171,8 +171,14 @@ protected:
 	// when we last updated the valuebuffer - so we know if we have to update it
 	f_cnt_t m_bufferLastUpdated;
 
-	float m_currentValue;
-	bool  m_sampleExact;
+	// Defined defaults (cluster new-p17-43): both are read before any
+	// prepareValueBufferForRender()/currentValue(0) can publish them -
+	// currentValue(_offset > 0) and value() return m_currentValue, and
+	// isSampleExact() gates the buffer path. 0.5f matches the base
+	// updateValueBuffer() fill; false keeps an unprepared Dummy/base
+	// controller off the sample-exact buffer path.
+	float m_currentValue = 0.5f;
+	bool  m_sampleExact = false;
 	int m_connectionCount;
 
 	QString m_name;

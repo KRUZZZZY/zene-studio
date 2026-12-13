@@ -33,7 +33,9 @@
 #include <QtTest>
 
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <new>
 
 #include "LmmsTypes.h"
 
@@ -248,6 +250,68 @@ private slots:
 		QVERIFY2(std::fabs((second - first) - step) <= step * 1e-5f,
 			qPrintable(QStringLiteral("a period advanced the clock by %1 s, expected %2 s")
 				.arg(static_cast<double>(second - first)).arg(static_cast<double>(step))));
+	}
+
+	/*! Cluster new-p17-43: `m_currentValue` and `m_sampleExact` are read before any
+	 *  serial-pass publication can have happened - `currentValue(_offset > 0)` on a
+	 *  non-sample-exact controller returns `m_currentValue`, and `value()` returns it
+	 *  on the unprepared realtime path. Neither is written by the base constructor or
+	 *  by `updateValueBuffer()` (which only fills the buffer with 0.5f), and the Dummy
+	 *  controller never calls `setSampleExact()`, so a freshly built controller reads
+	 *  indeterminate flag/value until its first `prepareValueBufferForRender()` or
+	 *  `currentValue(0)`. The members must carry defined defaults (false / 0.5f, the
+	 *  base buffer fill) so every construction path - Dummy, base and any subclass -
+	 *  starts from defined state.
+	 *
+	 *  The storage is poisoned with 0xFF bytes before placement-new, so pre-fix the
+	 *  flag reads true and the value reads a NaN-pattern float - deterministic, no
+	 *  sanitizer or timing needed. Post-fix the in-class initializers overwrite both.
+	 *  Reads happen in the order the finding describes: nonzero offset FIRST, before
+	 *  any `currentValue(0)`/`prepareValueBufferForRender()` could publish the scalar. */
+	void newControllerHasDefinedCurrentValueAndSampleExactFlag()
+	{
+		// Heap (not stack) poisoned storage: the controller parented to the Song
+		// outlives this frame, and its children walk at Engine teardown would
+		// dereference a dead stack frame.
+		auto* storage = static_cast<unsigned char*>(
+			::operator new(sizeof(Controller), std::align_val_t(alignof(Controller))));
+		std::memset(storage, 0xFF, sizeof(Controller));
+		auto* controller = new (storage)
+			Controller(Controller::ControllerType::Dummy, Engine::getSong(), QString());
+
+		// Defined default before any read that could publish the scalar.
+		QVERIFY2(!controller->isSampleExact(),
+			"m_sampleExact must default to false, not read poisoned storage");
+		// The nonzero-offset read is the finding's path: it must not take the
+		// buffer branch (flag poisoned to true) nor return the poisoned float.
+		QCOMPARE(controller->currentValue(17), 0.5f);
+
+		controller->~Controller();
+		::operator delete(storage, sizeof(Controller),
+			std::align_val_t(alignof(Controller)));
+	}
+
+	/*! The Dummy singleton is the product-visible instance of the same defect: it is
+	 *  created once and never calls `setSampleExact()`, so on first use its flag and
+	 *  scalar are whatever the heap handed out. Same poisoned-memory probe via
+	 *  placement-new on a Dummy-typed controller (the type `Controller::create(Dummy)`
+	 *  builds), distinct name so the static registry is untouched. */
+	void dummyControllerHasDefinedCurrentValueAndSampleExactFlag()
+	{
+		auto* storage = static_cast<unsigned char*>(
+			::operator new(sizeof(Controller), std::align_val_t(alignof(Controller))));
+		std::memset(storage, 0xFF, sizeof(Controller));
+		auto* controller = new (storage)
+			Controller(Controller::ControllerType::Dummy, Engine::getSong(),
+				QStringLiteral("Uninitialized Dummy Probe"));
+
+		QVERIFY2(!controller->isSampleExact(),
+			"a Dummy controller must default to non-sample-exact");
+		QCOMPARE(controller->currentValue(17), 0.5f);
+
+		controller->~Controller();
+		::operator delete(storage, sizeof(Controller),
+			std::align_val_t(alignof(Controller)));
 	}
 
 	void resettingFrameCounterRefreshesControllerBuffer()
