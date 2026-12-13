@@ -378,9 +378,8 @@ def check_loss(context, problems):
     # address holder only now (after the loss was observed), and wait for
     # its port to be listed. The engine lists ports from its one-second
     # poll (MidiAlsaSeq::updatePortList) and reconciles in that same pass,
-    # so the holder's appearance proves a post-loss pass ran. The holder
-    # still takes the freed number before the recreated controller is
-    # started, which is what forces that controller onto a new address.
+    # so the holder's appearance proves a post-loss pass ran. The replug
+    # fixture separately ensures that the recreated client has a new number.
     holder = context["hold"]()
     context["holder"] = holder
     problems.require(holder is not None,
