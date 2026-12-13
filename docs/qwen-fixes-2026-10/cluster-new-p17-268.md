@@ -50,11 +50,12 @@ Evidence on the unmodified code (base be86a89e2):
   `src/core/ControlCommandsControllerMap.cpp:66-85` - `controller.map` /
   `controller.unmap` by target name: an ambiguous name is now a typed
   `Refused` ("the name ... is ambiguous: N parameters share it"), not
-  "no parameter named" and not a first-match bind. The undo helpers
-  (`bindByName`/`unbindByName`/`restoreByName`, same file) go through
-  `resolveTarget()` and now safely no-op on an ambiguous name instead of
-  touching the wrong model. Track+parameter addressing (the other argument
-  form) is unchanged.
+  "no parameter named" and not a first-match bind. Track+parameter
+  addressing (the other argument form) is unchanged at the command entry.
+  (Round 2 sendback: the undo helpers originally re-resolved by that
+  display name alone, which the unique-only resolver answers nullptr for
+  a shared name - silent no-op undo/redo on mappings that had been
+  addressed unambiguously. Fixed in the Round 2 section below.)
 - Header contract updated in both places together:
   `include/ControllerSurface.h:97-111` (applyTemplate), `:118-135`
   (resolveTarget/countTargetMatches/ambiguousTemplateTargets). All targets
@@ -89,12 +90,80 @@ fail behaviourally on the unfixed code:
 - `:859 MappingByAnAmbiguousTargetNameIsRefused` - sibling:
   `controller.map` by an ambiguous target name is typed Refused, neither
   model bound.
+- Round 2 slots (same file):
+  `:983 UndoingAMapByTrackAndParameterWithASharedNameRestoresOnlyThatParameter`
+  - two same-named instrument tracks; `controller.map` then `controller.unmap`
+  addressed by track + parameter; undo/redo of each verified on the actual
+  binding state of BOTH parameters (only the addressed one ever bound, cc 41).
+  `:912 UndoingAMapByNameWorksAfterADuplicateNameAppears` and
+  `:945 UndoingAnUnmapByNameWorksAfterADuplicateNameAppears` - mapping made
+  by name while unique, a same-named control appears afterwards; undo/redo
+  still reach the originally mapped model (actual binding state asserted).
 
 Deterministic: no timing/sleeps/races. Fixed synthetic FloatModels under the
 song (the existing DuplicateControlNames test's construction), a hand-written
 template file in a QTemporaryDir store, `noteProjectSaved()` to start from a
 clean project, and direct registry invokes - the same seams the neighbouring
 template tests use.
+
+## Round 2 (reviewer sendback): preserve the undo/redo target of controller.map/unmap
+
+Sendback: a successful `controller.map`/`controller.unmap` addressed by track +
+parameter recorded its undo/redo using only the display name
+(`ControlCommandsControllerMap.cpp` captured `model->fullDisplayName()`), and
+round 1's unique-only `resolveTarget()` (`ControllerSurface.cpp:315` area)
+answers nullptr for a shared name, so the undo helpers silently did nothing.
+
+Fix (only `src/core/ControlCommandsControllerMap.cpp` changed in round 2):
+- `:124-130` - new `UndoTarget{name, track, parameter, QPointer<AutomatableModel>}`:
+  identity + optional automation slot + name.
+- `:134-152` - `captureUndoTarget()`: caller's track+parameter when the call
+  used it, else the slot `addressableParameterForModel()` derives for the model;
+  always the QPointer identity and the display name.
+- `:159-178` - `resolveUndoTarget()`: live QPointer model first (exact identity),
+  then the track+parameter slot via `resolveAutomationParameter()` (survives a
+  rebuilt model in the same slot), then the unique-only name resolution.
+- `:180-188,220-227` - `bindTarget`/`unbindTarget`/`restoreTarget` replace the
+  name-only helpers in both `mapControl` and `unmapControl` undo/redo lambdas.
+  Recorded inverse args also address by track+parameter when preserved
+  (`:231-262 addressArgsOf/mapArgsOf/unmapArgsOf`), so the transaction record
+  describes the same unambiguous inverse. Public replies unchanged.
+
+Regression coverage: the three Round 2 slots above assert ACTUAL mapping state
+through undo and redo (a no-op undo that answers ok fails them). The track +
+parameter slot loads the build's tripleoscillator on two same-named tracks
+(`tests/CMakeLists.txt`: ControllerSurfaceTest added to the existing
+LMMS_TEST_PLUGIN_DIR list, mirroring AutomationLanesTest; the slot was placed
+in ControllerSurfaceTest.cpp because UndoHonestyTest.cpp crossing the
+500-line gate was the alternative - an earlier copy of this slot in
+UndoHonestyTest.cpp was RED there first, logs test-red-undo-1.log EXIT=1,
+then moved unchanged in substance).
+
+Commands round 2 (logs in .../runs/new-p17-268.r2/logs/, HOME was an isolated
+writable directory under the r2 tmp dir for every test run):
+- RED (round-1 product): build EXIT=0 (build-red-1.log); UndoHonestyTest slot
+  EXIT=1 (test-red-undo-1.log, "undoing the map left the mapping on the
+  addressed parameter"); ControllerSurfaceTest name slots EXIT=2
+  (test-red-surface-1.log).
+- GREEN: build EXIT=0 (build-green-1.log); UndoHonestyTest slot EXIT=0
+  (test-green-undo-1.log); ControllerSurfaceTest slots EXIT=0
+  (test-green-surface-1.log).
+- 4b (final locations, only ControlCommandsControllerMap.cpp reverted):
+  `git diff -- src/core/ControlCommandsControllerMap.cpp > logs/fix.patch &&
+  git apply -R logs/fix.patch` EXIT=0; rebuild EXIT=0 (build-4b2-red.log);
+  filtered run of the 3 round-2 slots + 4 round-1 slots EXIT=3
+  (test-4b2-red.log: exactly the 3 undo slots FAIL, round-1 template slots
+  PASS); `git apply logs/fix.patch` EXIT=0; rebuild EXIT=0
+  (build-4b2-green.log); same filtered run EXIT=0 (test-4b2-green.log).
+- Families/environment: `ctest -R 'ControllerSurfaceTest|UndoHonestyTest|
+  ClipJoinRippleTest|PresetBindingsTest|ControlSurfaceReferenceTest'`
+  EXIT=0 with isolated HOME (test-family-3.log) - including the previously
+  environment-failing TemplatesSaveListReadAndApply, confirming that failure
+  was the unwritable default HOME in round-1 runs. `zene` rebuilt EXIT=0
+  (build-4b2-green.log target list).
+- Gates: feature_check EXIT=0 RESULT PASS (feature-check-2.log). (An earlier
+  EXIT=1, feature-check-1.log, was the UndoHonestyTest placement crossing the
+  file-length gate; resolved by the move above, not by editing any gate.)
 
 ## Commands and EXIT codes (logs in .../runs/new-p17-268.r1/logs/)
 
@@ -154,7 +223,9 @@ No new control commands added; the template_apply result schema is unchanged.
   EXIT=3 (test-4b-red.log: the three refusal slots fail at
   `!applied.ok`/`!mapped.ok`); patch reapplied -> EXIT=0
   (test-4b-green.log). First RED was also seen via the full ctest family,
-  EXIT=8 (test-red-2.log).
+  EXIT=8 (test-red-2.log). Round 2 likewise: r2 logs/fix.patch reverted ->
+  EXIT=3 (test-4b2-red.log, exactly the 3 new undo slots fail); reapplied ->
+  EXIT=0 (test-4b2-green.log).
 - ? Deterministic, no wall-clock/sleeps/races: YES - fixed synthetic models,
   hand-written template file in a QTemporaryDir store, `noteProjectSaved()`
   clean-state seam, direct registry invokes; no timing, threads or hardware.
@@ -163,7 +234,9 @@ No new control commands added; the template_apply result schema is unchanged.
   (src/core/ControllerSurface.cpp:201-217,309-346); its only product callers
   are `applyTemplate`, `unresolvedTargets` (template_list/template_apply
   reporting, now ambiguity-aware) and ControlCommandsControllerMap.cpp
-  (`parameterOf` now typed-Refused ambiguous; undo helpers no-op safely).
+  (`parameterOf` now typed-Refused ambiguous; round 2: its undo/redo helpers
+  resolve a preserved `UndoTarget` - live model identity, then track +
+  parameter slot, then unique name - instead of the shared display name).
   `findBoundControl` in ControlCommandsController.cpp already refused
   ambiguous bound names and is unchanged/consistent. GUI menu
   (ControllerTemplateMenu) goes through the command and already displays a
@@ -189,9 +262,12 @@ No new control commands added; the template_apply result schema is unchanged.
   findings. `controller.template_delete` only removes a file and never
   resolves a target - unaffected. `controller.map`/`controller.unmap`
   share `parameterOf()` (ControlCommandsControllerMap.cpp:66-85): an
-  ambiguous target name is typed Refused for both, track+parameter
-  addressing is untouched, and their undo helpers no-op on ambiguity
-  instead of touching the wrong model. `controller.feedback`,
+  ambiguous target NAME is typed Refused for both, track+parameter
+  addressing is untouched at entry, and (round 2) both commands capture an
+  `UndoTarget` (ControlCommandsControllerMap.cpp:124-178) so undo/redo reach
+  the addressed parameter by identity/slot even when its display name is
+  shared - the three round-2 slots assert the actual binding state through
+  undo and redo for track+parameter and by-name origins. `controller.feedback`,
   `controller.soft_takeover` and `controller.surface_state`
   (ControlCommandsController.cpp, unchanged) address already-BOUND controls
   through `findBoundControl`, which already refused ambiguous bound names
