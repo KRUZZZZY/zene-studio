@@ -495,6 +495,7 @@ void ControlServer::close()
 
 	if (m_notifier)
 	{
+		m_notifier->setEnabled(false);
 		m_notifier->deleteLater();
 		m_notifier = nullptr;
 	}

@@ -469,3 +469,61 @@ void ControlShutdownHookTest::aClosedListenerTakesItsHookWithItBeforeTheNextList
 	QCOMPARE(registry->shutdownHookCount(), 0);
 #endif
 }
+void ControlShutdownHookTest::closingListenerDisablesNotifierBeforeDeferredDeletion() {
+#if !defined(Q_OS_UNIX)
+	return;
+#else
+	ControlRegistry* registry = ControlRegistry::instance();
+	QTemporaryDir dir(QDir::tempPath() + QStringLiteral("/zene-notifier-XXXXXX"));
+	QVERIFY2(dir.isValid(), "no temporary directory for the socket path");
+	const QString path = dir.filePath(QStringLiteral("notifier.sock"));
+	int oldActivations = 0;
+	{
+		ControlServer server(registry);
+		QString error;
+		QVERIFY2(server.listen(path, &error), qPrintable(error));
+		QSocketNotifier* oldNotifier = server.m_notifier;
+		QVERIFY(oldNotifier != nullptr);
+		QVERIFY(oldNotifier->isEnabled());
+		QObject::connect(oldNotifier, &QSocketNotifier::activated, &server,
+			[&oldActivations](int) { ++oldActivations; });
+
+		server.close();
+		// Before any processEvents() can run the DeferredDelete, close() must
+		// already have disabled the notifier: it is still registered on the
+		// (now closed) fd integer until the event loop deletes it.
+		QVERIFY(server.m_notifier == nullptr);
+		QVERIFY2(!oldNotifier->isEnabled(),
+			"close() left the listener notifier enabled until deferred deletion");
+		QCOMPARE(oldActivations, 0);
+		QVERIFY(!server.isListening());
+
+		// Same-turn re-listen reuses the fd integer; the stale notifier must
+		// stay disabled while the fresh one is enabled.
+		QVERIFY2(server.listen(path, &error), qPrintable(error));
+		QVERIFY(server.m_notifier != nullptr);
+		QVERIFY(server.m_notifier != oldNotifier);
+		QVERIFY(server.m_notifier->isEnabled());
+		QVERIFY(!oldNotifier->isEnabled());
+
+		TestSocket client;
+		client.fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+		QVERIFY(client.fd >= 0);
+		sockaddr_un address{};
+		address.sun_family = AF_UNIX;
+		const QByteArray nativePath = QFile::encodeName(path);
+		QVERIFY(nativePath.size() < static_cast<qsizetype>(sizeof(address.sun_path)));
+		std::memcpy(address.sun_path, nativePath.constData(), static_cast<size_t>(nativePath.size() + 1));
+		QVERIFY(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+		QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+		// The deferred deletion may have run by now; do not touch oldNotifier.
+		QCOMPARE(oldActivations, 0);
+		QVERIFY(server.isListening());
+
+		server.close();
+		server.close();
+		QVERIFY(!server.isListening());
+	}
+	QCOMPARE(oldActivations, 0);
+#endif
+}
