@@ -32,9 +32,9 @@ the code and `docs/LINK-SYNC.md` both claimed "joined on every interface".
   address, skipping loopback (the kernel refuses it and loopback delivery
   needs no membership), the group address itself, and duplicate addresses.
   Returns the count joined, or -1 if the list could not be read.
-- `joinGroup` (`:255`, the one definition both the real socket and the probe
+- `joinGroup` (`:271`, the one definition both the real socket and the probe
   socket use) now joins every interface; when no per-interface join
-  succeeds it falls back to the single `INADDR_ANY` join (`:284`), so a
+  succeeds it falls back to the single `INADDR_ANY` join, so a
   single-interface host behaves exactly as before. Failure of the fallback
   keeps the pre-fix `IP_ADD_MEMBERSHIP(...)` reason string, so
   `link.get_state` output is unchanged on the failure path.
@@ -54,7 +54,7 @@ ScanIpIfAddrs.hpp`) and is a different transport, untouched.
 | --- | --- | --- |
 | normal | two-interface namespace, peer announces from the SECONDARY pair: heard | **exercised**: `test-6-green-ns.log` PASS, `secondaryInterfacePeerIsHeard()` |
 | normal | same peer on the PRIMARY pair: still heard | **exercised**: same slot |
-| failure | two-interface namespace, product fix reverted: secondary announcement never arrives | **exercised**: `test-5-red-ns.log` FAIL at `LinkUdpTransportInterfacesTest.cpp:222` |
+| failure | two-interface namespace, product fix reverted: secondary announcement never arrives | **exercised**: `test-12-red3.log` FAIL at `LinkUdpTransportInterfacesTest.cpp:221` |
 | failure | plain host, no fixture arguments: `loopbackOnlyHostStillStarts()` — start succeeds (probe delivered), `available()` true, stop clean | **exercised**: `test-4-green-ctest.log` (`LinkUdpTransportInterfacesTest` Passed) |
 | failure | host that cannot deliver multicast: `start()` false with a non-empty reason (stated contract) | asserted in `loopbackOnlyHostStillStarts()`; not driven on this host (the existing `AbletonLinkSessionTestMulticastAbsent` entry covers the same shape for the session test: Passed in `test-7-family.log`) |
 | exhaustion / reconfiguration | none added: no pool, limit or state machine; the per-interface loop is bounded by the interface list and frees it (`freeifaddrs`) on every path | n/a |
@@ -81,8 +81,9 @@ All output in the run log folder (`.../new-p10-213.r1/logs/`).
 | `/usr/bin/cmake -S . -B build` | 0 | `configure-2.log` (the lane shim refuses configure with 97; the real cmake registers the new test) |
 | `cmake --build build --target LinkUdpTransportInterfacesTest -j4` (with fix) | 0 | `build-1.log`, `build-5-green.log` |
 | `bash tests/link-transport-interfaces-environments.sh build/tests/LinkUdpTransportInterfacesTest` (with fix) | 0 | `test-6-green-ns.log` — `Totals: 4 passed`, `two-interface: PASS` |
-| `git diff -- src/core/LinkUdpTransport.cpp docs/LINK-SYNC.md > fix.patch && git apply -R fix.patch`, rebuild, same script | 1 | `test-5-red-ns.log` — FAIL `secondaryInterfacePeerIsHeard()` at `:222` |
-| `git apply fix.patch`, rebuild, same script | 0 | `test-6-green-ns.log` |
+| `git diff HEAD^ -- src/core/LinkUdpTransport.cpp > fix-full.patch && git apply -R fix-full.patch`, rebuild, same script | 1 | `test-12-red3.log` — FAIL `secondaryInterfacePeerIsHeard()` at `:221` (re-run after the complexity split below; the first RED/GREEN pair is `test-5-red-ns.log` / `test-6-green-ns.log`) |
+| `git apply fix-full.patch`, rebuild, same script | 0 | `test-13-green3.log` |
+| `python3 .../feature_check.py <wt>` (final, after the complexity split) | 0 | `feature-check-3.log` — all 8 gates PASS |
 | `ctest -R LinkUdpTransportInterfacesTest` (build/tests) | 0 | `test-4-green-ctest.log` — 2/2 |
 | `ctest -R "LinkUdpTransportInterfacesTest\|AbletonLinkSessionTest"` | 0 | `test-7-family.log` — 5/5 |
 | `ctest -R ControlLinkCommandsTest` | 0 | `test-9-controllink.log` |
@@ -103,11 +104,15 @@ written; see the commit):
   per the recipe, not a derived entry in `all-sources.txt`. New files are
   inside the worktree; `tests/CMakeLists.txt` is recorded in
   `tests/upstream-modifications.txt`.
-- **Regression test fails without the fix, passes with it:** proven above
-  (RED_EXIT=1 `test-5-red-ns.log`, GREEN_EXIT=0 `test-6-green-ns.log`) through
-  the prescribed `git apply -R` / `git apply` of `fix.patch`. No `QSKIP`/
-  `QEXPECT_FAIL` in the new test (the Windows-only slot is preprocessed out,
-  and the plain entry's early return is a documented qInfo, not a skip).
+- **Regression test fails without the fix, passes with it:** proven above, and
+  re-proven after the complexity split (`joinEveryInterface` was CCN 14, over
+  the gate's 10; it is now `joinEveryInterface` + `joinableAddress` +
+  `seenBefore` + `ipv4Of`, `feature-check-3.log` PASS) with
+  RED_EXIT=1 (`test-12-red3.log`) and GREEN_EXIT=0 (`test-13-green3.log`)
+  through the prescribed `git apply -R` / `git apply` of `fix-full.patch`
+  (base-to-final product diff). No `QSKIP`/`QEXPECT_FAIL` in the new test
+  (the Windows-only slot is preprocessed out, and the plain entry's early
+  return is a documented qInfo, not a skip).
 - **Deterministic:** no sleep, poll-for-time or race in the assertion. The
   fixture is the network; the wait is the event loop pumping until the
   asserted payload arrives or a generous bound passes, and the assertion is

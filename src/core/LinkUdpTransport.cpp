@@ -216,36 +216,52 @@ private:
 		int joined = 0;
 		for (const ifaddrs* entry = addresses; entry != nullptr; entry = entry->ifa_next)
 		{
-			if (entry->ifa_addr == nullptr || (entry->ifa_flags & IFF_UP) == 0
-				|| entry->ifa_addr->sa_family != AF_INET)
-			{
-				continue;
-			}
-			const in_addr address =
-				reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr;
-			if (address.s_addr == htonl(INADDR_LOOPBACK)
-				|| address.s_addr == ::inet_addr(link::DefaultGroup))
-			{
-				continue;
-			}
-			bool duplicate = false;
-			for (const ifaddrs* seen = addresses; seen != entry; seen = seen->ifa_next)
-			{
-				if (seen->ifa_addr != nullptr && seen->ifa_addr->sa_family == AF_INET
-					&& reinterpret_cast<const sockaddr_in*>(seen->ifa_addr)->sin_addr.s_addr
-						== address.s_addr)
-				{
-					duplicate = true;
-					break;
-				}
-			}
-			if (!duplicate && joinOnInterface(fd, address))
+			if (joinableAddress(entry, addresses) && joinOnInterface(fd, ipv4Of(entry)))
 			{
 				++joined;
 			}
 		}
 		::freeifaddrs(addresses);
 		return joined;
+	}
+
+	//! The IPv4 address of \a entry (its caller has checked the family).
+	static in_addr ipv4Of(const ifaddrs* entry)
+	{
+		return reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr;
+	}
+
+	/*! True when \a entry is an up IPv4 interface the group should be joined
+	 *  on: not loopback, not the group address itself, and not an address an
+	 *  earlier entry already joined. */
+	static bool joinableAddress(const ifaddrs* entry, const ifaddrs* all)
+	{
+		if (entry->ifa_addr == nullptr || (entry->ifa_flags & IFF_UP) == 0
+			|| entry->ifa_addr->sa_family != AF_INET)
+		{
+			return false;
+		}
+		const in_addr address = ipv4Of(entry);
+		if (address.s_addr == htonl(INADDR_LOOPBACK)
+			|| address.s_addr == ::inet_addr(link::DefaultGroup))
+		{
+			return false;
+		}
+		return !seenBefore(entry, all, address);
+	}
+
+	//! True when an entry before \a entry already carries \a address. */
+	static bool seenBefore(const ifaddrs* entry, const ifaddrs* all, in_addr address)
+	{
+		for (const ifaddrs* seen = all; seen != entry; seen = seen->ifa_next)
+		{
+			if (seen->ifa_addr != nullptr && seen->ifa_addr->sa_family == AF_INET
+				&& ipv4Of(seen).s_addr == address.s_addr)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/*! Bind the group port and join the group on \a fd. \a why receives the
