@@ -134,6 +134,10 @@ worktree; ctest runs use `build/tests` as the working directory. No command was 
 6. **Realtime/undo.** Nothing new runs on the audio thread; the handler is control-thread
    only. Undo remains one step: the same `addUndoStep` closure now also covers the name,
    because `before`/`after` snapshots always carried the whole entry.
+7. **ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable.** The verdict on line 1 is
+   FIXED, not either of those: the defect was reproduced on this branch before the fix
+   (step 4, EXIT=8, name persisted with no step recorded) and the code evidence is in the
+   Evidence section above.
 
 ## Files committed for this verdict
 
