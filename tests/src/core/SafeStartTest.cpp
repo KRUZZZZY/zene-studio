@@ -62,6 +62,8 @@
 #include <QStringList>
 #include <QTemporaryDir>
 
+#include <limits>
+
 #ifndef Q_OS_WIN
 #include <algorithm>
 #include <csignal>
@@ -277,6 +279,33 @@ bool plantCrashedMarker()
 	QFile marker(QString::fromStdString(markerPath()));
 	if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
 	return marker.write("Zene Studio safe-start marker v1\npid=4242\ntime_unix=1700000000\n") > 0;
+}
+
+//! The largest count the product can hold: the count is published as a signed
+//! 64-bit integer (safestart.get_state's `safe_start_runs`, the only consumer),
+//! so the product saturates there rather than at the field's own ceiling - a
+//! larger count could only be reported as a negative one.
+constexpr unsigned long long MaxSafeStartRuns =
+	static_cast<unsigned long long>(std::numeric_limits<long long>::max());
+
+//! The marker on disk as text ("" when it cannot be read). A slot plants a
+//! marker to model what a crashed run leaves; reading it back is how "the next
+//! launch can see it" is asserted rather than assumed.
+QString markerContents()
+{
+	QFile marker(QString::fromStdString(markerPath()));
+	if (!marker.open(QIODevice::ReadOnly)) { return QString(); }
+	return QString::fromUtf8(marker.readAll());
+}
+
+//! Plant a marker the way an earlier run leaves one, so that a slot can drive
+//! beginSession() over a chosen record. The marker's CONTENT is the diagnostic;
+//! its PRESENCE is the signal (include/SafeStart.h).
+bool plantMarker(const std::string& text)
+{
+	QFile marker(QString::fromStdString(markerPath()));
+	if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
+	return marker.write(QByteArray::fromStdString(text)) == static_cast<qint64>(text.size());
 }
 
 } // namespace
@@ -947,6 +976,73 @@ private slots:
 		QVERIFY2(lastSession().projectPath.size() <= kMaxProjectPathBytes,
 			"the project hint exceeded kMaxProjectPathBytes");
 		endSession();
+	}
+
+	// -----------------------------------------------------------------------
+	// 7b. A COUNT AT THE FIELD'S MAXIMUM SATURATES; IT NEVER WRAPS.
+	//     `safe_start_runs` is read from a file THIS build may not have written
+	//     (an older build, a packager's wrapper, a hand-edited marker), so the
+	//     field really does hold any 64-bit value. The increment was a plain
+	//     `previous + 1` on `unsigned long long`: a marker carrying the field's
+	//     maximum made this session's count wrap to zero, and zero is the
+	//     documented spelling of "this session did NOT start safe" while
+	//     safeStartActive() said it did (cluster 3498-port).
+	// -----------------------------------------------------------------------
+	void aCountAtTheFieldsMaximumSaturatesInsteadOfWrappingToZero()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+
+		// The ordinary path is untouched: yesterday's count plus one, written
+		// into this session's marker for the next launch to read.
+		QVERIFY(plantMarker("Zene Studio safe-start marker v1\npid=5001\ntime_unix=1700000010\n"
+			"safe_start_runs=41\n"));
+		beginSession();
+		QVERIFY2(safeStartActive(), "a marker behind the session must make it a safe start");
+		QCOMPARE(lastSession().safeStartRuns, 41ULL);
+		QCOMPARE(safeStartRunCount(), 42ULL);
+		QVERIFY2(markerContents().contains(QStringLiteral("safe_start_runs=42\n")),
+			"the marker this session writes must carry the count the next launch reads");
+
+		// The failure path stays tolerant: a count that does not parse leaves the
+		// field at its default and the session still starts safe. Saturation must
+		// not turn the module's tolerant reader into a refusing one.
+		QVERIFY(plantMarker("Zene Studio safe-start marker v1\npid=5002\ntime_unix=1700000011\n"
+			"safe_start_runs=18446744073709551616\n"));
+		beginSession();
+		QVERIFY(safeStartActive());
+		QCOMPARE(lastSession().safeStartRuns, 0ULL);
+		QCOMPARE(safeStartRunCount(), 1ULL);
+
+		// THE BOUNDARY: the field's own maximum, exactly as the finding plants it.
+		QVERIFY(plantMarker("Zene Studio safe-start marker v1\npid=5003\ntime_unix=1700000012\n"
+			"safe_start_runs=18446744073709551615\n"));
+		beginSession();
+		QVERIFY(safeStartActive());
+		QCOMPARE(lastSession().safeStartRuns, std::numeric_limits<unsigned long long>::max());
+		QVERIFY2(safeStartRunCount() != 0,
+			"the count wrapped to zero - the documented spelling of 'this session did not start "
+			"safe' - although this session did start safe");
+		QCOMPARE(safeStartRunCount(), MaxSafeStartRuns);
+		// The only consumer publishes the count as a signed 64-bit JSON number, so
+		// the count must still read as a positive number there.
+		const lmms::ControlResult state = lmms::control::safeStartHandleGetState();
+		QVERIFY2(state.ok, qPrintable(state.errorMessage));
+		QVERIFY2(state.result.value(QStringLiteral("safe_start_runs")).toDouble() > 0.0,
+			"safestart.get_state must not report a zero or negative count for a session that "
+			"started safe");
+
+		// Reconfiguration: the next launch reads the ceiling back from the marker
+		// this one wrote, and stays there - saturation is stable, it does not drift.
+		beginSession();
+		QVERIFY(safeStartActive());
+		QCOMPARE(lastSession().safeStartRuns, MaxSafeStartRuns);
+		QCOMPARE(safeStartRunCount(), MaxSafeStartRuns);
+
+		// A clean exit still resets the count: the reset is not part of this fix.
+		endSession();
+		QCOMPARE(safeStartRunCount(), 0ULL);
 	}
 
 	// -----------------------------------------------------------------------

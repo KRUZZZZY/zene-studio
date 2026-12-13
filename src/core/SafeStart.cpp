@@ -58,6 +58,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
+#include <limits>
 #include <mutex>
 #include <utility>
 
@@ -302,6 +303,25 @@ bool consumeAcknowledged(const std::string& path)
 	return false;
 }
 
+//! Where the run count saturates. The count is published as a SIGNED 64-bit
+//! integer over the control surface (safestart.get_state's `safe_start_runs`,
+//! `qint64(safeStartRunCount())` in src/core/ControlCommandsSafeStart.cpp), so
+//! the ceiling is the largest value that path can still carry - saturating at
+//! the counter type's own maximum would be reported as a negative count.
+constexpr unsigned long long kMaxSafeStartRuns =
+	static_cast<unsigned long long>(std::numeric_limits<long long>::max());
+
+//! The next session's count: `previous + 1`, saturating instead of wrapping.
+//! `safe_start_runs` is read from a marker file THIS build may not have written
+//! (an older build, a packager's wrapper, a hand-edited marker), so the field
+//! really does hold any 64-bit value - and a count that wrapped to zero reads as
+//! "this session did not start safe", which is exactly the meaning
+//! safeStartRunCount() documents for zero, while safeStartActive() says it did.
+unsigned long long nextSafeStartRunCount(unsigned long long previous)
+{
+	return previous >= kMaxSafeStartRuns ? kMaxSafeStartRuns : previous + 1;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -411,7 +431,7 @@ void beginSession()
 	const bool wasAcknowledged = consumeAcknowledged(acknowledgedFile);
 
 	s.safeStart = s.markerWasPresent && !wasAcknowledged;
-	if (s.safeStart) { s.safeStartRuns = s.previous.safeStartRuns + 1; }
+	if (s.safeStart) { s.safeStartRuns = nextSafeStartRunCount(s.previous.safeStartRuns); }
 	// Start from what the crashed session had open; main() updates it as the
 	// project is loaded, exactly as it updates the crash reporter's hint.
 	s.projectPath = s.previous.projectPath;
