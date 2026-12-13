@@ -653,24 +653,44 @@ private slots:
 		using namespace lmms;
 
 		// tick * framesPerTick overflows 32 bits: 100000 * 24000 = 2.4e9.
-		const f_cnt_t at = NotePlayHandle::mpeStreamPointOffset(
+		const auto at = NotePlayHandle::mpeStreamPointOffset(
 			100000, 0, static_cast<f_cnt_t>( 3000000000ULL ), 0, 24000.0 );
-		QCOMPARE( at, static_cast<f_cnt_t>( 2400000000ULL ) );
-		QVERIFY( at > static_cast<f_cnt_t>( 2147483647ULL ) );
+		QVERIFY( at.has_value() );
+		QCOMPARE( at.value(), static_cast<f_cnt_t>( 2400000000ULL ) );
+		QVERIFY( at.value() > static_cast<f_cnt_t>( 2147483647ULL ) );
 
 		// ... and so does a period that STARTS past 2^31: the point at tick
 		// 208334 names frame 208334 * 24000 = 5000016000, 100 into the period.
-		const f_cnt_t late = NotePlayHandle::mpeStreamPointOffset(
+		const auto late = NotePlayHandle::mpeStreamPointOffset(
 			208334, static_cast<f_cnt_t>( 5000015900ULL ), 4096, 7, 24000.0 );
-		QCOMPARE( late, static_cast<f_cnt_t>( 107 ) );
+		QVERIFY( late.has_value() );
+		QCOMPARE( late.value(), static_cast<f_cnt_t>( 107 ) );
 
 		// A point before the period clamps to its start; one past its end is
 		// not in it.
-		QCOMPARE( NotePlayHandle::mpeStreamPointOffset( 0,
-				static_cast<f_cnt_t>( 5000015900ULL ), 4096, 7, 24000.0 ),
-			static_cast<f_cnt_t>( 7 ) );
-		QCOMPARE( NotePlayHandle::mpeStreamPointOffset( 10, 0, 100, 0, 24000.0 ),
-			NotePlayHandle::kNoMpeStreamOffset );
+		const auto clamped = NotePlayHandle::mpeStreamPointOffset( 0,
+			static_cast<f_cnt_t>( 5000015900ULL ), 4096, 7, 24000.0 );
+		QVERIFY( clamped.has_value() );
+		QCOMPARE( clamped.value(), static_cast<f_cnt_t>( 7 ) );
+		QVERIFY( !NotePlayHandle::mpeStreamPointOffset( 10, 0, 100, 0, 24000.0 ).has_value() );
+	}
+
+	//! new-p20-91: a point past the period end must report absence, not a
+	//! valid-looking frame count. f_cnt_t is uint64_t, so the old -1 sentinel
+	//! became UINT64_MAX and a caller's `offset < 0` check could never fire.
+	void streamPointPastPeriodEndReportsNoOffset()
+	{
+		using namespace lmms;
+
+		const auto pastEnd = NotePlayHandle::mpeStreamPointOffset( 10, 0, 100, 0, 24000.0 );
+		QVERIFY( !pastEnd.has_value() );
+
+		const auto atEnd = NotePlayHandle::mpeStreamPointOffset( 1, 0, 24000, 5, 24000.0 );
+		QVERIFY( !atEnd.has_value() );
+
+		const auto inPeriod = NotePlayHandle::mpeStreamPointOffset( 1, 0, 24001, 5, 24000.0 );
+		QVERIFY( inPeriod.has_value() );
+		QCOMPARE( inPeriod.value(), static_cast<f_cnt_t>( 24005 ) );
 	}
 };
 
