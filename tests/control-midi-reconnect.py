@@ -116,12 +116,20 @@ class Controller:
         problems.add("the external client never reported a port address")
         return False
 
-    def burst(self, count, problems, seconds=10.0):
-        """Ask the client to PLAY: it sends `count` note-ons TO SUBSCRIBERS."""
-        write_text(self.burst_file, "go:%d" % count)
+    def burst(self, count, problems, seconds=10.0, velocity=100):
+        """Ask the client to PLAY: it sends `count` note-ons TO SUBSCRIBERS.
+
+        `velocity` is the burst's stamp: the flows give every burst its
+        own velocity (101..106) so the captured window's contents say
+        which burst an event came from - a mere count cannot tell a
+        forbidden burst from the fence burst sent after it. The probe's
+        "done" answer still only means the kernel accepted the notes;
+        delivery is proved by the stamp's presence in the window.
+        """
+        write_text(self.burst_file, "go:%d:%d" % (count, velocity))
         deadline = time.time() + seconds
         while time.time() < deadline:
-            if read_text(self.burst_file) == "done:%d" % count:
+            if read_text(self.burst_file) == "done:%d:%d" % (count, velocity):
                 return True
             time.sleep(0.05)
         problems.add("the external client never answered a burst of %d" % count)
@@ -291,14 +299,20 @@ def main():
         # re-created controller comes back on the SAME address and the run cannot
         # show what the feature is for (a re-attachment to a NEW one). The holder
         # takes the freed number first - which is exactly what other clients on a
-        # real machine do - and it is started only once a controller has died.
+        # real machine do - and it is started only once the loss has been
+        # recorded (check_loss calls hold() at that point, so the holder's
+        # appearance in the engine's port list also witnesses a later poll).
+        # It returns the started holder, or None when it did not start: the
+        # flows read its full_name, which only a successful start sets.
         holder = Controller(instance.tmp, "Zene Address Holder", "holder", "holder")
         controllers.append(holder)
 
         def hold():
             if holder.process is None:
                 holder.start()
-                holder.wait_ready(Problems())
+                if not holder.wait_ready(Problems()):
+                    return None
+            return holder
 
         running = prepare(session, instance, controller)
         print("")

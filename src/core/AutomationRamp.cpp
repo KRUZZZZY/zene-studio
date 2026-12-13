@@ -40,6 +40,21 @@ bool AutomationRamp::addKnot(f_cnt_t frame, float value) noexcept
 		++m_refusals;
 		return false;
 	}
+	// BUG 15 (new-p10-535): the block is only as long as reset() made it, so a knot
+	// PAST its end is refused, exactly as a knot past the capacity is. Stored, it
+	// would bend every frame INSIDE the block toward a value the block never reaches
+	// (four frames with knots at 0 and 100 read 0.02 at frame 2 instead of 0.0):
+	// valueAt() interpolates between the two knots around a frame, and nothing else
+	// bounds the second one. `m_frames` ITSELF is the permitted endpoint - it is the
+	// frame one past the block's last sample, and AutomationClip::writeBlockRamp()
+	// writes the block's own end knot there so the last samples interpolate to where
+	// the curve ends. A ramp that never got a block length (frames() == 0) has no
+	// endpoint to check and keeps taking knots, which is how a plain ramp is built.
+	if (m_frames > 0 && frame > m_frames)
+	{
+		++m_refusals;
+		return false;
+	}
 	if (m_knotCount > 0 && frame < m_knots[m_knotCount - 1].frame)
 	{
 		++m_refusals;

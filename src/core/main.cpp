@@ -342,8 +342,14 @@ void fileCheck( QString &file )
 
 int usageError(const QString& message)
 {
-	qCritical().noquote() << QString("\n%1.\n\nTry \"%2 --help\" for more information.\n\n")
-				   .arg( message ).arg( qApp->arguments()[0] );
+	// The refusal goes to stderr DIRECTLY, not through qCritical: where the toolchain's Qt
+	// writes its log to the system journal rather than to stderr (stderr is not a console
+	// there), the qCritical is swallowed and the operator is left with a non-zero exit and
+	// no word about the option that caused it - Qt 6.12 on this box printed nothing for
+	// `zene render -o out.wav --channels 9.1`. Every other CLI refusal in this file prints
+	// the same way, and for the same reason.
+	fprintf( stderr, "\n%s.\n\nTry \"%s --help\" for more information.\n\n",
+			message.toUtf8().constData(), qApp->arguments()[0].toUtf8().constData() );
 	return EXIT_FAILURE;
 }
 
@@ -876,7 +882,7 @@ int main( int argc, char * * argv )
 			// and an empty document is not a document: refusing here is what
 			// keeps a corrupt or truncated file from reading as a successful
 			// dump of an empty project.
-			const QString d = qUncompress( stored );
+			const QByteArray d = qUncompress( stored );
 			if( d.isEmpty() )
 			{
 				fprintf( stderr, "dump: %s is not a compressed project document\n",
@@ -884,7 +890,13 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			binaryStdout();
-			printf( "%s\n", d.toUtf8().constData() );
+			// The document IS the output: the bytes are written as they are and
+			// nothing is appended to them. printf("%s\n") added a newline of its
+			// own, so `--compress` then `--dump` returned one byte more than it
+			// was given and the v1 round trip was not the identity (cluster
+			// new-p12-122). A document that ends in '\n' keeps that '\n' because
+			// it is one of the document's bytes, not one the writer adds.
+			fwrite( d.constData(), sizeof( char ), d.size(), stdout );
 
 			return EXIT_SUCCESS;
 		}
@@ -1881,6 +1893,55 @@ int main( int argc, char * * argv )
 				return EXIT_SUCCESS;
 			}
 		}
+		// Safe start (cluster gui-1211): this launch runs safe, so the project
+		// it loads is the one the crashed session had open - the marker's
+		// project (include/SafeStart.h: "loads the project with THIRD-PARTY
+		// PLUGIN INSTANCES SKIPPED"). The open-last-project preference must
+		// not gate it: with the preference off the crashed session's project
+		// was named in the notice and then a default project opened instead.
+		// An explicit file, an import, a queued file and an offered recovery
+		// all outrank it (they are the branches above and in the condition),
+		// and a marker naming a missing file or a template falls through to
+		// the preference exactly as the recent-projects branch does. An
+		// acknowledged crash is not a safe start, so it never forces the
+		// reopen.
+		else if( safestart::safeStartActive() &&
+			!safestart::lastSession().projectPath.empty() &&
+			!recoveryFilePresent )
+		{
+			const QString crashedProject = QString::fromStdString(
+				safestart::lastSession().projectPath );
+			const QFileInfo crashedFile( crashedProject );
+
+			if( crashedFile.exists() &&
+				crashedFile.suffix().toLower() != "mpt" )
+			{
+				Engine::getSong()->loadProject( crashedProject );
+			}
+			else if( ConfigManager::inst()->
+					value( "app", "openlastproject" ).toInt() &&
+				!ConfigManager::inst()->
+					recentlyOpenedProjects().isEmpty() )
+			{
+				QString f = ConfigManager::inst()->
+						recentlyOpenedProjects().first();
+				QFileInfo recentFile( f );
+
+				if ( recentFile.exists() &&
+					recentFile.suffix().toLower() != "mpt" )
+				{
+					Engine::getSong()->loadProject( f );
+				}
+				else
+				{
+					Engine::getSong()->createNewProject();
+				}
+			}
+			else
+			{
+				Engine::getSong()->createNewProject();
+			}
+		}
 		// If enabled, open last project if there is one. Else, create
 		// a new one.
 		else if( ConfigManager::inst()->
@@ -1969,6 +2030,20 @@ int main( int argc, char * * argv )
 	// ... and the safe-start marker with it: a clean exit is exactly what clears
 	// it, so the next launch is a normal one (feature row 77, board task #666).
 	safestart::endSession();
+
+	// Join the audio device thread before anything is torn down. The GUI path never
+	// reaches Engine::destroy() below (destroyEngine stays false for it, so the
+	// engine is deliberately leaked to the process exit), and that left
+	// AudioDummy::run() rendering while `delete app` and then main's return ran the
+	// teardown: exit()'s static destructors freed
+	// AudioEngineWorkerThread::workerThreads while the render thread was iterating
+	// it in drainDeferredPlayHandleEdits() -> SIGSEGV in
+	// QArrayDataPointer::reallocateAndGrow, fault_addr=0, exit status -11 and a
+	// crash report after a clean "Shutting down..." (measured: 2 of 8
+	// ControlAbsentSocket runs, 5 of 5 with MALLOC_PERTURB_=165; gdb showed the
+	// main thread already inside libc exit()).
+	Engine::stopAudioEngine();
+
 	delete app;
 
 	if( destroyEngine )

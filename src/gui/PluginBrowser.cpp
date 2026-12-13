@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <utility>
 
+#include <QApplication>
 #include <QHash>
 #include <QHeaderView>
 #include <QLabel>
@@ -41,6 +42,7 @@
 #include <QTreeWidget>
 
 #include "ControlTrackRouting.h"
+#include "DeprecationHelper.h"
 #include "DesignTokens.h"
 #include "DevicePicker.h"
 #include "EffectPickerOrganiser.h"
@@ -421,15 +423,51 @@ void PluginDescWidget::leaveEvent( QEvent * _e )
 
 
 
+/*! A left press only marks where a drag would start (mouseMoveEvent below). Starting the drag
+ *  here took the mouse for the drag's whole lifetime, so the row swallowed the second press of a
+ *  double click: a double-clicked instrument never loaded and only dragging it worked. */
 void PluginDescWidget::mousePressEvent( QMouseEvent * _me )
 {
 	Engine::setDndPluginKey(&m_pluginKey);
 	if ( _me->button() == Qt::LeftButton )
 	{
-		new StringPairDrag("instrument",
-			QString::fromUtf8(m_pluginKey.desc->name), m_logo, this);
-		leaveEvent( _me );
+		m_pressPos = position( _me );
+		m_leftPressed = true;
 	}
+}
+
+
+/*! The drag starts once the pointer has moved QApplication::startDragDistance() away from the
+ *  press, as the file browser's rows start theirs, so a click and a double click are not drags. */
+void PluginDescWidget::mouseMoveEvent( QMouseEvent * _me )
+{
+	if ( !m_leftPressed || !( _me->buttons() & Qt::LeftButton ) ) { return; }
+	if ( ( position( _me ) - m_pressPos ).manhattanLength() <= QApplication::startDragDistance() ) { return; }
+	m_leftPressed = false;
+	new StringPairDrag("instrument",
+		QString::fromUtf8(m_pluginKey.desc->name), m_logo, this);
+	leaveEvent( _me );
+}
+
+
+void PluginDescWidget::mouseReleaseEvent( QMouseEvent * _me )
+{
+	m_leftPressed = false;
+	QWidget::mouseReleaseEvent( _me );
+}
+
+
+/*! The row covers its tree item, so the tree's itemActivated never sees a double click on it:
+ *  the row loads its instrument on a new track itself, as Enter on the current row does. */
+void PluginDescWidget::mouseDoubleClickEvent( QMouseEvent * _me )
+{
+	if ( _me->button() == Qt::LeftButton )
+	{
+		openInNewTrack();
+		_me->accept();
+		return;
+	}
+	QWidget::mouseDoubleClickEvent( _me );
 }
 
 

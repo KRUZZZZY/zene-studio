@@ -59,6 +59,7 @@
 #include "ControlEdit.h"
 #include "ControlRecordingSupport.h"
 #include "ControlRegistry.h"
+#include "ControlReversibility.h"
 #include "RecordingJournal.h"
 
 namespace lmms
@@ -73,6 +74,49 @@ namespace
 // ---------------------------------------------------------------------------
 // record.journal_begin
 // ---------------------------------------------------------------------------
+
+/*! The recorded undo for a begin that wrote OVER a side file: the journal that was
+ *  already there - the `restored` tombstone a recovery leaves - is put back as it
+ *  was (its state, its journalled frame count and the take's own metadata), and a
+ *  redo writes this capture's journal again.
+ *
+ *  A paired command cannot carry those contents: the only command that removes the
+ *  journal a begin created, record.recovery_discard, would delete a side file that
+ *  was there BEFORE the call and take the tombstone's contents with it. So the
+ *  inverse is ONE recorded ACTION step over the same file - the mechanism
+ *  record.recovery_place uses for it, one control.undo on the engine's own stack.
+ *  A step that cannot write reports it, so control.undo refuses, typed, instead of
+ *  answering `undone: true` over a journal it did not restore.
+ */
+QJsonObject journalBeginOverwriteTransaction(const QString& journalPath,
+	const TakeJournal& previous, const TakeJournal& journal)
+{
+	addUndoStep(
+		[journalPath, previous]() {
+			if (!write(journalPath, previous))
+			{
+				recordActionRestoreFailure(QStringLiteral("the recording journal %1 could NOT be "
+					"written back to the contents it had before record.journal_begin (state '%2'), "
+					"so the side file is still the one that call wrote")
+					.arg(journalPath, previous.state));
+			}
+		},
+		[journalPath, journal]() {
+			if (!write(journalPath, journal))
+			{
+				recordActionRestoreFailure(QStringLiteral("the recording journal %1 could NOT be "
+					"written again for the capture record.journal_begin started").arg(journalPath));
+			}
+		});
+	return transactionPayload(takeJson(previous),
+		QStringLiteral("rewrite the recording journal's previous contents"), QJsonObject(), true,
+		QStringLiteral("action checkpoint: the side file record.journal_begin wrote over was already "
+			"there, so the recorded step rewrites that journal - its state, its journalled frame "
+			"count and the take's own metadata - through the writer the command uses, and a redo "
+			"writes this capture's journal again. The take's WAV is never moved, rewritten or "
+			"deleted"));
+}
+
 ControlResult journalBegin(const QJsonObject& args)
 {
 	const QString take = takeArg(args);
@@ -106,10 +150,13 @@ ControlResult journalBegin(const QJsonObject& args)
 	// side file that is NOT an interrupted capture: the `restored` tombstone
 	// record.recovery_restore / record.recovery_place leave behind, whose own
 	// recorded INVERSE is this command putting the offer back (the paired
-	// command's undo path), so refusing it would break undo of a recovery.
+	// command's undo path), so refusing it would break undo of a recovery. A
+	// begin that takes that exception OWES the tombstone back: see
+	// journalBeginOverwriteTransaction() below.
 	const QString journalPath = journalPathFor(take);
 	TakeJournal previous;
-	if (QFileInfo::exists(journalPath))
+	const bool hadJournal = QFileInfo::exists(journalPath);
+	if (hadJournal)
 	{
 		if (!read(journalPath, &previous))
 		{
@@ -150,16 +197,26 @@ ControlResult journalBegin(const QJsonObject& args)
 			QStringLiteral("could not write the recording journal %1").arg(journalPath));
 	}
 
-	QJsonObject before;
-	before.insert(QStringLiteral("take"), take);
-
 	QJsonObject result = takeJson(journal);
-	// The journal this call wrote did not exist as a capture before it, so the
-	// one honest inverse is the paired command that discards it: control.undo
-	// removes the side file this call created.
-	result.insert(QStringLiteral("__transaction"),
-		commandTransaction(before, QStringLiteral("record.recovery_discard"),
-			QJsonObject{{QStringLiteral("take"), take}}));
+	QJsonObject transaction;
+	if (hadJournal)
+	{
+		// The side file this call wrote over was not its own. Its contents are what
+		// the undo has to put back, and the paired discard command cannot carry
+		// them: it removes a journal that was there before the call.
+		transaction = journalBeginOverwriteTransaction(journalPath, previous, journal);
+	}
+	else
+	{
+		QJsonObject before;
+		before.insert(QStringLiteral("take"), take);
+		// The journal this call wrote did not exist as a capture before it, so the
+		// one honest inverse is the paired command that discards it: control.undo
+		// removes the side file this call created.
+		transaction = commandTransaction(before, QStringLiteral("record.recovery_discard"),
+			QJsonObject{{QStringLiteral("take"), take}});
+	}
+	result.insert(QStringLiteral("__transaction"), transaction);
 	return ControlResult::success(result);
 }
 
@@ -267,9 +324,13 @@ void registerJournalBegin(ControlRegistry& registry)
 		"already there and still protects an interrupted capture (or exists but cannot be "
 		"read): starting over it would erase that recovery offer, so retire it first with "
 		"record.journal_finish (a clean stop) or record.recovery_discard (keep the take's WAV, "
-		"drop the offer). Reversible: the recorded inverse is the paired command "
-		"record.recovery_discard, which control.undo dispatches to remove the journal this "
-		"call created.");
+		"drop the offer). Reversible: with no journal there, the recorded inverse is the paired "
+		"command record.recovery_discard, which control.undo dispatches to remove the journal "
+		"this call created; when it wrote over a `restored` tombstone (the one side file it may "
+		"replace, because this command is that undo's inverse), the recorded undo rewrites that "
+		"journal's previous contents - its state, its journalled frame count and the take's own "
+		"metadata - so control.undo puts the tombstone back instead of deleting a side file that "
+		"was there before the call.");
 	cmd.argsSchema = journalArgsSchema(true);
 	cmd.resultSchema = recoveryResultSchema();
 	cmd.mutating = true;

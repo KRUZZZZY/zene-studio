@@ -30,7 +30,9 @@
 #include "InstrumentSoundShaping.h"
 #include "InstrumentTrack.h"
 #include "Instrument.h"
+#include "MidiClip.h"
 #include "MpeExpression.h"
+#include "RealtimeMemory.h"
 #include "SessionTuning.h"
 #include "Song.h"
 #include "lmms_math.h"
@@ -180,6 +182,23 @@ NotePlayHandle::~NotePlayHandle()
 	retireMpeStreamDeferred();
 
 	unlock();
+}
+
+
+
+
+void NotePlayHandle::setClip(const MidiClip* clip)
+{
+	m_clip = clip;
+	m_clipSerial = clip != nullptr ? clip->playbackSerial() : 0;
+}
+
+
+
+
+bool NotePlayHandle::originatesFrom(const MidiClip* clip) const
+{
+	return clip != nullptr && m_clip == clip && m_clipSerial == clip->playbackSerial();
 }
 
 
@@ -813,6 +832,10 @@ void NotePlayHandleManager::init()
 	}
 	s_availableIndex = INITIAL_NPH_CACHE - 1;
 	s_size = INITIAL_NPH_CACHE;
+
+	// Pinned when the engine starts (RealtimeMemory.h). extend() can run on the render thread, so it adds nothing.
+	realtimememory::addRegion(s_available[0], sizeof(NotePlayHandle) * INITIAL_NPH_CACHE);
+	realtimememory::addRegion(s_available, sizeof(NotePlayHandle*) * INITIAL_NPH_CACHE);
 }
 
 

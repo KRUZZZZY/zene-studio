@@ -278,6 +278,12 @@ bool NoteCanvas::onStartHandle(const Note& note, const QPoint& pos) const
 void NoteCanvas::resizeEvent(QResizeEvent*)
 {
 	m_state.grid.setViewport(width(), height());
+	// gui-1211: layout can give the canvas its usable size after the editor's own resize check
+	// ran (the parent is resized before its children are laid out), leaving a clip opened on a
+	// small canvas unfitted at the default rows. Retry the deferred fit now that we are sized;
+	// fitIfPending is a no-op without a pending fit or below its size floor, and an explicit
+	// zoom (setZoom) has already cleared the flag, so it cannot resurrect a cancelled fit.
+	m_editor->fitIfPending();
 }
 
 void NoteCanvas::paintEvent(QPaintEvent* event)
@@ -444,6 +450,25 @@ void NoteCanvas::paintNote(QPainter& p, const Note& note, const QRect& r) const
 		p.drawText(r.adjusted(4, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft, label);
 	}
 	if (note.slide()) { p.fillRect(QRect(r.right() - 3, r.top(), 3, r.height()), pal.text); }
+}
+
+void NoteCanvas::paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid) const
+{
+	// The note under the Draw tool, before it exists: the fill and the edge a real note paints, so the
+	// note under the pointer reads as the note the click makes. The edge is what a bare tint lacks - it
+	// marks where the note starts and ends, which is what stays legible where the crosshair cursor sits
+	// on the middle of the cell. The idle preview and the preview the press shows both come through
+	// here, so the same prospective note looks the same before and during the gesture.
+	if (note.isEmpty()) { return; }
+	QColor fill = solid;
+	fill.setAlpha(170);
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);  // a 1 px edge stays crisp, not smeared over two pixels
+	p.fillRect(note, fill);
+	p.setPen(QPen(solid, 1));
+	p.setBrush(Qt::NoBrush);
+	p.drawRect(note.adjusted(0, 0, -1, -1));
+	p.restore();
 }
 
 bool NoteCanvas::stroked(const Note& note) const

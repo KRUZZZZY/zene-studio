@@ -33,6 +33,8 @@
 namespace lmms
 {
 
+class AutomatableModel;
+
 //! One knob turn, as the MIDI thread hands it over.
 struct RemoteTurn
 {
@@ -78,6 +80,12 @@ public:
 
 	//! Apply knob @a knob (0..7) at @a value (0..127) - what a received CC does, for the UI thread.
 	bool applyKnob(int knob, int value);
+
+#ifdef LMMS_TESTING
+	//! The control-change byte a feedback page writes for @a model - what a knob's LED ring is told.
+	//! Test seam: the write leaves through MidiPort, and a harness has no controller to read it from.
+	static int ccValueFor(const AutomatableModel* model);
+#endif
 
 protected:
 	bool decode(const MidiEvent& event, RemoteTurn* out) override;

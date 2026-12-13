@@ -389,6 +389,11 @@ private slots:
 
 	void oversizedScrollPositionsReachTheEndOfTheArranger();
 
+	/*! Cluster new-p15-247: the tick a ruler lane hit names is the arranger's own start plus the pointer's pixel
+	 *  offset. Scrolled to the last bar the tick range holds, that sum passes tick_t's limit - summed in tick_t it
+	 *  wrapped negative, so the hit test named no tick and a click on the chord in that very bar did nothing. */
+	void aRulerLaneClickAtTheTickLimitNamesTheChordThere();
+
 	/*! ED-150: the transient overlay of a sample clip shows the transients of the audio the clip
 	 *  PLAYS. A reversed clip sounds the MIRROR of its window (Sample::render reverses the whole
 	 *  buffer), so the overlay's analysed range moves with the direction - and the overlay's cache

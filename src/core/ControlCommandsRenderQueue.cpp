@@ -302,6 +302,7 @@ QString taskAreaId(const TaskInfo& info)
 	if (info.kind == QLatin1String("plugin_scan")) { return QStringLiteral("plugin-scan-%1").arg(info.id); }
 	if (info.kind == QLatin1String("browser_peak")) { return QStringLiteral("peak-%1").arg(info.id); }
 	if (info.kind == QLatin1String("stem_prepare")) { return QStringLiteral("stem-prepare-%1").arg(info.id); }
+	if (info.kind == QLatin1String("model_download")) { return QStringLiteral("model-download-%1").arg(info.id); }
 	return QString();
 }
 
@@ -391,7 +392,8 @@ ControlResult taskCancel(const QJsonObject& args)
 	{
 		return ControlRegistry::instance()->invoke(QStringLiteral("stem.job_cancel"), {{QStringLiteral("job_id"), id.mid(5).toInt()}});
 	}
-	if (id.startsWith(QStringLiteral("plugin-scan-")) || id.startsWith(QStringLiteral("peak-")) || id.startsWith(QStringLiteral("stem-prepare-"))) { return cancelTaskAreaTask(id); }
+	if (id.startsWith(QStringLiteral("plugin-scan-")) || id.startsWith(QStringLiteral("peak-")) || id.startsWith(QStringLiteral("stem-prepare-"))
+		|| id.startsWith(QStringLiteral("model-download-"))) { return cancelTaskAreaTask(id); }
 	return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("'%1' cannot be cancelled from here").arg(id));
 }
 
@@ -434,10 +436,10 @@ void registerRenderQueueCommands(ControlRegistry& registry)
 		"report: bytes, sha256, seconds taken and the loudness meter's reading of the file (meter.measure_file's payload)."),
 		{{QStringLiteral("job"), integerProperty()}}, {QStringLiteral("job")}, queueReport);
 	add(registry, "app.tasks", QStringLiteral("Every background task in one list - render-queue jobs, the library scan, stem "
-		"separation jobs, plug-in scans, browser peak reads and auto-mastering - each with an id, kind, state, label and progress (0..1 where it is known); "
+		"separation jobs, plug-in scans, browser peak reads, stem model downloads and auto-mastering - each with an id, kind, state, label and progress (0..1 where it is known); "
 		"'active_only' keeps the queued and running ones."), {{QStringLiteral("active_only"), booleanProperty()}}, {}, tasks);
 	add(registry, "app.task_cancel", QStringLiteral("Cancel background task 'id' (as app.tasks lists it): a render-queue job, the "
-		"library scan, a stem separation job, a plug-in scan or a browser peak read."), {{QStringLiteral("id"), stringProperty()}}, {QStringLiteral("id")}, taskCancel);
+		"library scan, a stem separation job, a plug-in scan, a browser peak read or a stem model download."), {{QStringLiteral("id"), stringProperty()}}, {QStringLiteral("id")}, taskCancel);
 	registerRenderBounceCommand(registry);
 }
 

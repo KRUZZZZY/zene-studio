@@ -1065,6 +1065,16 @@ namespace lmms
 			return concrete(effect).m_trueDelay;
 		}
 
+		static auto toneState(const Effect& effect) -> std::array<float, 2>
+		{
+			return concrete(effect).m_toneState;
+		}
+
+		static auto dampState(const Effect& effect) -> std::array<float, 2>
+		{
+			return concrete(effect).m_dampState;
+		}
+
 		static auto ringBufferSizeForRate(const Effect& effect, sample_rate_t rate) -> int
 		{
 			const auto& controls = concrete(effect).m_controls;
@@ -1137,10 +1147,17 @@ private slots:
 	void monstroLfoAttackRampsWithinPeriod();
 	void gigplayerBidirectionalLoopReflectsAtExclusiveEnd();
 	void gigplayerSingleFrameLoopRepeatsFrame();
+	void gigplayerZeroLengthLoopPlaysThrough();
 	void gigplayerNoProgressFallbackKeepsEarlierSamples();
 	void gigplayerForwardLoopZeroFillsShortRead();
 	void gigplayerAudioPathDoesNotAllocate();
 	void gigplayer24BitSamplePlaysAtFullScale();
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	// Built only where the gigplayer module exists and a test host can load a
+	// plugin module (see testHostCanLoadPluginModules()); here it asserts
+	// without any skip.
+	void gigplayerReportsAFileItCannotOpen();
+#endif
 	void gigplayerCallbackDoesNotWaitForAFileLoad();
 	void gigplayerKeepsEveryOverlappingNote();
 	void gigplayerPlaysMoreThan512OverlappingNotes();
@@ -1206,6 +1223,7 @@ private slots:
 	void sf2FailedLoadPreservesCurrentFontAndSource();
 	void sf2PatchListKeepsEarlierDuplicateAndLaterUniqueProgram();
 	void frequencyShifterSampleRateDropKeepsDelayIndicesInRange();
+	void frequencyShifterSampleRateChangeClearsToneState();
 
 private:
 	std::vector<QLibrary*> m_libraries;
@@ -3772,7 +3790,113 @@ auto writeFullScaleGig(const QString& source, const QString& target, int bitDept
 	return written;
 }
 
+/*!
+ * Writes a file whose bytes are not a GIG file at all, so libgig refuses it.
+ */
+auto writeCorruptGig(const QString& path) -> bool
+{
+	QFile file{path};
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	const QByteArray junk = QByteArrayLiteral("this is not a GIG file");
+	return file.write(junk) == junk.size();
+}
+
+/*!
+ * Loads the migrated GIG player module, keeps it loaded for the life of the
+ * test (the harness deletes \p libraries at the end) and answers its entry
+ * point, or null when the module cannot be used at all.
+ */
+auto gigplayerEntry(std::vector<QLibrary*>& libraries) -> MainFn
+{
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	if (!lib->load())
+	{
+		delete lib;
+		return nullptr;
+	}
+	libraries.push_back(lib);
+	return reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+}
+
+/*!
+ * Opens a GIG file through the instrument's own slot, exactly the way the
+ * plug-in view does when the user picks one.
+ */
+void gigplayerOpenFile(lmms::Instrument* instrument, const QString& file)
+{
+	QVERIFY(QMetaObject::invokeMethod(instrument, "openFile", Qt::DirectConnection,
+		Q_ARG(QString, file), Q_ARG(bool, true)));
+}
+
+//! The normal path: a readable GIG file opens and nothing is reported.
+void gigplayerCheckAValidFileReportsNothing(lmms::Instrument* instrument, lmms::Song* song)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, QString::fromUtf8(PART_C_GIG_FILE));
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
+}
+
+//! The failure path: a file that cannot be opened is named in the report.
+void gigplayerCheckAFileThatCannotBeOpenedIsReported(lmms::Instrument* instrument, lmms::Song* song,
+	const QString& file, const char* named)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, file);
+	QVERIFY2(song->hasErrors(), "a GIG file that cannot be opened was not reported");
+	QVERIFY2(song->errorSummary().contains(QLatin1String(named)), qPrintable(song->errorSummary()));
+}
+
+//! An instrument that names no GIG file is empty, not broken: it reports nothing.
+void gigplayerCheckAnEmptyNameReportsNothing(lmms::Instrument* instrument, lmms::Song* song)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, QString());
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
+}
+
 } // namespace
+
+
+//! A GIG file that cannot be opened has to be reported. The instrument looks
+//! exactly the same whether the file failed or the user simply has not picked
+//! one, so without a report a corrupt or missing file is indistinguishable
+//! from an empty instrument.
+//!
+//! Every step is a direct call, so nothing depends on a clock, a thread or a
+//! device: the tracked fixture opens silently, a corrupt file and a file that
+//! is not there each name themselves in the project's load report, an
+//! instrument with no file reports nothing, and a good file still opens after
+//! a failed one.
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+void PluginPortsMigrationTest::gigplayerReportsAFileItCannotOpen()
+{
+	lmms::Song* song = lmms::Engine::getSong();
+	QVERIFY(song != nullptr);
+
+	QTemporaryDir dir;
+	QVERIFY2(dir.isValid(), "no temporary directory for the GIG fixtures");
+	const QString corrupt = dir.filePath(QStringLiteral("corrupt.gig"));
+	QVERIFY2(writeCorruptGig(corrupt), "the corrupt GIG fixture could not be written");
+
+	const MainFn entry = gigplayerEntry(m_libraries);
+	QVERIFY2(entry != nullptr, "the migrated GIG player module did not load");
+
+	partc::prepareInstrumentEnvironment("gigplayer");
+	auto track = std::make_unique<lmms::InstrumentTrack>(song);
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track.get(), nullptr));
+	QVERIFY(instrument != nullptr);
+
+	gigplayerCheckAValidFileReportsNothing(instrument, song);
+	gigplayerCheckAFileThatCannotBeOpenedIsReported(instrument, song, corrupt, "corrupt");
+	gigplayerCheckAFileThatCannotBeOpenedIsReported(instrument, song,
+		dir.filePath(QStringLiteral("missing.gig")), "missing");
+	gigplayerCheckAnEmptyNameReportsNothing(instrument, song);
+	gigplayerCheckAValidFileReportsNothing(instrument, song);
+
+	delete instrument;
+}
+#endif
 
 
 //! The audio path of the GIG player must not touch the heap: every note is
@@ -4577,6 +4701,70 @@ void PluginPortsMigrationTest::gigplayerSingleFrameLoopRepeatsFrame()
 	QVERIFY2(std::fabs(laterRepeat - firstRepeat) < 0.001f,
 		qPrintable(QString{"one-frame loop should repeat frame 64, got %1 then %2"}
 			.arg(laterRepeat, 0, 'g', 6).arg(firstRepeat, 0, 'g', 6)));
+#endif
+}
+
+// A GIG file can declare a forward loop whose length is zero. The loop index
+// helper takes the index modulo the loop length, so a player that honours such
+// a loop divides by zero on the audio thread. A loop of zero length holds no
+// frames: the player must ignore it and play the sample straight through.
+//
+// The check drives the built GigPlayer module, so it is compiled only where
+// that module exists and the test host can load it (not Windows, see the note
+// on testHostCanLoadPluginModules()). Everywhere else it asserts.
+void PluginPortsMigrationTest::gigplayerZeroLengthLoopPlaysThrough()
+{
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+
+	const QString fixture = QDir{QString{QT_TESTCASE_SOURCEDIR}}
+		.filePath(QStringLiteral("data/gigproof/zero-length-loop.gig"));
+	auto track = std::make_unique<lmms::InstrumentTrack>(lmms::Engine::getSong());
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track.get(), nullptr));
+	QVERIFY(instrument != nullptr);
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("instrument"));
+	QDomElement saved = instrument->saveState(doc, root);
+	saved.setAttribute(QStringLiteral("src"), fixture);
+	saved.setAttribute(QStringLiteral("patch"), QStringLiteral("0"));
+	saved.setAttribute(QStringLiteral("bank"), QStringLiteral("0"));
+	instrument->restoreState(saved);
+
+	const auto frames = lmms::Engine::audioEngine()->framesPerPeriod();
+	const auto rendered = partc::renderInstrumentInFreshThread(*instrument, frames, lmms::DefaultKey);
+	delete instrument;
+
+	// The fixture is silent before the loop start at frame 64 and carries a
+	// constant level from it on, so a player that wraps at the zero-length
+	// loop start renders silence there.
+	constexpr int LoopStart = 64;
+	constexpr double FixtureRate = 44100.0;
+	const double outputRate = lmms::Engine::audioEngine()->outputSampleRate();
+	const auto outputFrame = [&](int fixtureFrame) {
+		return static_cast<std::size_t>(std::lround(fixtureFrame * outputRate / FixtureRate));
+	};
+
+	QVERIFY(rendered.size() > 2 * outputFrame(1000));
+
+	const float beforeLoop = rendered[2 * outputFrame(LoopStart - 16)];
+	QVERIFY2(std::fabs(beforeLoop) < 1e-6f,
+		qPrintable(QString{"frame %1 before the loop start is not silent (%2)"}
+			.arg(LoopStart - 16).arg(beforeLoop, 0, 'g', 6)));
+
+	for (const int frame : {LoopStart + 8, 4 * LoopStart, 1000})
+	{
+		const float sample = rendered[2 * outputFrame(frame)];
+		QVERIFY2(std::fabs(sample) > 1e-4f,
+			qPrintable(QString{"frame %1 after the zero-length loop start is silent (%2): the "
+				"player must ignore a loop of zero length and keep reading the sample"}
+				.arg(frame).arg(sample, 0, 'g', 6)));
+	}
 #endif
 }
 
@@ -7438,6 +7626,54 @@ void PluginPortsMigrationTest::frequencyShifterSampleRateDropKeepsDelayIndicesIn
 	lmms::SampleFrame* nextChannels[1] = {&next};
 	lmms::AudioBus nextBus{nextChannels, 1, 1};
 	shifter->processAudioBuffer(nextBus);
+}
+
+void PluginPortsMigrationTest::frequencyShifterSampleRateChangeClearsToneState()
+{
+	auto library = std::make_unique<QLibrary>(QString::fromUtf8(PART_C_MIGRATED_frequencyshifter));
+	library->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(library->load(), qPrintable(library->errorString()));
+	m_libraries.push_back(library.release());
+	auto entry = reinterpret_cast<MainFn>(m_libraries.back()->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto shifter = std::unique_ptr<lmms::Effect>{static_cast<lmms::Effect*>(entry(nullptr, nullptr))};
+	QVERIFY(shifter != nullptr);
+
+	auto* engine = lmms::Engine::audioEngine();
+	auto* device = engine->audioDev();
+	QVERIFY(device != nullptr);
+	const auto originalRate = engine->outputSampleRate();
+	struct RestoreRate
+	{
+		lmms::AudioEngine* engine;
+		lmms::AudioDevice* device;
+		lmms::sample_rate_t sampleRate;
+		~RestoreRate()
+		{
+			device->setSampleRateForTesting(sampleRate);
+			engine->sampleRateChanged();
+		}
+	} restore{engine, device, originalRate};
+
+	constexpr lmms::f_cnt_t frames = 256;
+	std::vector<lmms::SampleFrame> input(static_cast<std::size_t>(frames), lmms::SampleFrame{0.25f, -0.25f});
+	lmms::SampleFrame* inputChannels[1] = {input.data()};
+	lmms::AudioBus inputBus{inputChannels, 1, frames};
+	shifter->processAudioBuffer(inputBus);
+
+	const auto toneBefore = lmms::FrequencyShifterEffectTestAccess::toneState(*shifter);
+	QVERIFY2(toneBefore[0] != 0.f || toneBefore[1] != 0.f,
+		"precondition: processing must leave non-zero tone filter state");
+
+	device->setSampleRateForTesting(originalRate == 96000 ? 48000 : 96000);
+	engine->sampleRateChanged();
+
+	const auto dampAfter = lmms::FrequencyShifterEffectTestAccess::dampState(*shifter);
+	const auto toneAfter = lmms::FrequencyShifterEffectTestAccess::toneState(*shifter);
+	QCOMPARE(dampAfter[0], 0.f);
+	QCOMPARE(dampAfter[1], 0.f);
+	QVERIFY2(toneAfter[0] == 0.f && toneAfter[1] == 0.f,
+		"tone filter state must be cleared with the damp state and delay ring on a sample-rate change");
 }
 
 void PluginPortsMigrationTest::waterfallHistoryIsCopiedUnderProcessorLocks()

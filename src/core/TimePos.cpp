@@ -25,12 +25,39 @@
 
 #include "TimePos.h"
 
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 #include "MeterModel.h"
 
 namespace lmms
 {
+
+namespace
+{
+
+//! The tick a bar and tick pair asks for, clamped to the range a position can
+//! hold. The product and the sum run in 64 bits because they do not fit the
+//! signed tick type for a large bar: that overflow is undefined, and the value
+//! left behind is a position nobody asked for. A pair outside the range has no
+//! exact position, so it takes the nearest one it does have - the same
+//! saturation Note::quantized() answers a round-up past the tick limit with.
+tick_t ticksForBarAndTick( const bar_t bar, const tick_t ticks, const tick_t barTicks )
+{
+	const std::int64_t requested = static_cast<std::int64_t>( bar ) * barTicks + ticks;
+	if ( requested > std::numeric_limits<tick_t>::max() )
+	{
+		return std::numeric_limits<tick_t>::max();
+	}
+	if ( requested < std::numeric_limits<tick_t>::min() )
+	{
+		return std::numeric_limits<tick_t>::min();
+	}
+	return static_cast<tick_t>( requested );
+}
+
+} // namespace
 
 TimeSig::TimeSig( int num, int denom ) :
 	m_num(num),
@@ -49,7 +76,7 @@ TimeSig::TimeSig( const MeterModel &model ) :
 }
 
 TimePos::TimePos( const bar_t bar, const tick_t ticks ) :
-	m_ticks( bar * s_ticksPerBar + ticks )
+	m_ticks( ticksForBarAndTick( bar, ticks, s_ticksPerBar ) )
 {
 }
 

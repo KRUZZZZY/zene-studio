@@ -108,6 +108,10 @@ public:
 
 	tresult PLUGIN_API registerTimer(Linux::ITimerHandler* handler, Linux::TimerInterval milliseconds) SMTG_OVERRIDE
 	{
+		// Linux::TimerInterval is a uint64 and the run loop's period a uint32 of milliseconds that
+		// must fit QTimer's signed interval: casting would shorten 2^32 ms to 0 ms, which the run
+		// loop runs at 1 ms, so a period it cannot honour is refused instead of shortened.
+		if (milliseconds > PluginEditorHost::MaxTimerPeriodMs) { return kInvalidArgument; }
 		if (handler == nullptr || m_timers.count(handler) != 0) { return kInvalidArgument; }
 		handler->addRef();
 		std::uint32_t id = 0;

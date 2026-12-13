@@ -217,7 +217,7 @@ QJsonObject editabilityJson(const EffectChain& chain)
 			"replace: the graph is built for a chain whose effects have no audio-ports model, and it is "
 			"empty when the chain has no effects, when the block size is not known yet, or when a device "
 			"routes its own audio ports (an audio-plugin device) - such a chain keeps its plain effect "
-			"loop (EffectChain::rebuildRoutingGraph)"));
+			"loop"));
 	return out;
 }
 
@@ -258,7 +258,7 @@ QJsonObject patcherStateJson(const EffectChain& chain, const ControlTarget& targ
 		QStringLiteral("the node SET is derived from the effect list (one input node, one node per "
 			"effect) and a patch only re-wires it, so the roles a patch addresses - \"input\" and "
 			"\"effect:<index>\" - survive every rebuild; the wiring is re-applied on every "
-			"EffectChain::rebuildRoutingGraph(), which is why a hand-wired edge is no longer discarded "
+			"rebuild of the graph, which is why a hand-wired edge is no longer discarded "
 			"by the next plugin.load. The wiring is session state: it is not written into <fxchain> yet. "
 			"The graph is only on the signal path when routes_through_graph is true - a chain of "
 			"audio-plugin devices keeps its plain effect loop."));

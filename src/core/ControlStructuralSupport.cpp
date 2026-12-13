@@ -243,6 +243,16 @@ bool journalTrackMove(Track* track, int fromIndex, int toIndex)
 	Song* song = Engine::getSong();
 	if (song == nullptr || track == nullptr || fromIndex < 0 || toIndex < 0) { return false; }
 
+	// BOTH indices are held to the list the step will replay against
+	// (new-p23-69). Each replay asks moveTrackToIndex(), which refuses an index
+	// past the end - so a step recorded for such an index can never do its
+	// work. It would still be pushed onto the undo stack, where the next
+	// control.undo consumes it and takes back no edit at all: the recorded pair
+	// would claim a reorder the container cannot make. The sibling's rule, at
+	// the moment the inverse is recorded.
+	const int count = static_cast<int>(song->tracks().size());
+	if (fromIndex >= count || toIndex >= count) { return false; }
+
 	// By id, never by pointer: a later removal and its undo rebuild the track as a new object (review W3-batchB #1).
 	const int id = track->id();
 	return addStructuralUndoStep(
