@@ -287,12 +287,18 @@ bool transformInputsAreFinite(double timeScale, int timeOffset, double valueScal
 }
 
 /*! @a pos rescaled about @a start and shifted by @a timeOffset, as a tick clamped into
- *  [0, INT_MAX]. The scaling is done in long double and the round is made only after the
- *  result is clamped, so a scale far outside the representable range cannot overflow the
- *  conversion or the following integer addition. */
+ *  [0, INT_MAX]. The distance from the start is taken in double, not in int first: a range
+ *  wider than int - one that starts at a negative tick and covers an extreme one, which
+ *  transformRange() puts no width limit on - wrapped an int `pos - start` and put the point on
+ *  a tick the caller never named (cluster new-p8-275). For any distance an int can hold the
+ *  double is exact, so the product below is the same one the int expression produced. The
+ *  scaling is done in long double and the round is made only after the result is clamped, so a
+ *  scale far outside the representable range cannot overflow the conversion or the following
+ *  integer addition. */
 int transformedTick(int start, int pos, double timeScale, int timeOffset)
 {
-	const long double scaled = static_cast<long double>(start) + (pos - start) * timeScale;
+	const long double scaled = static_cast<long double>(start)
+		+ (static_cast<double>(pos) - static_cast<double>(start)) * timeScale;
 	const long double limit = static_cast<long double>(std::numeric_limits<int>::max());
 	const long double clamped = std::clamp(scaled + timeOffset, 0.0L, limit);
 	return static_cast<int>(std::llround(clamped));
