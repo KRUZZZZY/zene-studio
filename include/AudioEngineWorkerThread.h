@@ -112,6 +112,11 @@ public:
 	}
 
 	static void startAndWaitForJobs();
+	//! gui-1211: the calling thread's running total of nanoseconds it has spent in startAndWaitForJobs() spinning for
+	//! other threads' jobs to finish (not running jobs itself). Subtract two readings for one period. Any thread; no lock.
+	static std::uint64_t renderSpinNanos() noexcept;
+	//! Likewise the nanoseconds the calling thread spent running jobs itself in startAndWaitForJobs().
+	static std::uint64_t renderOwnNanos() noexcept;
 	//! Worker-stage bus edits use per-thread fixed storage and are applied after the job queue joins.
 	static bool deferPlayHandleEdit(AudioBusHandle* bus, PlayHandle* handle, bool add) noexcept;
 	static std::uint64_t deferredPlayHandleEditOverflowCount() noexcept;

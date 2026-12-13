@@ -398,6 +398,9 @@ public:
 	std::uint64_t renderedPeriods() const noexcept { return m_renderedPeriods.load(std::memory_order_relaxed); }
 	//! Q050-074.1: the render periods that missed their deadline, at their song positions (not backend xruns).
 	const LatePeriodLog& latePeriods() const noexcept { return m_latePeriods; }
+	//! gui-1211: the kernel thread id of the thread that rendered the last period (0 before the first), for
+	//! readRenderThreadTotals() on a non-audio thread.
+	int renderThreadId() const noexcept { return m_renderThreadId.load(std::memory_order_relaxed); }
 
 	sample_rate_t baseSampleRate() const { return m_baseSampleRate; }
 
@@ -921,6 +924,9 @@ private:
 	//! taken by the render thread before the song advances (renderStageNoteSetup).
 	double m_periodStartFrame = 0.0;
 	bool m_periodSongPlaying = false;
+	std::uint64_t m_periodStartOwnNanos = 0;   //!< gui-1211: the render thread's job-queue totals when the period began
+	std::uint64_t m_periodStartSpinNanos = 0;
+	std::atomic<int> m_renderThreadId{0};      //!< gui-1211: the kernel thread id of whoever rendered last (0: none yet)
 	//! Q050-074.1: the same start as a song tick (the late-period mark's position).
 	tick_t m_periodStartTick = 0;
 

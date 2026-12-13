@@ -318,6 +318,19 @@ private slots:
 		QCOMPARE(summaryText(current()), QStringLiteral("none"));
 	}
 
+	/*! gui-1211: the render thread asks for the middle of the host's realtime range and the worker pool one
+	 *  above it, never outside the range, and never above a finite RLIMIT_RTPRIO. Pure arithmetic: no kernel. */
+	void theRealtimePriorityIsTheMiddleOfTheRangeBoundedByTheLimit()
+	{
+		QCOMPARE(realtimePriorityFor(1, 99, 0, true, 0), 50);
+		QCOMPARE(realtimePriorityFor(1, 99, 0, true, 1), 51);    // a worker sits one above the render thread
+		QCOMPARE(realtimePriorityFor(1, 99, 0, true, 100), 99);  // never past the top of the range
+		QCOMPARE(realtimePriorityFor(1, 99, 0, true, -100), 1);  // nor below its bottom
+		QCOMPARE(realtimePriorityFor(1, 99, 20, false, 1), 20);  // a finite limit caps it
+		QCOMPARE(realtimePriorityFor(1, 99, 80, false, 0), 50);  // a limit above the choice changes nothing
+		QCOMPARE(realtimePriorityFor(1, 99, 0, false, 1), 51);   // limit 0: ask anyway, a privileged process may
+	}
+
 	void theDefaultSystemNeverLocksOffLinuxAndReadsALimitOnLinux()
 	{
 		const System system = defaultSystem();
