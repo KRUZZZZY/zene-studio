@@ -5,7 +5,8 @@
  * A position the shift wraps around int64, or a length whose tick count int64
  * cannot hold, is counted as beyond the song and never accepted at an
  * unrelated place. Kept apart from AafImportTest so that file stays inside the
- * new-file cap.
+ * new-file cap. The reader test failedEmbeddedExtractionCountsAsMissingMediaClips
+ * (new-p8-258) lives here for the same reason.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -29,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QFile>
 #include <QTemporaryDir>
 
 #include <limits>
@@ -45,6 +47,8 @@ using namespace lmms::interchange;
 
 namespace
 {
+
+const QString Fixture = QStringLiteral(LMMS_TEST_DATA_DIR "/aaf/PR_WAV_Internal.aaf");
 
 constexpr qint64 Max = std::numeric_limits<qint64>::max();
 constexpr qint64 Min = std::numeric_limits<qint64>::min();
@@ -126,6 +130,61 @@ private slots:
 			= buildAafSession(Engine::getSong(), overflowModel(m_wave, 48000, 48000, 48000), AafBuildOptions{}, &made);
 		QCOMPARE(report.clips, 1);
 		QCOMPARE(report.beyondSongLength, 0);
+	}
+
+	//! A clip on embedded essence that could not be extracted IS missing media: the read loss report must
+	//! count it, exactly as the model's missing-media list does. A dry run (embedded media that would be
+	//! extracted) and a successful extraction must not be counted. The failure is forced deterministically:
+	//! the extraction directory sits under an existing file, so creating it fails and nothing is extracted.
+	void failedEmbeddedExtractionCountsAsMissingMediaClips()
+	{
+#if __has_include(<libaaf.h>)
+		if (!aafImportAvailable()) { return; }
+		const QString blocker = m_dir.filePath(QStringLiteral("extract-blocker"));
+		QFile blockerFile(blocker);
+		QVERIFY(blockerFile.open(QIODevice::WriteOnly));
+		QVERIFY(blockerFile.write("not a directory") > 0);
+		blockerFile.close();
+
+		QString error;
+		AafModel failed;
+		AafLossReport failedLoss;
+		AafReadOptions extracting;
+		extracting.extract = true;
+		extracting.extractDir = blocker + QStringLiteral("/media");
+		QVERIFY2(readAaf(Fixture, extracting, &failed, &failedLoss, &error), qPrintable(error));
+		QCOMPARE(failed.media.size(), 1);
+		QVERIFY(failed.media.at(0).embedded);
+		QVERIFY(failed.media.at(0).missing);  // precondition: the extraction really failed
+		QVERIFY(failed.media.at(0).path.isEmpty());
+		QCOMPARE(failed.clipCount(), 1);
+		QVERIFY(failed.tracks.at(0).clips.at(0).sourcePath.isEmpty());
+		QCOMPARE(failedLoss.missingMediaClips, 1);
+		QCOMPARE(failedLoss.toJson().value(QStringLiteral("missing_media_clips")).toInt(), 1);
+		QCOMPARE(failed.missingMedia().size(), 1);
+
+		// A dry run extracts nothing, yet its embedded media is not missing - it would be extracted.
+		AafModel dry;
+		AafLossReport dryLoss;
+		QVERIFY2(readAaf(Fixture, AafReadOptions{}, &dry, &dryLoss, &error), qPrintable(error));
+		QCOMPARE(dry.media.size(), 1);
+		QVERIFY(dry.media.at(0).embedded);
+		QVERIFY(!dry.media.at(0).missing);
+		QVERIFY(dry.tracks.at(0).clips.at(0).sourcePath.isEmpty());
+		QCOMPARE(dryLoss.missingMediaClips, 0);
+
+		// A successful extraction leaves nothing missing either.
+		AafModel extracted;
+		AafLossReport extractedLoss;
+		AafReadOptions good;
+		good.extract = true;
+		good.extractDir = m_dir.filePath(QStringLiteral("extracted-media"));
+		QVERIFY2(readAaf(Fixture, good, &extracted, &extractedLoss, &error), qPrintable(error));
+		QCOMPARE(extracted.media.size(), 1);
+		QVERIFY(!extracted.media.at(0).missing);
+		QVERIFY(!extracted.tracks.at(0).clips.at(0).sourcePath.isEmpty());
+		QCOMPARE(extractedLoss.missingMediaClips, 0);
+#endif
 	}
 
 private:
