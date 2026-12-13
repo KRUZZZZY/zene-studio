@@ -47,9 +47,11 @@
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
+#include "MidiEvent.h"
 #include "MidiPlayback.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
+#include "PatternStore.h"
 #include "ProjectJournal.h"
 #include "Song.h"
 
@@ -125,6 +127,7 @@ private slots:
 #endif
 		Engine::init(true);
 		Engine::audioEngine()->audioDev()->stopProcessing();
+		Engine::audioEngine()->setOverloadSheddingEnabled(false);
 		// These commands write user config settings; remember them to put them back afterwards.
 		ConfigManager* config = ConfigManager::inst();
 		m_customScalesSetting = config->value(QStringLiteral("scales"), QStringLiteral("custom"));
@@ -141,6 +144,7 @@ private slots:
 	{
 		ControlRegistry::setReady(false);
 		Engine::getSong()->clearProject();
+		Engine::audioEngine()->setOverloadSheddingEnabled(true);
 		MidiPlayback::instance().setPreferences(m_initialChase, m_initialOffset);
 		ConfigManager* config = ConfigManager::inst();
 		const auto restore = [config](const QString& section, const QString& key, const QString& value) {
@@ -265,6 +269,63 @@ private slots:
 		QCOMPARE(transaction.value(QStringLiteral("before")).toObject(), midiOptionsBefore);
 		QCOMPARE(transaction.value(QStringLiteral("mechanism")).toString(),
 			QStringLiteral("Action checkpoint: control.undo restores the previous chase and MIDI offset preferences"));
+	}
+
+	//! cluster new-p11-39: transport.panic previously incremented "silenced" once per
+	//! instrument track unconditionally. With no sounding notes it must report 0.
+	void panicWithNoSoundingNotesReportsZero()
+	{
+		Engine::getSong()->clearProject();
+		auto* first = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* second = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(first != nullptr && second != nullptr);
+		first->loadInstrument(QStringLiteral("tripleoscillator"));
+		second->loadInstrument(QStringLiteral("tripleoscillator"));
+		const ControlResult result = run(QStringLiteral("transport.panic"));
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("silenced")).toInt(), 0);
+	}
+
+	//! cluster new-p11-39: a held live note counts once, and panic really silences it.
+	void panicCountsSoundingNotesAndSilencesThem()
+	{
+		Engine::getSong()->clearProject();
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		track->loadInstrument(QStringLiteral("tripleoscillator"));
+		track->processInEvent(MidiEvent(MidiNoteOn, 1, 60, 100));
+		QVERIFY2(track->playingNote(60) != nullptr, "the note-on did not start a sounding note");
+		const ControlResult result = run(QStringLiteral("transport.panic"));
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("silenced")).toInt(), 1);
+		QVERIFY2(track->playingNote(60) == nullptr, "panic left the note sounding");
+		QCOMPARE(run(QStringLiteral("transport.panic")).result.value(QStringLiteral("silenced")).toInt(), 0);
+	}
+
+	//! cluster new-p11-39: two keys across two song tracks count two; a pattern-store
+	//! track's note is outside panic's scope and must not be counted (or silenced).
+	void panicCountsTwoNotesAndLeavesPatternTrackAlone()
+	{
+		Engine::getSong()->clearProject();
+		auto* first = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* second = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* patternTrack = dynamic_cast<InstrumentTrack*>(
+			Track::create(Track::Type::Instrument, Engine::patternStore()));
+		QVERIFY(first != nullptr && second != nullptr && patternTrack != nullptr);
+		first->loadInstrument(QStringLiteral("tripleoscillator"));
+		second->loadInstrument(QStringLiteral("tripleoscillator"));
+		patternTrack->loadInstrument(QStringLiteral("tripleoscillator"));
+		first->processInEvent(MidiEvent(MidiNoteOn, 1, 60, 100));
+		second->processInEvent(MidiEvent(MidiNoteOn, 1, 64, 100));
+		patternTrack->processInEvent(MidiEvent(MidiNoteOn, 1, 60, 100));
+		QVERIFY(first->playingNote(60) != nullptr && second->playingNote(64) != nullptr
+			&& patternTrack->playingNote(60) != nullptr);
+		const ControlResult result = run(QStringLiteral("transport.panic"));
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("silenced")).toInt(), 2);
+		QVERIFY(first->playingNote(60) == nullptr && second->playingNote(64) == nullptr);
+		QVERIFY2(patternTrack->playingNote(60) != nullptr, "panic silenced a pattern-store note");
+		patternTrack->processInEvent(MidiEvent(MidiNoteOff, 1, 60));
 	}
 };
 

@@ -199,12 +199,20 @@ ControlResult detectScale(const QJsonObject& args)
 
 ControlResult panic(const QJsonObject&)
 {
-	int silenced = 0;
+	// cluster new-p11-39: "silenced" counts the sounding notes actually
+	// stopped (top-level NotePlayHandles removed by silenceAllNotes()),
+	// not the instrument tracks visited. Song tracks only: the pattern
+	// store's instrument tracks are outside this command's scope, as
+	// before.
+	std::size_t silenced = 0;
 	for (Track* track : Engine::getSong()->tracks())
 	{
-		if (auto* instrument = dynamic_cast<InstrumentTrack*>(track)) { instrument->silenceAllNotes(); ++silenced; }
+		if (auto* instrument = dynamic_cast<InstrumentTrack*>(track))
+		{
+			silenced += instrument->silenceAllNotes();
+		}
 	}
-	return ControlResult::success({{QStringLiteral("silenced"), silenced}});
+	return ControlResult::success({{QStringLiteral("silenced"), static_cast<int>(silenced)}});
 }
 
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, const QStringList& required,
