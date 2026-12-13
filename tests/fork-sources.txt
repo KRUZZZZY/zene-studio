@@ -3255,6 +3255,9 @@ tests/src/gui/TrackRouteDropTest.cpp
 # after the engine drops its handle instead of asking the deleted engine to remove it (fork-NEW).
 tests/src/gui/FileBrowserPreviewTeardownTest.cpp
 tests/src/gui/StemSplitBackgroundTest.cpp
+# cluster new-p17-244 (2026-11): the browser waveform covers the whole file across the whole width - the
+# thumbnail command and the WaveformPreview widget on a frame count that is not a multiple of the buckets.
+tests/src/gui/WaveformWidthGuiTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
 tests/src/gui/XyPadPairTest.cpp
 tests/src/plugins/HydrogenImportLocalFileMngTest.cpp
