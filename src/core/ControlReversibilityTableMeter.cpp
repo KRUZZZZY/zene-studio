@@ -134,6 +134,18 @@ const ReversibilityRow kMeterRows[] = {
 		"ExportRenderSettings::setLoudnessReport, exactly as the command sets the new one. The "
 		"step goes on the engine's own stack, so a user's Ctrl+Z and control.undo are one history",
 		""),
+	// Cluster gui-1211: the export dialog's Resampling combo stages its choice with this command
+	// instead of export.set_src_quality, so choosing never reconfigures the converter pool. Same
+	// file as the loudness row, for the same reason (the Action table file is at the 500-line
+	// ratchet).
+	R("export.stage_src_quality", RC::TrueInverse, true,
+		"ExportRenderSettings is not a JournallingObject, so there is no object checkpoint - but "
+		"the staged selection is one bounded scalar (a SrcQuality) on a listener-free atomic, and "
+		"the previous value is captured before the write, exactly as export.set_src_quality's is",
+		"action checkpoint: the recorded undo step restores the previous staged selection through "
+		"ExportRenderSettings::setStagedSrcQuality, exactly as the command sets the new one. The "
+		"step goes on the engine's own stack, so a user's Ctrl+Z and control.undo are one history",
+		""),
 };
 
 constexpr int kMeterRowCount = static_cast<int>(sizeof(kMeterRows) / sizeof(kMeterRows[0]));
