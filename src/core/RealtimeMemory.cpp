@@ -24,11 +24,13 @@
 
 #include "RealtimeMemory.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <limits>
 #include <mutex>
 
 #ifdef __linux__
+#include <sched.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #endif
@@ -237,6 +239,32 @@ void lockCurrentThreadStack()
 	const LockMode mode = current().mode;  // None until apply() has run
 	if (mode == LockMode::None) { return; }
 	prefaultAndLockStackWindow(mode == LockMode::RenderBuffers);
+}
+
+int realtimePriorityFor(int lowest, int highest, std::uint64_t limit, bool unlimited, int levelsAboveMiddle)
+{
+	int priority = lowest + (highest - lowest) / 2 + levelsAboveMiddle;
+	priority = std::max(lowest, std::min(highest, priority));
+	if (!unlimited && limit > 0 && limit < static_cast<std::uint64_t>(priority)) { priority = static_cast<int>(limit); }
+	return priority;
+}
+
+bool raiseCurrentThreadToRealtime(int levelsAboveMiddle) noexcept
+{
+#ifdef __linux__
+	const int lowest = ::sched_get_priority_min(SCHED_FIFO);
+	const int highest = ::sched_get_priority_max(SCHED_FIFO);
+	if (lowest < 0 || highest <= lowest) { return false; }
+	rlimit limit{};
+	const bool known = ::getrlimit(RLIMIT_RTPRIO, &limit) == 0;
+	sched_param param{};
+	param.sched_priority = realtimePriorityFor(lowest, highest, known ? static_cast<std::uint64_t>(limit.rlim_cur) : 0,
+		!known || limit.rlim_cur == RLIM_INFINITY, levelsAboveMiddle);
+	return ::sched_setscheduler(0, SCHED_FIFO, &param) == 0 || ::sched_setscheduler(0, SCHED_RR, &param) == 0;
+#else
+	(void) levelsAboveMiddle;
+	return false;
+#endif
 }
 
 QString summaryText(const Result& result)
