@@ -17,7 +17,9 @@ are within the editor's normal reach. Three unchecked sites in
   steps an `int` past the final tick; at `INT_MAX` that is signed
   overflow (UB) and in practice wraps negative and keeps inserting
   bogus points (an unbounded sweep - the first RED attempt with a
-  12-tick step timed out at 120 s waiting for it to finish).
+  12-tick step timed out at 120 s waiting for it to finish; the
+  round-2 RED instead ran past the 4096-point commit limit,
+  `test-red-new.log`).
 - `paintStroke` (was line 154):
   `std::max(m_firstTick, m_lastTick) + std::max(1, m_state.gridTicks)`
   overflows when the high tick is within one grid step of INT_MAX.
@@ -61,75 +63,82 @@ is untouched (clamping happens before any sentinel is set).
 
 `tests/src/gui/NoteEditorTest.cpp`,
 `aStrokeAtTheLastTicksOfTheClipStaysInRange` (after
-`aStrokeInTheControllerLaneIsOneEdit`, line 1286): sets
-`gridTicks = 100000000`, scrolls the grid to tick 2,000,000,000 at
-1 px/tick, presses the controller lane at x=1, moves to the point
-snapping to 2,100,000,000, then to a point whose raw tick is past
-INT_MAX (the feeder clamp), grabs the lane (paintStroke), releases,
-and asserts exactly the two points `{2000000000, 2100000000}` were
-committed, then undoes. The huge step is deliberate: with the
-original 12-tick plan the unfixed wrapped loop sweeps ~4 billion
-ticks (first RED attempt: `timeout 120`, EXIT=124, no failure line),
-while the wide step makes the unfixed code wrap to a few dozen
-bogus negative points and fail fast - the same boundary, no hang.
-Saturation at INT_MAX itself is exercised by the third move
-(`past`): fixed code clamps to INT_MAX, snaps down to
-2,100,000,000, and adds no new points. The lane picture mid-stroke
-is saved to `$ZENE_EVIDENCE_PNG`
-(`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-87.r1/logs/lane-stroke.png`,
-sha256 `1a6de1d09666aa16927fc7d818c55e84eab9f36c74dd29efc528d5902ca40449`):
-the "Mod wheel (CC 1), 0 to 127" lane with the stroke band painted
-across the full width and no wrapped garbage.
+`aStrokeInTheControllerLaneIsOneEdit`): at the minimum zoom
+(0.02 px/tick) a 20000-tick grid step is 400 px, so the stroke fits
+entirely inside the lane widget. Scroll is set to tick 2147460000;
+the test presses the lane at (1,3), drags to (401, height-4) -
+both asserted inside `lane->rect()` - and releases. Snapped ticks:
+2147460000 → 2147480000 (the last snapped tick below INT_MAX); the
+bottom-right corner's raw tick is already past INT_MAX, so the
+feeder clamp is exercised too. It asserts exactly those two points
+were committed, that the lane readout names the pointer's high-tick
+position, then undoes. Without the fix the stepping loop wraps past
+INT_MAX into negative ticks and the commit is refused (round-2 RED:
+`clip.controllers_set refused: at most 4096 points`, no lane
+committed, exit 1). The full editor window is then captured to
+`$ZENE_EVIDENCE_PNG`
+(`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-87.r2/logs/lane-stroke.png`,
+sha256 `71ac3757263d554ca16b7a39ebfbe384c46d81a34222ac978f5463a6daa2b989`,
+opened and checked this round): the ruler reads bars
+11,184,694–11,184,811, the committed CC1 curve descends across the
+lane to a visible endpoint dot at the bottom near x≈540, and the
+readout box reads `11184792.4.3.10: 4 (pointer at 4)` - the
+high-tick bar position with the drawn value. (Round 1 captured the
+lane mid-stroke with pointer positions a hundred million pixels
+outside the widget; round 2 replaces it.)
 
 No new control command; no audio-thread code touched (GUI thread
 only); undo stays one step (asserted in the test). Existing tests
 unchanged and passing, including `aStrokeInTheControllerLaneIsOneEdit`
 (exactly 5 points for ticks 0..48).
 
-## Commands and EXIT codes (all output in the log folder)
+## Commands and EXIT codes (all output in the r2 log folder unless noted)
+
+Round 1 (r1 logs, preserved): RED build exit 2 (QCOMPARE nested in
+QVERIFY2), then 0; RED 12-tick plan exit 124 (timeout, unfixed sweep);
+RED wide-step exit 1 (`a point needs tick >= 0`); GREEN exit 0; family
+exit 0; 4b revert/reapply exit 0/0 with RED exit 1 / GREEN exit 0; app
+build exit 0; gates exit 0 (8 PASS).
+
+Round 2 (visible stroke + new capture):
 
 | step | command | EXIT |
 |---|---|---|
-| RED build (first) | `cmake --build build --target NoteEditorTest -j4 > .../logs/build-1.log 2>&1` | 2 (test compile error: QCOMPARE nested in QVERIFY2 - fixed in the test) |
-| RED build | same, `build-2.log` | 0 |
-| RED run (12-tick plan) | `cd build/tests && timeout 120 ./NoteEditorTest aStrokeAtTheLastTicksOfTheClipStaysInRange > .../logs/test-red-1.log 2>&1` | 124 (unfixed loop sweeping ~4B ticks; test restructured to the wide step) |
-| RED run | same, `test-red-2.log` | 1 - `clip.controllers_set refused: a point needs tick >= 0`, `'mod != nullptr' returned FALSE` (1340) |
-| GREEN build | `cmake --build build --target NoteEditorTest LaneReadoutTest -j4 > .../logs/build-4.log 2>&1` | 0 |
-| GREEN run | same test, `test-green-1.log` | 0 - `PASS : aStrokeAtTheLastTicksOfTheClipStaysInRange()`, Totals 3 passed |
-| family | `cd build/tests && ctest -R "^(NoteEditorTest|LaneReadoutTest)$" --output-on-failure > .../logs/test-family-1.log 2>&1` | 0 (NoteEditorTest and LaneReadoutTest both Passed) |
-| 4b revert | `git diff -- src/gui/noteeditor/ControllerLaneView.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` | 0 |
-| 4b rebuild (no fix) | `cmake --build build --target NoteEditorTest -j4 > .../logs/build-redproof.log 2>&1` | 0 |
-| 4b RED | same test, `test-redproof.log` | 1 - same FAIL at (1340) |
-| 4b reapply | `git apply .../logs/fix.patch` | 0 |
-| 4b rebuild + GREEN | `build-greenproof.log`, `test-greenproof.log` | 0, GREEN_EXIT=0 - PASS |
-| family again | `test-family-2.log` | 0 |
-| app build | `cmake --build build --target zene -j4 > .../logs/build-zene.log 2>&1` | 0 |
-| gates | `python3 .../feature_check.py <worktree> > .../logs/feature-check-1.log 2>&1` | 0 - all 8 gates PASS |
-| evidence capture | `ZENE_EVIDENCE_PNG=.../lane-stroke.png ./NoteEditorTest aStrokeAtTheLastTicksOfTheClipStaysInRange` (`test-evidence.log`) | 0 |
-| final family | `test-family-final.log` | 0 |
-| final gates | `feature-check-final.log` | 0 |
+| fix.patch extract | `git diff be86a89e2f HEAD -- src/gui/noteeditor/ControllerLaneView.cpp > .../logs/fix.patch` | 0 (the r1 `--` form diffed HEAD against the committed fix and was empty; base-vs-HEAD is the product diff) |
+| revert + rebuild | `git apply -R .../logs/fix.patch` (0), `cmake --build build --target NoteEditorTest -j4 > .../logs/build-1.log 2>&1` | 0 |
+| RED (old test) | `cd build/tests && timeout 120 ./NoteEditorTest aStrokeAtTheLastTicksOfTheClipStaysInRange > .../logs/test-red-old.log 2>&1` | 1 - `tick >= 0` refusal, `'mod != nullptr' returned FALSE` |
+| reapply | `git apply .../logs/fix.patch` | 0 |
+| build (new test) | `cmake --build build --target NoteEditorTest -j4 > .../logs/build-3.log 2>&1` (build-2 exit 2: `musicaltime` undeclared - include added) | 0 |
+| GREEN (new test) | `ZENE_EVIDENCE_PNG=.../logs/lane-stroke.png ./NoteEditorTest aStrokeAtTheLastTicksOfTheClipStaysInRange > .../logs/test-green-new2.log 2>&1` (first attempt exit 1: readout names the raw pointer tick, not the snapped one - check corrected) | 0 - PASS, Totals 3 passed |
+| 4b revert + rebuild | `git apply -R .../logs/fix.patch` (0), `build-5-redproof.log` | 0 |
+| 4b RED (new test) | same test, `test-red-new.log` | 1 - `clip.controllers_set refused: at most 4096 points`, FAIL at `'mod != nullptr'` |
+| 4b reapply + rebuild | `git apply .../logs/fix.patch` (0), `build-6-greenproof.log` | 0 |
+| 4b GREEN (new test) | `ZENE_EVIDENCE_PNG=.../logs/lane-stroke.png ./NoteEditorTest ... > .../logs/test-green-proof.log 2>&1` | 0 - PASS; png sha256 `71ac3757...` (stable across runs) |
+| family | `cd build/tests && ctest -R "^(NoteEditorTest|LaneReadoutTest)$" --output-on-failure > .../logs/test-family-1.log 2>&1` | 0 (both Passed) |
+| gates | `python3 .../feature_check.py <worktree> > .../logs/feature-check-r2.log 2>&1` | 0 |
+| app build | `cmake --build build --target zene -j4 > .../logs/build-zene-r2.log 2>&1` | 0 |
 
 ## Self-check
 
 - **ASK: the regression test FAILS with the product change reverted
-  and PASSES with it (exit codes).** Yes: with the fix reverted
-  (`git apply -R logs/fix.patch`, rebuild exit 0) the test exits 1
-  (`test-redproof.log`: `clip.controllers_set refused: a point needs
-  tick >= 0`, `'mod != nullptr' returned FALSE` at
-  `NoteEditorTest.cpp:1340`); with the fix reapplied (rebuild exit 0)
-  it exits 0 (`test-greenproof.log`: PASS, Totals 3 passed). The
-  earlier independent RED/GREEN pair (`test-red-2.log` exit 1,
-  `test-green-1.log` exit 0) shows the same.
+  and PASSES with it (exit codes).** Yes, proven twice: round 1
+  (`test-redproof.log` exit 1 / `test-greenproof.log` exit 0) and
+  round 2 with the rewritten visible stroke (`test-red-new.log`
+  exit 1 - `clip.controllers_set refused: at most 4096 points`;
+  `test-green-proof.log` exit 0 - PASS, Totals 3 passed). Both used
+  `git apply -R logs/fix.patch` + rebuild (exit 0) then
+  `git apply logs/fix.patch` + rebuild (exit 0).
 - **ASK: the test is deterministic: no wall-clock timing, sleeps or
   races (name the seam or injected values).** Yes: no `QTest::qWait`,
   no timers, no sleeps. It injects exact pixel positions through
   `QTest::mousePress`/`mouseMove`/`mouseRelease` on the lane widget
-  itself, with the grid step (100000000), scroll (2000000000) and
-  pixels-per-tick (1.0) set explicitly, so every snapped tick is
-  computed, not raced. The wide step is the seam that keeps the
-  unfixed wrap from sweeping ~4 billion ticks (observed: the
-  12-tick version timed out at 120 s, `test-red-1.log`), making the
-  failure fast and identical on every run.
+  itself (asserted inside `lane->rect()`), with grid step (20000
+  ticks), scroll (2147460000) and zoom (0.02 px/tick) set explicitly,
+  so every snapped tick is computed, not raced. The minimum-zoom
+  seam keeps the whole stroke on screen; the wide step keeps the
+  unfixed wrap finite (it trips the 4096-point commit limit instead
+  of sweeping ~4 billion ticks - the 12-tick version timed out at
+  120 s in round 1).
 - **ASK: the fix is at the cause and complete: every caller and
   sibling checked and consistent.** The three overflowing sites
   (`drawTo`, `paintStroke`, `snappedTick`) are fixed, and the two
@@ -179,9 +188,13 @@ unchanged and passing, including `aStrokeInTheControllerLaneIsOneEdit`
   gained the two entries (file ends with a newline); `feature_check.py`
   all 8 gates PASS (exit 0). No header changed, so no extra rebuild
   scope; `zene` rebuilt exit 0.
-- **GUI evidence**: `lane-stroke.png` (sha256 above) shows the
-  changed entry point driven mid-stroke - the user gesture (mouse
-  press/move on the lane widget) and the painted stroke band.
+- **GUI evidence**: `lane-stroke.png` (sha256 above, r2) is the
+  post-release editor window: ruler at bars ~11.18M, the committed
+  CC1 curve with its endpoint dot at the bottom of the lane, and
+  the readout `11184792.4.3.10: 4 (pointer at 4)` naming the
+  high-tick position - the changed entry point (mouse press/drag/
+  release on the lane widget) and the state it leaves, every
+  pointer position inside the widget.
 - **ASK items from submit_check**: see the post-commit check output;
   each is answered here with evidence (verdict + RED/GREEN exits,
   gate table, screenshot hash, no skip, CCN within limits per the
