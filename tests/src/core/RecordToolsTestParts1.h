@@ -411,6 +411,23 @@ void RecordToolsTest::theRemainingRecordTime() {
 	QCOMPARE(left.result.value(QStringLiteral("armed_routes")).toInt(), 0);
 	QCOMPARE(left.result.value(QStringLiteral("directory")).toString(), recovery.path());
 }
+void RecordToolsTest::anUnreadyVolumeRefusesTheRemainingTime() {
+	// Arm a route on a real (valid, ready) volume first, so the refusal below can only
+	// come from the unready seam - not from a missing default recovery directory.
+	QTemporaryDir takes;
+	QVERIFY2(takes.isValid(), "could not make a take directory");
+	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 0},
+		{QStringLiteral("file"), takes.filePath(QStringLiteral("route0.wav"))}}).ok, "record.arm_track refused");
+	control::setRecordVolumeUnreadyForTest(true);
+	const auto restore = qScopeGuard([] { control::setRecordVolumeUnreadyForTest(false); });
+	const ControlResult left = run(QStringLiteral("record.remaining"));
+	QVERIFY2(!left.ok, qPrintable(QStringLiteral("an unready volume answered seconds=%1, free_bytes=%2")
+		.arg(left.result.value(QStringLiteral("seconds")).toDouble())
+		.arg(left.result.value(QStringLiteral("free_bytes")).toDouble())));
+	QCOMPARE(left.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(left.errorMessage.contains(QStringLiteral("cannot measure the volume holding")),
+		qPrintable(left.errorMessage));
+}
 void RecordToolsTest::theRemainingTimeMeasuresWhereTheArmedRoutesWrite() {
 	QTemporaryDir takes;
 	QVERIFY2(takes.isValid(), "could not make a take directory");

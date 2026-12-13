@@ -211,6 +211,11 @@ private slots:
 
 	void theRemainingRecordTime();
 
+	//! Cluster new-p17-26-port: an unready volume (valid, no bytes - isReady() false,
+	//! bytesAvailable() -1) must refuse record.remaining, not report a negative remaining
+	//! time. The seam makes every volume present that state deterministically.
+	void anUnreadyVolumeRefusesTheRemainingTime();
+
 	//! Luna 4900: the remaining time is the free space WHERE TAKES ARE WRITTEN, but
 	//! record.remaining measured the recovery file's directory. An armed route writes to the
 	//! take path the caller chose (record.arm_track's 'file'), which can sit on another
