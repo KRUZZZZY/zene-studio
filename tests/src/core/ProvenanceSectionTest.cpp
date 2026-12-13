@@ -513,6 +513,56 @@ private slots:
 		}
 	}
 
+	//! SUPPLEMENTARY CHARACTERS: a loaded attribute may carry a character
+	//! outside the BMP (here U+1F600, a UTF-16 surrogate pair). Its UTF-8
+	//! form is ONE 4-byte sequence, so the counted bytes must match the
+	//! saved element exactly. Counting each UTF-16 code unit separately
+	//! measures the two lone halves instead (QString(loneHalf).toUtf8() is
+	//! empty), undercounting Change::bytes so the byte cap is exceeded.
+	//! The same value carries every character QDom's attribute writer
+	//! treats specially - & < > " ' and a tab, plus a "]]>" sequence -
+	//! so the escaping adjustment the counter adds on top of the raw
+	//! UTF-8 width is pinned against the writer's real entities
+	//! (&amp; &lt; &quot; &gt; &#x9;): counted bytes must equal the
+	//! serialised entry, whatever the value contains.
+	void countedBytesMeasureSupplementaryCharactersAsOneUtf8Sequence()
+	{
+		const QString emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+		QCOMPARE(emoji.size(), 2); // one character, two UTF-16 code units
+		const QString command = QStringLiteral("track.add") + emoji + emoji + QStringLiteral("&<>\"'") + QStringLiteral("]]>") + QLatin1Char('\t') + QStringLiteral("x");
+		const QString commandXml = QStringLiteral("track.add") + emoji + emoji + QStringLiteral("&amp;&lt;&gt;&quot;&apos;]]&gt;&#x9;x");
+
+		QString xml = readFile(m_pristine);
+		const int closingSong = xml.lastIndexOf(QStringLiteral("</song>"));
+		QVERIFY(closingSong >= 0);
+		xml.insert(closingSong, QStringLiteral("<z:provenance v=\"1\" seq=\"1\"><z:change seq=\"1\" at=\"2026-01-01T00:00:00Z\" actor=\"human\" instance=\"0123abcd-456\" command=\"%1\"/></z:provenance>").arg(commandXml));
+
+		const QString input = m_dir.filePath(QStringLiteral("supplementary.mmp"));
+		QFile file(input);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		const QByteArray inputBytes = xml.toUtf8();
+		QCOMPARE(file.write(inputBytes), qint64(inputBytes.size()));
+		file.close();
+
+		loadProject(input);
+		const QList<provenance::Change> held = heldChanges();
+		QCOMPARE(held.size(), 1);
+		QCOMPARE(held.at(0).command, command);
+
+		const QString output = m_dir.filePath(QStringLiteral("supplementary-resaved.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(output, false));
+
+		// Slice to the entry's own "/>" (a [^>]* regex cannot cross the
+		// raw '>' this value makes the writer emit).
+		const QString raw = readFile(output);
+		const int entryStart = raw.indexOf(QStringLiteral("<z:change"));
+		QVERIFY(entryStart >= 0);
+		const int entryEnd = raw.indexOf(QStringLiteral("/>"), entryStart);
+		QVERIFY(entryEnd >= entryStart);
+		const QString serialisedEntry = raw.mid(entryStart, entryEnd + 2 - entryStart);
+		QCOMPARE(held.at(0).bytes, serialisedEntry.toUtf8().size());
+	}
+
 	//! THE SEQUENCE: a loaded section whose highest seq is exhausted must
 	//! NOT wrap the next assignment to zero - `m_nextSeq = highest + 1`
 	//! overflowed, so the next append wrote seq="0", which this same loader
