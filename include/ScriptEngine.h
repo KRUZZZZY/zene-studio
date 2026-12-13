@@ -161,7 +161,7 @@ struct ScriptCommand
 		AddPatternTrack,	//!< create a new pattern row
 		AddInstrumentTrack,	//!< create an instrument row in the pattern store
 		AddNote,		//!< object0 = MidiClip*, i0 = key, i1 = pos, i2 = len, i3 = vol, f0 = pan
-		RemoveNote,		//!< object0 = MidiClip*, i0 = note index
+		RemoveNote,		//!< object0 = MidiClip*, i0 = the note's stable id (Note::id)
 		ClearNotes,		//!< object0 = MidiClip*
 		SetClipName,		//!< object0 = Clip*, text = new name
 		SetClipLength,		//!< object0 = Clip*, i0 = length in ticks

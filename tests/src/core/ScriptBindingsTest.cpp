@@ -1328,6 +1328,111 @@ lmms.setInstructionBudget(budget)
 		QVERIFY(engine->takeLogMessages().contains(QStringLiteral("[info] namespace ok")));
 		QCOMPARE(engine->instructionBudget(), quint64(5000000));
 	}
+
+	/*! Cluster new-p14-289: a script may queue several note removals before
+	 *  the apply side drains the queue (no flush between them). Each queued
+	 *  removal must still name the note the script pointed at when it queued
+	 *  the call - its index in the state the script could see - not whatever
+	 *  note later happens to sit at that index after an earlier queued
+	 *  removal shifted the list. */
+	void deferredNoteRemovalsRemoveTheIntendedNotes()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		LuaPatternStore store;
+		LuaPatternClip& clip = store.addPattern();
+		QVERIFY(clip.isValid());
+
+		clip.addNoteAt(60, 0, 48, 100);
+		clip.addNoteAt(61, 48, 48, 100);
+		clip.addNoteAt(62, 96, 48, 100);
+		QCOMPARE(engine->processCommands(), 3);
+		QCOMPARE(clip.noteCount(), 3);
+
+		// Queue both removals without flushing: the script means the notes
+		// currently at indices 0 and 1 (keys 60 and 61). Resolving the
+		// second index only when the queue drains would remove key 62
+		// instead and leave key 61 behind.
+		clip.removeNote(0);
+		clip.removeNote(1);
+		QCOMPARE(engine->processCommands(), 2);
+		QCOMPARE(clip.noteCount(), 1);
+		QCOMPARE(clip.note(0).key(), 62);
+	}
+
+	/*! Cluster new-p14-289: the same backlog, driven through the engine: a
+	 *  script queues removals at 0 and 1 and finishes before the apply side
+	 *  drains anything, so the queue is applied at the end of the run. The
+	 *  notes the script meant (keys 60 and 61) must be the ones removed. */
+	void deferredNoteRemovalsThroughALuaRunRemoveTheIntendedNotes()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		engine->setAutoApply(false);
+		struct AutoApplyGuard
+		{
+			ScriptEngine* engine;
+			~AutoApplyGuard() { engine->setAutoApply(true); }
+		} autoApplyGuard{engine};
+
+		LuaPatternStore store;
+		engine->setAutoApply(true);
+		LuaPatternClip& clip = store.addPattern();
+		QVERIFY(clip.isValid());
+		clip.addNoteAt(60, 0, 48, 100);
+		clip.addNoteAt(61, 48, 48, 100);
+		clip.addNoteAt(62, 96, 48, 100);
+		QCOMPARE(engine->processCommands(), 3);
+		QCOMPARE(clip.noteCount(), 3);
+
+		engine->setAutoApply(false);
+		const QString source = QStringLiteral(
+			"--! zene-api 0.1\n"
+			"local clip = lmms.song():pattern(0, 0)\n"
+			"clip:removeNote(0)\n"
+			"clip:removeNote(1)\n");
+		QVERIFY(engine->runString(source, nullptr, QStringLiteral("=(p14-289)"))
+			== ScriptEngine::RunResult::Ok);
+		QVERIFY2(engine->lastError().isEmpty(), qPrintable(engine->lastError()));
+		QCOMPARE(engine->pendingCommandCount(), 2);
+
+		QCOMPARE(engine->processCommands(), 2);
+		QCOMPARE(clip.noteCount(), 1);
+		QCOMPARE(clip.note(0).key(), 62);
+	}
+
+	/*! Cluster new-p14-289: an index that was already gone when the call was
+	 *  queued stays a no-op (it must not fall through to whatever note later
+	 *  occupies a shifted slot), and a single removal still removes the
+	 *  note at that index. */
+	void deferredNoteRemovalEdges()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		LuaPatternStore store;
+		LuaPatternClip& clip = store.addPattern();
+		QVERIFY(clip.isValid());
+
+		clip.addNoteAt(60, 0, 48, 100);
+		clip.addNoteAt(61, 48, 48, 100);
+		QCOMPARE(engine->processCommands(), 2);
+
+		// Out of range when queued: nothing is even queued, because there is
+		// no note for the call to name.
+		clip.removeNote(5);
+		QCOMPARE(engine->pendingCommandCount(), 0);
+		QCOMPARE(engine->processCommands(), 0);
+		QCOMPARE(clip.noteCount(), 2);
+
+		// The same note queued twice removes it once; the second call finds
+		// it already gone and does not remove the note that shifted into
+		// its slot.
+		clip.removeNote(0);
+		clip.removeNote(0);
+		QCOMPARE(engine->processCommands(), 2);
+		QCOMPARE(clip.noteCount(), 1);
+		QCOMPARE(clip.note(0).key(), 61);
+	}
 };
 
 QTEST_GUILESS_MAIN(ScriptBindingsTest)
