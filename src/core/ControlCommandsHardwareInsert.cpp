@@ -87,7 +87,6 @@ bool readInsertFields(const QJsonObject& args, HardwareInsert::Settings* s, Cont
 	if (args.contains(QStringLiteral("latency_frames")))
 	{
 		latencyValue = args.value(QStringLiteral("latency_frames")).toDouble(static_cast<double>(s->latencyOverride));
-		latency = latencyValue < 0.0 ? -1 : static_cast<int>(latencyValue);
 	}
 	if (mix < 0.0 || mix > 1.0 || latencyValue > static_cast<double>(LatencyCompensation::MaxFrames))
 	{
@@ -95,6 +94,7 @@ bool readInsertFields(const QJsonObject& args, HardwareInsert::Settings* s, Cont
 			"at most %1 (negative: use the measured figure)").arg(LatencyCompensation::MaxFrames));
 		return false;
 	}
+	latency = latencyValue < 0.0 ? -1 : static_cast<int>(latencyValue);
 	if (args.contains(QStringLiteral("send")) && !readDestination(args, QStringLiteral("send"), false, &s->send, error)) { return false; }
 	if (args.contains(QStringLiteral("return")) && !readDestination(args, QStringLiteral("return"), true, &s->ret, error)) { return false; }
 	s->mix = static_cast<float>(mix);
@@ -171,6 +171,8 @@ ControlResult hardwareInsertPing(const QJsonObject& args)
 
 void registerHardwareInsertCommands(ControlRegistry& registry)
 {
+	QJsonObject latencyProperty = integerProperty();
+	latencyProperty.insert(QStringLiteral("maximum"), LatencyCompensation::MaxFrames);
 	defineCommand(registry, QStringLiteral("mixer.hardware_insert"), QStringLiteral("A channel's hardware insert - outboard gear "
 		"after the channel's devices and before its fader: 'enabled', the 'send' output pair ('3/4', '3' or a bus name), the "
 		"'return' input pair ('1/2', ...), 'mix' 0 (dry) .. 1 (wet, the default) and 'latency_frames', the round trip typed in "
@@ -179,7 +181,7 @@ void registerHardwareInsertCommands(ControlRegistry& registry)
 		"device, so it renders the dry signal. What is not given is kept. Saved with the project; one undo step."),
 		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("enabled"), booleanProperty()}, {QStringLiteral("send"), stringProperty()},
 			{QStringLiteral("return"), stringProperty()}, {QStringLiteral("mix"), numberProperty()},
-			{QStringLiteral("latency_frames"), integerProperty(-1, LatencyCompensation::MaxFrames)}},
+			{QStringLiteral("latency_frames"), latencyProperty}},
 		{QStringLiteral("channel")}, true, hardwareInsert);
 	defineCommand(registry, QStringLiteral("mixer.hardware_insert_ping"), QStringLiteral("Measure a hardware insert's round trip: "
 		"one click goes out of its send, and the frames until it comes back on its return are its latency (the music is kept off "

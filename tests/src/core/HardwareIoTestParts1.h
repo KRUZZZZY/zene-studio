@@ -264,6 +264,10 @@ void HardwareIoTest::oversizedInsertLatencyIsRefusedAndKeepsTheCurrentFigure() {
 	QVERIFY(!refused.ok);
 	QCOMPARE(static_cast<int>(refused.errorKind), static_cast<int>(ControlErrorKind::InvalidArgs));
 	QCOMPARE(insert.latencyFrames(), 300);
+	QVERIFY(ok(QStringLiteral("mixer.hardware_insert"),
+		{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("latency_frames"), -2}}));
+	QCOMPARE(insert.settings().latencyOverride, -1);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 }
 void HardwareIoTest::aNonFiniteSavedMixDoesNotContaminateAudio() {
