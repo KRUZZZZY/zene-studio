@@ -109,8 +109,11 @@ QJsonObject journalBeginOverwriteTransaction(const QString& journalPath,
 			}
 		});
 	return transactionPayload(takeJson(previous),
-		QStringLiteral("rewrite the recording journal's previous contents"), QJsonObject(), true,
-		QStringLiteral("action checkpoint: the side file record.journal_begin wrote over was already "
+		// The inverse is the recorded step above, so it is advertised as the one command that
+		// replays it (cluster new-p14-46); the prose stays in the mechanism.
+		QStringLiteral("control.undo"), QJsonObject(), true,
+		QStringLiteral("action checkpoint (rewrite the recording journal's previous contents): the "
+			"side file record.journal_begin wrote over was already "
 			"there, so the recorded step rewrites that journal - its state, its journalled frame "
 			"count and the take's own metadata - through the writer the command uses, and a redo "
 			"writes this capture's journal again. The take's WAV is never moved, rewritten or "

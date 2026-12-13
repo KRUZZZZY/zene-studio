@@ -144,8 +144,11 @@ ControlResult recoveryRestore(const QJsonObject& args)
 		QStringLiteral("the take is left where the crash left it; record.recovery_place brings it "
 			"into the project on a new sample track as one undo step"));
 	result.insert(QStringLiteral("__transaction"),
-		transactionPayload(before, QStringLiteral("put the offer back with the journal as it was"), QJsonObject(), true,
-			QStringLiteral("action checkpoint: the recorded undo step rewrites the take's journal exactly as it "
+		// The inverse is the one recorded action step above, so it is advertised as the one
+		// command that replays it (cluster new-p14-46); the prose stays in the mechanism.
+		transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), true,
+			QStringLiteral("action checkpoint: the recorded undo step puts the offer back with the "
+				"journal as it was - it rewrites the take's journal exactly as it "
 				"was before the restore - state in_progress, its frame count, project, track and start "
 				"position - and redo marks it restored again. The side file is not project state, so the "
 				"project journal holds nothing for it; the take's WAV is never moved or deleted")));
