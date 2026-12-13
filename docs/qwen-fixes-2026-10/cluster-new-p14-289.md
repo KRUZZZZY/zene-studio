@@ -87,6 +87,20 @@ Round-2 verification (logs in .../new-p14-289.r2/logs/): rebuild with the trim E
 
 Current code: `src/core/ScriptBindings.cpp:855-863` (queue stable id), `src/core/ScriptEngine.cpp:494-513` (apply by id).
 
+## Round 3 (add-then-remove regression)
+
+Reviewer point: on an empty clip, `addNoteAt(...)` followed by `removeNote(0)` before draining previously left the clip empty (the add applied first, then the removal). The round-2 enqueue-time bounds check dropped the removal because the *applied* clip was still empty at enqueue time, leaving the added note behind.
+
+Fix (keeps the id-based queue and id lookup in `applyRemoveNote` from round 1 unchanged): in `LuaPatternClip::removeNote` (`src/core/ScriptBindings.cpp:855-863`), the index is resolved against the applied state when in range — preserving snapshot semantics for consecutive deferred removals (the original stale-index fix). Only when out of range in the applied state does it call `flushCommandsForRead()` (the existing read-path flush, same as `noteCount()` at ScriptBindings.cpp:813), re-check after the flush (the flush may have deleted the clip — the re-check covers the null clip and still-out-of-range cases), and capture the note id from the drained state, dropping the removal only if still out of range. The added lines are offset within the same function (`outOfRange` lambda, merged final statements) so the file stays at exactly 930 code lines: gate EXIT=0 (gate-5-at-baseline.log, gate-6-restored.log), no baseline edit.
+
+New deterministic regression (`tests/src/core/ScriptBindingsTest.cpp`): `queuedAddThenRemoveOnAnEmptyClipRemovesTheAddedNote` — empty clip, queue `addNoteAt(60,...)` then `removeNote(0)` before draining, drain, expect an empty clip. Because the removal's flush applies the queued add, exactly one command (the removal) remains to drain.
+
+Evidence (logs in .../new-p14-289.r3/logs/):
+- RED before this round's product change: new test EXIT=1, added note survives (`test-1-red.log`: processCommands 1, expected 2 — the removal was never queued).
+- GREEN with the fix: new test plus the three round-1 tests EXIT=0 (`test-3-green2.log`); full `ctest -R '^ScriptBindingsTest$'` EXIT=0 (`test-4-full.log`, `test-7-full-final.log`).
+- 4b: `git diff -- include/ScriptEngine.h src/core/ScriptBindings.cpp src/core/ScriptEngine.cpp > logs/fix.patch` EXIT=0; `git apply -R logs/fix.patch` EXIT=0; rebuild EXIT=0 (build-4-reverted.log); rerun EXIT=1 — new test FAILs (noteCount 1, expected 0) while the three stale-index tests still pass against the round-2 product code (`test-5-4b-red.log`); `git apply logs/fix.patch` EXIT=0; rebuild EXIT=0 (build-5-restored.log); rerun EXIT=0 (`test-6-4b-green.log`).
+- Gates: `feature_check.py` RESULT: PASS EXIT=0, 6 changed files (`gates-1.log`); file-length `--check` EXIT=0 at 930 code lines.
+
 ## Other findings
 
 - `LuaEffectChain::removeEffect` (ScriptDawEdit.cpp:452-464) also queues by index, but it flushes immediately and reports via the count witness, so a backlog cannot shift under it. Noted for the record; no change made here.

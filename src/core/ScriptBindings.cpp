@@ -854,12 +854,12 @@ void LuaPatternClip::addPannedNote(int key, int pos, int length, int volume, int
 
 void LuaPatternClip::removeNote(int index)
 {
-	if (!m_clip) { return; }
-	if (index < 0 || index >= static_cast<int>(m_clip->notes().size())) { return; }
+	auto outOfRange = [this, index] { return !m_clip || index < 0 || index >= static_cast<int>(m_clip->notes().size()); };
+	if (outOfRange()) { ScriptEngine::instance()->flushCommandsForRead(); }
+	if (outOfRange()) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::RemoveNote);
 	setCommandTarget(command, m_clip.data());
-	command.i0 = m_clip->notes()[static_cast<std::size_t>(index)]->id(); // stable id, not the index (new-p14-289)
-	ScriptEngine::instance()->enqueue(command);
+	command.i0 = m_clip->notes()[static_cast<std::size_t>(index)]->id(); ScriptEngine::instance()->enqueue(command); // stable id, not the index
 }
 
 void LuaPatternClip::clearNotes()

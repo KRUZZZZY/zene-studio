@@ -1433,6 +1433,28 @@ lmms.setInstructionBudget(budget)
 		QCOMPARE(clip.noteCount(), 1);
 		QCOMPARE(clip.note(0).key(), 61);
 	}
+
+	/*! Cluster new-p14-289 (round 3): on an empty clip, queue an addition
+	 *  and then removeNote(0) before draining. The addition is applied
+	 *  first, so the removal must still name the newly added note and leave
+	 *  the clip empty - the enqueue-time bounds check must not drop the
+	 *  removal just because the applied clip is still empty. */
+	void queuedAddThenRemoveOnAnEmptyClipRemovesTheAddedNote()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		LuaPatternStore store;
+		LuaPatternClip& clip = store.addPattern();
+		QVERIFY(clip.isValid());
+		QCOMPARE(clip.noteCount(), 0);
+
+		clip.addNoteAt(60, 0, 48, 100);
+		clip.removeNote(0);
+		// The removal's flush applies the queued add, so only the removal
+		// itself is still pending to drain.
+		QCOMPARE(engine->processCommands(), 1);
+		QCOMPARE(clip.noteCount(), 0);
+	}
 };
 
 QTEST_GUILESS_MAIN(ScriptBindingsTest)
