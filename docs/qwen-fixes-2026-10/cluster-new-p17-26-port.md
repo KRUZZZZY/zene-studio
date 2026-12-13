@@ -140,7 +140,58 @@ with `od`). No new product files; no gate limits touched.
 
 ## Self-check
 
-To be completed from `submit_check.py` output (next section).
+Answers to the six `?` items from `submit_check.py` (run after the commit;
+section itself added in the follow-up commit on this branch):
+
+1. **The regression test FAILS with the product change reverted and PASSES
+   with it (exit codes).** Yes. Seam+test present, fix condition absent:
+   `./RecordToolsTest anUnreadyVolumeRefusesTheRemainingTime` → EXIT=1,
+   `FAIL! ... (an unready volume answered seconds=-7.55858e-06, free_bytes=-1)`
+   (`logs/test-7-red4b.log`). Fix condition restored: same command → EXIT=0
+   (`logs/test-9-green4b.log`), and the family
+   `ctest -R '^(RecordToolsTest|RecordToolsNoEngineTest)$'` → EXIT=0, 100%
+   (`logs/test-10-green-family.log`).
+2. **Deterministic: no wall-clock, sleeps or races.** Yes. The test never
+   sleeps and reads no clock; it arms a route in a `QTemporaryDir` and sets
+   the synchronous seam `control::setRecordVolumeUnreadyForTest(true)`
+   (atomic flag, reset by `qScopeGuard` before assertions that read the
+   result are evaluated), which makes `groupByVolume` measure
+   `bytesAvailable() == -1` — Qt's unready state — on every run. Same
+   pattern as the existing `setRecoveredTakeFailsForTest` seam.
+3. **Fix at the cause and complete; every caller/sibling checked.** Yes.
+   The cause is `groupByVolume` storing an unchecked `bytesAvailable()`
+   (`src/core/ControlCommandsRecordTools.cpp:185` before the fix); the
+   refusal now happens there (`:184`). It is the only `bytesAvailable()`
+   consumer in `src/` and the only `QStorageInfo` read besides
+   `FileDialog` (already `isValid() && isReady()` at
+   `src/gui/modals/FileDialog.cpp:97`). `remaining()` needs no change. The
+   GUI label (`TransportReadouts.cpp:336-339`) already treats negatives as
+   unavailable and now simply receives the intended refusal.
+4. **No collateral damage.** Old projects/saved data: nothing serialized
+   changed; `record.remaining` is a read-only, non-mutating command. The
+   added check (`availableBytes < 0` / `!isReady()`) cannot hit legitimate
+   callers: a ready, full volume reports `0`, which still answers
+   `seconds=0` (spent budget, "0m") exactly as before — verified by the
+   passing zero-estimate case in `RecordRemainingTest` and by the family
+   tests. `RecordRemainingTest`'s one failing case fails identically with
+   and without the fix (missing `~/Documents/Zene Studio` on this host;
+   `logs/test-8-red4b-remaining.log` vs `logs/test-11-remaining-green.log`).
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable — verdict is
+   FIXED (REAL bug, reproduced in RED above).
+6. **Sibling commands, each checked.**
+   - `record.arm_track`, `record.disarm_track`, `record.get_state`,
+     `record.disarm_all`: route state only; they never measure volume
+     capacity. Unaffected — the seam flag lives in `groupByVolume`, called
+     solely by `record.remaining`.
+   - `record.input_get_state`, `record.input_set`: input-path state; no
+     storage reads. Unaffected.
+   - `record.journal_begin/update/finish`, `record.midi_capture_commit/status`,
+     `record.recovery_*` (discard/get_state/place/restore): take-file
+     journaling and recovery placement; no `QStorageInfo`/free-space reads.
+     Unaffected.
+   The only command whose behaviour changes is `record.remaining` itself,
+   and only in the previously-broken unready case (honest `Refused`
+   instead of negative seconds/free_bytes).
 
 ## Other findings
 
