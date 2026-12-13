@@ -46,7 +46,33 @@ Regression coverage (all in `tests/src/gui/NoteEditorTest.cpp`):
   added by QA `6696bcb885`, the slot that failed with velocity 100 vs expected
   105 at `:535` when the integer fix was reversed this round).
 
-## Evidence run this session (round 2)
+## Evidence run this session (round 3)
+
+Round 3 is diagnostic only (no product change): produce the missing
+screenshot artifact. The regression test gains the `ZENE_EVIDENCE_PNG`
+before/after canvas grabs described above, placed after its QCOMPARE
+assertions. Red/green was re-proven this round with the product diff
+reversed/restored exactly as in round 2 (`logs/fix.patch`, 30 lines,
+DIFFEXIT=0):
+
+```sh
+cmake --build build --target NoteEditorTest -j4                            # logs/build-1.log        EXIT=0
+ZENE_EVIDENCE_PNG=.../evidence/altwheel-before-after.png ./NoteEditorTest anAltWheelAccumulatesSingleAngleUnitsExactly   # logs/test-2-single.log  EXIT=0
+git apply -R logs/fix.patch                                                # APPLY_REVERSE_EXIT=0 (double accumulator restored)
+cmake --build build --target NoteEditorTest -j4                            # logs/build-2-red.log     EXIT=0
+cd build/tests && ctest -R '^NoteEditorTest$' --output-on-failure          # logs/test-3-red.log      EXIT=8
+# FAIL! anAltWheelAccumulatesSingleAngleUnitsExactly() Actual 100 Expected 105 (NoteEditorTest.cpp:560); Totals 62 passed, 1 failed
+git apply logs/fix.patch                                                   # APPLY_EXIT=0
+cmake --build build --target NoteEditorTest NoteEditorFlTest -j4           # logs/build-3-green.log   EXIT=0
+ZENE_EVIDENCE_PNG=... ./NoteEditorTest anAltWheelAccumulatesSingleAngleUnitsExactly   # logs/test-4-green-single.log EXIT=0 (PNG regenerated, sha256 unchanged)
+cd build/tests && ctest -R '^NoteEditorTest$' --output-on-failure          # logs/test-5-green.log    EXIT=0
+cd build/tests && ctest -R '^NoteEditorFlTest$' --output-on-failure        # logs/test-6-fl.log       EXIT=0
+```
+
+Log folder `/home/kruzzzzy/.config/kads/zene/state/runs/4309.r3/logs`. The
+round-2 run below is retained as history.
+
+## Evidence run round 2
 
 Log folder `/home/kruzzzzy/.config/kads/zene/state/runs/4309.r2/logs`.
 
@@ -99,13 +125,23 @@ are fork sources (already listed in `tests/fork-sources.txt` — verified);
 `tests/upstream-modifications.txt` naming the exact-accumulation slot, file ends
 with a newline. Gates pass with both in place.
 
-GUI-screenshot note: this round changes no `src/gui` product behaviour beyond
-QA's already-committed integer accumulator, and adds no new GUI entry point.
-The changed entry point (`NoteCanvas::wheelEvent` → `wheelOnNote`) is driven
-directly by synthetic `QWheelEvent`s in the regression above; a `window.screenshot`
-of 120 one-unit wheel ticks would show note velocity "105" vs "100" only via a
-lane readout, which the widget test asserts directly and deterministically.
-No screenshot artifact is claimed in `proof.json` for this reason.
+GUI-screenshot note (round 3): the reviewers asked for a screenshot artifact,
+made by driving the changed entry point itself (neither control-note-editor.py
+nor control_socket_harness.py can inject wheel events). The regression now
+drives it: `anAltWheelAccumulatesSingleAngleUnitsExactly` switches to Velocity
+colour mode, grabs the canvas before the wheel drive, runs exact 120×1-unit
+Alt+wheel sequences to velocity 155, asserts each step, then
+`saveWheelEvidence` writes before/after side by side to `$ZENE_EVIDENCE_PNG`
+(the gui-1211 seam at `NoteEditorTest.cpp`, now lines ~155-174 for the helper;
+same env-var contract as `saveGrooveEvidence`). The evidence is placed after
+the QCOMPARE assertions so red/green is unchanged. Ran with
+`ZENE_EVIDENCE_PNG` set (single-slot run, `logs/test-4-green-single.log`
+EXIT=0): the PNG (`logs/evidence/altwheel-before-after.png`, sha256 recorded in
+`proof.json`) shows the D5 note teal at velocity 100 in the left frame and
+pale green at ~155 in the right frame, C5/E5 unchanged — 744 differing pixels,
+verified numerically. A full-suite run would overwrite the PNG with the later
+Groove-menu evidence slot, so the single-slot invocation is the driver command
+recorded in the manifest note.
 
 ## Self-check
 
