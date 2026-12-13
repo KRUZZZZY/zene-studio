@@ -35303,7 +35303,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Every named visibility set this project holds, with its members and which one is active. Writes nothing. Each track's own `visible` flag is reported by track.list, track.get_state and arrangement.get_state.",
+      "description": "Every named visibility set this project holds, with its live members and which one is active. A member track deleted after the set was saved is not reported; the stored definition keeps its id, so undoing the deletion revives the membership. Writes nothing. Each track's own `visible` flag is reported by track.list, track.get_state and arrangement.get_state.",
       "group": "track",
       "id": "track.visibility_set_list",
       "mutating": false,
@@ -35340,7 +35340,7 @@
         ],
         "type": "object"
       },
-      "description": "Delete a named visibility set. The tracks' own visible flags are NOT changed: a set is a saved selection over them, and the flags are the project's own state. An unknown name is not_found, typed.",
+      "description": "Delete a named visibility set, reporting its live members (a member deleted after the set was saved is not reported). The tracks' own visible flags are NOT changed: a set is a saved selection over them, and the flags are the project's own state. An unknown name is not_found, typed.",
       "group": "track",
       "id": "track.visibility_set_remove",
       "mutating": true,
