@@ -555,6 +555,10 @@ src/core/ControlPathRulesTest.cpp
 	# file reports it instead of answering "undone" over files that are still
 	# there. The refusal is a permission bit, so it is deterministic.
 	src/core/MasteringUndoFailureTest.cpp
+	# cluster new-p10-74: a completed mastering.run counts the prior .wav files it actually
+	# wrote, not every .wav the output directory held. Deterministic: the report the child
+	# would have written is a JSON file the test lays down, and no child process is started.
+	src/core/MasteringRunReportTest.cpp
 	# Startup and CLI regressions: the selected UI scale, dump/compress refusals,
 	# and session-marker cleanup on failed command startup.
 	src/core/MainCliStartupTest.cpp
@@ -1367,6 +1371,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ProvenanceSectionTest.cpp
 	# The <z:provenance> version (v="2" only with nested ids) and a file holding two provenance sections.
 	src/core/ProvenanceVersionTest.cpp
+	# Cluster new-p20-102: the loader's required-VALUE check - an entry the writer cannot
+	# produce (empty `at`/`actor`/`instance`/`command`) is refused and preserved, never
+	# claimed as recorded history.
+	src/core/ProvenanceValueShapeTest.cpp
 	src/core/StemExportTest.cpp
 	# Clusters 3953/4875/1234: the render.stems verb through a stand-in export child - what a
 	# failed export says, what it reports as written, and what it leaves on disk. Registered
@@ -2077,6 +2085,9 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# (new-p10-26): no self-join, and the worker is still joined afterwards.
 		# It opens no socket, so it may run beside the other tests.
 		src/core/AbletonLinkContextStopTest.cpp
+		# Transport edges between two periods reach the session in order (new-p15-92).
+		# It enables a Link session, so it runs alone (RUN_SERIAL below).
+		src/core/LinkTransportEdgeTest.cpp
 	)
 	# Link's Windows interface scan against a host stand-in for the Windows IP
 	# Helper API (new-p9-413): an answer that carries no list must not be walked.
@@ -4916,6 +4927,10 @@ set_tests_properties(RevisionRestoreCreatedFileUndoTest PROPERTIES
 # MasteringUndoFailureTest starts a real Engine and unwinds a recorded mastering
 # step, so it needs a Qt platform plugin for the same reason.
 set_tests_properties(MasteringUndoFailureTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# MasteringRunReportTest starts a real Engine and completes a mastering run, so it needs a
+# Qt platform plugin for the same reason.
+set_tests_properties(MasteringRunReportTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The dither and SRC-quality tests build a real Engine and drive the real
@@ -9770,7 +9785,7 @@ set_tests_properties(ControlLinkCommandsTest PROPERTIES
 # design: a Link participant in a concurrently running test is a legitimate peer, so
 # these run alone (the same reason ControlLinkSync is RUN_SERIAL).
 IF(LMMS_HAVE_ABLETON_LINK)
-	set_tests_properties(AbletonLinkSessionTest AbletonLinkInteropTest PROPERTIES
+	set_tests_properties(AbletonLinkSessionTest AbletonLinkInteropTest LinkTransportEdgeTest PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen" RUN_SERIAL TRUE)
 	target_link_libraries(AbletonLinkInteropTest PRIVATE ableton_link)
 	target_link_libraries(AbletonLinkAllocatorTest PRIVATE ableton_link)
@@ -9874,6 +9889,10 @@ set_tests_properties(ProjectRevIdsTest PROPERTIES
 set_tests_properties(ProvenanceSectionTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ProvenanceVersionTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# ProvenanceValueShapeTest (cluster new-p20-102) is the same shape: a full Engine,
+# save/load/save through Song, no window.
+set_tests_properties(ProvenanceValueShapeTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 IF(LMMS_HAVE_JACK)
 	set_tests_properties(AudioJackPortRestartTest PROPERTIES
@@ -10517,6 +10536,23 @@ if(PYTHON3_EXECUTABLE)
 		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/automation-docs-agree.py)
 	add_test(NAME AutomationDocsAgreeSelfTest
 		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/automation-docs-agree.py
+			--self-test)
+endif()
+
+# Q050-336 (docs lane): the capture docs must agree with AudioAlsa and the record commands. The
+# ALSA backend HAS a capture thread (openCapture/captureLoop, snd_pcm_readi, publishCaptured into
+# AudioInputPath), the bounds are AudioInputPath::MaxChannels (128 capture channels) and
+# MultiTrackRecorder::MaxRoutes (64 record routes), and JACK's capture is stated separately. The
+# gate reads those code constants, the record.input_set/arm_track/input_get_state sources and the
+# pages, so a moved constant or a reverted sentence fails. AlsaCaptureDocsSelfTest is the gate's
+# own red/green control: the old claim back, the sentence or command dropped, a bound drifted,
+# the JACK case merged, the dated correction removed, or a code anchor renamed each fail it.
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME AlsaCaptureDocs
+		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/alsa-capture-docs-agree.py
+			--root ${CMAKE_SOURCE_DIR})
+	add_test(NAME AlsaCaptureDocsSelfTest
+		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/alsa-capture-docs-agree.py
 			--self-test)
 endif()
 

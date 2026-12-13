@@ -590,6 +590,7 @@ include/Midi.h
 include/MidiAlsaRaw.h
 include/MidiAlsaSeq.h
 include/MidiApple.h
+include/MidiAppleFullName.h
 include/MidiCCRackView.h
 include/MidiClient.h
 include/MidiClip.h
@@ -673,6 +674,7 @@ include/MpscQueue.h
 include/MultiTrackRecorder.h
 include/MusicalTime.h
 include/NStateButton.h
+include/NamedPipeWrite.h
 include/NamespaceRegistry.h
 include/NeutralTrack.h
 include/NeutralTrackView.h
@@ -3134,6 +3136,7 @@ tests/src/core/LinkAudioStreamTestParts3.h
 tests/src/core/LinkAudioStreamTestSupport.h
 tests/src/core/LinkPhaseLockTest.cpp
 tests/src/core/LinkRealtimeProbe.h
+tests/src/core/LinkTransportEdgeTest.cpp
 tests/src/core/LinkedClipEditsTest.cpp
 tests/src/core/LinkedClipGroupEditsTest.cpp
 tests/src/core/LinkedModelGroupsTest.cpp
@@ -3146,6 +3149,7 @@ tests/src/core/Lv2MidiHandoffTest.cpp
 tests/src/core/Lv2StateTest.cpp
 tests/src/core/MainCliStartupTest.cpp
 tests/src/core/MallocWatch.h
+tests/src/core/MasteringRunReportTest.cpp
 tests/src/core/MasteringSequenceTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
@@ -3285,6 +3289,7 @@ tests/src/core/ProjectStateTest.cpp
 tests/src/core/ProjectToolsTest.cpp
 tests/src/core/ProjectVersionTest.cpp
 tests/src/core/ProvenanceSectionTest.cpp
+tests/src/core/ProvenanceValueShapeTest.cpp
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/PunchWindowTest.cpp
 tests/src/core/RackMacrosTest.cpp

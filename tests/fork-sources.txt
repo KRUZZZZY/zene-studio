@@ -73,6 +73,16 @@
 # 2026-11-29 (cluster new-p12-261): tests/src/core/ThreadableJobStateTest.cpp is fork-NEW - the regression for a
 # job whose doProcessing() threw staying InProgress, where no later process() call can claim it. Emitted in the
 # sorted source list below; no other entry changed.
+# 2026-11-29 (cluster new-p12-135): include/MidiAppleFullName.h enters the list - the platform-neutral
+# "device:endpoint" formatting that MidiApple::getFullName() used to inline in the Apple-only translation
+# unit, so the portable MIDI test suite can reach it. It is under include/, so the recipe below derives it
+# with no pathspec change; the entry is emitted in the sorted source list and no other entry changed.
+# 2026-11-30 (cluster new-p21-105): include/NamedPipeWrite.h enters the list - the chunked write loop of the
+# Windows control transport (ControlServerWin32::writeAll), portable so a POSIX host can drive it. BUG 6: a
+# chunk that completed with ZERO bytes added nothing to the offset, so the same range was re-offered for
+# ever; the loop is now the part a test drives, and a zero-byte completion ends the write as a stall. It is
+# under include/, so the recipe below derives it with no pathspec change; the entry is emitted in the sorted
+# source list and no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -1287,6 +1297,7 @@ include/McuProtocol.h
 include/McuSurface.h
 include/MenuBarExtras.h
 include/MetronomeOptions.h
+include/MidiAppleFullName.h
 include/MidiClipControllers.h
 include/MidiClock.h
 include/MidiClockMenu.h
@@ -1333,6 +1344,7 @@ include/MpeSynthExpression.h
 include/MpscQueue.h
 include/MultiTrackRecorder.h
 include/MusicalTime.h
+include/NamedPipeWrite.h
 include/NamespaceRegistry.h
 include/NoteBackgroundAudio.h
 include/NoteCanvas.h
@@ -2979,6 +2991,7 @@ tests/src/core/LinkAudioStreamTest.cpp
 tests/src/core/LinkAudioStreamTestSupport.h
 tests/src/core/LinkPhaseLockTest.cpp
 tests/src/core/LinkRealtimeProbe.h
+tests/src/core/LinkTransportEdgeTest.cpp
 tests/src/core/LinkedClipEditsTest.cpp
 tests/src/core/LinkedClipGroupEditsTest.cpp
 tests/src/core/LinkedModelGroupsTest.cpp
@@ -2991,6 +3004,9 @@ tests/src/core/MasteringTestSourceMix.cpp
 # cluster 4056 (BUG 8): the mastering undo reports a removal or write-back it could not
 # complete, instead of answering "undone" over the files it left on disk.
 tests/src/core/MasteringUndoFailureTest.cpp
+# cluster new-p10-74 (2026-11): a completed mastering.run's replaced_count counts the prior .wav
+# files the run actually wrote, not every .wav the output directory held (fork-NEW regression).
+tests/src/core/MasteringRunReportTest.cpp
 tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
@@ -3073,6 +3089,7 @@ tests/src/core/ProjectToolsTest.cpp
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-headless-no-audio-device.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-link-sync.py tests/control-link-interop.py tests/link_sync_evidence.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/control-export-settings.py tests/control-commands-snapshot.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-retro-capture.py tests/control-clock-commands.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-detect-commands.py tests/control-session-api-proof.py ; \
 
 tests/src/core/ProvenanceSectionTest.cpp
+tests/src/core/ProvenanceValueShapeTest.cpp
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/RackMacrosTest.cpp
 tests/src/core/RackTestSupport.h
@@ -4448,3 +4465,6 @@ docs/qwen-fixes-2026-10/cluster-new-p16-192.md
 tests/src/core/MixerCrossfaderPositionTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p22-34.md
 docs/qwen-fixes-2026-10/cluster-new-p9-238.md
+# Q050-336 (R-recording-62): the capture docs must agree with AudioAlsa's capture thread and the
+# record commands' bounds - a docs gate that reads the code constants and the record.* sources.
+tests/alsa-capture-docs-agree.py
