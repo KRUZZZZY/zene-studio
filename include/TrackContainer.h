@@ -29,6 +29,7 @@
 #include <QReadWriteLock>
 #include <QVector>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "Track.h"
@@ -169,6 +170,34 @@ public:
 	void clearVisibilitySets();
 	//! Every track visible and no set active (track.visibility_show_all); \a shown gets the count.
 	void showAllTracks( int * shown );
+
+	/*! Sets one track's view flag by id, under the tracks write lock, so the
+	 *  lookup and the write are atomic against track-list changes and other
+	 *  visibility updates. False (and unchanged) when no track has \a id. */
+	bool setTrackVisibleById( int id, bool visible );
+
+	/*! Restores captured (id, visible) flags and the active set name, under
+	 *  the tracks write lock: the undo half of applyVisibilitySet /
+	 *  showAllTracks, where flags and active name are one recorded action.
+	 *  Tracks with no captured flag keep theirs. */
+	void restoreVisibleFlags( const std::vector<std::pair<int, bool>> & flags,
+		const QString & activeSet );
+
+	//! A snapshot of every track's (id, visible) flag, taken under the read lock.
+	std::vector<std::pair<int, bool>> visibleFlags() const;
+
+#ifdef LMMS_TESTING
+	//! Test seam: the mutex guarding m_tracks and every visibility-flag write.
+	QReadWriteLock & tracksMutexForTest()
+	{
+		return m_tracksMutex;
+	}
+	/*! Test seam: \a probe is called by the visibility mutators while they
+	 *  hold m_tracksMutex, so a test can observe the lock kind held (from a
+	 *  second thread, tryLockForRead succeeds under a read lock and fails
+	 *  under a write lock) with no sleeps or timing. Null in product use. */
+	static void setVisibilityLockProbeForTest( void ( *probe )() );
+#endif
 	//! Writes the sets into \a parent (the project's content element) as ONE
 	//! `<visibilitysets>` element, called by Song::saveProjectFile and only when
 	//! there is at least one set, so a project that never made one re-saves the
