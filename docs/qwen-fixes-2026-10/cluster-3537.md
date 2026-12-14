@@ -150,7 +150,35 @@ untouched.
   writer, one atomic word per entry, acquire/release.
 - **Old projects / saved data?** Unchanged; the slots are transient engine
   state cleared on project change.
-- **Completion check?** Run after the final commit; see below.
+- **Completion check?** Run after the final commit (`submit-1.log`, round 4); no FAIL.
+
+## Round 4: the overflow regression is restored
+
+Round 3 rebuilt `tests/src/core/SessionPlaybackTest.cpp` from the round-2
+commit (`0ab8996a4f`), which predates the train merge, and so dropped
+`aHugeCellStartSaturatesInsteadOfWrapping`. Commit `8ef836270b` ("qa-fix(3537):
+restore overflow regression") put it back. Checked this session:
+
+- `git diff --numstat b0a1ed68b HEAD -- tests/src/core/SessionPlaybackTest.cpp`
+  gives `116 0`: 116 additions and no deletions against the train base.
+- `git diff --stat 5d7a77447a HEAD -- tests/src/core/SessionPlaybackTest.cpp`
+  is empty: the file is identical to its state at the start of round 3. It has
+  641 lines, with the test at line 185 and its `<limits>` include.
+- `./SessionPlaybackTest aHugeCellStartSaturatesInsteadOfWrapping` > `test-2-overflow.log`
+  EXIT=0: PASS.
+
+Round 4 commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/3537.r4/logs`):
+
+| Stage | Command | Exit | Result |
+|---|---|---:|---|
+| Build | `cmake --build build -j4 --target SessionRefusedCellsTest SessionPlaybackTest SessionSchedulerTest SessionFollowTest SessionSceneFollowTest zene > build-1.log 2>&1` | 0 | built |
+| Tests | `cd build/tests && ctest -R '^(SessionRefusedCellsTest\|SessionPlaybackTest\|SessionSchedulerTest\|SessionFollowTest\|SessionSceneFollowTest)$' --output-on-failure > test-1.log 2>&1` | 0 | 5/5 passed |
+| Gates | `python3 .../feature_check.py <worktree> > gates-1.log 2>&1` | 0 | all 8 rows PASS |
+| 4b revert | `git diff 7fdfa73a7f e372354a04 -- src/core > fix.patch; git apply -R fix.patch` (0); `cmake --build build -j4 --target SessionRefusedCellsTest > build-2-revert.log 2>&1` (0); `ctest -R '^SessionRefusedCellsTest$' > test-3-revert.log 2>&1` | 8 | `Totals: 3 passed, 6 failed` |
+| 4b restore | `git apply fix.patch` (0); build `build-3-restored.log` (0); ctest `test-4-restored.log` | 0 | PASS |
+
+The product code is unchanged from round 3; only the test restoration (already
+committed) and this section are new.
 
 ## Other findings
 
@@ -159,7 +187,7 @@ untouched.
   compares that transcript byte for byte.
 - Pre-existing untracked `Testing/` directory left as found.
 
-Delegation: Haiku ran the red build/test (stub), the first green build (it
+Delegation (round 4): Haiku ran the build, the family ctest, the overflow-case run and the gates; I ran the 4b revert and restore myself. Round 3: Haiku ran the red build/test (stub), the first green build (it
 caught the `slots` macro error), the 4b revert run on the old file and the
 reapplied run. I ran the new-file runs and the gates myself after Haiku's
 five starts were spent.
