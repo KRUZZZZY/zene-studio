@@ -123,6 +123,16 @@ struct ScanIpIfAddrs
         for (networkInterface = &interfaces; networkInterface;
              networkInterface = networkInterface->Next)
         {
+          // An adapter that is not operational keeps the addresses configured
+          // for it - a cable that is unplugged, a NIC that is disabled, a VPN
+          // that is down - and those addresses lead nowhere. The posix port
+          // skips the same interfaces (IFF_RUNNING, see
+          // ableton/platforms/posix/ScanIpIfAddrs.hpp) and this scan covers the
+          // active interfaces, so only an operational adapter is reported.
+          if (IfOperStatusUp != networkInterface->OperStatus)
+          {
+            continue;
+          }
           for (IP_ADAPTER_UNICAST_ADDRESS* address =
                  networkInterface->FirstUnicastAddress;
                NULL != address;
@@ -153,6 +163,9 @@ struct ScanIpIfAddrs
         for (networkInterface = &interfaces; networkInterface;
              networkInterface = networkInterface->Next)
         {
+          // No status test here: a name only enters IpInterfaceNames from the
+          // pass above, which skipped every adapter that is not operational, so
+          // such an adapter contributes no IPv6 address either.
           for (IP_ADAPTER_UNICAST_ADDRESS* address =
                  networkInterface->FirstUnicastAddress;
                NULL != address;

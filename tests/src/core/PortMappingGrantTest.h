@@ -1,0 +1,111 @@
+/*
+ * PortMappingGrantTest.h - a gateway's success answer that grants no mapping, for
+ *                          PortMappingCodecTest (0.5.0 F6, cluster new-p14-229)
+ *
+ * Copyright (c) 2026 Zene Studio contributors
+ *
+ * This file is part of LMMS - https://lmms.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this program (see COPYING); if not, write to the
+ * Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
+ * Boston, MA 02110-1301 USA.
+ *
+ */
+
+// Definitions split from PortMappingCodecTest.cpp to keep that file under the per-file length ratchet, as
+// ExportWavDitherInterleavedTest.h is split from ExportWavDitherTest.cpp. They are the fake gateway's answer,
+// with the lease and external port a test injects, and the tests that drive a success answer granting neither.
+
+namespace
+{
+
+QByteArray be16(quint16 value)
+{
+	return be32(value).right(2);
+}
+
+} // namespace
+
+QByteArray PortMappingCodecTest::replyTo(const QByteArray& request) const
+{
+	if (m_mode == Gateway::Silent) { return QByteArray(); }
+	if (request.at(0) == 2) { return m_mode == Gateway::Pcp ? pcpSuccess(request) : hex("00810001000003e8"); }
+	if (request.size() == 2) { return hex("00800000000003e8cb007107"); }  // external 203.0.113.7
+	// A TCP map: external is 40000 for the recorded 41740, and one higher for every port above it.
+	const quint16 internal = (static_cast<quint8>(request.at(4)) << 8) | static_cast<quint8>(request.at(5));
+	const quint16 external = grantedPort(static_cast<quint16>(40000 + internal - 41740));
+	return hex("00820000000003e8") + request.mid(4, 2) + be16(external) + be32(m_grantedLifetime);
+}
+
+//! The external port a success answer names: the recorded one, unless a test injects the one to grant.
+quint16 PortMappingCodecTest::grantedPort(quint16 recorded) const
+{
+	return m_grantedExternalPort >= 0 ? static_cast<quint16>(m_grantedExternalPort) : recorded;
+}
+
+QByteArray PortMappingCodecTest::pcpSuccess(const QByteArray& request) const
+{
+	QByteArray reply = hex("02810000") + be32(m_grantedLifetime) + hex("000003e8") + QByteArray(12, '\0');
+	reply += request.mid(24, 12);                       // the nonce
+	reply += hex("06000000") + request.mid(40, 2);       // protocol, reserved, internal port
+	reply += be16(grantedPort(40001)) + hex("00000000000000000000ffffcb007108");  // 40001 on 203.0.113.8
+	return reply;
+}
+
+//! A success answer that grants a zero lifetime grants the mapping's deletion, not a mapping (RFC 6886 3.3 lets
+//! the gateway shorten the lease to nothing), and PortMapping never renews a zero lease, so reporting it as open
+//! would name a port the router shut. A deletion request (lifetime 0) expects exactly that answer and stays ok.
+void PortMappingCodecTest::pcpZeroLeaseIsNotAMapping()
+{
+	m_mode = Gateway::Pcp;
+	m_grantedLifetime = 0;
+	const MappingResult rejected = runMapper();
+	QVERIFY(!rejected.ok);
+	QVERIFY2(rejected.message.contains(QStringLiteral("zero lifetime")), qPrintable(rejected.message));
+	QVERIFY(rejected.method.isEmpty());  // PCP granted nothing, and NAT-PMP gave the same answer
+
+	m_grantedExternalPort = 0;  // the answer to a delete: lifetime 0 and no port
+	const MappingResult deleted = runMapper(0, 0);
+	QVERIFY2(deleted.ok, qPrintable(deleted.message));
+	QCOMPARE(deleted.method, QStringLiteral("pcp"));
+}
+
+//! The same zero lease over NAT-PMP: the attempt fails there and then instead of being retried or reported open.
+void PortMappingCodecTest::natPmpZeroLeaseIsNotAMapping()
+{
+	m_mode = Gateway::PmpOnly;
+	m_grantedLifetime = 0;
+	const MappingResult result = runMapper();
+	QVERIFY(!result.ok);
+	QVERIFY2(result.message.contains(QStringLiteral("zero lifetime")), qPrintable(result.message));
+	QVERIFY(result.method.isEmpty());
+	QCOMPARE(m_requests.size(), 3);  // PCP refused, address, the map answer: a granted nothing is final
+}
+
+//! A success answer without an external port opens nothing either, on both protocols.
+void PortMappingCodecTest::grantedPortZeroIsNotAMapping()
+{
+	m_mode = Gateway::PmpOnly;
+	m_grantedExternalPort = 0;
+	const MappingResult natPmp = runMapper();
+	QVERIFY(!natPmp.ok);
+	QVERIFY2(natPmp.message.contains(QStringLiteral("external port")), qPrintable(natPmp.message));
+	QVERIFY(natPmp.method.isEmpty());
+
+	m_mode = Gateway::Pcp;
+	const MappingResult pcp = runMapper();
+	QVERIFY(!pcp.ok);
+	QVERIFY2(pcp.message.contains(QStringLiteral("external port")), qPrintable(pcp.message));
+	QVERIFY(pcp.method.isEmpty());
+}
