@@ -30,6 +30,8 @@
  *    - new-p14-313: a still-open note must count against the note cap like a closed one.
  *    - new-p14-315: a format 2 file's independent sequences must not be merged onto one timeline.
  *    - new-p14-316: a note whose start or end does not fit the engine's tick must be refused, not returned.
+ *    - new-p15-215-port: a format 0 file holds ONE multi-channel track, so a format 0 header declaring more must
+ *      be refused instead of merged onto the one timeline (ported from cluster new-p15-215).
  */
 
 #include <QList>
@@ -308,6 +310,35 @@ private slots:
 		QCOMPARE(merged.notes[1].key, 64);
 		QCOMPARE(merged.notes[1].start, 0LL);
 		QCOMPARE(merged.endTick, 24LL);
+	}
+
+	void aFormatZeroFileMustHoldExactlyOneTrack()
+	{
+		// new-p15-215-port: format 0 exists for ONE multi-channel track - every channel's events in a
+		// single track - so a format 0 header declaring two tracks describes a structure the format
+		// does not define. Both tracks were read and merged onto one timeline anyway, which
+		// reported a chord the file never played. Such a file is refused in the header, before any
+		// track is read.
+		const QList<QByteArray> twoTracks{oneNote(60), oneNote(64)};
+		const interchange::SmfNoteRead malformed = interchange::readSmfNotes(smfOfTracks(twoTracks, 0));
+		QVERIFY2(!malformed.ok, "a format 0 file declaring two tracks was accepted and its tracks merged");
+		QVERIFY2(!malformed.error.isEmpty(), "the refusal of a two-track format 0 file names no reason");
+		QVERIFY2(malformed.error.contains(QStringLiteral("format 0")), qPrintable(malformed.error));
+		QVERIFY2(malformed.notes.empty(), "a refused format 0 file still handed back notes");
+
+		// The same two tracks are legitimate in format 1, whose tracks share a tick origin and are
+		// merged by design: the refusal is the format 0 header's track count, not the number of MTrk
+		// chunks a file may carry.
+		const interchange::SmfNoteRead merged = interchange::readSmfNotes(smfOfTracks(twoTracks, 1));
+		QVERIFY2(merged.ok, qPrintable(merged.error));
+		QCOMPARE(static_cast<int>(merged.notes.size()), 2);
+
+		// And a well-formed format 0 file, one track, still reads exactly as before.
+		const interchange::SmfNoteRead single = interchange::readSmfNotes(smf(oneNote(60)));
+		QVERIFY2(single.ok, qPrintable(single.error));
+		QCOMPARE(static_cast<int>(single.notes.size()), 1);
+		QCOMPARE(single.notes[0].key, 60);
+		QCOMPARE(single.notes[0].length, 24LL);
 	}
 };
 

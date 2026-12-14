@@ -295,6 +295,19 @@ bool failWith(SmfNoteRead* read, const QString& message)
 	return false;
 }
 
+//! Format 0 exists for ONE multi-channel track - every channel's events in a single track - so a header that
+//! declares any other track count describes a structure the format does not define, whose tracks have no
+//! relationship to place on one timeline. Reading them anyway merged them as if they played together
+//! (new-p15-215-port). The header is the file's own statement, so this refuses the file before a track is read.
+bool formatZeroHoldsOneTrack(int format, int trackCount, SmfNoteRead* read)
+{
+	if (format != 0 || trackCount == 1) { return true; }
+	failWith(read, QStringLiteral("the MIDI file is format 0 with %1 tracks; a format 0 file holds one "
+		"multi-channel track, so its tracks have no relationship the reader could place on one timeline")
+		.arg(trackCount));
+	return false;
+}
+
 bool readHeader(const QByteArray& bytes, SmfNoteRead* read)
 {
 	if (bytes.size() < HeaderBytes || bytes.left(4) != QByteArrayLiteral("MThd"))
@@ -320,6 +333,9 @@ bool readHeader(const QByteArray& bytes, SmfNoteRead* read)
 	{
 		return failWith(read, QStringLiteral("the MIDI file declares %1 tracks").arg(read->trackCount));
 	}
+	// A format 0 file holds ONE multi-channel track, so any other count is a structure the format does not
+	// define; it is refused here, before a track is read (new-p15-215-port).
+	if (!formatZeroHoldsOneTrack(read->format, read->trackCount, read)) { return false; }
 	if ((read->division & 0x8000) != 0)
 	{
 		return failWith(read, QStringLiteral("the MIDI file counts time in SMPTE frames, not beats, so it cannot be placed on the arranger"));
