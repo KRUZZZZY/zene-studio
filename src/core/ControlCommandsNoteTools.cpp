@@ -186,6 +186,11 @@ ControlResult arpeggiate(const QJsonObject& args)
 		for (tick_t at = 0, i = 0; at < length; at += rate, ++i)
 		{
 			Note step = voices[order[static_cast<std::size_t>(i) % order.size()]];
+			// Luna cluster new-p12-28: a step is a new note, its chord member's pre-quantise
+			// timing (Note::m_unquantisedPos) is not its own - note.restore_timing would move it
+			// back to where that member sat before its first quantise. A ratchet's copies forget
+			// it (ControlCommandsNoteShape.cpp:165), and so does this one.
+			step.forgetTiming();
 			step.setPos(TimePos(start + at));
 			step.setLength(TimePos(std::min(rate, length - at)));
 			clip->addNote(step, false);
@@ -230,6 +235,7 @@ ControlResult flam(const QJsonObject& args)
 	{
 		if (note->pos().getTicks() < offset) { continue; }  // no room before it
 		Note grace = *note;
+		grace.forgetTiming();  // Luna cluster new-p12-28: a new note, not the source's pre-quantise one
 		grace.setPos(TimePos(note->pos().getTicks() - offset));
 		grace.setLength(TimePos(offset));
 		const volume_t sourceVolume = note->getVolume();
@@ -314,6 +320,7 @@ ControlResult repeatNotes(const QJsonObject& args)
 	for (const Note* note : notes)
 	{
 		Note copy = *note;
+		copy.forgetTiming();  // Luna cluster new-p12-28: a copy has no timing of its own to put back
 		for (int i = 1; i <= count; ++i)
 		{
 			copy.setPos(TimePos(note->pos().getTicks() + i * interval));

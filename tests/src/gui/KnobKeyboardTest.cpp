@@ -41,6 +41,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QHelpEvent>
+#include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
 #include <QProcess>
@@ -51,7 +52,13 @@
 #include <QWheelEvent>
 #include <QWheelEvent>
 #include <QWidget>
+#include <QWindow>
 
+#include <cmath>
+#include <limits>
+#include <memory>
+
+#include "AutomatableButton.h"
 #include "AutomatableModel.h"
 #include "BarModelEditor.h"
 #include "ColorChooser.h"
@@ -66,7 +73,9 @@
 #include "Knob.h"
 #include "LcdFloatSpinBox.h"
 #include "LcdSpinBox.h"
+#include "LcdWidget.h"
 #include "LedCheckBox.h"
+#include "LfoController.h"
 #include "TempoSyncBarModelEditor.h"
 #include "TempoSyncKnob.h"
 #include "TempoSyncKnobModel.h"
@@ -149,6 +158,50 @@ public:
 private:
 	QList<QLayoutItem*> m_items;
 };
+
+//! A real LFO controller, with its six models reachable for the dialog's binding checks. They are
+//! protected, so a subclass reaches them without an access-specifier #define.
+class ProbeLfoController : public LfoController
+{
+public:
+	using LfoController::LfoController;
+
+	QList<Model*> models()
+	{
+		return {&m_baseModel, &m_speedModel, &m_amountModel, &m_phaseModel, &m_waveModel, &m_multiplierModel};
+	}
+};
+
+//! The dialog's controls are protected for the same reason: the binding check reads them here.
+class ProbeLfoControllerDialog : public LfoControllerDialog
+{
+public:
+	using LfoControllerDialog::LfoControllerDialog;
+
+	LfoController* lfoForTest() { return m_lfo; }
+	LfoController* castForTest() { return castModel<LfoController>(); }
+
+	//! The six controls modelChanged() binds, in its order.
+	QList<Model*> boundModels() const
+	{
+		return {m_baseKnob->model(), m_speedKnob->model(), m_amountKnob->model(),
+			m_phaseKnob->model(), m_waveBtnGrp->model(), m_multiplierBtnGrp->model()};
+	}
+};
+
+//! One field of an LCD float, told apart by the digit count it was made with: the whole number
+//! (4 digits in the cases below) and the fraction (3) are two LcdWidgets inside the control.
+LcdWidget* lcdField(LcdFloatSpinBox& spinBox, int digits)
+{
+	for (LcdWidget* field : spinBox.findChildren<LcdWidget*>())
+	{
+		if (field->numDigits() == digits) { return field; }
+	}
+	return nullptr;
+}
+
+//! The no-number text a field shows for a value no int can hold.
+QString noNumberText() { return QStringLiteral("---"); }
 
 } // namespace
 
@@ -275,6 +328,79 @@ private slots:
 
 		model.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
 		QCOMPARE(editor.syncDescription(), QStringLiteral("Synced to Quarter Note"));
+	}
+
+	//! cluster new-p21-214: LfoControllerDialog::modelChanged() dereferenced the result of
+	//! castModel<LfoController>() at once, for every knob and button group. ModelView::setModel()
+	//! calls modelChanged() for whatever it is handed, so a detached model crashed the dialog.
+	//! The shipped construction still binds all six controls to the controller's own models.
+	void anLfoControllerDialogBindsEveryControlOfItsController()
+	{
+		ProbeLfoController lfo(nullptr);
+		std::unique_ptr<ControllerDialog> shipped(lfo.createDialog(nullptr));
+		QVERIFY2(shipped != nullptr, "the LFO controller created no dialog");
+		QVERIFY2(qobject_cast<LfoControllerDialog*>(shipped.get()) != nullptr,
+			"an LFO controller no longer creates an LFO dialog");
+		QCOMPARE(shipped->model(), static_cast<Model*>(&lfo));
+
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+		QCOMPARE(dialog.lfoForTest(), static_cast<LfoController*>(&lfo));
+		QCOMPARE(dialog.castForTest(), static_cast<LfoController*>(&lfo));
+		QCOMPARE(dialog.boundModels(), lfo.models());
+	}
+
+	//! Failure path: a detached model (ModelView::setModel(nullptr)) crashed in modelChanged().
+	void anLfoControllerDialogSurvivesADetachedModel()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+
+		dialog.setModel(nullptr);
+
+		QCOMPARE(dialog.model(), static_cast<Model*>(nullptr));
+		QVERIFY(dialog.lfoForTest() == nullptr);
+		QVERIFY(dialog.castForTest() == nullptr);
+	}
+
+	//! The base class's own detach installs a default-constructed Model, which is not an LFO
+	//! controller either: castModel() returns null for it, and nothing may dereference it.
+	void anLfoControllerDialogSurvivesUnsetModel()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+
+		dialog.unsetModel();
+
+		QVERIFY(dialog.model() != nullptr);
+		QVERIFY(dialog.castForTest() == nullptr);
+		QVERIFY(dialog.lfoForTest() == nullptr);
+	}
+
+	//! Exhaustion of the accepted type: a foreign model is refused, not dereferenced as an LFO.
+	void anLfoControllerDialogRefusesAForeignModel()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+		FloatModel foreign(0.0f, 0.0f, 1.0f, 0.01f, nullptr, QStringLiteral("foreign model"));
+
+		dialog.setModel(&foreign);
+
+		QCOMPARE(dialog.model(), static_cast<Model*>(&foreign));
+		QVERIFY(dialog.castForTest() == nullptr);
+		QVERIFY(dialog.lfoForTest() == nullptr);
+	}
+
+	//! Reconfiguration: re-attaching the controller after a detach binds every control again.
+	void anLfoControllerDialogBindsAgainWhenTheControllerComesBack()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+
+		dialog.setModel(nullptr);
+		dialog.setModel(&lfo);
+
+		QCOMPARE(dialog.lfoForTest(), static_cast<LfoController*>(&lfo));
+		QCOMPARE(dialog.boundModels(), lfo.models());
 	}
 
 	void barModelEditorStoresItsFixedVerticalPolicy()
@@ -488,6 +614,142 @@ private slots:
 		QCoreApplication::sendEvent(&floatLcd, &floatWheel);
 		QCOMPARE(floatModel.value(), 50.f);
 		QVERIFY(!floatWheel.isAccepted());
+	}
+
+	//! An LCD float shows the whole and the fractional part of a value it can name, a negative
+	//! fraction included: -0.5 is the whole "-0" and the fraction "500", not "0" and "500".
+	void lcdFloatShowsWholeAndFractionalParts()
+	{
+		FloatModel model(12.f, -1000.f, 1000.f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&model);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+
+		model.setValue(12.375f);
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("12"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("375"));
+
+		model.setValue(-0.5f);
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-0"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("500"));
+	}
+
+	//! A value no int can hold - a NaN, an infinity, or a number past the int range - has no
+	//! defined float-to-int conversion. update() used to cast it anyway (cluster new-p16-99), so
+	//! the field painted whatever the undefined conversion left behind. It now shows the
+	//! no-number text, and a later value shows as usual.
+	void lcdFloatShowsNoNumberInsteadOfCastingUnrepresentableValues()
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float inf = std::numeric_limits<float>::infinity();
+		FloatModel model(1.f, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&model);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+
+		for (const float value : {nan, inf, -inf, 1e10f, -1e10f, 2147483648.f})
+		{
+			model.setValue(value);
+			QVERIFY2(whole->displayTextForTest() == noNumberText(),
+				qPrintable(QStringLiteral("the whole field shows '%1' for %2 Hz, not the no-number text")
+					.arg(whole->displayTextForTest()).arg(value)));
+			QVERIFY2(fraction->displayTextForTest() == noNumberText(),
+				qPrintable(QStringLiteral("the fraction field shows '%1' for %2 Hz, not the no-number text")
+					.arg(fraction->displayTextForTest()).arg(value)));
+		}
+
+		model.setValue(7.25f);  // the field is not stuck on the no-number text
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("7"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("250"));
+	}
+
+	//! The same rule at the field's own float entry point, which update() calls: a value it cannot
+	//! show is drawn as the no-number text; the int entry point and ordinary floats are unchanged.
+	void lcdFieldRefusesToCastAFloatItCannotShow()
+	{
+		LcdWidget field(3, nullptr);
+
+		field.setValue(2.5f);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("2"));
+		field.setValue(-3.5f);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("-3"));
+
+		for (const float value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+				-std::numeric_limits<float>::infinity(), 1e12f, -1e12f})
+		{
+			field.setValue(value);
+			QVERIFY2(field.displayTextForTest() == noNumberText(),
+				qPrintable(QStringLiteral("the field shows '%1' for %2, not the no-number text")
+					.arg(field.displayTextForTest()).arg(value)));
+		}
+
+		field.setValue(42);  // the int entry point is untouched
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("42"));
+		field.setValue(7.5f);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("7"));
+	}
+
+	//! A control whose model is replaced - one holding NaN, then one holding a number - shows the
+	//! new model's value: the no-number state is not sticky.
+	void lcdFloatFollowsAModelThatChanges()
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		FloatModel nonFinite(nan, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		FloatModel finite(3.75f, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&nonFinite);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+		QCOMPARE(fraction->displayTextForTest(), noNumberText());
+
+		spinBox.setModel(&finite);
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("3"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("750"));
+		QCOMPARE(finite.value(), 3.75f);  // the field never writes the model back
+	}
+
+	//! The lower end of the int range IS representable: -2^31 is INT_MIN, so the field shows that
+	//! number. The next float below it and 2^31 have no int at all and show the no-number text.
+	void lcdFloatShowsTheLowestRepresentableInteger()
+	{
+		const float lowest = -2147483648.f;  // exactly INT_MIN
+		const float belowLowest = std::nextafter(lowest, -std::numeric_limits<float>::infinity());
+		QVERIFY(belowLowest < lowest);
+		FloatModel model(lowest, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&model);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-2147483648"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("000"));
+
+		model.setValue(belowLowest);
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+		QCOMPARE(fraction->displayTextForTest(), noNumberText());
+
+		model.setValue(2147483648.f);  // 2^31 is NOT representable
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+
+		model.setValue(lowest);  // and the number comes back
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-2147483648"));
+
+		LcdWidget field(3, nullptr);  // the field's own float entry point agrees
+		field.setValue(lowest);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("-2147483648"));
+		field.setValue(belowLowest);
+		QCOMPARE(field.displayTextForTest(), noNumberText());
 	}
 
 	void aComboBoxStepsLikeAList()
@@ -815,6 +1077,70 @@ private slots:
 		textFloat.setSource(&replacement);
 		QCOMPARE(textFloat.source(), &replacement);
 	}
+
+	//! A fader's value readout must sit above the window the fader is in: the float is one shared widget parented
+	//! to the main window, so a fader in a popped-out Mixer window must retarget it or the readout hides behind it.
+	void simpleTextFloatShowsAboveTheWindowOfItsSource()
+	{
+		QWidget mainWindow;
+		mainWindow.show();
+		QWidget popOut;  // a separate top-level window, as a popped-out Mixer is
+		popOut.show();
+		QVERIFY(mainWindow.windowHandle() != nullptr);
+		QVERIFY(popOut.windowHandle() != nullptr);
+
+		SimpleTextFloat textFloat;
+		textFloat.setParent(&mainWindow, Qt::ToolTip);
+		auto* sourceInPopOut = new QWidget(&popOut);
+		textFloat.setSource(sourceInPopOut);
+		textFloat.show();
+		QVERIFY(textFloat.windowHandle() != nullptr);
+		QCOMPARE(textFloat.windowHandle()->transientParent(), popOut.windowHandle());
+
+		// Moving to a source in the other window follows it back.
+		auto* sourceInMain = new QWidget(&mainWindow);
+		textFloat.hide();
+		textFloat.setSource(sourceInMain);
+		textFloat.show();
+		QCOMPARE(textFloat.windowHandle()->transientParent(), mainWindow.windowHandle());
+	}
+
+	//! Dragging a real fader in a popped-out window reads its value out, changing with the drag, in the float that
+	//! stacks above that window.
+	void aFaderDragReadsOutAboveItsOwnWindow()
+	{
+		FloatModel level(0.5f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Level"));
+		QWidget popOut;
+		popOut.resize(260, 260);
+		auto* fader = new Fader(&level, QStringLiteral("Volume"), &popOut);
+		fader->move(40, 20);
+		popOut.show();
+
+		QTest::mousePress(fader, Qt::LeftButton, Qt::NoModifier, QPoint(10, 90));
+		SimpleTextFloat* readout = visibleTextFloat();
+		QVERIFY(readout != nullptr);
+		QCOMPARE(readout->windowHandle()->transientParent(), popOut.windowHandle());
+		const QString atFirst = readoutText(readout);
+
+		QTest::mouseMove(fader, QPoint(10, 30));
+		QVERIFY(readoutText(readout) != atFirst);
+
+		QTest::mouseRelease(fader, Qt::LeftButton, Qt::NoModifier, QPoint(10, 30));
+		QVERIFY(!readout->isVisible());
+	}
+
+private:
+	static SimpleTextFloat* visibleTextFloat()
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<SimpleTextFloat*>(widget);
+			if (candidate != nullptr && candidate->isVisible()) { return candidate; }
+		}
+		return nullptr;
+	}
+
+	static QString readoutText(SimpleTextFloat* readout) { return readout->findChild<QLabel*>()->text(); }
 };
 
 QTEST_MAIN(KnobKeyboardTest)

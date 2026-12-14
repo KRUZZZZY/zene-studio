@@ -42,7 +42,8 @@ namespace interchange
 QString tempoRefusal(const DawProjectModel& model);
 
 //! A time signature or metre point the engine cannot read back: a numerator
-//! outside the reader's 1..32, or a denominator that is not a power of two.
+//! outside the reader's 1..32, or a denominator that is not one the engine's
+//! meter uses (a power of two up to TempoMapLargestDenominator).
 QString meterRefusal(const DawProjectModel& model);
 
 //! A note whose channel, key, velocity or release velocity the reader would

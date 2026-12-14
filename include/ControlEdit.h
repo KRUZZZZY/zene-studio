@@ -155,6 +155,8 @@ LMMS_EXPORT void removeTrack(Track* track);
 
 //! 0.5.0 L03 (WF-074): whether @a track's record route is armed (track.set_arm), for the header's arm button.
 LMMS_EXPORT bool trackRecordArmed(const Track* track);
+//! The input channel the route @a track armed records, or -1 when the track is not record-armed.
+LMMS_EXPORT int trackRecordInputChannel(const Track* track);
 
 //! Captures \a track's own serialized state as XML, for the inverse of
 //! track.remove. False when the XML would exceed \a maxChars: a TRUNCATED

@@ -198,6 +198,68 @@ void rewriteDrumsChannel(const QString& file, const QString& volume, const QStri
 	out.write(doc.toByteArray());
 }
 
+//! The plain .mmp at @a file as a document, for a test that rewrites one thing in it (empty when it does not parse).
+QDomDocument projectAt(const QString& file)
+{
+	QFile in(file);
+	QDomDocument doc;
+	if (in.open(QIODevice::ReadOnly)) { doc.setContent(&in); }
+	return doc;
+}
+
+//! Writes @a doc back to the plain .mmp at @a file.
+void saveProjectAt(const QString& file, const QDomDocument& doc)
+{
+	QFile out(file);
+	if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return; }
+	out.write(doc.toByteArray());
+}
+
+//! The 'mixch' the saved <track> called @a name holds in the plain .mmp at @a file - its attribute, or the element an
+//! automated model is saved as (-1: no such track, or no number). Reads the file itself, so it says what a copy of the
+//! track carries whatever the transplant code makes of it.
+int savedMixchOf(const QString& file, const QString& name)
+{
+	const QDomDocument doc = projectAt(file);
+	const QDomNodeList tracks = doc.elementsByTagName(QStringLiteral("track"));
+	for (int i = 0; i < tracks.size(); ++i)
+	{
+		const QDomElement track = tracks.at(i).toElement();
+		if (track.attribute(QStringLiteral("name")) != name) { continue; }
+		for (QDomElement settings = track.firstChildElement(); !settings.isNull(); settings = settings.nextSiblingElement())
+		{
+			const QDomElement element = settings.firstChildElement(QStringLiteral("mixch"));
+			const QString text = element.isNull() ? settings.attribute(QStringLiteral("mixch"))
+				: element.attribute(QStringLiteral("value"));
+			bool ok = false;
+			const int num = text.toInt(&ok);
+			if (ok) { return num; }
+		}
+	}
+	return -1;
+}
+
+//! Saves the channel of the <track> called @a name as an element rather than an attribute, as an automated model is.
+bool moveMixchToElement(QDomDocument& doc, const QString& name)
+{
+	const QDomNodeList tracks = doc.elementsByTagName(QStringLiteral("track"));
+	for (int i = 0; i < tracks.size(); ++i)
+	{
+		QDomElement track = tracks.at(i).toElement();
+		if (track.attribute(QStringLiteral("name")) != name) { continue; }
+		QDomElement settings = track.firstChildElement();
+		if (settings.isNull() || !settings.hasAttribute(QStringLiteral("mixch"))) { return false; }
+		QDomElement element = doc.createElement(QStringLiteral("mixch"));
+		// A saved automated model carries its journal id; without one the loader takes the element for a plug-in name.
+		element.setAttribute(QStringLiteral("id"), 1);
+		element.setAttribute(QStringLiteral("value"), settings.attribute(QStringLiteral("mixch")));
+		settings.removeAttribute(QStringLiteral("mixch"));
+		settings.appendChild(element);
+		return true;
+	}
+	return false;
+}
+
 //! @a actual, or @a expected itself when they are within 1e-4 (so a QCOMPARE on the result reports the actual value when it is off).
 double withinTolerance(double actual, double expected)
 {
@@ -426,6 +488,32 @@ private slots:
 		QVERIFY(stateOf(Ghost).isEmpty());
 	}
 
+	//! Two source channels of one name are two needs: the second is not folded into the channel made for the first.
+	void sameNamedSourceChannelsStayApart()
+	{
+		const QString file = m_dir.filePath(QStringLiteral("twins.mmp")), twin = QStringLiteral("Twin");
+		const QString low = addChannel(twin), high = addChannel(twin);
+		QVERIFY(ok(QStringLiteral("mixer.set_volume"), {{QStringLiteral("channel"), low}, {QStringLiteral("volume"), 0.5}}));
+		QVERIFY(ok(QStringLiteral("mixer.set_volume"), {{QStringLiteral("channel"), high}, {QStringLiteral("volume"), 0.25}}));
+		addTrack(Track::Type::Instrument, Lead, low);
+		addTrack(Track::Type::Instrument, Keys, high);
+		QVERIFY(Engine::getSong()->saveProjectFile(file));
+		Engine::getSong()->clearProject();
+		const auto volumeOf = [](const QString& name) { Track* t = trackNamed(name); return t == nullptr ? -1.f : Engine::mixer()->mixerChannel(t->mixerChannelModel()->value())->m_volumeModel.value(); };
+		const ControlResult imported = run(QStringLiteral("project.import_tracks"), {{QStringLiteral("path"), file}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("created_channels")).toArray().size(), 2);
+		QCOMPARE(volumeOf(Lead), 0.5f);
+		QCOMPARE(volumeOf(Keys), 0.25f);
+		QVERIFY(ok(QStringLiteral("control.undo")) && ok(QStringLiteral("control.redo")));  // the redo builds them apart again
+		QCOMPARE(volumeOf(Keys), 0.25f);
+		QVERIFY(ok(QStringLiteral("control.undo")));
+		addChannel(twin);  // a channel this project already has under that name is still reused, as it is, by both
+		QVERIFY(ok(QStringLiteral("project.import_tracks"), {{QStringLiteral("path"), file}}));
+		QCOMPARE(volumeOf(Lead), 1.f);
+		QCOMPARE(volumeOf(Keys), 1.f);
+	}
+
 	//! A malformed volume or pan on an imported channel falls back to the defaults (1.0 and 0.0), whether an attribute or a child element.
 	void malformedImportedChannelValuesFallBackToTheDefaults()
 	{
@@ -442,6 +530,63 @@ private slots:
 		expectImportedChannelState(file, 0.5, 0.25);
 		rewriteDrumsChannel(file, QStringLiteral("loud"), QStringLiteral("sideways"), true);
 		expectImportedChannelState(file, 1.0, 0.0);
+	}
+
+	//! A source channel that cannot be described (here: it has no name) transplants no channel: its track plays into
+	//! the master, never into the channel with the source's NUMBER, which in this project is somebody else's.
+	void anUndescribedSourceChannelLeavesItsTrackOnTheMaster()
+	{
+		const QString file = m_dir.filePath(QStringLiteral("unnamed.mmp"));
+		buildSource(file);  // channel 1 is "Drums Bus" (the Drums track), channel 2 is "Keys"; the song is emptied
+		QDomDocument doc = projectAt(file);
+		QDomElement drums = mixerChannelNamed(doc, DrumsBus);
+		QVERIFY(!drums.isNull());
+		drums.removeAttribute(QStringLiteral("name"));
+		saveProjectAt(file, doc);
+		QCOMPARE(savedMixchOf(file, QStringLiteral("Drums")), 1);  // the track still names the source's channel 1
+		addChannel(QStringLiteral("Alpha"));  // this project's channel 1
+		const ControlResult imported = run(QStringLiteral("project.import_tracks"),
+			{{QStringLiteral("path"), file}, {QStringLiteral("tracks"), QJsonArray{0}}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("created_channels")).toArray().size(), 0);
+		QCOMPARE(channelOf(QStringLiteral("Drums")), QStringLiteral("Master"));
+	}
+
+	//! The same, when the source track's channel model is saved as an element (an automated one): the element's number
+	//! is the one the engine reads, so it must not survive a transplant that resolves no channel either.
+	void anAutomatedSourceChannelIsNotKeptByItsNumber()
+	{
+		const QString file = m_dir.filePath(QStringLiteral("automated.mmp"));
+		buildSource(file);
+		QDomDocument doc = projectAt(file);
+		QDomElement drums = mixerChannelNamed(doc, DrumsBus);
+		QVERIFY(!drums.isNull());
+		drums.removeAttribute(QStringLiteral("name"));
+		QVERIFY(moveMixchToElement(doc, QStringLiteral("Drums")));
+		saveProjectAt(file, doc);
+		QCOMPARE(savedMixchOf(file, QStringLiteral("Drums")), 1);  // the track still names the source's channel 1
+		addChannel(QStringLiteral("Alpha"));  // this project's channel 1
+		const ControlResult imported = run(QStringLiteral("project.import_tracks"),
+			{{QStringLiteral("path"), file}, {QStringLiteral("tracks"), QJsonArray{0}}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("created_channels")).toArray().size(), 0);
+		QCOMPARE(channelOf(QStringLiteral("Drums")), QStringLiteral("Master"));
+	}
+
+	void anAutomatedSourceChannelWithANameIsTransplanted()
+	{
+		const QString file = m_dir.filePath(QStringLiteral("automated-named.mmp"));
+		buildSource(file);
+		QDomDocument doc = projectAt(file);
+		QVERIFY(moveMixchToElement(doc, QStringLiteral("Drums")));
+		saveProjectAt(file, doc);
+		QCOMPARE(savedMixchOf(file, QStringLiteral("Drums")), 1);
+		addChannel(QStringLiteral("Alpha"));
+		const ControlResult imported = run(QStringLiteral("project.import_tracks"),
+			{{QStringLiteral("path"), file}, {QStringLiteral("tracks"), QJsonArray{0}}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("created_channels")).toArray().size(), 1);
+		QCOMPARE(channelOf(QStringLiteral("Drums")), DrumsBus);
 	}
 
 private:

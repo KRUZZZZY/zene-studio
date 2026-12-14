@@ -62,7 +62,7 @@ using namespace modtest;
 namespace
 {
 
-ModulationLayer& layer() { return Engine::getSong()->modulationLayer().layer(); }
+const ModulationLayer& layer() { return Engine::getSong()->modulationLayer().layer(); }
 const ModulationRuntime& runtime() { return Engine::getSong()->modulationLayer().runtime(); }
 
 QJsonObject targetArgs(const QString& modulator, const char* parameter, double depth)
@@ -73,6 +73,13 @@ QJsonObject targetArgs(const QString& modulator, const char* parameter, double d
 		{QStringLiteral("effect"), 0},
 		{QStringLiteral("parameter"), QString::fromLatin1(parameter)},
 		{QStringLiteral("depth"), depth}};
+}
+
+//! Cluster new-p16-41: @a args are refused as invalid - the shape a non-finite
+//! value must take, so that it is never stored and never reaches the runtime.
+bool refusedNaN(const QString& id, const QJsonObject& args)
+{
+	return run(id, args).errorKind == ControlErrorKind::InvalidArgs;
 }
 
 const control::ReversibilityEntry* contractRow(const QString& id)
@@ -160,6 +167,41 @@ private slots:
 		QCOMPARE(state.value(QStringLiteral("modulators")).toArray().size(), 0);
 		QCOMPARE(state.value(QStringLiteral("max_modulators")).toInt(),
 			ModulationLayer::MaxModulators);
+	}
+
+	//! Every successful edit of the modulation layer dirties the project, so closing without a
+	//! manual save prompts instead of losing the modulation (new-p8-45). Each step starts from a
+	//! clean project and must leave it modified; a refused edit must leave it clean.
+	void everyModulatorEditMarksTheProjectModified()
+	{
+		Song* const song = Engine::getSong();
+		const auto clean = [song]() { song->noteProjectSaved(song->projectFileName()); };
+		const auto step = [&clean, song](const QString& command, const QJsonObject& args) {
+			clean();
+			QVERIFY2(!song->isModified(), "could not mark the project clean");
+			const ControlResult result = run(command, args);
+			QVERIFY2(result.ok, qPrintable(command + QStringLiteral(": ") + result.errorMessage));
+			QVERIFY2(song->isModified(), qPrintable(command + QStringLiteral(" left the project clean")));
+		};
+
+		step(QStringLiteral("modulator.create"), {{QStringLiteral("name"), QStringLiteral("Dirty")}});
+		const QString id = QStringLiteral("modulator-0");
+		step(QStringLiteral("modulator.rate_set"), {{QStringLiteral("modulator"), id}, {QStringLiteral("rate"), 2.0}});
+		step(QStringLiteral("modulator.target_set"), targetArgs(id, "Gain", 0.25));
+		step(QStringLiteral("modulator.depth_set"),
+			{{QStringLiteral("modulator"), id}, {QStringLiteral("target"), 0}, {QStringLiteral("depth"), 0.5}});
+		step(QStringLiteral("modulator.per_sample_set"),
+			{{QStringLiteral("modulator"), id}, {QStringLiteral("target"), 0}, {QStringLiteral("per_sample"), true}});
+		step(QStringLiteral("modulator.target_remove"),
+			{{QStringLiteral("modulator"), id}, {QStringLiteral("target"), 0}});
+		step(QStringLiteral("modulator.remove"), {{QStringLiteral("modulator"), id}});
+
+		// A refused edit changes nothing, so it must not dirty the project.
+		clean();
+		const ControlResult refused = run(QStringLiteral("modulator.remove"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-9")}});
+		QVERIFY(!refused.ok);
+		QVERIFY(!song->isModified());
 	}
 
 	//! THE LOAD-BEARING CASE: create, bind, drive a block, undo - twice, so a
@@ -509,6 +551,79 @@ private slots:
 			targetArgs(QStringLiteral("modulator-0"), "Panning", -1.0)).ok);
 		QCOMPARE(layer().modulator(0)->routes[0].depth, 1.0f);
 		QCOMPARE(layer().modulator(0)->routes[1].depth, -1.0f);
+	}
+
+	//! Cluster new-p16-41: a non-finite rate or phase is refused by the command,
+	//! so no NaN reaches the stored source the audio thread's LFO evaluates.
+	void nonFiniteSourceIsRefused()
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Kept")}}).ok);
+		const ModulatorSource before = layer().modulator(0)->source;
+		QVERIFY(refusedNaN(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("NaN rate")}, {QStringLiteral("rate"), nan}}));
+		QVERIFY(refusedNaN(QStringLiteral("modulator.rate_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("rate"), nan}}));
+		QVERIFY(refusedNaN(QStringLiteral("modulator.rate_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("phase"), nan}}));
+		QCOMPARE(layer().modulatorCount(), 1);
+		QCOMPARE(layer().modulator(0)->source.rateHz, before.rateHz);
+		QCOMPARE(layer().modulator(0)->source.phase, before.phase);
+	}
+
+	//! The rack depth siblings: a NaN depth is refused before a route is built or
+	//! a bound route is edited, so the stored and published depth stay finite.
+	void nonFiniteDepthIsRefused()
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Kept")}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25)).ok);
+		QVERIFY(refusedNaN(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Panning", nan)));
+		QVERIFY(refusedNaN(QStringLiteral("modulator.depth_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("target"), 0}, {QStringLiteral("depth"), nan}}));
+		QCOMPARE(layer().modulator(0)->routeCount(), 1);
+		QCOMPARE(runtime().entries[0].depth, 0.25f);
+	}
+
+	//! The instrument sibling, separated from the rack one: the refusal must be
+	//! the DEPTH refusal, not the unrelated "parameter does not resolve" error
+	//! the same call returns for an unavailable name. The second call is the
+	//! control - the same unavailable parameter with a finite depth fails for
+	//! the parameter instead, so only the first call's 'depth' message can come
+	//! from the depth guard.
+	void nonFiniteInstrumentDepthIsRefused()
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Kept")}}).ok);
+		const ControlResult track = run(QStringLiteral("track.add"),
+			{{QStringLiteral("type"), QStringLiteral("instrument")}});
+		QVERIFY2(track.ok, qPrintable(track.errorMessage));
+		const QString target = track.result.value(QStringLiteral("track")).toString();
+		const ControlResult refused = run(QStringLiteral("modulator.instrument_target_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("target"), target},
+				{QStringLiteral("parameter"), QStringLiteral("Unavailable")},
+				{QStringLiteral("depth"), nan}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("'depth'")),
+			qPrintable(refused.errorMessage));
+		const ControlResult unresolved = run(QStringLiteral("modulator.instrument_target_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("target"), target},
+				{QStringLiteral("parameter"), QStringLiteral("Unavailable")},
+				{QStringLiteral("depth"), 0.5}});
+		QCOMPARE(unresolved.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(!unresolved.errorMessage.contains(QStringLiteral("'depth'")),
+			qPrintable(unresolved.errorMessage));
+		QCOMPARE(layer().modulator(0)->routeCount(), 0);
 	}
 
 	//! Cluster 4802: replay the reported target_remove inverse against the same

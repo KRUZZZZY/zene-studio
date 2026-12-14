@@ -1,5 +1,5 @@
 /*
- * PluginQuarantineMenuTest.cpp - Edit > Plugin Quarantine adds and releases a quarantined file
+ * PluginQuarantineMenuTest.cpp - Edit > Plugin Quarantine opens the quarantine list dialog
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -23,18 +23,24 @@
  */
 
 /*! Over a throwaway scan-cache file (LMMS_PLUGIN_SCAN_CACHE, set before the engine starts, so the
- *  edits are persistent - the commands refuse an in-memory cache): Quarantine a Plugin File...
- *  adds the picked file (a cancelled pick adds nothing), the rebuilt submenu offers Release for
- *  it with the path and reason as its tooltip, Release takes it off, and a file that is gone is
- *  marked so. The counts line is pinned. */
+ *  edits are persistent - the commands refuse an in-memory cache): Edit > Plugin Quarantine is an
+ *  ACTION that opens the quarantine list DIALOG - not a submenu (the finding: a sweep opened the
+ *  Edit entry and no panel or dialog opened). The dialog's list holds one row per quarantined file
+ *  (its tooltip is the reason, and a file that is gone says so), states "No plugins are
+ *  quarantined." when the list is empty, and carries Quarantine a Plugin File... (the file from a
+ *  picker), Release (the selected row) and Rescan Plugins. The counts line is pinned. */
 
 #include <QtTest>
 
 #include <QAction>
+#include <QDialog>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
+#include <QListWidget>
 #include <QMenu>
+#include <QPushButton>
 #include <QTemporaryDir>
 
 #include "ConfigManager.h"
@@ -59,13 +65,48 @@ QStringList quarantined()
 	return paths;
 }
 
-QAction* item(QMenu* menu, const QString& text)
+QAction* editEntry(QMenu& parent)
 {
-	for (QAction* action : menu->actions())
+	for (QAction* action : parent.actions())
 	{
-		if (action->text() == text) { return action; }
+		if (action->text().startsWith(QStringLiteral("Plugin Quarantine"))) { return action; }
 	}
 	return nullptr;
+}
+
+QDialog* quarantineDialog(QMenu& parent)
+{
+	return parent.findChild<QDialog*>(QStringLiteral("PluginQuarantineDialog"));
+}
+
+QDialog* openQuarantineDialog(QMenu& parent)
+{
+	QAction* entry = editEntry(parent);
+	if (entry == nullptr) { return nullptr; }
+	entry->trigger();
+	return quarantineDialog(parent);
+}
+
+QListWidget* rowsOf(QDialog* dialog)
+{
+	return dialog == nullptr ? nullptr : dialog->findChild<QListWidget*>(QStringLiteral("quarantineList"));
+}
+
+QLabel* labelOf(QDialog* dialog, const char* name)
+{
+	return dialog == nullptr ? nullptr : dialog->findChild<QLabel*>(QLatin1String(name));
+}
+
+QPushButton* buttonOf(QDialog* dialog, const char* name)
+{
+	return dialog == nullptr ? nullptr : dialog->findChild<QPushButton*>(QLatin1String(name));
+}
+
+void writeFile(const QString& path)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly)) { return; }
+	file.write("not really a plugin");
 }
 
 } // namespace
@@ -99,53 +140,130 @@ private slots:
 			QStringLiteral("12 files in the scan cache, 2 quarantined"));
 	}
 
-	void aFileIsQuarantinedAndReleasedFromTheMenu()
+	// THE FINDING: the Edit entry is an action that opens a dialog, not a submenu that reports a status line.
+	void theEditEntryOpensTheQuarantineDialog()
+	{
+		QMenu parent;
+		addPluginQuarantineMenu(&parent);
+		QCOMPARE(parent.actions().size(), 1);
+		QAction* entry = editEntry(parent);
+		QVERIFY2(entry != nullptr, "Edit has a Plugin Quarantine entry");
+		QVERIFY2(entry->menu() == nullptr, "Edit > Plugin Quarantine must not open a submenu");
+		QVERIFY(quarantineDialog(parent) == nullptr);
+		entry->trigger();
+		QDialog* dialog = quarantineDialog(parent);
+		QVERIFY2(dialog != nullptr, "Edit > Plugin Quarantine must open a panel or dialog");
+		QVERIFY(dialog->isVisible());
+		QCOMPARE(dialog->windowTitle(), QStringLiteral("Plugin Quarantine"));
+		QLabel* status = labelOf(dialog, "quarantineStatus");
+		QVERIFY(status != nullptr);
+		QVERIFY(status->text().endsWith(QStringLiteral("0 quarantined")));
+		dialog->close();
+	}
+
+	void theDialogSaysNoPluginIsQuarantined()
+	{
+		QMenu parent;
+		addPluginQuarantineMenu(&parent);
+		QDialog* dialog = openQuarantineDialog(parent);
+		QVERIFY(dialog != nullptr);
+		QListWidget* list = rowsOf(dialog);
+		QVERIFY(list != nullptr);
+		QCOMPARE(list->count(), 0);
+		QVERIFY2(!list->isVisible(), "an empty list is hidden");
+		QLabel* empty = labelOf(dialog, "quarantineEmpty");
+		QVERIFY(empty != nullptr);
+		QVERIFY2(empty->isVisible(), "the dialog must state that no plugin is quarantined");
+		QCOMPARE(empty->text(), QStringLiteral("No plugins are quarantined."));
+		dialog->close();
+	}
+
+	void aPickedFileIsQuarantinedFromTheDialog()
 	{
 		const QString plugin = m_home.filePath(QStringLiteral("libcrashy.so"));
-		{
-			QFile file(plugin);
-			QVERIFY(file.open(QIODevice::WriteOnly));
-			file.write("not really a plugin");
-		}
+		writeFile(plugin);
 		QMenu parent;
-		QMenu* menu = addPluginQuarantineMenu(&parent);
-		emit menu->aboutToShow();
-		QVERIFY(item(menu, QStringLiteral("Rescan Plugins")) != nullptr);
-		QAction* add = item(menu, QStringLiteral("Quarantine a Plugin File..."));
-		QVERIFY(add != nullptr);
-		QVERIFY(add->isEnabled());
+		addPluginQuarantineMenu(&parent);
+		QDialog* dialog = openQuarantineDialog(parent);
+		QVERIFY(dialog != nullptr);
+		QPushButton* add = buttonOf(dialog, "quarantineAdd");
+		QVERIFY2(add != nullptr && add->isEnabled(), "the dialog offers Quarantine a Plugin File...");
 
 		setPluginQuarantinePicker([] { return QString(); });
-		add->trigger();
+		add->click();
 		QVERIFY(!quarantined().contains(plugin));
 
 		setPluginQuarantinePicker([plugin] { return plugin; });
-		add->trigger();
+		add->click();
 		QVERIFY(quarantined().contains(plugin));
-		QAction* release = item(menu, QStringLiteral("Release libcrashy.so"));
-		QVERIFY(release != nullptr);
-		QCOMPARE(release->toolTip(), plugin + QStringLiteral(" - quarantined from the menu"));
-		QVERIFY(menu->actions().first()->text().endsWith(QStringLiteral("1 quarantined")));
+		QListWidget* list = rowsOf(dialog);
+		QVERIFY(list != nullptr);
+		QCOMPARE(list->count(), 1);
+		QCOMPARE(list->item(0)->text(), plugin);
+		QCOMPARE(list->item(0)->toolTip(), QStringLiteral("quarantined from the dialog"));
+		dialog->close();
+	}
 
+	void aRefusedAddIsReportedByTheDialog()
+	{
+		const QString plugin = m_home.filePath(QStringLiteral("libcrashy.so"));
+		QMenu parent;
+		addPluginQuarantineMenu(&parent);
+		QDialog* dialog = openQuarantineDialog(parent);
+		QVERIFY(dialog != nullptr);
+		setPluginQuarantinePicker([plugin] { return plugin; });
+		buttonOf(dialog, "quarantineAdd")->click();  // already quarantined: the command refuses
+		QLabel* status = labelOf(dialog, "quarantineStatus");
+		QVERIFY(status != nullptr);
+		QVERIFY2(status->text().startsWith(QStringLiteral("Refused:")), "a refused add is reported in the dialog");
+		QCOMPARE(rowsOf(dialog)->count(), 1);
+		dialog->close();
+	}
+
+	void theListedFileIsReleasedFromTheDialogEvenWhenItIsGone()
+	{
+		const QString plugin = m_home.filePath(QStringLiteral("libcrashy.so"));
+		QVERIFY(quarantined().contains(plugin));
 		QVERIFY(QFile::remove(plugin));
-		emit menu->aboutToShow();
-		release = item(menu, QStringLiteral("Release libcrashy.so (file gone)"));
-		QVERIFY(release != nullptr);
-		release->trigger();
+		QMenu parent;
+		addPluginQuarantineMenu(&parent);
+		QDialog* dialog = openQuarantineDialog(parent);
+		QVERIFY(dialog != nullptr);
+		QListWidget* list = rowsOf(dialog);
+		QVERIFY(list != nullptr);
+		QCOMPARE(list->count(), 1);
+		QCOMPARE(list->item(0)->text(), plugin + QStringLiteral(" (file gone)"));
+		QPushButton* release = buttonOf(dialog, "quarantineRelease");
+		QVERIFY2(release != nullptr && !release->isEnabled(), "Release needs a selected row");
+		list->setCurrentRow(0);
+		QVERIFY(release->isEnabled());
+		release->click();
 		QVERIFY(!quarantined().contains(plugin));
-		QVERIFY(item(menu, QStringLiteral("Release libcrashy.so (file gone)")) == nullptr);
-		QAction* rescan = item(menu, QStringLiteral("Rescan Plugins"));
-		QVERIFY(rescan != nullptr);
-		rescan->trigger();
-		QVERIFY2(!menu->actions().first()->text().startsWith(QStringLiteral("Refused:")),
-			"the release menu's rescan command must work before registry startup readiness");
+		QCOMPARE(rowsOf(dialog)->count(), 0);
+		QVERIFY(labelOf(dialog, "quarantineEmpty")->isVisible());
+		dialog->close();
+	}
+
+	void rescanRunsFromTheDialog()
+	{
+		QMenu parent;
+		addPluginQuarantineMenu(&parent);
+		QDialog* dialog = openQuarantineDialog(parent);
+		QVERIFY(dialog != nullptr);
+		QPushButton* rescan = buttonOf(dialog, "quarantineRescan");
+		QVERIFY2(rescan != nullptr && rescan->isEnabled(), "the dialog offers Rescan Plugins");
+		rescan->click();
+		QLabel* status = labelOf(dialog, "quarantineStatus");
+		QVERIFY2(status != nullptr && !status->text().startsWith(QStringLiteral("Refused:")),
+			"the dialog's rescan command must work before registry startup readiness");
 		QTRY_VERIFY_WITH_TIMEOUT(!PluginFactory::instance()->backgroundScanActive(), 30000);  // it runs in the background now
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		dialog->close();
 	}
 
 	// Q050-049: a marker that names the plug-in the last run died inside produces ONE offer; yes
-	// quarantines exactly that file through plugin.scan_cache_quarantine_add, and the ordinary
-	// Release item still frees it.
+	// quarantines exactly that file through plugin.scan_cache_quarantine_add, and the dialog's
+	// Release still frees it.
 	void aCrashQuarantinedPluginIsOfferedOnceAndReleasable()
 	{
 		QTemporaryDir work;
@@ -186,13 +304,20 @@ private slots:
 		QVERIFY(failure.contains(QStringLiteral("already quarantined")));
 
 		QMenu parent;
-		QMenu* menu = addPluginQuarantineMenu(&parent);
-		emit menu->aboutToShow();
-		QAction* release = item(menu, QStringLiteral("Release libcrashed.so (file gone)"));
+		addPluginQuarantineMenu(&parent);
+		QDialog* dialog = openQuarantineDialog(parent);
+		QVERIFY(dialog != nullptr);
+		QListWidget* list = rowsOf(dialog);
+		QVERIFY(list != nullptr);
+		QCOMPARE(list->count(), 1);
+		QCOMPARE(list->item(0)->text(), plugin + QStringLiteral(" (file gone)"));
+		QVERIFY(list->item(0)->toolTip().contains(QStringLiteral("scanned")));
+		list->setCurrentRow(0);
+		QPushButton* release = buttonOf(dialog, "quarantineRelease");
 		QVERIFY(release != nullptr);
-		QVERIFY(release->toolTip().contains(QStringLiteral("scanned")));
-		release->trigger();
+		release->click();
 		QVERIFY2(!quarantined().contains(plugin), "the crash-quarantined entry must be releasable");
+		dialog->close();
 
 		setCrashQuarantineAsker({});
 		setCrashQuarantineFailureReporter({});

@@ -97,6 +97,9 @@ struct State
 	unsigned long long safeStartRuns = 0;
 	//! The session-scoped half of the predicate (safestart.set_skip).
 	bool skipEnabled = true;
+	//! Set once the startup notice offering the normal start is on screen
+	//! (gui::showSafeStartNotice); safestart.get_state reports it as offer.shown.
+	bool offerShown = false;
 	SessionRecord previous;
 	//! THIS session's own project, recorded in the marker this session writes.
 	std::string projectPath;
@@ -231,6 +234,13 @@ SessionRecord readMarker(const std::string& path)
 {
 	SessionRecord record;
 	if (!pathExists(path)) { return record; }
+	// EXISTENCE is the signal, reading is not (see the file header): a marker
+	// that is there and cannot be opened - permissions, something else in its
+	// place, a descriptor-starved process - still says "the previous run did not
+	// exit cleanly". Only its CONTENT is lost, and that is the diagnostic.
+	// Reporting it absent here would call an unclean exit clean and turn
+	// safe-start off for exactly the launch that needs it.
+	record.present = true;
 	QFile file(QString::fromStdString(path));
 	if (!file.open(QIODevice::ReadOnly)) { return record; }
 	// The cap is a read bound as well as a write bound: a marker grown by
@@ -275,6 +285,23 @@ bool writeAcknowledged(const std::string& path)
 	return file.commit();
 }
 
+//! CONSUME the acknowledgement on behalf of this launch: it only ever meant
+//! "the NEXT launch is a normal one", so it is used up here. It counts as used
+//! up only when the file is really GONE - an acknowledgement left on disk by a
+//! failed removal would be read again by every later launch, and would mask the
+//! crash it was meant to answer and every crash after it. A consumption that
+//! cannot complete degrades to "not acknowledged", the SAFE reading this module
+//! takes for every other failure, so the session runs safe and the next launch
+//! tries again.
+bool consumeAcknowledged(const std::string& path)
+{
+	if (path.empty() || !pathExists(path)) { return false; }
+	if (QFile::remove(QString::fromStdString(path))) { return true; }
+	qWarning("safe-start: the acknowledgement at %s cannot be removed, so this session "
+		"runs safe and the next launch tries again", path.c_str());
+	return false;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -297,6 +324,7 @@ bool install(const std::string& workingDirectory)
 		s.safeStart = false;
 		s.safeStartRuns = 0;
 		s.skipEnabled = true;
+		s.offerShown = false;
 		s.projectPath.clear();
 		s.skipped.clear();
 	};
@@ -361,6 +389,7 @@ void beginSession()
 	s.markerWasPresent = false;
 	s.previousRunMarkerFound = false;
 	s.skipEnabled = true;
+	s.offerShown = false;
 	s.sessionBegun = true;
 	if (!s.installed) { return; }
 
@@ -375,10 +404,11 @@ void beginSession()
 	s.previousRunMarkerFound = s.previous.present;
 
 	// CONSUME the acknowledgement: it only ever meant "the NEXT launch is a
-	// normal one", so it is removed as it is read. A decision taken about one
-	// crash therefore cannot mask a second one.
-	const bool wasAcknowledged = pathExists(acknowledgedFile);
-	if (wasAcknowledged) { QFile::remove(QString::fromStdString(acknowledgedFile)); }
+	// normal one", so it is removed as it is read, and only a successful
+	// removal counts as having read it. A decision taken about one crash
+	// therefore cannot mask a second one, and an acknowledgement that cannot be
+	// unlinked cannot mask the crashes that follow it either.
+	const bool wasAcknowledged = consumeAcknowledged(acknowledgedFile);
 
 	s.safeStart = s.markerWasPresent && !wasAcknowledged;
 	if (s.safeStart) { s.safeStartRuns = s.previous.safeStartRuns + 1; }
@@ -511,7 +541,7 @@ ActivePlugin crashSuspect()
 	return s.previous.activePlugin;
 }
 
-void acknowledge()
+bool acknowledge()
 {
 	State& s = state();
 	// The offer of a normal start is made in a SAFE session and nowhere else
@@ -521,19 +551,37 @@ void acknowledge()
 	// the NEXT launch, and it would hide the crash marker that launch finds:
 	// that launch would start NORMAL, with the third-party plug-in that killed
 	// this one.
-	if (!s.installed || !s.safeStart) { return; }
+	if (!s.installed || !s.safeStart) { return false; }
 	// The marker STAYS: the crash is still there to look at, and the record of
 	// which session died is still on disk for the next launch's report. Only the
-	// decision is recorded here.
-	writeAcknowledged(acknowledgedPath());
+	// decision is recorded here - and its write's own result is what this call
+	// answers, so a caller cannot mistake a failed write for a recorded decision.
+	return writeAcknowledged(acknowledgedPath());
 }
 
-void clear()
+bool clear()
 {
 	State& s = state();
-	if (!s.installed) { return; }
+	if (!s.installed) { return false; }
+	// Best effort, then READ THE DISK BACK: a path that is already absent is the
+	// outcome this call wants, and a removal that failed left its file where it
+	// was. QFile::remove() alone cannot tell those apart - it returns false for
+	// both - and this call is the one that promises the next launch is normal.
 	QFile::remove(QString::fromStdString(markerPath()));
 	QFile::remove(QString::fromStdString(acknowledgedPath()));
+	if (markerExists() || acknowledged())
+	{
+		// The decision on disk did not move, so nothing about this session moves
+		// with it: the marker is still the crash signal the NEXT launch reads,
+		// which means this session is still the safe one and the skip switch
+		// keeps the value the operator gave it. Reporting the failure is the
+		// point - a caller told "cleared" would believe the next launch is a
+		// normal one when it is not (the same reading consumeAcknowledged()
+		// takes for a removal it cannot complete).
+		qWarning("safe-start: the marker or the acknowledgement cannot be removed, so the next "
+			"launch is still a safe one and this session stays in safe-start mode");
+		return false;
+	}
 	// Nothing about THIS session is a crash marker any more, so it is not held
 	// in safe-start mode either: a project loaded after this call loads its
 	// third-party plugins. Instances already skipped stay skipped - they were
@@ -541,6 +589,7 @@ void clear()
 	s.markerWasPresent = false;
 	s.safeStart = false;
 	s.skipEnabled = true;
+	return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -634,5 +683,9 @@ void resetSkippedInstances() { state().skipped.clear(); }
 bool skipEnabled() { return state().skipEnabled; }
 
 void setSkipEnabled(bool enabled) { state().skipEnabled = enabled; }
+
+bool offerShown() { return state().offerShown; }
+
+void setOfferShown(bool shown) { state().offerShown = shown; }
 
 } // namespace lmms::safestart

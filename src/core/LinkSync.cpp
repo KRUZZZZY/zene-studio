@@ -74,6 +74,28 @@ QString revisionOwnerFor(const LinkPeerPacket& packet)
 	return packet.revisionOwner.isEmpty() ? packet.id : packet.revisionOwner;
 }
 
+/*! The label an announcement can carry: at most link::MaxInstanceNameChars
+ *  characters, cut between characters so the packet stays valid UTF-8. The
+ *  bound belongs to the WIRE, not to the UI: src/core/LinkUdpTransport.cpp
+ *  reads a datagram into link::MaxDatagramBytes and keeps no more of it, so a
+ *  longer label would push every announcement past what a peer can decode
+ *  (include/LinkSync.h, MaxInstanceNameChars). */
+QString boundedInstanceName(const QString& name)
+{
+	if (name.size() <= link::MaxInstanceNameChars)
+	{
+		return name;
+	}
+	int characters = link::MaxInstanceNameChars;
+	// A cut between the halves of a surrogate pair would put an unpaired
+	// surrogate in the JSON, which no reader can turn back into text.
+	if (name.at(characters - 1).isHighSurrogate())
+	{
+		--characters;
+	}
+	return name.left(characters);
+}
+
 //! Fractional part in [0, period): the phase inside one quantum.
 double wrapPhase(double beats, double period)
 {
@@ -148,8 +170,8 @@ LinkSyncEngine::LinkSyncEngine(QObject* parent) : QObject(parent)
 		.arg(QCoreApplication::applicationPid())
 		.arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
 	const QString host = QSysInfo::machineHostName();
-	m_name = host.isEmpty() ? m_peerId : QStringLiteral("%1#%2").arg(host)
-		.arg(QCoreApplication::applicationPid());
+	setInstanceName(host.isEmpty() ? m_peerId : QStringLiteral("%1#%2").arg(host)
+		.arg(QCoreApplication::applicationPid()));
 	m_transport = createLinkUdpTransport(this);
 	m_transport->setReceiver([this](const QByteArray& payload, quint64 receivedUs) {
 		handleDatagram(payload, receivedUs);
@@ -226,6 +248,11 @@ void LinkSyncEngine::setStartStopSync(bool on)
 	if (m_ableton != nullptr) { m_ableton->setStartStopSync(on); }
 }
 
+void LinkSyncEngine::setInstanceName(const QString& name)
+{
+	m_name = boundedInstanceName(name);
+}
+
 double LinkSyncEngine::sessionTempo() const
 {
 	return m_ableton != nullptr ? m_ableton->sessionTempo() : m_tempo;
@@ -233,6 +260,15 @@ double LinkSyncEngine::sessionTempo() const
 
 void LinkSyncEngine::setSessionTempo(double bpm)
 {
+	// A non-finite BPM is refused before either backend is touched: std::clamp
+	// cannot constrain NaN (its comparisons are all false, so it hands the NaN
+	// back), and the value would otherwise be stored as the session tempo,
+	// published to peers and passed to lround. A refusal writes nothing - the
+	// same rule the link.set_session_tempo handler states before it calls here.
+	if (!std::isfinite(bpm))
+	{
+		return;
+	}
 	if (m_ableton != nullptr)
 	{
 		m_tempo = bpm;

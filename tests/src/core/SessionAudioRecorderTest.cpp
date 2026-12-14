@@ -22,14 +22,17 @@
  */
 
 /*! include/SessionAudioRecorder.h without an engine: the round trip skipped from the head, the take running on
- *  past the stop to exactly its span, a fixed length and an earlier stop, events for another cell ignored, a
- *  period before the capture started counted against the head - and the audio thread's three entry points
+ *  past the stop to exactly its span, a fixed length and an earlier stop, a cell that starts and stops on the
+ *  same tick (a zero-length take holds nothing), events for another cell ignored, a period before the capture
+ *  started counted against the head - and the audio thread's three entry points
  *  allocating NOTHING in any state (AllocationProbe.h, the SessionSchedulerTest pattern). SessionAudioRecordTest
  *  proves the same take on the real engine, through the agent surface. */
 
 #include <QtTest>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "AllocationProbe.h"
@@ -130,6 +133,42 @@ private slots:
 		QVERIFY(recorder.state() == State::Done);
 	}
 
+	//! BUG 4 (new-p15-192): a cell that starts and stops on the same tick records a zero-length span. The stop
+	//! settles the take's length, and zero is a length: the take holds nothing and is done - it does not keep the
+	//! input a period already handed it, and the recorder is free again, so the next take arms.
+	void aTakeThatStartsAndStopsOnTheSameTickIsEmptyAndDone()
+	{
+		SessionAudioRecorder recorder;
+		QVERIFY(recorder.arm(1, 0, 0, 48000, 0));
+		QCOMPARE(recorder.slotStarted(1, 0, 96, FramesPerTick), tick_t{0});
+		QVERIFY(recorder.state() == State::Recording);
+		Feeder feeder;
+		feeder.push(recorder);  // the cell is up for a period before the stop lands
+		QCOMPARE(recorder.framesRecorded(), std::uint64_t{Period});
+		recorder.slotStopped(1, 0, 96);  // the stop lands on the line the take started on
+		QCOMPARE(recorder.targetFrames(), std::uint64_t{0});
+		QVERIFY(recorder.state() == State::Done);      // settled: no frame it waits for can arrive
+		QVERIFY(recorder.finishedTake() == nullptr);   // a zero-tick span holds no audio
+		QVERIFY(recorder.finishedTake() == nullptr);   // and peeking again does not hand the input over
+		QVERIFY(recorder.takeFinished() == nullptr);
+		QVERIFY(recorder.state() == State::Idle);
+		QVERIFY(recorder.arm(1, 0, 0, 48000, 0));  // the next take can be armed
+		recorder.cancel();                          // and dropped again
+		QVERIFY(recorder.state() == State::Idle);
+
+		// The same tick for a cell armed for a bar: the stop settles the fixed length at nothing too.
+		QVERIFY(recorder.arm(1, 0, 192, 48000, 0));
+		QCOMPARE(recorder.slotStarted(1, 0, 96, FramesPerTick), tick_t{192});
+		QCOMPARE(recorder.targetFrames(), std::uint64_t{1920});
+		feeder.push(recorder);
+		recorder.slotStopped(1, 0, 96);
+		QCOMPARE(recorder.targetFrames(), std::uint64_t{0});
+		QVERIFY(recorder.state() == State::Done);
+		QVERIFY(recorder.finishedTake() == nullptr);
+		QVERIFY(recorder.takeFinished() == nullptr);
+		QVERIFY(recorder.state() == State::Idle);
+	}
+
 	void eventsForAnotherCellAreIgnoredAndCancelDropsTheTake()
 	{
 		SessionAudioRecorder recorder;
@@ -158,6 +197,78 @@ private slots:
 		QCOMPARE(recorder.framesRecorded(), std::uint64_t{0});  // one period of head left, skipped here
 		feeder.push(recorder);
 		QCOMPARE(recorder.framesRecorded(), std::uint64_t{Period});
+	}
+
+	//! BUG 7, cluster new-p10-369: a frames-per-tick the take cannot use - NaN, infinity, or a rate whose
+	//! product with the span is past the range a frame target can name - leaves the take's length UNKNOWN
+	//! (0, the recorder's "not known yet"), never a wrapped-around 2^63-frame target no commit of frames can
+	//! reach. The take then ends at its stop instead of running on in Finishing for ever.
+	void anUnusableFramesPerTickNamesNoTakeLength()
+	{
+		const float unusable[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+			std::numeric_limits<float>::max()};
+		for (const float rate : unusable)
+		{
+			// A fixed length: the cell still stops after its bar, and the take ends on that stop.
+			SessionAudioRecorder fixed;
+			QVERIFY(fixed.arm(0, 0, 192, 48000, 0));
+			QCOMPARE(fixed.slotStarted(0, 0, 0, rate), tick_t{192});
+			QCOMPARE(fixed.targetFrames(), std::uint64_t{0});
+			Feeder feeder;
+			feeder.push(fixed, 2);
+			QCOMPARE(fixed.framesRecorded(), std::uint64_t{2 * Period});
+			fixed.slotStopped(0, 0, 192);
+			QVERIFY(fixed.state() == State::Done);  // not stuck in Finishing on a target it can never reach
+			QCOMPARE(fixed.targetFrames(), std::uint64_t{0});
+			const auto take = fixed.takeFinished();
+			QVERIFY(take != nullptr);
+			QCOMPARE(take->size(), static_cast<std::size_t>(2 * Period));
+
+			// A take that ends on its stop: the span is unusable as well, and names no length either.
+			SessionAudioRecorder open;
+			QVERIFY(open.arm(1, 1, 0, 48000, 0));
+			QCOMPARE(open.slotStarted(1, 1, 0, rate), tick_t{0});
+			Feeder follower;
+			follower.push(open);
+			open.slotStopped(1, 1, 96);  // a 96-tick span at an unusable rate
+			QVERIFY(open.state() == State::Done);
+			QCOMPARE(open.targetFrames(), std::uint64_t{0});
+			QCOMPARE(open.takeFinished()->size(), static_cast<std::size_t>(Period));
+		}
+	}
+
+	//! A zero-tick stop is known even at an unusable rate; a positive, representable
+	//! span that rounds to zero frames is known as well. Neither retains captured audio.
+	void zeroFramesAreKnownApartFromAnUnusablePositiveSpan()
+	{
+		for (const float rate : {std::numeric_limits<float>::quiet_NaN(), 0.001f})
+		{
+			SessionAudioRecorder recorder;
+			QVERIFY(recorder.arm(0, 0, 0, 48000, 0));
+			QCOMPARE(recorder.slotStarted(0, 0, 96, rate), tick_t{0});
+			Feeder feeder;
+			feeder.push(recorder);
+			recorder.slotStopped(0, 0, std::isfinite(rate) ? 97 : 96);
+			QVERIFY(recorder.state() == State::Done);
+			QCOMPARE(recorder.targetFrames(), std::uint64_t{0});
+			QVERIFY(recorder.takeFinished() == nullptr);
+		}
+	}
+
+	//! The bound's other side: a rate that IS representable still names its length however large, and the
+	//! pre-existing "zero or below names nothing" boundary is unchanged. Passes before and after the fix; it
+	//! pins that the new check rejects only what a frame target cannot hold.
+	void aRepresentableFramesPerTickStillNamesItsLength()
+	{
+		SessionAudioRecorder large;
+		QVERIFY(large.arm(0, 0, 192, 48000, 0));
+		QCOMPARE(large.slotStarted(0, 0, 0, 1.0e9f), tick_t{192});
+		QCOMPARE(large.targetFrames(), std::uint64_t{192} * 1000000000ULL);
+
+		SessionAudioRecorder still;
+		QVERIFY(still.arm(0, 0, 192, 48000, 0));
+		QCOMPARE(still.slotStarted(0, 0, 0, 0.0f), tick_t{192});
+		QCOMPARE(still.targetFrames(), std::uint64_t{0});
 	}
 
 	//! The realtime rule: push(), slotStarted() and slotStopped() allocate nothing, in every state.

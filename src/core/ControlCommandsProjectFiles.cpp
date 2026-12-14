@@ -35,6 +35,7 @@
 #include "Engine.h"
 #include "MissingDevices.h"
 #include "ProjectIds.h"
+#include "ProjectRevisionUndo.h"
 #include "ProjectRevisions.h"
 #include "Song.h"
 #include "UndoHistory.h"
@@ -238,12 +239,12 @@ void registerProjectSave(ControlRegistry& registry)
 		// one it has (ARCH-4 S2b) - and reporting it is the difference
 		// between "try again" and "this session cannot be saved as it
 		// stands, and reopening it whole is the fix".
-		const auto refusalOf = [&song, &target]() -> ControlResult {
+		const auto refusalOf = [&song, &target](const QString& revisionNote) -> ControlResult {
 			const QString refusal = song->saveRefusal();
 			return ControlResult::failure(ControlErrorKind::Refused,
-				refusal.isEmpty()
+				(refusal.isEmpty()
 					? QStringLiteral("the engine refused to write %1").arg(target)
-					: QStringLiteral("%1: %2").arg(target, refusal));
+					: QStringLiteral("%1: %2").arg(target, refusal)) + revisionNote);
 		};
 
 		// A refusal the engine ALREADY knows about is answered before the
@@ -273,6 +274,7 @@ void registerProjectSave(ControlRegistry& registry)
 		// truncated project is a corrupt one) and the result says so.
 		bool refused = false;
 		QString refusedReason;
+		const control::ProjectRevisionUndo revisionUndo = control::prepareProjectRevisionUndo(target);
 		const int revisionsKept = control::rotateProjectRevision(target, &refused, &refusedReason);
 		// A revision was actually retained only when the rotation copied one
 		// (BUG-CTL-6): a first save has no file to replace and a cap refusal
@@ -282,10 +284,11 @@ void registerProjectSave(ControlRegistry& registry)
 
 		// WF-033: a real save - the undo history goes with it when the project opted in.
 		const UndoHistory::SaveScope historyScope;
-		if (!song->saveProjectFile(target, false, format))
-		{
-			return refusalOf();
-		}
+		// Luna cluster 5736: a write that fails AFTER the rotation takes the
+		// rotation back, so a save that did not happen keeps the whole set.
+		const bool written = song->saveProjectFile(target, false, format);
+		const QString revisionNote = control::settleProjectRevisionUndo(revisionUndo, revisionKept, written);
+		if (!written) { return refusalOf(revisionNote); }
 
 		// The file is written; the SESSION state a successful save records is the
 		// step this handler used to skip, so its reply said saved:true while
@@ -570,6 +573,10 @@ void registerProjectOpen(ControlRegistry& registry)
 		{QStringLiteral("track_count"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 		{QStringLiteral("tempo"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 		{QStringLiteral("loaded_with_errors"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+		// How many load errors the load COLLECTED, beside the grouped messages:
+		// the per-message `count` values summed, so it is the number of errors
+		// and not the length of the `errors` list (a message repeated five times
+		// is five errors in one entry).
 		{QStringLiteral("error_count"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 		{QStringLiteral("errors"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
 			{QStringLiteral("items"), objectSchema({
@@ -665,16 +672,25 @@ void registerProjectOpen(ControlRegistry& registry)
 		// The per-item load errors, sorted so the answer is reproducible: each
 		// entry is what failed (the sample or plugin path, in the message) and
 		// why (the same sentence the "LMMS Error report" box used to show).
+		// Song::collectError() keeps ONE entry per distinct sentence and counts
+		// the occurrences in its value, so this list's LENGTH is the number of
+		// distinct messages, while `error_count` is the number of errors the
+		// load actually collected - the sum of those counts, the number the
+		// report itself spells out as "(repeated N times)". Five samples that
+		// are missing the same way are five load errors, not one.
 		QJsonArray errors;
+		int errorCount = 0;
 		QStringList messages = song->errors().keys();
 		messages.sort();
 		for (const QString& message : messages)
 		{
+			const int occurrences = song->errors().value(message);
+			errorCount += occurrences;
 			errors.append(QJsonObject{{QStringLiteral("message"), message},
-				{QStringLiteral("count"), song->errors().value(message)}});
+				{QStringLiteral("count"), occurrences}});
 		}
 		result.insert(QStringLiteral("errors"), errors);
-		result.insert(QStringLiteral("error_count"), errors.size());
+		result.insert(QStringLiteral("error_count"), errorCount);
 		result.insert(QStringLiteral("loaded_with_errors"), !errors.isEmpty());
 		// SPEC-stable-ids.md 7 Q1 (owner decision): a legacy file's first load is
 		// a content-preserving one-time id UPGRADE, and the caller must be told

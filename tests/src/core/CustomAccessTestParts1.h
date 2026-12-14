@@ -395,6 +395,51 @@ void CustomAccessTest::theTunerReadsANote() {
 	QVERIFY(run(QStringLiteral("tuner.set"), {{QStringLiteral("source"), QStringLiteral("off")}, {QStringLiteral("reference_hz"), 440.0}}).ok);
 	QVERIFY(!run(QStringLiteral("tuner.get_state")).result.value(QStringLiteral("clear")).toBool());
 }
+//! Luna cluster new-p16-38: a non-finite reference is not a pitch reference. NaN passes the schema's
+//! "number" type check (isDouble is true for it) and the handler's two range comparisons (every
+//! comparison with NaN is false), so tuner.set stored it in g_reference - the pitch every reading is
+//! measured against - and each later reading divided by it: reference_hz answered non-finite and the
+//! note conversion answered no valid key or cents. A non-finite reference is refused typed, before any
+//! tuner state changes.
+void CustomAccessTest::aNonFiniteTunerReferenceIsRefused() {
+	QVERIFY(run(QStringLiteral("tuner.set"), {{QStringLiteral("source"), QStringLiteral("input")},
+		{QStringLiteral("reference_hz"), 440.0}}).ok);
+	const double nan = std::nan("0");
+	const ControlResult alone = run(QStringLiteral("tuner.set"), {{QStringLiteral("reference_hz"), nan}});
+	QVERIFY2(!alone.ok, "a NaN reference was accepted as the tuner's reference");
+	QCOMPARE(alone.errorKind, ControlErrorKind::InvalidArgs);
+	const QJsonObject kept = run(QStringLiteral("tuner.get_state")).result;
+	QVERIFY2(std::isfinite(kept.value(QStringLiteral("reference_hz")).toDouble()),
+		"a NaN reference was stored: tuner.get_state's reference_hz is not a pitch");
+	QCOMPARE(kept.value(QStringLiteral("reference_hz")).toDouble(), 440.0);
+	// A refused set changes nothing else either: the source stays where it was.
+	const ControlResult withSource = run(QStringLiteral("tuner.set"),
+		{{QStringLiteral("source"), QStringLiteral("master")}, {QStringLiteral("reference_hz"), nan}});
+	QVERIFY2(!withSource.ok, "a NaN reference was accepted when it travelled with a source");
+	QCOMPARE(withSource.errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(run(QStringLiteral("tuner.get_state")).result.value(QStringLiteral("source")).toString(),
+		QStringLiteral("input"));
+	// The reading still says what the reference says: 440 Hz against a 440 Hz reference is A4.
+	const double rate = Engine::audioEngine()->baseSampleRate();
+	std::vector<SampleFrame> tone(TunerTap::Capacity);
+	for (std::size_t i = 0; i < tone.size(); ++i)
+	{
+		const auto v = static_cast<float>(0.5 * std::sin(2.0 * M_PI * 440.0 * static_cast<double>(i) / rate));
+		tone[i] = SampleFrame(v, v);
+	}
+	TunerTap::instance().push(TunerTap::Source::Input, tone.data(), tone.size());
+	const QJsonObject a4 = run(QStringLiteral("tuner.get_state")).result;
+	QVERIFY2(a4.value(QStringLiteral("clear")).toBool(), "no pitch in a 440 Hz tone after a refused reference");
+	QCOMPARE(a4.value(QStringLiteral("note")).toString(), QStringLiteral("A4"));
+	QVERIFY2(std::isfinite(a4.value(QStringLiteral("cents")).toDouble()), "the cents off A4 are not finite");
+	// The bounds themselves stay accepted, so the refusal rejects no legitimate reference.
+	QVERIFY2(run(QStringLiteral("tuner.set"), {{QStringLiteral("reference_hz"), 400.0}}).ok,
+		"400 Hz is a legitimate reference and was refused");
+	QVERIFY2(run(QStringLiteral("tuner.set"), {{QStringLiteral("reference_hz"), 480.0}}).ok,
+		"480 Hz is a legitimate reference and was refused");
+	QVERIFY(run(QStringLiteral("tuner.set"), {{QStringLiteral("source"), QStringLiteral("off")},
+		{QStringLiteral("reference_hz"), 440.0}}).ok);
+}
 void CustomAccessTest::workflowsAreKeptWithTheProjectWhenChosen() {
 	const auto count = [] { return run(QStringLiteral("workflow.list")).result.value(QStringLiteral("count")).toInt(); };
 	const QString bare = m_dir.filePath(QStringLiteral("noworkspace.mmp"));

@@ -31,10 +31,9 @@
  * It is built and registered only inside `if(WANT_WASM)` in tests/CMakeLists.txt, the
  * same guard as WasmSandboxTest, because it needs the wasmtime C API to link.
  *
- * IT HAS NEVER BEEN EXECUTED. WANT_WASM degrades to OFF when the wasmtime C API is not
- * on the find path (CMakeLists.txt:957-963), which is the case on the box this was
- * written on; no build has compiled or run this file. It is source a build with wasmtime
- * can run, and docs/KNOWN-LIMITATIONS.md says so plainly.
+ * It runs in a build that has the wasmtime C API on the find path (`WANT_WASM=ON`);
+ * on a box without it the target is not built at all. The suite was first executed
+ * in such a build on 2026-11-30 (cluster 4562), where every case passed.
  *
  * ABI doc section references in the slot names refer to docs/WASM-EFFECT-ABI.md.
  */
@@ -107,6 +106,12 @@ std::string channelsGlobal(int value)
 std::string latencyGlobal(int value)
 {
 	return std::string(" (global (export \"latency\") i32 (i32.const ")
+		+ std::to_string(value) + "))";
+}
+
+std::string abiGlobal(int value)
+{
+	return std::string(" (global (export \"abi\") i32 (i32.const ")
 		+ std::to_string(value) + "))";
 }
 
@@ -203,10 +208,19 @@ private slots:
 	void abiPlanesAreInputThenOutput();
 	// s2: process() without linear memory is refused
 	void abiMemoryExportIsRequired();
+	// s3: a process() whose TYPE is not the ABI's is refused at load, not at call time
+	void abiProcessSignatureIsValidated();
 	// s4.1: channels is an i32 global, defaulted and clamped
 	void abiChannelsIsAGlobalAndIsClamped();
 	// s4.2: latency is an i32 global, defaulted and clamped
 	void abiLatencyIsAGlobalAndIsClamped();
+	// s4.3: abi = 1 (or absent) loads; any other declared version is refused
+	void abiVersionIsEnforcedOnLoad();
+	void abiVersionMismatchIsRefused();
+	// s4.3: a FUNCTION named abi is not a declaration, like channels (s4.1)
+	void abiVersionFunctionExportIsIgnored();
+	// s4.3: a refused load leaves the sandbox able to load a supported module
+	void abiVersionRefusalLeavesTheSandboxUsable();
 	// s6: parameter slots are 16 anonymous floats; out of range reads 0
 	void abiParamIndexOutOfRangeIsZero();
 	// s10: host_log truncates and never traps on a bad range
@@ -296,6 +310,65 @@ void WasmAbiConformanceTest::abiMemoryExportIsRequired()
 	qInfo("ABI conformance: memory-less process() refused: %s", error.c_str());
 }
 
+void WasmAbiConformanceTest::abiProcessSignatureIsValidated()
+{
+	// s3 fixes the type: process(i32 in, i32 out, i32 frames, f32 rate) -> i32. A module
+	// that exports the right NAME with another type must be refused by the LOAD: accepting
+	// it reports the effect ready and then fails its first block, which quarantines the
+	// module mid-playback instead of telling the user at load time.
+	const std::string wrongTypes[] = {
+		// Too few parameters.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32) "
+		"(result i32) (i32.const 0)))",
+		// The sample rate as i32: the ABI says f32 (s3/s7).
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 i32) "
+		"(result i32) (i32.const 0)))",
+		// An offset as f32.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param f32 i32 i32 f32) "
+		"(result i32) (i32.const 0)))",
+		// No result.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 f32)))",
+		// An i64 result.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 f32) "
+		"(result i64) (i64.const 0)))",
+	};
+	for (const std::string& wat : wrongTypes)
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(!loadWat(sandbox, wat, error),
+			qPrintable("accepted a wrongly typed process(): " + QString::fromStdString(wat)));
+		QVERIFY(!sandbox.hasProcess());
+		QVERIFY2(error.find("process") != std::string::npos, error.c_str());
+	}
+
+	// The check must not reject the ABI's own type, nor a probe module that exports no
+	// process() at all (s1: those stay loadable).
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(loadWat(sandbox, moduleWat("", "", "(i32.const 0)"), error),
+			qPrintable(QString::fromStdString(error)));
+		QVERIFY(sandbox.hasProcess());
+	}
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(loadWat(sandbox, "(module (memory (export \"memory\") 1))", error),
+			qPrintable(QString::fromStdString(error)));
+		QVERIFY(!sandbox.hasProcess());
+	}
+
+	// A rejected load leaves the sandbox able to take a good module afterwards.
+	WasmSandbox reused;
+	std::string error;
+	QVERIFY(!loadWat(reused, wrongTypes[0], error));
+	qInfo("ABI conformance: wrongly typed process() refused at load: %s", error.c_str());
+	QVERIFY2(loadWat(reused, moduleWat("", "", "(i32.const 0)"), error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(reused.hasProcess());
+}
+
 void WasmAbiConformanceTest::abiChannelsIsAGlobalAndIsClamped()
 {
 	std::string error;
@@ -323,6 +396,75 @@ void WasmAbiConformanceTest::abiLatencyIsAGlobalAndIsClamped()
 	QCOMPARE(effectiveLatency(moduleWat("", latencyGlobal(-5), "(i32.const 0)"), error), 0);
 	// Absent -> 0.
 	QCOMPARE(effectiveLatency(moduleWat("", "", "(i32.const 0)"), error), 0);
+}
+
+void WasmAbiConformanceTest::abiVersionIsEnforcedOnLoad()
+{
+	// A module declaring the host's version loads and runs, and the check leaves
+	// the other optional exports alone (s4.1, s4.2, s4.3).
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY2(loadWat(sandbox, moduleWat("", abiGlobal(1) + channelsGlobal(2) + latencyGlobal(64),
+		"(i32.const 0)"), error), qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QCOMPARE(sandbox.declaredChannels(), 2);
+	QCOMPARE(sandbox.declaredLatency(), 64);
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
+
+	// No `abi` export means version 1 (WasmAbi.h:53): it must still load.
+	QVERIFY2(loadWat(sandbox, moduleWat("", "", "(i32.const 0)"), error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
+}
+
+void WasmAbiConformanceTest::abiVersionMismatchIsRefused()
+{
+	// Every version the host does not implement is refused, older and newer alike
+	// (s4.3), and a refused module is never made callable.
+	for (const int declared : {0, 2, 999, -1})
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		const std::string wat = moduleWat("", abiGlobal(declared), "(i32.const 0)");
+		QVERIFY2(!loadWat(sandbox, wat, error),
+			qPrintable(QStringLiteral("accepted abi ") + QString::number(declared)));
+		QVERIFY(!sandbox.hasProcess());
+		// The refusal says what it compared, so a module author can act on it.
+		QVERIFY2(error.find("module declares ABI version " + std::to_string(declared))
+			!= std::string::npos, error.c_str());
+		QVERIFY2(error.find("this host implements 1") != std::string::npos, error.c_str());
+	}
+}
+
+void WasmAbiConformanceTest::abiVersionFunctionExportIsIgnored()
+{
+	// Like `channels` (s4.1), a FUNCTION named `abi` declares nothing: the default
+	// version 1 applies and the module loads.
+	const std::string functionAbi =
+		"(module (memory (export \"memory\") 3)"
+		" (func (export \"abi\") (result i32) (i32.const 9))"
+		" (func (export \"process\") (param i32 i32 i32 f32) (result i32) (i32.const 0)))";
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY2(loadWat(sandbox, functionAbi, error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
+}
+
+void WasmAbiConformanceTest::abiVersionRefusalLeavesTheSandboxUsable()
+{
+	// A refused load must not poison the sandbox: the same instance takes a
+	// supported module afterwards and runs it (the re-instantiation path).
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY(!loadWat(sandbox, moduleWat("", abiGlobal(3), "(i32.const 0)"), error));
+	QVERIFY(!sandbox.hasProcess());
+	QVERIFY2(loadWat(sandbox, moduleWat("", abiGlobal(1), "(i32.const 0)"), error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
 }
 
 // ---------------------------------------------------------------------------

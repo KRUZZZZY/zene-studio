@@ -43,9 +43,13 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <utility>
+#include <vector>
+
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "RubberBandStretch.h"
 #include "WarpMarkers.h"
 
 using namespace lmms;
@@ -88,6 +92,41 @@ int markerCountOf(const QString& clip)
 {
 	return run(QStringLiteral("warp.list"), {{QStringLiteral("clip"), clip}})
 		.result.value(QStringLiteral("marker_count")).toInt();
+}
+
+//! The stretch mode warp.list reports for @a clip, in the surface's vocabulary.
+QString listedStretch(const QString& clip)
+{
+	return run(QStringLiteral("warp.list"), {{QStringLiteral("clip"), clip}})
+		.result.value(QStringLiteral("stretch")).toString();
+}
+
+//! The engine warp.list reports for @a clip's mode.
+QString listedAlgorithm(const QString& clip)
+{
+	return run(QStringLiteral("warp.list"), {{QStringLiteral("clip"), clip}})
+		.result.value(QStringLiteral("stretch_algorithm")).toString();
+}
+
+/*! Every wire name warp.stretch takes - the command's own enum, canonical names
+ *  and the two legacy aliases - and the engine include/WarpMarkers.h names for
+ *  it. The answers are literal on purpose: this is the contract, not a second
+ *  copy of the expression the state computes.
+ */
+const std::vector<std::pair<QString, QString>>& stretchAlgorithms()
+{
+	static const std::vector<std::pair<QString, QString>> table{
+		{QStringLiteral("re_pitch"), QStringLiteral("resampler")},
+		{QStringLiteral("resample"), QStringLiteral("resampler")},
+		{QStringLiteral("preserve_pitch"), QStringLiteral("wsola")},
+		{QStringLiteral("tones"), QStringLiteral("wsola")},
+		{QStringLiteral("texture"), QStringLiteral("wsola")},
+		{QStringLiteral("beats"), QStringLiteral("rubberband")},
+		{QStringLiteral("complex"), QStringLiteral("rubberband")},
+		{QStringLiteral("rubberband"), QStringLiteral("rubberband")},
+		{QStringLiteral("repeat"), QStringLiteral("transients")},
+		{QStringLiteral("gate"), QStringLiteral("transients")}};
+	return table;
 }
 
 //! The offset the marker pinned to \a sourceFrame reports, or -1 when absent.
@@ -168,6 +207,59 @@ private slots:
 		QCOMPARE(listed.result.value(QStringLiteral("source_tempo")).toDouble(), 0.0);
 		QCOMPARE(listed.result.value(QStringLiteral("max_markers")).toInt(), WarpMarkers::MaxMarkers);
 		QCOMPARE(listed.result.value(QStringLiteral("markers")).toArray().size(), 0);
+	}
+
+	/*! BUG 4921: the state must name the engine that renders the clip's mode,
+	 *  and the varispeed mode renders through the RESAMPLER - not through the
+	 *  blanket `wsola` the state answered every mode but Rubber Band before
+	 *  Q050-036. Both the warp.stretch result and the warp.list read-back speak
+	 *  for the clip's CURRENT mode, so this walks every wire name the command
+	 *  takes and checks both. The two Rubber Band modes refuse in a build
+	 *  without the library; the state then keeps the mode it had, which the
+	 *  next iteration's read-back proves.
+	 */
+	void listReportsTheAlgorithmThatRendersEachStretchMode()
+	{
+		const QString clip = makeWarpClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		// A fresh clip is the varispeed default. It has no rate change to render
+		// yet, and the engine that would render one is still the resampler.
+		QCOMPARE(listedStretch(clip), QStringLiteral("re_pitch"));
+		QCOMPARE(listedAlgorithm(clip), QStringLiteral("resampler"));
+
+		// A rate change, so warp.stretch does not refuse the pitch-keeping modes
+		// for rendering linearly (the handler's own rule).
+		QVERIFY(run(QStringLiteral("warp.add"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 44100},
+				{QStringLiteral("offset_ticks"), 24}}).ok);
+		QVERIFY(run(QStringLiteral("warp.add"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 176400},
+				{QStringLiteral("offset_ticks"), 96}}).ok);
+
+		for (const auto& entry : stretchAlgorithms())
+		{
+			const QString& name = entry.first;
+			const QString& algorithm = entry.second;
+			const ControlResult stretched = run(QStringLiteral("warp.stretch"),
+				{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), name}});
+			if (algorithm == QStringLiteral("rubberband") && !RubberBandPool::available())
+			{
+				QVERIFY2(!stretched.ok, qPrintable(QStringLiteral("%1 accepted without Rubber Band").arg(name)));
+				QCOMPARE(static_cast<int>(stretched.errorKind), static_cast<int>(ControlErrorKind::Refused));
+				continue;
+			}
+			QVERIFY2(stretched.ok, qPrintable(QStringLiteral("%1 refused: %2")
+				.arg(name, stretched.errorMessage)));
+			QCOMPARE(stretched.result.value(QStringLiteral("stretch_algorithm")).toString(), algorithm);
+			QCOMPARE(listedAlgorithm(clip), algorithm);
+		}
+
+		// The finding's own case last, so the answer is not an artefact of the
+		// walk's order: the varispeed mode reports the resampler.
+		QVERIFY(run(QStringLiteral("warp.stretch"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("resample")}}).ok);
+		QCOMPARE(listedStretch(clip), QStringLiteral("re_pitch"));
+		QCOMPARE(listedAlgorithm(clip), QStringLiteral("resampler"));
 	}
 
 	//! add -> the map in source-frame order, with the literal values given;
@@ -255,6 +347,52 @@ private slots:
 		QVERIFY2(cleared.ok, qPrintable(cleared.errorMessage));
 		QCOMPARE(markerCountOf(clip), 0);
 		QCOMPARE(cleared.result.value(QStringLiteral("tempo_mode")).toString(), QStringLiteral("source"));
+	}
+
+	//! cluster 4027: warp.set's `markers` items are bare objects to the schema, so
+	//! a marker's offset_ticks is only range-checked by the handler. An offset past
+	//! tick_t (int32) must be refused, not cast (a double out of the int range is
+	//! undefined behaviour, and on x86 it wraps to INT_MIN and was accepted).
+	void setRefusesMarkerOffsetsPastTickRange()
+	{
+		const QString clip = makeWarpClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+
+		for (const double offset : {2147483648.0, -2147483649.0, 3.0e9, -3.0e9, 1.0e30, -1.0e30})
+		{
+			const ControlResult bad = run(QStringLiteral("warp.set"),
+				{{QStringLiteral("clip"), clip},
+					{QStringLiteral("markers"), QJsonArray{
+						QJsonObject{{QStringLiteral("source_frame"), 88200},
+							{QStringLiteral("offset_ticks"), offset}}}}});
+			QVERIFY2(!bad.ok, qPrintable(QStringLiteral("offset %1 was accepted").arg(offset)));
+			QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+			QCOMPARE(markerCountOf(clip), 0);
+		}
+
+		// The largest and smallest in-range offsets still go through, unchanged.
+		const ControlResult edge = run(QStringLiteral("warp.set"),
+			{{QStringLiteral("clip"), clip},
+				{QStringLiteral("markers"), QJsonArray{
+					QJsonObject{{QStringLiteral("source_frame"), 0},
+						{QStringLiteral("offset_ticks"), -2147483647.0}},
+					QJsonObject{{QStringLiteral("source_frame"), 88200},
+						{QStringLiteral("offset_ticks"), 2147483647.0}}}}});
+		QVERIFY2(edge.ok, qPrintable(edge.errorMessage));
+		QCOMPARE(offsetOf(clip, 0), qint64(-2147483647));
+		QCOMPARE(offsetOf(clip, 88200), qint64(2147483647));
+
+		// warp.add and warp.move are bounded by the schema itself (offset_ticks
+		// is declared -INT_MAX..INT_MAX), so they never reach the cast.
+		const ControlResult addTooBig = run(QStringLiteral("warp.add"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 176400},
+				{QStringLiteral("offset_ticks"), 3.0e9}});
+		QCOMPARE(addTooBig.errorKind, ControlErrorKind::InvalidArgs);
+		const ControlResult moveTooBig = run(QStringLiteral("warp.move"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 0},
+				{QStringLiteral("offset_ticks"), -3.0e9}});
+		QCOMPARE(moveTooBig.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(offsetOf(clip, 0), qint64(-2147483647));
 	}
 
 	//! Every refusal is a typed error with a message, and it changes nothing.

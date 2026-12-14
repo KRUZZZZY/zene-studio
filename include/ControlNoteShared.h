@@ -89,6 +89,19 @@ NoteVector scopeNotes(const MidiClip& clip, NoteScope scope, const QString& clip
 //! same string a caller passed in.
 QString scopeName(NoteScope scope);
 
+/*! Whether a note.add_many entry (@a entry, the list's @a index) carries only the
+ *  four fields an entry reads - key, position, length, velocity - and false with
+ *  an InvalidArgs refusal naming the unknown field otherwise.
+ *
+ *  A field an entry does not take is a caller's mistake, not a value to drop:
+ *  {key, position, length, velocitiy} was accepted and the note added at the
+ *  default velocity (Luna cluster new-p18-2). note.add refuses a field it does not
+ *  take through its objectSchema's additionalProperties false, and note.edit does
+ *  the same with its own field table; an add_many entry is an object inside an
+ *  array, which the schema subset leaves unchecked, so its keys are checked here.
+ */
+bool readNoteEntryKeys(const QJsonObject& entry, int index, ControlResult* error);
+
 /*! The undo checkpoint of a note edit - taken ONLY when the edit changes
  *  something.
  *
@@ -110,6 +123,24 @@ QString scopeName(NoteScope scope);
  *  the edit is about to replace, so it is taken first.
  */
 void checkpointNoteEdit(MidiClip* clip, bool changes);
+
+/*! The dirty half of a note edit: the project is marked MODIFIED, so closing it,
+ *  replacing it or quitting asks before the edit is lost.
+ *
+ *  THE OTHER HALF OF THE SAME RULE, and the reason it lives here too: every verb
+ *  that changes note state has to say so. note.add, note.remove, note.edit,
+ *  note.slide_set, note.slide_clear, note.transpose, note.velocity_offset and
+ *  note.velocity_scale checkpointed the clip and emitted dataChanged() - so the
+ *  editors repainted - but never called Song::setModified(), and only the shared
+ *  notes::finish() path did; a project edited through one of them and then closed
+ *  or replaced was announced clean and the edit was lost without a prompt (Luna
+ *  cluster new-p17-14).
+ *
+ *  @a changed is the caller's answer to "does this edit change anything?", the same
+ *  answer it hands checkpointNoteEdit: an edit that changed NOTHING leaves the flag
+ *  alone, because it leaves no undo step either (Luna cluster new-p14-41).
+ */
+void markProjectEdited(bool changed = true);
 
 } // namespace control
 

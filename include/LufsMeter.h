@@ -280,6 +280,12 @@ private:
 	std::array<GatingBin, BinCount + OverflowBinCount> m_shortTerm;
 };
 
+#ifdef LMMS_TESTING
+//! TEST SEAM: how many gating-histogram scans (the loop over every bin that
+//! integrated loudness and loudness range perform) the process has run so far.
+LMMS_EXPORT std::uint64_t lufsMeterHistogramScansForTesting() noexcept;
+#endif
+
 } // namespace lmms
 
 #endif // LMMS_LUFS_METER_H

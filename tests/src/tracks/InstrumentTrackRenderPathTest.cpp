@@ -45,6 +45,7 @@
 #include <array>
 #include <atomic>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -75,6 +76,34 @@ namespace {
 const Plugin::Descriptor s_lockWatchingDescriptor{
 	"lockwatchinginstrument", "Lock-watching instrument", "Proves the note path holds no lock",
 	"Zene Studio test suite", 0x0100, Plugin::Type::Instrument, nullptr, nullptr, nullptr};
+
+//! Enables the track's instrument filter through the project-load path (the sound-shaping
+//! element the track's own settings carry), which is how a saved project reaches these
+//! models: InstrumentSoundShaping has no public accessor for them.
+void loadSoundShapingFilter(InstrumentTrack& track, int type, bool enabled)
+{
+	QDomDocument doc;
+	QDomElement settings = doc.createElement(QStringLiteral("instrumenttrack"));
+	QDomElement shaping = doc.createElement(QStringLiteral("eldata"));
+	shaping.setAttribute(QStringLiteral("ftype"), type);
+	shaping.setAttribute(QStringLiteral("fwet"), enabled ? 1 : 0);
+	shaping.setAttribute(QStringLiteral("fcut"), QStringLiteral("1000"));
+	shaping.setAttribute(QStringLiteral("fres"), QStringLiteral("0.5"));
+	settings.appendChild(shaping);
+	track.loadTrackSpecificSettings(settings);
+}
+
+//! A deterministic, non-constant stereo signal: (frame % 7) / 7 - 0.5 on both channels.
+std::vector<SampleFrame> testSignal(f_cnt_t frames)
+{
+	std::vector<SampleFrame> buffer(frames);
+	for (f_cnt_t frame = 0; frame < frames; ++frame)
+	{
+		const sample_t value = static_cast<sample_t>(frame % 7) / 7.0f - 0.5f;
+		buffer[frame][0] = buffer[frame][1] = value;
+	}
+	return buffer;
+}
 
 /*! cluster new-p9-189: records, from inside the instrument callback, whether the track's
  *  note path holds the legacy m_midiNotesMutex there, and counts the note messages. The
@@ -333,6 +362,78 @@ private slots:
 		disconnect(pianoProbe);
 	}
 
+	/*! cluster new-p12-96: the first filtered period allocates nothing.
+	 *
+	 *  A note handle owns its filter state only while the instrument's filter is enabled.
+	 *  Before this fix that state was built lazily in
+	 *  InstrumentSoundShaping::processAudioBuffer - the audio thread - with
+	 *  std::make_unique, and BasicFilters::setFilterType allocated its second stage for the
+	 *  double types, so the first period of the first filtered note called operator new on
+	 *  the render path, which can drop the period out.
+	 *
+	 *  Each type below drives the real track, its real sound-shaping and a real note
+	 *  handle. A dry track renders the same signal with the filter off; a fresh measured
+	 *  track's first filtered period is then counted. The filtered output must differ from
+	 *  the dry one, or the filter was never applied and the count means nothing.
+	 */
+	void theFirstFilteredPeriodAllocatesNothing()
+	{
+		constexpr f_cnt_t frames = 64;
+		const std::array<BasicFilters<>::FilterType, 4> types{{
+			BasicFilters<>::FilterType::LowPass,
+			BasicFilters<>::FilterType::HiPass,
+			BasicFilters<>::FilterType::DoubleLowPass,
+			BasicFilters<>::FilterType::DoubleMoog,
+		}};
+		for (const auto type : types)
+		{
+			const QString typeName = QString::number(static_cast<int>(type));
+
+			// The dry reference: the same track path with the filter switched off.
+			InstrumentTrack dryTrack(Engine::getSong());
+			QVERIFY(dryTrack.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+			loadSoundShapingFilter(dryTrack, static_cast<int>(type), false);
+			const Note dryNote(TimePos(48), TimePos(0), 60);
+			NotePlayHandle* dryHandle = NotePlayHandleManager::acquire(&dryTrack, 0, frames, dryNote,
+					nullptr, 0, NotePlayHandle::Origin::MidiInput);
+			QVERIFY(dryHandle != nullptr);
+			std::vector<SampleFrame> dry = testSignal(frames);
+			dryTrack.processAudioBuffer(dry.data(), frames, dryHandle);
+
+			// The measured track: the filter is on before its note handle exists.
+			InstrumentTrack track(Engine::getSong());
+			QVERIFY(track.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+			loadSoundShapingFilter(track, static_cast<int>(type), true);
+			const Note note(TimePos(48), TimePos(0), 60);
+			NotePlayHandle* handle = NotePlayHandleManager::acquire(&track, 0, frames, note,
+					nullptr, 0, NotePlayHandle::Origin::MidiInput);
+			QVERIFY(handle != nullptr);
+			std::vector<SampleFrame> filtered = testSignal(frames);
+
+			const ProbeCounts counts = countAllocationsOf(
+					[&] { track.processAudioBuffer(filtered.data(), frames, handle); });
+
+			QVERIFY2(counts.allocations == 0, qPrintable(typeName
+					+ QStringLiteral(": the first filtered period allocated %1 time(s) on the render path")
+						.arg(counts.allocations)));
+			QVERIFY2(counts.frees == 0, qPrintable(typeName
+					+ QStringLiteral(": the first filtered period freed %1 time(s) on the render path")
+						.arg(counts.frees)));
+
+			bool differs = false;
+			for (f_cnt_t frame = 0; frame < frames; ++frame)
+			{
+				if (filtered[frame][0] != dry[frame][0] || filtered[frame][1] != dry[frame][1])
+				{
+					differs = true;
+					break;
+				}
+			}
+			QVERIFY2(differs, qPrintable(typeName
+					+ QStringLiteral(": the filter did not change the rendered audio")));
+		}
+	}
+
 	/*! cluster new-p9-189: the per-key running-note count keeps the behaviour it had under
 	 *  the lock, now that the count is atomic.
 	 *
@@ -494,6 +595,47 @@ private slots:
 		// The un-sorted play order was 67, 60, 64 and the arpeggio plays 60, 64, 67, 72: the
 		// ascending key order, then the lowest key an octave up. Captured from an unfixed
 		// render (the RED run logged in the report) and unchanged since.
+		QCOMPARE(played, (QList<int>{60, 64, 67, 72}));
+	}
+
+	/*! cluster new-p10-173: a note that has played past INT_MAX frames keeps arpeggiating in step.
+	 *
+	 *  The arpeggio held the played frame count (a 64-bit f_cnt_t) in an int, so past 2^31 frames
+	 *  (about 12 hours at 48 kHz) it went negative and the step index came out wrong. The played
+	 *  frame count is INJECTED, as in the sort-mode test above: a whole number of six-step cycles
+	 *  just past 2^31, so the right keys are the same four as at the start of a cycle. */
+	void arpeggioStepsStayCorrectPastIntMaxFrames()
+	{
+		InstrumentTrack track(Engine::getSong());
+		QVERIFY(track.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+		enableArpeggio(track, SortArpMode, 2);
+		QVERIFY(track.isArpeggioEnabled());
+
+		SoundingNotes sounding(track, {67, 60, 64}, 8192);
+		QCOMPARE(sounding.count(), 3);
+		NotePlayHandle* const first = sounding.first();
+		NotePlayHandle* const timed = sounding.withKey(60);
+		QVERIFY(first != nullptr && timed != nullptr);
+
+		const auto arpFrames = static_cast<f_cnt_t>(
+			25.0 / 1000.0 * Engine::audioEngine()->outputSampleRate());
+		QVERIFY(arpFrames > 0);
+		constexpr f_cnt_t stepsPerCycle = 6;
+		const f_cnt_t intMaxPlus = static_cast<f_cnt_t>(std::numeric_limits<int>::max()) + 1;
+		const f_cnt_t cycles = intMaxPlus / (stepsPerCycle * arpFrames) + 1;
+		const f_cnt_t base = cycles * stepsPerCycle * arpFrames;
+		QVERIFY(base > static_cast<f_cnt_t>(std::numeric_limits<int>::max()));
+
+		QList<int> played;
+		for (int step = 0; step < 4; ++step)
+		{
+			timed->m_totalFramesPlayed = base + step * arpFrames;
+			const int created = static_cast<int>(first->m_subNotes.size());
+			track.m_arpeggio.processNote(first);
+			QVERIFY2(static_cast<int>(first->m_subNotes.size()) > created,
+				qPrintable(QStringLiteral("step %1 played no arpeggio note").arg(step)));
+			played << first->m_subNotes.at(created)->key();
+		}
 		QCOMPARE(played, (QList<int>{60, 64, 67, 72}));
 	}
 };

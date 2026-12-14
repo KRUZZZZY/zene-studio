@@ -478,6 +478,21 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
+	//! gui-1202-session-piano-roll-draw-tool-shows-a-tra (sweep m0-train-60, "Draw preview is too faint and
+	//! hidden beneath the crosshair"): the Draw tool's idle preview must read as the note the click makes. It
+	//! is the same prospective note the press shows, so it paints at that weight, and it carries the note's
+	//! own edge - the outline a real note has (paintEdge, NoteCanvas.cpp:84-89) and the one thing that stays
+	//! legible where the crosshair sits on the middle of the cell. Before the fix the idle preview was a bare
+	//! fill at 90/255: under half the weight of the press's own preview (170/255) and with no edge, so on an
+	//! empty row it did not read as a note. The three steps are separate so that each one's branching stays
+	//! small (the complexity gate counts test functions too).
+	void theIdleDrawPreviewPaintsTheNoteTheClickMakes()
+	{
+		hoverAnEmptyCellAndPressWithoutDrawing();
+		theIdlePreviewWeighsAsMuchAsThePressShows();
+		thePreviewOutlinesTheNoteTheClickMakes();
+	}
+
 	//! gui-1106-main-slice: a real left-click on the Slice button of the toolbar selects the tool and the
 	//! button shows it (checked, painted differently), as the sweep expects.
 	void aClickOnTheSliceButtonSelectsItAndShowsIt()
@@ -606,6 +621,69 @@ private:
 		QTest::mouseRelease(canvas, Qt::LeftButton, mods, to);
 	}
 
+	//! Hover an empty cell, then press without moving: the cell's picture before, under the idle pointer and
+	//! with the press's own preview, and the note the release leaves there. The pointer is injected
+	//! (QTest::mouseMove / mousePress) and every picture is the same widget's grab, so nothing waits.
+	void hoverAnEmptyCellAndPressWithoutDrawing()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		m_editor->setTool(NoteTool::Draw);
+		m_previewCell = canvas->rectFor(66, 396, 408);  // the cell the pointer's 12-tick note covers
+		QVERIFY2(!m_previewCell.isEmpty(), "the preview cell is on screen");
+		const QPoint at = point(400, 66);
+		QVERIFY2(canvas->noteAt(at) == nullptr, "the cell under the pointer is not empty");
+
+		m_emptyCell = canvas->grab().toImage();
+		QTest::mouseMove(canvas, at);
+		m_idlePreview = canvas->grab().toImage();
+		QVERIFY2(m_idlePreview.pixelColor(m_previewCell.center()) != m_emptyCell.pixelColor(m_previewCell.center()),
+			"the idle pointer paints no preview at all");
+		keepEvidence(m_idlePreview, QStringLiteral("idle-preview"));
+
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, at);
+		m_pressedPreview = canvas->grab().toImage();
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, at);
+		m_drawnNote = canvas->grab().toImage();
+		keepEvidence(m_drawnNote, QStringLiteral("drawn-note"));
+		QVERIFY2(noteAt(m_clip, 396, 66) != nullptr, "the press drew no note to compare the preview with");
+		QVERIFY(undo());
+	}
+
+	//! The idle preview and the preview the press shows are the same prospective note, so the pointer's own
+	//! pixel may not change when the press starts: a fainter idle preview is a preview that does not read.
+	void theIdlePreviewWeighsAsMuchAsThePressShows()
+	{
+		const QColor idle = m_idlePreview.pixelColor(m_previewCell.center());
+		const QColor pressed = m_pressedPreview.pixelColor(m_previewCell.center());
+		const QColor row = m_emptyCell.pixelColor(m_previewCell.center());
+		QVERIFY2(pressed != row, "the press paints no preview");
+		QVERIFY2(idle == pressed, qPrintable(QStringLiteral("the idle preview %1 is not the weight the press shows, %2 "
+			"(the empty row is %3)").arg(idle.name(), pressed.name(), row.name())));
+	}
+
+	//! The preview carries the note's own edge: the top border of the cell paints what the drawn note paints
+	//! there, so the preview reads as a bounded note and not as a tint under the crosshair.
+	void thePreviewOutlinesTheNoteTheClickMakes()
+	{
+		const QColor preview = m_idlePreview.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		const QColor note = m_drawnNote.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		const QColor row = m_emptyCell.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		QVERIFY2(note != row, "the drawn note paints no edge of its own");
+		QVERIFY2(preview == note, qPrintable(QStringLiteral("the idle preview's edge is %1, the note's is %2, the empty "
+			"row's is %3").arg(preview.name(), note.name(), row.name())));
+	}
+
+	//! The picture this scenario drove, kept for the record when ZENE_GUI_EVIDENCE names an existing
+	//! directory: the cell under the pointer and its row, as the interaction left it. A normal run writes
+	//! nothing, so the test stays a test.
+	void keepEvidence(const QImage& canvas, const QString& name) const
+	{
+		const QString dir = qEnvironmentVariable("ZENE_GUI_EVIDENCE");
+		if (dir.isEmpty()) { return; }
+		const QRect around = m_previewCell.adjusted(-48, -2 * m_previewCell.height(), 48, 2 * m_previewCell.height());
+		canvas.copy(around.intersected(canvas.rect())).save(dir + QLatin1Char('/') + name + QStringLiteral(".png"), "PNG");
+	}
+
 	//! Whether the note area claims @a key over a window shortcut while it has the focus.
 	bool claimed(Qt::Key key, Qt::KeyboardModifiers mods) const
 	{
@@ -633,6 +711,13 @@ private:
 	InstrumentTrack* m_track = nullptr;
 	MidiClip* m_clip = nullptr;
 	NoteEditor* m_editor = nullptr;
+	//! The gui-1202 scenario's pictures: the cell under the idle pointer, the empty row there, the idle
+	//! preview, the preview the press shows and the note the release paints.
+	QRect m_previewCell;
+	QImage m_emptyCell;
+	QImage m_idlePreview;
+	QImage m_pressedPreview;
+	QImage m_drawnNote;
 };
 
 QTEST_MAIN(NoteEditorFlTest)

@@ -447,6 +447,32 @@ private slots:
 		QCOMPARE( scheduler.playbackForColumn( 0 ).patternId, 7 );
 	}
 
+	//! 4927: the command queue is bounded (CommandQueueCapacity) and nothing drains it on the model
+	//! thread. A sparsely filled grid larger than the queue used to push one command per CELL, empty
+	//! ones included, so the queue filled with "nothing to render" before the last cells were reached
+	//! and their content (and the launch itself) was dropped. Only cells holding content cost a push.
+	void aSparseGridLargerThanTheQueuePublishesEveryContentCell()
+	{
+		SessionModel model;
+		model.setTrackCount( 40 );
+		model.setSceneCount( 20 );
+		QVERIFY( model.trackCount() * model.sceneCount() > int( SessionScheduler::CommandQueueCapacity ) );
+		model.slot( 0, 0 ).setPatternReference( 3 );
+		model.slot( 20, 10 ).setPatternReference( 5 );
+		model.slot( 39, 19 ).setPatternReference( 7 );
+
+		SessionScheduler scheduler;
+		const std::uint64_t droppedBefore = scheduler.droppedCommands();
+		QCOMPARE( publishSessionSlotContent( scheduler, model ), 3 );
+		QCOMPARE( scheduler.droppedCommands(), droppedBefore );
+		QCOMPARE( int( scheduler.commandQueueSpace() ), int( SessionScheduler::CommandQueueCapacity ) - 3 );
+
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QVERIFY( scheduler.requestLaunch( 39, 19, LaunchMode::Trigger, LaunchQuantisation::None ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( 39 ).patternId, 7 );
+	}
+
 	//! new-p8-219: an audio cell publishes a negative pattern id WITH its clip and shape,
 	//! and the view the renderer reads carries them instead of only the id.
 	void anAudioCellCarriesItsClipToTheRenderPath()

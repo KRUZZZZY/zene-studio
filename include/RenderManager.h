@@ -29,6 +29,8 @@
 #include <memory>
 #include <vector>
 
+#include <QPointer>
+
 #include "ProjectRenderer.h"
 #include "OutputSettings.h"
 
@@ -98,14 +100,22 @@ public:
 	/// none was requested.
 	QString loudnessReportError() const { return m_loudnessReportError; }
 
-	/*! True when a render this manager ran ended with an output file that could not be written
-	 *  completely (a write or the close failed) - the file was then removed. Read after finished();
-	 *  sticky across the queued renders of one export, so one broken stem is not lost to the next.
+	/*! True when a render this manager ran did not produce its output file: the file
+	 *  could not be acquired at all (an unwritable destination, a full disk, a refused
+	 *  render), or it could not be written completely (a write or the close failed, and
+	 *  the incomplete file was removed). Read after finished(); sticky across the queued
+	 *  renders of one export, so one failed stem is not lost to the next, and a partial
+	 *  export still reports failure. The first failure's reason is in renderError().
 	 *  A renderer still running (or waiting to be reaped after an abort) answers for itself. */
 	bool hasWriteError() const
 	{
 		return m_writeFailed || (m_activeRenderer && m_activeRenderer->hasWriteError());
 	}
+
+	/// Why this export failed - the reason of its first failed render, in words: the
+	/// renderer's own refusal when the settings were refused, otherwise what the failure
+	/// was. Empty when every render wrote its file.
+	QString renderError() const { return m_renderError; }
 
 signals:
 	void progressChanged( int );
@@ -121,7 +131,9 @@ private:
 	QString pathForTrack( const Track *track, int num );
 	QString pathForStem( const Track *track, int index, int total ) const;
 	void restoreMutedState();
+	Track* popNextLiveTrack();
 	void collectTracksToRender();
+	void freezeProjectLength();
 	void endStemExport();
 
 	void render( QString outputPath );
@@ -135,17 +147,25 @@ private:
 	QString m_loudnessReportError;
 
 	std::unique_ptr<ProjectRenderer> m_activeRenderer;
-	//! Set in renderNextTrack() when a finished renderer reports hasWriteError().
+	//! Set in renderNextTrack() for a finished renderer that reports hasWriteError(),
+	//! and in render() for a renderer that could not acquire its output file at all.
 	bool m_writeFailed = false;
+	//! Why this export failed, in words; the first failure's reason wins.
+	QString m_renderError;
 
-	std::vector<Track*> m_tracksToRender;
-	std::vector<Track*> m_unmuted;
+	// Guarded pointers: a track can be deleted (or removed by undo) while an
+	// earlier one renders, and the queue outlives each render. A deleted track
+	// reads back as null and is skipped, never dereferenced.
+	std::vector<QPointer<Track>> m_tracksToRender;
+	std::vector<QPointer<Track>> m_unmuted;
 
 	// Stem-export state. `m_exportingStems` selects the stem path in
 	// renderNextTrack(); the rest is only meaningful while it is set.
 	StemExportOptions m_stemOptions;
 	bool m_exportingStems = false;
 	int m_stemLengthBars = 0;
+	//! The Song's export-length override is set by this manager and must be put back.
+	bool m_lengthFrozen = false;
 	int m_stemTotal = 0;
 	int m_stemsRendered = 0;
 } ;

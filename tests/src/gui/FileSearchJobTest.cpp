@@ -1,5 +1,6 @@
 /*
- * FileSearchJobTest.cpp - stale queued matches do not enter the current search results
+ * FileSearchJobTest.cpp - stale queued matches do not enter the current search results, and clearing
+ * the query cancels the scan that query started
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -64,6 +65,49 @@ class FileSearchJobTest : public QObject
 	Q_OBJECT
 
 private slots:
+	//! BUG new-p15-66: clearing the query must cancel the scan the query started, so the abandoned
+	//! scan stops using the thread pool and the next query does not join it on the GUI thread.
+	//! The seam (FileBrowser::hasActiveSearchForTesting) reports a committed, not yet collected task.
+	void clearingTheQueryCancelsItsScan()
+	{
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		for (const auto& name : {QStringLiteral("probe-one.wav"), QStringLiteral("probe-two.wav")})
+		{
+			QFile probe{directory.filePath(name)};
+			QVERIFY(probe.open(QIODevice::WriteOnly));
+			QVERIFY(probe.write("fixture") == 7);
+		}
+
+		FileBrowser browser{FileBrowser::Type::Normal, directory.path(), FileItem::defaultFilters(),
+			QStringLiteral("Search regression"), QPixmap{}, nullptr};
+		auto* search = browser.findChild<QLineEdit*>(QStringLiteral("browserSearch"));
+		QVERIFY(search != nullptr);
+		QVERIFY(!browser.hasActiveSearchForTesting());  // nothing typed: no scan to cancel
+
+		// A keystroke edits the real field: QLineEdit emits textEdited synchronously and
+		// FileBrowser::onSearch commits the task synchronously, so the seam reads state, not a clock.
+		QTest::keyClicks(search, QStringLiteral("probe"));
+		QCOMPARE(search->text(), QStringLiteral("probe"));
+		QVERIFY2(browser.hasActiveSearchForTesting(), "typing a query must commit a scan");
+
+		for (int i = 0; i < 5; ++i) { QTest::keyClick(search, Qt::Key_Backspace); }
+		QVERIFY(search->text().isEmpty());
+		QVERIFY2(!browser.hasActiveSearchForTesting(), "clearing the query must cancel the scan it started");
+
+		// The visible outcome is unchanged: the normal file tree is back and the search tree hidden.
+		auto visibleTrees = 0;
+		for (auto* tree : browser.findChildren<QTreeWidget*>())
+		{
+			if (tree->property("browserResults").toBool() && !tree->isHidden()) { ++visibleTrees; }
+		}
+		QCOMPARE(visibleTrees, 1);
+
+		// The cancelled job stays usable: the next query commits and holds a scan again.
+		QTest::keyClicks(search, QStringLiteral("probe"));
+		QVERIFY2(browser.hasActiveSearchForTesting(), "a cancelled job must start the next scan");
+	}
+
 	void queuedResultFromAnOlderSearchIsDiscarded()
 	{
 		QTemporaryDir directory;

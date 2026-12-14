@@ -259,7 +259,10 @@ Prepared prepare(Song& song, int column, const ClipSlot& slot, double tempo) noe
 		Prepared prepared;
 		prepared.clip = variant(source, original, bakeParamsFor(slot, tempo));
 		prepared.shape.gain = std::pow(10.0f, slot.gainDb() / 20.0f);
-		const double framesPerTick = tempo > 0.0 ? Engine::framesPerTick() : 0.0;
+		// Frames per tick at the SUPPLIED tempo (a scene's tempo can differ from the song's): the engine's
+		// figure is the song tempo's, so it is rescaled by song tempo / supplied tempo (exactly 1 when equal).
+		const double framesPerTick = tempo > 0.0
+			? static_cast<double>(Engine::framesPerTick()) * (static_cast<double>(song.getTempo()) / tempo) : 0.0;
 		prepared.shape.loopStartFrames = static_cast<std::int64_t>(std::llround(slot.loopStart() * framesPerTick));
 		prepared.shape.loopLengthFrames = static_cast<std::int64_t>(std::llround(slot.loopLength() * framesPerTick));
 		return prepared;

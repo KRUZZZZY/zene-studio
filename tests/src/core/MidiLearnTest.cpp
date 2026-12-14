@@ -26,6 +26,7 @@
 
 #include <QDomDocument>
 #include <QPointer>
+#include <QScopedPointer>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -37,6 +38,7 @@
 #include "MidiController.h"
 #include "MidiEvent.h"
 #include "MidiLearn.h"
+#include "MeterModel.h"
 #include "MidiPort.h"
 #include "Song.h"
 #include "TimePos.h"
@@ -110,6 +112,39 @@ private slots:
 		QCOMPARE(TimePos::fromFrames(1024, std::numeric_limits<float>::infinity()).getTicks(), tick_t{0});
 	}
 
+	//! Cluster new-p14-338: TimePos::ticksPerBar(TimeSig) divides integers, so a
+	//! hand-built TimeSig{1, 256} would give zero. The product never builds one:
+	//! every TimeSig comes from a MeterModel, whose numerator and denominator
+	//! are clamped to 1..32. This pins that contract - out-of-range values are
+	//! clamped, and every signature the model can hold leaves a nonzero bar and
+	//! beat, so the modulo and division helpers have a nonzero divisor.
+	void everyMeterModelSignatureHasNonzeroTicksPerBarAndBeat()
+	{
+		MeterModel meter(nullptr);
+		meter.numeratorModel().setValue(0);
+		meter.denominatorModel().setValue(256);
+		QCOMPARE(meter.getNumerator(), 1);
+		QCOMPARE(meter.getDenominator(), 32);
+
+		const TimePos pos(1000);
+		for (int num = 1; num <= 32; ++num)
+		{
+			for (int den = 1; den <= 32; ++den)
+			{
+				meter.numeratorModel().setValue(num);
+				meter.denominatorModel().setValue(den);
+				QCOMPARE(meter.getNumerator(), num);
+				QCOMPARE(meter.getDenominator(), den);
+				const TimeSig sig(meter);
+				QVERIFY2(TimePos::ticksPerBar(sig) >= 6, qPrintable(QStringLiteral("%1/%2").arg(num).arg(den)));
+				QVERIFY2(pos.ticksPerBeat(sig) >= 6, qPrintable(QStringLiteral("%1/%2").arg(num).arg(den)));
+				QVERIFY(pos.getTickWithinBar(sig) < TimePos::ticksPerBar(sig));
+				QVERIFY(pos.getBeatWithinBar(sig) >= 0);
+				QVERIFY(pos.getTickWithinBeat(sig) < pos.ticksPerBeat(sig));
+			}
+		}
+	}
+
 	//! Cluster new-p15-273: replacing a controller connection gives up the old
 	//! one - disconnected and disposed of, not left alive driving the model -
 	//! and a connection that dies later must not clear the connection that
@@ -145,6 +180,36 @@ private slots:
 		target.setControllerConnection(nullptr);
 		QVERIFY2(second.isNull(), "the connection the model gave up was not disposed of");
 		QVERIFY(target.controllerConnection() == nullptr);
+	}
+
+	//! Cluster new-p23-49: pointing a connection at the controller it already
+	//! drives is a no-op. The unguarded path removed the controller from the
+	//! connection, added it back and connected valueChanged() a second time, so
+	//! one controller change reached the model twice. An LFO is the non-owned,
+	//! non-Dummy controller type whose valueChanged() the connection shares; the
+	//! signal is emitted directly, so no clock, timer or render thread is used.
+	void settingAnUnownedControllerToItselfDoesNotDoubleConnect()
+	{
+		QScopedPointer<Controller> lfo(Controller::create(Controller::ControllerType::Lfo, nullptr));
+		QVERIFY(lfo != nullptr);
+
+		{
+			ControllerConnection connection(lfo.data());
+			QCOMPARE(connection.getController(), lfo.data());
+			QCOMPARE(lfo->connectionCount(), 1);
+
+			QSignalSpy spy(&connection, SIGNAL(valueChanged()));
+			lfo->valueChanged();
+			QCOMPARE(spy.count(), 1);
+
+			connection.setController(lfo.data());
+
+			QCOMPARE(connection.getController(), lfo.data());
+			QCOMPARE(lfo->connectionCount(), 1);
+			spy.clear();
+			lfo->valueChanged();
+			QCOMPARE(spy.count(), 1);
+		}
 	}
 
 	//! Cluster new-p14-73: setting a connection to the MIDI controller it already
@@ -338,6 +403,85 @@ private slots:
 		QVERIFY(!MidiLearn::instance()->handleMidiEvent(MidiEvent(MidiPitchBend, 2, 0, 64)));
 		QVERIFY(target.controllerConnection() == nullptr);
 		QVERIFY(MidiLearn::instance()->isEnabled());
+	}
+
+	//! Cluster new-p16-127, the lower end: a MIDI control-change carries a
+	//! zero-based channel 0..15, so -1 is not a channel any wire can carry.
+	//! Learn used to add one and bind MidiPort channel 0 - "any channel" - so
+	//! the learned control then followed every channel instead of the one the
+	//! controller transmitted on. The event must bind nothing, and it must not
+	//! spend the learn: the next real control-change still binds.
+	void negativeMidiChannelDoesNotBind()
+	{
+		FloatModel target(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+		MidiLearn::instance()->setFocusTarget(&target);
+		MidiLearn::instance()->setEnabled(true);
+
+		const bool bound = MidiLearn::instance()->handleMidiEvent(makeCc(-1, 74, 127));
+
+		const auto* controller = boundMidiController(&target);
+		QVERIFY2(!bound && controller == nullptr,
+			qPrintable(QStringLiteral("channel -1 bound MidiPort channel %1")
+				.arg(controller != nullptr ? controller->midiPort().inputChannel() : -1)));
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+		QVERIFY(MidiLearn::instance()->isEnabled());
+		QVERIFY(MidiLearn::instance()->focusTarget() == static_cast<AutomatableModel*>(&target));
+
+		// ...and it stays usable: the first channel a wire can carry binds.
+		QVERIFY(MidiLearn::instance()->handleMidiEvent(makeCc(0, 74, 127)));
+		controller = boundMidiController(&target);
+		QVERIFY(controller != nullptr);
+		QCOMPARE(controller->midiPort().inputChannel(), 1);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
+	}
+
+	//! Cluster new-p16-127, the upper end: channel 16 and above is not a channel
+	//! a message can carry either. It used to become MidiPort channel 17+, which
+	//! the port's IntModel clamps back onto channel 16, so the learn bound a
+	//! different channel than the one that was transmitted.
+	void midiChannelAboveFifteenDoesNotBind()
+	{
+		FloatModel target(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+
+		for (const int channel : {16, 17, 127})
+		{
+			MidiLearn::instance()->setFocusTarget(&target);
+			MidiLearn::instance()->setEnabled(true);
+
+			const bool bound = MidiLearn::instance()->handleMidiEvent(makeCc(channel, 74, 127));
+
+			const auto* controller = boundMidiController(&target);
+			QVERIFY2(!bound && controller == nullptr,
+				qPrintable(QStringLiteral("channel %1 bound MidiPort channel %2")
+					.arg(channel)
+					.arg(controller != nullptr ? controller->midiPort().inputChannel() : -1)));
+			QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+			// The learn is neither spent nor re-aimed by a malformed message.
+			QVERIFY(MidiLearn::instance()->isEnabled());
+			QVERIFY(MidiLearn::instance()->focusTarget() == static_cast<AutomatableModel*>(&target));
+		}
+	}
+
+	//! Cluster new-p16-127, the other side of the bound: channel 15 and
+	//! controller 127 are the highest values a MIDI message can carry, and the
+	//! new range check must not reject them. Port channels are 1-based, so the
+	//! highest channel is stored as 16.
+	void highestMidiChannelAndControllerStillBind()
+	{
+		FloatModel target(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+		MidiLearn::instance()->setFocusTarget(&target);
+		MidiLearn::instance()->setEnabled(true);
+
+		QVERIFY(MidiLearn::instance()->handleMidiEvent(makeCc(15, 127, 64)));
+
+		const auto* controller = boundMidiController(&target);
+		QVERIFY(controller != nullptr);
+		QCOMPARE(controller->midiPort().inputChannel(), 16);
+		QCOMPARE(controller->midiPort().inputController(), 127);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
 	}
 
 	// The audio device thread is running for the whole of this test

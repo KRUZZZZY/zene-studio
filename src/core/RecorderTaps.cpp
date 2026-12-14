@@ -44,6 +44,14 @@ namespace
 //! point, the side and the source a byte each.
 using Entry = std::atomic<std::uint64_t>;
 
+// The mixer workers and the render thread read the table (channelAt(), master(), audioTapped()): a target
+// whose 64-bit atomic takes a lock would lock on the audio path, so it must not build. The word cannot be
+// narrowed instead: a channel id is any int, and mixer channels are unbounded.
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+	"the recorder tap table requires an always-lock-free 64-bit atomic");
+static_assert(std::atomic<int>::is_always_lock_free,
+	"the recorder tapped-route count requires an always-lock-free int atomic");
+
 std::uint64_t pack(const Tap& tap)
 {
 	const std::uint32_t channel = static_cast<std::uint32_t>(tap.channelId) + 1u;
@@ -95,13 +103,26 @@ void push(int route, const float* samples, int stride, f_cnt_t frames) noexcept
 	if (route < recorder.trackCount()) { recorder.track(route).processInputInterleaved(samples, stride, frames); }
 }
 
+//! Whether mixer channel @a channelId still exists. With no mixer there is nothing to check against: true.
+bool channelExists(int channelId)
+{
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr) { return true; }
+	for (int i = 0; i < static_cast<int>(mixer->numChannels()); ++i)
+	{
+		if (mixer->mixerChannel(i)->id() == channelId) { return true; }
+	}
+	return false;
+}
+
 } // namespace
 
 void set(int route, const Tap& tap)
 {
 	if (route < 0 || route >= MultiTrackRecorder::MaxRoutes) { return; }
+	const Tap stored = tap.source == Source::Channel && !channelExists(tap.channelId) ? Tap{} : tap;
 	// Only the pending table: beginPeriod() publishes it at the next period boundary.
-	pendingTable()[static_cast<std::size_t>(route)].store(pack(tap), std::memory_order_release);
+	pendingTable()[static_cast<std::size_t>(route)].store(pack(stored), std::memory_order_release);
 }
 
 Tap get(int route)
@@ -113,6 +134,19 @@ Tap get(int route)
 bool tapped(int route) noexcept
 {
 	return route >= 0 && route < MultiTrackRecorder::MaxRoutes && pendingTapOf(static_cast<std::size_t>(route)).source != Source::Input;
+}
+
+int channelDeleted(int channelId)
+{
+	int reset = 0;
+	for (auto& entry : pendingTable())
+	{
+		const Tap tap = unpack(entry.load(std::memory_order_acquire));
+		if (tap.source != Source::Channel || tap.channelId != channelId) { continue; }
+		entry.store(pack(Tap{}), std::memory_order_release);
+		++reset;
+	}
+	return reset;
 }
 
 void beginPeriod() noexcept

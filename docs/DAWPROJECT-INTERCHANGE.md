@@ -157,6 +157,7 @@ first problem. Each of these is one entry in the reply's `deviations` array (`en
 | `missing_project_entry` | the container has no `project.xml` |
 | `missing_referenced_file` | `project.xml` has a `<File path="...">` (not `external="true"`) the container does not hold |
 | `duplicate_entry` | an entry name appears twice; the last one is used |
+| `damaged_structure` | `project.xml` holds an element this reader does not know (a renamed or misspelt `<Structure>`, say) around `<Track>` or `<Channel>` elements: what sits inside it was not imported, and this names the element and what it held. At most 16 per document |
 
 A deviation in an entry the importer does not use (an audio file, a damaged `metadata.xml`) does
 not stop the import: the readable content still imports and the reply lists what was not taken as
@@ -165,6 +166,15 @@ refusal (`InvalidArgs`) that writes nothing and whose message still lists *every
 that is not a ZIP, is spanned, or declares a directory past its own end has no usable directory and
 is refused with that one reason. The File menu item **Import DAWproject...** shows the same list
 in a dialog after an import that proceeded.
+
+**A structure this reader does not recognise is reported, not skipped in silence.** The reader walks
+`<Project>`, `<Transport>`, `<Structure>` and `<Arrangement>` by name, so a document whose structure
+element was renamed or damaged (a well-formed `<Structur>`, say) still parses: the tracks inside it
+simply cannot be reached. That loss is one `damaged_structure` deviation naming the element and the
+`<Track>`/`<Channel>` elements it held, so the import's reply - and the dialog after it - says what
+was dropped instead of replacing the session with what is left and saying nothing. Elements this
+module never carries (`<Resources>`, `<Markers>`, `<Video>`, `<Devices>`) hold none of those names
+and stay silent, exactly as before; the count is bounded at 16 per document.
 
 The `.mmpz` v2 project container shares the ZIP code but not this contract: it calls the strict
 `dawProjectZipRead`, which stays STORE-only and refuses on the first deviation.
@@ -288,9 +298,9 @@ hash**.
 
 ---
 
-## 7. The lossy mappings, all eleven
+## 7. The lossy mappings, all twelve
 
-The format cannot carry 1-6; the engine has 7-8 that the format cannot express; 9-11 are
+The format cannot carry 1-6; the engine has 7-8 that the format cannot express; 9-12 are
 properties of the conversion itself. Each line names **where it is counted**, so a caller of
 `dawproject.export` / `dawproject.import` reads the same list as data.
 
@@ -307,6 +317,7 @@ properties of the conversion itself. Each line names **where it is counted**, so
 | 9 | **Time values are beats** — a *foreign* time not on LMMS' 48-per-beat grid is rounded onto it. Times this build writes are exact (section 5). | import | `roundedTimes` |
 | 10 | **The track type's NAME is not in the document** — the format carries `contentType`, and the name is **derived from it on read**, so a model whose `typeName` is spelled another way (`"Instrument"` for the canonical `"instrument"`) comes back in the canonical lowercase spelling. The mapping is case-insensitive in both directions, so the *type* is never lost — only its spelling. | both | — (not a count: it is a spelling) |
 | 11 | **An unusable or repeated id is replaced by a generated `id<n>`** — `xs:ID` must be unique in the document and be an NCName (`Project.xsd:150`), so an id that is empty, starts with a digit, or repeats cannot be written through. **Ids the model does carry do round-trip**: the writer emits the model's own strip and track ids (`mixer0`, `strip1`, `track0`, …) and points every IDREF at *them*, which is what makes the export→import→export cycle stable. | both | — (the writer's `elementId`) |
+| 12 | **Non-stereo channel counts** — a `<Channel audioChannels="n">` (strip or track) with `n` other than 2 is read, but LMMS' mixer strips are stereo, so the count is not applied; it is counted rather than dropped silently. | import | `audioChannelsNotApplied` |
 
 **Losses 10 and 11 were found by the round-trip proof, not by reading the code** — see
 section 9. Before them the writer renumbered every track and strip to `id<n>`, so a model's own

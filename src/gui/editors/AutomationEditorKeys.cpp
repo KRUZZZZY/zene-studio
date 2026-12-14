@@ -30,6 +30,8 @@
  *  point is ringed. Ctrl+Shift+L opens the points as an editable list (window.item_list "automation"). */
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 
 #include <QKeyEvent>
 #include <QPainter>
@@ -152,7 +154,12 @@ void AutomationEditor::moveKeyPoint(int ticks, float value)
 {
 	const int tick = keyPoint();
 	const float from = m_clip->getTimeMap().value(TimePos(tick)).getInValue();
-	const int to = std::max(0, tick + ticks);
+	// The point's tick plus a step is added wide: in int it overflows at the last tick a TimePos holds (a
+	// point of a long project), which is undefined behaviour and lands the point on any tick at all. The sum
+	// is clamped to the ticks a TimePos holds instead, so the move is a no-op there - as it already was at
+	// the other end, tick 0.
+	const auto moved = static_cast<std::int64_t>(tick) + ticks;
+	const int to = static_cast<int>(std::clamp<std::int64_t>(moved, 0, std::numeric_limits<tick_t>::max()));
 	automationedit::Range range;
 	const float toValue = automationedit::rangeOf(m_clip, &range) ? std::clamp(from + value, range.minimum, range.maximum) : from;
 	if (to == tick && toValue == from) { return; }  // at an end already: no edit, no undo step

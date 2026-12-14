@@ -54,6 +54,7 @@ extern "C"
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -205,7 +206,7 @@ void enqueueTrackRename(Track* track, const QString& name)
 		return;
 	}
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetTrackName);
-	command.object0 = track;
+	setCommandTarget(command, track);
 	if (!setCommandText(command, name)) { throw std::runtime_error("setName: name is longer than 255 bytes or contains a NUL byte"); }
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -302,10 +303,10 @@ void registerAll(lua_State* L, ScriptEngine* engine)
 			.addFunction("setInstructionBudget", +[](int budget) {
 				// A negative int would wrap to an all-but-unlimited quint64; 0 would refuse every run.
 				if (budget < 1) { throw std::runtime_error("setInstructionBudget: budget must be >= 1"); }
-				ScriptEngine::instance()->setInstructionBudget(static_cast<quint64>(budget));
+				ScriptEngine::instance()->setScriptInstructionBudget(static_cast<quint64>(budget));
 			})
 			.addFunction("instructionBudget", +[]() -> int {
-				return static_cast<int>(ScriptEngine::instance()->instructionBudget());
+				return static_cast<int>(ScriptEngine::instance()->scriptInstructionBudget());
 			})
 			.addFunction("projectDir", +[]() -> QString {
 				return ScriptEngine::instance()->projectDir();
@@ -566,7 +567,7 @@ void LuaBoolModel::setValue(bool value)
 {
 	if (!m_model) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetModelValue);
-	command.object0 = m_model;
+	setCommandTarget(command, m_model.data());
 	command.f0 = value ? 1.0f : 0.0f;
 	if (!ScriptEngine::instance()->enqueue(command))
 	{
@@ -627,7 +628,7 @@ void LuaInstrumentTrack::setVolume(int volume)
 	if (!m_track) { return; }
 	// Queued, not applied here: the apply side owns the track graph.
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetTrackVolume);
-	command.object0 = m_track;
+	setCommandTarget(command, m_track.data());
 	command.f0 = static_cast<float>(volume);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -644,7 +645,7 @@ void LuaInstrumentTrack::setPanning(int panning)
 {
 	if (!m_track) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetModelValue);
-	command.object0 = m_track->panningModel();
+	setCommandTarget(command, m_track->panningModel());
 	command.f0 = static_cast<float>(panning);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -785,7 +786,7 @@ void LuaPatternClip::setName(const QString& name)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetClipName);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	if (!setCommandText(command, name)) { throw std::runtime_error("setName: name is longer than 255 bytes or contains a NUL byte"); }
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -801,7 +802,7 @@ void LuaPatternClip::setLengthTicks(int ticks)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetClipLength);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = std::max(1, ticks);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -834,11 +835,18 @@ void LuaPatternClip::addNote(const LuaNote& note)
 void LuaPatternClip::addPannedNote(int key, int pos, int length, int volume, int panning)
 {
 	if (!m_clip) { return; }
+	// Position and length bound each other: the note's end is their sum, and
+	// Note::endPos() (include/Note.h) adds it in tick_t. Clamping one value at
+	// a time does not see that sum, so a position at the top of the range with
+	// a length of one tick wrapped the end negative - a note that ends before
+	// it starts. The position the script asked for is kept and the length
+	// gives way, so only a pair that would overflow changes.
+	constexpr tick_t MaxTick = std::numeric_limits<tick_t>::max();
 	ScriptCommand command = makeCommand(ScriptCommand::Type::AddNote);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = std::clamp(key, 0, NumKeys - 1);
-	command.i1 = std::max(0, pos);
-	command.i2 = std::max(1, length);
+	command.i1 = std::clamp(pos, 0, static_cast<int>(MaxTick - 1));
+	command.i2 = std::clamp(length, 1, static_cast<int>(MaxTick - command.i1));
 	command.i3 = std::clamp(volume, 0, 255);
 	command.f0 = static_cast<float>(std::clamp(panning, -128, 127));  // panning_t's range, as LuaNote::toNote
 	ScriptEngine::instance()->enqueue(command);
@@ -848,7 +856,7 @@ void LuaPatternClip::removeNote(int index)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::RemoveNote);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = index;
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -857,7 +865,7 @@ void LuaPatternClip::clearNotes()
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::ClearNotes);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	ScriptEngine::instance()->enqueue(command);
 }
 
@@ -865,7 +873,7 @@ void LuaPatternClip::addCheckPoint()
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::AddCheckPoint);
-	command.object0 = static_cast<JournallingObject*>(m_clip.data());
+	setCommandTarget(command, static_cast<JournallingObject*>(m_clip.data()), m_clip.data());
 	ScriptEngine::instance()->enqueue(command);
 }
 

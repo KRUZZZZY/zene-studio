@@ -26,7 +26,8 @@
 /*! PortMappingCodecTest covers the byte formats and a PmpMapper against a fake gateway. This covers PortMapping,
  *  the object the host starts: it takes the answer of its PCP/NAT-PMP mapper or of its UPnP mapper, reports success
  *  (warning when the router's own external address is not a public one - another NAT in front of it), plans a renewal
- *  at half the lease, renews through the same mapper, and reports a failure in words a person can act on. The
+ *  at half the lease, renews through the same mapper, reports busy while that renewal is out, and reports a failure
+ *  in words a person can act on. The
  *  mappers' own answers are injected by emitting their `finished` signal, and the PCP mapper is pointed at a fake
  *  gateway on 127.0.0.1, so no packet leaves this machine: start() is never called, because it would ask the real
  *  default gateway for a real port. Also the two static discoveries (the default gateway, this machine's address
@@ -293,6 +294,88 @@ private slots:
 		// The last request is the NAT-PMP map for external port 40000 (bytes 6-7 of the request), for the renewal.
 		QCOMPARE(requests.last().mid(6, 2), QByteArray::fromHex("9c40"));
 		QVERIFY(renew->isActive());  // and the renewed lease is planned again
+	}
+
+	//! A renewal is a request to the router like the first attempt: the state says busy from the moment renew()
+	//! starts it until the answer arrives, then idle again. The plan's own timer signal runs the real connection
+	//! (doubles as a renewal trigger), so nothing here waits on a clock or on a socket.
+	void aRenewalReportsBusyUntilTheRouterAnswers()
+	{
+		QUdpSocket gateway;  // a gateway that never answers: a renewal's request stays in flight here
+		QVERIFY(gateway.bind(QHostAddress(QHostAddress::LocalHost), 0));
+		QUdpSocket searchEndpoint;  // where a UPnP fallback would search: loopback, so nothing leaves this machine
+		QVERIFY(searchEndpoint.bind(QHostAddress(QHostAddress::LocalHost), 0));
+		PortMapping mapping;
+		auto* pmp = mapping.findChild<PmpMapper*>();
+		auto* upnp = mapping.findChild<UpnpMapper*>();
+		auto* renew = mapping.findChild<QTimer*>();
+		QVERIFY(pmp != nullptr && upnp != nullptr && renew != nullptr);
+		upnp->setSearchEndpoint(QHostAddress(QHostAddress::LocalHost), searchEndpoint.localPort(), true);
+		pmp->setServer(QHostAddress(QHostAddress::LocalHost), gateway.localPort());
+		pmp->setClientAddress(QHostAddress(QStringLiteral("192.168.1.20")));
+		pmp->setRetrySchedule({100, 100});
+		QSignalSpy finished(&mapping, &PortMapping::finished);
+
+		emit pmp->finished(success(QStringLiteral("nat-pmp"), QStringLiteral("8.8.8.8"), 40000, 7200));
+		QCOMPARE(finished.size(), 1);
+		QVERIFY(!mapping.busy());
+
+		// The plan fires: the same request goes out again, and the state says a request is out.
+		QVERIFY(QMetaObject::invokeMethod(renew, "timeout", Qt::DirectConnection));
+		QVERIFY(mapping.busy());
+		QCOMPARE(mapping.toJson().value(QStringLiteral("busy")).toBool(), true);
+
+		// The answer arrives: idle again, with the renewed lease reported and planned again.
+		emit pmp->finished(success(QStringLiteral("nat-pmp"), QStringLiteral("8.8.8.8"), 40000, 7200));
+		QCOMPARE(finished.size(), 2);
+		QVERIFY(!mapping.busy());
+		QCOMPARE(mapping.toJson().value(QStringLiteral("busy")).toBool(), false);
+		QVERIFY(mapping.result().ok);
+		QVERIFY(renew->isActive());
+
+		// A stop() during a renewal leaves nothing behind: the canceled attempt does not keep the state busy.
+		QVERIFY(QMetaObject::invokeMethod(renew, "timeout", Qt::DirectConnection));
+		QVERIFY(mapping.busy());
+		mapping.stop();
+		QVERIFY(!mapping.busy());
+		QCOMPARE(mapping.toJson().value(QStringLiteral("busy")).toBool(), false);
+		QVERIFY(!renew->isActive());
+	}
+
+	//! A renewal whose PCP/NAT-PMP attempt is refused falls back to UPnP; that fallback is a request to the
+	//! router too, so the mapping is busy until it answers, and only then idle.
+	void aRenewalStaysBusyThroughTheUpnpFallback()
+	{
+		QUdpSocket gateway;  // a gateway that never answers
+		QVERIFY(gateway.bind(QHostAddress(QHostAddress::LocalHost), 0));
+		QUdpSocket searchEndpoint;  // where the fallback's UPnP search goes: loopback, so nothing leaves this machine
+		QVERIFY(searchEndpoint.bind(QHostAddress(QHostAddress::LocalHost), 0));
+		PortMapping mapping;
+		auto* pmp = mapping.findChild<PmpMapper*>();
+		auto* upnp = mapping.findChild<UpnpMapper*>();
+		auto* renew = mapping.findChild<QTimer*>();
+		QVERIFY(pmp != nullptr && upnp != nullptr && renew != nullptr);
+		upnp->setSearchEndpoint(QHostAddress(QHostAddress::LocalHost), searchEndpoint.localPort(), true);
+		pmp->setServer(QHostAddress(QHostAddress::LocalHost), gateway.localPort());
+		pmp->setClientAddress(QHostAddress(QStringLiteral("192.168.1.20")));
+		pmp->setRetrySchedule({100, 100});
+		QSignalSpy finished(&mapping, &PortMapping::finished);
+
+		emit pmp->finished(success(QStringLiteral("nat-pmp"), QStringLiteral("8.8.8.8"), 40000, 7200));
+		QCOMPARE(finished.size(), 1);
+
+		QVERIFY(QMetaObject::invokeMethod(renew, "timeout", Qt::DirectConnection));
+		QVERIFY(mapping.busy());
+		MappingResult refusal;
+		refusal.message = QStringLiteral("the router did not answer");
+		emit pmp->finished(refusal);  // the renewal's PCP/NAT-PMP attempt failed: UPnP takes over
+		QVERIFY(mapping.busy());  // the fallback is a request too, so the mapping is not idle yet
+		QCOMPARE(mapping.toJson().value(QStringLiteral("busy")).toBool(), true);
+		emit upnp->finished(refusal);  // and its answer ends the renewal
+		QCOMPARE(finished.size(), 2);
+		QVERIFY(!mapping.busy());
+		QCOMPARE(mapping.toJson().value(QStringLiteral("busy")).toBool(), false);
+		QVERIFY(!mapping.result().ok);
 	}
 };
 

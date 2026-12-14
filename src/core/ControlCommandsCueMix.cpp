@@ -31,6 +31,7 @@
  *  the project; one undo step each. */
 
 #include <array>
+#include <cmath>
 
 #include "ControlCommandDef.h"
 #include "ControlEdit.h"
@@ -68,7 +69,9 @@ bool readSendFields(const QJsonObject& args, hardwareio::CueSend* send, ControlR
 {
 	const double level = args.value(QStringLiteral("level")).toDouble(send->level);
 	const double pan = args.value(QStringLiteral("pan")).toDouble(send->pan);
-	if (level < 0.0 || level > 2.0 || pan < -1.0 || pan > 1.0)
+	// A NaN compares false against both ends of either range, so the finiteness test is part of the
+	// range: a value that is not a finite number in range is refused, never stored or clamped.
+	if (!std::isfinite(level) || level < 0.0 || level > 2.0 || !std::isfinite(pan) || pan < -1.0 || pan > 1.0)
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2 (1 is unity, 0 no send), 'pan' -1..1"));
 		return false;
@@ -135,7 +138,7 @@ void applyCueState(const CueState& state)
 bool readMasterFields(const QJsonObject& args, hardwareio::CueMaster* master, ControlResult* error)
 {
 	const double level = args.value(QStringLiteral("level")).toDouble(master->level);
-	if (level < 0.0 || level > 2.0)
+	if (!std::isfinite(level) || level < 0.0 || level > 2.0)
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2 (1 is unity)"));
 		return false;

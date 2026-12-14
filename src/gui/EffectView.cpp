@@ -29,6 +29,8 @@
 #include <QPushButton>
 #include <QPainter>
 
+#include <algorithm>
+
 #include "EffectView.h"
 #include "DummyEffect.h"
 #include "EffectDeviceMenu.h"
@@ -47,6 +49,39 @@
 namespace lmms::gui
 {
 
+namespace
+{
+
+// The inherited card draws the effect's name on the strip under its knobs: with the knob it was drawn around
+// (the 27 px brightness-26 artwork plus its 10 px label strip) at y 5, the knobs end 42 px down and the name's
+// baseline is 54, 12 px under them. The card itself ends 6 px under that baseline, at 60.
+constexpr int TITLE_GAP_UNDER_KNOBS = 12;
+constexpr int CARD_BELOW_TITLE = 6;
+
+//! The name's baseline: the inherited 54, or lower when the tile's knobs reach further down than the ones the
+//! card was drawn for. Accessible mode gives a knob a 44 px target, so its bounds end at 49 and the name has
+//! to move down with them instead of being painted across the knobs' own labels.
+int titleBaselineFor( int knobBottom )
+{
+	return std::max( 54, knobBottom + TITLE_GAP_UNDER_KNOBS );
+}
+
+//! The card's height: the inherited 60 px, or as tall as the strip the name needs under the knobs.
+int cardHeightFor( int knobBottom )
+{
+	return std::max( EffectView::DEFAULT_HEIGHT, titleBaselineFor( knobBottom ) + CARD_BELOW_TITLE );
+}
+
+//! Where this tile's knob bounds end. The W/D and DECAY knobs sit at y 5; how tall they are is the knob's
+//! business (font size, label, and in accessible mode the larger target it enforces for itself).
+int knobBottomOf( const QWidget* wetDry, const QWidget* autoQuit )
+{
+	return std::max( wetDry->geometry().bottom(), autoQuit->geometry().bottom() ) + 1;
+}
+
+} // namespace
+
+
 EffectView::EffectView( Effect * _model, QWidget * _parent ) :
 	PluginView( _model, _parent ),
 	m_bg( embed::getIconPixmap( "effect_plugin" ) ),
@@ -54,7 +89,6 @@ EffectView::EffectView( Effect * _model, QWidget * _parent ) :
 	m_controlView(nullptr),
 	m_dragging(false)
 {
-	setFixedSize(EffectView::DEFAULT_WIDTH, EffectView::DEFAULT_HEIGHT);
 	setFocusPolicy(Qt::StrongFocus);
 
 	// Disable effects that are of type "DummyEffect"
@@ -76,6 +110,10 @@ EffectView::EffectView( Effect * _model, QWidget * _parent ) :
 	m_autoQuit->move( 78 - m_autoQuit->width() / 2, 5 );
 	m_autoQuit->setEnabled(isEnabled && effect()->autoQuitEnabled());
 	m_autoQuit->setHintText( tr( "Time:" ), "ms" );
+
+	// Sized after the knobs above: the name gets the strip under their bounds, and accessible mode's taller
+	// targets make that strip (and so the card) taller than the inherited 215 x 60 (paintEvent draws it).
+	setFixedSize( EffectView::DEFAULT_WIDTH, cardHeightFor( knobBottomOf( m_wetDry, m_autoQuit ) ) );
 
 	setModel( _model );
 
@@ -216,7 +254,7 @@ void EffectView::mouseMoveEvent(QMouseEvent* event)
 	{
 		moveUp();
 	}
-	else if (event->pos().y() > EffectView::DEFAULT_HEIGHT)
+	else if (event->pos().y() > height())
 	{
 		moveDown();
 	}
@@ -227,18 +265,29 @@ void EffectView::mouseMoveEvent(QMouseEvent* event)
 void EffectView::paintEvent( QPaintEvent * )
 {
 	QPainter p( this );
-	p.drawPixmap( 0, 0, m_bg );
+	// The artwork is the inherited 214 x 57 card. The tile is taller than its inherited 60 only when accessible
+	// mode's knob targets need the room, and then the card is drawn over the strip the name sits on.
+	if( height() == DEFAULT_HEIGHT )
+	{
+		p.drawPixmap( 0, 0, m_bg );
+	}
+	else
+	{
+		p.setRenderHint( QPainter::SmoothPixmapTransform );
+		p.drawPixmap( rect(), m_bg );
+	}
 
 	QFont f = adjustedToPixelSize(font(), DEFAULT_FONT_SIZE);
 	f.setBold( true );
 	p.setFont( f );
 
+	const int titleBaseline = titleBaselineFor( knobBottomOf( m_wetDry, m_autoQuit ) );
 	QString elidedText = p.fontMetrics().elidedText( model()->displayName(), Qt::ElideRight, width() - 22 );
 
 	p.setPen( palette().shadow().color() );
-	p.drawText( 6, 55, elidedText );
+	p.drawText( 6, titleBaseline + 1, elidedText );
 	p.setPen( palette().text().color() );
-	p.drawText( 5, 54, elidedText );
+	p.drawText( 5, titleBaseline, elidedText );
 }
 
 

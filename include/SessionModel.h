@@ -403,8 +403,8 @@ public:
 	bool restoreScenesSection( const QDomElement& section );
 
 	//! Loads a <session> element. Returns false when the block was not
-	//! understood (unknown/future version); such a block is preserved verbatim
-	//! so a re-save through this build does not drop it.
+	//! understood (unknown, future or unreadable version); such a block is
+	//! preserved verbatim so a re-save through this build does not drop it.
 	bool restoreState( const QDomElement& element );
 
 	//! Raw XML of a <session> block written by a newer build; empty otherwise.

@@ -65,6 +65,15 @@ SampleClip* aClip(Track* track, tick_t at, int seconds = 2)
 	return clip;
 }
 
+//! Stands in for a control command landing mid-save: flips every switch once, right after the first read.
+int g_flipsLeft = 0;
+void flipAllSwitches()
+{
+	if (g_flipsLeft-- <= 0) { return; }
+	AutomationSwitches& s = AutomationSwitches::instance();
+	s.set(!s.reads(), !s.writes(), !s.punchedWrites());
+}
+
 } // namespace
 
 class AudioAutomationToolsTest : public QObject
@@ -120,6 +129,49 @@ private slots:
 		const int depthBefore = Engine::projectJournal()->undoDepth();
 		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}}).ok);
 		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+	}
+
+	/*! ED-179 (new-p22-70): a tape start and a tape stop are the clip's whole speed envelope. Each ramp may be as
+	 *  long as the clip, but the pair must fit inside it: two ramps that overlap leave no stretch playing at the
+	 *  speed asked for, so the clip's envelope is ambiguous - the refusal the gain fades make for the same shape
+	 *  (checkFadesFit, ControlCommandsClipEdits.cpp), not a clamp. A refused pair writes nothing and adds no undo
+	 *  step. */
+	void aSpeedFadePairMustFitTheClip()
+	{
+		SampleClip* clip = aClip(m_track, 5760);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		const int tapeStart = length / 2;
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), tapeStart}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, tapeStart);
+		const int depth = Engine::projectJournal()->undoDepth();
+		const ControlResult overlap = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("fade_in"), tapeStart}, {QStringLiteral("fade_out"), length - tapeStart + 1}});
+		QVERIFY(!overlap.ok);
+		QCOMPARE(overlap.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(overlap.errorMessage.contains(QStringLiteral("overlap")), qPrintable(overlap.errorMessage));
+		QCOMPARE(clip->clipEdits().speedInTicks, tapeStart);  // the refused pair wrote nothing
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);  // and added no undo step
+	}
+
+	/*! A pair that exactly fills the clip is legal, and one ramp on its own is still clamped to the clip's length,
+	 *  as before the fit check (a tape start on a clip shorter than the fade asked for). Both keep working. */
+	void aSpeedFadePairMayFillTheWholeClip()
+	{
+		SampleClip* clip = aClip(m_track, 6720);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), length / 2},
+			{QStringLiteral("fade_out"), length - length / 2}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, length / 2);
+		QCOMPARE(clip->clipEdits().speedOutTicks, length - length / 2);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), length * 3},
+			{QStringLiteral("fade_out"), 0}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, length);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
 	}
 
 	void theFadeCurve()
@@ -184,6 +236,32 @@ private slots:
 		QCOMPARE(root.firstChildElement().attribute(QStringLiteral("punched")), QStringLiteral("1"));
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!switches.punchedWrites());
+	}
+
+	void savingTheSwitchesTakesOneSnapshot()
+	{
+		AutomationSwitches& switches = AutomationSwitches::instance();
+		switches.set(true, true, false);
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("song"));
+		g_flipsLeft = 1;
+		AutomationSwitches::setAfterLoadHookForTest(&flipAllSwitches);
+		switches.save(doc, root);  // a set() lands after save() first reads the switches
+		AutomationSwitches::setAfterLoadHookForTest(nullptr);
+		QVERIFY(switches.punchedWrites() && !switches.reads() && !switches.writes());  // the flip did happen
+		// All attributes come from the state save() began with (all defaults), never a mix of both.
+		const QDomElement saved = root.firstChildElement();
+		QVERIFY(!saved.hasAttribute(QStringLiteral("read")));
+		QVERIFY(!saved.hasAttribute(QStringLiteral("write")));
+		QVERIFY(!saved.hasAttribute(QStringLiteral("punched")));
+
+		switches.set(true, true, false);
+		g_flipsLeft = 1;
+		AutomationSwitches::setAfterLoadHookForTest(&flipAllSwitches);
+		const bool persist = switches.shouldPersist();  // default state at the first read, so nothing to save
+		AutomationSwitches::setAfterLoadHookForTest(nullptr);
+		QVERIFY(!persist);
+		switches.set(true, true, false);
 	}
 };
 

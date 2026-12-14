@@ -167,6 +167,12 @@ parameter= depth=/>` per route.
   not load as an inactive modulator. `ModulationLayerTest::aMalformedBooleanIsRefused` measures it.
   A route's `channel`, `chain`, `effect` or `track` that is present and is not a number refuses its
   modulator, as a malformed boolean does; `ModulationLayerTest::aMalformedRouteAddressIsRefused` measures it.
+  The envelope's `attack` that is present and is not a **finite** number refuses its modulator the same
+  way, because a failed conversion reads as 0 and an attack of 0 is an immediate peak nobody authored
+  (`ModulationLayerTest::aMalformedAttackIsRefused`); a numeric one is still clamped to `0`..`1`.
+  The envelope is the only shape that reads that attribute, so a shape that does not read it keeps the
+  parse it always had — `bad` as 0, `nan` as the fallback 0.1 — and still loads
+  (`ModulationLayerTest::unusedAttackDoesNotRejectOtherShapes`).
   Nothing is guessed, so a truncated block degrades to "no modulation" rather than to something
   nobody authored.
 - `ModulationLayerTest::theLayerPersistsAndReloads` requires saved = loaded = re-saved.

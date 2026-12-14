@@ -80,7 +80,9 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 	impl.lastSeenRevision.assign(impl.params.size(), 0);
 	// The note queue is emptied here: prepare() is main-thread and the audio
 	// thread cannot be popping yet (the transport setup calls it before the
-	// plug-in is activated and processing starts).
+	// plug-in is activated and processing starts). Live MIDI input CAN still be
+	// pushing from its own thread; reset() drains through the queue's own
+	// protocol, which is safe against that (cluster 1894).
 	impl.noteQueue.reset();
 
 	impl.eventState.events = impl.paramEvents.data();

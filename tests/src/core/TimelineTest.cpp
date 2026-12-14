@@ -24,8 +24,12 @@
 
 
 #include <QtTest>
+#include <QTemporaryDir>
+
+#include "AudioEngine.h"
 #include "Timeline.h"
 
+#include "Engine.h"
 #include "Metronome.h"
 #include "Song.h"
 
@@ -158,6 +162,77 @@ private slots:
 		meter.setDenominator(4);
 	}
 
+	// BUGS new-p17-183 (BUG 15): the punch region is PROJECT state, so a project
+	// replacement has to leave it empty - and the render thread's published copy
+	// (AudioEngine::setPunchWindow) has to follow it, or the recording made in the
+	// next project is still gated to the previous one's region. Neither side used
+	// to be reset: clearProject() resets the session grid, the tempo map, the groove
+	// pool and the chord track, but not this, and the only other writer of the
+	// region is the <timeline> reader, which a project without the element never
+	// reaches.
+	void ProjectResetDropsThePunchRegion()
+	{
+		using namespace lmms;
+		Song* const song = Engine::getSong();
+		song->clearProject();
+		Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+
+		timeline.setPunchRange(0, 192);
+		timeline.setPunchEnabled(true);
+		QVERIFY(timeline.punchArmed());
+		// The region must reach the engine's window first, or the reset below
+		// would have nothing stale to drop.
+		QVERIFY2(Engine::audioEngine()->punchCapturesTick(48),
+			"an armed region must publish its window to the engine");
+
+		// The no-template `project.new` path, and loadProject()'s first act.
+		song->clearProject();
+
+		QVERIFY2(!timeline.punchArmed(), "a project reset left the punch region armed");
+		QCOMPARE(timeline.punchBegin(), tick_t{0});
+		QCOMPARE(timeline.punchEnd(), tick_t{0});
+		QVERIFY(!timeline.punchCapturesAt(48));
+		QVERIFY2(!Engine::audioEngine()->punchCapturesTick(48),
+			"the engine still holds the previous project's punch window");
+
+		// The reset drops the region, it does not wedge the publish path: arming
+		// again in the new project must still reach the engine.
+		timeline.setPunchRange(384, 480);
+		timeline.setPunchEnabled(true);
+		QVERIFY(Engine::audioEngine()->punchCapturesTick(400));
+		QVERIFY(!Engine::audioEngine()->punchCapturesTick(48));
+		timeline.clearPunch();
+	}
+
+	// The finding's own scenario: punch armed, then a project opened whose file
+	// carries no punch data (this build writes no <timeline> section at all with
+	// no GUI, so the fixture is a project that never punched).
+	void ProjectOpenWithoutPunchDataDropsIt()
+	{
+		using namespace lmms;
+		Song* const song = Engine::getSong();
+		song->clearProject();
+		const QString path = m_dir.filePath(QStringLiteral("never-punched.mmp"));
+		QVERIFY2(!path.isEmpty() && m_dir.isValid(), "no scratch directory for the project fixture");
+		QVERIFY(song->saveProjectFile(path));
+
+		Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+		timeline.setPunchRange(0, 96);
+		timeline.setPunchEnabled(true);
+		QVERIFY(timeline.punchArmed());
+		QVERIFY(Engine::audioEngine()->punchCapturesTick(24));
+
+		song->loadProject(path);
+
+		QVERIFY2(!timeline.punchArmed(),
+			"opening a project that carries no punch data kept the previous region");
+		QVERIFY(!timeline.punchCapturesAt(24));
+		QVERIFY2(!Engine::audioEngine()->punchCapturesTick(24),
+			"the opened project is still gated to the previous one's punch window");
+	}
+
+private:
+	QTemporaryDir m_dir;
 };
 
 QTEST_GUILESS_MAIN(TimelineTest)

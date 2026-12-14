@@ -267,7 +267,8 @@ public:
 	//! the caller reports as a typed refusal.
 	bool setCoalesceWindowMs(int ms) { return m_coalescer.setWindowMs(ms); }
 	//! control.transactions' payload: the records plus the bounds they live
-	//! within (count/bytes caps, retained bytes, evicted count, `capped`).
+	//! within (count/bytes caps, retained bytes, evicted count, `capped`, and
+	//! `refused` - records that could not be made to fit and were not retained).
 	QJsonObject transactionsReport() const;
 	/*! The most recent transaction, or nullptr when there is none.
 	 *
@@ -275,6 +276,18 @@ public:
 	 * refuse, typed" - never "silently undo an older one".
 	 */
 	const Transaction* lastTransaction() const;
+	/*! The record \a depth places below the newest - 0 is lastTransaction(), 1 the one
+	 *  before it - or nullptr past the oldest.
+	 *
+	 * control.history_jump's record walk reads this (ControlHistoryWalk.h): a step it
+	 * dispatches may append a record of its own, and the next step must not mistake
+	 * that record for the one the caller asked for. A pointer into m_transactions is
+	 * only valid until the next append - read what you need (step, commands) first, as
+	 * control.undo does, or copy the record.
+	 */
+	const Transaction* transactionBelow(int depth) const;
+	//! How many records are retained right now: what a walk measures its own appends against.
+	int transactionCount() const { return static_cast<int>(m_transactions.size()); }
 	//! Retained records evicted by the two-sided cap since the last clear.
 	int evictedCount() const { return m_evicted; }
 	//! Serialised bytes the retained records currently occupy.
@@ -364,7 +377,14 @@ private:
 	void recordTransactionOf(const QString& commandId, ControlResult* result,
 		bool coalesced, quint64 step);
 	//! Drops the oldest records until both record caps hold. One definition,
-	//! called by the append path and by a coalesced run's re-measurement.
+	//! called by the append path, by a coalesced run's re-measurement and by a
+	//! merged step's extension. Every record is BOUNDED before it is retained
+	//! (boundRecord, ControlTransactions.cpp): its prose is counted in the budget,
+	//! its inverse is kept whole when it fits and marked otherwise, and its
+	//! before-state is truncated to what remains. The newest record is never
+	//! dropped, so this function only has to hold the invariant it asserts - and a
+	//! record that cannot be made to fit at all is refused, never retained over the
+	//! cap (cluster 5020).
 	void trimTransactions();
 	/*! Applies the coalescing rule to the command that just ran (SPEC A16's
 	 *  "undo depth and drag coalescing", task #623): merges its step into the
@@ -397,6 +417,9 @@ private:
 	control::UndoCoalescer m_coalescer;
 	int m_recordedBytes = 0;
 	int m_evicted = 0;
+	//! Records that could not be made to fit the byte cap at all and were therefore not
+	//! retained (cluster 5020): the cap is a cap, not a target.
+	int m_refused = 0;
 	bool m_headless;
 	bool m_displayAvailable = true;
 };
@@ -465,8 +488,11 @@ LMMS_EXPORT void registerTelemetryCommands(ControlRegistry& registry);
  *  telemetry.consent via the dynamic property "controlCommand") and that
  *  command's registry handler. SPEC A11: one action, one implementation.
  *
- *  Refuses, typed, in an unattended run (include/UnattendedRun.h): the screen
- *  is modal, and a dialog nobody can answer is a hang, not a consent.
+ *  Refuses, typed, only where no person can answer it: a platform with no
+ *  display ("requires: display", include/UnattendedRun.h). An agent instance
+ *  (--control-socket) on a visible display must open it from the menu - the
+ *  person clicked - while socket callers are refused in the registry
+ *  (`requires: human`) before this handler runs, so consent stays a human act.
  */
 LMMS_EXPORT ControlResult openTelemetryConsentScreen();
 

@@ -95,7 +95,7 @@ Fader::Fader(FloatModel* model, const QString& name, QWidget* parent, bool model
 	resize(minimumSize);
 	setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
 	setModel(model);
-	setHintText(tr("Volume:"), "%");
+	setHintText(tr("Volume:"), " dB");
 
 	m_conversionFactor = 100.0;
 
@@ -576,23 +576,28 @@ QString Fader::dbValueText() const
 		// model() was a dangling pointer, so return a sane default value.
 		return tr("-inf");
 	}
-	const auto value = newModel->value();
+	return dbTextFor(newModel->value());
+}
 
+QString Fader::dbTextFor(float value) const
+{
 	if (modelIsLinear())
 	{
 		if (value <= 0.)
 		{
 			return tr("-inf");
 		}
-		else
-		{
-			return QStringLiteral("%1").arg(ampToDbfs(value), 3, 'f', 2);
-		}
+		return QStringLiteral("%1").arg(ampToDbfs(value), 3, 'f', 2);
 	}
-	else
-	{
-		return QStringLiteral("%1").arg(value, 3, 'f', 2);
-	}
+	return QStringLiteral("%1").arg(value, 3, 'f', 2);
+}
+
+QString Fader::menuValueNumber(float value) const
+{
+	// The menu's value is on the scale the clipboard and setDisplayConversion() use. The fader is about
+	// a gain, and every other surface of it - tooltip, drag readout, ticks, edit dialog - says it in dB,
+	// so the menu says dB too instead of the same gain as a percentage (D-VAL2).
+	return dbTextFor(value / m_conversionFactor);
 }
 
 void Fader::keyPressEvent(QKeyEvent* ke)

@@ -163,6 +163,9 @@ bool TrackRecorder::arm(const std::string& filePath, int sampleRate, int inputCh
 	setInputChannel(inputChannel);
 	m_inputUnavailable.store(false, std::memory_order_release);
 	m_filePath = filePath;
+	// A route armed by number belongs to no track until track.set_arm's handler says otherwise
+	// (cluster 4736): a stale owner must never outlive the capture that named it.
+	m_armedTrackId.store(-1, std::memory_order_relaxed);
 
 	SF_INFO info{};
 	info.samplerate = sampleRate;
@@ -268,18 +271,26 @@ void TrackRecorder::commitTake()
 	// sync makes them survive an OS crash as well as a process crash.
 	sf_command(m_sf, SFC_UPDATE_HEADER_NOW, nullptr, 0);
 	sf_write_sync(m_sf);
-	m_journalFrames = m_framesRecorded.load(std::memory_order_relaxed);
-	writeJournal();
-	m_commitCount.fetch_add(1, std::memory_order_relaxed);
+	// Advance the journal high-water mark only once the journal file really holds it.
+	// If the write fails (a transient full disk, a directory that stopped accepting
+	// the side file), leaving m_journalFrames behind is what makes writerLoop retry
+	// this commit after the next batch; advancing it anyway would leave the journal
+	// on disk stale for a whole further interval and silently break the loss bound
+	// (RecordingJournal.h) by up to that interval per failed write.
+	if (writeJournal())
+	{
+		m_journalFrames = m_framesRecorded.load(std::memory_order_relaxed);
+		m_commitCount.fetch_add(1, std::memory_order_relaxed);
+	}
 	m_commitNanos.fetch_add(static_cast<std::uint64_t>(
 		std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now() - started).count()), std::memory_order_relaxed);
 }
 
 
-void TrackRecorder::writeJournal()
+bool TrackRecorder::writeJournal()
 {
-	if (m_journalPath.empty()) { return; }
+	if (m_journalPath.empty()) { return true; }
 	TakeJournal journal;
 	journal.takePath = m_journalTake;
 	journal.state = QStringLiteral("in_progress");
@@ -287,7 +298,7 @@ void TrackRecorder::writeJournal()
 	journal.channels = 1;
 	journal.framesOnDisk = m_framesRecorded.load(std::memory_order_relaxed);
 	journal.startTicks = -1;
-	recordingjournal::write(QString::fromStdString(m_journalPath), journal);
+	return recordingjournal::write(QString::fromStdString(m_journalPath), journal);
 }
 
 
@@ -295,6 +306,9 @@ void TrackRecorder::writeJournal()
 
 bool TrackRecorder::disarm()
 {
+	// The capture stops here, so the track association stops with it: a later arm() of this route
+	// (by number, by another track) must not inherit the track that armed the one just stopped.
+	m_armedTrackId.store(-1, std::memory_order_relaxed);
 	if (!m_armed.exchange(false, std::memory_order_acq_rel))
 	{
 		if (m_journalPath.empty()) { return true; } // nothing outstanding

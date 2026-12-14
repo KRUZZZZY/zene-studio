@@ -116,6 +116,24 @@ void u32(QByteArray& out, quint32 value)
 	for (int shift : {0, 8, 16, 24}) { out.append(static_cast<char>((value >> shift) & 0xFF)); }
 }
 
+//! The 32-bit little-endian field at \a offset, read without the reader's helpers.
+quint32 u32At(const QByteArray& bytes, int offset)
+{
+	quint32 value = 0;
+	for (int index = 0; index < 4; index++)
+	{
+		value |= static_cast<quint32>(static_cast<unsigned char>(bytes[offset + index])) << (8 * index);
+	}
+	return value;
+}
+
+//! Overwrites the 16-bit little-endian field at \a offset.
+void putU16(QByteArray& bytes, int offset, quint16 value)
+{
+	bytes[offset] = static_cast<char>(value & 0xFF);
+	bytes[offset + 1] = static_cast<char>(value >> 8);
+}
+
 QByteArray buildZip(const std::vector<Spec>& specs, int declaredCountOverride = -1)
 {
 	QByteArray file;
@@ -244,6 +262,28 @@ QStringList kindsOf(const QJsonArray& deviations)
 	}
 	kinds.sort();
 	return kinds;
+}
+
+//! A document in the writer's own shape for one track (docs/DAWPROJECT-INTERCHANGE.md section 2),
+//! except that the caller gives the structure element its NAME - so a damaged document and a good one
+//! differ in exactly that name and nothing else. No <Arrangement>: the track is the whole content, and
+//! a lane would refuse a clip whose track id is not in the document (a different finding, not this one).
+QByteArray oneTrackDocument(const QByteArray& structureName)
+{
+	return QByteArray("<Project version=\"1.0\">"
+		"<Application name=\"Probe\" version=\"1\"/>"
+		"<Transport><Tempo value=\"140\"/><TimeSignature numerator=\"4\" denominator=\"4\"/></Transport>"
+		"<") + structureName + ">"
+		"<Track contentType=\"notes\" id=\"track0\" name=\"Bass\">"
+		"<Channel id=\"strip1\" name=\"Bass\"/></Track>"
+		"</" + structureName + ">"
+		"</Project>";
+}
+
+//! The smallest document Project.xsd allows: a root and the required <Application>.
+QByteArray minimalDocument()
+{
+	return QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/></Project>");
 }
 
 } // namespace
@@ -438,6 +478,40 @@ private slots:
 		QVERIFY(!read.result.value(QStringLiteral("has_metadata")).toBool());  // its CRC failed: not trusted
 	}
 
+	//! Project.xsd types `external` as an xs:boolean, whose whiteSpace facet is collapse: a padded
+	//! `external=" true "` IS `external="true"`. Comparing the raw attribute made every padded external
+	//! path an internal reference, so the container reported it as an entry it does not hold. The
+	//! reader's other booleans (flagAttribute) already collapse first; this one did not.
+	void whitespacePaddedExternalFileReferencesAreNotMissing()
+	{
+		QByteArray xml = m_projectXml;
+		xml.replace(QByteArray("</Project>"), QByteArray("<Resources>"
+			"<Audio><File path=\"audio/kept.wav\"/></Audio>"
+			"<Audio><File path=\"audio/gone.wav\"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/spaced.wav\" external=\" true \"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/tabbed.wav\" external=\"\ttrue\n\"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/one.wav\" external=\" 1 \"/></Audio>"
+			"<Audio><File path=\"media/padded-false.wav\" external=\" false \"/></Audio>"
+			"</Resources></Project>"));
+		const QString path = containerOf(QStringLiteral("padded-external.dawproject"),
+			{stored(QStringLiteral("project.xml"), xml), stored(QStringLiteral("audio/kept.wav"), QByteArray("RIFF")),
+			stored(QStringLiteral("media/padded-false.wav"), QByteArray("RIFF"))});
+
+		const ControlResult read = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), path}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		// A path the container really lacks is still reported, so the fix cannot be "report nothing".
+		const QStringList kinds = kindsOf(read.result.value(QStringLiteral("deviations")).toArray());
+		QCOMPARE(kinds, QStringList{QStringLiteral("missing_referenced_file|audio/gone.wav")});
+		// Two internal references (one present, one missing) plus the padded `external=" false "` one;
+		// the three external paths are not the reader's to find, whatever whitespace pads their boolean.
+		QCOMPARE(read.result.value(QStringLiteral("referenced_file_count")).toInt(), 3);
+		// And the import agrees, since it reads the same container report.
+		const ControlResult imported = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), path}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(kindsOf(imported.result.value(QStringLiteral("deviations")).toArray()), kinds);
+		QCOMPARE(imported.result.value(QStringLiteral("referenced_file_count")).toInt(), 3);
+	}
+
 	//! A damaged project.xml leaves nothing to import: a typed refusal that still lists every deviation.
 	void anUnusableProjectEntryRefusesAndListsEverything()
 	{
@@ -491,7 +565,9 @@ private slots:
 		QCOMPARE(entries.size(), static_cast<std::size_t>(2));
 		QCOMPARE(entries[0].first, QStringLiteral("a.bin"));
 		QCOMPARE(entries[1].second, block);
-		QCOMPARE(report.inflatedBytes, static_cast<qint64>(2 * block.size()));
+		// The two good entries, plus the 1001 bytes the lying bomb really made before its overrun was seen: the
+		// total counts bytes decoded, not bytes the entry declared.
+		QCOMPARE(report.inflatedBytes, static_cast<qint64>(2 * block.size()) + liar.uncompressed + 1);
 		QVERIFY(report.inflatedBytes <= limits.maxTotalBytes);
 		QStringList kinds;
 		for (const DawProjectDeviation& deviation : report.deviations)
@@ -569,6 +645,46 @@ private slots:
 		QCOMPARE(corrupt + total, 8);  // every entry is accounted for, none silently dropped
 	}
 
+	//! An entry rejected for inflating past its declaration still costs the container the bytes it made. Each
+	//! of these declares 65,535 and really holds 65,536, so the FIRST inflate() call fills a whole 64 KiB chunk
+	//! and that chunk is the overrun: if the rejection drops it, the total account stays at zero while every
+	//! entry inflates in full.
+	void overrunChunksStillCountAgainstTheTotalBound()
+	{
+		constexpr qint64 Declared = 64 * 1024 - 1;
+		constexpr qint64 Produced = 64 * 1024;
+		DawProjectZipLimits limits;
+		limits.maxEntryBytes = Produced;
+		limits.maxTotalBytes = 4 * Produced;
+
+		std::vector<Spec> liars;
+		for (int index = 0; index < 8; index++)
+		{
+			Spec spec = deflated(QStringLiteral("liar%1.bin").arg(index),
+				QByteArray(static_cast<int>(Produced), '\0'));
+			spec.uncompressed = static_cast<quint32>(Declared);
+			liars.push_back(spec);
+		}
+		std::vector<DawProjectEntry> entries;
+		DawProjectZipReport report;
+		QString error;
+		QVERIFY2(dawProjectZipReadTolerant(containerOf(QStringLiteral("overrun-total.dawproject"), liars), &entries,
+			&report, &error, limits), qPrintable(error));
+		QVERIFY(entries.empty());
+		// Four entries exhaust the total, so the other four are refused before they are decoded. With the chunk
+		// dropped, inflatedBytes stays 0 and all eight inflate.
+		QCOMPARE(report.inflatedBytes, 4 * Produced);
+		int overrun = 0;
+		int total = 0;
+		for (const DawProjectDeviation& deviation : report.deviations)
+		{
+			overrun += deviation.kind == QLatin1String("corrupt_entry");
+			total += deviation.kind == QLatin1String("total_oversized");
+		}
+		QCOMPARE(overrun, 4);
+		QCOMPARE(total, 4);
+	}
+
 	//! `retain` drops the bytes of the other entries but still checks them.
 	void retainedSubsetStillChecksTheOtherEntries()
 	{
@@ -609,6 +725,37 @@ private slots:
 		QVERIFY2(error.contains(QStringLiteral("not a ZIP")), qPrintable(error));
 		const ControlResult refused = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), notZip}});
 		QVERIFY(!refused.ok);
+	}
+
+	//! A central record whose declared extra field and comment carry it past the end of the file is a
+	//! TRUNCATED directory: the record is refused, never accepted with a next cursor the file does not
+	//! hold. The reader finds the next record with `nameAt + nameLength + extraLength + commentLength`;
+	//! taken in int that sum wraps for a file near 2 GiB, and the wrapped cursor is then read through
+	//! readU32/readU16, which do not bounds-check. The check has to hold on the plain past-the-end case
+	//! too, which is the same cursor and the same defect one step short of the wrap.
+	void aCentralRecordRunningPastTheEndRefusesTheDirectory()
+	{
+		QByteArray zip = buildZip({stored(QStringLiteral("past-end.bin"), QByteArray("body"))});
+		const int endRecord = zip.size() - 22;
+		QCOMPARE(u32At(zip, endRecord), 0x06054B50u);
+		const int central = static_cast<int>(u32At(zip, endRecord + 16));
+		QCOMPARE(u32At(zip, central), 0x02014B50u);
+		QCOMPARE(static_cast<int>(u32At(zip, endRecord + 12)), endRecord - central);  // the directory's own size
+		putU16(zip, central + 30, 40000);  // an extra field 40,000 bytes long that the file does not hold
+		const QString path = file(QStringLiteral("past-end.dawproject"));
+		QVERIFY(writeFile(path, zip));
+
+		std::vector<DawProjectEntry> entries;
+		DawProjectZipReport report;
+		QString error;
+		QVERIFY2(dawProjectZipReadTolerant(path, &entries, &report, &error), qPrintable(error));
+		QVERIFY2(entries.empty(), "a record whose fields run past the end of the file was read as an entry");
+		QVERIFY2(report.entryNames.empty(), "a record whose fields run past the end of the file was listed");
+		QCOMPARE(report.deviations.size(), static_cast<std::size_t>(1));
+		QCOMPARE(report.deviations[0].kind, QStringLiteral("truncated_directory"));
+		// The strict reader refuses the same file, naming the directory that ends before its record does.
+		QVERIFY(!dawProjectZipRead(path, &entries, &error));
+		QVERIFY2(error.contains(QStringLiteral("central directory ends after")), qPrintable(error));
 	}
 
 	//! The strict reader (the .mmpz v2 container's) keeps its STORE-only contract and refuses by name.
@@ -696,6 +843,89 @@ private slots:
 		QVERIFY2(dawProjectZipReadTolerant(below, &entries, &report, &error), qPrintable(error));
 		QCOMPARE(entries.size(), static_cast<std::size_t>(65534));
 		QVERIFY(report.deviations.empty());
+	}
+
+	//! Queue cluster gui-1129: a WELL-FORMED document whose structure element does not carry the name the
+	//! format declares. The reader does not know the name, so the tracks inside it cannot be read - and
+	//! the import used to apply what was left (no tracks at all) with `deviation_count` 0 and no word
+	//! about the content it had dropped. The skip is now REPORTED, through the import path the GUI drives.
+	void aStructureUnderAForeignNameIsReportedByTheImport()
+	{
+		const QString path = containerOf(QStringLiteral("damaged-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), oneTrackDocument("Structur"))});
+		const ControlResult result = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), path}});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("track_count")).toInt(), 0);  // the track could not be read
+		QCOMPARE(result.result.value(QStringLiteral("deviation_count")).toInt(), 1);
+		const QJsonArray deviations = result.result.value(QStringLiteral("deviations")).toArray();
+		QCOMPARE(kindsOf(deviations), (QStringList{QStringLiteral("damaged_structure|project.xml")}));
+		const QString detail = deviations.at(0).toObject().value(QStringLiteral("detail")).toString();
+		QVERIFY2(detail.contains(QStringLiteral("Structur")), qPrintable(detail));
+		QVERIFY2(detail.contains(QStringLiteral("Track")), qPrintable(detail));
+	}
+
+	//! The same document through `dawproject.read`: reported, and the session is not touched by a read.
+	void aStructureUnderAForeignNameIsReportedByTheRead()
+	{
+		const QString path = containerOf(QStringLiteral("damaged-structure-read.dawproject"),
+			{stored(QStringLiteral("project.xml"), oneTrackDocument("Structur"))});
+		const int tracksBefore = static_cast<int>(Engine::getSong()->tracks().size());
+		const ControlResult read = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), path}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		QCOMPARE(read.result.value(QStringLiteral("deviation_count")).toInt(), 1);
+		QCOMPARE(kindsOf(read.result.value(QStringLiteral("deviations")).toArray()),
+			(QStringList{QStringLiteral("damaged_structure|project.xml")}));
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore);
+	}
+
+	//! The documents that must stay silent: the format's own name (the track imports, nothing reported),
+	//! the smallest document Project.xsd allows, and <Resources> - content this module never carries.
+	void supportedDocumentsCarryNoStructureDeviation()
+	{
+		const QString good = containerOf(QStringLiteral("good-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), oneTrackDocument("Structure"))});
+		const ControlResult imported = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), good}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("track_count")).toInt(), 1);
+		QCOMPARE(imported.result.value(QStringLiteral("deviation_count")).toInt(), 0);
+
+		const QString minimal = containerOf(QStringLiteral("minimal-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), minimalDocument())});
+		const ControlResult readMinimal = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), minimal}});
+		QVERIFY2(readMinimal.ok, qPrintable(readMinimal.errorMessage));
+		QCOMPARE(readMinimal.result.value(QStringLiteral("deviation_count")).toInt(), 0);
+
+		QByteArray withResources = oneTrackDocument("Structure");
+		withResources.replace("</Project>", "<Resources><Audio><File path=\"audio/present.wav\"/>"
+			"</Audio></Resources></Project>");
+		const QString resources = containerOf(QStringLiteral("resources-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), withResources),
+			 stored(QStringLiteral("audio/present.wav"), QByteArray("RIFF....WAVE-data"))});
+		const ControlResult readResources = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), resources}});
+		QVERIFY2(readResources.ok, qPrintable(readResources.errorMessage));
+		QCOMPARE(readResources.result.value(QStringLiteral("deviation_count")).toInt(), 0);
+		QCOMPARE(readResources.result.value(QStringLiteral("referenced_file_count")).toInt(), 1);
+		QCOMPARE(readResources.result.value(QStringLiteral("track_count")).toInt(), 1);
+	}
+
+	//! A document with many structures under names the reader does not know: reported, and BOUNDED - a
+	//! mangled or hostile document must not choose how large the deviation report grows.
+	void structureDeviationsAreBounded()
+	{
+		QByteArray many = "<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>";
+		for (int index = 0; index < 40; index++)
+		{
+			const QByteArray ordinal = QByteArray::number(index);
+			many += "<Lost" + ordinal + "><Channel id=\"strip" + ordinal + "\"/></Lost" + ordinal + ">";
+		}
+		many += "</Project>";
+		const QString path = containerOf(QStringLiteral("many-damaged-structures.dawproject"),
+			{deflated(QStringLiteral("project.xml"), many)});
+		const ControlResult read = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), path}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		const int count = read.result.value(QStringLiteral("deviation_count")).toInt();
+		QVERIFY2(count > 0, "no damaged structure was reported at all");
+		QVERIFY2(count < 40, "the report is unbounded: one deviation per damaged element");
 	}
 };
 

@@ -278,9 +278,19 @@ QJsonObject controlFileSnapshot(const QString& path)
 	snapshot.insert(QStringLiteral("previous_bytes"), size);
 	snapshot.insert(QStringLiteral("previous_sha256"), BounceInPlace::sha256OfFile(path));
 	snapshot.insert(QStringLiteral("previous_truncated"), size > ControlSnapshotLimit);
-	snapshot.insert(QStringLiteral("previous_content"),
-		QString::fromUtf8(file.read(ControlSnapshotLimit)));
+	controlInsertPreviousContent(&snapshot, file.read(ControlSnapshotLimit));
 	return snapshot;
+}
+
+void controlInsertPreviousContent(QJsonObject* snapshot, const QByteArray& bytes)
+{
+	const QByteArray bounded = bytes.left(ControlSnapshotLimit);
+	// `previous_content` stays the readable text view (invalid UTF-8 becomes U+FFFD there), so
+	// existing readers see what they always did; `previous_content_base64` is byte-exact and is
+	// what an undo of a non-UTF-8 file must restore from.
+	snapshot->insert(QStringLiteral("previous_content"), QString::fromUtf8(bounded));
+	snapshot->insert(QStringLiteral("previous_content_base64"),
+		QString::fromLatin1(bounded.toBase64()));
 }
 
 bool controlSafePresetName(const QString& name, ControlResult* error)

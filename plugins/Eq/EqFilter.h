@@ -73,10 +73,13 @@ public:
 
 
 	virtual inline void setFrequency( float freq ){
-		if ( freq != m_requestedFreq )
+		// remember the request for later sample-rate changes, but only
+		// recalculate when the effective (clamped) cutoff changes
+		m_requestedFreq = freq;
+		const float clamped = clampFrequency(m_requestedFreq, m_sampleRate);
+		if ( clamped != m_freq )
 		{
-			m_requestedFreq = freq;
-			m_freq = clampFrequency(m_requestedFreq, m_sampleRate);
+			m_freq = clamped;
 			calcCoefficents();
 		}
 	}
@@ -109,15 +112,18 @@ public:
 
 	virtual inline void setParameters( float sampleRate, float freq, float res, float gain )
 	{
+		// compare the effective (clamped) cutoff, not the raw request, so
+		// distinct out-of-range requests do not recompute the coefficients
+		m_requestedFreq = freq;
+		const float clamped = clampFrequency(freq, sampleRate);
 		bool hasChanged = ( sampleRate != m_sampleRate ||
-		                    freq != m_requestedFreq ||
+		                    clamped != m_freq ||
 		                    res != m_res ||
 		                    gain != m_gain );
 		if ( hasChanged )
 		{
 			m_sampleRate = sampleRate;
-			m_requestedFreq = freq;
-			m_freq = clampFrequency(m_requestedFreq, m_sampleRate);
+			m_freq = clamped;
 			m_res = res;
 			m_gain = gain;
 			calcCoefficents();
@@ -149,13 +155,25 @@ public:
 	}
 
 
+	/// Cutoff limits applied by every filter, as a fraction of the sample rate
+	/// (upper) and in Hz (lower).
+	static constexpr float MaxFrequencyRatio = 0.499f;
+	static constexpr float MinFrequency = 1.0f;
+
 protected:
 	static inline float clampFrequency(float freq, float sampleRate)
 	{
+		// Cookbook biquads degenerate at both ends of the range: a cutoff at 0 Hz
+		// puts a double pole on z=1, and a cutoff at Nyquist puts one on z=-1
+		// (in float arithmetic sin(w0) can even be negative there, which makes
+		// the low-pass poles slightly unstable). Keep the cutoff strictly inside.
+		if (!(sampleRate > 0.0f) || !std::isfinite(sampleRate)) { return 0.0f; }
+		const float maxFreq = sampleRate * MaxFrequencyRatio;
+		const float minFreq = std::min(MinFrequency, maxFreq);
 		// std::clamp returns NaN unchanged, and a NaN frequency would make
-		// the non-peak filters compute NaN coefficients; use 0 Hz instead
-		if (std::isnan(freq)) { return 0.0f; }
-		return std::clamp(freq, 0.0f, std::max(sampleRate, 0.0f) * 0.5f);
+		// the non-peak filters compute NaN coefficients; use the floor instead
+		if (std::isnan(freq)) { return minFreq; }
+		return std::clamp(freq, minFreq, maxFreq);
 	}
 
 	///
@@ -345,11 +363,7 @@ public:
 			m_sampleRate = sampleRate;
 			hasChanged = true;
 		}
-		if ( freq != m_requestedFreq )
-		{
-			m_requestedFreq = freq;
-			hasChanged = true;
-		}
+		m_requestedFreq = freq;
 		const float clampedFrequency = clampFrequency(m_requestedFreq, m_sampleRate);
 		if (clampedFrequency != m_freq)
 		{

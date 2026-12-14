@@ -31,12 +31,12 @@
 
 #include "AudioEngine.h"
 #include "AutomatableModel.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "MidiClient.h"
 #include "MidiPort.h"
-#include "MultiTrackRecorder.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackMixModels.h"
@@ -67,15 +67,14 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-//! Whether the record route @a track maps to (its place in the song, as track.set_arm maps it) is
-//! armed - however it was armed: from the surface, by a command or in the window.
+//! Whether @a track has an armed record route - however it was armed: from the surface, by a command
+//! or in the window. The route follows the TRACK by its stable id (cluster 4736), so a track whose
+//! row moved keeps toggling the capture it started instead of whatever route now sits on its old row,
+//! and a track that moved onto an armed row does not take that capture for its own. This is the same
+//! query the window's arm button uses, so the surface and the window cannot disagree.
 bool routeArmed(const Track* track)
 {
-	const TrackContainer::TrackList& tracks = Engine::getSong()->tracks();
-	const auto found = std::find(tracks.begin(), tracks.end(), track);
-	const auto route = static_cast<int>(found - tracks.begin());
-	const MultiTrackRecorder& recorder = Engine::audioEngine()->recorder();
-	return found != tracks.end() && route < recorder.trackCount() && recorder.track(route).isArmed();
+	return control::trackRecordArmed(track);
 }
 
 //! How far a transport input moves the play position: a bar for rewind / forward, a beat per jog detent.
@@ -209,6 +208,10 @@ bool McuSurface::applyMix(const mcu::Input& input)
 
 bool McuSurface::applyBank(mcu::Kind kind)
 {
+	// Paging moves from the bank the strips show, not from m_bank: tracks can be deleted under
+	// m_bank, and a step computed from the bank the deleted tracks left behind clamps back onto
+	// itself, so the first press after a deletion visibly does nothing (cluster new-p18-52).
+	const int first = bank();
 	switch (kind)
 	{
 	case mcu::Kind::BankLeft:
@@ -216,11 +219,11 @@ bool McuSurface::applyBank(mcu::Kind kind)
 	{
 		const int lastPage = std::max(0, (static_cast<int>(bankable().size()) - 1) / mcu::Strips) * mcu::Strips;
 		const int offset = kind == mcu::Kind::BankRight ? mcu::Strips : -mcu::Strips;
-		setBank(std::clamp(m_bank + offset, 0, lastPage));
+		setBank(std::clamp(first + offset, 0, lastPage));
 		return true;
 	}
-	case mcu::Kind::ChannelLeft: setBank(m_bank - 1); return true;
-	case mcu::Kind::ChannelRight: setBank(m_bank + 1); return true;
+	case mcu::Kind::ChannelLeft: setBank(first - 1); return true;
+	case mcu::Kind::ChannelRight: setBank(first + 1); return true;
 	default: return false;
 	}
 }

@@ -155,7 +155,15 @@ SET_TARGET_PROPERTIES(sfzplayer_sfizz PROPERTIES
 	SYSTEM TRUE
 )
 TARGET_INCLUDE_DIRECTORIES(sfzplayer_sfizz
-	PUBLIC "${SFIZZ_SRC}"
+	PUBLIC
+		"${SFIZZ_SRC}"
+		# sfizz's own headers include Abseil headers (sfizz/Config.h includes absl/strings/string_view.h), so a
+		# consumer that includes them must resolve Abseil from the same vendored tree this library is compiled
+		# against - not from a host Abseil, and not fail to find it at all (cluster ci-5451e8bf863a374c: the
+		# linux-arm64 runner has no host Abseil and stopped at "absl/strings/string_view.h: No such file or
+		# directory"; on hosts that have one, a second Abseil's headers in a program linking this library is
+		# undefined behaviour).
+		"${SFIZZ_EXT}/abseil-cpp"
 	PRIVATE
 		"${SFIZZ_SRC}/sfizz"
 		"${SFIZZ_SRC}/sfizz/utility/bit_array"

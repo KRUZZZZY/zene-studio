@@ -88,25 +88,39 @@ constexpr double PreviewSeconds = 30.0;
 // browser.thumbnail
 // ---------------------------------------------------------------------------
 
+//! Bumped when the drawing below changes: a picture an older recipe wrote is not the
+//! picture this build would draw, so it must not be served from the cache in its place.
+constexpr int kThumbnailRevision = 2;
+
 QString thumbnailPath(const QString& key, int width, int height)
 {
 	const QFileInfo info(key);
-	const QByteArray identity = QStringLiteral("%1|%2|%3|%4x%5").arg(key).arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch())
-		.arg(width).arg(height).toUtf8();
+	const QByteArray identity = QStringLiteral("%1|%2|%3|%4x%5|r%6").arg(key).arg(info.size())
+		.arg(info.lastModified().toMSecsSinceEpoch()).arg(width).arg(height).arg(kThumbnailRevision).toUtf8();
 	const QString name = QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha1).toHex()) + QStringLiteral(".png");
 	return QDir(ConfigManager::inst()->workingDir()).filePath(QStringLiteral("browser-thumbnails/") + name);
 }
 
-QImage drawWaveform(const QList<BrowserPeak>& peaks, int width, int height)
+/*! Column x of the picture holds the frames [x * frames / width, (x + 1) * frames /
+ *  width) of the answer's file, merged out of the buckets that carry them. A bucket per
+ *  column is NOT the same thing: the answer's spans are ceiling-sized, so a frame count
+ *  that is not a multiple of the bucket count leaves its last spans past the end of the
+ *  file, and a picture drawn one bucket per column would compress the waveform into the
+ *  left of the image and show a silent tail the file does not have.
+ */
+QImage drawWaveform(const BrowserPeakCache::Answer& answer, int width, int height)
 {
 	QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
 	image.fill(Qt::transparent);
 	QPainter painter(&image);
 	painter.setPen(QColor(QStringLiteral("#7aa2f7")));
 	const double middle = height / 2.0;
-	for (int x = 0; x < width && x < peaks.size(); ++x)
+	for (int x = 0; x < width; ++x)
 	{
-		const BrowserPeak& peak = peaks.at(x);
+		const qint64 first = static_cast<qint64>(x) * answer.frames / width;
+		const qint64 last = std::max(first, static_cast<qint64>(x + 1) * answer.frames / width - 1);
+		const BrowserPeak peak = browserPeakForFrameSpan(answer.peaks, answer.frames,
+			answer.bucketFrames, first, last);
 		painter.drawLine(x, static_cast<int>(middle - std::clamp(peak.max, -1.f, 1.f) * middle),
 			x, static_cast<int>(middle - std::clamp(peak.min, -1.f, 1.f) * middle));
 	}
@@ -144,7 +158,7 @@ ControlResult thumbnail(const QJsonObject& args)
 			return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("no waveform for %1: %2").arg(key, why));
 		}
 		QDir().mkpath(QFileInfo(out).absolutePath());
-		if (!drawWaveform(answer.peaks, width, height).save(out, "PNG"))
+		if (!drawWaveform(answer, width, height).save(out, "PNG"))
 		{
 			return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the thumbnail could not be written to %1").arg(out));
 		}
@@ -246,17 +260,20 @@ ControlResult preview(const QJsonObject& args)
 	QString key;
 	ControlResult error;
 	if (!readBrowserFileArgument(args, &key, &error)) { return error; }
-	std::optional<SampleDecoder::Result> decoded = SampleDecoder::decode(key);
-	if (!decoded || decoded->data.empty() || decoded->sampleRate <= 0)
+	// The window is a DECODE limit, not a trim: a multi-hour file costs the preview its first 30
+	// seconds, not the whole decoded file (cluster 102). The bounded decoder reports the file's own
+	// length, which the preview does not need - it plays at most the window.
+	std::optional<SampleDecoder::BoundedResult> decoded = SampleDecoder::decodeLimited(key, PreviewSeconds);
+	if (!decoded || decoded->window.data.empty() || decoded->window.sampleRate <= 0)
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("%1 could not be read as audio").arg(key));
 	}
-	const int rate = decoded->sampleRate;
-	decoded->data.resize(std::min(decoded->data.size(), static_cast<std::size_t>(PreviewSeconds * rate)));
+	const std::vector<SampleFrame>& frames = decoded->window.data;
+	const int rate = decoded->window.sampleRate;
 	const QString match = args.value(QStringLiteral("match")).toString(QStringLiteral("none"));
 	const int key12 = songKey(args);
-	const PreviewPlan plan = planFor(monoMix(decoded->data.data(), decoded->data.size()), rate, match, key12);
-	const std::vector<SampleFrame> audio = stretched(decoded->data, plan);
+	const PreviewPlan plan = planFor(monoMix(frames.data(), frames.size()), rate, match, key12);
+	const std::vector<SampleFrame> audio = stretched(frames, plan);
 	const int declaredRate = static_cast<int>(std::lround(rate * std::pow(2.0, plan.semitones / 12.0)));
 	const int generation = s_previewGeneration.fetch_add(1) + 1;
 	const bool playing = Engine::audioEngine()->addPlayHandle(new PreviewPlayHandle(new Sample(audio.data(), audio.size(), declaredRate), generation));

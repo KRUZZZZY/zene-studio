@@ -36,11 +36,13 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
 #include <QVBoxLayout>
 
 #include "CollabSession.h"
 #include "GuiApplication.h"
 #include "MainWindow.h"
+#include "ToolWindowMemory.h"
 
 namespace lmms::gui
 {
@@ -48,10 +50,24 @@ namespace lmms::gui
 namespace
 {
 
+//! Room kept above a placed window for its title bar, which lies outside the geometry a window reports
+//! (the tool windows and the main window keep the same, ToolWindowMemory.cpp:53).
+constexpr int kTitleRoom = 32;
+
 QWidget* mainWindowWidget()
 {
 	GuiApplication* application = getGUI();
 	return application != nullptr ? application->mainWindow() : nullptr;
+}
+
+//! @a size centred over @a home, moved and shrunk as little as it takes to lie inside the screen's @a area with room
+//! above it for its title bar (toolwindows::fitted).
+QRect panelPlacement(const QRect& home, const QRect& area, const QSize& size)
+{
+	const QRect room = area.adjusted(0, kTitleRoom, 0, 0);
+	const QSize wanted = size.boundedTo(room.size());
+	const QPoint centre = home.center();
+	return toolwindows::fitted(QRect(centre - QPoint(wanted.width() / 2, wanted.height() / 2), wanted), room);
 }
 
 QString peerLine(const QJsonObject& peer)
@@ -81,7 +97,19 @@ ControlResult showCollabPanel()
 	static QPointer<CollabPanel> panel;
 	QWidget* parent = mainWindowWidget();
 	if (parent == nullptr) { return ControlResult::failure(ControlErrorKind::Requires, QStringLiteral("the panel needs the main window")); }
-	if (panel.isNull()) { panel = new CollabPanel(parent); }
+	if (panel.isNull())
+	{
+		panel = new CollabPanel(parent);
+		// Shown with no place of its own, the window system opened the panel at the main window's origin, its frame
+		// (title bar, left border) above and left of the screen edge. Give it a place inside the screen first: a
+		// window whose place was set is not placed by the window manager, so that place is the one used.
+		panel->adjustSize();
+		const QScreen* screen = parent->screen() != nullptr ? parent->screen() : QGuiApplication::primaryScreen();
+		if (screen != nullptr)
+		{
+			panel->setGeometry(panelPlacement(parent->frameGeometry(), screen->availableGeometry(), panel->size()));
+		}
+	}
 	panel->show();
 	panel->raise();
 	panel->activateWindow();

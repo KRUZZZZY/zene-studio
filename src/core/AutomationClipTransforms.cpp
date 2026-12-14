@@ -287,12 +287,18 @@ bool transformInputsAreFinite(double timeScale, int timeOffset, double valueScal
 }
 
 /*! @a pos rescaled about @a start and shifted by @a timeOffset, as a tick clamped into
- *  [0, INT_MAX]. The scaling is done in long double and the round is made only after the
- *  result is clamped, so a scale far outside the representable range cannot overflow the
- *  conversion or the following integer addition. */
+ *  [0, INT_MAX]. The distance from the start is taken in double, not in int first: a range
+ *  wider than int - one that starts at a negative tick and covers an extreme one, which
+ *  transformRange() puts no width limit on - wrapped an int `pos - start` and put the point on
+ *  a tick the caller never named (cluster new-p8-275). For any distance an int can hold the
+ *  double is exact, so the product below is the same one the int expression produced. The
+ *  scaling is done in long double and the round is made only after the result is clamped, so a
+ *  scale far outside the representable range cannot overflow the conversion or the following
+ *  integer addition. */
 int transformedTick(int start, int pos, double timeScale, int timeOffset)
 {
-	const long double scaled = static_cast<long double>(start) + (pos - start) * timeScale;
+	const long double scaled = static_cast<long double>(start)
+		+ (static_cast<double>(pos) - static_cast<double>(start)) * timeScale;
 	const long double limit = static_cast<long double>(std::numeric_limits<int>::max());
 	const long double clamped = std::clamp(scaled + timeOffset, 0.0L, limit);
 	return static_cast<int>(std::llround(clamped));
@@ -387,11 +393,10 @@ int AutomationClip::transformRange(int start, int end, double timeScale, int tim
 namespace
 {
 
-//! Douglas-Peucker over @a points[first..last]: marks in @a keep the points that matter.
-void simplify(const std::vector<std::pair<int, float>>& points, std::size_t first, std::size_t last, float tolerance,
-	std::vector<bool>& keep)
+//! The point of @a points strictly inside (first, last) farthest from the chord first-last, and that distance.
+std::pair<std::size_t, float> farthestFromChord(const std::vector<std::pair<int, float>>& points, std::size_t first,
+	std::size_t last)
 {
-	if (last <= first + 1) { return; }
 	const auto [x0, y0] = points[first];
 	const auto [x1, y1] = points[last];
 	float worst = -1.f;
@@ -402,10 +407,29 @@ void simplify(const std::vector<std::pair<int, float>>& points, std::size_t firs
 		const float distance = std::abs(points[i].second - static_cast<float>(y0 + (y1 - y0) * t));
 		if (distance > worst) { worst = distance; at = i; }
 	}
-	if (worst <= tolerance) { return; }
-	keep[at] = true;
-	simplify(points, first, at, tolerance, keep);
-	simplify(points, at, last, tolerance, keep);
+	return {at, worst};
+}
+
+/*! Douglas-Peucker over @a points[first..last]: marks in @a keep the points that matter. The
+ *  ranges still to split wait on an explicit heap stack rather than the call stack: a curve
+ *  whose every split leaves nearly all its points on one side (a zigzag of growing
+ *  amplitude splits off one point at a time) nests one level per point, so recursion could exhaust the thread's
+ *  stack on a large clip. The marks do not depend on the order ranges are taken in. */
+void simplify(const std::vector<std::pair<int, float>>& points, std::size_t first, std::size_t last, float tolerance,
+	std::vector<bool>& keep)
+{
+	std::vector<std::pair<std::size_t, std::size_t>> pending{{first, last}};
+	while (!pending.empty())
+	{
+		const auto [from, to] = pending.back();
+		pending.pop_back();
+		if (to <= from + 1) { continue; }
+		const auto [at, worst] = farthestFromChord(points, from, to);
+		if (worst <= tolerance || at == from) { continue; }  // at == from: every distance was NaN, nothing to split on
+		keep[at] = true;
+		pending.emplace_back(from, at);
+		pending.emplace_back(at, to);
+	}
 }
 
 //! Keep custom-curve nodes and their endpoints as anchors for thinning.

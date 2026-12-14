@@ -41,7 +41,10 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <memory>
+#include <unordered_set>
+#include <vector>
 
 #include <QApplication>
 #include <QInputDialog>
@@ -59,6 +62,7 @@
 #include "Note.h"
 #include "PianoRoll.h"
 #include "ProjectJournal.h"
+#include "RecordOptions.h"
 #include "Song.h"
 #include "Track.h"
 #include "Timeline.h"
@@ -72,6 +76,13 @@ namespace
 constexpr int Pitch = 60;
 constexpr tick_t FirstPassStart = 0;
 constexpr tick_t SecondPassStart = 480;
+
+//! Puts the record options back whatever way a case ends.
+struct RecordOptionsGuard
+{
+	recordoptions::Options saved = recordoptions::options();
+	~RecordOptionsGuard() { recordoptions::setOptions(saved); }
+};
 
 } // namespace
 
@@ -156,6 +167,75 @@ private slots:
 		const Note* recorded = m_clip->notes().front();
 		QCOMPARE(static_cast<int>(recorded->pos()), static_cast<int>(SecondPassStart));
 		QCOMPARE(static_cast<int>(recorded->length()), 96);
+	}
+
+	//! new-p14-239: Replace in the piano roll's pass looks each earlier note up once (only when a recorded note
+	//! overlaps it), so a dense clip costs work linear in its notes, not in notes * notes.
+	void replaceOverADenseClipLooksUpEachEarlierNoteOnce()
+	{
+		auto* instrument = dynamic_cast<InstrumentTrack*>(m_track);
+		constexpr int count = 200;
+		std::vector<std::pair<tick_t, tick_t>> earlier;
+		std::unordered_set<int> earlierIds;
+		for (int i = 0; i < count; ++i)
+		{
+			const Note* added = m_clip->addNote(Note(TimePos(2), TimePos(i * 2), 40 + i % 40), false);
+			earlier.emplace_back(i * 2, i * 2 + 2);
+			earlierIds.insert(added->id());
+		}
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), count);
+
+		RecordOptionsGuard guard;
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+
+		m_window->record();
+		QVERIFY(m_window->isRecording());
+		QVERIFY(Engine::getSong()->isPlaying());
+		const std::uint64_t examinedBefore = recordoptions::beforePassIdsExamined();
+		struct Played { tick_t pos; tick_t length; int key; };
+		const Played played[] = {{20, 40, 70}, {120, 40, 72}, {220, 40, 74}};
+		for (const Played& p : played)
+		{
+			Engine::getSong()->setPlayPos(p.pos, Song::PlayMode::MidiClip);
+			Note live(TimePos(0), TimePos(0), p.key);
+			Q_EMIT instrument->midiNoteOn(live);
+			Engine::getSong()->setPlayPos(p.pos + p.length, Song::PlayMode::MidiClip);
+			live.setLength(TimePos(p.length));
+			Q_EMIT instrument->midiNoteOff(live);
+		}
+		const std::uint64_t delta = recordoptions::beforePassIdsExamined() - examinedBefore;
+
+		// The pass's own notes are the ones whose id was not there before it.
+		int recordedCount = 0;
+		int survivors = 0;
+		for (const Note* note : m_clip->notes())
+		{
+			if (earlierIds.count(note->id()) != 0) { ++survivors; } else { ++recordedCount; }
+		}
+		QCOMPARE(recordedCount, 3);
+		int overlapped = 0;
+		for (const auto& [begin, end] : earlier)
+		{
+			const bool hit = std::any_of(std::begin(played), std::end(played), [&](const Played& p) {
+				return begin < p.pos + p.length && p.pos < end;
+			});
+			if (hit) { ++overlapped; }
+		}
+		QVERIFY2(overlapped > 0 && overlapped < count, qPrintable(QString::number(overlapped)));
+		QCOMPARE(survivors, count - overlapped);
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), count - overlapped + 3);
+		// Proof capture, off by default: ZENE_PROOF_SCREENSHOT=<absolute .png> writes the roll after the pass
+		// through the control surface's own window.screenshot (the active window: this piano roll).
+		if (const QString shot = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT"); !shot.isEmpty())
+		{
+			m_window->activateWindow();
+			QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
+			const ControlResult saved = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+			QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		}
+		QVERIFY2(delta <= std::uint64_t(count), qPrintable(QStringLiteral("before-pass ids examined: %1, bound %2")
+			.arg(delta).arg(count)));
 	}
 
 	//! Q050-039: the live handle an MPE note-off stamps its release velocity on

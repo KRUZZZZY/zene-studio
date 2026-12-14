@@ -25,6 +25,7 @@
 #include "TaskCenter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include <QCoreApplication>
@@ -39,6 +40,14 @@ namespace
 {
 
 qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
+
+//! The fraction the task area keeps: 0..1, or -1 when the reporter cannot say. A NaN or an infinity says nothing -
+//! the list is rendered by converting the value to an int (TaskIndicator.cpp showProgress), which a NaN makes undefined.
+double progressFraction(double value)
+{
+	if (!std::isfinite(value)) { return -1.0; }
+	return value < 0.0 ? -1.0 : std::min(value, 1.0);
+}
 
 } // namespace
 
@@ -164,7 +173,7 @@ void TaskCenter::progress(const TaskToken& token, double fraction, const QString
 		Entry* entry = findActive(token.m_owner, token.m_localId, token.m_generation);
 		if (entry == nullptr) { return; }
 		entry->info.state = TaskState::Running;
-		entry->info.progress = fraction < 0.0 ? -1.0 : std::min(fraction, 1.0);
+		entry->info.progress = progressFraction(fraction);
 		entry->info.status = status;
 		emit changed();
 	});
@@ -214,7 +223,7 @@ std::vector<TaskInfo> TaskCenter::tasks() const
 	for (const Entry& e : m_entries)
 	{
 		out.push_back(e.info);
-		if (e.info.state == TaskState::Running && e.probe) { out.back().progress = std::min(e.probe(), 1.0); }
+		if (e.info.state == TaskState::Running && e.probe) { out.back().progress = progressFraction(e.probe()); }
 	}
 	return out;
 }

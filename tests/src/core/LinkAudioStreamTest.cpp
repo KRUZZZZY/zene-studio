@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <QFile>
@@ -58,6 +59,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "LinkAudioSend.h"
 #include "LinkAudioStream.h"
 #include "SampleFrame.h"
 // Naming the probe is what links it (tests/CMakeLists.txt); its operator new is the whole program's.
@@ -112,6 +114,23 @@ struct LinkAudioStreamTestAccess
 	static std::size_t writeRx(LinkAudioStream& stream, const float* samples, std::size_t frames)
 	{
 		return stream.m_rx.write(samples, frames);
+	}
+
+	//! Hand one wire datagram to the receive path exactly as the I/O thread does (no socket, no thread).
+	static bool deliver(LinkAudioStream& stream, const std::vector<std::uint8_t>& wire)
+	{
+		AudioPacketHeader header;
+		std::vector<float> samples(AudioMaxPacketFrames * AudioChannels);
+		if (!decodeAudioPacket(wire.data(), wire.size(), header, samples.data(), samples.size())) { return false; }
+		stream.acceptPacket(header, samples.data());
+		return true;
+	}
+
+	static std::size_t rxFill(LinkAudioStream& stream) { return stream.m_rx.fill(); }
+
+	static std::size_t readRx(LinkAudioStream& stream, float* out, std::size_t frames)
+	{
+		return stream.m_rx.read(out, frames);
 	}
 };
 
@@ -168,6 +187,13 @@ private slots:
 	 *  loopbackExchangeIsSampleExact, which compares every sample of the round trip). */
 	void theFrameArrayIsNotReadAsAFlatFloatArray();
 
+	/*! The TX ring takes what fits and says how much it took (AudioRing::write). A chunk it
+	 *  accepted in part must be resent from the first frame it refused: advancing by the chunk
+	 *  instead loses the frames between the two, silently, and the peer plays a hole. The ring
+	 *  drains on the I/O thread, so a partial take at a chosen frame cannot be made without a
+	 *  race - the scripted writer is the seam (include/LinkAudioSend.h). */
+	void aPartiallyTakenChunkIsResentFromItsFirstRefusedFrame();
+
 	/*! The engine's sample rate changed (the audio device was switched): the frames queued for
 	 *  playback were captured at the old rate and must not be played at the new one. */
 
@@ -211,10 +237,26 @@ private slots:
 	void omittedEnabledIsRefusedAndTheRunningStreamKeepsRunning();
 
 	void theStreamLeavesLinkSyncAlone();
+
+	/*! A lost packet may be shorter than 128 frames (the sender sends what it has). The gap must be
+	 *  filled with the frames that were really lost, not with the length of the packet that arrived
+	 *  after it, or every later sample is shifted. Deterministic: the receive path only, no thread. */
+	void aLostShortPacketIsConcealedWithItsOwnDuration();
+
+	//! An older peer sends the 16-byte header (no frame position): it still plays, and its gap keeps the old estimate.
+	void aLegacyHeaderPacketStillPlaysAndKeepsTheOldGapEstimate();
+
+	//! A header version this build does not know, or a packet whose size does not fit its version, is refused.
+	void aHeaderVersionThatIsNotKnownIsRefused();
+
+	/*! Over a real loopback socket: every datagram the sender emits carries the stream frame index of
+	 *  its first frame, whatever way the I/O thread happened to split the audio into packets. */
+	void sentPacketsCarryTheirFramePosition();
 };
 
 #include "LinkAudioStreamTestParts1.h"
 #include "LinkAudioStreamTestParts2.h"
+#include "LinkAudioStreamTestParts3.h"
 
 QTEST_GUILESS_MAIN(LinkAudioStreamTest)
 #include "LinkAudioStreamTest.moc"

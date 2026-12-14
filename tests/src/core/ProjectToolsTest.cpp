@@ -35,18 +35,27 @@
 #include <QDomDocument>
 #include <QFile>
 #include <QFileInfo>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QJsonArray>
+#include <QMimeData>
 #include <QTemporaryDir>
 
 #include <sndfile.h>
 
+#include <mutex>
+#include <thread>
+
 #include "ControlRegistry.h"
 #include "ControlEdit.h"
+#include "ControlProjectTransplant.h"
 #include "ControlVocabulary.h"
 #include "EditLocks.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
+#include "Mixer.h"
+#include "RenderQueue.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackFolder.h"
@@ -71,6 +80,52 @@ int alternativeCount()
 {
 	return static_cast<int>(run(QStringLiteral("project.alternatives")).result.value(QStringLiteral("alternatives")).toArray().size());
 }
+
+//! Where the queue's report scan ran (RenderQueue::setReportProbeForTesting). The probe runs on whichever
+//! thread reads the finished file, so it only records the thread and returns: nothing is waited for.
+struct ReportProbeRecord
+{
+	std::mutex mutex;
+	std::thread::id thread;
+	int calls = 0;
+};
+
+ReportProbeRecord g_reportProbe;
+
+void observeReportThread()
+{
+	const std::thread::id self = std::this_thread::get_id();
+	std::lock_guard<std::mutex> lock(g_reportProbe.mutex);
+	++g_reportProbe.calls;
+	g_reportProbe.thread = self;
+}
+
+//! Installs the probe for the life of a slot, and takes it off again when an assertion returns early.
+class ReportProbeScope
+{
+public:
+	ReportProbeScope() { RenderQueue::setReportProbeForTesting(&observeReportThread); }
+	~ReportProbeScope() { RenderQueue::setReportProbeForTesting(nullptr); }
+	ReportProbeScope(const ReportProbeScope&) = delete;
+	ReportProbeScope& operator=(const ReportProbeScope&) = delete;
+
+	void reset()
+	{
+		std::lock_guard<std::mutex> lock(g_reportProbe.mutex);
+		g_reportProbe.calls = 0;
+		g_reportProbe.thread = std::thread::id{};
+	}
+	int calls()
+	{
+		std::lock_guard<std::mutex> lock(g_reportProbe.mutex);
+		return g_reportProbe.calls;
+	}
+	std::thread::id thread()
+	{
+		std::lock_guard<std::mutex> lock(g_reportProbe.mutex);
+		return g_reportProbe.thread;
+	}
+};
 
 } // namespace
 
@@ -116,6 +171,33 @@ private slots:
 			{QStringLiteral("out_dir"), outDir}}).errorKind, ControlErrorKind::NotFound);
 	}
 
+	// A finished job's report is read from its output file: the whole file's SHA-256 and the loudness
+	// meter's decode of it. It used to be read inside the queue's own completion callback - the control
+	// thread that answers this surface and the UI - so a long conversion froze both for as long as reading
+	// the file takes. The probe records the thread that ran the scan; nothing is waited for (the job is
+	// driven to "done" through the event loop), so the observation is an order, not a race.
+	void aConversionReportIsReadOffTheControlThread()
+	{
+		ReportProbeScope probe;
+		probe.reset();
+		const QString tone = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("probe.wav")), 440.0);
+		QVERIFY(!tone.isEmpty());
+		const QString outDir = QDir(m_dir.path()).filePath(QStringLiteral("probed"));
+		const ControlResult queued = run(QStringLiteral("render.convert"), {{QStringLiteral("files"), QJsonArray{tone}},
+			{QStringLiteral("out_dir"), outDir}, {QStringLiteral("format"), QStringLiteral("flac")}});
+		QVERIFY2(queued.ok, qPrintable(queued.errorMessage));
+		const int job = queued.result.value(QStringLiteral("jobs")).toArray().first().toObject().value(QStringLiteral("job")).toInt();
+		QTRY_COMPARE_WITH_TIMEOUT(stateOf(job), QStringLiteral("done"), 20000);
+
+		// A done job always carries its report, and that report was read somewhere other than this thread.
+		const QJsonObject report = run(QStringLiteral("render.queue_report"), {{QStringLiteral("job"), job}})
+			.result.value(QStringLiteral("report")).toObject();
+		QVERIFY(!report.value(QStringLiteral("sha256")).toString().isEmpty());
+		QCOMPARE(probe.calls(), 1);
+		QVERIFY2(probe.thread() != std::this_thread::get_id(),
+			"the finished job's report was read on the control thread, the thread this test runs on");
+	}
+
 	void aConversionLeavesAnUnrelatedDotPartFileAlone()
 	{
 		const QString tone = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("stag.wav")), 440.0);
@@ -139,6 +221,40 @@ private slots:
 		QFile file(bystander);
 		QVERIFY2(file.open(QIODevice::ReadOnly), "the conversion overwrote a file that was already there");
 		QCOMPARE(file.readAll(), marker);
+	}
+
+	// An empty 'files' list used to walk through the pre-check without meeting a single file and come back
+	// as success with an empty 'jobs' array: a caller was told a batch conversion had been queued when nothing
+	// was queued at all. It is refused as invalid arguments, the queue list and its capacity refusals stay as
+	// they were - an empty list is never a queue-full answer.
+	void anEmptyConversionIsRefused()
+	{
+		const QJsonObject before = run(QStringLiteral("render.queue_list")).result;
+		const ControlResult refused = run(QStringLiteral("render.convert"), {{QStringLiteral("files"), QJsonArray{}},
+			{QStringLiteral("out_dir"), QDir(m_dir.path()).filePath(QStringLiteral("empty"))}});
+		QVERIFY2(!refused.ok, "an empty 'files' list was accepted as a batch conversion");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(!refused.errorMessage.isEmpty());
+		const QJsonObject after = run(QStringLiteral("render.queue_list")).result;
+		QCOMPARE(after.value(QStringLiteral("jobs")).toArray().size(), before.value(QStringLiteral("jobs")).toArray().size());
+		QCOMPARE(after.value(QStringLiteral("capacity_refusals")).toInt(), before.value(QStringLiteral("capacity_refusals")).toInt());
+	}
+
+	// The refusal is for an empty list only: a list with files in it is queued and reported as before.
+	void aConversionOfTwoFilesQueuesBoth()
+	{
+		const QString first = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("pair-a.wav")), 440.0);
+		const QString second = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("pair-b.wav")), 550.0);
+		QVERIFY(!first.isEmpty() && !second.isEmpty());
+		const ControlResult queued = run(QStringLiteral("render.convert"), {{QStringLiteral("files"), QJsonArray{first, second}},
+			{QStringLiteral("out_dir"), QDir(m_dir.path()).filePath(QStringLiteral("pair"))}});
+		QVERIFY2(queued.ok, qPrintable(queued.errorMessage));
+		const QJsonArray jobs = queued.result.value(QStringLiteral("jobs")).toArray();
+		QCOMPARE(static_cast<int>(jobs.size()), 2);
+		for (const QJsonValue& job : jobs)
+		{
+			QTRY_COMPARE_WITH_TIMEOUT(stateOf(job.toObject().value(QStringLiteral("job")).toInt()), QStringLiteral("done"), 20000);
+		}
 	}
 
 	void aQueuedRenderIsCancelledAndListed()
@@ -272,6 +388,47 @@ private slots:
 		// the pasted track belongs at the top level, not in an unrelated folder that happens
 		// to hold the same id.
 		QVERIFY2(copy->parentFolder() != folder, "a track copied from another unsaved project joined a folder by id");
+	}
+
+	//! new-p21-96: a track whose mixer channel is saved as an element (the form an automated channel model takes, which
+	//! the engine's loader reads before an attribute of the same name) carries that channel to the clipboard and pastes
+	//! into the channel of its name here. The clipboard document is the one project.copy_tracks writes, made the same way.
+	void aCopiedAutomatedChannelIsTransplantedOnPaste()
+	{
+		const QString name = QStringLiteral("Copied Bus");
+		const int bus = Engine::mixer()->createBusChannel();
+		const QString live = control::channelIdOf(Engine::mixer()->mixerChannel(bus));
+		QVERIFY(run(QStringLiteral("mixer.rename_channel"), {{QStringLiteral("channel"), live}, {QStringLiteral("name"), name}}).ok);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("zene-tracks"));
+		doc.appendChild(root);
+		QDomElement track = doc.createElement(QStringLiteral("track"));
+		track.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Instrument));
+		track.setAttribute(QStringLiteral("name"), QStringLiteral("Lead"));
+		root.appendChild(track);
+		QDomElement settings = doc.createElement(QStringLiteral("instrumenttrack"));
+		track.appendChild(settings);
+		QDomElement mixch = doc.createElement(QStringLiteral("mixch"));
+		mixch.setAttribute(QStringLiteral("id"), 1);  // a saved automated model carries its journal id
+		mixch.setAttribute(QStringLiteral("value"), bus);
+		settings.appendChild(mixch);
+		QDomElement mixer = doc.createElement(QStringLiteral("zene-mixer"));
+		root.appendChild(mixer);
+		control::transplant::noteLiveChannel(track, mixer, QStringLiteral("source-mixch"));
+		QCOMPARE(settings.attribute(QStringLiteral("source-mixch")).toInt(), bus);  // the element's number was read
+		QCOMPARE(mixer.firstChildElement(QStringLiteral("mixerchannel")).attribute(QStringLiteral("name")), name);
+		control::transplant::detach(track);  // what copy_tracks does once it has noted the channel
+
+		auto* data = new QMimeData;
+		data->setData(QStringLiteral("application/x-zene-tracks"), doc.toString().toUtf8());
+		QGuiApplication::clipboard()->setMimeData(data);
+		const ControlResult pasted = run(QStringLiteral("project.paste_tracks"));
+		QVERIFY2(pasted.ok, qPrintable(pasted.errorMessage));
+		Track* copy = Engine::getSong()->tracks().back();
+		QCOMPARE(copy->name(), QStringLiteral("Lead"));
+		// The source's number means nothing here on its own: the paste resolves the CHANNEL by its name.
+		QCOMPARE(Engine::mixer()->mixerChannel(copy->mixerChannelModel()->value())->m_name, name);
 	}
 
 	void subprojectsRefuseThemselves()

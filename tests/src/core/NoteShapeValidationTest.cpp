@@ -35,12 +35,19 @@
  *  - note.select_where set the notes' own selection flags but never wrote the selection INDEX
  *    store control::selectNotes owns, which note.select writes as well - so the two disagreed.
  *
- *  The commands themselves (scale, ratchet, list, the actions) are NoteEditingCommandsTest. */
+ *  The commands themselves (scale, ratchet, list, the actions) are NoteEditingCommandsTest.
+ *
+ *  The same limit is held from the other side by note.randomize's position roll, which
+ *  used to clamp a note's START to MaxSongLength without looking at the note's LENGTH and
+ *  so could write a note ENDING past it (cluster new-p8-32). */
 
 #include <QtTest>
 
 #include <QJsonArray>
 #include <QJsonObject>
+
+#include <cmath>
+#include <cstdint>
 
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
@@ -49,6 +56,7 @@
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "NoteRandom.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -107,6 +115,35 @@ private:
 		return ids;
 	}
 
+	//! An entry note.add_many takes, with @a field set to @a value: the four fields an entry reads
+	//! are filled in first, so the field under test is the only difference.
+	static QJsonObject entryWith(const QString& field, const QJsonValue& value)
+	{
+		QJsonObject entry{{QStringLiteral("key"), 60}, {QStringLiteral("position"), 0},
+			{QStringLiteral("length"), 120}, {QStringLiteral("velocity"), 100}};
+		entry.insert(field, value);
+		return entry;
+	}
+
+	//! The error kind one note.add_many of @a entries raises; None when it was accepted.
+	ControlErrorKind addMany(const QJsonArray& entries)
+	{
+		const ControlResult result = run(QStringLiteral("note.add_many"),
+			{{QStringLiteral("clip"), clip()}, {QStringLiteral("notes"), entries}});
+		return result.ok ? ControlErrorKind::None : result.errorKind;
+	}
+
+	//! The velocity of the note at @a key, or -1 when the clip has none: the clip keeps its notes
+	//! sorted by position, so an added note is not simply the last one.
+	int volumeOfKey(int key) const
+	{
+		for (const Note* note : m_clip->notes())
+		{
+			if (note->key() == key) { return static_cast<int>(note->getVolume()); }
+		}
+		return -1;
+	}
+
 private slots:
 	void initTestCase()
 	{
@@ -149,6 +186,39 @@ private slots:
 		QCOMPARE(added->pos().getTicks() + added->length().getTicks(), static_cast<int>(MaxSongLength));
 	}
 
+	//! Luna finding new-p18-2 (BUG 8): an entry field the entry does not read was dropped, so
+	//! {key, position, length, velocitiy} was accepted and the note added at the default velocity.
+	//! note.add refuses a field it does not take (its objectSchema has additionalProperties false);
+	//! an add_many entry has to refuse one too, and add nothing.
+	void addManyRefusesAnUnknownEntryField()
+	{
+		freshClip();
+		const QStringList before = noteIds();
+
+		// (a) the finding's entry: refused, and no note added at the default velocity.
+		QCOMPARE(addMany(QJsonArray{entryWith(QStringLiteral("velocitiy"), 20)}), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), before);
+
+		// (b) the check is on the key, not on one spelling: another name for a field an entry
+		//     already carries, and fields of the note that an entry does not carry at all.
+		for (const char* field : {"keys", "pos", "lengths", "vel", "velocities", "pan", "selected", "clip"})
+		{
+			QVERIFY2(addMany(QJsonArray{entryWith(QLatin1String(field), 1)}) == ControlErrorKind::InvalidArgs, field);
+		}
+		// ...one bad entry refuses the whole batch, as a bad value does.
+		QCOMPARE(addMany(QJsonArray{entryWith(QStringLiteral("key"), 62), entryWith(QStringLiteral("velocitiy"), 20)}),
+			ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), before);
+
+		// (c) the four fields an entry reads are accepted, with 'velocity' given and left out.
+		QCOMPARE(addMany(QJsonArray{entryWith(QStringLiteral("key"), 64)}), ControlErrorKind::None);
+		QCOMPARE(volumeOfKey(64), 100);
+		QCOMPARE(addMany(QJsonArray{QJsonObject{{QStringLiteral("key"), 65}, {QStringLiteral("position"), 0},
+			{QStringLiteral("length"), 120}}}), ControlErrorKind::None);
+		QCOMPARE(volumeOfKey(65), static_cast<int>(DefaultVolume));
+		QCOMPARE(noteIds().size(), before.size() + 2);
+	}
+
 	void scaleRefusesANoteEndingPastTheSongLimit()
 	{
 		freshClip();
@@ -174,6 +244,58 @@ private slots:
 		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(note->pos().getTicks(), position);
 		QCOMPARE(note->length().getTicks(), 3);
+	}
+
+	//! Luna finding new-p8-32 (BUG 5): the position roll clamped a note's START to MaxSongLength
+	//! and never looked at the note's LENGTH, so a legal note already ending at the song limit was
+	//! rolled past it - a note ending outside the song, which note.edit, note.resize, note.add_many
+	//! and note.repeat all refuse to write. The roll now stops at the room the note's own length
+	//! leaves, per note, rather than refusing the call.
+	void randomizeKeepsANoteEndingInsideTheSongLimit()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		m_track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, song));
+		m_clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		constexpr double kJitter = 1024.0;
+		const int limit = static_cast<int>(MaxSongLength);
+		const int start = limit - 10;  // a legal note: position + length is exactly the limit
+		Note* const atLimit = m_clip->addNote(Note(TimePos(10), TimePos(start), 60), false);
+		Note* const withRoom = m_clip->addNote(Note(TimePos(48), TimePos(192), 64), false);
+		QCOMPARE(atLimit->endPos().getTicks(), static_cast<tick_t>(limit));
+
+		// The offset the handler's roll maps its unit to (ControlCommandsNoteRandom.cpp:104-108; the
+		// timing salt is 2, line 95), read back from the engine's own seeded roll, so the case below
+		// is the draw the handler makes and not a guess at one.
+		const auto offsetOf = [&](std::uint32_t seed, int key, int pos, int length) {
+			const double unit = NoteRandom::rollUnit(seed, key, pos, length, 2u);
+			return static_cast<int>(std::llround(2.0 * kJitter * unit - kJitter));
+		};
+		// A seed whose draw asks for a LATER start than the note at the limit has room for, and
+		// whose draw for the other note is a move.
+		std::uint32_t seed = 0;
+		for (std::uint32_t candidate = 1; candidate <= 64 && seed == 0; ++candidate)
+		{
+			if (offsetOf(candidate, 60, start, 10) > 0 && offsetOf(candidate, 64, 192, 48) != 0)
+			{
+				seed = candidate;
+			}
+		}
+		QVERIFY2(seed != 0, "no seed in 1..64 rolled the fixture's notes; the case cannot be shown");
+
+		const ControlResult rolled = run(QStringLiteral("note.randomize"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("velocity_jitter"), 0.1}, {QStringLiteral("position_jitter"), kJitter},
+			{QStringLiteral("seed"), static_cast<double>(seed)}});
+		QVERIFY2(rolled.ok, qPrintable(rolled.errorMessage));
+
+		// (a) The note already ending at the limit: its draw wanted it later, so its start is held
+		//     at the room its length leaves and its end stays inside the song.
+		QVERIFY2(atLimit->endPos().getTicks() <= static_cast<tick_t>(limit),
+			"note.randomize wrote a note whose end is past the song limit");
+		QCOMPARE(atLimit->pos().getTicks(), static_cast<tick_t>(start));
+		// (b) The note below it has room, and the SAME call rolled it: the limit is the room a
+		//     note's own length leaves, not a refusal of the call or of every note near the end.
+		QCOMPARE(withRoom->pos().getTicks(), static_cast<tick_t>(192 + offsetOf(seed, 64, 192, 48)));
 	}
 
 	//! Luna cluster 2873: filter.scale and filter.invert were read through toString()/toBool(),

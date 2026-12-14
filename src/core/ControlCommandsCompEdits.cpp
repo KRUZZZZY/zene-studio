@@ -38,6 +38,7 @@
 #include "ControlCompSupport.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
 #include "Song.h"   // MaxSongLength, the schema's upper bound
 #include "TakeLane.h"
 #include "Track.h"
@@ -106,6 +107,16 @@ void insertRange(QJsonObject* result, int begin, int end, int lane, int srcpos)
 	result->insert(ArgSrcpos, srcpos);
 }
 
+/*! BUG 8: the composite is a field of the Track's saved <takelanes> element, so a
+ *  command whose write changed it made a project change - the mark comp.move_edge
+ *  and comp.select_group make. A write that left it as it was (the choice already
+ *  there, a spanless rebuild of a well-formed composite) changes no saved field
+ *  and must not dirty a clean project. One decision for both handlers. */
+void markCompositeChange(const QJsonObject& before, const QJsonObject& after)
+{
+	if (after != before) { Engine::getSong()->setModified(); }
+}
+
 void registerCompSelect(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -169,11 +180,13 @@ void registerCompSelect(ControlRegistry& registry)
 		const QJsonObject before = compositeState(track);
 		track->addJournalCheckPoint();
 		model.selectSegment(begin, end, lane, srcpos);
+		const QJsonObject after = compositeState(track);
+		markCompositeChange(before, after);
 
 		QJsonObject result;
 		result.insert(ArgTrack, id);
 		insertRange(&result, begin, end, lane, srcpos);
-		result.insert(QStringLiteral("composite"), compositeState(track));
+		result.insert(QStringLiteral("composite"), after);
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(QJsonObject{{ArgTrack, id}, {QStringLiteral("composite"), before}},
 				ManualCompositeInverse,
@@ -244,13 +257,15 @@ void registerCompRebuild(ControlRegistry& registry)
 		}
 
 		track->addJournalCheckPoint();
-		const int after = model.rebuild(hasBegin ? begin : -1, hasBegin ? end : -1);
+		const int spans = model.rebuild(hasBegin ? begin : -1, hasBegin ? end : -1);
+		const QJsonObject after = compositeState(track);
+		markCompositeChange(before, after);
 
 		QJsonObject result;
 		result.insert(ArgTrack, id);
 		result.insert(QStringLiteral("segments_before"), beforeCount);
-		result.insert(QStringLiteral("segments_after"), after);
-		result.insert(QStringLiteral("composite"), compositeState(track));
+		result.insert(QStringLiteral("segments_after"), spans);
+		result.insert(QStringLiteral("composite"), after);
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(QJsonObject{{ArgTrack, id}, {QStringLiteral("composite"), before}},
 				ManualCompositeInverse,

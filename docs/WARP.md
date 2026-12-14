@@ -203,12 +203,15 @@ the sentences above are kept as the resample mode's description.)*
 
 Two further honest limits on the rendering:
 
-* **One rate per audio period.** `Sample::play` takes a single ratio per call, so the rate
-  is chosen from the source frame each period starts on and held for that period. The
-  *mapping* is exact at every marker; the *rendered* rate changes at the next period
-  boundary after one, i.e. up to one period late (≤ 1024 frames ≈ 23 ms at 44.1 kHz with
-  the default period). A two-marker set that covers the whole clip — the case the render
-  proof measures — is exact everywhere, because the rate never changes.
+* **The rate changes at the marker** *(cluster new-p8-212, 2026-11; until then the rate was
+  held for the whole audio period it changed in, up to one period late)*. `Sample::play`
+  takes a single ratio per call, so `SamplePlayHandle` splits each period at every marker
+  the render crosses (`framesBeforeNextMarker`) and renders one call per segment; the
+  span after a marker takes its ratio as a step (`AudioResampler::setRatioNow`), not
+  libsamplerate's glide across the block. The marker position is the converter's input
+  position — exact for the linear converter, early by the converter's own look-ahead
+  for the sinc qualities. The pitch-preserving render splits at the same markers on its
+  stretcher's exact cursor. Held by `tests/src/tracks/SampleClipWarpCrossingTest.cpp`.
 * **The length follows the mapping, not the frame count.**
   `SamplePlayHandle::totalFrames()` (`src/core/SamplePlayHandle.cpp:672`) returns the window's **timeline span** under
   the mapping when the clip is warped or leads, so a 2× segment consumes its source frames
@@ -511,9 +514,10 @@ skip, and a skip plus a failure is a failure.
   `warp.stretch` selects `preserve_pitch` (WSOLA) or `rubberband` (optional Rubber Band R3), and
   `docs/PITCH-STRETCH.md` is the record. This lane's own claim stands only as history: when #597
   landed, the only mode was resampling and the pitch moved with the rate. See §3.
-* **One rate per audio period**, i.e. up to one period of latency on a rate *change* (exact
-  at the markers themselves). A sample-accurate rate curve needs the resampler to accept a
-  rate ramp, which it does not.
+* **A rate change lands on its marker** *(cluster new-p8-212; it used to wait up to one audio
+  period)*: each period is split at the markers it crosses. A sample-accurate rate *curve*
+  (as opposed to a marker's step) still needs the resampler to accept a rate ramp, which it
+  does not.
 * **`MaxMarkers = 128`** is a hard cap: a set past it is refused, not truncated. Fixed
   capacity is what keeps the audio-thread lookup allocation-free; a larger or unbounded set
   needs a pre-allocated pool and a decision about what happens at the cap.

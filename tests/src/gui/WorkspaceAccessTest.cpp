@@ -338,7 +338,8 @@ private slots:
 		QCOMPARE(set.result.value(QStringLiteral("workspace")).toString(), QStringLiteral("touch"));
 		QCOMPARE(appearance::options().workspace, QStringLiteral("touch"));
 		QCOMPARE(ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("workspace")), QStringLiteral("touch"));
-		QVERIFY(set.result.value(QStringLiteral("restart_pending")).toBool());  // drawn from the next start
+		QCOMPARE(set.result.value(QStringLiteral("workspace_applies")).toString(), QStringLiteral("now"));
+		QVERIFY(!set.result.value(QStringLiteral("restart_pending")).toBool());  // drawn at once: nothing waits for a restart
 		QVERIFY(!set.result.value(QStringLiteral("accessible")).toBool());  // a workspace, not accessible mode
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(appearance::options().workspace, QStringLiteral("standard"));
@@ -399,6 +400,21 @@ private slots:
 			QCOMPARE(tuner.refresh(), QStringLiteral("-"));
 		}
 		QCOMPARE(run(QStringLiteral("tuner.get_state")).result.value(QStringLiteral("source")).toString(), QStringLiteral("off"));
+	}
+
+	void closingOneTunerWindowKeepsTheOtherListening()
+	{
+		const auto source = [] { return run(QStringLiteral("tuner.get_state")).result.value(QStringLiteral("source")).toString(); };
+		{
+			TunerWindow first;
+			{
+				TunerWindow second;  // e.g. opened while the first was closed but not yet deleted
+				QCOMPARE(source(), QStringLiteral("input"));
+			}
+			QCOMPARE(source(), QStringLiteral("input"));  // the first is still open and still listening
+			QCOMPARE(first.refresh(), QStringLiteral("-"));
+		}
+		QCOMPARE(source(), QStringLiteral("off"));  // the last window closing switches the tuner off
 	}
 
 	void namelessControlsAreNamedFromWhatTheyCarry()

@@ -195,6 +195,47 @@ void VideoTrackTest::anUnrepresentableSeekKeepsDecoderProgress() {
 	av_packet_free(&packet);
 #endif
 }
+void VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn() {
+	VideoDecoder decoder;
+	const QSize box(40, 40);
+	// Nothing is open, so every request is refused - a NaN time among them. This is the answer of a build without
+	// FFmpeg too, where no video opens at all.
+	QVERIFY(decoder.frameAt(std::numeric_limits<double>::quiet_NaN(), box).isNull());
+	QCOMPARE(decoder.shownSeconds(), -1.0);
+#ifdef ZENE_HAVE_FFMPEG
+	// A failed fixture is a failure, not a pass: the cases below have no meaning without the clip.
+	QVERIFY2(needClip(), "the test clip could not be made");
+	QString why;
+	QVERIFY2(decoder.open(m_clip, &why), qPrintable(why));
+
+	// cluster new-p16-255: a time that is not a number has no frame. Left as it is, std::clamp keeps the NaN (every
+	// comparison with it is false), so no seek is asked for and advanceTo's "past the time asked for" test never
+	// holds: the decode runs to the end of the file and the last frame of the video comes back.
+	const QImage nanFrame = decoder.frameAt(std::numeric_limits<double>::quiet_NaN(), QSize(40, 40));
+	QVERIFY2(nanFrame.isNull(), qPrintable(QStringLiteral("a NaN time returned a %1x%2 frame, leaving the decoder at %3 s")
+		.arg(nanFrame.width()).arg(nanFrame.height()).arg(decoder.shownSeconds())));
+	QCOMPARE(decoder.shownSeconds(), -1.0);  // nothing was decoded for it
+
+	// The same once a frame is shown: the decode position it reached is kept.
+	QVERIFY(reddish(decoder.frameAt(0.3, QSize(40, 40))));
+	const double shown = decoder.shownSeconds();
+	QVERIFY(qAbs(shown - 0.28) < 0.03);
+	QVERIFY2(decoder.frameAt(std::numeric_limits<double>::quiet_NaN(), QSize(40, 40)).isNull(),
+		"a NaN time returned a frame");
+	QCOMPARE(decoder.shownSeconds(), shown);
+
+	// An infinite time is refused too: no frame lies there, and with an unknown duration an infinite request is the
+	// only thing the clamp could not bound.
+	const double infinity = std::numeric_limits<double>::infinity();
+	QVERIFY2(decoder.frameAt(infinity, QSize(40, 40)).isNull(), "an infinite time returned a frame");
+	QVERIFY2(decoder.frameAt(-infinity, QSize(40, 40)).isNull(), "a negative infinite time returned a frame");
+	QCOMPARE(decoder.shownSeconds(), shown);
+
+	// A finite time past the end still lands on the last frame, exactly as before - however large the request is.
+	QVERIFY(bluish(decoder.frameAt(99.0, QSize(40, 40))));
+	QVERIFY(bluish(decoder.frameAt(std::numeric_limits<double>::max(), QSize(40, 40))));
+#endif // ZENE_HAVE_FFMPEG
+}
 void VideoTrackTest::thePumpAnswersOnTheInterfaceThread() {
 	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }
 	VideoFramePump pump;
@@ -395,6 +436,29 @@ void VideoTrackTest::cancelledDirectExtractionPreservesExistingDestination() {
 	QFile completed(out);
 	QVERIFY(completed.open(QIODevice::ReadOnly));
 	QCOMPARE(completed.read(4), QByteArray("RIFF", 4));
+}
+void VideoTrackTest::aCancelAfterTheLastFrameCheckStillStopsBeforeTheWavCommits() {
+	if (!needClip()) { return; }  // no FFmpeg in this build (the seam never runs), or the clip could not be made
+	// cluster new-p15-235: the cancel arrives once every per-frame check has passed (the seam runs after the decode, before the commit)
+	const QString out = m_dir.filePath(QStringLiteral("late-cancel.wav"));
+	const QByteArray original = "keep this existing file";
+	QFile existing(out);
+	QVERIFY(existing.open(QIODevice::WriteOnly));
+	QCOMPARE(existing.write(original), qint64(original.size()));
+	existing.close();
+	const QStringList before = QDir(m_dir.path()).entryList(QDir::Files | QDir::NoDotAndDotDot);
+
+	VideoAudio audio;
+	QString error;
+	VideoExtractControl control;
+	control.afterDecode = [&control] { control.cancel.store(true); };
+	QVERIFY2(!extractVideoAudio(m_clip, out, &audio, &error, &control), "a cancel before the commit published the WAV");
+	QVERIFY2(error.contains(QStringLiteral("cancelled")), qPrintable(error));
+
+	QFile preserved(out);
+	QVERIFY(preserved.open(QIODevice::ReadOnly));
+	QCOMPARE(preserved.readAll(), original);
+	QCOMPARE(QDir(m_dir.path()).entryList(QDir::Files | QDir::NoDotAndDotDot), before);  // no temporary output is left behind
 }
 void VideoTrackTest::extractAudioInTheBackgroundLandsWhenItCompletes() {
 	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }

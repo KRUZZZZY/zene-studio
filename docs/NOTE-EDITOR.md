@@ -42,6 +42,7 @@ therefore make the same call, leave the same transaction record and share one un
 | Scale and root | `scale.set`, `scale.root_set` (read back with `scale.get_state`) |
 | Drag the end of the loop region | `clip.resize` |
 | Tool, grid, fold, lane, ghosts, zoom, fit, open a clip | `window.note_editor_set` (view state, not journalled); `window.get_state` reports the same object as `note_editor` |
+| Step input: the header's Step input toggle, then a MIDI key or a computer key | `note.step_input`: one note (or chord) at the step cursor, the cursor advancing by the grid, one undo step each (§3a) |
 
 `note.edit` is new in 0.5.0. Several notes' `position`, `key`, `length`, `velocity`, `pan`
 and `probability` change as **one** edit, so a drag of a forty-note selection is one undo step,
@@ -104,15 +105,83 @@ With the Draw (and Select) tool:
 - **Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B** copy, cut, paste and duplicate the selection (the whole clip
   when nothing is selected); a paste lands where the notes were copied from, and a duplicate
   just after them; both leave the new notes selected. **Delete** removes the selection; the
-  arrow keys move it by a grid cell or a semitone (Shift: an octave). The Notes menu's Edit
+  arrow keys move it by a grid cell or a semitone (Shift+Up / Shift+Down: an octave;
+  Shift+Left / Shift+Right walk the notes and extend the selection). The Notes menu's Edit
   submenu has the same verbs. On macOS Ctrl reads as Command and Alt as Option.
 - **New Note Length** (the Notes menu, or a right-click on the grid box) fixes the length a new
   note takes instead of the last note's.
 
+## 3a. Step input
+
+The header's **Step input** button (a toggle, `window.note_editor_set` `step_input`) enters notes one key at a
+time, which is how a phrase is written when it cannot be played in time. Both entry sources go through
+`note.step_input`:
+
+- a **MIDI keyboard**: the clip track's `midiNoteOn` - the signal the classic roll's record pass listens to as
+  well - received on a queued connection, so the note is written on the GUI thread like every other command;
+- the **computer keys** the instrument window's piano plays: Z S X D C V G B H N J M (with `,` L `.` `;` `/`
+  above them) and Q 2 W 3 E R 5 T 6 Y 7 U I O P (with 9 0 above them), mapped by the logical Qt key so the same
+  letter plays the same pitch on every platform this build supports.
+
+Each key puts one note - or a chord, when the command is given `keys` - at the clip's **step cursor** and moves
+the cursor on by the editor's **grid**, with the note length the editor draws with (`new_length` when one is set,
+else the last note drawn), the velocity it draws with, and the new notes selected. One step is one
+`note.step_input` and **one undo step**; `control.undo` takes that step's notes back and leaves the cursor where it
+was, because the cursor is edit state, not project state.
+
+The cursor is per clip (`include/ControlStepInput.h`). Arming puts it at the playhead inside the clip, snapped to
+the grid; `window.note_editor_set`'s `step_cursor` puts it anywhere, and `window.get_state.note_editor.step_cursor`
+reads it back. It is not saved with the project, so an old project opens and renders exactly as before.
+
+A step is written on the key's **note-on**, so nothing is pending afterwards: a key held across a transport stop
+writes nothing more, disarming drops the track's connection, and a clip change (or a closed clip) drops it too - no
+key pressed afterwards can write into a clip the editor no longer holds.
+
+Two limits are deliberate. While Step input is on the piano keys win over the tool letters (P, B, D, T, C, E, Y
+and 1..7 all play a note): the tools stay one click away, and turning the mode off gives the letters back. And the
+on-screen key column still auditions without entering a step - it plays through the piano model, not through the
+track's MIDI input - so only a MIDI keyboard and the computer keys enter notes. Live (transport-time) recording is
+§3b.
+
+## 3b. Recording
+
+The **Record** button beside Step input (a toggle, `window.note_editor_set` `record`) records what you play into
+the clip while the transport runs. Step input and Record are exclusive: arming one disarms the other, because a
+step is written where the cursor is and a recorded note where the playhead is.
+
+- A key **down** is one `note.record_on`: the note starts at the playhead inside the clip, snapped down to the
+  editor's grid (`step`), in the velocity the editor draws with, and the editor follows the playhead so the note
+  arrives as it is written.
+- Its **up** is one `note.record_off`, which closes it where the playhead is then - the length you played, at
+  least one grid step. A release with nothing open writes nothing.
+- The whole take is **one undo step**: the first `note.record_on` of a take takes the clip's journal checkpoint and
+  nothing later in the take adds another, so `control.undo` takes the phrase back in one go and `control.redo`
+  puts it back.
+- The take **ends** on the transport's stop (the command layer's own `Song::stopped` listener, so an agent's take
+  ends the same way), when Record is disarmed, and with `note.record_end` - and an open `control.undo` or
+  `control.redo` ends it first, so no checkpoint is unwound under a held key. A key still held at the stop keeps
+  the one grid step it had already written.
+- A clip change, a closed clip or the panel going away drops both MIDI connections (`dropRecord`), so a key still
+  down writes nothing more and a later key reaches no editor.
+
+Both MIDI edges arrive on queued connections - the emitter can be the MIDI input thread - and the commands that
+write the note run on the GUI thread with every other command, so nothing here touches the audio thread.
+
+Limits: no punch region, no loop-pass take lanes and no count-in of its own - those are the classic roll's (§7);
+a key shorter than one grid step is recorded one grid step long; and Record is editor state, not saved with the
+project.
+
 ## 4. Rows, scale and folding
 
 - **Scale highlight:** rows in the scale context's scale (`scale.get_state`) are tinted, and the
-  key column marks them with an accent bar.
+  key column marks them with an accent bar. The tonic's rows read stronger than the other in-scale
+  rows - a deeper tint in the grid, a wider bar on the key - so the root is findable at a glance.
+- **Key names:** the key column names a key the track names (Notes > Key Names) at any row height,
+  every key once the rows are 16 px or taller, and the C of each octave below that, so a short column
+  does not become a wall of text. When no row shown whole would be named that way - a fold or a scroll
+  position whose visible rows hold no C - the first row shown whole carries the name, so a pitch
+  reference is always in view; a row clipped by an edge does not count, since its own label can fall
+  outside the column (gui-1201).
 - **Fold to scale:** shows only those keys. **Fold to used keys:** shows only the keys the clip
   plays. Folding hides rows, never notes. A fold with nothing to show, such as no scale set or an
   empty clip, shows every key instead. A drag in a folded view moves by visible rows, so a move
@@ -227,15 +296,16 @@ The +20 % regression gate stays opt-in per machine (`ZENE_BENCH_BASELINE`). The 
 
 ## 7. The classic piano roll
 
-The classic editor (`PianoRollWindow`) still exists, for what the new editor does not do yet:
-recording from a MIDI keyboard, step input, chord stamping and detuning automation. It opens
+The classic editor (`PianoRollWindow`) still exists, for what the new editor does not do yet: chord
+stamping, detuning automation, and recording passes with a punch region, loop take lanes and a count-in (the new
+editor records one take at the playhead, §3b). It opens
 as a floating window from View ▸ Classic Piano Roll, and `window.toggle` accepts the name
 `classic_piano_roll`. Opening a clip sets it in both editors.
 
 ## 8. Not done, stated
 
-- **Not in the new editor yet:** MIDI recording, step input, chord stamping and detuning
-  automation. Use the classic piano roll (§7).
+- **Not in the new editor yet:** chord stamping and detuning automation - step input (§3a) and live recording
+  (§3b) are here. Use the classic piano roll (§7) for the rest.
 - **Gain lane:** there is no separate per-note gain lane (§5).
 - **Not measured:** clips of several thousand notes with the expression lane open; the lane
   uses the same visible range as the note area.

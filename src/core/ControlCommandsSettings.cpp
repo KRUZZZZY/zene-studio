@@ -289,6 +289,11 @@ void registerAudioDeviceList(ControlRegistry& registry)
 	cmd.id = QStringLiteral("audio.device_list");
 	cmd.group = QStringLiteral("audio");
 	cmd.verb = QStringLiteral("device_list");
+	// ConfigManager and the build's own backend table only: no engine, on purpose.
+	// This is the command a caller runs BEFORE one exists - what the next start will
+	// open, and what this build can open at all - so the engine gate would refuse it at
+	// the one moment it is for (the reason settings.get states at length).
+	cmd.requiresEngine = false;
 	cmd.description = QStringLiteral("The audio backends this build knows, with the one that is "
 		"running and the one the config file selects. Requires no audio device: the running "
 		"name is whatever the engine opened, the dummy device when nothing else would open. With an engine running it "
@@ -315,6 +320,11 @@ void registerAudioDeviceSet(ControlRegistry& registry)
 	cmd.id = QStringLiteral("audio.device_set");
 	cmd.group = QStringLiteral("audio");
 	cmd.verb = QStringLiteral("device_set");
+	// A config write like settings.set, and no engine either: the handler touches
+	// ConfigManager and the static backend table only, and control::addUndoStep()
+	// returns without a journal, so nothing here needs a running device - the next
+	// start reads the key this writes.
+	cmd.requiresEngine = false;
 	cmd.description = QStringLiteral("Choose the audio backend for the next start: the device "
 		"name is written to the config file's audioengine/audiodev, the same key the settings "
 		"dialog writes. The running device is NOT switched - the engine constructs its device in "
@@ -397,6 +407,10 @@ void registerMidiDeviceList(ControlRegistry& registry)
 	cmd.id = QStringLiteral("midi.device_list");
 	cmd.group = QStringLiteral("midi");
 	cmd.verb = QStringLiteral("device_list");
+	// The handler answers with the config file's client and empty port lists when no
+	// engine is open (its description says so), so this is a config read: no engine, as
+	// settings.get and audio.device_list.
+	cmd.requiresEngine = false;
 	cmd.description = QStringLiteral("The MIDI client that is running, the client the config "
 		"file selects, and every readable/writable port it exposes. With no MIDI backend open "
 		"the client is the dummy one and both port lists are empty, which is reported as such "

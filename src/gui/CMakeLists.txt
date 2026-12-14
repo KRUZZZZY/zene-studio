@@ -86,6 +86,7 @@ SET(LMMS_SRCS
 	# 0.5.0 L14 (Q050-321.1): the fingers of a multi-touch performance surface, each an independent note.
 	gui/TouchContacts.cpp
 	gui/AccessibilityAudit.cpp
+	gui/AccessibilityReportWindow.cpp
 	gui/AccessibleMode.cpp
 	gui/AccessibleWidgets.cpp
 	# 0.5.0 wave 3 themes 10/17: canvases by keyboard, the shared editable item list, announcements, the staged audit.
@@ -110,7 +111,9 @@ SET(LMMS_SRCS
 	gui/CommandForm.cpp
 	gui/CommandFormFields.cpp
 	gui/CommandMetadata.cpp
+	gui/CommandProseText.cpp
 	gui/CommandRun.cpp
+	gui/RevisionComparisonText.cpp
 	gui/LayoutMenu.cpp
 	gui/CommandListDialog.cpp
 	gui/ListTable.cpp
@@ -146,6 +149,7 @@ SET(LMMS_SRCS
 	gui/SessionGridCells.cpp
 	gui/SessionGridDrop.cpp
 	gui/SessionGridSelect.cpp
+	gui/SessionGridKeys.cpp
 	gui/SessionSyncAction.cpp
 	gui/SessionTransportBar.cpp
 	gui/PerformView.cpp
@@ -214,6 +218,8 @@ SET(LMMS_SRCS
 	gui/noteeditor/StepGridCanvas.cpp
 	gui/ControlCommandsStepGrid.cpp
 	gui/noteeditor/NoteEditorToolbar.cpp
+	# Q050-211: Step input mode - a MIDI key and a computer key both enter one note.step_input step.
+	gui/noteeditor/NoteStepInput.cpp
 	gui/noteeditor/NoteGrid.cpp
 	gui/noteeditor/NoteProperties.cpp
 	gui/noteeditor/NoteLanes.cpp
@@ -267,6 +273,8 @@ SET(LMMS_SRCS
 	gui/MidiControllerMenu.cpp
 	gui/ChainPresetMenu.cpp
 	gui/ChannelPickDialog.cpp
+	gui/BrowserSearchRow.cpp
+	gui/BrowserFilterScroll.cpp
 	gui/BrowserSearchView.cpp
 	gui/BrowserSearchViewMedia.cpp
 	gui/BrowserResults.cpp
@@ -312,6 +320,7 @@ SET(LMMS_SRCS
 	gui/PluginBrowser.cpp
 	gui/ProjectNotes.cpp
 	gui/RowTableView.cpp
+	gui/SafeStartPrompt.cpp
 	gui/SampleTrackWindow.cpp
 	gui/SampleThumbnail.cpp
 	gui/SendButtonIndicator.cpp

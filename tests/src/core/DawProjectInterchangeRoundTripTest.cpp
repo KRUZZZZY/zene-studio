@@ -1061,6 +1061,104 @@ private slots:
 		QCOMPARE(model.applicationName, QStringLiteral("Probe"));
 	}
 
+	//! new-p17-51: one report, several files. A caller that keeps its report across
+	//! reads used to be told a read failed while `report.ok` still said the PREVIOUS
+	//! file was read - with its counts, its title and its deviations. The container
+	//! path describes the read that was asked for, whatever happened to it.
+	void aRefusedContainerReplacesWhatTheReportDescribed()
+	{
+		// The first read: a container that points at a <File> it does not hold, so its
+		// report carries a deviation, a referenced-file count and a title as well.
+		const QString first = path(m_directory, QStringLiteral("report-reuse.dawproject"));
+		const std::vector<DawProjectEntry> entries = {
+			{QStringLiteral("project.xml"),
+				QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+					"<Resources><File path=\"media/kick.wav\"/></Resources></Project>")},
+			{QStringLiteral("metadata.xml"),
+				QByteArray("<MetaData><Title>First</Title></MetaData>")}};
+		QString writeError;
+		QVERIFY2(dawProjectZipWrite(first, entries, &writeError), qPrintable(writeError));
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(readDawProject(first, &model, &report, &error), qPrintable(error));
+		QVERIFY(report.ok);
+		QCOMPARE(report.entryCount, 2);
+		QCOMPARE(report.referencedFileCount, 1);
+		QCOMPARE(report.deviations.size(), static_cast<std::size_t>(1));
+		QCOMPARE(report.deviations.front().kind, QString::fromLatin1(DeviationMissingReferenced));
+		QCOMPARE(report.title, QStringLiteral("First"));
+
+		// The same report, now asked about a file that is not a container at all: the
+		// report describes THAT refusal, and none of the previous file survives in it.
+		const QString notAContainer =
+			path(m_directory, QStringLiteral("report-reuse-not-a-container.dawproject"));
+		const QByteArray plainBytes("this is not a zip container");
+		QFile plain(notAContainer);
+		QVERIFY(plain.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		QCOMPARE(plain.write(plainBytes), static_cast<qint64>(plainBytes.size()));
+		plain.close();
+
+		DawProjectModel refusedModel;
+		QString refusal;
+		QVERIFY2(!readDawProject(notAContainer, &refusedModel, &report, &refusal),
+			"a file that is not a container was read");
+		QVERIFY2(!report.ok, "the report still says the previous container was read");
+		QCOMPARE(report.error, refusal);
+		QCOMPARE(report.entryCount, 0);
+		QCOMPARE(report.referencedFileCount, 0);
+		QVERIFY2(report.deviations.empty(),
+			"the report still lists the previous container's deviations");
+		QVERIFY2(report.title.isEmpty(), "the report still carries the previous file's title");
+		QVERIFY(!report.hasMetaData);
+
+		// Control: a container whose project.xml the reader REFUSES - a path that already
+		// filled the report - still does, and the earlier title is gone from it.
+		const QString refusedDocument =
+			path(m_directory, QStringLiteral("report-reuse-refused-document.dawproject"));
+		const std::vector<DawProjectEntry> refusedEntries = {
+			{QStringLiteral("project.xml"),
+				QByteArray("<Project version=\"1.0\"><Application name=\"Other\" version=\"1\"/>"
+					"<Transport><Tempo value=\"5000\"/></Transport></Project>")}};
+		QVERIFY2(dawProjectZipWrite(refusedDocument, refusedEntries, &writeError),
+			qPrintable(writeError));
+		QString documentRefusal;
+		QVERIFY(!readDawProject(refusedDocument, &refusedModel, &report, &documentRefusal));
+		QVERIFY(!report.ok);
+		QCOMPARE(report.error, documentRefusal);
+		QVERIFY(report.title.isEmpty());
+	}
+
+	//! new-p17-51, the parser half: `dawProjectModelFromXml` returned on a refusal without
+	//! assigning the report, so a caller that read two documents was left describing the
+	//! first one after the second was refused.
+	void aRefusedDocumentReplacesWhatTheReportDescribed()
+	{
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(
+			QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/></Project>"),
+			&model, &report, &error), qPrintable(error));
+		QVERIFY(report.ok);
+		QCOMPARE(report.applicationName, QStringLiteral("Probe"));
+
+		DawProjectModel refusedModel;
+		QString refusal;
+		QVERIFY2(!dawProjectModelFromXml(
+			QByteArray("<Project version=\"1.0\"><Application name=\"Other\" version=\"1\"/>"
+				"<Transport><Tempo value=\"5000\"/></Transport></Project>"),
+			&refusedModel, &report, &refusal),
+			"a tempo outside the engine's bounds was read");
+		QVERIFY2(!report.ok, "the report still says the earlier document was read");
+		QCOMPARE(report.error, refusal);
+		QVERIFY2(report.applicationName.isEmpty(),
+			"the report still carries the previous document's application name");
+		QVERIFY2(refusedModel.applicationName.isEmpty(),
+			"a refused document was applied to the caller's model anyway");
+	}
+
 	//! Luna cluster 3098: a numerator or denominator the engine cannot use (zero,
 	//! negative, or a denominator that is not a power of two) was carried into the
 	//! model as-is and reached the session, where it is an unusable metre.
@@ -1726,6 +1824,45 @@ private slots:
 		QCOMPARE(loss.folderChildrenLost, 3);
 	}
 
+	//! Luna cluster new-p8-115: the reader keeps a Channel's audioChannels but the
+	//! engine's mixer strips are stereo only, so a non-stereo count cannot be
+	//! applied. It must be counted in the loss report rather than dropped
+	//! silently, for a mixer strip and for a track's own channel alike.
+	void nonStereoChannelCountsAreReportedAsLoss()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure>"
+			"<Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\" audioChannels=\"1\"/></Track>"
+			"<Track id=\"t2\" name=\"U\" contentType=\"notes\">"
+			"<Channel id=\"c2\" audioChannels=\"2\"/></Track>"
+			"<Channel id=\"m0\" role=\"master\" audioChannels=\"6\"/>"
+			"<Channel id=\"m1\" role=\"regular\" audioChannels=\"2\"/>"
+			"</Structure></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		QCOMPARE(report.loss.audioChannelsNotApplied, 2);
+		QVERIFY2(!report.loss.clean(), "a dropped channel count left the loss report clean");
+		QCOMPARE(report.loss.toJson().value(QStringLiteral("audio_channels_not_applied")).toInt(), 2);
+
+		// A stereo-only file loses nothing on this axis.
+		const QByteArray stereo =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Channel id=\"m0\" role=\"master\" audioChannels=\"2\"/></Structure></Project>";
+		DawProjectModel stereoModel;
+		DawProjectReadReport stereoReport;
+		QVERIFY2(dawProjectModelFromXml(stereo, &stereoModel, &stereoReport, &error), qPrintable(error));
+		QCOMPARE(stereoReport.loss.audioChannelsNotApplied, 0);
+	}
+
 	//! Luna cluster new-p11-88: a folder has no mixer channel by design, so it
 	//! must not be reported as sharing the instrument track's mixer strip.
 	void aFolderDoesNotCountAsMixerSharing()
@@ -1811,6 +1948,90 @@ private slots:
 		QCOMPARE(song->getTempo(), beforeTempo);
 		QCOMPARE(song->getTimeSigModel().numeratorModel().value(), beforeNumerator);
 		QCOMPARE(song->getTimeSigModel().denominatorModel().value(), beforeDenominator);
+		QVERIFY(song->tempoMap().map() == beforeMap);
+	}
+
+	//! Luna cluster new-p11-85: a <Clip> that carries <Notes> is kept by the
+	//! reader for whichever track its lane names, and a FOLDER cannot create a
+	//! clip at all (TrackFolder::createClip() returns null,
+	//! src/tracks/TrackFolder.cpp:209). importClip() threw that null away and
+	//! returned, and applyDawProjectModel() still answered true - so an import
+	//! reported success with the clip gone. The clip is not dropped silently
+	//! any more, and the whole document is refused BEFORE the session is
+	//! touched, the same way an uncreatable track type is.
+	void aClipOnATrackThatCannotHoldOneIsRefusedBeforeAnyMutation()
+	{
+		Song* song = Engine::getSong();
+		Engine::mixer()->clear();
+		QString error;
+		const DawProjectModel original = previousSessionModel();
+		QVERIFY2(applyDawProjectModel(song, original, &error), qPrintable(error));
+
+		const int beforeTrackCount = static_cast<int>(song->tracks().size());
+		const int beforeTempo = song->getTempo();
+		const int beforeNumerator = song->getTimeSigModel().numeratorModel().value();
+		const int beforeDenominator = song->getTimeSigModel().denominatorModel().value();
+		const TempoMap beforeMap = song->tempoMap().map();
+		QVERIFY(beforeTrackCount > 0);
+
+		DawProjectModel refused = original;
+		refused.applicationName = QStringLiteral("Zene Studio");
+		refused.applicationVersion = QStringLiteral("0.3.0-alpha");
+		DawProjectTrack folder;
+		folder.id = QStringLiteral("folder1");
+		folder.name = QStringLiteral("Drums Folder");
+		folder.contentType = QStringLiteral("tracks");
+		folder.typeName = QStringLiteral("folder");
+		DawProjectClip dropped;
+		dropped.duration = 4.0;
+		dropped.name = QStringLiteral("Lost");
+		DawProjectNote note;
+		note.key = 60;
+		dropped.notes.append(note);
+		folder.clips.append(dropped);
+		refused.tracks.append(folder);
+		refused.tempo = 90.0;
+
+		// The document KEEPS the clip - that half of the finding is the premise,
+		// not the defect: the reader retains it and the applier loses it.
+		QByteArray xml;
+		QVERIFY2(dawProjectXmlFromModel(refused, &xml, &error), qPrintable(error));
+		DawProjectModel reread;
+		DawProjectReadReport report;
+		QVERIFY2(dawProjectModelFromXml(xml, &reread, &report, &error), qPrintable(error));
+		QCOMPARE(reread.tracks.size(), refused.tracks.size());
+		QCOMPARE(reread.tracks.last().clipCount(), 1);
+		QCOMPARE(reread.tracks.last().noteCount(), 1);
+
+		QString refusedError;
+		QVERIFY2(!applyDawProjectModel(song, reread, &refusedError),
+			"a clip on a track whose createClip() returns null must be refused, not dropped");
+		QVERIFY2(refusedError.contains(QStringLiteral("folder")),
+			"the refusal must name the track type that cannot hold the clip");
+		QVERIFY2(refusedError.contains(QStringLiteral("Drums Folder")),
+			"the refusal must name the track it is about");
+
+		QCOMPARE(static_cast<int>(song->tracks().size()), beforeTrackCount);
+		QCOMPARE(song->getTempo(), beforeTempo);
+		QCOMPARE(song->getTimeSigModel().numeratorModel().value(), beforeNumerator);
+		QCOMPARE(song->getTimeSigModel().denominatorModel().value(), beforeDenominator);
+		QVERIFY(song->tempoMap().map() == beforeMap);
+
+		// The caller that shows this to a user is `dawproject.import`: it must
+		// refuse too, with the applier's own words, and it must not have replaced
+		// the session on the way (the command writes the refusal before it
+		// records an undo step).
+		const QString file = m_directory.filePath(QStringLiteral("clip-on-a-folder.dawproject"));
+		DawProjectWriteReport written;
+		QVERIFY2(writeDawProject(file, refused, &written, &error), qPrintable(error));
+		const ControlResult imported = run(QStringLiteral("dawproject.import"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(!imported.ok, "dawproject.import must refuse a clip on a track that cannot hold it");
+		QVERIFY(imported.errorKind == ControlErrorKind::Refused);
+		QVERIFY2(imported.errorMessage.contains(QStringLiteral("Drums Folder")),
+			qPrintable(imported.errorMessage));
+		QCOMPARE(static_cast<int>(song->tracks().size()), beforeTrackCount);
+		QCOMPARE(song->getTempo(), beforeTempo);
 		QVERIFY(song->tempoMap().map() == beforeMap);
 	}
 
@@ -2209,6 +2430,81 @@ void unsupportedTimeSignatureNumeratorsAreRefusedByTheWriter()
 	}
 }
 
+//! Cluster new-p14-86: the reader's metre rule is the ENGINE's meter
+//! (isSupportedTempoMapDenominator: a power of two up to
+//! TempoMapLargestDenominator), and the writer checked only "a power of two".
+//! A power-of-two denominator past that limit was therefore written into a
+//! document this module then refused - the writer accepted a file its own
+//! reader rejects. Both halves are asserted: the values above the limit are
+//! refused for the global signature and for a metre point, and every value the
+//! engine's meter offers still writes AND reads back.
+void unsupportedTimeSignatureDenominatorsAreRefusedByTheWriter()
+{
+	const QList<int> unsupported = {TempoMapLargestDenominator * 2, TempoMapLargestDenominator * 4};
+	const QList<int> supported = {1, 2, 4, 8, 16, TempoMapLargestDenominator};
+	QByteArray xml;
+	QString error;
+
+	for (const int denominator : unsupported)
+	{
+		DawProjectModel global = authoredModel();
+		global.denominator = denominator;
+		QVERIFY2(!dawProjectXmlFromModel(global, &xml, &error),
+			qPrintable(QStringLiteral("global time-signature denominator %1 was written, "
+				"and this module's reader refuses the document it produced").arg(denominator)));
+		QVERIFY2(error.contains(QStringLiteral("denominator")),
+			"the refusal does not identify the invalid global denominator");
+
+		DawProjectModel point = authoredModel();
+		point.meterPoints[0].denominator = denominator;
+		QVERIFY2(!dawProjectXmlFromModel(point, &xml, &error),
+			qPrintable(QStringLiteral("meter-point denominator %1 was written, "
+				"and this module's reader refuses the document it produced").arg(denominator)));
+		QVERIFY2(error.contains(QStringLiteral("denominator")),
+			"the refusal does not identify the invalid meter-point denominator");
+	}
+
+	for (const int denominator : supported)
+	{
+		DawProjectModel global = authoredModel();
+		global.denominator = denominator;
+		QVERIFY2(dawProjectXmlFromModel(global, &xml, &error), qPrintable(error));
+		DawProjectModel globalBack;
+		DawProjectReadReport globalReport;
+		QString readError;
+		QVERIFY2(dawProjectModelFromXml(xml, &globalBack, &globalReport, &readError),
+			qPrintable(readError));
+		QCOMPARE(globalBack.denominator, denominator);
+
+		DawProjectModel point = authoredModel();
+		point.meterPoints[0].denominator = denominator;
+		QVERIFY2(dawProjectXmlFromModel(point, &xml, &error), qPrintable(error));
+		DawProjectModel pointBack;
+		DawProjectReadReport pointReport;
+		readError.clear();
+		QVERIFY2(dawProjectModelFromXml(xml, &pointBack, &pointReport, &readError),
+			qPrintable(readError));
+		QCOMPARE(pointBack.meterPoints.size(), 1);
+		QCOMPARE(pointBack.meterPoints[0].denominator, denominator);
+	}
+
+	// The reader's half of the same rule, on the same value: a document that
+	// carries a power-of-two denominator past the engine's meter is refused on
+	// the way back in, which is why the writer may not produce one.
+	const QByteArray oversized =
+		"<Project version=\"1.0\">"
+		"<Application name=\"Probe\" version=\"1\"/>"
+		"<Transport><Tempo value=\"120\"/><TimeSignature numerator=\"4\" denominator=\"64\"/>"
+		"</Transport></Project>";
+	DawProjectModel readModel;
+	DawProjectReadReport readReport;
+	QString readError;
+	QVERIFY2(!dawProjectModelFromXml(oversized, &readModel, &readReport, &readError),
+		"the reader accepted a denominator past the engine's meter limit");
+	QVERIFY2(readError.contains(QStringLiteral("denominator")),
+		"the reader's refusal does not identify the oversized denominator");
+}
+
 //! Luna cluster new-p8-97: the writer must refuse beats whose serialized
 //! value rounds beyond the signed tick_t range when this reader imports it.
 void writerRefusesBeatTimesOutsideTheTickRange()
@@ -2315,6 +2611,57 @@ void readerRefusesATimelineEndpointPastTheTickRange()
 		&uncarriedModel, &uncarriedReport, &error), qPrintable(error));
 	QCOMPARE(uncarriedModel.tracks[0].clips.size(), 0);
 	QCOMPARE(uncarriedReport.loss.automationClipsSkipped, 1);
+}
+
+/*! Cluster new-p16-51: the reader holds a clip's or note's start and duration to tick_t one value
+ *  at a time, so a piece that STARTS at the last representable tick and lasts one tick further ends
+ *  past the signed range - the sum the writer already refuses (DawProjectWrite.cpp endFitsTickRange).
+ *  The boundary that fits must still be read: a zero-length piece starting at the last tick ends ON
+ *  the limit, so a check that rejects the top of the range instead of the past-it would refuse a
+ *  document the engine can hold. */
+void readerRefusesAnEndpointStartingAtTheLastTick()
+{
+	const double lastTickBeats = static_cast<double>(std::numeric_limits<tick_t>::max())
+		/ DawProjectTicksPerQuarterNote;
+	const QString lastTick = QString::number(lastTickBeats, 'g', 17);
+	const QString oneTick = QString::number(1.0 / DawProjectTicksPerQuarterNote, 'g', 17);
+	const auto documentWith = [](const QByteArray& clipAttributes, const QByteArray& clipBody) {
+		return QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+			"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip ") + clipAttributes + ">" + clipBody + "</Clip>"
+			"</Clips></Lanes></Lanes></Arrangement></Project>";
+	};
+	const QByteArray unitNote = "<Notes><Note time=\"0\" duration=\"" + oneTick.toLatin1()
+		+ "\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray lastTickNote = "<Notes><Note time=\"" + lastTick.toLatin1() + "\" duration=\""
+		+ oneTick.toLatin1() + "\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray silentNote = "<Notes><Note time=\"0\" duration=\"0\" channel=\"0\" key=\"60\" "
+		"vel=\"0.8\"/></Notes>";
+
+	DawProjectModel rejectedModel;
+	DawProjectReadReport rejectedReport;
+	QString error;
+	QVERIFY2(!dawProjectModelFromXml(documentWith("time=\"" + lastTick.toLatin1() + "\" duration=\""
+		+ oneTick.toLatin1() + "\"", unitNote), &rejectedModel, &rejectedReport, &error),
+		"a clip starting at the last tick and lasting one tick more was read");
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+	QVERIFY2(!dawProjectModelFromXml(documentWith("time=\"0\" duration=\"4\"", lastTickNote),
+		&rejectedModel, &rejectedReport, &error),
+		"a note starting at the last tick and lasting one tick more was read");
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+
+	DawProjectModel model;
+	DawProjectReadReport report;
+	QVERIFY2(dawProjectModelFromXml(documentWith("time=\"" + lastTick.toLatin1() + "\" duration=\"0\"",
+		silentNote), &model, &report, &error), qPrintable(error));
+	QCOMPARE(model.tracks.size(), 1);
+	QCOMPARE(model.tracks[0].clips.size(), 1);
+	const DawProjectClip& clip = model.tracks[0].clips[0];
+	const qint64 startTicks = qRound64(clip.time * DawProjectTicksPerQuarterNote);
+	const qint64 durationTicks = qRound64(clip.duration * DawProjectTicksPerQuarterNote);
+	QCOMPARE(startTicks + durationTicks, static_cast<qint64>(std::numeric_limits<tick_t>::max()));
 }
 
 //! Cluster new-p14-89, rework: applying an imported boundary clip or note must not overflow tick_t
@@ -2609,6 +2956,57 @@ void theWriteReportHashesTheFileItWrote()
 				"the report still hashes only the project.xml entry rather than the file");
 		}
 	}
+}
+
+//! Cluster new-p15-53: the report's file identity comes from a read-back of the
+//! written file, and a read that gave back less than the file holds still
+//! populated `bytes` and `sha256` and returned SUCCESS - a report describing a
+//! partial object as if it were the file. The container's own reader refuses a
+//! file that gave back less than it holds (DawProjectZipRead.cpp), so the report
+//! must refuse it too: a report that cannot describe the written file is a
+//! failed write, not a successful one.
+void aReadBackThatGivesBackNothingIsNotReportedAsSuccess()
+{
+	const QString file = path(m_directory, QStringLiteral("read-back-fault.dawproject"));
+	DawProjectWriteReport report;
+	QString error;
+	// The seam the strict reader's test uses: the file opens, then closes before
+	// the read, so the read gives back nothing while the open succeeded.
+	qputenv("ZENE_TEST_CONTAINER_READ_FAULT", "1");
+	const bool ok = writeDawProject(file, authoredModel(), &report, &error);
+	qunsetenv("ZENE_TEST_CONTAINER_READ_FAULT");
+
+	QVERIFY2(!ok, "a write whose read-back gave back nothing was reported as success");
+	QVERIFY2(error.contains(QStringLiteral("cannot be read back")), qPrintable(error));
+	// The report describes no file at all rather than a partial one.
+	QCOMPARE(report.bytes, qint64(0));
+	QVERIFY2(report.sha256.isEmpty(), "the report hashed the bytes of a failed read");
+
+	// The WRITE succeeded: the container is on disk, and reading it without the
+	// fault gives the two entries the writer put there.
+	std::vector<DawProjectEntry> entries;
+	QVERIFY2(dawProjectZipRead(file, &entries, &error), qPrintable(error));
+	QCOMPARE(entries.size(), static_cast<std::size_t>(2));
+
+	// Reconfiguration: with no report requested there is no read-back to fault,
+	// so the same write still succeeds.
+	const QString withoutReport = path(m_directory,
+		QStringLiteral("read-back-fault-no-report.dawproject"));
+	qputenv("ZENE_TEST_CONTAINER_READ_FAULT", "1");
+	const bool okWithoutReport = writeDawProject(withoutReport, authoredModel(), nullptr, &error);
+	qunsetenv("ZENE_TEST_CONTAINER_READ_FAULT");
+	QVERIFY2(okWithoutReport, qPrintable(error));
+
+	// And the caller that ships this: dawproject.export reports the same failure
+	// as a typed refusal instead of a success carrying a partial identity.
+	const QString exported = path(m_directory, QStringLiteral("read-back-fault-export.dawproject"));
+	qputenv("ZENE_TEST_CONTAINER_READ_FAULT", "1");
+	const ControlResult refusal = run(QStringLiteral("dawproject.export"),
+		{{QStringLiteral("path"), exported}, {QStringLiteral("overwrite"), true}});
+	qunsetenv("ZENE_TEST_CONTAINER_READ_FAULT");
+	QCOMPARE(refusal.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(refusal.errorMessage.contains(QStringLiteral("cannot be read back")),
+		qPrintable(refusal.errorMessage));
 }
 
 //! Luna cluster 4133: a successful write handed back an EMPTY loss report even

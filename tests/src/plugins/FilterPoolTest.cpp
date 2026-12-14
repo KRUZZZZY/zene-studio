@@ -16,6 +16,16 @@
 #include "sfizz/FilterPool.h"
 #include "sfizz/Region.h"
 #include "sfizz/Resources.h"
+// sfizz's headers include Abseil (Config.h pulls absl/strings/string_view.h), so this test compiles
+// against the Abseil copy sfzplayer_sfizz is built with, through the include root that library must export.
+// Cluster ci-5451e8bf863a374c: without the root a host Abseil masked the hole on Linux, and linux-arm64,
+// which has none, stopped at "absl/strings/string_view.h: No such file or directory".
+#include "absl/base/config.h"
+
+// Fail the build if the compiler resolved a host Abseil instead of the vendored one: sfizz 1.2.3 pins
+// Abseil 20230125, and a second Abseil's headers in a program linking this library is undefined behaviour.
+static_assert(ABSL_LTS_RELEASE_VERSION == 20230125,
+	"FilterPoolTest must compile against the vendored Abseil 20230125; sfzplayer_sfizz must export its include root");
 
 class FilterPoolTest : public QObject
 {

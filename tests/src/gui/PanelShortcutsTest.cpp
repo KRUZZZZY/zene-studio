@@ -86,6 +86,16 @@ ControlResult run(const QString& id, const QJsonObject& args = QJsonObject())
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! The footer's switch for panel @a id.
+ShellButton* footerSwitch(Shell* shell, const QString& id)
+{
+	for (ShellButton* candidate : shell->findChildren<ShellButton*>())
+	{
+		if (candidate->defaultAction() == shell->panelAction(id)) { return candidate; }
+	}
+	return nullptr;
+}
+
 //! The key all four contexts get: one no menu action carries.
 const QString SharedKey = QStringLiteral("Ctrl+Alt+J");
 
@@ -474,6 +484,31 @@ private slots:
 			QCOMPARE(shell->model().view(), view);
 			QVERIFY(views.at(index)->isChecked());
 		}
+	}
+
+	//! gui-1129-main-devices: the footer's Devices switch, clicked in the real main window (the sweep clicked it at
+	//! (306, 985) with the Note Editor open), opens Devices in the bottom region in place of the Note Editor - also
+	//! while the engine is still starting, because window.toggle is interface state and needs no engine.
+	void aFooterPanelSwitchOpensItsPanelBeforeTheEngineIsReady()
+	{
+		Shell* shell = getGUI()->mainWindow()->shell();
+		shell->setView(ShellView::Arrange);
+		getGUI()->mainWindow()->resize(1600, 1000);
+		QCoreApplication::processEvents();
+		ShellButton* devicesSwitch = footerSwitch(shell, QStringLiteral("devices"));
+		QVERIFY2(devicesSwitch != nullptr && devicesSwitch->isVisible(), "the footer has no visible Devices switch");
+		for (const bool ready : {true, false})
+		{
+			ControlRegistry::setReady(ready);
+			QVERIFY(shell->revealPanel(QStringLiteral("detail")));
+			QVERIFY(!shell->model().isVisible(QStringLiteral("devices")));
+			QTest::mouseClick(devicesSwitch, Qt::LeftButton);
+			QVERIFY2(shell->model().isVisible(QStringLiteral("devices")), "the Devices switch ignored the click");
+			QVERIFY(!shell->model().isVisible(QStringLiteral("detail")));
+			QCOMPARE(shell->model().openIn(ShellRegion::Bottom), QStringLiteral("devices"));
+			QVERIFY(devicesSwitch->isChecked());
+		}
+		ControlRegistry::setReady(true);
 	}
 
 private:

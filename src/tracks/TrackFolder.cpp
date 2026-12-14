@@ -25,12 +25,17 @@
 #include "TrackFolder.h"
 
 #include <QDomElement>
+#include <QJsonObject>
 #include <QStringList>
+#include <QToolButton>
 
 #include "AudioEngine.h"
+#include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "FolderSummaryLane.h"
 #include "Mixer.h"
+#include "ProjectIds.h"
 #include "Song.h"
 #include "TimePos.h"
 #include "TrackContainer.h"
@@ -92,6 +97,29 @@ std::vector<TrackFolder::ChannelBinding> parseBindings( const QString & text )
 		bindings.push_back( binding );
 	}
 	return bindings;
+}
+
+/*! Appends what an ancestor routing folder routes for \a track: the track itself,
+ *  or - for a folder - its members, recursively. A routing folder contributes
+ *  nothing (it owns its subtree), and a folder with no members is read no further:
+ *  that is also what a folder in its own destructor looks like (~TrackFolder has
+ *  already unparented them), so its half-destroyed state is never read.
+ *  Terminates because canHold() refuses a cycle.
+ */
+void appendRouted( Track * track, std::vector<Track*> & out )
+{
+	if( track->type() != Track::Type::Folder ) { out.push_back( track ); return; }
+	auto * folder = static_cast<TrackFolder *>( track );
+	const std::vector<Track*> members = folder->children();
+	if( members.empty() || folder->isRouting() ) { return; }
+	for( Track * member : members ) { appendRouted( member, out ); }
+}
+
+std::vector<Track*> routedFor( Track * subject )
+{
+	std::vector<Track*> out;
+	appendRouted( subject, out );
+	return out;
 }
 
 } // namespace
@@ -159,11 +187,49 @@ bool TrackFolder::play( const TimePos &, const f_cnt_t, const f_cnt_t, int )
 	return false;
 }
 
+namespace
+{
+
+//! The arrow follows the folder's collapsed flag: down while its children show, right while they are folded away.
+void showCollapsedState( QToolButton * arrow, const TrackFolder * folder )
+{
+	const bool collapsed = folder->isCollapsed();
+	arrow->setArrowType( collapsed ? Qt::RightArrow : Qt::DownArrow );
+	arrow->setAccessibleName( collapsed ? TrackFolder::tr( "Expand folder" ) : TrackFolder::tr( "Collapse folder" ) );
+	arrow->setToolTip( arrow->accessibleName() );
+}
+
+/*! gui-1129: the folder row's collapse arrow, just right of the header label. A click runs the same
+ *  `track.folder_set_collapsed` command the Folder menu runs (one undo step, the song marked modified), and the
+ *  arrow follows TrackFolder::stateChanged, so a collapse from the menu, the socket or an undo turns it too. */
+void addCollapseArrow( TrackFolder * folder, QWidget * header, const QWidget * label )
+{
+	auto* arrow = new QToolButton( header );
+	arrow->setObjectName( QStringLiteral( "folderCollapseArrow" ) );
+	arrow->setAutoRaise( true );
+	arrow->setFocusPolicy( Qt::StrongFocus );
+	arrow->setCursor( Qt::PointingHandCursor );
+	arrow->setFixedSize( 16, label->height() );
+	arrow->move( label->x() + label->width() + 2, label->y() );
+	showCollapsedState( arrow, folder );
+	QObject::connect( arrow, &QToolButton::clicked, folder, [folder] {
+		ControlRegistry::instance()->invoke( QStringLiteral( "track.folder_set_collapsed" ),
+			{ { QStringLiteral( "track" ), control::trackIdOf( folder ) },
+			  { QStringLiteral( "collapsed" ), !folder->isCollapsed() } } );
+	} );
+	QObject::connect( folder, &TrackFolder::stateChanged, arrow, [arrow, folder] { showCollapsedState( arrow, folder ); },
+		Qt::QueuedConnection );
+	arrow->show();
+}
+
+} // namespace
+
 /*! The folder's row: an ordinary `gui::TrackView`, with (0.5.0 ED-035) a
  *  FolderSummaryLane over its content: the children's clips as summary clips.
  *  The row carries the ordinary track header label, so the folder's own name is
  *  shown like every other row's.
  *
+ *  (gui-1129 since added the collapse arrow, addCollapseArrow() above.)
  *  0.3.0 drew NO folder affordance on it - no chevron, no pin, no child
  *  indent, no colour header - and collapses nothing in the list. That absence is
  *  stated in one line in docs/RELEASE-NOTES-v0.3.0-alpha.md and in
@@ -178,6 +244,7 @@ gui::TrackView * TrackFolder::createView( gui::TrackContainerView * view )
 	auto* label = new gui::TrackLabelButton( trackView, trackView->getTrackSettingsWidget() );
 	label->move( 3, 1 );
 	label->show();
+	addCollapseArrow( this, trackView->getTrackSettingsWidget(), label );
 	// 0.5.0 ED-035: the row draws the children's clips as summary clips, each edited as one.
 	new gui::FolderSummaryLane( this, trackView );
 	return trackView;
@@ -241,11 +308,21 @@ bool TrackFolder::canHold( const Track * child, QString * reason ) const
 	return true;
 }
 
+TrackFolder * TrackFolder::routingOwner() const
+{
+	for( const TrackFolder * walker = this; walker != nullptr; walker = walker->parentFolder() )
+	{
+		if( walker->isRouting() ) { return const_cast<TrackFolder *>( walker ); }
+	}
+	return nullptr;
+}
+
 void TrackFolder::childLinked( Track * child )
 {
 	emit stateChanged();
-	if( m_mode != Mode::Routing ) { return; }
-	routeChild( child );
+	// The owner is this folder when it routes, else the routing folder above it:
+	// a track that joins a group folder nested in a routing one is summed too.
+	if( TrackFolder * owner = routingOwner() ) { owner->routeSubtree( child ); }
 }
 
 void TrackFolder::childUnlinked( Track * child )
@@ -256,8 +333,24 @@ void TrackFolder::childUnlinked( Track * child )
 	// back to, and it stays in the list so a child that rejoins can be routed
 	// again without inventing a channel for it.
 	emit stateChanged();
-	if( m_mode != Mode::Routing ) { return; }
-	unrouteChild( child );
+	if( TrackFolder * owner = routingOwner() ) { owner->unrouteSubtree( child ); }
+}
+
+std::vector<Track*> TrackFolder::routedMembers() const
+{
+	std::vector<Track*> members;
+	for( Track * child : children() ) { appendRouted( child, members ); }
+	return members;
+}
+
+void TrackFolder::routeSubtree( Track * subject )
+{
+	for( Track * member : routedFor( subject ) ) { routeChild( member ); }
+}
+
+void TrackFolder::unrouteSubtree( Track * subject )
+{
+	for( Track * member : routedFor( subject ) ) { unrouteChild( member ); }
 }
 
 /*! Puts \a child back on its own recorded channel, if it is currently on the
@@ -378,7 +471,7 @@ bool TrackFolder::enableRouting( QString * error )
 		}
 	}
 	m_mode = Mode::Routing;
-	for( Track * child : children() ) { routeChild( child ); }
+	for( Track * child : routedMembers() ) { routeChild( child ); }
 	Engine::getSong()->setModified();
 	return true;
 }
@@ -397,7 +490,7 @@ bool TrackFolder::enableRouting( QString * error )
  */
 bool TrackFolder::releaseRouting()
 {
-	for( Track * child : children() ) { unrouteChild( child ); }
+	for( Track * child : routedMembers() ) { unrouteChild( child ); }
 	m_savedChildChannels.clear();
 	if( m_mixerChannel > 0 && Engine::mixer() != nullptr
 		&& m_mixerChannel < static_cast<int>( Engine::mixer()->numChannels() ) )
@@ -410,7 +503,7 @@ bool TrackFolder::releaseRouting()
 	// mixer really has - the same thing MixerView::updateMaxChannelSelector does
 	// for every track when the channel list changes. Left widened, a child could
 	// still select the deleted index and would feed a channel that is not there.
-	for( Track * child : children() ) { shrinkChildRange( child ); }
+	for( Track * child : routedMembers() ) { shrinkChildRange( child ); }
 	if( m_mode != Mode::Group )
 	{
 		m_mode = Mode::Group;
@@ -456,7 +549,7 @@ void TrackFolder::channelDeleted( int deletedIndex )
 		// to the channel they were on before routing - the same place
 		// releaseRouting() puts them, and the reason this runs BEFORE the track
 		// walk, which would otherwise put them on master.
-		for( Track * child : children() ) { unrouteChild( child ); }
+		for( Track * child : routedMembers() ) { unrouteChild( child ); }
 		m_savedChildChannels.clear();
 		m_mixerChannel = -1;
 		if( m_mode != Mode::Group )
@@ -513,7 +606,7 @@ bool TrackFolder::ensureRoutingChannel( QString * error )
 	// The children that ARE back (the restore walk rebuilds them one track at a
 	// time) go to the new channel; the ones that arrive later are routed by
 	// childLinked(), which is the same route this is.
-	for( Track * child : children() ) { routeChild( child ); }
+	for( Track * child : routedMembers() ) { routeChild( child ); }
 	return true;
 }
 
@@ -583,6 +676,17 @@ void TrackFolder::saveTrackSpecificSettings( QDomDocument &, QDomElement & paren
  *  a journal checkpoint restore depends on: the checkpoint captures this XML
  *  BEFORE a write, so a field that survived its own absence could never be taken
  *  back off by one `control.undo`.
+ *
+ *  THE ROUTING HALF IS NOT READ OUT OF A COPY PAYLOAD. A copy - Track::clone()'s
+ *  <clonedtrack>, the Ctrl-drag grip's <dnddata> - carries ANOTHER folder's
+ *  element verbatim: `mixch` names the strip that folder still sums into, and
+ *  `prevch` names ITS children. Adopting them makes two live folders the owners
+ *  of one channel, and ~TrackFolder deletes the strip it recorded, so deleting
+ *  the copy took the original's channel and routing with it. A copy has none of
+ *  its own (the rule Track::loadTrack already applies to an instrument track's
+ *  `mixlink`), and a routing folder with no channel has nothing to sum into -
+ *  the state channelDeleted() leaves behind - so the copy lands in group mode
+ *  with no bindings.
  */
 void TrackFolder::loadTrackSpecificSettings( const QDomElement & element )
 {
@@ -595,6 +699,12 @@ void TrackFolder::loadTrackSpecificSettings( const QDomElement & element )
 	m_savedChildChannels = element.hasAttribute( QStringLiteral("prevch") )
 		? parseBindings( element.attribute( QStringLiteral("prevch") ) )
 		: std::vector<ChannelBinding>();
+	if( !ProjectIds::isDocumentElement( element ) )
+	{
+		m_mode = Mode::Group;
+		m_mixerChannel = -1;
+		m_savedChildChannels.clear();
+	}
 }
 
 } // namespace lmms

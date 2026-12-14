@@ -74,7 +74,7 @@ namespace
 //! file carries. The same accessor ControlModulatorCommandsTest uses; it is not
 //! in ModulationTestSupport.h because that header carries what several files
 //! share, and this is two lines.
-ModulationLayer& layer()
+const ModulationLayer& layer()
 {
 	return Engine::getSong()->modulationLayer().layer();
 }

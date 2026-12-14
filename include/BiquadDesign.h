@@ -118,10 +118,13 @@ struct BiquadSection
 };
 
 //! The one-pole smoothing coefficient that settles in @a ms at @a sampleRate (an envelope's
-//! attack or release): y += (1 - k) (x - y), written y = x + k (y - x).
+//! attack or release): y += (1 - k) (x - y), written y = x + k (y - x). A time that is not
+//! positive settles at once, so k is 0; a time shorter than one sample is not floored, so it
+//! settles as fast as the rate allows.
 inline float settleCoefficient(float ms, float sampleRate)
 {
-	return static_cast<float>(std::exp(-1.0 / std::max(1.0, static_cast<double>(ms) * 0.001 * static_cast<double>(sampleRate))));
+	if (!(ms > 0.f)) { return 0.f; }
+	return static_cast<float>(std::exp(-1.0 / (static_cast<double>(ms) * 0.001 * static_cast<double>(sampleRate))));
 }
 
 } // namespace lmms

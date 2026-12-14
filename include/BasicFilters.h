@@ -271,6 +271,15 @@ public:
 
 	inline void setFilterType( const FilterType _idx )
 	{
+		setFilterType( _idx, nullptr );
+	}
+
+	/*! subFilter: the caller's own second stage for the double types, kept alive by
+	 *  the caller. A caller on the audio thread passes storage it preallocated, so
+	 *  the double filter types do not allocate there (cluster new-p12-96). A null
+	 *  pointer keeps the original behaviour: this object allocates and owns one. */
+	inline void setFilterType( const FilterType _idx, BasicFilters<CHANNELS>* subFilter )
+	{
 		m_doubleFilter = _idx == FilterType::DoubleLowPass || _idx == FilterType::DoubleMoog;
 		if( !m_doubleFilter )
 		{
@@ -283,11 +292,16 @@ public:
 		m_type = _idx == FilterType::DoubleLowPass 
 			? FilterType::LowPass
 			: FilterType::Moog;
-		if( m_subFilter == nullptr )
+		if( subFilter != nullptr )
 		{
-			m_subFilter = std::make_unique<BasicFilters<CHANNELS>>(
+			m_subFilter = subFilter;
+		}
+		else if( m_subFilter == nullptr )
+		{
+			m_ownedSubFilter = std::make_unique<BasicFilters<CHANNELS>>(
 						static_cast<sample_rate_t>(
 							m_sampleRate ) );
+			m_subFilter = m_ownedSubFilter.get();
 		}
 		m_subFilter->m_type = m_type;
 	}
@@ -297,6 +311,7 @@ public:
 		m_doubleFilter( false ),
 		m_sampleRate( (float)( _sample_rate > 0 ? _sample_rate : 1 ) ),
 		m_sampleRatio( 1.0f / m_sampleRate ),
+		m_ownedSubFilter( nullptr ),
 		m_subFilter( nullptr )
 	{
 		clearHistory();
@@ -950,7 +965,10 @@ private:
 
 	float m_sampleRate;
 	float m_sampleRatio;
-	std::unique_ptr<BasicFilters<CHANNELS>> m_subFilter;
+	//! The second stage this object allocated; null when the caller supplied one.
+	std::unique_ptr<BasicFilters<CHANNELS>> m_ownedSubFilter;
+	//! The active second stage: m_ownedSubFilter.get() or the caller's storage.
+	BasicFilters<CHANNELS>* m_subFilter;
 
 } ;
 

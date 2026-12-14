@@ -246,16 +246,22 @@ bool locateDirectory(const QString& path, const QByteArray& bytes, int* centralO
 	return true;
 }
 
-//! Decodes the record at \a cursor. False when the record or its name runs past
-//! the file (the directory is truncated); \a next is where the following record starts.
+//! Decodes the record at \a cursor. False when the record, its name, its extra field or its
+//! comment runs past the file (the directory is truncated); \a next is where the following
+//! record starts. The offsets are worked out past int, and \a next is checked against the file
+//! before it becomes a cursor: the four lengths a record carries can sum past INT_MAX on a file
+//! this reader accepts (it refuses only past 2 GiB), and readU16/readU32 do not bounds-check, so
+//! a wrapped cursor would be read out of bounds.
 bool decodeCentral(const QByteArray& bytes, int cursor, CentralEntry* entry, int* next)
 {
-	if (cursor + CentralHeaderSize > bytes.size() || readU32(bytes, cursor) != CentralHeaderSignature)
+	const qint64 headerAt = cursor;
+	if (headerAt < 0 || headerAt + CentralHeaderSize > bytes.size()
+		|| readU32(bytes, cursor) != CentralHeaderSignature)
 	{
 		return false;
 	}
 	const quint16 nameLength = readU16(bytes, cursor + 28);
-	const int nameAt = cursor + CentralHeaderSize;
+	const qint64 nameAt = headerAt + CentralHeaderSize;
 	if (nameAt + nameLength > bytes.size()) { return false; }
 	entry->flags = readU16(bytes, cursor + 8);
 	entry->method = readU16(bytes, cursor + 10);
@@ -263,8 +269,11 @@ bool decodeCentral(const QByteArray& bytes, int cursor, CentralEntry* entry, int
 	entry->compressed = readU32(bytes, cursor + 20);
 	entry->uncompressed = readU32(bytes, cursor + 24);
 	entry->localOffset = readU32(bytes, cursor + 42);
-	entry->name = QString::fromUtf8(bytes.mid(nameAt, nameLength));
-	*next = nameAt + nameLength + readU16(bytes, cursor + 30) + readU16(bytes, cursor + 32);
+	entry->name = QString::fromUtf8(bytes.mid(static_cast<int>(nameAt), nameLength));
+	const qint64 following = nameAt + nameLength + readU16(bytes, cursor + 30)
+		+ readU16(bytes, cursor + 32);
+	if (following > bytes.size()) { return false; }
+	*next = static_cast<int>(following);
 	return true;
 }
 
@@ -282,7 +291,10 @@ bool holdsRecordPastCount(const QByteArray& bytes, int centralOffset, int count)
 		if (!decodeCentral(bytes, cursor, &entry, &next)) { return false; }  // a truncated directory is reported later
 		cursor = next;
 	}
-	return cursor + CentralHeaderSize <= bytes.size() && readU32(bytes, cursor) == CentralHeaderSignature;
+	// Past int, like decodeCentral's own offsets: a cursor near the end of a file this reader accepts
+	// must not wrap before the header is looked for.
+	return static_cast<qint64>(cursor) + CentralHeaderSize <= bytes.size()
+		&& readU32(bytes, cursor) == CentralHeaderSignature;
 }
 
 //! Feature flags this reader does not decode. True (after a note) when \a entry has one.
@@ -422,12 +434,14 @@ enum class DecodeStatus { Ok, Damaged, Truncated, Overrun, Short };
 //! The bytes one inflate() call may produce; the bound is checked per chunk.
 constexpr int InflateChunkBytes = 64 * 1024;
 
-//! Feeds \a count bytes into \a sink. False when they pass \a expected.
+//! Feeds \a count bytes into \a sink and counts every one of them, whether or not they fit \a expected;
+//! false when they pass it. The caller adds \a sink->produced to the total, so the bytes an entry makes past
+//! its own declaration still cost the container its budget: a rejected chunk is not free.
 bool absorb(Sink* sink, const char* data, qint64 count, qint64 expected)
 {
-	if (sink->produced + count > expected) { return false; }
 	sink->crc = crc32Update(sink->crc, data, count);
 	sink->produced += count;
+	if (sink->produced > expected) { return false; }
 	if (sink->out != nullptr) { sink->out->append(data, static_cast<qsizetype>(count)); }
 	return true;
 }
@@ -445,10 +459,13 @@ DecodeStatus drain(z_stream* stream, qint64 expected, Sink* sink)
 		stream->next_out = reinterpret_cast<Bytef*>(chunk.data());
 		stream->avail_out = static_cast<uInt>(want);
 		status = inflate(stream, Z_NO_FLUSH);
+		// One call can produce a whole chunk before it reports the stream's end, its damage or its overrun, so
+		// the bytes count whatever the status: the total bound is on bytes made, not on bytes that proved good.
+		const bool withinBound = absorb(sink, chunk.constData(),
+			want - static_cast<qint64>(stream->avail_out), expected);
 		if (status == Z_BUF_ERROR) { return DecodeStatus::Truncated; }  // input exhausted, no progress
 		if (status != Z_OK && status != Z_STREAM_END) { return DecodeStatus::Damaged; }
-		const qint64 made = want - static_cast<qint64>(stream->avail_out);
-		if (!absorb(sink, chunk.constData(), made, expected)) { return DecodeStatus::Overrun; }
+		if (!withinBound) { return DecodeStatus::Overrun; }
 	}
 	return sink->produced == expected ? DecodeStatus::Ok : DecodeStatus::Short;
 }

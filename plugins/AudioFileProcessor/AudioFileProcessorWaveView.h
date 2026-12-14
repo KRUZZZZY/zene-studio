@@ -30,6 +30,9 @@
 #include "SampleThumbnail.h"
 
 
+class QPainter;
+
+
 namespace lmms
 {
 
@@ -173,6 +176,13 @@ private:
 	bool pointerCloseToStartEndOrLoop(const QMouseEvent* me) const;
 
 	void configureKnobRelationsAndWaveViews();
+
+	//! Cluster new-p9-572: an AudioFileProcessor with no sample holds SampleBuffer::emptyBuffer(),
+	//! so this view can be handed a zero-frame sample. Every frame ratio in it divides by
+	//! sampleSize() or by the visible range, and neither has a value then.
+	bool hasSampleFrames() const;
+	//! The caption strip and the "Sample length:" text, drawn for every sample, an empty one included.
+	void paintSampleCaption(QPainter& p);
 
 	static bool isCloseTo(int a, int b)
 	{

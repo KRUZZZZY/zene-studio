@@ -85,6 +85,7 @@
 #include "ShellSelection.h"
 #include "Song.h"
 #include "SubWindow.h"
+#include "TextFloat.h"
 #include "TrackContainer.h" // For TrackContainer::TrackList typedef
 #include "embed.h"
 
@@ -123,13 +124,32 @@ MixerView::MixerView(Mixer* mixer) :
 	outer->addWidget(m_sendsBanner);
 
 	// Q050-227.1: the body is one horizontal splitter of dockable regions, so every boundary is a
-	// separator the user can drag. The channels' own dock keeps the scrolling area and the add
-	// buttons together, which is why a separator never falls between them.
+	// separator the user can drag. The channels' own dock holds the channels' scrolling area and the
+	// pinned strips, so a separator never falls between them; the add buttons sit beside the splitter
+	// (gui-1204), which is what keeps them on screen while the strips scroll.
 	m_zoneSplitter = new QSplitter(Qt::Horizontal, this);
 	m_zoneSplitter->setObjectName(QStringLiteral("mixerZones"));
 	m_zoneSplitter->setChildrenCollapsible(false);
 	m_zoneSplitter->setHandleWidth(3);
-	outer->addWidget(m_zoneSplitter, 1);
+	// gui-1204: a strip is a column of 44 px targets in accessible mode, so the strips' own minimum
+	// height used to become the panel's - and with it the main window's - minimum. That minimum could
+	// not fit a 1000 px screen, and a window shown maximised kept it, putting the footer below the
+	// edge. The zones therefore scroll vertically, as the device panel's cards do (DevicePanel.cpp):
+	// a panel shorter than one strip scrolls to it instead of growing the window, and a panel with the
+	// room shows no scroll bar at all.
+	auto* zoneScroll = new QScrollArea(this);
+	zoneScroll->setObjectName(QStringLiteral("mixerZoneScroll"));
+	zoneScroll->setFrameShape(QFrame::NoFrame);
+	zoneScroll->setWidgetResizable(true);
+	zoneScroll->setFocusPolicy(Qt::NoFocus);  // Tab and F6 go to the strips, which the area scrolls into view
+	zoneScroll->setWidget(m_zoneSplitter);
+	// The New channel and Return buttons are the mixer's chrome, not part of the strips: they stay in place
+	// while the zones scroll (gui-1030: they stay on screen in a narrow panel).
+	auto* bodyRow = new QHBoxLayout();
+	bodyRow->setContentsMargins(0, 0, 0, 0);
+	bodyRow->setSpacing(0);
+	bodyRow->addWidget(zoneScroll, 1);
+	outer->addLayout(bodyRow, 1);
 	m_zoneParking = new QWidget(this);
 	m_zoneParking->setObjectName(QStringLiteral("mixerZoneParking"));
 	m_zoneParking->hide();
@@ -268,7 +288,7 @@ MixerView::MixerView(Mixer* mixer) :
 	m_pinnedArea->hide();
 	ml->addWidget(m_pinnedArea, 0);
 	ml->addWidget(channelArea, 1);
-	ml->addWidget(addColumn, 0);
+	bodyRow->addWidget(addColumn, 0);
 	m_zoneHosts.insert(QStringLiteral("vca"), dockHost(QStringLiteral("vca"), m_vcaArea));
 
 	// add the stacked layout for the effect racks of mixer channels
@@ -310,8 +330,16 @@ MixerView::MixerView(Mixer* mixer) :
 		if (strip == nullptr) { return; }
 		MixerChannel* channel = getMixer()->mixerChannel(strip->channelIndex());
 		if (channel == nullptr) { return; }
-		runCommand(this, CommandCall{QStringLiteral("meter.speak"),
+		const ControlResult report = runCommand(this, CommandCall{QStringLiteral("meter.speak"),
 			{{QStringLiteral("channel"), control::channelIdOf(channel)}}, {}, QString(), false});
+		// gui-1201: the sentence is spoken only while an assistive technology is listening
+		// (a11y::announceStatus), so the same words are floated beside the mixer as well. A refusal needs
+		// nothing here: runCommand shows its own notice.
+		const QString spoken = report.result.value(QStringLiteral("spoken")).toString();
+		if (!report.ok || spoken.isEmpty()) { return; }
+		// No title, so the notice's own announcement is the identical sentence the command just spoke: the
+		// repeat window drops it (AccessibleAnnouncements.cpp) and the screen reader says it once.
+		TextFloat::displayMessage(QString(), spoken, QPixmap(), 8000, this);
 	});
 
 	refreshVcaStrips();
@@ -704,6 +732,16 @@ MixerChannelView* MixerView::focusedChannelView() const
 	return m_currentMixerChannel;
 }
 
+//! gui-1211: mirror the current strip into the shell selection. Only the keyboard-selection paths
+//! (Ctrl+Tab in MixerChannelView, Left/Right here) call it; setCurrentMixerChannel itself is also the
+//! construction/rebuild/delete path and must not fire the shell selection there.
+void MixerView::syncShellSelectionWithCurrent()
+{
+	if (m_currentMixerChannel == nullptr) { return; }
+	const QString channel = control::channelIdOf(m_currentMixerChannel->mixerChannel());
+	if (!channel.isEmpty()) { ShellSelection::instance()->setChannel(channel); }
+}
+
 void MixerView::setCurrentMixerChannel(MixerChannelView* channel)
 {
 	// select
@@ -957,8 +995,10 @@ void MixerView::keyPressEvent(QKeyEvent * e)
 			}
 			else
 			{
-				// select channel to the left
+				// select channel to the left; the shell selection follows (gui-1211, the
+				// keyboard-selection siblings of Ctrl+Tab below/in MixerChannelView)
 				setCurrentMixerChannel(m_currentMixerChannel->channelIndex() - 1);
+				syncShellSelectionWithCurrent();
 			}
 			break;
 		case Qt::Key_Right:
@@ -968,8 +1008,9 @@ void MixerView::keyPressEvent(QKeyEvent * e)
 			}
 			else
 			{
-				// select channel to the right
+				// select channel to the right; the shell selection follows (gui-1211)
 				setCurrentMixerChannel(m_currentMixerChannel->channelIndex() + 1);
+				syncShellSelectionWithCurrent();
 			}
 			break;
 		case Qt::Key_Up:

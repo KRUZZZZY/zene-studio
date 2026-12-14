@@ -8,6 +8,11 @@
  * slots still hold the old tracks. Kept apart from InstrumentLayersCommandsTest,
  * which is at the file-length ratchet.
  *
+ * And the load of a track's settings - the layers, the MIDI parts and the
+ * output-bus routes - publishes each change under the audio engine's
+ * model-change guard, the boundary a whole render period holds (cluster
+ * new-p14-124).
+ *
  * Copyright (c) 2026 Zene Studio contributors
  *
  * This file is part of LMMS - https://lmms.io
@@ -43,7 +48,9 @@
 #include <QDomElement>
 
 #include "AudioBusHandle.h"
+#include "AudioEngine.h"
 #include "ControlInstrumentCommands.h"
+#include "Engine.h"
 #include "InstrumentLayers.h"
 #include "InstrumentMidiParts.h"
 #include "InstrumentTrack.h"
@@ -51,6 +58,7 @@
 #include "RackTestSupport.h"
 #include "RackZones.h"
 #include "ReversibilityTestSupport.h"
+#include "Song.h"
 
 using namespace racktest;
 
@@ -190,6 +198,81 @@ private slots:
 		QVERIFY(removePublishedTogether);
 	}
 
+	//! Cluster new-p14-124: InstrumentTrack::loadTrackSpecificSettings() loads the layers, the MIDI parts
+	//! and the output-bus routes AFTER it releases the track's own processing lock, and the playback paths
+	//! read them. That lock is not the boundary for this state - the render pass may take it with tryLock() -
+	//! so the question this slot answers is whether the loaders publish under the guard that IS the boundary:
+	//! the audio engine's model-change guard, the mutex a whole render period holds. Both loaders are driven
+	//! directly, with no caller guard of their own, and each zone publication is asked whether the guard was
+	//! held.
+	void settingsLoadPublishesUnderTheModelChangeGuard()
+	{
+		if (m_device.isEmpty()) { QSKIP("this build exposes no loadable instrument"); }
+		const QString fresh = revtest::addInstrumentTrack();
+		InstrumentTrack* track = trackOf(fresh);
+		QVERIFY(track != nullptr);
+		const ControlResult added = revtest::run(QStringLiteral("rack.layer_add"),
+			{{QStringLiteral("target"), fresh}, {QStringLiteral("device"), m_device}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		track->midiParts().zones().assign(manyParts(2));
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("trackcontainer"));
+		doc.appendChild(root);
+		const QDomElement saved = track->saveState(doc, root);
+		// The track-specific settings live in their own element inside it (Track::saveTrack), which is the
+		// element loadTrackSpecificSettings() reads - the same one the project load passes down.
+		const QDomElement settings = saved.firstChildElement(QStringLiteral("instrumenttrack"));
+		QVERIFY2(!settings.isNull(), "the track saved no settings element");
+		QVERIFY2(!settings.firstChildElement(QStringLiteral("layers")).isNull(), "the track saved no layers to load");
+		QVERIFY2(!settings.firstChildElement(QStringLiteral("midiparts")).isNull(), "the track saved no parts to load");
+
+		AudioEngine* engine = Engine::audioEngine();
+		QVERIFY(engine != nullptr);
+		QVERIFY2(!engine->isChangeInModelHeld(), "a guard was held before the load - the probe would be blind");
+
+		// The loaders on their own: no outer guard, exactly what the call site after unlock() has.
+		int layerPublishes = 0;
+		int layerUnguarded = 0;
+		int partPublishes = 0;
+		int partUnguarded = 0;
+		track->layers().zones().setChangedHook([&]
+		{
+			++layerPublishes;
+			if (!engine->isChangeInModelHeld()) { ++layerUnguarded; }
+		});
+		track->midiParts().zones().setChangedHook([&]
+		{
+			++partPublishes;
+			if (!engine->isChangeInModelHeld()) { ++partUnguarded; }
+		});
+		track->layers().loadSettings(settings);
+		track->midiParts().loadSettings(settings);
+		track->layers().zones().setChangedHook({});
+		track->midiParts().zones().setChangedHook({});
+		QVERIFY2(layerPublishes > 0, "the layer load published nothing - this slot would be vacuous");
+		QVERIFY2(partPublishes > 0, "the MIDI-part load published nothing - this slot would be vacuous");
+		QCOMPARE(layerUnguarded, 0);
+		QCOMPARE(partUnguarded, 0);
+		QVERIFY2(!engine->isChangeInModelHeld(), "the loader left the model-change guard taken");
+
+		// And the path a project open takes: restoreState -> loadTrack -> loadTrackSpecificSettings, whose
+		// unlock() precedes the same load. The guard is held there too, so the mutation after it is inside
+		// the audio boundary.
+		int reloadPublishes = 0;
+		int reloadUnguarded = 0;
+		track->layers().zones().setChangedHook([&]
+		{
+			++reloadPublishes;
+			if (!engine->isChangeInModelHeld()) { ++reloadUnguarded; }
+		});
+		track->restoreState(saved);
+		track->layers().zones().setChangedHook({});
+		QVERIFY2(reloadPublishes > 0, "the track-settings load published nothing");
+		QCOMPARE(reloadUnguarded, 0);
+		QVERIFY2(track->layers().layerCount() == 1, "the reload did not restore the layer");
+	}
+
 	//! A layer's level is a finite gain (cluster new-p22-60). NaN passes every < and > range check, so a NaN
 	//! level used to reach the layer's gain: rack.layer_set refuses it typed, and InstrumentLayers::setMix
 	//! refuses it for any other caller. The layer's mix stays what it was; a finite level still lands.
@@ -300,6 +383,47 @@ private slots:
 		QCOMPARE(track->layers().mix(index).level, 1.0f);
 	}
 
+	//! Cluster new-p14-122: a saved layer entry that cannot be created is skipped, and the layers after it
+	//! move up one slot. Their zones must follow: a zone that named chain 2 must route to the layer that was
+	//! saved second (now slot 1), and the zone of the skipped layer must go, not land on its neighbour.
+	void skippedLayerEntryRemapsLaterZones()
+	{
+		QVERIFY2(!m_device.isEmpty(), "no loadable instrument: build the instrument plugins (e.g. the audiofileprocessor target)");
+		const QString fresh = revtest::addInstrumentTrack();
+		InstrumentTrack* track = trackOf(fresh);
+		QVERIFY(track != nullptr);
+		for (int i = 0; i < 2; ++i)
+		{
+			const ControlResult added = revtest::run(QStringLiteral("rack.layer_add"),
+				{{QStringLiteral("target"), fresh}, {QStringLiteral("device"), m_device}});
+			QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		}
+		QCOMPARE(track->layers().layerCount(), 2);
+		const QString secondName = track->layers().layer(2)->name();
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("trackcontainer"));
+		doc.appendChild(root);
+		const QDomElement saved = track->saveState(doc, root);
+		const QDomElement settings = saved.firstChildElement(QStringLiteral("instrumenttrack"));
+		QDomElement layersElement = settings.firstChildElement(QStringLiteral("layers"));
+		QDomElement firstEntry = layersElement.firstChildElement(QStringLiteral("layer"));
+		QVERIFY2(!firstEntry.isNull(), "the track saved no layer entries");
+		// Only the zone of the second layer is left, so nothing but the remap can route it.
+		QDomElement firstZone = layersElement.firstChildElement(QStringLiteral("zone"));
+		QCOMPARE(firstZone.attribute(QStringLiteral("chain")), QStringLiteral("1"));
+		layersElement.removeChild(firstZone);
+		QCOMPARE(layersElement.firstChildElement(QStringLiteral("zone")).attribute(QStringLiteral("chain")), QStringLiteral("2"));
+		firstEntry.firstChildElement(QStringLiteral("track")).setAttribute(QStringLiteral("type"), QStringLiteral("99"));
+
+		track->restoreState(saved);
+		QCOMPARE(track->layers().layerCount(), 1);
+		QCOMPARE(track->layers().layer(1)->name(), secondName);
+		const RackZones& zones = track->layers().zones();
+		QCOMPARE(zones.zoneCount(), 1);
+		QCOMPARE(zones.zone(0)->chain, 1);  // the zone that named chain 2 now names the slot its layer moved to
+	}
+
 	//! MX-114: a track holds at most 128 MIDI parts (one per MIDI key; the audio thread scans them on every
 	//! note-on). At that count plugin.midi_part_add is refused, typed, records no undo step and leaves the list
 	//! alone; removing one part frees its slot for the next add.
@@ -327,6 +451,46 @@ private slots:
 		QVERIFY2(revtest::run(QStringLiteral("plugin.midi_part_add"), {{QStringLiteral("target"), fresh},
 			{QStringLiteral("midi_channel"), 3}, {QStringLiteral("low_key"), 60}}).ok, "a freed slot took no part");
 		QCOMPARE(partCount(fresh), kLimit);
+	}
+
+	//! Cluster new-p12-97: a zone naming layer 0 gates the track's own instrument even while the rack holds
+	//! no extra layer. That state is reachable: rack.layer_remove takes only the removed layer's zones, and a
+	//! saved rack can hold a layer-0 zone with no <layer>. basePlays() answered true before it read the
+	//! zones whenever the rack had no layer, so key 80 sounded through a zone that stops at key 59.
+	void layerZeroZoneGatesTheInstrumentWithoutAnyLayer()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		InstrumentLayers& layers = track->layers();
+		QCOMPARE(layers.layerCount(), 0);
+		QVERIFY(layers.basePlays(80, 100));  // no zone at all: the track's own instrument plays every key
+
+		RackZone low;  // chain 0 is the track's own instrument; keys 0..59, the whole velocity range
+		low.highKey = 59;
+		QVERIFY(layers.zones().addZone(low) >= 0);
+		QCOMPARE(layers.layerCount(), 0);
+		QVERIFY(!layers.basePlays(80, 100));
+		QVERIFY(layers.basePlays(40, 100));
+		QVERIFY(!layers.baseTakesNoteOn(80, 100));  // processOutEvent's note-on gate
+		QVERIFY(!layers.baseTakesNoteOff(80));      // ... and its note-off is swallowed with it
+		QVERIFY(layers.baseTakesNoteOn(40, 100));
+		QVERIFY(layers.baseTakesNoteOff(40));
+
+		// Saved with the zone and no <layer>, the rack loads the same way and the zone still gates.
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("trackcontainer"));
+		doc.appendChild(root);
+		layers.saveSettings(doc, root);
+		auto* reloaded = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(reloaded != nullptr);
+		reloaded->layers().loadSettings(root);
+		QCOMPARE(reloaded->layers().layerCount(), 0);
+		QCOMPARE(reloaded->layers().zones().zoneCount(), 1);
+		QVERIFY(!reloaded->layers().basePlays(80, 100));
+		QVERIFY(reloaded->layers().basePlays(40, 100));
+
+		QVERIFY(layers.zones().removeZone(0));  // dropping the zone gives the whole keyboard back
+		QVERIFY(layers.basePlays(80, 100));
 	}
 
 	//! A saved list longer than the limit (an older project, written before the command had one) loads whole:

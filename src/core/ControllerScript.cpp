@@ -439,7 +439,18 @@ int ControllerScript::luaCommand(lua_State* L)
 {
 	ControllerScript* script = self(L);
 	const QString id = QString::fromUtf8(luaL_checkstring(L, 1));
-	const QJsonObject args = ScriptCommandBridge::tableToObject(L, 2);
+	QJsonObject args;
+	QString conversionError;
+	if (!ScriptCommandBridge::tableToObject(L, 2, args, &conversionError))
+	{
+		// A table the conversion refused (deeper than its limit, or referring to itself) used to
+		// reach the registry with JSON null in place of the deeper data (BUG 15, cluster 5343).
+		++script->m_commands;
+		lua_pushnil(L);
+		lua_pushstring(L, QStringLiteral("'%1': %2").arg(id, conversionError).toUtf8().constData());
+		lua_pushstring(L, controlErrorKindName(ControlErrorKind::InvalidArgs).toUtf8().constData());
+		return 3;
+	}
 	QString refusal = ScriptCommandBridge::refusalFor(id);
 	if (refusal.isEmpty() && collab::hasPathLikeArgument(args))
 	{

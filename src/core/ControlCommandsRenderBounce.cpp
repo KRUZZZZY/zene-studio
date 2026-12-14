@@ -184,23 +184,11 @@ QJsonObject applyFreeze(const std::shared_ptr<BounceContext>& context,
 		Track* source, const BounceInPlace::Result& rendered, QString* error)
 {
 	QJsonArray overlapping;
-	std::vector<Track::FrozenTake::MutedClip> muted;
-	const QString path = rendered.path;
-	const tick_t start = context->wholeTrack ? 0 : context->range.start;
-	const tick_t end = rendered.range.end;
-	if (!context->wholeTrack && !Track::isValidRegionWindow(start, end))
+	// The same install as freeze.region: one Track checkpoint BEFORE the cuts and the freeze (one control.undo puts
+	// back the pre-cut arrangement and takes the freeze off), and every refusal - the region window, a take that
+	// cannot be opened (new-p14-51) - comes before that checkpoint, so a failed job leaves no cut and no step.
+	if (!control::installFreezeTake(source, rendered, context->range, context->wholeTrack, &overlapping, error))
 	{
-		*error = QStringLiteral("the rendered region does not end past its start; no edit was applied");
-		return {};
-	}
-	// One Track checkpoint BEFORE the cuts and the freeze, exactly as freeze.region does: one control.undo
-	// puts back the pre-cut arrangement and takes the freeze off (a redo re-freezes), in a single journal step.
-	source->addJournalCheckPoint();
-	if (!context->wholeTrack) { muted = control::isolateFreezeRegion(source, context->range, &overlapping); }
-	QString freezeError;
-	if (!source->freezeTo(path, start, end, muted, &freezeError, !context->wholeTrack))
-	{
-		*error = freezeError;
 		return {};
 	}
 	QJsonObject result = frozenState(source);

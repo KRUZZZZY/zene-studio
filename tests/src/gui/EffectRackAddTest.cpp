@@ -31,23 +31,34 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QDomDocument>
+#include <QImage>
+#include <QPainter>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include <algorithm>
 #include <functional>
 
+#include "ConfigManager.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
+#include "DesignTokens.h"
 #include "DevicePicker.h"
+#include "DummyEffect.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "EffectControls.h"
 #include "EffectRackView.h"
+#include "EffectView.h"
 #include "Engine.h"
 #include "GroupBox.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "Knob.h"
 #include "Mixer.h"
 #include "PixmapButton.h"
 
@@ -76,6 +87,112 @@ void onceModal(const std::function<void(QWidget*)>& handle, int triesLeft = 50)
 	});
 }
 
+QString rectText(const QRect& rect)
+{
+	return QStringLiteral("%1,%2 %3x%4").arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height());
+}
+
+//! @a widget rendered into an image of its own size by its own paintEvent. The image is filled first, so the
+//! pixels a widget leaves unpainted are the same in every render and only what it DRAWS can differ.
+QImage renderOf(QWidget* widget)
+{
+	QImage image(widget->size(), QImage::Format_ARGB32_Premultiplied);
+	image.fill(Qt::transparent);
+	QPainter painter(&image);
+	widget->render(&painter);
+	painter.end();
+	return image;
+}
+
+//! The rectangle in which @a left and @a right differ, or a null rectangle when they are identical.
+QRect differingPixels(const QImage& left, const QImage& right)
+{
+	if (left.size() != right.size()) { return QRect(); }
+	int leftMost = left.width(), topMost = left.height(), rightMost = -1, bottomMost = -1;
+	for (int y = 0; y < left.height(); ++y)
+	{
+		for (int x = 0; x < left.width(); ++x)
+		{
+			if (left.pixel(x, y) == right.pixel(x, y)) { continue; }
+			leftMost = std::min(leftMost, x);
+			topMost = std::min(topMost, y);
+			rightMost = std::max(rightMost, x);
+			bottomMost = std::max(bottomMost, y);
+		}
+	}
+	return rightMost < 0 ? QRect() : QRect(QPoint(leftMost, topMost), QPoint(rightMost, bottomMost));
+}
+
+//! Where @a view draws its effect's name: the pixels of its own rendering that change when the name it is
+//! given changes. The view is told nothing about where it thinks the name goes, so the measurement cannot
+//! agree with the defect - a name drawn over the knobs is found over the knobs.
+QRect paintedNameRect(EffectView* view)
+{
+	Effect* effect = view->effect();
+	const QString painted = effect->displayName();
+	effect->setDisplayName(QStringLiteral("Hamburgefonstiv 0123456789"));
+	const QImage named = renderOf(view);
+	// One space, not an empty string: Plugin::displayName() falls back to the descriptor's name when the
+	// model's own name is empty, and a space draws no ink.
+	effect->setDisplayName(QStringLiteral(" "));
+	const QImage blank = renderOf(view);
+	effect->setDisplayName(painted);
+	view->update();
+	return differingPixels(named, blank);
+}
+
+//! Appends @a count placeholder effects to @a chain: the tile the product builds for a device whose plug-in is
+//! missing (DummyEffect) carries the same W/D and DECAY knobs as any other effect, and needs no plug-in module.
+void addPlaceholderEffects(EffectChain* chain, int count, const QDomElement& element)
+{
+	for (int i = 0; i < count; ++i) { chain->appendEffect(new DummyEffect(chain, element)); }
+}
+
+//! The tile draws the effect's name and its knobs' labels; a knob draws its label inside its own rectangle, so
+//! the name must clear every knob's rectangle, and stay inside the card it is drawn on.
+void checkNameClearsTheKnobs(EffectView* view)
+{
+	const QRect name = paintedNameRect(view);
+	QVERIFY2(!name.isEmpty(), "the tile drew no effect name at all");
+	QVERIFY2(name.bottom() < view->height(), qPrintable(QStringLiteral("the name %1 runs off the %2 px card")
+		.arg(rectText(name)).arg(view->height())));
+	const QList<Knob*> knobs = view->findChildren<Knob*>();
+	QVERIFY2(knobs.size() == 2, qPrintable(QStringLiteral("the tile drew %1 of its 2 knobs").arg(knobs.size())));
+	for (Knob* knob : knobs)
+	{
+		QVERIFY2(!name.intersects(knob->geometry()), qPrintable(QStringLiteral("the name %1 is drawn over the "
+			"%2's rectangle %3 (label \"%4\")").arg(rectText(name), QString::fromLatin1(knob->metaObject()->className()),
+			rectText(knob->geometry()), knob->getLabel())));
+	}
+}
+
+//! Accessible mode's knob targets are taller than the inherited card was drawn for and the card must grow with
+//! them; the normal mode must still draw exactly the inherited card.
+void checkTileFollowsItsKnobs(EffectView* view)
+{
+	if (!tokens::accessibleMode())
+	{
+		QCOMPARE(view->height(), int{EffectView::DEFAULT_HEIGHT});
+		return;
+	}
+	QVERIFY2(view->height() > EffectView::DEFAULT_HEIGHT, qPrintable(QStringLiteral("accessible mode's %1 px "
+		"knobs still sit on the %2 px card").arg(tokens::targetSize()).arg(view->height())));
+}
+
+//! The rack stacks its tiles by the height each one has: a taller card must not land on the one under it.
+void checkTilesDoNotOverlap(const QList<EffectView*>& views)
+{
+	for (EffectView* view : views)
+	{
+		for (EffectView* other : views)
+		{
+			if (view == other) { continue; }
+			QVERIFY2(!view->geometry().intersects(other->geometry()), qPrintable(QStringLiteral("the tiles %1 and "
+				"%2 overlap").arg(rectText(view->geometry()), rectText(other->geometry()))));
+		}
+	}
+}
+
 } // namespace
 
 class EffectRackAddTest : public QObject
@@ -89,6 +206,13 @@ private slots:
 		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);
 #endif
 		QVERIFY(m_home.isValid());
+		// Accessible mode is captured by the design tokens the first time they are read, which is while
+		// GuiApplication is built: a process started with ZENE_TEST_ACCESSIBLE has it (the shape
+		// TouchLayoutTest and KnobAccessibleTargetSizingTest use), every other run has the normal mode.
+		if (qEnvironmentVariableIsSet("ZENE_TEST_ACCESSIBLE"))
+		{
+			ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("density"), QStringLiteral("accessible"));
+		}
 		guitest::startGui(m_home);
 		QVERIFY(getGUI() != nullptr);
 		ControlRegistry::setReady(true);
@@ -214,6 +338,51 @@ private slots:
 		QTest::mouseClick(rack.windowHandle(), Qt::LeftButton, {}, centre);
 		QVERIFY(!chain->isEnabled());
 		QCOMPARE(led->grab().toImage(), off);
+	}
+
+	//! gui-1201 session B, V03 (chunk-05): one tile carries two rows of text - the effect's name, and the
+	//! labels the W/D and DECAY knobs draw inside their own rectangles. Accessible mode gives a knob a taller
+	//! target than the inherited 215 x 60 card was drawn for, and the name was painted straight across "W/D"
+	//! and "DECAY". The card has to make room for both. Read off the tile's own pixels: where the name lands
+	//! is measured, not asked for.
+	//! The mode is fixed for the whole process at start, so `theNameStaysOffTheKnobsInAccessibleMode` runs this
+	//! slot in a fresh process that has accessible mode on; here it runs in this process's mode.
+	void theTileKeepsItsNameClearOfTheKnobs()
+	{
+		QDomDocument document;
+		QDomElement element = document.createElement(QStringLiteral("effect"));
+		document.appendChild(element);
+		EffectChain chain(nullptr);
+		EffectRackView rack(&chain, nullptr);
+		rack.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&rack));
+		addPlaceholderEffects(&chain, 2, element);
+
+		const QList<EffectView*> views = rack.findChildren<EffectView*>();
+		QVERIFY2(views.size() == 2, qPrintable(QStringLiteral("the rack drew %1 of its 2 tiles").arg(views.size())));
+		for (EffectView* view : views)
+		{
+			checkNameClearsTheKnobs(view);
+			checkTileFollowsItsKnobs(view);
+		}
+		checkTilesDoNotOverlap(views);
+	}
+
+	//! Accessible mode is read once at process start, so the tile's accessible-mode geometry is measured in a
+	//! fresh process that has it - the whole-executable run above has the normal mode (the same shape as
+	//! KnobAccessibleTargetSizingTest, which is registered as a process of its own for the same reason).
+	void theNameStaysOffTheKnobsInAccessibleMode()
+	{
+		QProcess child;
+		QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+		environment.insert(QStringLiteral("ZENE_TEST_ACCESSIBLE"), QStringLiteral("1"));
+		child.setProcessEnvironment(environment);
+		child.setProcessChannelMode(QProcess::MergedChannels);
+		child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("theTileKeepsItsNameClearOfTheKnobs")});
+		QVERIFY2(child.waitForStarted(), qPrintable(child.errorString()));
+		QVERIFY2(child.waitForFinished(120000), "the accessible-mode child did not finish");
+		QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
+			qPrintable(QString::fromLocal8Bit(child.readAll())));
 	}
 
 	//! The track resolver (ControlDeviceSupport.cpp:resolveTrackTarget) answers a

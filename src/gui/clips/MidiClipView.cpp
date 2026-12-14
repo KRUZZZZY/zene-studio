@@ -154,7 +154,7 @@ void MidiClipView::openInPianoRoll()
 	auto pRoll = getGUI()->pianoRoll();
 	pRoll->setCurrentMidiClip(m_clip);
 	// The note editor is the detail panel's editor; the classic piano roll keeps the clip too,
-	// for recording and step input (docs/NOTE-EDITOR.md §7).
+	// for live recording and chord stamping (docs/NOTE-EDITOR.md §7).
 	if (getGUI()->noteEditor() != nullptr) { getGUI()->noteEditor()->setClip(m_clip); }
 	getGUI()->mainWindow()->revealPanel(QStringLiteral("detail"));
 }
@@ -217,33 +217,61 @@ void MidiClipView::transposeSelection()
 	int semitones = QInputDialog::getInt(this, tr("Transpose"), tr("Semitones to transpose by:"),
 		/*start*/ 0, /*min*/ -lowest, /*max*/ (NumKeys - 1 - highest));
 
+	transposeClips(selection, semitones);
+}
+
+
+
+
+void MidiClipView::transposeClips(QVector<ClipView*> clipvs, int semitones)
+{
 	if (semitones == 0) { return; }
 
-	// TODO make this not crash
-	// Engine::getSong()->addJournalCheckPoint();
-
-	QSet<Track*> m_changedTracks;
-	for (ClipView* clipview: selection)
+	// The clips whose notes move, and the track of EVERY member of their link groups: notesChanged()
+	// mirrors the edit onto the peers (ClipLinks::mirrorContent), so a member on a track this
+	// selection never names is rewritten by the same gesture and its prior state has to be recorded
+	// too. One step for the whole gesture (docs/LINKED-CLIPS.md §6.4), as the command path's
+	// note.transpose gets from ControlRegistry::runHandler's merge.
+	QVector<MidiClip*> clips;
+	QVector<Track*> tracks;
+	for (ClipView* clipview: clipvs)
 	{
 		auto mcv = qobject_cast<MidiClipView*>(clipview);
 		if (!mcv) { continue; }
 
-		auto clip = mcv->getMidiClip();
+		MidiClip* clip = mcv->getMidiClip();
 		if (clip->notes().empty()) { continue; }
+		clips.append(clip);
 
-		auto track = clipview->getTrackView()->getTrack();
-		if (!m_changedTracks.contains(track))
+		const QVector<Clip*> group = clip->linkId() > 0 ? ClipLinks::groupOf(clip)
+			: QVector<Clip*>{clip};
+		for (Clip* member: group)
 		{
-			track->addJournalCheckPoint();
-			m_changedTracks.insert(track);
+			Track* track = member->getTrack();
+			if (track != nullptr && !tracks.contains(track)) { tracks.append(track); }
 		}
+	}
+	if (clips.isEmpty()) { return; }
 
+	QVector<JournallingObject*> touched;
+	for (Track* track: tracks) { touched.append(track); }
+	ProjectJournal* journal = Engine::projectJournal();
+	const int mark = journal != nullptr ? journal->undoDepth() : -1;
+	if (journal != nullptr) { journal->addJournalCheckPoint(touched); }
+
+	for (MidiClip* clip: clips)
+	{
 		for (Note* note: clip->notes())
 		{
 			note->setKey(note->key() + semitones);
 		}
 		clip->notesChanged();
 	}
+	// The mirror pushes its own checkpoint for the peers it rewrites; fold it into this gesture's
+	// step so one Ctrl+Z returns the whole group (the same merge an arranger drag makes,
+	// ArrangementEdits.cpp applyDrop()).
+	if (journal != nullptr && mark >= 0) { journal->mergeCheckpointsFrom(mark); }
+
 	// At least one clip must have notes to show the transpose dialog, so something *has* changed
 	Engine::getSong()->setModified();
 }
@@ -547,32 +575,32 @@ void MidiClipView::mousePressEvent( QMouseEvent * _me )
 	// when mouse button is pressed in pattern mode
 
 	{
-//	get the step number that was clicked on and
-//	do calculations in floats to prevent rounding errors...
-		float tmp = ((static_cast<float>(pos.x()) - BORDER_WIDTH)
-			* static_cast<float>(m_clip->m_steps)) / static_cast<float>(width() - BORDER_WIDTH * 2);
-
-		int step = int( tmp );
+//	get the step number that was clicked on. As in wheelEvent above, a float index is only exact
+//	up to 2^24 steps, so the offset is widened before the multiplication.
+		const qint64 step = static_cast<qint64>(pos.x() - BORDER_WIDTH) * m_clip->m_steps
+			/ std::max(1, width() - BORDER_WIDTH * 2);
 
 //	debugging to ensure we get the correct step...
-//		qDebug( "Step (%f) %d", tmp, step );
+//		qDebug( "Step (%lld) %d", static_cast<long long>(step), static_cast<int>(step) );
 
 		if( step >= m_clip->m_steps )
 		{
-			qDebug( "Something went wrong in clip.cpp: step %d doesn't exist in clip!", step );
+			qDebug( "Something went wrong in clip.cpp: step %lld doesn't exist in clip!",
+				static_cast<long long>(step) );
 			return;
 		}
 
-		Note * n = m_clip->noteAtStep( step );
+		const int stepIndex = static_cast<int>( step );
+		Note * n = m_clip->noteAtStep( stepIndex );
 
 		if( n == nullptr )
 		{
-			m_clip->addStepNote( step );
+			m_clip->addStepNote( stepIndex );
 		}
 		else // note at step found
 		{
 			m_clip->addJournalCheckPoint();
-			m_clip->setStep( step, false );
+			m_clip->setStep( stepIndex, false );
 		}
 
 		Engine::getSong()->setModified();
@@ -617,23 +645,22 @@ void MidiClipView::wheelEvent(QWheelEvent * we)
 				(fixedClips() || pixelsPerBar() >= 96) &&
 				pos.y() > height() - m_stepBtnOff.height())
 	{
-//	get the step number that was wheeled on and
-//	do calculations in floats to prevent rounding errors...
-		float tmp = ((float(pos.x()) - BORDER_WIDTH) *
-				float(m_clip -> m_steps)) / float(width() - BORDER_WIDTH*2);
-
-		int step = int( tmp );
+//	get the step number that was wheeled on. The count may be millions of steps, and a float
+//	is only exact up to 2^24: (x - border) * steps / width landed on the neighbouring step for
+//	a clip near the loader's limit. Widen the offset before multiplying, as the step menu does.
+		const qint64 step = static_cast<qint64>(pos.x() - BORDER_WIDTH) * m_clip->m_steps
+			/ std::max(1, width() - BORDER_WIDTH * 2);
 
 		if( step >= m_clip->m_steps )
 		{
 			return;
 		}
 
-		Note * n = m_clip->noteAtStep( step );
+		Note * n = m_clip->noteAtStep( static_cast<int>( step ) );
 		const int direction = (we->angleDelta().y() > 0 ? 1 : -1) * (we->inverted() ? -1 : 1);
 		if(!n && direction > 0)
 		{
-			n = m_clip->addStepNote( step );
+			n = m_clip->addStepNote( static_cast<int>( step ) );
 			n->setVolume( 0 );
 		}
 		if( n != nullptr )

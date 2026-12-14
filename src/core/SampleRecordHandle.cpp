@@ -29,6 +29,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <vector>
 
 #include <QCoreApplication>
 #include <QPointer>
@@ -56,6 +57,7 @@ struct PendingRecordTake
 {
 	std::unique_ptr<SampleRecordAccumulator> accum;
 	QPointer<SampleClip> clip;
+	std::vector<SampleFrame> channelScratch;  //!< a take on a selected input channel stages it here (made and freed on the main thread)
 	bool claimed = false;  //!< the clip claimed it: it was recording (see SampleRecordHandle::markClaimed)
 	std::uint64_t generation = 0;  //!< the clip's arming when the take was prepared
 	PendingRecordTake* nextRetired = nullptr;  //!< intrusive fallback link; uses no audio-thread allocation
@@ -123,8 +125,10 @@ SampleRecordHandle::SampleRecordHandle( SampleClip* clip ) :
 	// here on the main thread, where SampleClip::prepareRecordTake builds the handle (the
 	// audio thread only claims it - see SampleTrack::play).
 	m_compensationFrames( Engine::audioEngine() != nullptr ? Engine::audioEngine()->recordingLatencyFrames() : 0 ),
-	m_offsetApplied( false )
+	m_offsetApplied( false ),
+	m_inputChannel( clip->recordInputChannel() )
 {
+	if( m_inputChannel >= 0 ) { m_take->channelScratch.assign( MAXIMUM_BUFFER_SIZE, SampleFrame() ); }
 	// AudioEngine::addPlayHandle registers every handle with its bus, and this one had none:
 	// the first record-armed clip that reached the engine dereferenced a null bus (BUGS_FOUND
 	// 11.8 - unreachable until the window gate below stopped hiding it). It joins its track's
@@ -329,10 +333,47 @@ void SampleRecordHandle::writePunched( const SampleFrame* period, f_cnt_t from, 
 	silence( to - liveTo );
 }
 
+namespace
+{
+
+//! Channel @a channel of the engine's stereo bus frame: 0 is left, 1 is right, any other is not carried (silence).
+float busChannel( const SampleFrame& frame, int channel )
+{
+	return channel == 0 ? frame.left() : ( channel == 1 ? frame.right() : 0.0f );
+}
+
+} // namespace
+
+f_cnt_t SampleRecordHandle::selectedChannelPeriod( const SampleFrame** period ) const
+{
+	AudioEngine* engine = Engine::audioEngine();
+	std::vector<SampleFrame>& scratch = m_take->channelScratch;
+	const float* wide = engine->inputWideBuffer();
+	// The wide capture when the backend delivers one, else the stereo bus: the two sources a record route reads.
+	const bool useWide = wide != nullptr && engine->inputWideChannels() > 0 && engine->inputWideFrames() > 0;
+	const int width = useWide ? engine->inputWideChannels() : 0;
+	const f_cnt_t available = useWide ? engine->inputWideFrames() : engine->inputBufferFrames();
+	const f_cnt_t frames = std::min( static_cast<f_cnt_t>( scratch.size() ), available );
+	const SampleFrame* bus = engine->inputBuffer();
+	for( f_cnt_t i = 0; i < frames; ++i )
+	{
+		// a channel the block does not carry records silence
+		const float wideValue = m_inputChannel < width ? wide[i * width + m_inputChannel] : 0.0f;
+		const float value = useWide ? wideValue : busChannel( bus[i], m_inputChannel );
+		scratch[i] = SampleFrame( value, value );
+	}
+	*period = scratch.data();
+	return frames;
+}
+
+
+
+
 void SampleRecordHandle::play( std::span<SampleFrame> /*buffer*/ )
 {
 	const SampleFrame* recbuf = Engine::audioEngine()->inputBuffer();
 	f_cnt_t frames = Engine::audioEngine()->inputBufferFrames();
+	if( m_inputChannel >= 0 ) { frames = selectedChannelPeriod( &recbuf ); }
 	// E3: the same frame-accurate punch gate the record routes get (AudioEngine::punchWindow),
 	// in the period's own frame indices - taken before the head of the period is skipped.
 	const PunchFrames punch = Engine::audioEngine()->punchWindow( frames );

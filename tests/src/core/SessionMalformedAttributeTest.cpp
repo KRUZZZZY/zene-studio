@@ -211,6 +211,80 @@ private slots:
 		QVERIFY( model.slot( 0, 0 ).isEmpty() );
 	}
 
+	//! new-p9-425: a <session version> that does not read as a version must not
+	//! become version 1. QString::toInt() answers 0 for a text it cannot convert,
+	//! so the unchecked read sent a malformed block through the version 1 loader,
+	//! which accepted it and rewrote it in the current format - dropping the
+	//! children it did not understand. The block is now ignored and kept verbatim,
+	//! exactly like one from a newer build (include/SessionModel.h's restoreState
+	//! contract): 0 and a negative number are not versions either, so they take
+	//! the same path rather than being guessed at.
+	void unreadableLegacyVersionIsNotTreatedAsVersionOne()
+	{
+		const QStringList versions = {
+			QStringLiteral( "one" ), QStringLiteral( "1x" ), QStringLiteral( "0" ),
+			QStringLiteral( "-1" ), QStringLiteral( "99999999999999999999" ) };
+		for( const QString& version : versions )
+		{
+			const QDomElement session = parseElement( QStringLiteral(
+				"<session version=\"%1\" tracks=\"1\" scenes=\"1\" marker=\"kept\">"
+				"<clips><clip track=\"0\" scene=\"0\" type=\"1\" pattern=\"7\"/></clips>"
+				"<future><row value=\"kept\"/></future>"
+				"</session>" ).arg( version ) );
+			QVERIFY2( !session.isNull(), qPrintable( version ) );
+
+			SessionModel model;
+			QVERIFY2( !model.restoreState( session ), qPrintable( version ) );
+			QVERIFY2( model.trackCount() == 0, qPrintable( version ) );
+			QVERIFY2( model.sceneCount() == 0, qPrintable( version ) );
+			QVERIFY( model.slot( 0, 0 ).isEmpty() );
+			QVERIFY( model.hadSessionBlock() );
+			QVERIFY( !model.preservedUnknownXml().isEmpty() );
+
+			// ... and a save through this build re-emits the block as it arrived,
+			// its unknown children included, instead of the current format.
+			QDomDocument doc;
+			QDomElement root = doc.createElement( QStringLiteral( "song" ) );
+			doc.appendChild( root );
+			const QDomElement saved = model.saveState( doc, root );
+			QVERIFY2( saved.attribute( QStringLiteral( "version" ) ) == version,
+				qPrintable( version ) );
+			const QDomElement future = saved.firstChildElement( QStringLiteral( "future" ) );
+			QVERIFY2( !future.isNull(), qPrintable( version ) );
+			QCOMPARE( future.firstChildElement( QStringLiteral( "row" ) )
+				.attribute( QStringLiteral( "value" ) ), QStringLiteral( "kept" ) );
+		}
+	}
+
+	//! new-p9-425 (control): the reader's documented default is untouched - a
+	//! <session> block with NO version attribute is still the feature's first
+	//! version, and a block at the current version still loads its grid.
+	void absentOrCurrentLegacyVersionStillLoads()
+	{
+		const QDomElement absent = parseElement( QStringLiteral(
+			"<session tracks=\"1\" scenes=\"1\">"
+			"<clips><clip track=\"0\" scene=\"0\" type=\"1\" pattern=\"7\"/></clips>"
+			"</session>" ) );
+		QVERIFY( !absent.isNull() );
+		SessionModel legacy;
+		QVERIFY( legacy.restoreState( absent ) );
+		QCOMPARE( legacy.trackCount(), 1 );
+		QCOMPARE( legacy.sceneCount(), 1 );
+		QCOMPARE( legacy.slot( 0, 0 ).patternId(), 7 );
+		QVERIFY( legacy.preservedUnknownXml().isEmpty() );
+
+		const QDomElement current = parseElement( QStringLiteral(
+			"<session version=\"1\" tracks=\"1\" scenes=\"1\">"
+			"<clips><clip track=\"0\" scene=\"0\" type=\"1\" pattern=\"7\"/></clips>"
+			"</session>" ) );
+		QVERIFY( !current.isNull() );
+		SessionModel model;
+		QVERIFY( model.restoreState( current ) );
+		QCOMPARE( model.trackCount(), 1 );
+		QCOMPARE( model.slot( 0, 0 ).patternId(), 7 );
+		QVERIFY( model.preservedUnknownXml().isEmpty() );
+	}
+
 	//! new-p17-166: malformed clip integers keep their documented defaults but
 	//! must be reported through the project's load-error channel.
 	void malformedClipIntegerAttributesAreReported()

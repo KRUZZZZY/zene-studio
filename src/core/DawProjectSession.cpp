@@ -37,6 +37,14 @@
  * limit the project loader has. A model track naming a type the engine cannot
  * create is a refusal here rather than a silently missing track.
  *
+ * A NOTE ON CLIPS. A folder and a neutral row own no clips at all - their
+ * createClip() returns null (src/tracks/TrackFolder.cpp:209,
+ * src/tracks/NeutralTrack.cpp:51) - while the reader keeps a <Clip> for
+ * whichever track its lane names. A clip on such a track is a refusal here too,
+ * asked before the session is touched, rather than a clip that disappears while
+ * the import reports success (cluster new-p11-85). Both questions live in
+ * DawProjectApplyShared.h, next to the type table they ask about.
+ *
  * Copyright (c) 2026 Zene Studio contributors
  *
  * This file is part of LMMS - https://lmms.io
@@ -68,6 +76,7 @@
 
 #include "Clip.h"
 #include "ControlEdit.h"
+#include "DawProjectApplyShared.h"
 #include "DawProjectInterchange.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
@@ -109,29 +118,6 @@ QString defaultMixerChannelName(int position)
 double panFromEngine(double panning) { return (panning + 100.0) / 200.0; }
 double panToEngine(double pan) { return pan * 200.0 - 100.0; }
 
-//! The Track::Type a model track asks to be created as. The names are the
-//! canonical lowercase ones control::trackTypeNameOf emits; the comparison is
-//! case-insensitive so a hand-built model that spells one differently still
-//! imports as the type it names rather than silently as an instrument.
-Track::Type trackTypeFromName(const QString& typeName)
-{
-	const auto is = [&typeName](const char* name)
-	{
-		return typeName.compare(QLatin1String(name), Qt::CaseInsensitive) == 0;
-	};
-	if (is("pattern")) { return Track::Type::Pattern; }
-	if (is("sample")) { return Track::Type::Sample; }
-	if (is("automation")) { return Track::Type::Automation; }
-	if (is("hidden_automation") || is("hiddenautomation"))
-	{
-		return Track::Type::HiddenAutomation;
-	}
-	if (is("folder")) { return Track::Type::Folder; }
-	if (is("neutral")) { return Track::Type::Neutral; }
-	if (is("video")) { return Track::Type::Video; }
-	return Track::Type::Instrument;
-}
-
 //! The product's own creation path for a type: a Pattern track goes through
 //! Song::addPatternTrack (which the container needs), everything else through
 //! Track::create - the same two arms the arrangement group uses.
@@ -139,33 +125,6 @@ Track* createTrackOfType(Track::Type type, Song* song)
 {
 	if (type == Track::Type::Pattern) { song->addPatternTrack(); return song->tracks().back(); }
 	return Track::create(type, song);
-}
-
-/*! Whether createTrackOfType() can make this type at all. Track::create's
- *  switch leaves Event and Video falling through to `default: break`, so a model
- *  asking for one of them can only be discovered as a REFUSAL - and a refusal
- *  discovered after the song has been cleared replaces the tracks with none.
- *  Asking first is the whole difference between a typed refusal and a
- *  half-replaced session. */
-bool trackTypeCreatable(Track::Type type)
-{
-	return type != Track::Type::Video && type != Track::Type::Event;
-}
-
-//! Whether every track of @a model is a type the engine can create. False with
-//! \\a error naming the first \\a typeName that is not.
-bool allTrackTypesCreatable(const DawProjectModel& model, QString* error)
-{
-	for (const DawProjectTrack& entry : model.tracks)
-	{
-		if (trackTypeCreatable(trackTypeFromName(entry.typeName))) { continue; }
-		if (error)
-		{
-			*error = QStringLiteral("the engine cannot create a '%1' track").arg(entry.typeName);
-		}
-		return false;
-	}
-	return true;
 }
 
 //! The panning model a track type exposes, or nullptr. MixerChannel carries
@@ -327,16 +286,23 @@ void placeImportedClip(Clip* clip, const DawProjectClip& clipEntry, qint64 start
 }
 
 //! Imports one clip of an imported track: its name, colour, start offset and notes, then its place.
-void importClip(Track* track, const DawProjectClip& clipEntry)
+//! False when the track cannot create a clip at all: the caller refuses the document rather than
+//! dropping the clip, because the format retained it and the engine has nowhere to put it.
+bool importClip(Track* track, const DawProjectClip& clipEntry, QString* error)
 {
 	Clip* clip = track->createClip(TimePos(0));
-	if (clip == nullptr) { return; }
+	if (clip == nullptr)
+	{
+		if (error) { *error = QStringLiteral("the engine could not create a clip on this track"); }
+		return false;
+	}
 	if (!clipEntry.name.isEmpty()) { clip->setName(clipEntry.name); }
 	if (!clipEntry.color.isEmpty()) { clip->setColor(QColor(clipEntry.color)); }
 	clip->setStartTimeOffset(TimePos(static_cast<tick_t>(dawProjectTicksFromBeats(clipEntry.playStart))));
 	if (auto* midi = dynamic_cast<MidiClip*>(clip)) { addImportedNotes(*midi, clipEntry.notes); }
 	const qint64 start = std::clamp<qint64>(dawProjectTicksFromBeats(clipEntry.time), 0, LastTick);
 	placeImportedClip(clip, clipEntry, start);
+	return true;
 }
 
 } // namespace
@@ -620,7 +586,8 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 	// Ask the engine about every track type BEFORE the session is touched, so the
 	// refusal below is one the caller sees with its tracks, tempo and metre still
 	// in place rather than after they have been cleared and rewritten.
-	if (!allTrackTypesCreatable(model, error)) { return false; }
+	if (!applydetail::allTrackTypesCreatable(model, error)) { return false; }
+	if (!applydetail::allClipsCreatable(model, error)) { return false; }
 	if (!timelineEndpointsFit(model, error)) { return false; }
 
 	song->aboutToClearTracks();
@@ -651,7 +618,7 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 
 	for (const DawProjectTrack& entry : model.tracks)
 	{
-		Track* track = createTrackOfType(trackTypeFromName(entry.typeName), song);
+		Track* track = createTrackOfType(applydetail::trackTypeFromName(entry.typeName), song);
 		if (track == nullptr)
 		{
 			if (error)
@@ -706,7 +673,14 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 			}
 		}
 
-		for (const DawProjectClip& clipEntry : entry.clips) { importClip(track, clipEntry); }
+		for (const DawProjectClip& clipEntry : entry.clips)
+		{
+			// allClipsCreatable() answered this before the session was touched,
+			// so a track that cannot hold a clip cannot be reached here; if one
+			// ever is, the import fails instead of losing the clip without a
+			// word (the silent drop cluster new-p11-85 found).
+			if (!importClip(track, clipEntry, error)) { return false; }
+		}
 	}
 	return true;
 }

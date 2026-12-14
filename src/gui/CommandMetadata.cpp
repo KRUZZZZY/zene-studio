@@ -32,12 +32,15 @@
 #include <QJsonDocument>
 #include <QLocale>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QSet>
 
+#include "CommandProseText.h"
 #include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "GuiApplication.h"
+#include "RevisionComparisonText.h"
 #include "ScriptCommandBridge.h"
 #include "UnattendedRun.h"
 
@@ -134,6 +137,82 @@ const QHash<QString, const char*>& nameOverrides()
 		{QStringLiteral("control.undo_depth"), QT_TRANSLATE_NOOP("CommandMetadata", "Show Undo Depth")},
 	};
 	return names;
+}
+
+/*! The few descriptions whose wording is the script's rather than a musician's: the argument key a person
+ *  never types, the id of the command that follows on. The forms and the palette say these with the names
+ *  the launcher's menus carry; the registry keeps its own text, which is where `control.commands_list`, MCP
+ *  and the help centre still reach the key and the route. */
+const QHash<QString, const char*>& descriptionWordings()
+{
+	static const QHash<QString, const char*> wordings{
+		{QStringLiteral("session.set_scene"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Name a scene and give it its own tempo, time signature and colour, and its Follow Action chain. "
+			"A field you fill in is written, and a tempo or time signature you give applies to that scene; a "
+			"field you leave alone keeps what it had. Switch the tempo override or the metre override off to "
+			"keep the stored value for later without applying it, and leave the colour blank to clear it. The "
+			"Follow Actions you give replace the scene's own chain, and giving none clears it; Follow Action "
+			"Chain... in the scene's menu sets them, and a chain moves the whole row together when it fires. "
+			"Undo reverses this in one step.")},
+		{QStringLiteral("session.set_slot"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Define one grid cell: a MIDI clip and the pattern it plays, an audio clip and its file, or an "
+			"empty cell; plus how it launches, how it is quantised, how it plays back, and its Follow Action "
+			"chain. Only the fields you fill in are written: a cell that is playing takes its new content at "
+			"once, and one you empty stops. Follow Action Chain... in the cell's menu sets that cell's chain, "
+			"and Follow Actions there switches it on or off. Undo reverses this in one step.")},
+		{QStringLiteral("session.set_grid"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Resize the Session View grid: a column per song track and a row per scene. Cells keep their "
+			"content and their place, new cells are empty, and a cell that is playing when the grid no longer "
+			"holds it stops. Undo reverses the resize in one step.")},
+		{QStringLiteral("plugin.selected_load"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Load a plug-in onto what is selected: an instrument onto the selected track, or an effect onto the "
+			"selected track or mixer channel. The list beside the field is this build's own catalogue, by name, "
+			"so nothing has to be recalled from elsewhere. A load that does not fit is refused with its reason. "
+			"Adding an effect is one undo step; replacing an instrument may not be undone, and its parameter "
+			"values go with it.")},
+		// gui-1201-session-c-midi-clock-source-menus-t03: the Sync menu's two clock forms. Their registry text names
+		// midi.device_list, clock.get_state and control.undo, points at docs/KNOWN-LIMITATIONS.md and says the
+		// wire's invalid_args and the audio thread; a musician reads the port, the tempo, the lock and the undo.
+		{QStringLiteral("clock.slave_set"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Follow the MIDI clock of another device or program instead of keeping your own time. The tempo is "
+			"measured over one quarter note of clock pulses and, with tempo following on, written to the project once "
+			"it has left the dead band. With no clock arriving, nothing locks: the tempo and the transport stay "
+			"as they are, and the clock status reads not locked. The source port is the input to follow, named as "
+			"the Clock Source list in the Edit menu's MIDI Clock submenu names it; clock from any other port is "
+			"ignored and counted, and choosing a different source forgets the measurement. An empty source port "
+			"follows a clock from wherever it arrives, which is the only choice for an input that cannot say "
+			"which port a byte came from. A name too long to hold is refused, not shortened. The drift bound is "
+			"how far one pulse may stray from the average and still count as locked. Undo restores these "
+			"settings, but not the tempo the follower has already written. Start, Stop, Continue and Song "
+			"Position messages are counted and shown in the clock status; the transport does not yet follow "
+			"them.")},
+		{QStringLiteral("clock.master_set"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Send this project's MIDI clock to another device or program: 24 clock pulses to the quarter note, "
+			"with Start, Stop, Continue and a Song Position whenever the transport starts, stops or moves. The "
+			"port is the output to send to, named as the device list names it; an empty port keeps the current "
+			"one. Turning it on without a MIDI output to send through is refused with its reason, rather than "
+			"reporting a success that sends nothing. Undo restores both the on or off setting and the port.")},
+		// gui-1201-session-a-layer-rack-zones-t04: the zone list's Edit... form. Its registry text routes through
+		// two command ids ('rack.layer_zone_remove then rack.layer_zone_add') and a zone-<n> id, and ends on the
+		// ProjectJournal; a musician editing a zone reads the ranges, the place in the list and the undo instead.
+		{QStringLiteral("rack.layer_zone_set"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Change a zone of this track's layer rack in place: the key range and the velocity range that decide "
+			"which layer plays a note. A field left blank keeps what it had, and the zone keeps its place in the "
+			"list, so a note still finds the same zone first. The layer a zone plays on is not changed here: "
+			"moving a zone to another layer means dropping it and adding it again. Saved with the track, and Undo "
+			"reverses the edit in one step.")},
+		// gui-1201-session-a-layer-rack-zones-t04: the Inspector sends' Add Send... form. Its registry text names
+		// the submode as a command id (feedback.enable), reports pdc.report's element and its wire flags; a
+		// musician adding a send reads where it goes, the pre-fader rule, the loop refusal and the undo.
+		{QStringLiteral("mixer.send_to"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Send this channel's signal to another channel at the level you give it: an auxiliary send, separate "
+			"from where the channel's own output goes. A send into a bus is taken before the fader unless you say "
+			"otherwise, so the bus does not follow the channel's fader. A send that would close a feedback loop is "
+			"refused, unless Allow feedback sends is on; when it is accepted, the reply says the loop is running "
+			"with its delay compensation suspended, and the interface warns you of the delay. Undo reverses this in "
+			"one step.")},
+	};
+	return wordings;
 }
 
 QString tr(const char* text)
@@ -279,6 +358,12 @@ QString commandDescription(const QString& id)
 	return command != nullptr ? command->description : QString();
 }
 
+QString commandDescriptionInWords(const QString& id)
+{
+	const auto wording = descriptionWordings().find(id);
+	return proseText(wording != descriptionWordings().end() ? tr(wording.value()) : commandDescription(id));
+}
+
 bool commandIsIrreversible(const QString& id)
 {
 	const control::ReversibilityEntry* entry = reversibilityOf(id);
@@ -408,6 +493,14 @@ QString valueText(const QJsonValue& value)
 	return QString();
 }
 
+QString percentText(double percent)
+{
+	// One decimal place, as the CPU readouts in the diagnostics window say a percentage: a measured load is a
+	// float with far more digits than a person reads. A whole percentage keeps the decimal ("1.0", not "1"), so
+	// a column of them lines up; and -0.0 is 0.0, so a load that rounds to nothing never reads "-0.0".
+	return QString::number(percent == 0.0 ? 0.0 : percent, 'f', 1);
+}
+
 namespace
 {
 
@@ -424,7 +517,10 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 		return QCoreApplication::translate("CommandMetadata", "%n value(s)", nullptr, static_cast<int>(value.toObject().size()));
 	}
 	const QString unit = value.isDouble() ? fieldUnit(key) : QString();
-	QString text = unit.isEmpty() ? valueText(value) : valueText(value) + QLatin1Char(' ') + unit;
+	// A percentage with its unit reads at the precision a person reads it (cluster gui-1201): "0.1 %", not
+	// the round-trip digits of the measured float. Every other value keeps valueText's exact reading.
+	const QString reading = value.isDouble() && unit == QStringLiteral("%") ? percentText(value.toDouble()) : valueText(value);
+	QString text = unit.isEmpty() ? reading : reading + QLatin1Char(' ') + unit;
 	if (text.size() > MaxValueChars) { text = text.left(MaxValueChars - 1) + QStringLiteral("…"); }
 	return text;
 }
@@ -433,6 +529,8 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 
 QString resultSummary(const QJsonObject& result, int maxLines)
 {
+	// A comparison of two revisions reads as a comparison, not as "Comparison: 10 value(s)".
+	if (isRevisionComparison(result)) { return revisionComparisonText(result, maxLines); }
 	QStringList lines;
 	bool truncated = false;
 	const auto add = [&](const QString& key, const QJsonValue& value) {

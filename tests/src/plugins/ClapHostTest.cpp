@@ -215,6 +215,8 @@ private slots:
 	void testANoteVelocityKeepsItsFraction();
 	void testAPluginClosedEditorIsReopened();
 	void testANonFiniteParamValueNeverReachesThePlugin();
+	void testAParamValueThePluginReportsIsSanitized();
+	void testTheNonFiniteFallbackFollowsAnInfoRescan();
 	void testReloadingAPluginWithoutNotePortsClearsTheCounters();
 	void testTheWindowSystemFollowsThePlatform();
 	void testTheEditorEmbedsOnEveryWindowSystem();
@@ -257,6 +259,9 @@ void ClapHostTest::cleanup()
 	qunsetenv("CLAP_TEST_GAIN_HUGE_RANGE");
 	qunsetenv("CLAP_TEST_GAIN_HUGE_STATE");
 	qunsetenv("CLAP_TEST_GAIN_NAN_VALUE");
+	qunsetenv("CLAP_TEST_GESTURE");
+	qunsetenv("CLAP_TEST_GAIN_RESCAN");
+	qunsetenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
 	m_plugin.setEditorScale(1.0);
 	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
 }
@@ -1348,6 +1353,96 @@ void lmms::clap::ClapHostTest::testANonFiniteParamValueNeverReachesThePlugin()
 		}
 	}
 	qunsetenv("CLAP_TEST_GAIN_NAN_VALUE");
+}
+
+/*! A value the plug-in REPORTS through an output event (clap_process.out_events, a
+ *  CLAP_EVENT_PARAM_VALUE) is one more way into a parameter slot, and it must be sanitized like the
+ *  other two: the fixture pushes the token its CLAP_TEST_GESTURE script names (clap-test-gesture.h),
+ *  so this drives a non-finite report and two out-of-range ones. outEventsTryPush stored the reported
+ *  double verbatim, so a NaN sat in the slot that paramPlain (the GUI and <parameters> saving read it)
+ *  and the gesture record read. The value is read right after process(): a serviceMainThread would
+ *  re-read the plug-in's values through mirrorParamValues and hide the defect. */
+void lmms::clap::ClapHostTest::testAParamValueThePluginReportsIsSanitized()
+{
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	const auto& gain = plugin.parameters()[0];
+	QCOMPARE(gain.id, GainParamId);
+	const std::vector<std::vector<float>> noInputs;
+	std::vector<std::vector<float>> outputs(2, std::vector<float>(TestFrames, 0.0f));
+
+	// --- the normal path: a finite, in-range report is stored as the plug-in sent it ---
+	qputenv("CLAP_TEST_GESTURE", "1 0.25");
+	process(plugin, noInputs, outputs, TestFrames);
+	QCOMPARE(plugin.paramPlain(GainParamId), 0.25);
+
+	// --- a non-finite report falls back to the descriptor's default, as it does on every other path ---
+	qputenv("CLAP_TEST_GESTURE", "2 nan");
+	process(plugin, noInputs, outputs, TestFrames);
+	const auto afterNaN = plugin.paramPlain(GainParamId);
+	QVERIFY2(std::isfinite(afterNaN),
+		qPrintable(QStringLiteral("a NaN the plug-in reported through an output event was stored: %1")
+			.arg(afterNaN)));
+	QCOMPARE(afterNaN, gain.defaultValue);
+
+	// --- an out-of-range report is clamped to the descriptor's range, not stored verbatim ---
+	qputenv("CLAP_TEST_GESTURE", "3 5");
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(plugin.paramPlain(GainParamId) == gain.maxValue,
+		qPrintable(QStringLiteral("an out-of-range report was stored: %1 (max %2)")
+			.arg(plugin.paramPlain(GainParamId)).arg(gain.maxValue)));
+	qputenv("CLAP_TEST_GESTURE", "4 -1e6");
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(plugin.paramPlain(GainParamId) == gain.minValue,
+		qPrintable(QStringLiteral("an out-of-range report was stored: %1 (min %2)")
+			.arg(plugin.paramPlain(GainParamId)).arg(gain.minValue)));
+	qunsetenv("CLAP_TEST_GESTURE");
+}
+
+/*! The fallback a non-finite output-event report takes must follow an ACTIVE info rescan. A plug-in that asks
+ *  for CLAP_PARAM_RESCAN_INFO makes the host re-read its descriptors in place on the main thread
+ *  (refreshParamInfo, serviced by the GUI's poll while the effect may be processing), and that writes the
+ *  descriptor's default - a field the audio thread must not read. The slot mirrors it in an atomic written by
+ *  both the scan and the in-place refresh, and process() reads the mirror. Here the fixture changes Gain's
+ *  default while its range and flags stay the same (so the host takes the in-place path), then reports a NaN
+ *  through an output event: the stored value must be the NEW default. */
+void lmms::clap::ClapHostTest::testTheNonFiniteFallbackFollowsAnInfoRescan()
+{
+	qputenv("CLAP_TEST_GAIN_RESCAN", "info");  // the fixture reads it in activate(): it asks for a main-thread call
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QCOMPARE(plugin.parameters()[0].defaultValue, 1.0);
+
+	// The rescan: the fixture renames Gain and reports a new default. Only those change, so the host
+	// refreshes the descriptors in place instead of rebuilding the list behind a deactivated plug-in.
+	qputenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN", "0.25");
+	plugin.serviceMainThread();
+	const auto& gain = plugin.parameters()[0];
+	QCOMPARE(gain.title, QStringLiteral("Level"));
+	QVERIFY2(std::abs(gain.defaultValue - 0.25) < 1e-12,
+		qPrintable(QStringLiteral("the info rescan did not reach the descriptor: %1").arg(gain.defaultValue)));
+
+	// A NaN report through an output event falls back to the descriptor's CURRENT default, which the audio
+	// thread reads from the slot's mirror rather than from the field the rescan just wrote.
+	const std::vector<std::vector<float>> noInputs;
+	std::vector<std::vector<float>> outputs(2, std::vector<float>(TestFrames, 0.0f));
+	qputenv("CLAP_TEST_GESTURE", "1 nan");
+	process(plugin, noInputs, outputs, TestFrames);
+	const auto held = plugin.paramPlain(GainParamId);
+	QVERIFY2(std::isfinite(held),
+		qPrintable(QStringLiteral("a NaN the plug-in reported through an output event was stored: %1").arg(held)));
+	QVERIFY2(std::abs(held - 0.25) < 1e-12,
+		qPrintable(QStringLiteral("the fallback did not follow the info rescan: %1 (default %2)")
+			.arg(held).arg(gain.defaultValue)));
+	qunsetenv("CLAP_TEST_GAIN_RESCAN");
+	qunsetenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
+	qunsetenv("CLAP_TEST_GESTURE");
 }
 
 /*! The per-instance note counters describe THIS instance, so reloading a plug-in that takes no

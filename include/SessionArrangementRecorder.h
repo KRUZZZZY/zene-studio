@@ -248,6 +248,21 @@ public:
 	std::uint64_t recorded() const noexcept { return m_recorded.load( std::memory_order_relaxed ); }
 	std::uint64_t dropped() const noexcept { return m_dropped.load( std::memory_order_relaxed ); }
 
+	/*! True when every atomic push() touches on the audio thread is lock-free
+	 *  on this target, so recording - or dropping - an event never takes the
+	 *  hidden lock a non-lock-free std::atomic (64-bit on some 32-bit targets)
+	 *  would use. Read off the members' own types, so a later type change is
+	 *  caught too; the static_assert below the class makes it a build error. */
+	static constexpr bool audioPathIsLockFree() noexcept
+	{
+		return decltype( m_read )::is_always_lock_free
+			&& decltype( m_write )::is_always_lock_free
+			&& decltype( m_recorded )::is_always_lock_free
+			&& decltype( m_dropped )::is_always_lock_free
+			&& decltype( m_armed )::is_always_lock_free
+			&& decltype( m_producerInFlight )::is_always_lock_free;
+	}
+
 private:
 	static constexpr std::size_t storageSize = Capacity + 1;
 
@@ -325,6 +340,9 @@ private:
 	std::atomic<void ( * )()> m_testWaitHook{ nullptr };
 #endif
 };
+
+static_assert( SessionArrangementRecorder::audioPathIsLockFree(),
+	"SessionArrangementRecorder::push() runs on the audio thread, so its atomics must be lock-free" );
 
 } // namespace lmms
 

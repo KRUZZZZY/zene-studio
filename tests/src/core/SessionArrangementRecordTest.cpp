@@ -48,6 +48,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <concepts>
 #include <cstdint>
 #include <thread>
 
@@ -132,6 +133,19 @@ void drive(SessionScheduler& scheduler, SessionClockContext& ctx, tick_t from, t
 	}
 }
 
+//! Cluster new-p14-294: the recorder states, as a compile-time fact, that every
+//! atomic push() touches on the audio thread is lock-free. False when it makes
+//! no such promise, so the test below fails instead of failing to compile.
+template<typename Recorder>
+constexpr bool declaresLockFreeAudioPath()
+{
+	if constexpr (requires { { Recorder::audioPathIsLockFree() } -> std::same_as<bool>; })
+	{
+		return Recorder::audioPathIsLockFree();
+	}
+	return false;
+}
+
 } // namespace
 
 class SessionArrangementRecordTest : public QObject
@@ -139,6 +153,15 @@ class SessionArrangementRecordTest : public QObject
 	Q_OBJECT
 
 private slots:
+	//! Cluster new-p14-294: push() runs on the audio thread and bumps 64-bit
+	//! counters; a target where those atomics are not lock-free would take a
+	//! hidden lock there. The recorder must promise lock-freedom at compile time.
+	void recorderAudioPathIsLockFree()
+	{
+		QVERIFY2(declaresLockFreeAudioPath<SessionArrangementRecorder>(),
+			"SessionArrangementRecorder makes no compile-time lock-free promise for push()'s atomics");
+	}
+
 	//! Nothing is recorded while the tap is disarmed, and a FULL ring drops and
 	//! counts rather than growing.
 	void recorderRequiresArmingAndDropsWhenFull()

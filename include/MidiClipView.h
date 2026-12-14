@@ -67,6 +67,9 @@ public:
 	static bool canMergeSelection(QVector<ClipView*> clipvs);
 	static void mergeClips(QVector<ClipView*> clipvs);
 	static void bulkClearNotesOutOfBounds(QVector<ClipView*> clipvs);
+	//! Transposes every note of \a clipvs by \a semitones: the arranger's Transpose, for a
+	//! selection already made (transposeSelection() asks for the interval first).
+	static void transposeClips(QVector<ClipView*> clipvs, int semitones);
 	//! Number of beat steps whose button images have nonzero width in the drawable area.
 	static int beatStepCountToPaint(int steps, int drawableWidth);
 

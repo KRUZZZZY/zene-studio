@@ -265,8 +265,12 @@ void registerParamSet(ControlRegistry& registry)
 		if (isParameterReadOnly(model)) { return readOnlyRefusal(model); }
 
 		const double value = args.value(QStringLiteral("value")).toDouble();
+		const float stored = static_cast<float>(value);
 		// Compared as the model stores it, a float: 0.1 is the minimum 0.1f, not "below 0.100000001".
-		if (static_cast<float>(value) < model->minValue<float>() || static_cast<float>(value) > model->maxValue<float>())
+		// Written as "inside the range", not "outside it", like the automation.* value checks: NaN fails
+		// both comparisons, so a non-finite value is refused here instead of being stored (its own range
+		// has no order, so "outside" cannot describe it; the refusal names the range it is not in).
+		if (!(stored >= model->minValue<float>() && stored <= model->maxValue<float>()))
 		{
 			return rangeRefusal(model, value);
 		}
@@ -280,7 +284,7 @@ void registerParamSet(ControlRegistry& registry)
 		// for the engine's own undo stack (SPEC A16) - the same mechanism
 		// mixer.set_volume uses.
 		model->addJournalCheckPoint();
-		model->setValue(static_cast<float>(value));
+		model->setValue(stored);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("target"), target.id);

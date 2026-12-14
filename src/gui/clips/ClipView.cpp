@@ -25,6 +25,7 @@
 #include "ClipView.h"
 
 #include "ArrangementEdits.h"
+#include "ArrangerClipKeys.h"
 #include "ArrangerEditPreview.h"
 #include "ArrangerOverlays.h"
 
@@ -33,6 +34,7 @@
 #include <set>
 #include <cassert>
 
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -121,6 +123,17 @@ void announceSkippedOverlap(const QString& skipped)
 	if (skipped.isEmpty()) { return; }
 	TextFloat::displayMessage(ClipView::tr("Crossfade not made"), ClipView::tr("The overlap was left as it was: %1").arg(skipped),
 		embed::getIconPixmap("hint"), 4000);
+}
+
+/*! The muted tone of \a color: its hue kept, its saturation quartered and its value darkened by
+ *  \a darker - the treatment a clip's own colour already gets, so that a muted clip reads muted
+ *  whichever background it would otherwise be painted in. An achromatic colour has no hue to keep
+ *  (hsvHue() is -1) and is only darkened, which is also what keeps setHsv() in range. */
+QColor mutedTone(const QColor& color, int darker)
+{
+	QColor muted = color;
+	if (muted.hsvHue() >= 0) { muted.setHsv(muted.hsvHue(), muted.hsvSaturation() / 4, muted.value()); }
+	return muted.darker(darker);
 }
 
 } // namespace
@@ -628,6 +641,28 @@ void ClipView::paintTextLabel(QString const & text, QPainter & painter)
 	painter.drawText( textLeft + 1, finalTextTop + 1, elidedClipName );
 	painter.setPen( textColor() );
 	painter.drawText( textLeft, finalTextTop, elidedClipName );
+}
+
+/*! \brief Tab / Shift+Tab on a focused clip are the arranger's keys, not focus traversal.
+ *
+ *  A click on a clip focuses it (setFocusPolicy(Qt::StrongFocus) above) and QWidget::event takes Tab/Backtab for
+ *  focusNextPrevChild before keyPressEvent, so the key is offered to the arranger here first (ArrangerClipKeys.h):
+ *  with a clip focused, Tab moves the play position through the transients instead of leaving the arranger.
+ *
+ * \param event The event to handle.
+ */
+bool ClipView::event( QEvent * event )
+{
+	if( event->type() == QEvent::KeyPress )
+	{
+		auto songEditor = dynamic_cast<SongEditor *>( m_trackView->trackContainerView() );
+		if( songEditor != nullptr && arrangerkeys::handleTransientKey( songEditor, static_cast<QKeyEvent *>( event ) ) )
+		{
+			event->accept();
+			return true;
+		}
+	}
+	return QWidget::event( event );
 }
 
 /*! \brief Handle a mouse press on this ClipView.
@@ -1571,7 +1606,11 @@ QColor ClipView::getColorForDisplay( QColor defaultColor )
 			? ( muted
 				? mutedCustomColor.darker( 350 )
 				: clipColor.darker( 150 ) )
-			: selectedColor();
+			// gui-1129: a selected clip with no colour of its own was painted selectedColor() whether
+			// or not it was muted, so muting the clip a right-click selects changed nothing on screen.
+			: ( muted
+				? mutedTone( selectedColor(), 350 )
+				: selectedColor() );
 	}
 	else
 	{

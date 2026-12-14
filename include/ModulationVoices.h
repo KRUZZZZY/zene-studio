@@ -106,6 +106,10 @@ private:
 	{
 		//! The pool generation above the State: (generation << 2) | State.
 		std::atomic<std::uint32_t> state{Free};
+		/*! Bumped by every claim of the slot, before its fields are written. The state word alone repeats
+		 *  when a voice is freed and the slot re-claimed and published in the same pool generation, so a
+		 *  reader compares this too: a copy that spans a re-claim is refused, never mixed. */
+		std::atomic<std::uint32_t> claims{0};
 		std::atomic<int> track{-1};
 		std::atomic<int> channel{0};
 		std::atomic<int> key{0};
@@ -139,6 +143,20 @@ private:
 	auto claim() noexcept -> Claim;
 	//! Fills a claimed slot and publishes it as a live voice; a {-1} claim counts a dropped note.
 	void publish(const Claim& claim, int track, int channel, int key, double seconds) noexcept;
+
+	//! What a reader saw of a slot when it began copying its voice: the copy is reported only if the slot
+	//! still holds the same voice after it.
+	struct ReadMark
+	{
+		std::uint32_t state = Free;   //!< the slot word the read began at
+		std::uint32_t claims = 0;     //!< how many times the slot had been claimed when the read began
+	};
+	//! The half of voice() that runs before the fields are copied: false when slot @a from holds no voice of
+	//! the current pool.
+	auto beginRead(const Slot& from, ReadMark* mark) const noexcept -> bool;
+	//! The half of voice() that runs after the fields are copied: whether they all belong to the voice
+	//! beginRead() saw in @a mark.
+	static auto endRead(const Slot& from, const ReadMark& mark) noexcept -> bool;
 
 	std::array<Slot, VoiceCount> m_slots{};
 	std::atomic<unsigned> m_dropped{0};

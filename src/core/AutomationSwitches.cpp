@@ -55,10 +55,11 @@ bool AutomationSwitches::writesAt(tick_t tick) const
 
 void AutomationSwitches::save(QDomDocument& doc, QDomElement& parent) const
 {
+	const unsigned bits = loadBits();  // one snapshot, so a concurrent set() cannot split the attributes
 	QDomElement element = doc.createElement(elementName());
-	if (!reads()) { element.setAttribute(QStringLiteral("read"), 0); }
-	if (!writes()) { element.setAttribute(QStringLiteral("write"), 0); }
-	if (punchedWrites()) { element.setAttribute(QStringLiteral("punched"), 1); }
+	if ((bits & Reads) == 0) { element.setAttribute(QStringLiteral("read"), 0); }
+	if ((bits & Writes) == 0) { element.setAttribute(QStringLiteral("write"), 0); }
+	if ((bits & Punched) != 0) { element.setAttribute(QStringLiteral("punched"), 1); }
 	parent.appendChild(element);
 }
 

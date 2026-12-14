@@ -122,3 +122,68 @@ void RevisionTimelineTest::anOversizedIdentitySidecarIsUnavailableNotRead() {
 	QVERIFY(!autosave.value(QStringLiteral("detail")).toString()
 		.contains(QStringLiteral("other.mmp")));
 }
+void RevisionTimelineTest::anAutosaveOfThisProjectIsFoundWhateverTheCaseOfItsPath() {
+	// BUG new-p16-175, the timeline's half. The identity sidecar records the path
+	// the launch that autosaved spelled; on a file system that compares names
+	// case-insensitively the next launch may be handed another spelling of the
+	// SAME file. Comparing the two as plain strings made the project's own
+	// autosave look like another project's revision, so it vanished from the
+	// timeline it belongs to. The case rule is injected: this host's file system
+	// is case-sensitive, so it cannot show the Windows rule itself.
+	const QString dir = path(QStringLiteral("casing"));
+	QVERIFY(QDir().mkpath(dir));
+	const QString project = dir + QStringLiteral("/Song.mmp");
+	const QString recovery = dir + QStringLiteral("/recover.mmp");
+	const QString recorded = dir + QStringLiteral("/song.mmp");
+	QVERIFY(writeBytes(project, documentWith(3)));
+	QVERIFY(writeBytes(recovery, documentWith(4)));
+	QVERIFY(writeBytes(recovery + QStringLiteral(".info"),
+		QByteArray("version=1\nproject=") + recorded.toUtf8()
+			+ QByteArray("\nsavedUTC=2026-09-15T10:00:00Z\n")));
+
+	const ScopedPathCaseRule rule("insensitive");
+	const QJsonObject state = revisionTimelineState(project, recovery, false);
+	const QJsonObject autosave = entryById(state, QStringLiteral("autosave"));
+	QVERIFY2(!autosave.isEmpty(),
+		"an autosave of THIS project was hidden because its path was spelled with another case");
+	QCOMPARE(autosave.value(QStringLiteral("source")).toString(), QStringLiteral("autosave"));
+}
+#ifdef Q_OS_UNIX
+void RevisionTimelineTest::anAutosaveOfTheSameProjectReachedThroughASymlinkIsListed() {
+	// Cluster 5234, the timeline's half. The autosave sidecar records the path the
+	// autosaving session spelled; the timeline decides "this project's revision"
+	// with the same identity rule the startup prompt applies. The SAME file
+	// reached through a symlink is the same project; while the rule compared the
+	// two paths as text, a project opened as links/song.mmp called its own
+	// autosave - recorded as work/song.mmp - another project's revision and hid
+	// it from the list.
+	const QString dir = path(QStringLiteral("symlinked"));
+	QVERIFY(QDir().mkpath(dir + QStringLiteral("/work")));
+	QVERIFY(QDir().mkpath(dir + QStringLiteral("/links")));
+	const QString project = dir + QStringLiteral("/work/song.mmp");
+	const QString link = dir + QStringLiteral("/links/song.mmp");
+	const QString other = dir + QStringLiteral("/work/Other.mmp");
+	const QString otherLink = dir + QStringLiteral("/links/Other.mmp");
+	const QString recovery = dir + QStringLiteral("/recover.mmp");
+	QVERIFY(writeBytes(project, documentWith(3)));
+	QVERIFY(writeBytes(other, documentWith(5)));
+	QVERIFY(writeBytes(recovery, documentWith(4)));
+	QVERIFY(writeBytes(recovery + QStringLiteral(".info"),
+		QByteArray("version=1\nproject=") + project.toUtf8()
+			+ QByteArray("\nsavedUTC=2026-09-15T10:00:00Z\n")));
+	QVERIFY(QFile::link(project, link));
+	QVERIFY(QFile::link(other, otherLink));
+
+	// The autosave recorded work/song.mmp; the project is opened as links/song.mmp.
+	const QJsonObject autosave = entryById(revisionTimelineState(link, recovery, false),
+		QStringLiteral("autosave"));
+	QVERIFY2(!autosave.isEmpty(),
+		"the autosave of the same file reached through a symlink is this project's revision");
+	QCOMPARE(autosave.value(QStringLiteral("source")).toString(), QStringLiteral("autosave"));
+
+	// Negative control: resolving links must not make a DIFFERENT file this
+	// project: the sidecar names work/song.mmp, not work/Other.mmp.
+	QVERIFY(entryById(revisionTimelineState(otherLink, recovery, false),
+		QStringLiteral("autosave")).isEmpty());
+}
+#endif

@@ -25,6 +25,7 @@
 #include "EditLocks.h"
 
 #include <algorithm>
+#include <limits>
 
 #include <QDomElement>
 #include <QJsonArray>
@@ -104,7 +105,13 @@ bool moveRefused(const QJsonObject& args, QString* why)
 	control::ClipRef ref;
 	if (!control::resolveClip(args.value(QStringLiteral("clip")).toString(), &ref, &ignored)) { return false; }
 	const auto start = static_cast<tick_t>(args.value(QStringLiteral("position")).toDouble());
-	const Clip* locked = arrangement::lockedUnder(ref.clip, start, start + ref.clip->length().getTicks(), arrangement::modes().overlap);
+	// The destination end is summed in 64 bits, the same guard clip.move's handler applies: a clip's length
+	// is not schema-bounded (MidiClip::loadSettings reads `len` with toInt()) and the int32 sum would be
+	// signed-overflow UB. A move whose end cannot be represented is refused by the handler; there is no
+	// span on the timeline to test for a lock here.
+	const qint64 end = static_cast<qint64>(start) + static_cast<qint64>(ref.clip->length().getTicks());
+	if (end > std::numeric_limits<tick_t>::max()) { return false; }
+	const Clip* locked = arrangement::lockedUnder(ref.clip, start, static_cast<tick_t>(end), arrangement::modes().overlap);
 	if (locked == nullptr) { return false; }
 	*why = QStringLiteral("moving %1 there would trim %2, which is locked against editing (clip.set_locked / track.set_locked "
 		"unlocks it; arrangement.modes overlap=free lets clips overlap)").arg(args.value(QStringLiteral("clip")).toString(), control::clipIdOf(locked));

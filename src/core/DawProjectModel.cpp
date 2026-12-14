@@ -372,6 +372,7 @@ QJsonObject DawProjectLossReport::toJson() const
 	loss.insert(QStringLiteral("sends_not_written"), sendsNotWritten);
 	loss.insert(QStringLiteral("fades_not_written"), fadesNotWritten);
 	loss.insert(QStringLiteral("split_map_events"), splitMapEvents);
+	loss.insert(QStringLiteral("audio_channels_not_applied"), audioChannelsNotApplied);
 	return loss;
 }
 
@@ -382,7 +383,8 @@ bool DawProjectLossReport::clean() const
 	// per-function complexity target for no reader's benefit.
 	const int counts[] = { audioClipsSkipped, automationClipsSkipped, unmappedTrackTypes,
 		folderChildrenLost, panNotWritten, routingLost, mixerSharingLost, roundedTimes,
-		devicesNotWritten, sendsNotWritten, fadesNotWritten, splitMapEvents };
+		devicesNotWritten, sendsNotWritten, fadesNotWritten, splitMapEvents,
+		audioChannelsNotApplied };
 	for (const int count : counts)
 	{
 		if (count != 0) { return false; }

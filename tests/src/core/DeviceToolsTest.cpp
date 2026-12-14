@@ -238,6 +238,43 @@ const Plugin::Descriptor RepeatedSaveKeyEffect::s_descriptor
 	nullptr
 };
 
+/*! A device with ONE plain 0..200 number parameter, owned by the test itself.
+ *
+ *  new-p22-48: the NaN refusal is a property of the param_set handler, not of any module a
+ *  build happens to ship, so the device that proves it is built here and put on the channel's
+ *  own chain - controlEffectParameters() finds the model through findChildren, exactly as it
+ *  does for a loaded device, and resolveControlEffect() finds the device by effect->id().
+ */
+class NonFiniteParameterEffect : public Effect
+{
+public:
+	explicit NonFiniteParameterEffect(Model* parent) : Effect{&s_descriptor, parent, nullptr} {}
+
+	EffectControls* controls() override { return nullptr; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Continue; }
+
+public:
+	FloatModel m_volume{100.f, 0.f, 200.f, 1.f, this, QStringLiteral("Volume")};
+
+private:
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor NonFiniteParameterEffect::s_descriptor
+{
+	"nonfiniteparametertest",
+	"Non-finite parameter effect",
+	"One 0..200 number parameter, owned by the test",
+	"LMMS",
+	0x0100,
+	Plugin::Type::Effect,
+	nullptr,
+	nullptr,
+	nullptr
+};
+
 } // namespace
 
 class DeviceToolsTest : public QObject
@@ -314,15 +351,87 @@ private slots:
 	//! before the handler runs, and the infinities are refused by the handler's range test. Nothing is written.
 	void aNonFiniteSeedIsRefusedBeforeItIsRead();
 
+	//! new-p22-48: a non-finite parameter VALUE never reaches the model either. The schema's number type accepts a
+	//! NaN, so plugin.param_set's range check is what refuses it - written as "inside the range", so the NaN (which
+	//! fails every comparison) is refused with the rest instead of being stored. The device is built by the test
+	//! (NonFiniteParameterEffect) and put on the channel's own chain, so no module of the build is needed and the
+	//! check cannot turn into a skip.
+	void aNonFiniteParameterValueIsRefusedBeforeItIsStored();
+
 	//! MX-093: randomise that changes nothing reports no change and takes no undo step of its own.
 	void aRandomiseThatChangesNothingIsAnEmptyUndoStep();
 
 	//! A device saves its list through Effect::saveSettings and reads it back through loadSettings. With two
 	//! models under one key the saved value must be the first model's: the second is refused at registration.
 	void aRepeatedSaveKeyKeepsTheFirstModelsValueThroughTheDeviceSave();
+
+	//! new-p22-11: NaN compares false against every bound, so a crossover that is not a finite number would
+	//! pass the range test and be stored. rack.split refuses it, keeps the split it had and takes no undo step;
+	//! in-range frequencies still apply.
+	void aNonFiniteCrossoverIsRefused();
+
+	//! new-p22-11 (the other way in): a project element states crossovers as text, and Qt reads "nan" as a NaN
+	//! float. Loading one drops it - a NaN has no clamped value - while an out-of-range frequency keeps its clamp.
+	void aNonFiniteStoredCrossoverIsDroppedOnLoad();
 };
 
 #include "DeviceToolsTestParts1.h"
+
+void DeviceToolsTest::aNonFiniteCrossoverIsRefused() {
+	// A fresh channel, so the split starts at "none" whatever the cases before this one did.
+	const int index = Engine::mixer()->createChannel();
+	QVERIFY(index > 0);
+	Rack& rack = channel(index)->m_rack;
+	QVERIFY(rack.addChain() >= 1);
+	QCOMPARE(rack.split().mode, RackSplitMode::None);
+	ProjectJournal* journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	const int depthBefore = journal->undoDepth();
+	const QJsonObject bands{{QStringLiteral("channel"), ch(index)}, {QStringLiteral("mode"), QStringLiteral("bands")}};
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const double infinity = std::numeric_limits<double>::infinity();
+	for (const double hz : {nan, infinity, -infinity})
+	{
+		QJsonObject refused = bands;
+		refused.insert(QStringLiteral("crossovers"), QJsonArray{hz});
+		QCOMPARE(run(QStringLiteral("rack.split"), refused).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(rack.split().mode, RackSplitMode::None);
+		QCOMPARE(rack.split().crossoverCount, 0);
+		QCOMPARE(journal->undoDepth(), depthBefore);
+	}
+	// One bad frequency refuses the whole array: the 1000 before the NaN is not stored either.
+	QJsonObject mixed = bands;
+	mixed.insert(QStringLiteral("crossovers"), QJsonArray{1000.0, nan});
+	QCOMPARE(run(QStringLiteral("rack.split"), mixed).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(rack.split().crossoverCount, 0);
+	// In-range frequencies still apply, as exactly one undo step, and the undo puts the split back.
+	QJsonObject inRange = bands;
+	inRange.insert(QStringLiteral("crossovers"), QJsonArray{1000.0, 15000.0});
+	const ControlResult applied = run(QStringLiteral("rack.split"), inRange);
+	QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+	QCOMPARE(rack.split().mode, RackSplitMode::Bands);
+	QCOMPARE(rack.split().crossoverCount, 2);
+	QCOMPARE(rack.split().crossovers[0], 1000.f);
+	QCOMPARE(rack.split().crossovers[1], 15000.f);
+	QCOMPARE(journal->undoDepth(), depthBefore + 1);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(rack.split().mode, RackSplitMode::None);
+	QCOMPARE(journal->undoDepth(), depthBefore);
+}
+
+void DeviceToolsTest::aNonFiniteStoredCrossoverIsDroppedOnLoad() {
+	QDomDocument doc;
+	QDomElement element = doc.createElement(QStringLiteral("rack"));
+	element.setAttribute(QStringLiteral("split"), QStringLiteral("bands"));
+	element.setAttribute(QStringLiteral("crossovers"), QStringLiteral("nan,1000,40000"));
+	RackSplit loaded;
+	loaded.load(element);
+	QCOMPARE(loaded.mode, RackSplitMode::Bands);
+	// The NaN is dropped where it is read; 40 kHz is out of range but finite, so it keeps its clamp.
+	QCOMPARE(loaded.crossoverCount, 2);
+	QCOMPARE(loaded.crossovers[0], 1000.f);
+	QCOMPARE(loaded.crossovers[1], RackSplit::MaxCrossoverHz);
+}
 
 QTEST_MAIN(DeviceToolsTest)
 #include "DeviceToolsTest.moc"

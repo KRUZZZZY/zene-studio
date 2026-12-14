@@ -56,15 +56,15 @@ namespace lmms
 namespace
 {
 
-//! The port loop maps an audio port onto a mixer channel only when its name
-//! marks the direction ("...IN..." / "...OUT..."). The layout check below and
-//! the port classification use these predicates, so the two cannot drift apart.
+//! The port loop maps every audio port onto a mixer channel by its LADSPA
+//! direction, exactly as LadspaManager counts them (getPluginInputs/Outputs);
+//! the port name plays no part. The layout check below and the port
+//! classification use these predicates, so the two cannot drift apart.
 bool isChannelInputPort( Ladspa2LMMS * manager, const ladspa_key_t & key,
 							int port )
 {
 	return manager->isPortAudio( key, port ) &&
-		manager->isPortInput( key, port ) &&
-		manager->getPortName( key, port ).toUpper().contains( "IN" );
+		manager->isPortInput( key, port );
 }
 
 
@@ -72,8 +72,7 @@ bool isChannelOutputPort( Ladspa2LMMS * manager, const ladspa_key_t & key,
 							int port )
 {
 	return manager->isPortAudio( key, port ) &&
-		manager->isPortOutput( key, port ) &&
-		manager->getPortName( key, port ).toUpper().contains( "OUT" );
+		manager->isPortOutput( key, port );
 }
 
 } // namespace
@@ -345,6 +344,30 @@ void LadspaEffect::pluginInstantiation()
 	{
 		const QString reason = QStringLiteral( "LADSPA plugin %1 has no audio "
 				"inputs and cannot be used as an effect" ).arg( m_key.second );
+		if( lmms::isUnattendedRun() )
+		{
+			qWarning() << reason;
+		}
+		else
+		{
+			QMessageBox::warning( 0, "Effect", reason,
+				QMessageBox::Ok, QMessageBox::NoButton );
+		}
+		setOkay( false );
+		return;
+	}
+	// The processor count splits the effect's channels across the plugin's audio
+	// inputs. A plugin with more inputs than the bus is wide leaves that count at
+	// zero, and an effect with no processor loads, accepts its key and processes
+	// nothing. Reject the layout here, before the division and before any port
+	// buffer exists.
+	if( effect_channels > static_cast<int>( DEFAULT_CHANNELS ) )
+	{
+		const QString reason = QStringLiteral( "LADSPA plugin %1 has %2 audio "
+				"inputs and cannot be split across the %3-channel effect bus" )
+			.arg( m_key.second )
+			.arg( effect_channels )
+			.arg( static_cast<int>( DEFAULT_CHANNELS ) );
 		if( lmms::isUnattendedRun() )
 		{
 			qWarning() << reason;

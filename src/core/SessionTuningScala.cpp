@@ -174,7 +174,11 @@ bool keymapFields(const QStringList& raw, QString* description, QStringList* fie
 		}
 		fields->append(line);
 	}
-	if (fields->size() < 8)
+	// Seven fields are the WHOLE header: the Scala spelling of "no mapping" is a
+	// size of zero with no mapping line after it (middle-c.kbm), and the dialog's
+	// loader (MicrotunerConfig::loadKeymapFromFile) stops at exactly that place.
+	// Only a file shorter than the header it promises is truncated.
+	if (fields->size() < 7)
 	{
 		if (error != nullptr) { *error = QStringLiteral("no keymap size / fields in the .kbm file"); }
 		return false;
@@ -291,10 +295,15 @@ std::shared_ptr<Keymap> keymapOf(const QStringList& fields, const QString& descr
 {
 	bool sizeOk = false;
 	const int size = fields.at(0).toInt(&sizeOk);
-	if (!sizeOk || size <= 0)
+	// A size of ZERO is the format's "no mapping", not a missing one: an empty
+	// map is what Keymap::getDegree() reads as a linear 1:1 key (Keymap.cpp's
+	// own exception before the modulo) and what the Microtuner dialog's loader
+	// accepts. Only a field that is not a whole number, or a negative one, is
+	// malformed - and the count below still has to match what this field says.
+	if (!sizeOk || size < 0)
 	{
 		*ok = false;
-		*error = QStringLiteral("no keymap size");
+		*error = QStringLiteral("the .kbm size field must be a non-negative whole number");
 		return nullptr;
 	}
 	KeyBounds bounds{0, 0, 0, 0, 0.0};

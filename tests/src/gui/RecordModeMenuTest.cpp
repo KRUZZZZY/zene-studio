@@ -30,11 +30,14 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QFontMetrics>
+#include <QLayout>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
 
 #include "ControlRegistry.h"
+#include "DesignTokens.h"
 #include "Engine.h"
 #include "RecordLaunchMenus.h"
 #include "RecordOptions.h"
@@ -55,6 +58,20 @@ QMenu* recordModeSubmenu(QMainWindow& window)
 		if (action->menu() != nullptr && action->text() == QObject::tr("Record Mode")) { return action->menu(); }
 	}
 	return nullptr;
+}
+
+//! The room ReadoutField::paintEvent draws the value into, as it computes it.
+int valueRoom(const ReadoutField* field)
+{
+	return field->rect().adjusted(tokens::space::md, tokens::space::xs, -tokens::space::md, -tokens::space::xs).width();
+}
+
+//! The value as ReadoutField::paintEvent paints it (the same metrics and elide mode): the whole value when it
+//! fits the field's room, and an ellipsis when it does not.
+QString paintedValue(const ReadoutField* field)
+{
+	return QFontMetrics(tokens::font(tokens::TextRole::Display)).elidedText(field->valueText(), Qt::ElideRight,
+		valueRoom(field));
 }
 
 } // namespace
@@ -130,6 +147,39 @@ private slots:
 
 		field->actions().at(1)->trigger();
 		QVERIFY(recordoptions::options().mode == recordoptions::Mode::Replace);
+		recordoptions::setOptions({});
+	}
+
+	//! gui-1201: the main transport shows the whole Rec mode, not an elided one. The strip has room to spare at
+	//! the 1600 px working size, so every readout is laid out at its own size hint; a size hint a fraction of a
+	//! pixel short of the value makes the paint elide it ("Overdub" as "Overd..."), which is what the GUI sweep
+	//! saw on a fresh project's header. Each mode is checked, because choosing one changes the text in place.
+	void theRecModeReadoutPaintsItsWholeValueAtItsOwnSizeHint()
+	{
+		recordoptions::setOptions({});
+		// The header's own situation without the whole window: the strip has room to spare at the working size, so
+		// the readouts are laid out at their size hint and every field is given its own (measured on the real
+		// header: Tempo 54/54, Position 66/66, Rec mode 98/98 - width against size hint).
+		TransportReadouts readouts;
+		ReadoutField* field = readouts.recordMode();
+		QVERIFY(field != nullptr);
+
+		for (const recordoptions::Mode mode : {recordoptions::Mode::Overdub, recordoptions::Mode::Replace,
+			recordoptions::Mode::KeepHistory})
+		{
+			field->actions().at(static_cast<int>(mode))->trigger();  // the field's own right-click choice
+			for (int i = 0; i < 15; ++i) { readouts.tick(); }  // the readout's periodic sync picks the mode up
+			QCOMPARE(field->valueText(), recordoptions::modeLabel(mode));
+			// A longer label makes the readouts ask for more room; the strip re-fits to what they ask for.
+			readouts.resize(readouts.sizeHint());
+			readouts.layout()->activate();
+			QVERIFY2(field->width() >= field->sizeHint().width(),
+				qPrintable(QStringLiteral("the layout gave the field %1 px, less than the %2 px it asks for")
+					.arg(field->width()).arg(field->sizeHint().width())));
+			QVERIFY2(paintedValue(field) == field->valueText(),
+				qPrintable(QStringLiteral("the header paints \"%1\" as \"%2\" in the %3 px its own size hint asks for")
+					.arg(field->valueText(), paintedValue(field)).arg(field->width())));
+		}
 		recordoptions::setOptions({});
 	}
 };

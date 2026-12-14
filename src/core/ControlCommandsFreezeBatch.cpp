@@ -73,6 +73,10 @@ ControlResult collectTracks(const QJsonObject& args, std::vector<Track*>* tracks
 		{
 			return refused(QStringLiteral("%1 is already frozen (freeze.unfreeze first); no track was frozen").arg(trackIdOf(track)));
 		}
+		if (trackRecordArmed(track))
+		{
+			return refused(QStringLiteral("%1 is armed to record (disarm it first); no track was frozen").arg(trackIdOf(track)));
+		}
 		tracks->push_back(track);
 	}
 	if (tracks->size() < 2)

@@ -55,6 +55,13 @@
 #include <sys/resource.h>
 #endif
 
+#include <sndfile.h>
+
+#if defined(__linux__)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include "AudioEngine.h"
 #include "ClipConsolidate.h"
 #include "ClipEdits.h"
@@ -139,6 +146,60 @@ public:
 };
 #endif
 
+/*! A platform whose narrow (char*) file-name API cannot carry the destination's name: Windows,
+ *  where toLocal8Bit() is the ANSI code page and libsndfile's sf_open() reads its argument as
+ *  UTF-8, so a non-ASCII name reaches the file system mangled. On Linux both are UTF-8 and the
+ *  failure cannot happen by itself, so for this scope the test's own sf_open() (below; ELF lets the
+ *  executable's definition stand in for libsndfile's) refuses any non-ASCII narrow path the way
+ *  that platform does. Elsewhere this is a no-op and the real narrow API is the one under test. */
+bool s_narrowPathsAsciiOnly = false;
+
+class NarrowPathsAsciiOnly
+{
+public:
+	NarrowPathsAsciiOnly() { s_narrowPathsAsciiOnly = true; }
+	~NarrowPathsAsciiOnly() { s_narrowPathsAsciiOnly = false; }
+	NarrowPathsAsciiOnly(const NarrowPathsAsciiOnly&) = delete;
+	NarrowPathsAsciiOnly& operator=(const NarrowPathsAsciiOnly&) = delete;
+};
+
+#if defined(__linux__)
+bool isAscii(const char* path)
+{
+	for (const char* c = path; *c != '\0'; ++c)
+	{
+		if (static_cast<unsigned char>(*c) >= 0x80) { return false; }
+	}
+	return true;
+}
+
+int openFlagsFor(int mode)
+{
+	if (mode == SFM_READ) { return O_RDONLY | O_CLOEXEC; }
+	if (mode == SFM_WRITE) { return O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC; }
+	return O_RDWR | O_CREAT | O_CLOEXEC;
+}
+#endif
+
+} // namespace
+
+#if defined(__linux__)
+//! Stands in for libsndfile's sf_open() in this test binary: libsndfile's own behaviour (open the
+//! path, hand the descriptor over with close-on-sf_close) unless NarrowPathsAsciiOnly is in scope.
+extern "C" SNDFILE* sf_open(const char* path, int mode, SF_INFO* info)
+{
+	if (s_narrowPathsAsciiOnly && !isAscii(path)) { return nullptr; }
+	const int fd = ::open(path, openFlagsFor(mode), 0644);
+	if (fd < 0) { return nullptr; }
+	SNDFILE* file = sf_open_fd(fd, mode, info, SF_TRUE);
+	if (file == nullptr) { ::close(fd); }
+	return file;
+}
+#endif
+
+namespace
+{
+
 } // namespace
 
 class ClipConsolidateTest : public QObject
@@ -205,6 +266,36 @@ private slots:
 			"the muted track's clip was not rendered at its clip gain");
 	}
 
+	/*! The consolidated file is the clips' own audio, not the track's output
+	 *  (include/ClipConsolidate.h:42-47): the track's fader is NOT baked in, because the
+	 *  replacement clip is put back on the SAME track (src/core/ControlCommandsConsolidate.cpp:191)
+	 *  and the fader applies once on playback, in the track's AudioBusHandle
+	 *  (src/core/AudioBusHandle.cpp:199-215, called at :245). Baking it in here would make
+	 *  playback apply it twice. This pins that contract against the finding that asked for
+	 *  consolidation to render through the track's fader and devices. */
+	void theTracksFaderIsNotBakedInAndTheReplacementStaysOnTheTrack()
+	{
+		Track* track = newSampleTrack();
+		addTake(track, 0, 0.5f);
+		auto* sampleTrack = dynamic_cast<SampleTrack*>(track);
+		QVERIFY(sampleTrack != nullptr);
+		sampleTrack->volumeModel()->setValue(25.0f);
+		QCOMPARE(sampleTrack->volumeModel()->value(), 25.0f);
+
+		const ControlResult done = run(QStringLiteral("clip.consolidate"), args(track, {}));
+		QVERIFY2(done.ok, qPrintable(done.errorMessage));
+		QCOMPARE(done.result.value(QStringLiteral("track")).toString(), control::trackIdOf(track));
+		const auto after = clipsOf(track);
+		QCOMPARE(after.size(), std::size_t{1});
+		const tick_t length = after[0]->length().getTicks();
+		const tick_t pad = length / 8;
+		QVERIFY2(std::fabs(levelAt(after[0], pad, length - pad) - 0.5) < 1e-4,
+			"the track's fader was baked into the consolidated file; the clip is put back on the "
+			"same track, so playback would then apply the fader twice");
+		// The fader still lives on the track whose clip carries the file, so playback applies it.
+		QCOMPARE(sampleTrack->volumeModel()->value(), 25.0f);
+	}
+
 	void theCompositeIsHonouredThenNamesTheOneClip()
 	{
 		Track* track = newSampleTrack();
@@ -264,7 +355,9 @@ private slots:
 			{{QStringLiteral("start"), length / 2}, {QStringLiteral("end"), length * 2},
 				{QStringLiteral("out"), out}}));
 		QCOMPARE(crossing.errorKind, ControlErrorKind::InvalidArgs);
-		QVERIFY(crossing.errorMessage.contains(QStringLiteral("clip.split")));
+		// The refusal names the split step in the musician's words: the command key and the raw
+		// clip id stay out of the text the GUI shows (TakeLanesPanelTest holds that line).
+		QVERIFY(crossing.errorMessage.contains(QStringLiteral("split")));
 		const ControlResult empty = run(QStringLiteral("clip.consolidate"), args(track,
 			{{QStringLiteral("start"), length * 4}, {QStringLiteral("end"), length * 5},
 				{QStringLiteral("out"), out}}));
@@ -489,6 +582,32 @@ private slots:
 		QCOMPARE(QDir(m_dir.path()).entryList(
 			{QStringLiteral("*.part.*"), QStringLiteral("*.backup.*")}, QDir::Files), QStringList());
 #endif
+	}
+
+	/*! A destination whose name is not ASCII is written at exactly that name and plays back, even
+	 *  where the platform's narrow file-name API cannot carry it (the finding: the path was
+	 *  converted with toLocal8Bit() for sf_open() while Qt, which created the directory, used the
+	 *  wide one). NarrowPathsAsciiOnly makes that platform deterministic on Linux. */
+	void aNonAsciiDestinationIsWrittenWhereTheNarrowPathApiCannotNameIt()
+	{
+		Track* track = newSampleTrack();
+		SampleClip* clip = addTake(track, 0, 0.5f);
+		const tick_t length = clip->length().getTicks();
+		const QString out = m_dir.filePath(QStringLiteral("Ünïcødé 日本語/été 音.wav"));
+		ClipConsolidate::Result rendered;
+		{
+			NarrowPathsAsciiOnly narrowApi;
+			rendered = ClipConsolidate::render({clip}, 0, length, out);
+		}
+		QVERIFY2(rendered.ok, qPrintable(rendered.error));
+		QVERIFY(QFileInfo(out).isFile());
+		QCOMPARE(QDir(QFileInfo(out).absolutePath()).entryList({QStringLiteral("*.part.*")}, QDir::Files),
+			QStringList());
+		auto* fresh = dynamic_cast<SampleClip*>(track->createClip(TimePos(2 * length)));
+		fresh->setSampleFile(out);
+		fresh->changeLength(TimePos(length));
+		fresh->setAutoResize(false);
+		QVERIFY(std::fabs(levelAt(fresh, length / 8, length - length / 8) - 0.5) < 1e-4);
 	}
 
 private:

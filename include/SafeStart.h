@@ -89,7 +89,10 @@ namespace lmms::safestart
 // would be consumed by the next launch and would hide the crash marker that
 // launch finds. The next launch CONSUMES it - reads it, deletes it, and loads
 // with third-party plugins enabled - so a second crash cannot be masked by a
-// decision taken about the first. A clean exit clears both files; that is the
+// decision taken about the first. Only a DELETION that succeeded consumes it: an
+// acknowledgement that cannot be unlinked stays on disk, where every later
+// launch would read it again, so that launch runs safe instead and keeps doing
+// so until the file is really gone. A clean exit clears both files; that is the
 // whole lifecycle.
 //
 // ---------------------------------------------------------------------------
@@ -191,7 +194,8 @@ std::string markerPath();
 std::string acknowledgedPath();
 
 //! Start a session: READ the marker an earlier run left behind (if any), CONSUME
-//! the acknowledgement if one is present, then write THIS session's marker.
+//! the acknowledgement if one is present and can really be removed, then write
+//! THIS session's marker.
 //! Main thread, once per run, before any project is loaded - main() calls it
 //! beside the crash reporter's own beginSession().
 void beginSession();
@@ -214,7 +218,9 @@ bool acknowledged();
 //! disk", which is the same question asked before the marker is rewritten.
 bool previousRunExitedCleanly();
 //! Is THIS session a safe start? True only when the previous run left a marker
-//! and no acknowledgement was found. This is the flag the predicate reads.
+//! and no acknowledgement was consumed. This is the flag the predicate reads.
+//! An acknowledgement that could not be unlinked was not consumed, so it does
+//! not suppress the safe start either.
 bool safeStartActive();
 //! The record read at beginSession() (present=false when there was no marker).
 SessionRecord lastSession();
@@ -273,13 +279,25 @@ ActivePlugin crashSuspect();
 //! place the acknowledgement is written: in an ordinary session it would be
 //! consumed by the NEXT launch, and it would hide the crash marker that launch
 //! finds.
-void acknowledge();
+//! Returns the WRITE's own result, so a caller can report the failure instead of
+//! assuming the decision was recorded: false when this session is not a safe
+//! start, and false when the file could not be written (an unwritable working
+//! directory, a full disk, or a directory occupying the name). The file's
+//! PRESENCE is the signal the next launch reads, so a caller that must be sure
+//! reads acknowledged() back as well.
+bool acknowledge();
 
 //! Clear the marker now: unlink the marker and the acknowledgement, so the next
-//! launch is a normal one, and leave safe-start mode in this session, so a
-//! project loaded after this call loads its third-party plugins. The verb for
-//! "the cause is known and fixed".
-void clear();
+//! launch is a normal one, and - when both really went - leave safe-start mode
+//! in this session, so a project loaded after this call loads its third-party
+//! plugins. The verb for "the cause is known and fixed".
+//! Returns TRUE only when both files are really gone. A file that cannot be
+//! unlinked (a read-only working directory, a path something else holds) leaves
+//! the decision exactly as it was: the marker is still the signal the next
+//! launch reads, so this session STAYS in safe-start mode and the session switch
+//! keeps the value it had. A caller told false must not report the state as
+//! cleared - the next launch is still a safe one.
+bool clear();
 
 // ---------------------------------------------------------------------------
 // the load-time predicate
@@ -313,6 +331,14 @@ void resetSkippedInstances();
 //! beginSession() for the next run.
 bool skipEnabled();
 void setSkipEnabled(bool enabled);
+
+//! True once the startup notice that OFFERS the normal start was actually displayed
+//! (gui::showSafeStartNotice, src/gui/SafeStartPrompt.cpp) - what safestart.get_state
+//! reports as offer.shown, so "was the offer on screen in this session?" is answerable
+//! over the socket instead of a claim. install()/beginSession() reset it with the rest
+//! of the session context; clear() does not, because the notice really was shown.
+bool offerShown();
+void setOfferShown(bool shown);
 
 //! The plugin directories this build ships (see the header comment). Exposed so
 //! the classification is observable rather than a claim about a black box.

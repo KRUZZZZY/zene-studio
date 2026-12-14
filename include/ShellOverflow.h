@@ -90,7 +90,7 @@ private:
 };
 
 //! A row of the shell's buttons that fits itself into its width (shelloverflow::fit) whenever it is resized. The
-//! footer's panel switches are one. Its minimum is the More button alone, so it never forces the window wider.
+//! footer's panel switches are one. Its minimum is the More button and the fixed widgets, so it never forces the window wider.
 class LMMS_EXPORT ShellOverflowRow : public QWidget
 {
 	Q_OBJECT
@@ -102,6 +102,11 @@ public:
 	//! equals, the last first.
 	void addButton(QToolButton* button, int keep = 0);
 	void addSpacing(int pixels);
+	//! Append @a widget, which stays in the row whatever its width (a combo box, a menu button that shows a word):
+	//! the row's minimum holds it, so it is never cut off.
+	void addFixed(QWidget* widget);
+	//! The gap between the row's controls (the standard one by default).
+	void setSpacing(int pixels);
 	//! Whether the buttons may show their names when there is room (on by default).
 	void setLabels(bool on);
 	shelloverflow::Fit fitting() const { return m_fit; }
@@ -120,6 +125,8 @@ private:
 
 	QHBoxLayout* m_row;
 	QList<QPair<QToolButton*, int>> m_buttons;
+	QList<QPointer<QWidget>> m_fixed;
+	int m_gaps = 0;  //!< the pixels addSpacing added
 	ShellOverflowButton* m_more;
 	shelloverflow::Fit m_fit = shelloverflow::Fit::Labelled;
 	bool m_labels = true;

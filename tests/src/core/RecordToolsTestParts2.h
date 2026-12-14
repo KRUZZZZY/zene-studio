@@ -111,3 +111,48 @@ void RecordToolsTest::theBudgetKeyIsTheFilesystemIdentity() {
 	QCOMPARE(control::platformVolumeNaming(), control::VolumeNaming::KernelDevice);
 #endif
 }
+
+void RecordToolsTest::theTapTableAtomicsAreAlwaysLockFree() {
+	using recordertaps::Source;
+	Mixer* const mixer = Engine::mixer();
+	const int index = mixer->createChannel();
+	const int channelId = mixer->mixerChannel(index)->id();
+	const auto restore = qScopeGuard([mixer, index] {
+		recordertaps::set(0, {});
+		mixer->deleteChannel(index);
+	});
+	// State 1: the default route takes the input.
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QVERIFY(!recordertaps::tapped(0));
+	// State 2: the master's right side.
+	recordertaps::set(0, {Source::Master, -1, 0, 1});
+	QCOMPARE(recordertaps::get(0).source, Source::Master);
+	QCOMPARE(recordertaps::get(0).side, 1);
+	QVERIFY(recordertaps::tapped(0));
+	// State 3: a channel at a tap point, every field kept by the one-word table.
+	recordertaps::set(0, {Source::Channel, channelId, 2, 0});
+	const recordertaps::Tap channel = recordertaps::get(0);
+	QCOMPARE(channel.source, Source::Channel);
+	QCOMPARE(channel.channelId, channelId);
+	QCOMPARE(channel.point, 2);
+	QCOMPARE(channel.side, 0);
+	// State 4: back on the input.
+	recordertaps::set(0, {});
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QVERIFY(!recordertaps::tapped(0));
+
+	QVERIFY2(std::atomic<std::uint64_t>::is_always_lock_free, "the tap table is not lock-free on this target");
+	QVERIFY2(std::atomic<int>::is_always_lock_free, "the tapped-route count is not lock-free on this target");
+	// The build guard: a target whose atomics would lock must fail to compile RecorderTaps.cpp.
+	const std::filesystem::path source
+		= std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "src/core/RecorderTaps.cpp";
+	std::ifstream file(source);
+	QVERIFY2(file.good(), qPrintable(QString::fromStdString(source.string())));
+	std::stringstream text;
+	text << file.rdbuf();
+	for (const char* guard : {"static_assert(std::atomic<std::uint64_t>::is_always_lock_free",
+			 "static_assert(std::atomic<int>::is_always_lock_free"})
+	{
+		QVERIFY2(text.str().find(guard) != std::string::npos, guard);
+	}
+}
