@@ -144,6 +144,19 @@ const Plugin::Descriptor RevtestBypassEffect::s_descriptor
 	nullptr
 };
 
+//! How many transactions the registry has recorded so far.
+int transactionCount()
+{
+	return run(QStringLiteral("control.transactions")).result.value(QStringLiteral("count")).toInt();
+}
+
+//! The args of one plugin.bypass call on @a fx of @a target.
+QJsonObject bypassArgs(const QString& target, const QString& fx, bool bypass)
+{
+	return {{QStringLiteral("target"), target}, {QStringLiteral("plugin"), fx},
+		{QStringLiteral("bypass"), bypass}};
+}
+
 } // namespace
 
 class ReversibilityUndoDeviceTest : public QObject
@@ -599,6 +612,69 @@ private slots:
 		QVERIFY(unloadCommand->description.contains(QStringLiteral("'state_xml' is empty")));
 		QVERIFY(unloadCommand->description.contains(QStringLiteral("'state_truncated' is true")));
 		QVERIFY(unloadCommand->description.contains(QStringLiteral("cannot be manually restored from that snapshot")));
+	}
+
+	/*! new-p23-15: a plugin.bypass that leaves the enabled state exactly as it
+	 *  found it must record NOTHING.
+	 *
+	 *  The handler applied setEnabled(!bypass) and returned a `__transaction`
+	 *  descriptor in EVERY case. The enabled MODEL refuses an equal value before
+	 *  it writes (AutomatableModel::setValue returns ahead of
+	 *  addJournalCheckPoint), so such a call pushes no journal step - but the
+	 *  descriptor still made ControlRegistry record a transaction, because its
+	 *  no-op rule (changedNothing(), ControlRegistry.cpp:322) only fires for a
+	 *  call that supplies none. The record describes no step, so the registry
+	 *  downgrades it to reversible:false, and control.undo reads the NEWEST
+	 *  record first: it REFUSED 'irreversible' while the real edit underneath
+	 *  stayed in place. One no-op bypass shadowed the edit the caller meant to
+	 *  take back.
+	 *
+	 *  The seams are the registry's own - the count from control.transactions,
+	 *  the record's reversible flag, and control.undo itself - so nothing here
+	 *  reads a clock, sleeps or waits for anything.
+	 */
+	void aBypassThatChangesNothingRecordsNoUndoStep()
+	{
+		const QString track = addTrack(QStringLiteral("instrument"));
+		QVERIFY2(!track.isEmpty(), "track.add refused: this case cannot be measured");
+		ControlTarget target;
+		ControlResult error;
+		QVERIFY2(resolveControlTarget(track, &target, &error), qPrintable(error.errorMessage));
+		Effect* effect = new RevtestBypassEffect(target.chain);
+		target.chain->appendEffect(effect);
+		const auto removeEffect = qScopeGuard([&] {
+			target.chain->removeEffect(effect);
+			effect->deleteLater();
+		});
+		const QString fx = control::effectId(effect->id());
+
+		// (1) A REAL change: one record, and it claims the inverse it has.
+		const int records = transactionCount();
+		QVERIFY2(run(QStringLiteral("plugin.bypass"), bypassArgs(track, fx, true)).ok,
+			"plugin.bypass refused");
+		QVERIFY(!effect->isEnabled());
+		QCOMPARE(transactionCount(), records + 1);
+		QCOMPARE(stateOf(QStringLiteral("plugin.bypass")).value(QStringLiteral("reversible")).toBool(), true);
+
+		// (2) The SAME value again changed nothing: no second record.
+		QVERIFY2(run(QStringLiteral("plugin.bypass"), bypassArgs(track, fx, true)).ok,
+			"the repeated plugin.bypass refused");
+		QVERIFY2(!effect->isEnabled(), "a repeated bypass switched the effect back on");
+		QCOMPARE(transactionCount(), records + 1);
+
+		// (3) ... so the real change is still the one control.undo takes back.
+		const ControlResult undo = run(QStringLiteral("control.undo"));
+		QVERIFY2(undo.ok, qPrintable(QStringLiteral("the no-op bypass shadowed the real edit: %1")
+			.arg(undo.errorMessage)));
+		QCOMPARE(undo.result.value(QStringLiteral("undone_command")).toString(),
+			QStringLiteral("plugin.bypass"));
+		QVERIFY2(effect->isEnabled(), "control.undo did not restore the enabled state");
+
+		// (4) The other direction: un-bypassing an ENABLED effect is a no-op too.
+		QVERIFY2(run(QStringLiteral("plugin.bypass"), bypassArgs(track, fx, false)).ok,
+			"plugin.bypass refused");
+		QVERIFY(effect->isEnabled());
+		QCOMPARE(transactionCount(), records + 1);
 	}
 };
 
