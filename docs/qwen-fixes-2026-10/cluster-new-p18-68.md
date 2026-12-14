@@ -35,9 +35,15 @@ The scout's reading was verified line by line on this branch before any edit:
 - `zoomToSelection()` (line 495) now calls `grid.setViewport(canvas size)` first (519, as `zoomToFit`
   does, so centring never uses a stale/default viewport height), keeps the existing horizontal fit,
   then - when `height >= 60` - shrinks the row height to the fitted value **only if it is smaller than
-  the current row height** (527-531), and only then calls `centreOnKey` (532).
+  the current row height** (527-531), and only then centres (532-536).
   Shrink-only is deliberate: a span that already fits keeps the user's row height (only the buggy
   offscreen behaviour changes), while `zoomToFit`'s grow-to-fit on clip open is untouched.
+- Round-2 folded-view correction (QA commit `9ff76fc7ef`, adopted and verified in round 2): the centre
+  is the middle of the **visible row span**, not the pitch midpoint. Lines 532-536 take
+  `rowOfKey(lowest)`/`rowOfKey(highest)`, centre on `rows()[(lowRow + highRow) / 2]` when both endpoints
+  are visible, and fall back to the pitch midpoint only when an endpoint is folded away. Pitch-midpoint
+  centring is wrong under uneven folds (e.g. Used fold): the pitch midpoint's row is not the visible
+  span's middle, so one fitted endpoint can scroll offscreen even though the span fits.
 
 All three entry points call this one function, so the fix covers each: toolbar QAction
 (`NoteEditorToolbar.cpp:361`), the Z key (`:486`, also `handlesKey` at :471), and
@@ -52,8 +58,13 @@ Added to `tests/src/gui/NoteEditorFlTest.cpp` (editor resized to 1200x640 in `in
   fits at the 6 px minimum), row height set explicitly to 14, real `QTest::keyClick(m_editor, Qt::Key_Z)`,
   then asserts `rowHeight() < 14` and both keys on screen
   (`yOfKey(100) >= 0 && yOfKey(40) + rowHeight() <= viewportHeight()`).
-- `zShrinksToTheMinimumForAnUnfittableSelection` (line 232): keys 0 and 127 cannot fit any canvas even
+- `zShrinksToTheMinimumForAnUnfittableSelection` (line 253): keys 0 and 127 cannot fit any canvas even
   at 6 px (768 px), so after Z it asserts `rowHeight() == minRowHeight()`.
+- `zFitsAsymmetricFoldedSelection` (line 231, QA regression from round 2): Used fold over keys
+  {0..59, 60, 62, 64, 100..127} (91 unevenly distributed visible rows), keys 20 and 100 selected, row
+  height 14, real Z key; asserts both endpoints on screen
+  (`yOfKey(100) >= 0 && yOfKey(20) + rowHeight() <= viewportHeight()`). The visible span between the
+  endpoints is 44 rows and fits once rows shrink, so both must be visible.
 - Existing `zZoomsToTheSelection` (line 202) kept unchanged as the horizontal-fit regression guard.
 
 ## Commands and EXIT codes (logs in ~/.config/kads/zene/state/runs/new-p18-68.r1/logs)
@@ -107,11 +118,43 @@ GUI screenshot evidence (real `zene` binary over the control socket):
   selection made through `note.select`); the socket driver covers the `zoom_to_selection` command entry
   point in the real application and captures the resulting state with `window.screenshot`.
 
-Gates:
+Gates (round 1):
 
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1; echo EXIT=$?`
   -> EXIT=0, every row PASS (fork-sources, all-sources-reproduce, no-upstream-regression,
   check-namespace, no-tautology, doc-figures, complexity, file-length: "no new item in your files").
+
+### Round 2 (folded-view correction; logs in ~/.config/kads/zene/state/runs/new-p18-68.r2/logs)
+
+QA's correction commit `9ff76fc7ef` (visible-row centring + `zFitsAsymmetricFoldedSelection`) was
+already on this branch at round-2 start (HEAD `5b1f73322c` after the train-76 merge). Verified
+independently this session:
+
+- HEAD as submitted: `cmake --build build --target zene NoteEditorFlTest -j4 > r2/build-1.log` -> EXIT=0;
+  `ctest -R '^NoteEditorFlTest$' --output-on-failure > r2/test-1.log` -> EXIT=0.
+- RED for the folded regression (procedure 4b, round-2 product hunk = QA centring change, diffed against
+  round-1 commit `d713f39f46`): `git diff d713f39f46..HEAD -- src/gui/noteeditor/NoteEditorToolbar.cpp > r2/fix.patch`
+  -> EXIT=0; `git apply -R r2/fix.patch` -> EXIT=0; rebuild (`r2/build-2.log`) -> EXIT=0;
+  ctest (`r2/test-2.log`) -> EXIT=8, exactly one failure:
+  `zFitsAsymmetricFoldedSelection() 'g.yOfKey(20) + g.rowHeight() <= g.viewportHeight()' returned FALSE`
+  (26 passed, 1 failed) - key 20 offscreen under pitch-midpoint centring, as the reviewer reported.
+- Restored: `git apply r2/fix.patch` -> EXIT=0; rebuild `zene NoteEditorFlTest` (`r2/build-3.log`) -> EXIT=0;
+  ctest (`r2/test-3.log`) -> EXIT=0.
+- Neighbours on the restored build: `NoteEditorTest`+`NoteGridTest` build (`r2/build-4.log`) EXIT=0,
+  ctest (`r2/test-4.log`) EXIT=0; `ControlNoteEditor` ctest (`r2/test-5.log`) EXIT=0.
+- Folded GUI screenshot evidence: driver `r2/zoom-folded-driver.py` opens a narrow clip (row_height 32),
+  adds every key except 65..99, folds to Used (91 rows; endpoints 20/100 offscreen at 32 px - asserted),
+  selects keys 20 and 100, invokes `zoom_to_selection`, captures `window.screenshot`. Result:
+  `row_height=6, top_key=110, bottom_key=11`. Command
+  `QT_QPA_PLATFORM=offscreen python3 r2/zoom-folded-driver.py build/zene r2/zoom-folded-selection.png > r2/gui-harness-2.log 2>&1; echo EXIT=$?`
+  -> EXIT=0 (an earlier driver run, `r2/gui-harness-1.log` EXIT=1, failed only because the driver read
+  note ids from the wrong field (`id` instead of `note`); fixed in the driver, not the product).
+  Screenshot `r2/zoom-folded-selection.png` (sha256
+  8a661d2e8684f9cdf31573505489bfb241111442d8191b581f8000046493c7f8) was opened and inspected: both
+  selected note bars are inside the canvas (key 100 near the top, key 20 lower down) in the 6 px folded
+  rows, velocity lane reporting "2 selected".
+- Gates (round 2): `feature_check.py` rerun on the final tree -> see `r2/feature-check-1.log` (EXIT=0,
+  every row PASS; recorded with the exact command in the round-2 log).
 
 ## Self-check
 
@@ -120,6 +163,9 @@ Gates:
   failing (row height stayed 14 px). Step 4b: with only `NoteEditorToolbar.cpp` reverted via
   `git apply -R logs/fix.patch` and rebuilt, `logs/test-3.log` EXIT=8 (same two failures, 24 passed);
   restored and rebuilt, `logs/test-4.log` EXIT=0. The existing `zZoomsToTheSelection` passes in both.
+  Round 2 folded case: reverting only the visible-row centring hunk (`r2/fix.patch`) fails exactly
+  `zFitsAsymmetricFoldedSelection` (`r2/test-2.log` EXIT=8, key 20 offscreen, 26 passed); restored,
+  `r2/test-3.log` EXIT=0.
 - **Deterministic, no timing/sleeps/races.** The tests inject known notes at fixed keys/ticks, set the
   row height explicitly to 14, and drive the real Z key synchronously with `QTest::keyClick`; the
   canvas size is fixed by `init()`'s `resize(1200, 640)`. No wall-clock, `QTest::qWait`, or thread
@@ -156,3 +202,12 @@ Gates:
   A follow-up could factor one shared helper for both; not done here to keep the fix minimal.
 - In the screenshot, the Inspector's SELECTED NOTES readout shows "0 note(s)" while the velocity lane
   reports "2 selected"; observed only, not investigated (outside this finding's scope).
+- `zoomToFit()` (`src/gui/noteeditor/NoteEditor.cpp:425`) still centres by pitch midpoint
+  (`(lowest + highest) / 2`) over the clip's used range. Under an uneven fold preset before opening,
+  the same row-vs-pitch asymmetry can apply there in principle; QA's correction and this finding are
+  scoped to the selected span, and the opening-fit path is covered by `NoteEditorTest` (EXIT=0 in
+  round 2). Left as a follow-up candidate, not changed here.
+- When a selected endpoint itself is folded away (`rowOfKey == -1`), the endpoint pitch cannot be
+  shown at all; centring falls back to the pitch midpoint's nearest visible row (lines 534-535),
+  mirroring `zoomToFit`'s fallback. Both-endpoints-visible is therefore only claimed when both
+  endpoints are in the fold, which is what `zFitsAsymmetricFoldedSelection` asserts.
