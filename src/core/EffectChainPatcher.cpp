@@ -226,12 +226,15 @@ auto EffectChain::setPatchWiring(const PatchWiring& wiring, QString* error) -> b
 	m_patch = wiring;
 	rebuildRoutingGraph();
 	// Applied == the chain renders through its graph AND the graph took the
-	// wiring - except for "no patch at all", which is the derivation and is
-	// applicable to any chain. A graph that did not take the wiring says so
-	// through m_patchDropped, and rebuildRoutingGraph() has already put the
-	// chain back on its derivation when that happens.
+	// wiring. An empty wiring is no exception: the header contract refuses
+	// every edit - a clear included - when there is no graph to reset, so
+	// clearing a chain that does not render through its graph is refused
+	// rather than reported as a success that changed nothing. A graph that
+	// did not take the wiring says so through m_patchDropped, and
+	// rebuildRoutingGraph() has already put the chain back on its derivation
+	// when that happens.
 	const bool hasGraph = m_graphActive;
-	const bool applied = wiring.isEmpty() || (m_graphActive && !m_patchDropped);
+	const bool applied = m_graphActive && !m_patchDropped;
 	if (!applied)
 	{
 		// Nothing is written: the previous wiring is rebuilt in place, so a
