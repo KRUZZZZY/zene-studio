@@ -374,7 +374,12 @@ void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume
 	// post-fader peaks, so a post-fader send meter reads them directly (see below).
 	channel.m_liveBakedPeakLeft.set(gainValues != nullptr ? s.postPeakL : peakL);
 	channel.m_liveBakedPeakRight.set(gainValues != nullptr ? s.postPeakR : peakR);
-	channel.m_livePostInsertsBaked.store(baked, std::memory_order_relaxed);
+	// cluster new-p15-129-port (round 3): the flag means "m_liveBakedPeak* holds the
+	// post-fader peak" - true when baked, and also when this period's fader was
+	// automated per sample (gainValues), so sendLevel reads the peaks directly
+	// instead of re-applying the scalar fader value. A static fader (gainValues ==
+	// nullptr, non-baked) keeps the scalar branch, bit-identical to before.
+	channel.m_livePostInsertsBaked.store(baked || gainValues != nullptr, std::memory_order_relaxed);
 	channel.m_prePeakLeft.raise(pre[0]);
 	channel.m_prePeakRight.raise(pre[1]);
 	channel.m_preMeterLeft.raise(pre[0]);

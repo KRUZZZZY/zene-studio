@@ -419,6 +419,65 @@ private slots:
 		QVERIFY2(c->m_clipped.load(), "clip light must latch from a per-sample peak over full scale");
 		c->m_volumeModel.setValue(1.f);
 	}
+
+	//! cluster new-p15-129-port (round 3): the post-fader SEND meter must consume the
+	//! per-sample post-fader peak too. `updateMeters` publishes it into
+	//! m_liveBakedPeak*, but `sendLevel` only reads those directly when
+	//! m_livePostInsertsBaked says the peaks are post-fader; with the flag storing only
+	//! the baked state, an automated non-baked channel fell through to the scalar
+	//! `m_volumeModel.value()` branch and read 0.05 x amount instead of 1.0 x amount.
+	//! The pre-fader control route must keep reading the pre-fader peak x amount.
+	void sendMeterFollowsPerSampleFaderAutomation()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* sender = channel(index);
+		QVERIFY(sender != nullptr);
+		sender->m_volumeModel.setValue(1.f);
+		// createChannelSend deduplicates by receiver (Mixer.cpp:1770), so the
+		// pre-fader control must name a different receiver than the post-fader route.
+		MixerRoute* postRoute = Engine::mixer()->createChannelSend(index, 0, 0.75f);
+		QVERIFY(postRoute != nullptr);
+		QVERIFY2(!postRoute->preFader(), "the fixture needs a post-fader route");
+		const int preIndex = Engine::mixer()->createChannel();
+		channel(preIndex)->m_muteModel.setValue(true);  // never summed into the master
+		MixerRoute* preRoute = Engine::mixer()->createChannelSend(index, preIndex, 0.75f, true);
+		QVERIFY(preRoute != nullptr);
+		QVERIFY(preRoute->preFader());
+		sender->m_muteModel.setValue(false);
+		run(QStringLiteral("mixer.clear_clips"));
+		partd::PeriodHarness harness(Engine::mixer());
+		const f_cnt_t fpp = harness.fpp();
+		QVERIFY(fpp >= 2);
+		AutomationRamp ramp;
+		QVERIFY(ramp.addKnot(0, 2.0f));
+		QVERIFY(ramp.addKnot(fpp - 1, 0.1f));
+		sender->m_volumeModel.publishAutomationRamp(ramp);
+		for (f_cnt_t f = 0; f < fpp; ++f)
+		{
+			harness.in()[f] = SampleFrame(0.5f, 0.4f);
+		}
+		harness.feed(index);
+		const std::vector<SampleFrame> masterOut = harness.render();
+		QVERIFY2(std::abs(masterOut.front()[0] - 0.75f) < 1e-4f,
+			qPrintable(QStringLiteral("master first frame %1, want 0.75 (1.0 x amount)").arg(masterOut.front()[0])));
+		QVERIFY2(std::abs(masterOut.back()[0] - 0.0375f) < 1e-4f,
+			qPrintable(QStringLiteral("master last frame %1, want 0.0375").arg(masterOut.back()[0])));
+		// Post-fader send meter: the per-sample post-fader peak (1.0 / 0.8) x amount.
+		const auto post = mixerstrip::sendLevel(*postRoute);
+		QVERIFY2(std::abs(post[0] - 0.75f) < 1e-4f,
+			qPrintable(QStringLiteral("post-fader send left %1, want 0.75 (per-sample 1.0 x 0.75)").arg(post[0])));
+		QVERIFY2(std::abs(post[1] - 0.6f) < 1e-4f,
+			qPrintable(QStringLiteral("post-fader send right %1, want 0.6 (per-sample 0.8 x 0.75)").arg(post[1])));
+		// Pre-fader control: the pre-fader peak (0.5 / 0.4) x amount, fader ignored.
+		const auto pre = mixerstrip::sendLevel(*preRoute);
+		QVERIFY2(std::abs(pre[0] - 0.375f) < 1e-4f,
+			qPrintable(QStringLiteral("pre-fader send left %1, want 0.375 (0.5 x 0.75)").arg(pre[0])));
+		QVERIFY2(std::abs(pre[1] - 0.3f) < 1e-4f,
+			qPrintable(QStringLiteral("pre-fader send right %1, want 0.3 (0.4 x 0.75)").arg(pre[1])));
+		sender->m_volumeModel.setValue(1.f);
+		Engine::mixer()->deleteChannelSend(preRoute);
+		Engine::mixer()->deleteChannelSend(postRoute);
+	}
 };
 
 QTEST_MAIN(StripMeterModeTest)
