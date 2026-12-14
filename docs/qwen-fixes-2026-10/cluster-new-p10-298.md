@@ -1,0 +1,134 @@
+FIXED
+
+## Verdict and evidence
+
+REAL, now FIXED. Before the fix the only cap was a post-download slice:
+`src/core/PortMappingUpnp.cpp` (pre-fix) read `reply->read(MaxDescriptionBytes)`
+in `onDescription`, `onAdded` and `onExternalAddress` after `finished`, while
+`fetchDescription()` and `soap()` attached no `readyRead` drain/count/abort, so
+Qt could buffer the whole reply. The RED run below proves it behaviourally:
+with a held-open oversized description the client waited for the 4 s transfer
+timeout and reported a generic read error instead of aborting at the cap.
+
+Fix (all in `src/core/PortMappingUpnp.cpp`, no header change):
+
+- `src/core/PortMappingUpnp.cpp:45` — unchanged cap `MaxDescriptionBytes = 256 * 1024`.
+- `src/core/PortMappingUpnp.cpp:70` `replyOversized()`, `:73` `appendBoundedChunk()`,
+  `:86` `drainBoundedReply()`, `:99` `attachBoundedReply()`, `:107` `boundedBody()` —
+  a `readyRead` drain reads 16 KiB chunks as they arrive into a bounded buffer
+  (stored as reply properties) and calls `reply->abort()` the moment the
+  cumulative count passes the cap. The oversized flag is set before `abort()`,
+  so a synchronous `finished` re-entering `boundedBody()` sees it and returns
+  immediately (no double-finish/delete). Counting actual arrived bytes covers
+  chunked replies; a Content-Length-only check would not.
+- Attach points covering every reply family: description GET
+  (`src/core/PortMappingUpnp.cpp:202`), the shared SOAP path used by
+  AddPortMapping and GetExternalIPAddress (`src/core/PortMappingUpnp.cpp:241`),
+  and the fire-and-forget DeletePortMapping POST (`src/core/PortMappingUpnp.cpp:124`).
+- `onDescription` (`src/core/PortMappingUpnp.cpp:213`) refuses an oversized
+  reply with a "too large" message instead of parsing the first 256 KiB;
+  the manual-redirect refusal below it is unchanged.
+- `onAdded` (`src/core/PortMappingUpnp.cpp:275` area) refuses an oversized
+  reply before the 725 permanent-lease retry, so a padded fault cannot trigger
+  a spurious re-add; the stale-generation branch
+  (`src/core/PortMappingUpnp.cpp:261`) also requires `!oversized` before
+  setting `m_mapped`, preserving the stop/restart behaviour.
+- `onExternalAddress` (`src/core/PortMappingUpnp.cpp:305` area) treats an
+  oversized lookup reply as a failed lookup only: the mapping already
+  succeeded, so it still finishes ok with no (untrusted, truncated) address,
+  matching the pre-existing error behaviour for this step.
+
+No audio-thread, undo, command, save-format or project behaviour is touched:
+this is network-reply handling on the GUI thread only, and replies at or
+under the existing 256 KiB cap parse exactly as before (all pre-existing
+UpnpMapperFakeRouterTest cases pass unchanged).
+
+## Regression test
+
+`oversizedRepliesAreAbortedWhileTheyArrive`
+(`tests/src/core/UpnpMapperFakeRouterTestParts1.h:141`, declared at
+`tests/src/core/UpnpMapperFakeRouterTest.cpp:394`): the fake router gains
+`Mode::OversizedDescription` and `Mode::OversizedAddReply`
+(`tests/src/core/UpnpMapperFakeRouterTest.cpp:86`). Each streams a valid reply
+padded to >256 KiB with Content-Length claiming still more, and deliberately
+holds the TCP socket open. The test asserts `finished(!ok)` with a "too
+large" message, that no `AddPortMapping` was sent for the oversized
+description (and no `GetExternalIPAddress` for the oversized Add reply), and
+that the client disconnected the held server socket. No sleeps: synchronisation
+is the existing QSignalSpy `finished` wait and `QTRY_VERIFY_WITH_TIMEOUT` on
+the socket-disconnect flag.
+
+## Commands and EXIT codes (logs in the run log folder)
+
+RED (test written first, no product change):
+
+- `cmake --build build --target UpnpMapperFakeRouterTest -j4 > .../logs/build-1.log 2>&1` — EXIT=0
+- `ctest -R '^UpnpMapperFakeRouterTest$' --output-on-failure > .../logs/test-red.log 2>&1` (from `build/tests`) — EXIT=8.
+  Failure: `'result.message.contains("too large")' returned FALSE. (the UPnP
+  router's description could not be read (Operation timed out))` — exactly the
+  unbounded-wait behaviour.
+
+GREEN:
+
+- `cmake --build build --target UpnpMapperFakeRouterTest -j4 > .../logs/build-2.log 2>&1` — EXIT=0
+- `ctest -R '^UpnpMapperFakeRouterTest$' --output-on-failure > .../logs/test-green.log 2>&1` — EXIT=0
+- `cmake --build build --target zene -j4 > .../logs/build-zene.log 2>&1` — EXIT=0
+- First family run failed only because `PortMappingCodecTest` /
+  `PortMappingOrchestratorTest` executables were not built yet (EXIT=8,
+  "Not Run"); after `cmake --build build --target PortMappingCodecTest PortMappingOrchestratorTest -j4`
+  (EXIT=0, `build-family.log`), `ctest -R 'PortMapping|UpnpMapper' --output-on-failure`
+  — EXIT=0 (`test-family2.log`, 3/3 passed).
+
+Procedure step 4b (prove the test catches the bug):
+
+- `git diff -- src/core/PortMappingUpnp.cpp include/PortMapping.h > .../logs/fix.patch` — EXIT=0
+- `git apply -R .../logs/fix.patch` — EXIT=0; rebuild — EXIT=0 (`build-red2.log`);
+  `ctest -R '^UpnpMapperFakeRouterTest$'` — EXIT=8 (`test-red4b.log`, must FAIL without fix: confirmed)
+- `git apply .../logs/fix.patch` — EXIT=0; rebuild test + `zene` — EXIT=0 (`build-green4b.log`);
+  `ctest -R '^UpnpMapperFakeRouterTest$'` — EXIT=0 (`test-green4b.log`, PASS with fix: confirmed)
+
+Gates:
+
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
+  — EXIT=0, RESULT: PASS (fork-sources, all-sources-reproduce,
+  no-upstream-regression, check-namespace, no-tautology, doc-figures,
+  complexity and file-length all PASS; `feature-check.log`).
+
+## Self-check
+
+`submit_check.py` RESULT: PASS (all rows PASS; its one EXIT=0 run is in
+`submit-check-1.log`). Answers to its ASK items, with evidence:
+
+- Regression test fails without / passes with the fix: procedure 4b above —
+  product patch reverted (`git apply -R .../logs/fix.patch`, EXIT=0), rebuild
+  EXIT=0, ctest EXIT=8 (`test-red4b.log`); patch re-applied (EXIT=0), rebuild
+  EXIT=0, ctest EXIT=0 (`test-green4b.log`). The initial RED run before any
+  product change also failed with EXIT=8 (`test-red.log`).
+- Deterministic, no sleeps/races: the fake router on 127.0.0.1
+  (the existing `UpnpMapper::setSearchEndpoint` test seam) streams a padded
+  reply and holds the socket open with Content-Length claiming more than was
+  sent, so completion can only come from the client's cumulative-bytes abort;
+  synchronisation is the existing QSignalSpy `finished` wait and
+  `QTRY_VERIFY_WITH_TIMEOUT` on the server socket's disconnect flag. No
+  wall-clock assertions.
+- Fix at the cause, siblings consistent: one bounded drain attached at the
+  three reply-creation sites (description GET, shared `soap()` used by
+  AddPortMapping/GetExternalIPAddress, DeletePortMapping POST); all three
+  finished-handlers plus the stale-Add generation branch consume the bounded
+  body/oversized flag. Generation checks, the manual-redirect refusal, the
+  725 retry and the stale-Add delete behaviour are preserved (existing
+  stale-add and permanent-lease tests pass unchanged).
+- No collateral damage: no saved-data, project, undo, command or audio-thread
+  surface changes; the 256 KiB cap is the pre-existing cap, now enforced
+  during transfer instead of after it, and the normal-path, refusal,
+  redirect, permanent-lease, stale-add and renewal cases in
+  UpnpMapperFakeRouterTest plus PortMappingCodecTest and
+  PortMappingOrchestratorTest all pass (EXIT=0, `test-family2.log`).
+  GetExternalIPAddress oversized replies keep the pre-existing "mapping ok,
+  address unknown" outcome rather than failing a succeeded mapping.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable — verdict is FIXED on a
+  REAL defect (evidence at the top).
+
+## Other findings
+
+None.

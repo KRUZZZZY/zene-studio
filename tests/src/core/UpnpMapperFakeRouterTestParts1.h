@@ -36,6 +36,7 @@ void UpnpMapperFakeRouterTest::init() {
 	m_router.requests.clear();
 	m_router.holdActions = false;
 	m_router.held.clear();
+	m_router.resetOversized();
 	m_gateway.silent = false;
 	m_gateway.requests.clear();
 }
@@ -136,6 +137,28 @@ void UpnpMapperFakeRouterTest::aRedirectedDescriptionIsRefusedNotFollowed() {
 	QVERIFY2(result.message.contains(QStringLiteral("redirected")), qPrintable(result.message));
 	QCOMPARE(m_router.count("/moved/rootDesc.xml"), 0);
 	QCOMPARE(m_router.count("AddPortMapping"), 0);
+}
+void UpnpMapperFakeRouterTest::oversizedRepliesAreAbortedWhileTheyArrive() {
+	m_router.mode = Mode::OversizedDescription;
+	{
+		UpnpMapper mapper;
+		const MappingResult result = map(mapper, 41747, 3600);
+		QVERIFY(!result.ok);
+		QVERIFY2(result.message.contains(QStringLiteral("too large")), qPrintable(result.message));
+		QCOMPARE(m_router.count("AddPortMapping"), 0);
+		QTRY_VERIFY_WITH_TIMEOUT(m_router.oversizedDisconnected, 5000);
+	}
+	m_router.resetOversized();
+	m_router.mode = Mode::OversizedAddReply;
+	{
+		UpnpMapper mapper;
+		const MappingResult result = map(mapper, 41748, 3600);
+		QVERIFY(!result.ok);
+		QVERIFY2(result.message.contains(QStringLiteral("too large")), qPrintable(result.message));
+		QCOMPARE(m_router.count("AddPortMapping"), 1);
+		QCOMPARE(m_router.count("GetExternalIPAddress"), 0);
+		QTRY_VERIFY_WITH_TIMEOUT(m_router.oversizedDisconnected, 5000);
+	}
 }
 void UpnpMapperFakeRouterTest::noRouterAtAllEndsTheSearchWithAPlainMessage() {
 	m_router.mode = Mode::Silent;

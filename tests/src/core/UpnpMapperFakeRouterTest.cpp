@@ -82,6 +82,8 @@ enum class Mode
 	DescriptionError,  //!< the description is an HTTP 500
 	Redirect,          //!< the description is a 302 to another URL on this machine
 	Silent,            //!< never answers the search
+	OversizedDescription, //!< the description streams past the cap and the socket is held open
+	OversizedAddReply,    //!< the AddPortMapping reply streams past the cap and the socket is held open
 };
 
 struct Recorded
@@ -121,6 +123,15 @@ public:
 	QList<Recorded> requests;
 	bool holdActions = false;  //!< when set, SOAP answers wait in `held` until releaseHeld() sends them
 	QList<HeldAction> held;
+	bool oversizedDisconnected = false;  //!< the client closed the held oversized socket
+	QPointer<QTcpSocket> oversizedSocket;
+
+	void resetOversized()
+	{
+		if (oversizedSocket) { oversizedSocket->disconnectFromHost(); }
+		oversizedSocket = nullptr;
+		oversizedDisconnected = false;
+	}
 
 	//! Sends the answer to a held action (by its index in arrival order); the action leaves `held`.
 	void releaseHeld(int index)
@@ -178,6 +189,7 @@ private slots:
 		while (QTcpSocket* socket = m_http.nextPendingConnection())
 		{
 			connect(socket, &QTcpSocket::readyRead, this, [this, socket] { onRequest(socket); });
+			connect(socket, &QTcpSocket::disconnected, this, [this, socket] { if (socket == oversizedSocket) { oversizedDisconnected = true; } });
 			connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
 		}
 	}
@@ -228,6 +240,19 @@ private:
 
 	void answer(QTcpSocket* socket, const Recorded& request)
 	{
+		const bool oversizedDescription = mode == Mode::OversizedDescription && request.requestLine.startsWith("GET");
+		const bool oversizedAdd = mode == Mode::OversizedAddReply && request.soapAction.contains("AddPortMapping");
+		if (oversizedDescription || oversizedAdd)
+		{
+			// A valid reply padded past 256 KiB, with Content-Length claiming still more and the socket
+			// held open: only a client that counts bytes as they arrive (and aborts) finishes promptly.
+			QByteArray body = oversizedDescription ? QByteArray(Description) : soapReply("AddPortMapping");
+			body += QByteArray(320 * 1024, 'x');
+			oversizedSocket = socket;
+			socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: "
+				+ QByteArray::number(body.size() + 262144) + "\r\nConnection: close\r\n\r\n" + body);
+			return;
+		}
 		if (mode == Mode::Redirect && request.requestLine.startsWith("GET /rootDesc.xml"))
 		{
 			socket->write("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" + QByteArray::number(m_http.serverPort())
@@ -365,6 +390,8 @@ private slots:
 	void aDeviceThatIsNotAGatewayAndAnUnreadableDescriptionAreRefusedPlainly();
 
 	void aRedirectedDescriptionIsRefusedNotFollowed();
+
+	void oversizedRepliesAreAbortedWhileTheyArrive();
 
 	void noRouterAtAllEndsTheSearchWithAPlainMessage();
 
