@@ -34,6 +34,14 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include <utility>
+
+extern "C"
+{
+#include <lua.h>
+#include <lauxlib.h>
+}
+
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ScriptCommandBridge.h"
@@ -63,6 +71,25 @@ bool hasTrackNamed(const QString& name)
 		if (track->name() == name) { return true; }
 	}
 	return false;
+}
+
+//! Field @a key of the table at the top of @a L, as (value, whether Lua holds it as an integer).
+std::pair<qint64, bool> tableInteger(lua_State* L, const char* key)
+{
+	lua_getfield(L, -1, key);
+	const bool isInteger = lua_isinteger(L, -1) != 0;
+	const auto value = static_cast<qint64>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
+	return {value, isInteger};
+}
+
+//! Whether field @a key of the table at the top of @a L is a Lua float rather than an integer.
+bool tableFieldIsFloat(lua_State* L, const char* key)
+{
+	lua_getfield(L, -1, key);
+	const bool isFloat = lua_isnumber(L, -1) != 0 && lua_isinteger(L, -1) == 0;
+	lua_pop(L, 1);
+	return isFloat;
 }
 
 } // namespace
@@ -105,6 +132,46 @@ private slots:
 			"print(tostring(#list.tracks > 0) .. ' ' .. type(list.tracks[1].id))\n"));
 		QCOMPARE(out, (QStringList{QStringLiteral("true trk-"), QStringLiteral("true string")}));
 		QVERIFY(hasTrackNamed(QStringLiteral("From Lua")));
+	}
+
+	void largeIntegerRepliesKeepTheirExactValue()
+	{
+		// BUG 8 (cluster new-p15-183): the reply conversion read every QJsonValue through
+		// toDouble(), which rounds a QJsonValue that holds an exact integer above 2^53 (Qt 6 keeps
+		// those bits); pushNumber()'s whole-number test then cannot recover them. This is the shape
+		// zene.command() pushes for a reply - the same pushJsonObject() ControllerScript uses.
+		lua_State* L = luaL_newstate();
+		QVERIFY(L != nullptr);
+		constexpr qint64 AboveTwoTo53 = 9007199254740993LL;	// 2^53 + 1, not a double
+		ScriptCommandBridge::pushJsonObject(L, QJsonObject{
+			{QStringLiteral("above"), QJsonValue(AboveTwoTo53)},
+			{QStringLiteral("below"), QJsonValue(-AboveTwoTo53)},
+			{QStringLiteral("whole"), QJsonValue(static_cast<qint64>(42))},
+			{QStringLiteral("fraction"), QJsonValue(0.5)},
+			{QStringLiteral("huge"), QJsonValue(1e300)}});
+		const auto above = tableInteger(L, "above");
+		const auto below = tableInteger(L, "below");
+		const auto whole = tableInteger(L, "whole");
+		const bool fractionIsFloat = tableFieldIsFloat(L, "fraction");
+		const bool hugeIsFloat = tableFieldIsFloat(L, "huge");
+		lua_close(L);
+
+		QVERIFY(whole.second);
+		QCOMPARE(whole.first, static_cast<qint64>(42));
+		QVERIFY(fractionIsFloat);
+		QVERIFY(hugeIsFloat);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+		// Qt 6 stores QJsonValue(qint64) with full precision (qjsonvalue.html, QJsonValue(qint64):
+		// "retains its full precision, as long as it is retrieved with toInteger()"); Qt 5.15's
+		// constructor documents the loss above 2^53 at construction time, before the bridge sees it.
+		QVERIFY(above.second);
+		QCOMPARE(above.first, AboveTwoTo53);
+		QVERIFY(below.second);
+		QCOMPARE(below.first, -AboveTwoTo53);
+#else
+		Q_UNUSED(above);
+		Q_UNUSED(below);
+#endif
 	}
 
 	void aFullCommandQueueReturnsATypedRefusal()
