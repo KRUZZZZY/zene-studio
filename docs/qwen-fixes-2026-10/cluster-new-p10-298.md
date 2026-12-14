@@ -146,6 +146,18 @@ count-and-abort over the 256 KiB cap at :45 retained as the hard cap):
   `Testing/` directory exists in the worktree (checked; tree clean apart
   from this round's test/report edits).
 
+Round 4 re-verification (same checkpoint text re-sent; numbered logs 21-29):
+baseline build/ctest EXIT=0 (`21-build-verify.log`, `22-test-verify.log`);
+targeted RED with only the `setReadBufferSize` line removed: build EXIT=0
+(`23-build-red-buffer4.log`), ctest from `build/tests` EXIT=8
+(`24-test-red-buffer4.log`, FAIL at the description-GET assert
+`UpnpMapperFakeRouterTestParts1.h:182`, Actual 0 vs Expected 16384, all
+other slots passed), line restored EXIT=0; full 4b patch revert: build
+EXIT=0 (`25-build-red-full4.log`), ctest EXIT=8 (`26-test-red-full4.log`),
+re-applied EXIT=0, rebuild incl. `zene` EXIT=0 (`27-build-green-full4.log`),
+family ctest EXIT=0 3/3 (`28-test-green-family4.log`); `feature_check.py`
+EXIT=0 PASS (`29-feature-check4.log`); no `Testing/` directory present.
+
 Gates:
 
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
@@ -188,6 +200,13 @@ Gates:
   address unknown" outcome rather than failing a succeeded mapping.
 - ALREADY-FIXED / FALSE-POSITIVE: not applicable — verdict is FIXED on a
   REAL defect (evidence at the top).
+- Round 4 re-verification: identical checkpoint re-sent; fresh targeted
+  RED (EXIT=8, description-GET assert, `24-test-red-buffer4.log`), fresh
+  full-revert RED (EXIT=8, `26-test-red-full4.log`), fresh GREEN family
+  (EXIT=0, `28-test-green-family4.log`), gates EXIT=0
+  (`29-feature-check4.log`), both buffer asserts present
+  (`UpnpMapperFakeRouterTestParts1.h:182` description, `:192` AddPortMapping),
+  no `Testing/` directory.
 - Round 3 additions: the buffer-size test now asserts the finite 16384
   buffer on the in-flight description GET reply as well as the held
   AddPortMapping reply (both via the single shared `attachBoundedReply()`);
