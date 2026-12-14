@@ -362,6 +362,62 @@ private slots:
 		QCOMPARE(rows.first().row(), 2);
 	}
 
+	// cluster new-p12-109: a canvas reselection must move the list's current cell to the newly selected row,
+	// or + / - (stepCurrent) would edit the note that was current before the reload, not the selected one.
+	void canvasReselectionMovesCurrentCellToTheNewNote()
+	{
+		m_panel->table()->selectionModel()->setCurrentIndex(m_panel->table()->model()->index(1, 3),
+			QItemSelectionModel::NoUpdate);
+		QVERIFY(invoke(QStringLiteral("note.select"), {{QStringLiteral("clip"), m_editor->clipId()},
+			{QStringLiteral("notes"), QJsonArray{control::noteIdOf(noteAt(m_clip, 192, 62))}}}).ok);
+		m_panel->reload();
+		QCOMPARE(m_panel->table()->currentIndex().row(), 2);
+		QCOMPARE(m_panel->table()->currentIndex().column(), 3);
+		m_panel->table()->setFocus();
+		QTest::keyClick(m_panel->table(), Qt::Key_Plus);
+		QCOMPARE(static_cast<int>(noteAt(m_clip, 192, 62)->getVolume()), 101);
+		QCOMPARE(static_cast<int>(noteAt(m_clip, 0, 64)->getVolume()), 100);
+	}
+
+	void canvasReselectionKeepsCurrentCellWhenItStaysSelected()
+	{
+		m_panel->table()->selectionModel()->setCurrentIndex(m_panel->table()->model()->index(1, 3),
+			QItemSelectionModel::NoUpdate);
+		QVERIFY(invoke(QStringLiteral("note.select"), {{QStringLiteral("clip"), m_editor->clipId()},
+			{QStringLiteral("notes"), QJsonArray{control::noteIdOf(noteAt(m_clip, 0, 64)),
+				control::noteIdOf(noteAt(m_clip, 192, 62))}}}).ok);
+		m_panel->reload();
+		QCOMPARE(m_panel->table()->currentIndex().row(), 1);
+		QCOMPARE(m_panel->table()->currentIndex().column(), 3);
+	}
+
+	void aClearedCanvasSelectionClearsTheCurrentCell()
+	{
+		m_panel->table()->selectionModel()->setCurrentIndex(m_panel->table()->model()->index(1, 3),
+			QItemSelectionModel::NoUpdate);
+		QVERIFY(invoke(QStringLiteral("note.select"), {{QStringLiteral("clip"), m_editor->clipId()},
+			{QStringLiteral("notes"), QJsonArray{}}}).ok);
+		m_panel->reload();
+		QVERIFY(!m_panel->table()->currentIndex().isValid());
+	}
+
+	void aNonTrackingListKeepsItsCurrentCellAcrossReload()
+	{
+		m_editor->setControllerLane(QStringLiteral("cc:7"));
+		const QJsonArray initial{QJsonObject{{QStringLiteral("tick"), 0}, {QStringLiteral("value"), 10}},
+			QJsonObject{{QStringLiteral("tick"), 12}, {QStringLiteral("value"), 100}}};
+		QVERIFY(invoke(QStringLiteral("clip.controllers_set"), {{QStringLiteral("clip"), m_editor->clipId()},
+			{QStringLiteral("lane"), QStringLiteral("cc:7")}, {QStringLiteral("points"), initial}}).ok);
+		ItemListPanel* points = ItemListPanel::open(m_editor, QStringLiteral("controller"),
+			[this](QObject* parent) { return itemlists::controllerPoints(m_editor, parent); });
+		QCOMPARE(points->table()->model()->rowCount(), 2);
+		points->table()->selectionModel()->setCurrentIndex(points->table()->model()->index(1, 1),
+			QItemSelectionModel::NoUpdate);
+		points->reload();
+		QCOMPARE(points->table()->currentIndex().row(), 1);
+		QCOMPARE(points->table()->currentIndex().column(), 1);
+	}
+
 	void ctrlClickClearsTheOnlySelectedRow()
 	{
 		QTableView* table = m_panel->table();

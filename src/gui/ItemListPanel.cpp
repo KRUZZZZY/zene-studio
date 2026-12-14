@@ -355,7 +355,11 @@ void ItemListPanel::restore(const QString& currentId, int currentColumn, const Q
 	for (const int row : rows) { selection.select(m_model->index(row, 0), m_model->index(row, std::max(0, m_model->columnCount() - 1))); }
 	m_table->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
 	const int found = rowOf(currentId);
-	const int currentRow = found >= 0 ? found : rows.isEmpty() ? -1 : rows.first();
+	// A tracked canvas selection outranks the pre-reload current cell: keep that cell only while it is still
+	// among the selected rows (or the source tracks no selection), else a selected row becomes current - so
+	// + / - and Insert act on what the canvas now has selected, not on the note that was current before.
+	const int currentRow = found >= 0 && (!m_source->tracksSelection() || rows.contains(found)) ? found
+		: rows.isEmpty() ? -1 : rows.first();
 	if (currentRow >= 0)
 	{
 		m_table->selectionModel()->setCurrentIndex(m_model->index(currentRow, std::min(currentColumn, m_model->columnCount() - 1)),
