@@ -32,6 +32,7 @@
 
 #include "ConfigManager.h"
 #include "ControlRegistry.h"
+#include "ControlResultCheck.h"
 #include "ControlEdit.h"
 #include "Engine.h"
 #include "ReversibilityTestSupport.h"
@@ -148,6 +149,14 @@ private slots:
 	//! refuse the add instead, and the refusal must leave no undo step behind - the
 	//! checkpoint is taken only for a track that can hold a clip.
 	void clipAddOnAFolderTrackIsRefusedWithoutAnUndoStep();
+
+	//! clip.delete's dry-run reply carries the whole clip state, so it carries
+	//! note_count too - null for an audio clip, which has no note list
+	//! (control::clipState). Its result schema declared that field as a bare
+	//! number, so the reply broke the very contract the command advertised, and
+	//! a checked dispatch turned the success into a Refused. clip.add declares the
+	//! same field nullable; clip.delete has to say the same.
+	void clipDeleteDeclaresItsNoteCountNullable();
 };
 
 #include "ControlEditCommandsTestParts1.h"
