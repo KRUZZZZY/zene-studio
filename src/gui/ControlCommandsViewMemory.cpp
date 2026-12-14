@@ -340,6 +340,35 @@ QJsonArray liveClipIds(const QJsonArray& ids)
 	return live;
 }
 
+//! The clips selection.save stores for @a raw: given ids are refused (InvalidArgs for a
+//! non-string item, NotFound naming one that names no clip); implicit ids - the selection as
+//! it is now - have the dead ones dropped (liveClipIds). False (with @a error) on a refusal.
+bool clipsForSave(bool given, const QJsonArray& raw, QJsonArray* clips, ControlResult* error)
+{
+	// The schema validator checks the array itself, but not its items; reject them before toString() can coerce one.
+	for (const QJsonValue& id : raw)
+	{
+		if (!id.isString())
+		{
+			*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("clips: every clip id must be a string"));
+			return false;
+		}
+	}
+	if (!given)
+	{
+		*clips = liveClipIds(raw);
+		return true;
+	}
+	QString unknown;
+	if (firstUnknownClip(raw, &unknown))
+	{
+		*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no clip '%1'").arg(unknown));
+		return false;
+	}
+	*clips = raw;
+	return true;
+}
+
 ControlResult saveSelection(const QJsonObject& args)
 {
 	QString name;
@@ -347,22 +376,9 @@ ControlResult saveSelection(const QJsonObject& args)
 	if (!namedOrRefuse(args, &name, &error)) { return error; }
 	const QJsonObject range = currentRange();
 	const bool given = args.contains(QStringLiteral("clips"));
-	QJsonArray clips = given ? args.value(QStringLiteral("clips")).toArray() : selectedClips();
-	// The schema validator checks the array itself, but not its items; reject them before toString() can coerce one.
-	for (const QJsonValue& id : clips)
-	{
-		if (!id.isString())
-		{
-			return ControlResult::failure(ControlErrorKind::InvalidArgs,
-				QStringLiteral("clips: every clip id must be a string"));
-		}
-	}
-	QString unknown;
-	if (given && firstUnknownClip(clips, &unknown))
-	{
-		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no clip '%1'").arg(unknown));
-	}
-	if (!given) { clips = liveClipIds(clips); }
+	QJsonArray clips;
+	ControlResult clipError;
+	if (!clipsForSave(given, given ? args.value(QStringLiteral("clips")).toArray() : selectedClips(), &clips, &clipError)) { return clipError; }
 	if (range.isEmpty() && clips.isEmpty())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("nothing is selected: select clips or a range first"));
