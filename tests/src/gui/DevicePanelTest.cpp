@@ -191,6 +191,20 @@ QString channelCaption(const QString& channel)
 }
 
 //! One track kind and the words its Inspector caption says (gui-1201: what a person reads, never a key).
+//! new-p23-120 (r2): captures the retired channel field's widget image before deleteLater runs.
+//! The retired section is hidden by retireSection, so the field itself is shown in its own
+//! top-level window here - its text is then readable in the screenshot, which is exactly
+//! what the unfixed sync would have overwritten. Returns an empty image when the field is gone.
+QImage retiredChannelFieldImage(QLineEdit* retired)
+{
+	if (retired == nullptr) { return QImage(); }
+	retired->setWindowFlag(Qt::Window, true);
+	retired->resize(500, 40);
+	retired->show();
+	QCoreApplication::processEvents();
+	return retired->grab().toImage();
+}
+
 struct KindCaption
 {
 	Track::Type type;
@@ -1791,6 +1805,12 @@ private slots:
 		mixerChannel->m_name = QStringLiteral("Renamed elsewhere");
 		inspector.rebuild();
 		QVERIFY(!retired.isNull());
+		// Capture before the assert so the unfixed build's overwritten field is recorded too (r2).
+		if (const QByteArray path = qgetenv("ZENE_RETIRED_FIELD_PNG"); !path.isEmpty())
+		{
+			QVERIFY(!retiredChannelFieldImage(retired).isNull());
+			QVERIFY2(retired->grab().save(QString::fromUtf8(path)), "the retired-field screenshot was not written");
+		}
 		QCOMPARE(retired->text(), QStringLiteral("Retired text"));
 		QCoreApplication::processEvents();
 		ShellSelection::instance()->setTrack(nullptr);

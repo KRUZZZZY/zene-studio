@@ -115,7 +115,7 @@ All logs under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-120.r1/logs/
   no-upstream-regression, check-namespace, no-tautology, doc-figures PASS;
   complexity and file-length PASS ("no new item in your files"). Base noted in
   output: `b0a1ed68b`.
-- GUI harness: `QT_QPA_PLATFORM=offscreen python3 drive_inspector.py
+- GUI harness (r1, retained for context): `QT_QPA_PLATFORM=offscreen python3 drive_inspector.py
   ./build/zene <logs>` EXIT=0 (`gui-drive-1.log`, `gui-drive-2.log`). First drive
   selected only a track; second drive selects channel `ch-1`
   (`window.select channel=ch-1` -> inspector sections `['channel']`), then the
@@ -124,8 +124,32 @@ All logs under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-120.r1/logs/
   through `window.select`'s synchronous `rebuild()`. Screenshot
   `logs/inspector-after-channel-retire.png` sha256
   `1db088001d13a71a459b86cc04f2c10cd3614aabb27082e637874673fcc59b7d` (opened and
-  checked this session: Inspector shows only TRACK "Keys" with Mute/Solo — no
-  stale channel section).
+  checked: Inspector shows only TRACK "Keys" with Mute/Solo — no stale channel
+  section). **Reviewer finding (r2): this visible state is identical with and
+  without the fix** (the retired section is hidden before deferred deletion),
+  so it does not demonstrate the changed behaviour. Superseded by the
+  distinguishing captures below.
+- Distinguishing GUI evidence (r2): the regression test now also captures the
+  retired field itself before `deleteLater` runs. `retireSection` hides the
+  section (`InspectorSections.cpp:113` — removeWidget/hide/deleteLater), so the
+  helper `retiredChannelFieldImage()` (`DevicePanelTest.cpp:194-207`) promotes
+  the retired `QLineEdit` to its own window, shows it, and grabs it; the PNG is
+  written only when `ZENE_RETIRED_FIELD_PNG` is set (capture runs before the
+  `QCOMPARE`, so the unfixed build records its overwritten field too).
+  - Fixed build: `ZENE_RETIRED_FIELD_PNG=.../retired-field-fixed2.png ctest
+    -R '^DevicePanelTest$'` EXIT=0 (`test-5.log`); image sha256
+    `dfc1ece89fe2b4e261602dd6c64a5cea6a09a32774c1ad28bce22da70e9c6aa9` —
+    opened and checked: field reads **"Retired text"**.
+  - Unfixed build (product change reverted via `fix.patch`): same command
+    EXIT=8 (`test-4.log`); image `retired-field-unfixed.png` sha256
+    `93151ec04c3bb57211fed3757500f12303f00274c647e833301f6f16a359cc58` —
+    opened and checked: field reads **"Renamed elsewhere"**.
+  - Plain run without the env var: EXIT=0 (`test-6.log`), so the capture seam
+    never affects the normal test.
+  - One intermediate capture attempt crashed (`test-1.log`, SIGSEGV in
+    `QWidget::grab` after reparenting to a stack host with a null window);
+    replaced by the promote-to-window approach above and re-verified RED/GREEN.
+  All r2 logs under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-120.r2/logs/`.
 
 ## Self-check
 Answers to `submit_check.py`'s ASK items (its first run also FAILed on
@@ -133,10 +157,12 @@ complexity — `NEW: ... retireSection@100-120 ... (CCN 11)` — fixed by the
 `clearIfRetired` helper form above; re-run below):
 
 - The regression test FAILS with the product change reverted and PASSES with it:
-  Yes. `git apply -R fix-full.patch` -> ctest EXIT=8 (`logs/test-revert-3.log`,
+  Yes. R1: `git apply -R fix-full.patch` -> ctest EXIT=8 (`logs/test-revert-3.log`,
   "Renamed elsewhere" vs "Retired text"); `git apply fix-full.patch` -> ctest
-  EXIT=0 (`logs/test-green-4.log`). Earlier inline-form round identical
-  (`test-revert-1.log` EXIT=8, `test-green-2.log` EXIT=0).
+  EXIT=0 (`logs/test-green-4.log`). R2 re-proven with the capture seam:
+  `git apply -R fix.patch` -> ctest EXIT=8 (`r2/logs/test-4.log`); `git apply
+  fix.patch` -> ctest EXIT=0 (`r2/logs/test-5.log`), plain run EXIT=0
+  (`r2/logs/test-6.log`).
 - Deterministic, no wall-clock/sleeps/races: Yes. The test holds the retired
   widget in a `QPointer` and deliberately does **not** call `processEvents()`
   between retire and assert (the seam is the pending `deleteLater` queue
@@ -166,12 +192,15 @@ complexity — `NEW: ... retireSection@100-120 ... (CCN 11)` — fixed by the
   file `src/gui/shell/InspectorSections.cpp` was already registered
   (feature_check fork-sources/all-sources-reproduce PASS, EXIT=0). Test file
   already listed in `tests/CMakeLists.txt`.
-- Screenshot: captured from the real app after driving channel->track retire
-  (`inspector-after-channel-retire.png`, sha256 above); opened and verified it
-  shows the post-retire Inspector state (TRACK/Keys only). Driver note: the
-  interaction was driven by `window.select` (the same synchronous-rebuild path
-  the bug needs), not by a direct widget call; the screenshot was taken after
-  the retire transition completed.
+- Screenshot (r2, distinguishing): the r1 main-window capture is retained but
+  no longer claimed as proof — by construction it looks identical fixed/unfixed
+  (hidden retired widget, `InspectorSections.cpp:113`). The proof captures are
+  the retired field's own grabs under `ZENE_RETIRED_FIELD_PNG` (see Distinguishing
+  GUI evidence): fixed = "Retired text", unfixed = "Renamed elsewhere", both
+  opened and read this session. The driven sequence is the test's synchronous
+  retire-then-rename-then-rebuild before `processEvents()` — exactly the
+  deferred-deletion interval `retireSection` creates — so the observable result
+  (the retired field's text) differs between the builds.
 - Gates: `feature_check.py` EXIT=0, RESULT: PASS (`gates-1.log`, `gates-3.log`).
 - `submit_check.py`: first run EXIT=1 with one FAIL (complexity CCN 11 on
   `retireSection`) — addressed by the helper refactor and re-proven above
