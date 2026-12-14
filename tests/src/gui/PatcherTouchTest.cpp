@@ -273,13 +273,40 @@ private slots:
 		QVERIFY(sameAsAgent());
 	}
 
+	//! The advertised target is a SQUARE: a press at its corner - 20 px right and 20 px up from
+	//! the port centre, inside the 44 x 44 target but outside any circle of that size - still
+	//! starts the drag, and a release at the other target's corner still lands the cable.
+	void aTouchDragFromTheCornerOfAPortTargetConnects()
+	{
+		freshChain(3);
+		setTouchWorkspace(true);
+		QCOMPARE(canvas()->graph().edges.size(), 3);
+
+		const QPointF from = canvas()->outputPort(0) + QPointF(20, -20);
+		const QPointF to = canvas()->inputPort(2) + QPointF(-20, 20);
+		QVERIFY2(canvas()->portTouchTarget(true, 0, 0).contains(from), "the press is inside the advertised square");
+		QVERIFY2(canvas()->portTouchTarget(false, 2, 0).contains(to), "the release is inside the advertised square");
+		QVERIFY2(touchDrag(from, to), "the corner touch drag was not delivered");
+		QCOMPARE(canvas()->graph().edges.size(), 4);
+		QVERIFY(canvas()->graph().indexOfEdge(PatcherEdge{QStringLiteral("input"), 0, QStringLiteral("effect:1"), 0}) >= 0);
+		QVERIFY(sameAsAgent());
+	}
+
 	//! Connections the graph cannot take are refused by the same validation the mouse path
 	//! hits: a cycle back to the start, a node wired to itself, a release over nothing.
-	//! Nothing is written and every existing cable stays.
+	//! Nothing is written and every existing cable stays. A completed valid drag first proves
+	//! the refusal is the validation, not a dead gesture path.
 	void anInvalidTouchConnectionIsRefusedAndExistingWiresStay()
 	{
 		freshChain(3);
 		setTouchWorkspace(true);
+
+		// Positive control: the same drag shape with a graph-legal target DOES connect.
+		QVERIFY(touchDrag(canvas()->outputPort(0), canvas()->inputPort(2)));
+		QCOMPARE(canvas()->graph().edges.size(), 4);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		canvas()->refresh();
+
 		const QJsonArray before = canvas()->graph().edgesJson();
 		QCOMPARE(before.size(), 3);
 
@@ -327,12 +354,23 @@ private slots:
 
 	//! A TouchCancel mid-gesture aborts it: no cable is drawn in, no node moves, and the
 	//! existing wiring is untouched - for a cable drag and for an armed node drag alike.
+	//! Each cancelled gesture is first completed successfully (then undone), so "nothing
+	//! changed" afterwards proves the cancel, not a gesture that never started.
 	void aTouchCancelAbortsTheGestureAndLeavesEverythingIntact()
 	{
 		freshChain(3);
 		setTouchWorkspace(true);
 		const QJsonArray before = canvas()->graph().edgesJson();
 		Effect* last = m_chain->effects()[2];
+
+		// Positive control: the cable drag completes when the finger simply lifts.
+		QVERIFY(touchPress(canvas()->outputPort(0)));
+		QVERIFY(touchMove(canvas()->inputPort(2)));
+		QVERIFY(touchRelease(canvas()->inputPort(2)));
+		QCOMPARE(canvas()->graph().edges.size(), 4);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		canvas()->refresh();
+		QCOMPARE(canvas()->graph().edgesJson(), before);
 
 		// Cable drag, cancelled over the would-be target.
 		QVERIFY(touchPress(canvas()->outputPort(0)));
@@ -342,6 +380,15 @@ private slots:
 		QCOMPARE(canvas()->graph().edgesJson(), before);
 		QVERIFY(sameAsAgent());
 
+		// Positive control: the armed node drag completes on lift alone.
+		QVERIFY(touchPress(canvas()->nodeRect(3).center()));
+		QTest::qWait(650);
+		QVERIFY(touchMove(canvas()->nodeRect(1).center()));
+		QVERIFY(touchRelease(canvas()->nodeRect(1).center()));
+		QCOMPARE(m_chain->effects()[0], last);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(m_chain->effects()[2], last);
+
 		// Node drag, armed by a long press and then cancelled.
 		QVERIFY(touchPress(canvas()->nodeRect(3).center()));
 		QTest::qWait(650);
@@ -350,6 +397,28 @@ private slots:
 		QVERIFY(touchRelease(canvas()->nodeRect(1).center()));
 		QCOMPARE(m_chain->effects()[2], last);
 		QCOMPARE(canvas()->graph().edgesJson(), before);
+		QVERIFY(sameAsAgent());
+	}
+
+	//! The mouse keeps its own hit test in the touch workspace: a press 18 px inside a node
+	//! from its output port - outside the mouse's 10 px port radius, inside the finger's
+	//! target - still grabs the NODE for reordering, exactly as before Q050-443. The wide
+	//! square is a finger's target only; it must not swallow the mouse.
+	void aMousePressNearAnOutputPortStillDragsTheNode()
+	{
+		freshChain(3);
+		setTouchWorkspace(true);
+		Effect* last = m_chain->effects()[2];
+
+		const QPointF nearOutput = canvas()->outputPort(3) + QPointF(-18, 0);
+		QVERIFY(canvas()->nodeRect(3).contains(nearOutput));
+		QVERIFY2(canvas()->portTouchTarget(true, 3, 0).contains(nearOutput),
+			"the press is inside the finger target - the mouse must still win the node");
+		QTest::mousePress(canvas(), Qt::LeftButton, Qt::NoModifier, nearOutput.toPoint());
+		QTest::mouseMove(canvas(), canvas()->nodeRect(1).center().toPoint());
+		QTest::mouseRelease(canvas(), Qt::LeftButton, Qt::NoModifier, canvas()->nodeRect(1).center().toPoint());
+		QCOMPARE(m_chain->effects()[0], last);
+		QCOMPARE(canvas()->graph().edges.size(), 3);  // no cable was started
 		QVERIFY(sameAsAgent());
 	}
 

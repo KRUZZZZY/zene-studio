@@ -151,12 +151,11 @@ int PatcherCanvas::nodeAt(const QPointF& point) const
 
 int PatcherCanvas::outputPortAt(const QPointF& point, int* port) const
 {
-	const double grab = portGrabRadius();
 	for (int i = 0; i < m_graph.nodes.size(); ++i)
 	{
 		for (int p = 0; p < m_graph.nodes.at(i).outputs; ++p)
 		{
-			if (QLineF(point, outputPort(i, p)).length() <= grab) { *port = p; return i; }
+			if (QLineF(point, outputPort(i, p)).length() <= PortGrab) { *port = p; return i; }
 		}
 	}
 	return -1;
@@ -164,12 +163,11 @@ int PatcherCanvas::outputPortAt(const QPointF& point, int* port) const
 
 int PatcherCanvas::inputPortAt(const QPointF& point, int* port) const
 {
-	const double grab = portGrabRadius();
 	for (int i = 1; i < m_graph.nodes.size(); ++i)  // the chain's input node takes no cable
 	{
 		for (int p = 0; p < m_graph.nodes.at(i).inputs; ++p)
 		{
-			if (QLineF(point, inputPort(i, p)).length() <= grab) { *port = p; return i; }
+			if (QLineF(point, inputPort(i, p)).length() <= PortGrab) { *port = p; return i; }
 		}
 	}
 	return -1;
@@ -354,10 +352,10 @@ void PatcherCanvas::mouseMoveEvent(QMouseEvent* event)
 	if (m_drag != Drag::None) { update(); }
 }
 
-void PatcherCanvas::finishCable(const QPointF& point)
+void PatcherCanvas::finishCable(const QPointF& point, bool touch)
 {
 	int port = 0;
-	const int target = inputPortAt(point, &port);
+	const int target = touch ? inputPortInTouchTarget(point, &port) : inputPortAt(point, &port);
 	const int source = m_graph.indexOfNode(m_cableSource);
 	if (target < 0 || source < 0 || !m_graph.editable) { return; }
 	PatcherEdge edge;
@@ -379,7 +377,7 @@ void PatcherCanvas::mouseReleaseEvent(QMouseEvent* event)
 {
 	const Drag drag = m_drag;
 	m_drag = Drag::None;
-	if (event->button() == Qt::LeftButton && drag == Drag::Cable) { finishCable(QPointF(event->pos())); }
+	if (event->button() == Qt::LeftButton && drag == Drag::Cable) { finishCable(QPointF(event->pos()), false); }
 	else if (event->button() == Qt::LeftButton && drag == Drag::Node) { finishNodeDrag(QPointF(event->pos())); }
 	update();
 }

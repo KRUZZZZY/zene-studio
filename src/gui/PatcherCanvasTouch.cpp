@@ -52,7 +52,9 @@ const QList<QEventPoint>& touchPointsOf(const QTouchEvent* event) { return event
 #else
 QPointF touchPointPos(const QWidget* widget, const QTouchEvent::TouchPoint& point)
 {
-	return widget->mapFromGlobal(point.screenPos());
+	// Qt 5.15's QWidget::mapFromGlobal takes a QPoint (unlike Qt 6's QPointF overload), and
+	// screenPos() is a QPointF: round it to the nearest pixel through toPoint() (Q050-443 r2).
+	return widget->mapFromGlobal(point.screenPos().toPoint());
 }
 const QList<QTouchEvent::TouchPoint>& touchPointsOf(const QTouchEvent* event) { return event->touchPoints(); }
 #endif
@@ -61,19 +63,43 @@ const QList<QTouchEvent::TouchPoint>& touchPointsOf(const QTouchEvent* event) { 
 
 QRectF PatcherCanvas::portTouchTarget(bool output, int node, int port) const
 {
-	const double side = portGrabRadius() * 2;
+	const double side = portTargetSide();
 	const QPointF centre = output ? outputPort(node, port) : inputPort(node, port);
 	const double half = side / 2;
 	return QRectF(centre.x() - half, centre.y() - half, side, side);
 }
 
-double PatcherCanvas::portGrabRadius() const
+double PatcherCanvas::portTargetSide() const
 {
-	// The touch workspace holds every target to its 44 px side (Q050-235); the standard
-	// workspace keeps the small mouse target the mouse path has always had.
+	// The touch workspace holds every finger target to its 44 px side (Q050-235); the standard
+	// workspace keeps the small mouse-sized square. Re-read per press, so it follows the workspace.
 	return tokens::touchWorkspace()
-		? 0.5 * static_cast<double>(std::max(appearance::touchTargetSide, tokens::tapTargetSize()))
-		: PortGrab;
+		? static_cast<double>(std::max(appearance::touchTargetSide, tokens::tapTargetSize()))
+		: 2 * PortGrab;
+}
+
+int PatcherCanvas::outputPortInTouchTarget(const QPointF& point, int* port) const
+{
+	for (int i = 0; i < m_graph.nodes.size(); ++i)
+	{
+		for (int p = 0; p < m_graph.nodes.at(i).outputs; ++p)
+		{
+			if (portTouchTarget(true, i, p).contains(point)) { *port = p; return i; }
+		}
+	}
+	return -1;
+}
+
+int PatcherCanvas::inputPortInTouchTarget(const QPointF& point, int* port) const
+{
+	for (int i = 1; i < m_graph.nodes.size(); ++i)  // the chain's input node takes no cable
+	{
+		for (int p = 0; p < m_graph.nodes.at(i).inputs; ++p)
+		{
+			if (portTouchTarget(false, i, p).contains(point)) { *port = p; return i; }
+		}
+	}
+	return -1;
 }
 
 int PatcherCanvas::edgeAt(const QPointF& point, double grab) const
@@ -168,7 +194,7 @@ bool PatcherCanvas::touchBegin(QTouchEvent* event)
 	m_nodeArmed = false;
 
 	int port = 0;
-	if (const int source = outputPortAt(m_pressed, &port); source >= 0)
+	if (const int source = outputPortInTouchTarget(m_pressed, &port); source >= 0)
 	{
 		beginCable(m_graph.nodes.at(source).ref, port);
 	}
@@ -225,7 +251,7 @@ bool PatcherCanvas::touchEnd(QTouchEvent* event)
 	const bool wasNode = drag == Drag::Node;
 	const bool armed = m_nodeArmed;
 	resetTouch();
-	if (drag == Drag::Cable) { finishCable(m_cursor); }
+	if (drag == Drag::Cable) { finishCable(m_cursor, true); }
 	else if (wasNode && armed) { finishNodeDrag(m_cursor); }
 	update();
 	event->accept();

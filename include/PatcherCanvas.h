@@ -63,8 +63,9 @@ public:
 	QRectF nodeRect(int node) const;
 	QPointF outputPort(int node, int port = 0) const;
 	QPointF inputPort(int node, int port = 0) const;
-	//! The square a finger (or the mouse, in the standard workspace) aims at: a port's centre with the side the
-	//! workspace in force demands - at least 44 px in the touch workspace, the small mouse target otherwise.
+	//! The square a finger aims at: a port's centre with the side the workspace in force demands - at least
+	//! 44 px in the touch workspace, the small mouse-sized square otherwise. The mouse hit test is the
+	//! circular radius of the mouse path and does not widen with the workspace.
 	QRectF portTouchTarget(bool output, int node, int port) const;
 	//! The point of cable \a edge nearest to its middle, where a click lands on it.
 	QPointF cableMiddle(int edge) const;
@@ -104,11 +105,17 @@ private:
 	int nodeAt(const QPointF& point) const;
 	int outputPortAt(const QPointF& point, int* port) const;
 	int inputPortAt(const QPointF& point, int* port) const;
+	//! The touch workspace's square port targets (portTouchTarget), for a finger only; the mouse keeps
+	//! the small circular radius above in every workspace (Q050-443 round 2).
+	int outputPortInTouchTarget(const QPointF& point, int* port) const;
+	int inputPortInTouchTarget(const QPointF& point, int* port) const;
 	int edgeAt(const QPointF& point) const;
 	int edgeAt(const QPointF& point, double grab) const;
 	QPointF cablePoint(const PatcherEdge& edge, double t) const;
 	void beginCable(const QString& sourceRef, int sourcePort);
-	void finishCable(const QPointF& point);
+	//! Land a dragged cable at \a point: the finger releases onto the square touch target, the mouse
+	//! onto its small circular radius - the same hit test that started the drag (Q050-443 round 2).
+	void finishCable(const QPointF& point, bool touch);
 	void finishNodeDrag(const QPointF& point);
 	void applyWiring(const PatcherGraph& wiring);
 	bool dispatch(const QString& command, const QJsonObject& args);
@@ -124,9 +131,9 @@ private:
 	void resetTouch();
 	void updateButtons();
 	QPointF touchPosition(const QTouchEvent* event) const;
-	//! The side of a port's hit target now: the workspace's touch minimum in the touch workspace,
-	//! the small mouse-sized target otherwise (re-read each press, so it follows the workspace in force).
-	double portGrabRadius() const;
+	//! The side of a port's square finger target now: the workspace's touch minimum in the touch workspace,
+	//! the small mouse-sized square otherwise (re-read each press, so it follows the workspace in force).
+	double portTargetSide() const;
 
 	QString m_target;
 	PatcherGraph m_graph;
