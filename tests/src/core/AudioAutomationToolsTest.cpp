@@ -200,6 +200,18 @@ private slots:
 		QCOMPARE(clip->clipEdits().speedTo, 400);
 	}
 
+	void representableSpeedArgumentsStillClamp()
+	{
+		SampleClip* clip = aClip(m_track, 8640);
+		const QString id = control::clipIdOf(clip);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), 401},
+			{QStringLiteral("to"), 24}, {QStringLiteral("fade_in"), -1}, {QStringLiteral("fade_out"), -1}}).ok);
+		QCOMPARE(clip->clipEdits().speedFrom, 400);
+		QCOMPARE(clip->clipEdits().speedTo, 25);
+		QCOMPARE(clip->clipEdits().speedInTicks, 0);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+	}
+
 	void theFadeCurve()
 	{
 		SampleClip* clip = aClip(m_track, 3840);

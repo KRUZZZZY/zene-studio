@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <QJsonArray>
@@ -196,10 +197,10 @@ void registerSampleToolCommands(ControlRegistry& registry)
 	// Bounded like every sibling integer argument: an unbounded integerProperty lets a
 	// whole number past INT_MAX through the schema, where QJsonValue::toInt(default)
 	// answers the CURRENT value - the call looks like it worked and did nothing.
-	speedArgs.insert(QStringLiteral("from"), integerProperty(25, 400));
-	speedArgs.insert(QStringLiteral("to"), integerProperty(25, 400));
-	speedArgs.insert(QStringLiteral("fade_in"), tickProperty());
-	speedArgs.insert(QStringLiteral("fade_out"), tickProperty());
+	for (const char* key : {"from", "to", "fade_in", "fade_out"})
+	{
+		speedArgs.insert(QLatin1String(key), integerProperty(std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+	}
 	add(registry, "clip.speed", QStringLiteral("An audio clip's speed, the pitch going with it (a tape): it ramps from 'from' to 'to' "
 		"percent (25..400; 'to' follows 'from' when only 'from' is given - a fixed varispeed) across the clip, rises from "
 		"nothing over the first 'fade_in' ticks (a tape start) and falls to nothing over the last 'fade_out' ticks (a tape "

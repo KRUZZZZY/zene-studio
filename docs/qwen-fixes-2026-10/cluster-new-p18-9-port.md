@@ -2,6 +2,11 @@ FIXED
 
 # Cluster new-p18-9-port — large speed arguments silently became the current value
 
+**QA correction:** The later QA fix bounds all four arguments to the full `int`
+range, preserving the handler's previous clamping of representable inputs. The
+descriptions below of the original 25..400 and nonnegative schema bounds record
+the initial implementation and are superseded by that correction.
+
 ## Decision: REAL
 
 The finding is true on this branch at the `clip.speed` handler.
