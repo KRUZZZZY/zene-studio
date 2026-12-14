@@ -17,6 +17,7 @@
 
 #include "asio/detail/config.hpp"
 #include "asio/cancellation_signal.hpp"
+#include <stdexcept>
 #include "asio/detail/thread_context.hpp"
 #include "asio/detail/thread_info_base.hpp"
 
@@ -53,6 +54,13 @@ void cancellation_slot::clear()
 std::pair<void*, std::size_t> cancellation_slot::prepare_memory(
     std::size_t size, std::size_t align)
 {
+  // Defence in depth: emplace() already refuses a disconnected slot before
+  // calling here, so this only fires if a future caller bypasses emplace().
+  // The upstream code guarded this with assert(handler_) alone, which
+  // vanished in release builds and dereferenced null at `*handler_` below.
+  if (!handler_)
+    throw std::logic_error(
+        "asio::cancellation_slot::prepare_memory on a disconnected slot");
   assert(handler_);
   std::pair<void*, std::size_t> mem;
   if (*handler_)
