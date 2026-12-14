@@ -3862,6 +3862,7 @@ tests/src/plugins/SidInstrument.cpp
 tests/src/plugins/SlicerTSliceDetectionTest.cpp
 tests/src/plugins/SlicerTWaveformTest.cpp
 tests/src/plugins/SlicerTZoomTest.cpp
+tests/src/plugins/StereoMatrixControlsTest.cpp
 tests/src/plugins/SyntheticAudioPlugin.cpp
 tests/src/plugins/TripleOscillatorUserWaveTest.cpp
 tests/src/plugins/VestigeMidiHandoffTest.cpp
