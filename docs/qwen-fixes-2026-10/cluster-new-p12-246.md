@@ -94,6 +94,58 @@ Exhaustion/reconfiguration matrix: empty queue (covered), full queue
 - Registration: three lines appended to `tests/upstream-modifications.txt`
   (one per changed inherited file; already-registered files, no new file).
 
+## Self-check
+
+- **Regression test fails without the fix, passes with it (exit codes).**
+  Without the product change (procedure 4b reversal: `git apply -R
+  .../logs/fix.patch`, rebuild EXIT=0): `ctest -R 'ScriptEngineTest'
+  --output-on-failure` -> `test-5-reversed.log`, EXIT=8, with
+  `FAIL! : ScriptEngineTest::testProcessCommandsCountsCommandsAppliedWhileDraining()
+  Actual (engine->processCommands()): 1, Expected (2)` at
+  `tests/src/core/ScriptEngineTest.cpp:808`. With the fix re-applied
+  (`git apply .../logs/fix.patch` EXIT=0, rebuild EXIT=0):
+  `testProcessCommandsCountsCommandsAppliedWhileDraining` PASS and
+  `testProcessCommandsOnAnEmptyQueueReportsZero` PASS (`test-6.log`; ctest
+  EXIT=8 solely from the pre-existing unrelated plugin-load failure, present
+  in both states). `QSignalSpy` on `commandsApplied` asserts the signal
+  carries the same count (2) as the return value.
+
+- **Deterministic: no wall-clock timing, sleeps or races.** The seam is
+  `Track::nameChanged()`: `Track::setName()` (`src/core/Track.cpp:1898-1911`)
+  emits it synchronously while the rename command is being applied inside
+  `drain()`. A one-shot slot connected to it calls `ScriptEngine::enqueue()`
+  from the same thread, replaying the producer-during-drain interleaving
+  exactly. No threads are started, no timers, no sleeps; the enqueue happens
+  deterministically between two `drain()` iterations.
+
+- **Fix at the cause, complete; every caller and sibling checked.**
+  `applyCommands()` now returns `m_commands.drain(...)`'s count
+  (`src/core/ScriptEngine.cpp:466-471` after the fix; declaration
+  `include/ScriptEngine.h:576-580`). `processCommands()`
+  (`src/core/ScriptEngine.cpp:452-463`) returns and signals that count; the
+  `pending()` before/after delta is gone. Sibling callers checked by search:
+  the run pump (`src/core/ScriptEngine.cpp:425`), `flushCommandsForRead()`
+  (`src/core/ScriptEngine.cpp:752`) and `requestApply()`
+  (`src/core/ScriptEngineAsync.cpp:164`) all ignore the result and are
+  unaffected. The `commandsApplied` signal (emitted only from
+  `processCommands()`, `include/ScriptEngine.h:536`) now carries the true
+  count. `processCommands()` has no production caller reading its value
+  (only the auto-apply call in `runOnWorker` and tests); `audioThreadTick()`
+  (`src/core/ScriptEngine.cpp:634-638`) still only observes `pending()` and
+  is untouched. Verified by 5/5 sibling test families passing (EXIT=0,
+  `test-4.log`).
+
+- **No collateral damage.** Only the reported number (return value and
+  signal payload) changes; every queued command is still applied exactly
+  once in queue order, undojournal/save behaviour is untouched, no limit or
+  check was added, and no control command was added (the
+  ControlCommandsSnapshot surface is unchanged). Old projects load as
+  before: nothing in the save/load path changed. The full `ScriptEngineTest`
+  suite passes apart from the pre-existing environment failure below.
+
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - verdict is
+  FIXED on a REAL defect, evidenced above by file:line and the RED run.
+
 ## Other findings
 
 - `ScriptEngineTest::testInstrumentParameterReadWrite` fails in this
