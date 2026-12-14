@@ -42,170 +42,124 @@ which the finding's fix line requires ("Record and expose installation
 failures so callers can identify cells that were not published"). Round 2
 adds identification; the count test from round 1 is kept unchanged.
 
-## Fix (round 2: identification)
-
-Three parts, all following precedents already in this engine:
+## Fix (identification; round 3 replaces the slot storage)
 
 1. **Audio thread records each refused cell.** `applyCommand()`'s Content
-   branch (`src/core/SessionScheduler.cpp:373-392`) now calls
+   branch (`src/core/SessionScheduler.cpp:373-392`) calls
    `noteRefusedContentCell()` on refusal and `noteContentInstalled()` on any
-   successful install (first entry, replacement, or empty publish).
-   `noteRefusedContentCell`/`noteContentInstalled`/
-   `clearRefusedContentCells` (bodies in `src/core/SessionPlayback.cpp`,
-   beside `applySlotContent`) write a fixed 128-slot ring
-   (`MaxRefusedContentCells`, `include/SessionScheduler.h`): bounded stores
-   into fixed storage — no allocation, no lock, no log on the audio thread,
-   the same shape as `publishColumns()`' per-period batch publish
-   (`src/core/SessionSceneFollow.cpp:325`) and the arrangement ring. A cell
-   refused twice keeps its newest pattern (in-place update); a cell that
-   later installs is removed from the ring (swap-remove, the content table's
-   own give-back shape at `src/core/SessionPlayback.cpp:52-62`); the ring
-   overwrites its oldest entry when full, so a flood cannot grow it. A
-   project change clears it beside `m_slotContent.clear()`
-   (`src/core/SessionFollow.cpp`, `clearRefusedContentCells()`), so last
-   project's refusals never name cells of the next one.
+   successful install (first entry, replacement, empty publish). Bodies are
+   in `src/core/SessionPlayback.cpp` beside `applySlotContent`.
+   Storage (`include/SessionScheduler.h`, `m_refusedContent`): 128 slots
+   (`MaxRefusedContentCells`), each ONE `std::atomic<std::uint64_t>` packing
+   `valid(1) | track(15) | scene(16) | pattern(32)`; 0 is empty, so cell
+   (0,0) is representable. Audio-thread-only bookkeeping is a parallel plain
+   `uint32` stamp array (`m_refusedStamp`) and a clock (`m_refusedClock`):
+   a refusal updates the cell's own slot in place (dedupe by track/scene),
+   else takes the first empty slot, else evicts the smallest stamp. A
+   successful install stores 0 in the cell's slot (no swap, no next/count).
+   `reset` zeroes every slot (`clearRefusedContentCells()`, called beside
+   `m_slotContent.clear()` in `src/core/SessionFollow.cpp`). No allocation,
+   lock, wait or log: bounded scans of fixed arrays and one release store.
 
-2. **Model thread reads a snapshot.** `SessionScheduler::refusedContentCells()`
-   (declared in `include/SessionScheduler.h`, body in
-   `src/core/SessionPlayback.cpp`) returns the ring as a `QList` of
-   `{track, scene, patternId}`, oldest first. Each slot carries
-   `track|scene` in one plain word written only by the audio thread and
-   `patternId` in one atomic; the reader brackets the pair (seqlock-lite:
-   writer stores pattern first, then address; reader re-checks the address)
-   so it can never pair one cell's coordinates with another's pattern — a
-   changed bracket skips the slot rather than naming it wrong. Race
-   reasoning (TSan does not run on this box): the audio thread is the ring's
-   only writer and owns the count/next bookkeeping; the model thread reads
-   counts and slots relaxed. The worst observable race is a refusal cleared
-   by a concurrent install appearing stale for one snapshot, or a slot
-   skipped mid-rewrite — never a fabricated cell. This mirrors the existing
-   `m_columnStates`/`m_lastStartLine` publication pattern (relaxed atomics,
-   "any thread" documented in the header).
+2. **Model thread reads a snapshot.** `refusedContentCells()` scans all 128
+   slots in slot-index order with one acquire load each and builds the
+   `QList` of `{track, scene, patternId}` on the model thread. A slot is one
+   word, so an entry's track, scene and pattern always belong together; there
+   is no shared count to race on. Race reasoning (TSan does not run on this
+   box): the audio thread is the only writer; a reader sees each slot either
+   before or after a write, never half of one. The worst case is a snapshot
+   that misses a refusal that lands mid-scan. The header documents slot-index
+   order (not refusal order) and overflow: beyond 128 distinct refused cells
+   the stalest is evicted, so the list keeps the newest 128 and
+   `droppedCommands()` still counts every refusal. A track outside 0..32767
+   or scene outside 0..65535 cannot be packed (the grid clamps at 256 x 512,
+   `src/core/SessionModelPrivate.h:203-204`): counted, not listed.
 
-3. **Exposed through the existing caller path.** `launchState()` in
-   `src/core/ControlCommandsSessionShared.h:397` — the function that already
-   reports `dropped_commands` — now also emits `unpublished_cells`: an array
-   of `{track, scene, pattern}` objects beside the count.
-   `launchState()` is what `session.state`-style answers carry
-   (`src/core/ControlCommandsSession.cpp:293`), and its own contract is
-   "every field comes from an atomic that is safe to read from the model
-   thread" — now true of the new field as well. No new control command (the
-   ControlCommandsSnapshot canary is untouched); no serialization change;
-   `dropped_commands` semantics unchanged.
+3. **Exposed through the existing caller path.** `launchState()`
+   (`src/core/ControlCommandsSessionShared.h`, unchanged this round) emits
+   `unpublished_cells`, an array of `{track, scene, pattern}`, beside
+   `dropped_commands`. No new control command, no serialization change.
 
 Siblings checked for the same discarded-result pattern: Follow plans counted
 (`SessionScheduler.cpp:365`), scene plans counted
-(`SessionSceneFollow.cpp:172`), press `claimSlot` failure counted (`:391`),
-`applyJump`'s boolean is a handled/not-handled discriminator consumed by
-`applySceneCommand` (`SessionSceneFollow.cpp:164`), not a refusal. Round 1
-made the Content path count like its siblings; round 2 makes it identify
-like the finding requires. The model-thread publisher
-(`publishSessionSlotContent`, `src/core/SessionPlayback.cpp:244`) keeps
-counting queued cells per its documented contract
-(`include/SessionPlayback.h:144-150`); `unpublished_cells` is now the signal
-that a queued cell was not installed.
+(`SessionSceneFollow.cpp:172`), press `claimSlot` failure counted (`:391`);
+`applyJump`'s boolean is a handled/not-handled discriminator, not a refusal.
+Content was the sole outlier. Round 1 counted its refusals, round 2 named
+them, round 3 replaces round 2's seqlock-lite ring with the packed-atomic slots.
 
 ## Regression tests
 
-Both in `tests/src/core/SessionPlaybackTest.cpp`, deterministic (injected
-`clock(0)`, synchronous `processAudio()`, no sleeps/wall clock/threads):
+- `aRefusedContentInstallIsCountedAsDropped` (round 1, unchanged, in
+  `tests/src/core/SessionPlaybackTest.cpp`): the count.
+- `refusedContentCellsAreIdentifiable` (round 2, unchanged, same file).
+- New file `tests/src/core/SessionRefusedCellsTest.cpp` (own file: the
+  file-length gate failed at 523 code lines when these were added to
+  SessionPlaybackTest.cpp): `noRefusalListsNothing`,
+  `refusedCellsAreNamedByTrackSceneAndPattern`,
+  `refusedCellAtTheOriginIsIdentifiable` ((0,0)),
+  `refusedCellRefusedTwiceIsListedOnceWithNewestPattern` (dedupe in place),
+  `aCellThatInstallsLeavesTheList` (install clears; replacement and empty
+  publish are not refusals), `refusedCellsPastTheSlotsKeepTheNewest` (130
+  refusals: 128 listed, the two stalest evicted, count 130),
+  `resetClearsRefusedCells`. Deterministic: injected clock,
+  synchronous `processAudio()`, no sleeps or threads.
+- Not covered: the `unpublished_cells` JSON in `launchState()` has no test of
+  its own (it needs a `Song`); it is a direct loop over `refusedContentCells()`.
 
-- `aRefusedContentInstallIsCountedAsDropped` (round 1, unchanged): 128 cells
-  install with count 0; the 129th enqueues, then refuses on install and the
-  count becomes 1; replacement-while-full and empty-while-full are not drops;
-  freeing an entry lets the refused cell install, still count 1.
-- `refusedContentCellsAreIdentifiable` (round 2): after two refusals
-  (cells `(128,0,pattern 4)` and `(129,2,pattern 6)`),
-  `refusedContentCells()` names both exactly; a replacement while full adds
-  nothing; freeing one entry and installing the first refused cell removes
-  it from the list while the second remains named; and the once-refused cell
-  really renders (pattern 4). Paths: normal (empty list before any refusal),
-  exhaustion (two refusals), reconfiguration (free-and-install shrinks the
-  list), replacement-while-full (no new entry).
+## Evidence (logs in /home/kruzzzzy/.config/kads/zene/state/runs/3537.r3/logs)
 
-## Evidence table
-
-| Stage | Exact command | Exit | Result |
+| Stage | Command | Exit | Result |
 |---|---|---:|---|
-| RED build (round 2 test, no product change) | `cmake --build build --target SessionPlaybackTest -j4 > /home/kruzzzzy/.config/kads/zene/state/runs/3537.r2/logs/build-red-1.log 2>&1; echo EXIT=$?` | 2 | Compile error as expected: `SessionScheduler` has no member `refusedContentCells` / `RefusedContentCell` (`SessionPlaybackTest.cpp:356,363`). |
-| GREEN build attempt 1 | same build > `build-green-1.log` | 2 | `RefusedSlot` copy-assignment deleted (atomic member) at `SessionPlayback.cpp:226` — fixed with field-wise copies, duplicate local struct removed. |
-| GREEN build | same build > `build-green-2.log` | 0 | Built. |
-| GREEN run | `ctest -R '^SessionPlaybackTest$' --output-on-failure > .../r2/logs/test-green-1.log 2>&1; echo EXIT=$?` (from `build/tests`) | 0 | 1/1 passed (24 cases incl. both 3537 tests). |
-| 4b revert | `git diff -- <5 product files> > .../r2/logs/fix.patch && git apply -R .../fix.patch`, rebuild, rerun | 2 (build) | Reverted tree does not compile the identification test (`refusedContentCells` absent) — the test cannot pass without the product change. |
-| 4b restore | `git apply .../fix.patch`, rebuild EXIT=0, rerun EXIT=0 | 0 | PASS (`test-restored-1.log`). |
-| Family build | `cmake --build build --target zene SessionAudioRecordTest SessionPlaybackRenderTest SessionFollowTest SessionTransitionsTest SessionAudioRecorderTest -j4 > .../build-family-1.log 2>&1; echo EXIT=$?` | 0 | `zene` + siblings rebuilt (header changed). |
-| Family run | `ctest -R 'SessionPlayback\|SessionAudioRecord\|SessionPlaybackRender\|SessionFollow\|SessionTransitions' ... > .../test-family-1.log` | 0 | 7/7 passed: SessionPlaybackTest, SessionPlaybackRenderTest, SessionFollowTest, SessionAudioRecorderTest, SessionAudioRecordTest, SessionTransitionsTest, ControlSessionTransitions. |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-3537 > .../r2/logs/gates-1.log 2>&1; echo EXIT=$?` | 0 | All PASS: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity (no new item), file-length (no new item). RESULT: PASS. |
-| Round 1 evidence (kept) | RED EXIT=8 / GREEN EXIT=0 / revert EXIT=8 / restore EXIT=0, family 7/7 | — | `.../3537.r1/logs/` (test-red-1.log, test-green-1.log, test-reverted-1.log, test-restored-1.log, test-family-2.log). |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-3537 3537` | (see Self-check) | Run after the commit; output in `.../r2/logs/submit-1.log`. |
+| Commit 1 (struct + stub reader + strengthened test) RED build | `cmake --build build -j4 --target SessionPlaybackTest > build-1-red.log 2>&1` | 0 | built |
+| RED run (stub) | `cd build/tests && ctest -R '^SessionPlaybackTest$' --output-on-failure > test-1-red.log 2>&1` | 8 | `Totals: 24 passed, 5 failed`; e.g. `refusedCellAtTheOriginIsIdentifiable` `Actual (refused.size()): 0 / Expected (1)`; the round-1 count test still passed. |
+| Commit 2 GREEN build (first attempt) | build 4 session test targets | 2 | `slots` is a Qt keyword macro (`SessionPlayback.cpp:180`); parameter renamed. |
+| GREEN build / run | `cmake --build build -j4 --target SessionPlaybackTest SessionSchedulerTest SessionFollowTest SessionSceneFollowTest > build-2-green.log 2>&1`; `ctest -R '^(SessionPlaybackTest\|SessionSchedulerTest\|SessionFollowTest\|SessionSceneFollowTest)$' > test-2-green.log 2>&1` | 0 / 0 | 4/4 passed. `zene` built: `build-3-zene.log` EXIT=0. |
+| 4b (old file) | `git diff HEAD~1 HEAD -- src/core > fix.patch && git apply -R fix.patch`; rebuild `build-4-revert.log` EXIT=0; ctest `test-4-revert.log` | 8 | 5 failed (`Totals: 24 passed, 5 failed`). Reapplied: `build-5-reapplied.log` EXIT=0, `test-5-reapplied.log` EXIT=0. |
+| Test moved to new file, GREEN | `cmake --build build -j4 --target SessionRefusedCellsTest SessionPlaybackTest ...`; `ctest -R '^(SessionRefusedCellsTest\|SessionPlaybackTest)$' > test-7-green.log 2>&1` | 0 | 2/2 passed. |
+| 4b (new file) | `git apply -R fix.patch`; `cmake --build build -j4 --target SessionRefusedCellsTest > build-8-revert.log 2>&1` (EXIT=0); `ctest -R '^SessionRefusedCellsTest$' --output-on-failure > test-8-revert.log 2>&1` | 8 | `Totals: 3 passed, 6 failed` (all six list assertions). `git apply fix.patch` EXIT=0 afterwards. |
+| Final GREEN + family | `cmake --build build -j4 --target SessionRefusedCellsTest SessionPlaybackTest SessionSchedulerTest SessionFollowTest SessionSceneFollowTest zene > build-9.log 2>&1` (EXIT=0); `ctest -R '^(SessionRefusedCellsTest\|SessionPlaybackTest\|SessionSchedulerTest\|SessionFollowTest\|SessionSceneFollowTest)$' --output-on-failure > test-9-green.log 2>&1` | 0 | 5/5 passed. |
+| Gates | `python3 .../feature_check.py <worktree> > gates-2.log 2>&1` | 0 | all 8 rows PASS (first run, `gates-1.log`, EXIT=1: file-length 523 in SessionPlaybackTest.cpp, fixed by moving tests to the new file). |
 
-Files committed (round 2, on top of round 1's `940778cff`):
-`include/SessionScheduler.h`, `src/core/SessionScheduler.cpp`,
-`src/core/SessionPlayback.cpp`, `src/core/SessionFollow.cpp`,
-`src/core/ControlCommandsSessionShared.h`,
-`tests/src/core/SessionPlaybackTest.cpp`, and this report. All were already
-registered (`src/core/SessionScheduler.cpp` at `tests/fork-sources.txt:2307`,
-`tests/src/core/SessionPlaybackTest.cpp` at `:3109`); no new product file, so
-no list change. The pre-existing untracked `Testing/` directory was left
-untouched, as instructed.
+Registration: the new test file is in `tests/fork-sources.txt`,
+`tests/all-sources.txt` and `tests/CMakeLists.txt`. The product files were
+already registered. The pre-existing untracked `Testing/` directory is
+untouched.
 
 ## Self-check
 
-- **Decision with evidence?** REAL — pre-fix `src/core/SessionScheduler.cpp:377`
-  discarded `applySlotContent()`'s `bool`; the callee returns `false` only on
-  a full table (`src/core/SessionPlayback.cpp:82-85,144-145`); the table
-  contract (`include/SessionPlayback.h:94`) says the caller counts it; the
-  three sibling install paths do. Round 2 additionally records and exposes
-  the refused cells' identities, per the finding's fix line.
-- **Does the regression test FAIL without the product change and PASS with
-  it?** Round 1 count test: RED EXIT=8, revert EXIT=8, restore EXIT=0
-  (r1 logs). Round 2 identification test: RED build EXIT=2 (no such member),
-  4b-reverted build EXIT=2, restored EXIT=0 — the identification API does not
-  exist without the product change, so the test cannot pass spuriously.
-- **Is the test deterministic?** Yes — both tests inject `clock(0)` and drive
-  `processAudio()` synchronously (the existing drain seam); no wall-clock
-  timing, sleeps, threads or environment. The ring reader is exercised
-  single-threaded after the drain, so no race is involved in the assertion.
-- **Fix at the cause, siblings consistent?** Yes. `applyCommand()`'s Content
-  branch now counts AND names refusals (`SessionScheduler.cpp:373-392`),
-  mirroring `installFollowPlan`'s counting and the `publishColumns`/
-  `m_columnStates` publication pattern. Checked every other install path
-  (Follow, scene, press claim, jump) — Content was the sole outlier, and now
-  the only one of the four that carries a per-cell identity record, because
-  it is the only one whose refusal is silent to the model thread (a press or
-  plan refusal is immediately visible to its caller as a count on the very
-  command that failed; a content refusal happens later, on the audio thread,
-  for a cell the publisher believes is installed).
-- **Collateral damage?** None observed. No capacity, serialization or saved
-  data changed; `dropped_commands` semantics unchanged; replacement and
-  empty publishes never count and never appear in `unpublished_cells`
-  (asserted). Family 7/7 EXIT=0, including the tests that read
-  `launchState()`/`droppedCommands()`. The new JSON field is additive.
-- **Realtime / undo / commands?** Audio-thread work is bounded stores into a
-  fixed 128-slot ring plus the existing relaxed atomic increment — no
-  allocation, lock, logging or wait (the snapshot `QList` is built on the
-  model thread). No control command added or removed; no undo surface.
-- **Race-safety of the new cross-thread read?** Audio thread is the ring's
-  sole writer (owns count/next); model-thread reads are relaxed atomics with
-  a seqlock-lite bracket, so a concurrent rewrite yields a skip (or at worst
-  a one-snapshot-stale name), never a fabricated cell. TSan does not run on
-  this box; this is argued from the code, per the brief.
-- **Old projects / saved data?** Untouched — no serialization changed; the
-  128-entry content-table bound is unchanged; the refusal ring is transient
-  engine state cleared on project change.
-- **Registration and gates?** All round-2 files were already registered; no
-  new product file. Feature check EXIT=0, RESULT: PASS (`gates-1.log`);
-  complexity/file-length "no new item in your files". `zene` rebuilt
-  (build-family-1.log EXIT=0) after the header change.
-- **Completion check?** Run post-commit (`submit-1.log` in the r2 log
-  folder); any FAIL/ASK items are answered here with the file:line evidence
-  above — no FAIL left.
+- **Decision with evidence?** REAL: `applySlotContent()`'s bool was discarded
+  at `src/core/SessionScheduler.cpp:377` (pre-fix); it is false only on a
+  full table (`src/core/SessionPlayback.cpp:82-85`); `include/SessionPlayback.h:94`
+  says the caller counts it; the sibling install paths do.
+- **Test fails without the fix and passes with it?** Yes: RED EXIT=8 with
+  the reader stubbed (`test-1-red.log`, `test-4-revert.log`), 4b on the new
+  file EXIT=8 (`test-8-revert.log`), restored EXIT=0 (`test-9-green.log`).
+  It builds against code that exists on the base (struct and accessor are in
+  the header in both states), so it fails on behaviour (`QCOMPARE` sizes),
+  not on a missing symbol.
+- **Deterministic?** Yes: no clock, sleep, thread or privilege dependence.
+- **Fix at the cause, siblings consistent?** Yes, see Siblings above.
+- **Collateral damage?** None: the content-table capacity, serialization and
+  `dropped_commands` semantics are unchanged; the JSON field is additive.
+  The success path now scans 128 atomics per content install (bounded, no
+  shared count to skip it).
+- **Realtime / undo / commands?** Audio thread: bounded scans plus a release
+  store into fixed arrays, no allocation, lock, wait or log. No control
+  command added, no undo surface.
+- **Race-safety?** Argued from the design (TSan does not run here): single
+  writer, one atomic word per entry, acquire/release.
+- **Old projects / saved data?** Unchanged; the slots are transient engine
+  state cleared on project change.
+- **Completion check?** Run after the final commit; see below.
 
 ## Other findings
 
-- The model-thread publisher's return value (`publishSessionSlotContent`,
-  `src/core/SessionPlayback.cpp:244`) still counts queued-not-installed
-  cells; that is its documented contract (`include/SessionPlayback.h:144-150`)
-  and `unpublished_cells` now exposes the difference. No change made there.
-- Pre-existing untracked `Testing/` directory in the worktree: left as found,
-  not staged, per the review note.
+- `tests/control-session-m1-transcript.txt` records `launch` objects without
+  `unpublished_cells` (added in round 2). I did not check whether anything
+  compares that transcript byte for byte.
+- Pre-existing untracked `Testing/` directory left as found.
+
+Delegation: Haiku ran the red build/test (stub), the first green build (it
+caught the `slots` macro error), the 4b revert run on the old file and the
+reapplied run. I ran the new-file runs and the gates myself after Haiku's
+five starts were spent.
