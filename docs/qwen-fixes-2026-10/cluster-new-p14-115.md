@@ -11,7 +11,7 @@ Cluster: new-p14-115 — "The final onset-envelope frame cannot be reported as a
   `src/core/ImportDetectionDsp.cpp:295`), but there was no symmetric end-of-envelope case.
 - `analyseOnsets()` sizes the envelope from complete windows only
   (`frameCountFor(limit, TempoFrameSize, TempoHopSize)`, now
-  `src/core/ImportDetectionDsp.cpp:349`), and `detectOnsetFrames()` (now line 364) only maps
+  `src/core/ImportDetectionDsp.cpp:357`), and `detectOnsetFrames()` (now line 372) only maps
   `analyseOnsets().peaks` through `centreOf()`, so a final-frame peak never pushed by
   `transientPeaks()` was unreportable through every consumer.
 
@@ -23,15 +23,17 @@ Cluster: new-p14-115 — "The final onset-envelope frame cannot be reported as a
   The `size() > 1` guard prevents unsigned underflow on `size() - 2`. Requiring the preceding
   frame to stay at/below the same threshold is the guard against a crescendo/sustained signal
   already rising through the threshold at EOF being re-read as a fresh transient.
-- `src/core/ImportDetectionDsp.cpp:335` — after the interior loop, push
-  `novelty.size() - 1` when `hasIsolatedEndPeak()` holds. The loop's maximum index is
-  `size() - 2`, so the final frame cannot be double-pushed.
+- `src/core/ImportDetectionDsp.cpp:343` — after the interior scan, push
+  `novelty.size() - 1` when `hasIsolatedEndPeak()` holds. The interior scan's maximum index is
+  `size() - 2`, so the final frame cannot be double-pushed. The interior scan was extracted
+  unchanged into `collectInteriorPeaks()` (`src/core/ImportDetectionDsp.cpp:314`) because the
+  added branch took `transientPeaks()` to CCN 11 (submit-check-1.log FAIL); behaviour identical.
 - Fixing `transientPeaks()` (not just the `detectOnsetFrames()` wrapper) keeps both consumers
-  consistent: `detectOnsetFrames()` and `estimateTempo()` (now line 377, onset count from
-  `analyseOnsets().peaks` at line 381) share this path.
+  consistent: `detectOnsetFrames()` and `estimateTempo()` (now line 382, onset count from
+  `analyseOnsets().peaks` at line 389) share this path.
 - Reported centre stays inside the analysed span: `centreOf(size()-1)` is
   `(frameCount-1)*TempoHopSize + TempoFrameSize/2 <= limit - TempoFrameSize/2 < limit`
-  (from `frameCountFor` at line 349), so `clipTransientFrames()`
+  (from `frameCountFor` at line 357), so `clipTransientFrames()`
   (`src/core/ClipTransients.cpp:45`, which adds `window.sourceIn`) stays within the audible
   window.
 - Offline/import-time only (`include/ImportDetectionDsp.h:209`): no new allocation beyond a
@@ -74,15 +76,24 @@ Raw log folder prefix: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-115.
   - `git apply .../fix.patch` — EXIT=0
   - rebuild with fix: `cmake --build build --target ImportDetectionTest -j4 > .../build-6.log 2>&1` — EXIT=0
   - run with fix: `ctest -R ImportDetectionTest --output-on-failure > .../green-test-2.log 2>&1` — EXIT=0
-- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../feature-check-1.log 2>&1` — EXIT=0,
-  table: all PASS (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace,
-  no-tautology, doc-figures, complexity "no new item in your files", file-length "no new item in your files"),
-  `RESULT: PASS`.
+- Gates (first commit): `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../feature-check-1.log 2>&1` — EXIT=0,
+  table: all PASS, `RESULT: PASS`. The completion check then re-ran complexity on the committed
+  tree and FAILed it: `transientPeaks` CCN 11 (`submit-check-1.log` line 6) — fixed by the
+  `collectInteriorPeaks()` extraction above, after which the whole RED/GREEN proof was re-run
+  against the base diff (`git diff f014192e80265f741c3e8866c32f07df4cacb274 -- src/core/ImportDetectionDsp.cpp > .../fix2.patch` — EXIT=0):
+  - rebuild: `cmake --build build --target ImportDetectionTest WarpQuantizeTest -j4 > .../build-7.log 2>&1` — EXIT=0
+  - `ctest -R ImportDetectionTest --output-on-failure > .../green-test-3.log 2>&1` — EXIT=0
+  - `ctest -R WarpQuantizeTest --output-on-failure > .../warp-test-2.log 2>&1` — EXIT=0
+  - `git apply -R .../fix2.patch` — EXIT=0; rebuild `.../build-8.log` — EXIT=0;
+    run without fix `.../red-test-3.log` — EXIT=8 (same `onsets.size(): 0 vs 1` at line 393)
+  - `git apply .../fix2.patch` — EXIT=0; rebuild `.../build-9.log` — EXIT=0;
+    run with fix `.../green-test-4.log` — EXIT=0
+  - `cmake --build build --target zene -j4 > .../build-10.log 2>&1` — EXIT=0
 
 ## Notes / unverified
 
 - The `size() > 1` guard path is defensive: via the public API `analyseOnsets()` already
-  returns early for `frameCount < 4` (`src/core/ImportDetectionDsp.cpp:350`), so the guard is
+  returns early for `frameCount < 4` (`src/core/ImportDetectionDsp.cpp:358`), so the guard is
   not directly exercised by a test; it prevents underflow if `transientPeaks()` is ever called
   with a shorter envelope.
 - A novelty peak in the final frame whose preceding frame is already above threshold (signal
@@ -93,9 +104,32 @@ Raw log folder prefix: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-115.
 
 ## Self-check
 
-- Completion check (`submit_check.py ... new-p14-115`) run after commit; its PASS/FAIL table and
-  any "?" answers are recorded in the session log `submit-check-1.log` and in the proof manifest.
-  No FAIL was left at the time of writing: feature_check RESULT: PASS (above).
+Answers to the completion check's ASK items (`submit-check-1.log`), with evidence:
+
+- "Test FAILS with product change reverted and PASSES with it": yes — with the full fix
+  reverse-applied (`fix2.patch` vs base f014192e8) and rebuilt, `red-test-3.log` EXIT=8
+  (`onsets.size(): 0 vs expected 1` at `ImportDetectionTest.cpp:393`, all other tests passed);
+  re-applied and rebuilt, `green-test-4.log` EXIT=0. Same result in the first round
+  (`red-test-2.log` EXIT=8, `green-test-2.log` EXIT=0).
+- "Deterministic: no wall-clock timing, sleeps or races": yes — the test builds a fixed
+  in-memory float buffer (8 windows, one 256-sample burst at a fixed sample offset) and calls
+  `detection::detectOnsetFrames()` directly; no clock, sleep, thread or filesystem input.
+- "Fix at the cause and complete; every caller/sibling checked": `transientPeaks()` is the
+  single peak producer behind `analyseOnsets()`, shared by `detectOnsetFrames()` (line 372)
+  and `estimateTempo()` (line 382, onset count line 389); fixing it there covers both.
+  Frame-0 rule unchanged; interior scan extracted verbatim to `collectInteriorPeaks()`;
+  final-frame centre proven inside the analysed span (see Fix), so `clipTransientFrames()`
+  (`src/core/ClipTransients.cpp:45`) consumers (warp quantize, slice, beat map) receive a
+  frame still inside the audible window.
+- "No collateral damage": no header, serialization, registration or persisted-shape change —
+  detection results are computed from audio at import/warp time, never stored, so old projects
+  load identically. The only new guard is `size() > 1` inside `hasIsolatedEndPeak()`, which
+  cannot reject any legitimately analysed span (`analyseOnsets()` already requires >= 4
+  frames, line 358). Evidence: full `ImportDetectionTest` EXIT=0 (incl. steady-tone refusal
+  and start-of-file transient) and `WarpQuantizeTest` EXIT=0 with its exact 4-onset count
+  unchanged (`warp-test-2.log`).
+- "ALREADY-FIXED/FALSE-POSITIVE evidence": not applicable — verdict is FIXED (bug REAL;
+  evidence at top).
 
 ## Other findings
 

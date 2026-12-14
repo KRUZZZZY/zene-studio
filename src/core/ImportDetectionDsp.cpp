@@ -308,6 +308,18 @@ bool hasIsolatedEndPeak(const std::vector<double>& novelty, double floor, double
 		&& novelty[novelty.size() - 2] <= threshold;
 }
 
+//! The interior local maxima: above the threshold and not below either neighbour. Both
+//! boundary frames are excluded here (frame 0 and the final frame have one neighbour each
+//! and their own rules in transientPeaks()).
+void collectInteriorPeaks(const std::vector<double>& novelty, double threshold, std::vector<std::size_t>* peaks)
+{
+	for (std::size_t i = 1; i + 1 < novelty.size(); ++i)
+	{
+		if (novelty[i] <= threshold || novelty[i] < novelty[i - 1] || novelty[i] < novelty[i + 1]) { continue; }
+		peaks->push_back(i);
+	}
+}
+
 bool transientPeaks(const std::vector<double>& novelty, const float* mono, std::size_t limit, std::vector<std::size_t>* peaks)
 {
 	double rms = 0.0;
@@ -324,14 +336,10 @@ bool transientPeaks(const std::vector<double>& novelty, const float* mono, std::
 	{
 		peaks->push_back(0);
 	}
-	for (std::size_t i = 1; i + 1 < novelty.size(); ++i)
-	{
-		if (novelty[i] <= threshold || novelty[i] < novelty[i - 1] || novelty[i] < novelty[i + 1]) { continue; }
-		peaks->push_back(i);
-	}
+	collectInteriorPeaks(novelty, threshold, peaks);
 	// The last window can clip a hit at the file edge just as the first can: its only neighbour
-	// is the preceding frame, so an isolated rise there is a transient too. The loop above never
-	// tests the final frame (it has no following frame), so without this it is unreportable.
+	// is the preceding frame, so an isolated rise there is a transient too. The interior scan
+	// never tests the final frame (it has no following frame), so without this it is unreportable.
 	if (hasIsolatedEndPeak(novelty, floor, threshold))
 	{
 		peaks->push_back(novelty.size() - 1);
