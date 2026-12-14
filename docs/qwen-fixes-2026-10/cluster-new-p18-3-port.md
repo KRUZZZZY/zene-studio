@@ -225,6 +225,17 @@ All build/test commands unpiped, exit codes echoed by the shell itself.
   step recorded only on success. Local TSan does not run on this box;
   no new threading or shared state was introduced (one `bool` read on
   the control thread), so there is no new race to reason about.
+- **Sibling commands in the changed command file.** `revisions.restore`
+  is the send-back site and is fixed (`ControlCommandsRevisions.cpp:610-615`:
+  present-but-unreadable `Refused`, absent `NotFound`).
+  `revisions.compare`, the other `readRevisionBytes` caller in the same
+  file, uses the same helper on both sides (`:367-380`), so its typing
+  stays consistent with restore; existing compare tests pass in the
+  family run (`test-6.log`). `revisions.list` is not affected: it never
+  calls `readRevisionBytes` (it calls `revisionTimelineState` /
+  `listProjectRevisions` / `findRevision`), so the new defaulted
+  out-param cannot change it; it still lists artefacts - over-cap ones
+  without a hash, as before - and its tests pass unchanged.
 - **Verdict basis.** The verdict is FIXED (REAL), not ALREADY-FIXED or
   FALSE-POSITIVE, so no already-fixed citation is owed; the REAL basis is
   the former unconditional `NotFound` mapping versus the existing-revision
