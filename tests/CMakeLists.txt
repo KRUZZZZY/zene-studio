@@ -663,6 +663,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiOutTimingTest.cpp
 	src/core/FrozenTakeHandoffTest.cpp
 	src/core/FrozenTakeRoundTwoTest.cpp
+	# new-p14-354: the frozen take's pass allowance on spans that overflow a tick_t subtraction.
+	src/core/FrozenTakeCapacityTest.cpp
 	src/core/FreezeRegionRepairTest.cpp
 	# cluster new-p10-434: a frozen take's qint64 source window is cut or refused at Sample's int bounds, never wrapped.
 	src/core/FrozenTakeWindowBoundsTest.cpp
@@ -4345,6 +4347,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ASAN_OPTIONS=detect_leaks=1:leak_check_at_exit=0:use_sigaltstack=0")
 	set_tests_properties(XpressiveExpressionHandoffTest PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ASAN_OPTIONS=detect_leaks=0:use_sigaltstack=0")
+endif()
+
+# cluster new-p14-354: signed overflow in Track::updateFrozenVoiceCapacity() is undefined behaviour that GCC -O2
+# happens to compile to the right value, so no playback assertion can tell the old tick_t subtraction from the
+# widened one. This object library compiles the product's own src/core/Track.cpp (not a copy) with
+# -fsanitize=signed-integer-overflow at -O2 and the test reads the instrumented function's disassembly: the
+# overflow handler is referenced only if a take or loop span is still subtracted in tick_t. The object is a
+# dependency of the test, so it is rebuilt from the current Track.cpp whenever the test is. Linux/GNU binutils only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	find_program(ZENE_OBJDUMP NAMES objdump)
+	if(ZENE_OBJDUMP)
+		add_library(TrackSpanUbsanProbe OBJECT ${CMAKE_SOURCE_DIR}/src/core/Track.cpp)
+		target_link_libraries(TrackSpanUbsanProbe PRIVATE lmmsobjs)
+		target_include_directories(TrackSpanUbsanProbe PRIVATE $<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>)
+		target_compile_definitions(TrackSpanUbsanProbe PRIVATE $<TARGET_PROPERTY:lmmsobjs,COMPILE_DEFINITIONS>)
+		target_compile_options(TrackSpanUbsanProbe PRIVATE $<TARGET_PROPERTY:lmmsobjs,COMPILE_OPTIONS>
+			-O2 -fsanitize=signed-integer-overflow)
+		set_target_properties(TrackSpanUbsanProbe PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+		add_dependencies(FrozenTakeCapacityTest TrackSpanUbsanProbe)
+		target_compile_definitions(FrozenTakeCapacityTest PRIVATE
+			"ZENE_TRACK_UBSAN_PROBE_OBJECT=\"$<TARGET_OBJECTS:TrackSpanUbsanProbe>\""
+			"ZENE_OBJDUMP=\"${ZENE_OBJDUMP}\"")
+	endif()
 endif()
 
 # The expression clock crosses the 32-bit frame boundary in one rendered

@@ -2989,6 +2989,7 @@ docs/qwen-fixes-2026-10/sol-train-62-file-length-3145.md
 # cluster new-p12-317: WAV export write/close failure reporting (device, render, RenderManager).
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
+tests/src/core/FrozenTakeCapacityTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
 tests/src/core/FrozenTakeWindowBoundsTest.cpp
@@ -4556,3 +4557,5 @@ tests/src/core/MpeSameKeyChannelsTest.cpp
 docs/qwen-fixes-2026-10/cluster-5078.md
 # cluster new-p10-324: the <z:change> target must come from an address field, never from a track name that spells one.
 docs/qwen-fixes-2026-10/cluster-new-p10-324.md
+# cluster new-p14-354 (2026-12): the frozen take capacity span report.
+docs/qwen-fixes-2026-10/cluster-new-p14-354.md
