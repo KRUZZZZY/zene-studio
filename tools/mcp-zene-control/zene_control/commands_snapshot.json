@@ -3803,7 +3803,7 @@
             "type": "string"
           },
           "min_pitch_classes": {
-            "maximum": 13,
+            "maximum": 12,
             "minimum": 1,
             "type": "integer"
           },
@@ -3866,7 +3866,7 @@
             "type": "object"
           },
           "min_pitch_classes": {
-            "maximum": 13,
+            "maximum": 12,
             "minimum": 1,
             "type": "integer"
           },
@@ -3894,7 +3894,7 @@
             "type": "string"
           },
           "min_pitch_classes": {
-            "maximum": 13,
+            "maximum": 12,
             "minimum": 1,
             "type": "integer"
           },
