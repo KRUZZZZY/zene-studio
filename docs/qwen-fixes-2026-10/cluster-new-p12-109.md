@@ -11,13 +11,15 @@ and `insertItem()` acted on that old row. The notes source tracks selection
 (`src/gui/noteeditor/ItemListNoteSources.cpp:174`, `selectedRows()` at :176-184), so the reported
 note A -> note B scenario is a tracking source.
 
-Fix (only product change), `src/gui/ItemListPanel.cpp:361-362` in `restore()` (:346-368):
-the pre-reload current row is kept only when the source does not track selection, or when that row
-is still among the tracked selected rows; otherwise `rows.first()` becomes current (column
-preserved by the existing clamped `currentColumn` at :365), and an empty tracked selection yields
-no current cell (`rows.isEmpty() ? -1`). Selection construction (:349-356), the `m_syncing` guard
-around `restore()` in `reload()` (:338-341) and the `NoUpdate` setCurrentIndex (:365-366) are
-unchanged, so no feedback loop through `selectionEdited()`.
+Fix (only product change), `src/gui/ItemListPanel.cpp:243-249` (`restoredCurrentRow()`, called at
+:369 from `restore()` :354-375): the pre-reload current row is kept only when the source does not
+track selection, or when that row is still among the tracked selected rows; otherwise
+`rows.first()` becomes current (column preserved by the existing clamped `currentColumn` at :372),
+and an empty tracked selection yields no current cell (`rows.isEmpty() ? -1`). Selection
+construction (:357-364), the `m_syncing` guard around `restore()` in `reload()` (:346-349) and the
+`NoUpdate` setCurrentIndex (:372-373) are unchanged, so no feedback loop through
+`selectionEdited()`. (The choice lives in a small helper because the inline form took `restore()`
+to CCN 11, over the gate limit; submit_check reported exactly that, and the helper is CCN 5.)
 
 ## Regression tests
 
@@ -47,25 +49,24 @@ RED first (test written before the fix):
   (`canvasReselectionMovesCurrentCellToTheNewNote`: Actual currentIndex().row()=1, Expected 2;
   Totals: 29 passed, 2 failed.)
 
-GREEN, then the required revert proof (4b) with the final key-driven test:
-- `cmake --build build --target ItemListPanelTest -j4 > .../build-5-keyclick.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `ctest -R ItemListPanelTest --output-on-failure > .../test-5-keyclick-green.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `git diff -- src/gui/ItemListPanel.cpp > .../fix.patch && git apply -R .../fix.patch; echo EXIT=$?` -> EXIT=0
-- `cmake --build build --target ItemListPanelTest -j4 > .../build-6-reverted2.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `ctest -R ItemListPanelTest --output-on-failure > .../test-6-without-fix2.log 2>&1; echo EXIT=$?` -> EXIT=8
+GREEN, then the required revert proof (4b) with the final key-driven test and the final
+(helper) product code - the patch is the full product diff against the fix base
+`b0a1ed68be7835f78228716ddd65e06c67eccae7`:
+- `cmake --build build --target ItemListPanelTest -j4 > .../build-13-helper.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `ctest -R ItemListPanelTest --output-on-failure > .../test-9-helper-green.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `git diff HEAD^ -- src/gui/ItemListPanel.cpp > .../fix.patch && git apply -R .../fix.patch; echo EXIT=$?` -> EXIT=0
+- `cmake --build build --target ItemListPanelTest -j4 > .../build-14-reverted3.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `ctest -R ItemListPanelTest --output-on-failure > .../test-10-without-fix3.log 2>&1; echo EXIT=$?` -> EXIT=8
   (same failures: Actual row 1, Expected 2; cleared-selection current still valid.)
 - `git apply .../fix.patch; echo EXIT=$?` -> EXIT=0
-- `cmake --build build --target ItemListPanelTest -j4 > .../build-7-restored2.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `ctest -R ItemListPanelTest --output-on-failure > .../test-7-with-fix2.log 2>&1; echo EXIT=$?` -> EXIT=0
-
-Final rebuild and gates:
-- `cmake --build build --target ItemListPanelTest zene -j4 > .../build-12-final.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `ctest -R ItemListPanelTest --output-on-failure > .../test-8-final-green.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `cmake --build build --target ItemListPanelTest zene -j4 > .../build-15-restored3.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `ctest -R ItemListPanelTest --output-on-failure > .../test-11-with-fix3.log 2>&1; echo EXIT=$?` -> EXIT=0
   (whole ItemListPanelTest suite passes, including `ctrlClickClearsTheOnlySelectedRow`,
   `theClipListDeletesEverySelectedClip`, `deleteRemovesEveryChosenNoteInOneStep`.)
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../feature-check-1.log 2>&1; echo EXIT=$?`
-  -> EXIT=0, RESULT: PASS (fork-sources, all-sources-reproduce, no-upstream-regression,
-  check-namespace, no-tautology, doc-figures, complexity, file-length all PASS).
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../feature-check-2.log 2>&1; echo EXIT=$?`
+  -> EXIT=0, RESULT: PASS (all gates PASS, complexity included). The first submit-check run had
+  flagged `restore()` at CCN 11 on the committed diff; the helper extraction above is the fix for
+  that, and submit_check reruns the gates on the committed branch.
 
 ## GUI evidence
 
@@ -84,7 +85,7 @@ this bug; I opened both images and verified they are identical.
 
 Discriminating screenshot: captured from the QtTest drive above by a temporary `grab().save()`
 line in the new test (removed again before commit; the committed test is byte-for-byte the version
-proven by test-6/test-7/test-8). Command (from `build/tests`):
+proven by test-10/test-11). Command (from `build/tests`):
 `ITEMLIST_PANEL_SCREENSHOT=.../screenshot-stepped-velocity.png ./ItemListPanelTest canvasReselectionMovesCurrentCellToTheNewNote > .../gui-shot-1.log 2>&1; echo EXIT=$?` -> EXIT=0.
 `.../screenshot-stepped-velocity.png` sha256 7ffdeb4a7cf899978577b6c06f9b32c6d4089f7cefec179a3f812ef370b65a34.
 I opened it: row 3 (D5, the newly selected note) is highlighted with Velocity 101, rows 1-2 remain
@@ -93,8 +94,8 @@ I opened it: row 3 (D5, the newly selected note) is highlighted with Velocity 10
 ## Self-check
 
 - Regression test FAILS with the product change reverted and PASSES with it (exit codes):
-  test-6-without-fix2 EXIT=8 (Actual currentIndex row 1, Expected 2), test-7-with-fix2 EXIT=0,
-  final test-8-final-green EXIT=0. See command list above.
+  test-10-without-fix3 EXIT=8 (Actual currentIndex row 1, Expected 2), test-11-with-fix3 EXIT=0.
+  See command list above.
 - Deterministic, no wall-clock timing/sleeps/races in the regression test: the seam is the public
   synchronous `ItemListPanel::reload()` (bypasses the 0-interval reload timer), a
   `setCurrentIndex(..., NoUpdate)` placement of the current cell, `note.select` for the canvas
@@ -116,7 +117,7 @@ I opened it: row 3 (D5, the newly selected note) is highlighted with Velocity 10
   still passes.
 - No collateral damage: no project/saved-data format change, no new limit or check (the condition
   only chooses among existing rows or -1), and no caller can be rejected by it. Behaviour outside
-  this bug is unchanged; the full ItemListPanelTest suite passes (test-8 EXIT=0).
+  this bug is unchanged; the full ItemListPanelTest suite passes (test-11 EXIT=0).
 - ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable - verdict is FIXED (REAL). Pre-fix code
   and the RED run (Actual row 1 vs Expected 2) are the evidence.
 - Realtime/undo/commands: GUI-thread only, nothing added to any audio/process path; `+` still edits
