@@ -4573,3 +4573,8 @@ docs/qwen-fixes-2026-10/cluster-new-p14-354.md
 # regression spawns the real binary with an empty value, with no value, and with a real path.
 tests/control-socket-empty-path.py
 docs/qwen-fixes-2026-10/cluster-new-p20-65.md
+# cluster new-p23-182: a note stored with a negative or unparseable id keeps its constructor
+# id on the document-load path and is counted as a load assignment (Note.cpp:712-713), so the
+# project counter can never re-hand the kept number out. Regression test and report are fork-NEW.
+tests/src/core/NegativeNoteIdTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p23-182.md
