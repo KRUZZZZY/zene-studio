@@ -4513,3 +4513,5 @@ include/ControlRestoreSteps.h
 include/ControlSessionLedger.h
 src/core/ControlRestoreSteps.cpp
 src/core/ControlSessionLedger.cpp
+tests/src/core/DeltaTapTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-114.md
