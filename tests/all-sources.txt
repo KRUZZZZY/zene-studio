@@ -2592,6 +2592,7 @@ src/gui/NoteTransformActions.cpp
 src/gui/PanelShortcuts.cpp
 src/gui/ParameterGridDialog.cpp
 src/gui/PatcherCanvas.cpp
+src/gui/PatcherCanvasTouch.cpp
 src/gui/PatcherGraph.cpp
 src/gui/PeakControllerDialog.cpp
 src/gui/PerformView.cpp
