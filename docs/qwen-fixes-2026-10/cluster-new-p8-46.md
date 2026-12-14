@@ -83,65 +83,42 @@ problems.require(relative.get("kind") == "invalid_args",
 
 Deterministic: a single synchronous socket round-trip against the real
 binary; no sleeps, timers, timestamps or races. The existing positive
-absolute-path lookup (`:220`, cached=true for a real module) is a
-conditional half of this test — see the environment note below.
+absolute-path lookup (`:220`, cached=true for a real module) exercises the
+same handler on the valid path.
 
-### Environmental caveat (pre-existing, not this change)
+### Round-2 note: why round 1's proof did not fit
 
-`ControlPluginScanCommands` also fails two unrelated checks on this tree,
-with and without this fix, because the build tree contains no built plugin
-modules: `build/plugins/` holds per-plugin CMake subdirectories but no
-`.so` files, so the instance scans 0 candidate files,
-`check_rescan_hides_and_restores` is SKIPPED, and
-`check_transactions_and_rescan_undo` cannot find the `plugin.rescan`
-irreversible transaction. Evidence: baseline run (test change reverted,
-no product change) `test-baseline-1.log` EXIT=8 with exactly those two
-failures; with the regression test and no product fix, `test-red-1.log`
-EXIT=8 with those two plus the new relative-path failure; with the fix,
-`test-green-1.log` / `test-green-proof-1.log` EXIT=8 with only the two
-pre-existing failures. The relative-path check itself is unaffected by the
-missing plugins — it needs no plugin files. I did not build the plugin
-modules; that is outside this bug's scope (see Other findings).
+Round 1's submission was rejected on proof fit, not on the fix: the green
+run exited 8 because this build tree contained no built plugin modules
+(`build/plugins/` held per-plugin CMake subdirectories but no `.so` files),
+so the instance scanned 0 candidate files and two unrelated
+`plugin.rescan`-transaction checks failed — identically on the unmodified
+baseline — masking the clean pass of the new check. Round 2 builds the
+`amplifier` plugin target (`build-amplifier-1.log` EXIT=0, producing
+`build/plugins/libamplifier.so`), so the test scans a real module and the
+full test passes with the fix: `test-green-1.log` / `test-green-2.log`
+EXIT=0. The 4b proof below is therefore clean in both directions (the
+patch file is taken against the base commit `48f5457fdc`, since the fix is
+already committed on this branch).
 
 ## Commands and exit codes (this session)
 
-Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-46.r1/logs/`.
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-46.r2/logs/`.
 
 ```
-ctest -R '^ControlPluginScanCommands$'   # test added, no product fix
-  test-red-1.log      EXIT=8   (new relative-path check FAILED with {} — ok:true miss, as predicted)
-git checkout -- tests/control-plugin-scan-commands.py   # EXIT=0 (baseline isolation)
-ctest -R '^ControlPluginScanCommands$'   # baseline
-  test-baseline-1.log EXIT=8   (only the 2 pre-existing rescan-transaction failures)
-cmake --build build --target zene -j4   # build-green-1.log   EXIT=0
-ctest -R '^ControlPluginScanCommands$'   # test-green-1.log    EXIT=8 (only the 2 pre-existing failures)
-```
+cmake --build build --target amplifier -j4    # build-amplifier-1.log EXIT=0 (provides libamplifier.so)
+ctest -R '^ControlPluginScanCommands$'        # test-green-1.log      EXIT=0 (with the fix, full pass)
 
-4b — the test must catch the bug:
+git diff 48f5457fdc..HEAD -- src/core/ControlCommandsPluginScan.cpp > fix.patch   # EXIT=0
+git apply -R logs/fix.patch                   # EXIT=0
+cmake --build build --target zene -j4         # build-red-1.log       EXIT=0
+ctest -R '^ControlPluginScanCommands$'        # test-red-1.log        EXIT=8 (ONLY failure: the new relative-path check, {})
+git apply logs/fix.patch                      # EXIT=0
+cmake --build build --target zene -j4         # build-green-2.log     EXIT=0
+ctest -R '^ControlPluginScanCommands$'        # test-green-2.log      EXIT=0
 
-```
-git diff -- src/core/ControlCommandsPluginScan.cpp > logs/fix.patch   # EXIT=0
-git apply -R logs/fix.patch                                            # EXIT=0
-cmake --build build --target zene -j4                                  # build-red-proof-1.log   EXIT=0
-ctest -R '^ControlPluginScanCommands$'                                 # test-red-proof-1.log    EXIT=8 (3 failures incl. relative-path)
-git apply logs/fix.patch                                               # EXIT=0
-cmake --build build --target zene -j4                                  # build-green-proof-1.log EXIT=0
-ctest -R '^ControlPluginScanCommands$'                                 # test-green-proof-1.log  EXIT=8 (2 pre-existing failures only)
-```
-
-Family (with the fix; the two C++ unit tests were not built in this tree,
-so they were built and run separately):
-
-```
-ctest -R 'PluginScan|ControlPluginScan'           # test-family-1.log EXIT=8 (2 Not Run: binaries missing; ControlPluginScanCommands + ControlPluginScanBackground fail on pre-existing environment issues)
-cmake --build build --target PluginScanCacheTest PluginScanWorkerTest -j4   # build-unit-1.log EXIT=0
-ctest -R 'PluginScanCacheTest|PluginScanWorkerTest'                          # test-unit-1.log  EXIT=0
-```
-
-Gates:
-
-```
-python3 .../feature_check.py <worktree>   # feature-check-1.log EXIT=0 — all PASS
+ctest -R 'PluginScan|ControlPluginScan'       # test-family-1.log     EXIT=0 (whole family, with the fix)
+python3 .../feature_check.py <worktree>       # feature-check-1.log   EXIT=0 — all PASS
   fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace
   no-tautology / doc-figures / complexity (no new item) / file-length (no new item)
 ```
@@ -150,24 +127,23 @@ python3 .../feature_check.py <worktree>   # feature-check-1.log EXIT=0 — all P
 
 | path | what drives it | result |
 | --- | --- | --- |
-| normal | absolute path never scanned → `cached:false, record:null`; absolute real module → `cached:true` (conditional, see caveat) | existing checks at `tests/control-plugin-scan-commands.py:202-206,220`; pass in every run |
+| normal | absolute path never scanned → `cached:false, record:null`; absolute real module → `cached:true` | existing checks at `tests/control-plugin-scan-commands.py:202-206,220`; pass with the fix (`test-green-2.log` EXIT=0) |
 | failure (the bug) | relative path `plugins/effect.so` | requires `invalid_args`; FAILED without fix (`{}`), passes with fix |
 | empty path | `{"path": ""}` | `invalid_args`, unchanged (existing check `:207-209`) |
 | reconfiguration | sibling quarantine verbs already reject relative paths | untouched; guard now identical (`ControlCommandsPluginScanEdit.cpp:164,223`) |
-| audio thread | handler runs on the model thread inside a command; no audio/process code touched | by inspection of `git diff` (2 files) |
+| audio thread | handler runs on the model thread inside a command; no audio/process code touched | by inspection of the product diff (1 file) |
 | platform | `QFileInfo::isAbsolute()` only, already used by siblings; no new Qt API | builds as logged above |
 
 ## Self-check
 
-- **CRITICAL — regression-test proof.** The new check FAILS without the
-  product fix and passes with it, on the *same* check: `test-red-1.log`
-  (EXIT=8, relative check failed with `{}`) and `test-red-proof-1.log`
-  (EXIT=8, same failure after `git apply -R` of `fix.patch`) vs
-  `test-green-1.log` / `test-green-proof-1.log` (EXIT=8 overall **only**
-  because of the two pre-existing environment failures; the relative-path
-  check no longer appears in the failure list). The overall test exit is
-  non-zero in both states due to the missing-plugin environment issue
-  documented above — the relative-path check's own pass/fail is what flips.
+- **CRITICAL — regression-test proof.** Clean both ways: with the product
+  fix reverted (`git apply -R fix.patch`, rebuild EXIT=0), the test fails
+  with exactly one failure — the new relative-path check (`{}` instead of
+  `invalid_args`) — `test-red-1.log` EXIT=8. With the fix re-applied
+  (rebuild EXIT=0), the full test passes: `test-green-1.log` and
+  `test-green-2.log` EXIT=0. (Round 1's green run exited 8 solely because
+  the build tree had no plugin modules; round 2 builds `amplifier` first —
+  see the round-2 note above.)
 - **Deterministic.** One synchronous socket call; no sleeps, timers,
   timestamps or races.
 - **Cause and completeness.** The cause was the handler accepting a path
@@ -185,18 +161,20 @@ python3 .../feature_check.py <worktree>   # feature-check-1.log EXIT=0 — all P
   allocation/lock/logging added on any hot path; no transaction recorded,
   undo unchanged.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable.** Verdict is
-  FIXED; the bug reproduced on this tree before the fix
-  (`test-red-1.log`, `test-red-proof-1.log`).
+  FIXED; the bug reproduced on this tree before the fix (`test-red-1.log`
+  EXIT=8, the relative-path check failing with `{}`).
 - **Registration.** No new files; both changed files already registered.
   `feature_check.py` EXIT=0 (all PASS, `feature-check-1.log`).
 
 ## Other findings
 
-- `ControlPluginScanCommands`' two pre-existing failures and
-  `ControlPluginScanBackground`'s failure ("the built-in amplifier's vendor
-  must be 'Zene Studio': []", `test-family-1.log`) trace to this build tree
-  having no built plugin `.so` files under `build/plugins/`. Outside this
-  bug; not fixed here.
+- Round 1 observed (and round 2 confirmed as environmental, not a product
+  defect): with no built plugin `.so` files in the build tree,
+  `ControlPluginScanCommands` failed two rescan-transaction checks and
+  `ControlPluginScanBackground` failed its amplifier-vendor check. After
+  building the `amplifier` target, the whole `PluginScan|ControlPluginScan`
+  family passes (`test-family-1.log` EXIT=0). The build tree state is
+  environmental; nothing in the product changed for it.
 - `PluginScanCacheTest` / `PluginScanWorkerTest` binaries were absent from
-  this build tree (`Not Run` in `test-family-1.log`); built on demand and
-  passing (`test-unit-1.log` EXIT=0).
+  the fresh build tree in round 1 (`Not Run`); in round 2 the family run
+  includes them and passes (`test-family-1.log` EXIT=0).
