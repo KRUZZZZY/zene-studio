@@ -76,6 +76,14 @@ void FloatModelEditorBase::setModel(Model* model, bool isOldModelValid)
 {
 	FloatModelView::setModel(model, isOldModelValid);
 	watchModelLifetime(this->model());
+	// Rebinding: the disable this control applied when its previous model died is undone here, so the
+	// control works again. An explicit disable the interface applied after that - Qt::WA_ForceDisabled,
+	// which disableForLostModel() deliberately does not leave behind - is the interface's, and stays.
+	if (this->model() != nullptr && m_disabledByModelLoss)
+	{
+		m_disabledByModelLoss = false;
+		if (!testAttribute(Qt::WA_ForceDisabled)) { setEnabled(true); }
+	}
 }
 
 
@@ -83,8 +91,36 @@ void FloatModelEditorBase::watchModelLifetime(Model* boundModel)
 {
 	if (boundModel == nullptr) { return; }
 	QObject::connect(boundModel, &QObject::destroyed, this, [this] {
-		if (model() == nullptr) { setEnabled(false); }
+		if (model() != nullptr) { return; }
+		// A disable that is already in place and explicit is the interface's own: it is kept, and the
+		// control is not brought back when a model is bound later.
+		if (testAttribute(Qt::WA_ForceDisabled)) { setEnabled(false); return; }
+		m_disabledByModelLoss = true;
+		disableForLostModel();
 	});
+}
+
+
+void FloatModelEditorBase::disableForLostModel()
+{
+	setEnabled(false);
+	// Disabled, but not "explicitly disabled" in Qt's sense: that record (Qt::WA_ForceDisabled) is what
+	// tells a disable the interface applies LATER - Qt sets it again - apart from this one, so binding a
+	// model undoes this disable and nothing else. Qt clears it on setEnabled(true) alone.
+	setAttribute(Qt::WA_ForceDisabled, false);
+}
+
+
+bool FloatModelEditorBase::event(QEvent* event)
+{
+	// A control whose model died stays out of use: if anything enables it while the model is still
+	// missing (an ancestor coming back, an interface enabling its controls), take it out of use again.
+	// The model-loss record stays set, so binding a live model still brings the control back.
+	if (event->type() == QEvent::EnabledChange && model() == nullptr && m_disabledByModelLoss && isEnabled())
+	{
+		disableForLostModel();
+	}
+	return QWidget::event(event);
 }
 
 
