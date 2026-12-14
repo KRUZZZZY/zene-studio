@@ -127,6 +127,31 @@ public:
 	}
 };
 
+//! A fixed "now" for the queue's snapshot naming (RenderQueue::setSnapshotClockForTesting): every snapshot taken
+//! while it is installed is taken in the same millisecond, with no timing involved.
+qint64 fixedSnapshotClock() { return 1700000000123; }
+
+//! Installs the fixed clock for the life of a slot, and puts the real one back when an assertion returns early.
+class SnapshotClockScope
+{
+public:
+	SnapshotClockScope() { RenderQueue::setSnapshotClockForTesting(&fixedSnapshotClock); }
+	~SnapshotClockScope() { RenderQueue::setSnapshotClockForTesting(nullptr); }
+	SnapshotClockScope(const SnapshotClockScope&) = delete;
+	SnapshotClockScope& operator=(const SnapshotClockScope&) = delete;
+};
+
+QByteArray bytesOf(const QString& path)
+{
+	QFile file(path);
+	return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+ControlResult queueSessionSnapshot(const QString& out)
+{
+	return run(QStringLiteral("render.queue_add"), {{QStringLiteral("out"), out}, {QStringLiteral("start"), false}});
+}
+
 } // namespace
 
 class ProjectToolsTest : public QObject
@@ -299,6 +324,38 @@ private slots:
 		// An ended job is not open any more: cancelling it again finds nothing to cancel.
 		QCOMPARE(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("job"), job}}).errorKind, ControlErrorKind::NotFound);
 		QVERIFY(run(QStringLiteral("render.queue_clear")).result.value(QStringLiteral("removed")).toInt() >= 1);
+	}
+
+	// Two session renders queued in the same millisecond own independent snapshots. The snapshot name used to be
+	// the process id and the millisecond clock only, so the second save overwrote the first job's file, and the
+	// first job to end removed the source the other still needed. The clock is fixed (the seam), so the two
+	// requests really are in the same millisecond; the session changes between them so the snapshots differ.
+	void sameMillisecondSessionSnapshotsAreIndependent()
+	{
+		Track::create(Track::Type::Instrument, Engine::getSong())->createClip(TimePos(0));  // a session with a clip is not "empty"
+		SnapshotClockScope sameMillisecond;
+		const ControlResult first = queueSessionSnapshot(QDir(m_dir.path()).filePath(QStringLiteral("snap-a.wav")));
+		QVERIFY2(first.ok, qPrintable(first.errorMessage));
+		const QString firstSource = first.result.value(QStringLiteral("source")).toString();
+		const QByteArray firstSnapshot = bytesOf(firstSource);
+		QVERIFY(!firstSnapshot.isEmpty());
+
+		Track::create(Track::Type::Instrument, Engine::getSong())->createClip(TimePos(0));
+		const ControlResult second = queueSessionSnapshot(QDir(m_dir.path()).filePath(QStringLiteral("snap-b.wav")));
+		QVERIFY2(second.ok, qPrintable(second.errorMessage));
+		const QString secondSource = second.result.value(QStringLiteral("source")).toString();
+
+		QVERIFY2(firstSource != secondSource, "two snapshots share one source file");
+		QCOMPARE(bytesOf(firstSource), firstSnapshot);  // the second save did not overwrite the first job's snapshot
+		QVERIFY(bytesOf(secondSource) != firstSnapshot);
+
+		// The first job ending removes only the source it owns.
+		const int firstJob = first.result.value(QStringLiteral("job")).toInt();
+		QVERIFY(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("job"), firstJob}}).ok);
+		QVERIFY(!QFileInfo::exists(firstSource));
+		QVERIFY(QFileInfo::exists(secondSource));
+		QVERIFY(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("all"), true}}).ok);
+		QVERIFY(run(QStringLiteral("render.queue_clear")).ok);
 	}
 
 	void flattenRefusesAHalfRange()
