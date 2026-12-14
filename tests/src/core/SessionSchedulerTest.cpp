@@ -73,6 +73,22 @@ SessionClockContext clock( tick_t ticks, tick_t ticksPerBar = kTicksPerBar )
 	return ctx;
 }
 
+//! One bad period, then a valid one: the clock keeps its tick (it is not
+//! poisoned) and the transport-to-free-run re-sync still happens.
+void badTempoPeriodKeepsTheFreeRunClock( float framesPerTick )
+{
+	SessionScheduler scheduler;
+	scheduler.processAudio( clock( 100 ), kFramesPerPeriod );
+	SessionClockContext stopped = clock( 0 );
+	stopped.transportRunning = false;
+	stopped.framesPerTick = framesPerTick;
+	scheduler.processAudio( stopped, kFramesPerPeriod );
+	QCOMPARE( scheduler.positionTicks(), tick_t( 100 ) );
+	stopped.framesPerTick = kFramesPerTick;
+	scheduler.processAudio( stopped, kFramesPerPeriod );
+	QCOMPARE( scheduler.positionTicks(), tick_t( 104 ) );
+}
+
 //! Drives one slot the way the audio thread does: commands land whenever they
 //! land, the clock then advances one period at a time.
 struct SlotDriver
@@ -455,6 +471,29 @@ private slots:
 		scheduler.processAudio( stopped, kFramesPerPeriod );
 		QCOMPARE( int( scheduler.slotPhase( 0, 0 ) ), int( SlotPhase::Playing ) );
 		QCOMPARE( scheduler.positionTicks(), tick_t( 192 ) );
+	}
+
+	//! A NaN / infinite / non-positive framesPerTick must leave the free-running
+	//! clock where it was: converting NaN or inf to tick_t is undefined behaviour.
+	void freeRunClockIgnoresANonFiniteFramesPerTick()
+	{
+		const float bad[] = { std::numeric_limits<float>::quiet_NaN(),
+			std::numeric_limits<float>::infinity(), 0.0f, -4.0f };
+		for( const float framesPerTick : bad )
+		{
+			badTempoPeriodKeepsTheFreeRunClock( framesPerTick );
+		}
+	}
+
+	//! Free-running frames beyond tick_t's range saturate instead of overflowing.
+	void freeRunClockSaturatesAtTheTickLimit()
+	{
+		SessionScheduler scheduler;
+		SessionClockContext stopped = clock( 0 );
+		stopped.transportRunning = false;
+		stopped.framesPerTick = 1.0e-20f;
+		scheduler.processAudio( stopped, kFramesPerPeriod );
+		QCOMPARE( scheduler.positionTicks(), std::numeric_limits<tick_t>::max() );
 	}
 
 	//! While the transport runs, the session clock follows it rather than
