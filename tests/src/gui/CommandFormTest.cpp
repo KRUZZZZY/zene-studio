@@ -624,6 +624,8 @@ private slots:
 		QVERIFY(!form.errorText().isEmpty());
 		QVERIFY2(form.resultText().isEmpty(), "a refused attempt left the previous answer on screen");
 		QVERIFY2(copy->isHidden(), "a refused attempt left Copy Result enabled");
+		QVERIFY2(saveFormShot(form, QStringLiteral("command-form-refused-rerun.png")),
+			"the evidence capture of the refused rerun failed");
 	}
 
 	void runCommandDispatchesWhenNothingIsLeftToAsk()
