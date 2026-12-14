@@ -106,6 +106,36 @@ QList<int> chosenRowNumbers(ItemListPanel* panel)
 	return rows;
 }
 
+//! One numeric row whose source refuses 999, and every step while refuseSteps is set, with a known message.
+class StubListSource : public ItemListSource
+{
+public:
+	explicit StubListSource(QObject* parent)
+		: ItemListSource(parent)
+	{
+	}
+
+	QString title() const override { return tr("Stub list"); }
+	QList<ItemColumn> columns() const override
+	{
+		return {{QStringLiteral("value"), tr("Value"), ItemColumn::Kind::Number, 0, 1000, true}};
+	}
+	int rowCount() const override { return 1; }
+	QString rowId(int) const override { return QStringLiteral("row"); }
+	int value(int, int) const override { return m_value; }
+	bool setValue(int, int, int newValue) override
+	{
+		if (newValue == 999 || refuseSteps) { refuse(tr("source says no")); return false; }
+		m_value = newValue;
+		return true;
+	}
+
+	bool refuseSteps = false;
+
+private:
+	int m_value = 42;
+};
+
 } // namespace
 
 class ItemListPanelTest : public QObject
@@ -189,6 +219,40 @@ private slots:
 		// Text that is no value changes nothing and says so.
 		QVERIFY(!edit(m_panel, 2, 3, QStringLiteral("loud")));
 		QTRY_VERIFY(m_panel->statusText().startsWith(QStringLiteral("Not done")));
+	}
+
+	// new-p16-90: clearing a cell is a parse failure like any other bad text; it must say so, not
+	// fall back to no explanation or to whatever the source refused earlier.
+	void clearingACellShowsWhyItWasRefused()
+	{
+		QVERIFY(!edit(m_panel, 2, 3, QStringLiteral("")));
+		QCOMPARE(static_cast<int>(noteAt(m_clip, 192, 62)->getVolume()), 100);
+		QTRY_COMPARE(m_panel->statusText(), QStringLiteral("Not done: \"\" is not a value for this column"));
+
+		QWidget surface;
+		surface.resize(800, 600);
+		surface.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&surface));
+		auto* source = new StubListSource(nullptr);
+		ItemListPanel panel(source, &surface, QStringLiteral("stub"));
+		panel.show();
+		QAbstractItemModel* model = panel.table()->model();
+		QVERIFY(!model->setData(model->index(0, 0), QStringLiteral("999"), Qt::EditRole));
+		QTRY_COMPARE(panel.statusText(), QStringLiteral("Not done: source says no"));
+		QCOMPARE(source->value(0, 0), 42);
+		QVERIFY(!model->setData(model->index(0, 0), QStringLiteral(""), Qt::EditRole));
+		QTRY_COMPARE(panel.statusText(), QStringLiteral("Not done: \"\" is not a value for this column"));
+		QCOMPARE(source->value(0, 0), 42);
+		QVERIFY(!model->setData(model->index(0, 0), QStringLiteral("loud"), Qt::EditRole));
+		QTRY_COMPARE(panel.statusText(), QStringLiteral("Not done: \"loud\" is not a value for this column"));
+		panel.table()->setCurrentIndex(model->index(0, 0));
+		source->refuseSteps = true;
+		QVERIFY(!panel.stepCurrent(1));
+		QCOMPARE(panel.statusText(), QStringLiteral("Not done: source says no"));
+		source->refuseSteps = false;
+		QVERIFY(model->setData(model->index(0, 0), QStringLiteral("43"), Qt::EditRole));
+		QCOMPARE(source->value(0, 0), 43);
+		QTRY_COMPARE(panel.statusText(), QStringLiteral(""));
 	}
 
 	void numericEditsRejectPercentCharacters()
