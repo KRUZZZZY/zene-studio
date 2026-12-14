@@ -14,28 +14,30 @@ Cluster new-p23-82 (Luna finding "Parameter alias lookup may be indexed against 
    With the unfiltered list the card draws here ("Effect enabled", "Decay", "Wet/Dry mix", "Volume", ...), the shown-count index lands the "Blend" alias on Volume: the finding's fix would introduce the very misalignment it describes.
 5. **No silent fallback masks anything.** `names.size() == parameters.size()` whenever the effect is non-null (point 2), so `value(index, displayName())` never falls back for a drawn parameter; for an instrument card (`m_spec.effect == nullptr`) `names` is empty and the fallback to the model's own name is intended (instruments carry no aliases).
 
-## Commands (EXIT codes as recorded)
+## Commands (r2 re-verification, EXIT codes as recorded; round 1's r1 logs are superseded)
 
-- `cmake --build build --target DevicePanelTest -j4 > .../logs/build-1.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `cmake --build build --target DevicePanelTest -j4 > .../logs/build-2.log 2>&1; echo EXIT=$?` -> EXIT=0 (adds the guard test)
-- `ctest -R DevicePanelTest --output-on-failure > .../logs/test-probe-1.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0
-- `./DevicePanelTest aShownAliasCaptionsItsOwnParameterPastBookkeeping > .../logs/test-probe-fn.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0, PASS
-- Patrol-suggested fix applied, rebuilt, same single test -> EXIT=1, FAIL ("the Blend knob is bound to 'Volume'") - `test-probe-suggested-fix.log`; fix reverted (`git diff -- src/gui/shell/DeviceCard.cpp` empty)
-- `cmake --build build --target zene DevicePanelTest -j4 > .../logs/build-4.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `ctest -R DevicePanelTest --output-on-failure > .../logs/test-1.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0 (full family, incl. the existing alias test `theLevelAliasDeltaAndFoldShowOnTheCard`)
-- `cmake --build build --target DeviceToolsTest -j4 > .../logs/build-5.log 2>&1; echo EXIT=$?` -> EXIT=0; `ctest -R DeviceToolsTest --output-on-failure > .../logs/test-devicetools-2.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0 (the alias unit tests in its sibling suite; the first run exited 8 only because that binary had not been built yet - "Could not find executable", `test-devicetools.log`)
-- `python3 .../feature_check.py <worktree> > .../logs/feature-check-1.log 2>&1; echo EXIT=$?` -> EXIT=0, RESULT: PASS (all 8 gates)
+Round 1 was sent back only because the proof manifest's `code-reference` artifacts carried a log file's sha256 (`86d1c27f...`, which actually hashes `test-1.log`) instead of the referenced source file's. The verdict and code are unchanged; r2 re-ran the measurement and regenerated `proof.json` against the r2 log folder and the real file hashes. Product diff is still zero (`git diff src/gui/shell/DeviceCard.cpp` empty after the probe revert).
 
-Procedure step 4b note: there is no product change to revert for a FALSE-POSITIVE verdict. The red/green evidence above is the temporary patrol-suggested change: with it the guard test fails (EXIT=1), without it the test passes (EXIT=0) - which is the direct measurement that the reported index is correct and the proposed re-indexing is the defect. The guard test is kept permanently so a future refactor that filters `names` (or the loop) one-sidedly fails loudly instead of silently captioning the wrong parameter.
+- `cmake --build build --target DevicePanelTest DeviceToolsTest zene -j4 > .../r2/logs/build-1.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `./DevicePanelTest aShownAliasCaptionsItsOwnParameterPastBookkeeping > .../r2/logs/test-green-1.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0, PASS (current code)
+- Patrol-suggested fix `names.value(m_shown, ...)` applied temporarily, rebuilt (`build-2.log` EXIT=0), same single test -> `test-red-1.log` EXIT=1, FAIL: `the Blend knob is bound to 'Volume'` (`Totals: 2 passed, 1 failed`); fix reverted byte-for-byte, `git diff` empty
+- `cmake --build build --target DevicePanelTest DeviceToolsTest zene -j4 > .../r2/logs/build-3.log 2>&1; echo EXIT=$?` -> EXIT=0
+- `./DevicePanelTest aShownAliasCaptionsItsOwnParameterPastBookkeeping > .../r2/logs/test-green-2.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0, PASS (`Totals: 3 passed, 0 failed`)
+- `ctest -R DevicePanelTest --output-on-failure > .../r2/logs/test-1.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0 (full family, incl. `theLevelAliasDeltaAndFoldShowOnTheCard`)
+- `ctest -R DeviceToolsTest --output-on-failure > .../r2/logs/test-2.log 2>&1; echo EXIT=$?` (from `build/tests`) -> EXIT=0 (alias persistence/migration/key-collision units)
+- `python3 .../feature_check.py <worktree> > .../r2/logs/feature-check-1.log 2>&1; echo EXIT=$?` -> EXIT=0, RESULT: PASS (all 8 gates)
+
+Procedure step 4b note: there is no product change to revert for a FALSE-POSITIVE verdict. The red/green evidence above is the temporary patrol-suggested change, re-measured in r2: with it the guard test fails (EXIT=1), without it the test passes (EXIT=0) - which is the direct measurement that the reported index is correct and the proposed re-indexing is the defect. The guard test is kept permanently so a future refactor that filters `names` (or the loop) one-sidedly fails loudly instead of silently captioning the wrong parameter.
 
 ## Self-check
 
 - **Decision with evidence:** FALSE-POSITIVE. `shownNamesOf` is aligned with its input list (`src/core/ParameterAliases.cpp:102-133`, contract `include/ParameterAliases.h:68-69`), and the card indexes it with the same list's raw index (`src/gui/shell/DeviceCard.cpp:341-347`). Measured both ways (point 4).
-- **Regression test fails without the fix / passes with it:** Not applicable as a product fix (none exists). The guard test passes on the current code and fails under the finding's suggested change (EXIT=0 vs EXIT=1, logs `test-probe-fn.log` / `test-probe-suggested-fix.log`). Full commands above.
+- **Regression test fails without the fix / passes with it:** Not applicable as a product fix (none exists). The guard test passes on the current code and fails under the finding's suggested change (r2: EXIT=0 `test-green-2.log` vs EXIT=1 `test-red-1.log`). Full commands above.
 - **Test is deterministic:** Yes. It loads a built-in-library effect in-process, renames a parameter by command, and reads the constructed card's knob label and bound model. No sleeps, wall-clock timing, races or network. (It runs under `QT_QPA_PLATFORM=offscreen`, already set.)
 - **Fix at the cause, every caller/sibling checked:** No product code changed. Both `shownNamesOf` callers checked: `DeviceCard.cpp:341` (correct raw index) and `DevicePanel.cpp:372` (card key over the same unfiltered list - also correct, unaffected). The only other `names.value(index, ...)`-style pairing in the card is none.
 - **No collateral damage:** Zero product diff (`git diff -- src/gui/shell/DeviceCard.cpp` empty; only the test guard added). Save/load, aliases on disk, and undo are untouched; `DeviceToolsTest` (alias persistence, migration, key collisions) passes EXIT=0.
 - **Realtime / undo / commands:** Nothing added anywhere near the audio thread or the command surface; no new commands. The card code is UI-thread only.
-- **Registration and gates:** No new product or test file (the guard joins the existing `DevicePanelTest`), so no `fork-sources.txt` / `upstream-modifications.txt` entry is needed; `feature_check.py` exits 0 (RESULT: PASS, all 8 gates) - log `feature-check-1.log`.
+- **Registration and gates:** No new product or test file (the guard joins the existing `DevicePanelTest`), so no `fork-sources.txt` / `upstream-modifications.txt` entry is needed; `feature_check.py` exits 0 (RESULT: PASS, all 8 gates) - r2 log `feature-check-1.log`.
 - **GUI change evidence:** No product GUI behaviour changes (verdict is FALSE-POSITIVE), so no screenshot is required by the manifest rules for a code-reference claim. The guard test drives the real `DeviceCard` construction path (`controlEffectParameters` -> card -> knob bound to its model) and asserts the visible caption.
+- **Proof manifest:** r2 `proof.json` regenerated with each artifact's `sha256` computed from the file it names (source files hashed from the worktree, logs from the r2 folder) - the r1 send-back was hashes copied from the wrong file. r2 log hashes: `test-red-1.log` `33f59c49...`, `test-green-2.log` `832a8b46...`; source hashes: `DeviceCard.cpp` `2aa514b0...`, `ParameterAliases.cpp` `9613dabb...`.
 - **Other findings:** None outside this finding.
