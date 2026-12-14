@@ -117,6 +117,27 @@ All build/test logs are in
 - Registration and gates: `feature_check.py` EXIT=0, all PASS (see above).
   New helpers keep the branchy delimiter logic out of `countOneConstruct`
   (CCN budget note at lines 100-103); complexity gate PASSes.
+- ASK: regression test fails reverted / passes with fix (exit codes): RED
+  (reverted, also the initial pre-fix run) ctest EXIT=8 with
+  `differing_tag_count` actual 2 vs expected 0; GREEN ctest EXIT=0.
+  Evidence: `logs/test-1-red.log`, `logs/test-4b-red.log`,
+  `logs/test-2-green.log`, `logs/test-5-green.log`.
+- ASK: deterministic, no timing/sleeps/races (seam / injected values): yes.
+  No seam is needed because `compareRevisionDocuments` is a pure function of
+  its two `QByteArray` arguments; the test injects fixed byte strings only
+  and asserts on the returned JSON counts.
+- ASK: fix at the cause, every caller/sibling checked: yes. The sole
+  scanner invocation sites are `elementCounts(leftText)` and
+  `elementCounts(rightText)` in `compareRevisionDocuments`
+  (`src/core/RevisionTimelineCompare.cpp:255-256` post-fix); both sides use
+  the one fixed scanner. `indexPastTagEnd`/`isNameChar` occur only in this
+  file, and the external `revisions.compare` caller keeps its JSON shape.
+- ASK: no collateral damage / limits: yes. No limit or check was added;
+  counting is read-only, saved data and loading are untouched, and the only
+  behaviour change is not counting tags inside comments/CDATA.
+- ASK: ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable. The verdict
+  is FIXED (REAL bug), evidenced by the pre-fix code cited above and the
+  RED run (`differing_tag_count` 2 vs 0) before the fix.
 
 ## Other findings
 
