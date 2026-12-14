@@ -55,7 +55,8 @@ public:
 	//! Control thread: start a fresh measurement at the next feed.
 	void requestReset() noexcept { m_resetPending.store(true, std::memory_order_release); }
 	//! Mixer worker: @a frames frames of @a buffer, scaled by @a gain (the fader), into the meter.
-	void feed(const SampleFrame* buffer, float gain, f_cnt_t frames) noexcept;
+	//! @a gainValues, when non-null, scales sample by sample instead (cluster new-p15-129-port).
+	void feed(const SampleFrame* buffer, float gain, f_cnt_t frames, const float* gainValues = nullptr) noexcept;
 	//! Mixer worker: a muted period - @a frames of silence, so the readings fall as the signal did.
 	void feedSilence(f_cnt_t frames) noexcept;
 
@@ -102,7 +103,10 @@ LMMS_EXPORT int mode(const MixerChannel& channel);
 //! entering 'vu' starts the needle from rest.
 LMMS_EXPORT void setMode(MixerChannel& channel, int mode);
 //! Mixer worker: the period's post-fader signal (@a buffer times @a gain) into the meter its mode needs.
-LMMS_EXPORT void measure(MixerChannel& channel, const SampleFrame* buffer, float gain, f_cnt_t frames);
+//! @a gainValues, when non-null, is the fader's per-sample automation buffer for this period and
+//! is applied sample by sample instead of the scalar @a gain (cluster new-p15-129-port);
+LMMS_EXPORT void measure(MixerChannel& channel, const SampleFrame* buffer, float gain, f_cnt_t frames,
+	const float* gainValues = nullptr);
 //! Mixer worker: a muted channel's period - the VU needle and the loudness fall.
 LMMS_EXPORT void measureSilence(MixerChannel& channel, f_cnt_t frames);
 //! The VU reading of side @a side, in VU against @a referenceDbfs (the dBFS sine peak that reads 0 VU -

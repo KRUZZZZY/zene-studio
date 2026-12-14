@@ -910,6 +910,12 @@ void recordTap(MixerChannel& channel, SidechainTapPoint point, f_cnt_t frames)
 
 //! The strip meters after this period's post-fader inserts. A detector-only
 //! channel is inaudible, so its meters read silence.
+//! cluster new-p15-129-port: on the non-baked path the fader automation makes the
+//! post-fader readings per sample, so the peak and speech peaks are measured on
+//! m_postFaderBuffer - the very snapshot the audio path mixed (updatePostFaderBuffer
+//! applies the volume's value buffer frame by frame) - instead of scaling a
+//! pre-fader peak by the block-end scalar. Baked channels keep the scalar path
+//! (their buffer already carries the fader and the devices).
 void updateChannelMeters(MixerChannel& channel, float meterGain, f_cnt_t frames)
 {
 	if( channel.m_detectorOnly.load(std::memory_order_relaxed) )
@@ -917,12 +923,38 @@ void updateChannelMeters(MixerChannel& channel, float meterGain, f_cnt_t frames)
 		mixerstrip::silenceMeters( channel );
 		return;
 	}
-	SampleFrame peakSamples = getAbsPeakValues(channel.m_buffer, frames);
-	channel.m_peakLeft = std::max(channel.m_peakLeft, peakSamples[0] * meterGain);
-	channel.m_peakRight = std::max(channel.m_peakRight, peakSamples[1] * meterGain);
-	channel.m_speechPeakLeft.set(peakSamples[0] * meterGain);
-	channel.m_speechPeakRight.set(peakSamples[1] * meterGain);
-	mixerstrip::updateMeters( channel, channel.m_buffer, meterGain, frames );  // 0.5.0 L08
+	const bool baked = channel.m_postInserts.baked();
+	if( baked )
+	{
+		SampleFrame peakSamples = getAbsPeakValues(channel.m_buffer, frames);
+		channel.m_peakLeft = std::max(channel.m_peakLeft, peakSamples[0] * meterGain);
+		channel.m_peakRight = std::max(channel.m_peakRight, peakSamples[1] * meterGain);
+		channel.m_speechPeakLeft.set(peakSamples[0] * meterGain);
+		channel.m_speechPeakRight.set(peakSamples[1] * meterGain);
+		mixerstrip::updateMeters( channel, channel.m_buffer, meterGain, frames );  // 0.5.0 L08
+		return;
+	}
+	// Non-baked: the post-fader snapshot is m_postFaderBuffer (pre-fader buffer
+	// times the fader, per sample). Its peaks are the meter's peaks.
+	const float* const post0 = channel.m_postFaderBuffer.buffer(0).data();
+	const float* const post1 = channel.m_postFaderBuffer.buffer(1).data();
+	float postPeakL = 0.f;
+	float postPeakR = 0.f;
+	for( f_cnt_t f = 0; f < frames; ++f )
+	{
+		postPeakL = std::max(postPeakL, std::abs(post0[f]));
+		postPeakR = std::max(postPeakR, std::abs(post1[f]));
+	}
+	channel.m_peakLeft = std::max(channel.m_peakLeft, postPeakL);
+	channel.m_peakRight = std::max(channel.m_peakRight, postPeakR);
+	channel.m_speechPeakLeft.set(postPeakL);
+	channel.m_speechPeakRight.set(postPeakR);
+	// The fader's per-sample buffer for the strip meters (RMS/clip/VU/LUFS), or
+	// nullptr when the fader is not sample-exact this period (scalar path).
+	ValueBuffer* volBuf = channel.m_volumeModel.valueBuffer();
+	const float* gainValues = (volBuf != nullptr && volBuf->length() >= static_cast<int>(frames))
+		? volBuf->values() : nullptr;
+	mixerstrip::updateMeters( channel, channel.m_buffer, meterGain, frames, gainValues );  // 0.5.0 L08
 }
 
 } // namespace
