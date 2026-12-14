@@ -87,9 +87,10 @@ ControlResult crop(const QJsonObject& args)
 	const SampleWindow window = clip->sampleWindow();
 	const auto size = static_cast<f_cnt_t>(clip->sample().sampleSize());
 	if (window.sourceIn <= 0 && window.sourceOut >= size) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the clip plays its whole source: nothing to crop")); }
-	// Warp markers pin frames of the old source: a crop from inside it, or past one of them, would leave them on the wrong audio.
+	// Warp markers pin frames of the old source: a crop from inside it, or at or past one of them, would leave them on the wrong audio.
+	// The window is half-open [sourceIn, sourceOut), so a marker at sourceOut is already dropped - >=, not >.
 	const WarpMarkers& markers = clip->warpMarkers();
-	if (!markers.empty() && (window.sourceIn > 0 || markers[markers.size() - 1].sourceFrame > window.sourceOut))
+	if (!markers.empty() && (window.sourceIn > 0 || markers[markers.size() - 1].sourceFrame >= window.sourceOut))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the clip's warp markers pin frames this crop would move or drop "
 			"(warp.remove them first)"));
