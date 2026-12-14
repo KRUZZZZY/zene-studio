@@ -106,6 +106,18 @@ Commands and EXIT codes (logs in the run's log folder):
   f763e05ef11d72b819b4b65197a25b946973cce2cec88f7b6f5ce53c1bad8391 - the opened image
   shows the green checked "Standalone" button after the mouse release. Gates re-run
   this session: `feature_check.py` EXIT=0, RESULT: PASS (gate-1.log).
+- Round 3 (r2 logs; product fix 42ee585eb0 and the round-2 tests untouched - this
+  bullet is the only change): full re-verification of the committed state. Rebuild
+  of `AutomatableButtonMouseTest zene` EXIT=0 (build-4-reverify.log); ctest
+  EXIT=0 (test-6-reverify.log); related suites
+  `AutomatableModelTest|AccessibilityHelperTest|AccessibilityWalkTest` EXIT=0, 3/3
+  (test-7-reverify-related.log). 4b re-run against the committed product patch
+  (`git diff HEAD~3 HEAD`, fix-r3.patch, DIFF_EXIT=0): `git apply -R` EXIT=0;
+  rebuild EXIT=0 (build-5-r3-red.log); ctest EXIT=8 (test-8-r3-red.log, same five
+  failures at test lines 112/138/185/247/277); `git apply` EXIT=0; rebuild
+  EXIT=0 (build-6-r3-green.log); ctest EXIT=0 (test-9-r3-green.log); tree clean
+  afterwards. Gates/submit-check re-run in this round: see gate-3.log /
+  submit-2-r3.log.
 
 ## Self-check
 
