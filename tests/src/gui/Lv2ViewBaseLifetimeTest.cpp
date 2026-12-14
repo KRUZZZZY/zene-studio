@@ -51,13 +51,38 @@ using namespace lmms::gui;
 namespace
 {
 
+#ifndef LV2_TEST_INSTRUMENT_DIR
+#define LV2_TEST_INSTRUMENT_DIR ""
+#endif
+
+//! The test-owned LV2 fixture (tests/data/lv2-test-instrument): a real LV2 plug-in built
+//! into the build tree whose bundle carries an rdfs:comment, i.e. the help text Lv2ViewBase
+//! turns into a Help subwindow. Its URI is fixed in its TTL.
+constexpr const char* kFixtureUri = "urn:zene:test:lv2-instrument";
+
+//! Whether the LV2 plug-in at @a uri carries a comment (the help text), per lilv.
+bool hasHelpText(Lv2Manager& manager, const LilvPlugin* plugin)
+{
+	AutoLilvNode commentUri = manager.uri(LILV_NS_RDFS "comment");
+	AutoLilvNodes comments(lilv_plugin_get_value(plugin, commentUri.get()));
+	return comments.get() != nullptr && lilv_nodes_get_first(comments.get()) != nullptr;
+}
+
+//! The plug-in these lifetime tests drive: the test-owned fixture when this build built it
+//! (its directory is on LV2_PATH before the engine starts, see initTestCase), else the first
+//! loadable installed LV2 plug-in with help text. Empty only when neither exists - the
+//! fixture is built whenever the LV2 host is, so that needs a broken build, not a bare box.
 QString pluginWithHelpText(Lv2Manager& manager)
 {
+	if (const LilvPlugin* fixture = manager.getPlugin(QString::fromUtf8(kFixtureUri)))
+	{
+		if (hasHelpText(manager, fixture)) { return QString::fromUtf8(kFixtureUri); }
+	}
 	AutoLilvNode commentUri = manager.uri(LILV_NS_RDFS "comment");
 	for (auto iterator = manager.begin(); iterator != manager.end(); ++iterator)
 	{
 		const auto& info = iterator->second;
-		if (!info.isValid() || info.type() != Plugin::Type::Effect) { continue; }
+		if (!info.isValid()) { continue; }
 
 		AutoLilvNodes comments(lilv_plugin_get_value(info.plugin(), commentUri.get()));
 		if (comments.get() != nullptr && lilv_nodes_get_first(comments.get()) != nullptr)
@@ -110,6 +135,17 @@ private slots:
 	void initTestCase()
 	{
 		QVERIFY(m_home.isValid());
+#ifdef LMMS_HAVE_LV2
+		// The test-owned fixture is found the way lilv finds any plug-in: on LV2_PATH, read
+		// when the engine starts (Lv2Manager loads its world in its constructor,
+		// src/core/lv2/Lv2Manager.cpp:170-186) - so it goes on before startGui, exactly as
+		// InstrumentLatencyPdcTest does. With no LV2 host compiled in there is no world to
+		// point anywhere and the slots below simply return.
+		if (!QStringLiteral(LV2_TEST_INSTRUMENT_DIR).isEmpty())
+		{
+			qputenv("LV2_PATH", LV2_TEST_INSTRUMENT_DIR);
+		}
+#endif
 		guitest::startGui(m_home);
 		QVERIFY(getGUI() != nullptr);
 		getGUI()->mainWindow()->show();
@@ -162,13 +198,22 @@ private slots:
 	void helpWindowDestroyedFirstIsSafe()
 	{
 #ifndef LMMS_HAVE_LV2
-		QFAIL("this build has no LV2 host, so the help-window lifetime cannot be exercised");
+		// No LV2 host compiled in (WANT_LV2 off): there is no help window to outlive
+		// anything. Return as a pass, mirroring the other slot - this configuration is
+		// supported, not a failure (see initTestCase).
+		return;
 #else
 		Lv2Manager* manager = Engine::getLv2Manager();
 		QVERIFY(manager != nullptr);
 		const QString pluginUri = pluginWithHelpText(*manager);
+		// The test-owned fixture (tests/data/lv2-test-instrument, on LV2_PATH from
+		// initTestCase) supplies the help-text plug-in deterministically where it is built;
+		// the installed-plug-in scan is only a fallback. An empty result here means the
+		// fixture was neither built nor found - a broken build, reported as such.
 		QVERIFY2(!pluginUri.isEmpty(),
-			"no loadable LV2 effect with help text is installed (/usr/lib/lv2/mda.lv2 provides one)");
+			"no LV2 plug-in with help text available (test fixture urn:zene:test:lv2-instrument not loaded)");
+		QVERIFY2(manager->getPlugin(pluginUri) != nullptr,
+			"the resolved plug-in URI is not in this process's LV2 world");
 
 		Model parent(nullptr);
 		TestLv2Control controls(&parent, pluginUri);

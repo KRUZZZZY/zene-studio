@@ -4,12 +4,17 @@
 @prefix doap: <http://usefulinc.com/ns/doap#> .
 @prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix midi: <http://lv2plug.in/ns/ext/midi#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix state: <http://lv2plug.in/ns/ext/state#> .
 @prefix urid: <http://lv2plug.in/ns/ext/urid#> .
 
 <urn:zene:test:lv2-instrument>
 	a lv2:Plugin , lv2:InstrumentPlugin ;
 	doap:name "Zene LV2 Test Instrument" ;
+	# cluster new-p15-105: the help text Lv2ViewBase turns into its Help subwindow - this
+	# fixture is also Lv2ViewBaseLifetimeTest's subject, so the regression needs no
+	# system-installed plug-in with a comment.
+	rdfs:comment "Zene LV2 test instrument help text." ;
 	doap:license <http://opensource.org/licenses/MIT> ;
 	lv2:requiredFeature urid:map ;
 	lv2:extensionData state:interface ;

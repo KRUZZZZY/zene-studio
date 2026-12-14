@@ -5296,7 +5296,7 @@ endif()
 # latency port when LV2_TEST_INSTRUMENT_LATENCY is set - is InstrumentLatencyPdcTest's LV2 subject.
 # It is Lv2StateTest's subject too: a real LV2 plug-in is what makes a state restore attempt
 # (and its failure) possible without a plug-in installed on the machine.
-if(LMMS_HAVE_LV2 AND TARGET lv2instrument AND (TARGET InstrumentLatencyPdcTest OR TARGET Lv2StateTest OR TARGET Lv2MidiHandoffTest))
+if(LMMS_HAVE_LV2 AND TARGET lv2instrument AND (TARGET InstrumentLatencyPdcTest OR TARGET Lv2StateTest OR TARGET Lv2MidiHandoffTest OR TARGET Lv2ViewBaseLifetimeTest))
 	add_subdirectory(data/lv2-test-instrument)
 	get_filename_component(LMMS_LV2_LATENCY_FIXTURE_DIR "${LMMS_LV2_TEST_INSTRUMENT_BUNDLE}" DIRECTORY)
 	if(TARGET InstrumentLatencyPdcTest)
@@ -5313,6 +5313,13 @@ if(LMMS_HAVE_LV2 AND TARGET lv2instrument AND (TARGET InstrumentLatencyPdcTest O
 		target_compile_definitions(Lv2MidiHandoffTest PRIVATE
 			LV2_TEST_INSTRUMENT_DIR="${LMMS_LV2_LATENCY_FIXTURE_DIR}")
 		add_dependencies(Lv2MidiHandoffTest lv2instrument lv2-test-instrument)
+	endif()
+	# cluster new-p15-105 round 2: the LV2 help-window lifetime regression drives the same
+	# fixture (it carries an rdfs:comment now), so it needs no system-installed LV2 effect.
+	if(TARGET Lv2ViewBaseLifetimeTest)
+		target_compile_definitions(Lv2ViewBaseLifetimeTest PRIVATE
+			LV2_TEST_INSTRUMENT_DIR="${LMMS_LV2_LATENCY_FIXTURE_DIR}")
+		add_dependencies(Lv2ViewBaseLifetimeTest lv2instrument lv2-test-instrument)
 	endif()
 endif()
 find_file(PART_C_SF2_FILE NAMES FluidR3_GM.sf2 default-GM.sf2
