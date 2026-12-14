@@ -306,11 +306,14 @@ int NoteLaneView::valueAtY(int y) const
 	const NoteLaneSpec spec = notelanes::spec(m_state.lane);
 	const double low = centred(spec) ? -spec.drawRange / 2.0 : spec.minimum;
 	// The head and foot padding (2 and 3 rows) needs five rows to sit in, and a height of zero cannot divide:
-	// a shorter lane - collapsed, or not yet given its height - reads across the rows it has.
+	// a shorter lane - collapsed, or not yet given its height - reads across the rows it has. The value is
+	// scaled across that padded interval, not the full height, so the lane's top and bottom rows reach the
+	// limit - and yOfValue draws the limit at the padded edge it came from (new-p16-142).
 	const int h = std::max(1, height());
 	const int top = height() >= 5 ? 2 : 0;
 	const int bottom = height() >= 5 ? h - 3 : h - 1;
-	const double t = 1.0 - std::clamp(y, top, bottom) / static_cast<double>(h);
+	const int span = std::max(1, bottom - top);
+	const double t = 1.0 - (std::clamp(y, top, bottom) - top) / static_cast<double>(span);
 	return notelanes::clamp(m_state.lane, static_cast<int>(std::lround(low + t * spec.drawRange)));
 }
 
@@ -319,7 +322,11 @@ int NoteLaneView::yOfValue(int value) const
 	const NoteLaneSpec spec = notelanes::spec(m_state.lane);
 	const double low = centred(spec) ? -spec.drawRange / 2.0 : spec.minimum;
 	const double t = std::clamp((value - low) / spec.drawRange, 0.0, 1.0);
-	return static_cast<int>((1.0 - t) * (height() - 1));
+	// The same padded interval valueAtY reads across: the limit sits at the edge the pointer reaches it at.
+	const int h = std::max(1, height());
+	const int top = height() >= 5 ? 2 : 0;
+	const int bottom = height() >= 5 ? h - 3 : h - 1;
+	return static_cast<int>(top + (1.0 - t) * (bottom - top));
 }
 
 int NoteLaneView::shownValue(const Note& note) const

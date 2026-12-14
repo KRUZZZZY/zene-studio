@@ -174,25 +174,54 @@ private slots:
 		lane->setFixedHeight(4);
 		QCOMPARE(lane->height(), 4);
 		QCOMPARE(pointerValueAt(lane, *note, x, 0), 200);
-		QCOMPARE(pointerValueAt(lane, *note, x, 3), 50);
+		QCOMPARE(pointerValueAt(lane, *note, x, 3), 0);
 		lane->cancelDrag();
-		// Five rows is the shortest lane the padding fits in: unchanged, both ends read the one padded row.
+		// Five rows is the shortest lane the padding fits in: the padded window is one row, so both the
+		// pointer and the drawn stem sit on it (valueAtY's window and yOfValue's interval coincide).
 		lane->setFixedHeight(5);
 		QCOMPARE(lane->height(), 5);
-		QCOMPARE(pointerValueAt(lane, *note, x, 0), 120);
-		QCOMPARE(pointerValueAt(lane, *note, x, 4), 120);
+		QCOMPARE(pointerValueAt(lane, *note, x, 0), 200);
+		QCOMPARE(pointerValueAt(lane, *note, x, 4), 200);
 		lane->cancelDrag();
 		// No rows at all - a lane the layout has not given a height yet - answers; it does not divide by zero.
 		lane->setFixedHeight(0);
 		QCOMPARE(lane->height(), 0);
 		QCOMPARE(pointerValueAt(lane, *note, x, 0), 200);
 		lane->cancelDrag();
-		// The declared height still maps as it did: 2 px of head and 3 px of foot out of 96.
+		// The declared height: the pointer at the top and bottom rows reaches the lane's limits, and the
+		// padded window is what the scale is read across.
 		lane->setFixedHeight(lane->sizeHint().height());
 		QCOMPARE(lane->height(), lanescale::laneHeight());
-		QCOMPARE(pointerValueAt(lane, *note, x, 0), 196);
-		QCOMPARE(pointerValueAt(lane, *note, x, lane->height() - 1), 6);
+		QCOMPARE(pointerValueAt(lane, *note, x, 0), 200);
+		QCOMPARE(pointerValueAt(lane, *note, x, lane->height() - 1), 0);
 		lane->cancelDrag();
+	}
+
+	//! BUG new-p16-142: valueAtY clamped the pointer to the padded interior [2, h-3] but scaled against the
+	//! full height, so the lane's ends stopped short (196 top, 6 bottom at 96 px), while yOfValue drew the
+	//! limits at the outer edges - the endpoints valueAtY could never produce. Dragging to the top or
+	//! bottom row must reach the limit, on every lane, and the value maps back to the pointer row that
+	//! drew it. The lanes are driven with real events at their declared heights; the short-lane case above
+	//! covers the collapsed window.
+	void theLaneReachesItsMinAndMax()
+	{
+		struct Case { NoteLane lane; int low; int high; };
+		// Each lane's drawn span: pan and pitch are centred (drawRange wide, not the full range).
+		const Case cases[] = {{NoteLane::Velocity, 0, 200}, {NoteLane::Pan, -100, 100}, {NoteLane::Chance, 0, 100},
+			{NoteLane::Timbre, 0, 127}, {NoteLane::Pressure, 0, 127}, {NoteLane::Pitch, -200, 200},
+			{NoteLane::Release, 0, 200}, {NoteLane::Spread, 0, 100}, {NoteLane::Repeats, 0, 16}};
+		for (const Case& c : cases)
+		{
+			m_editor->setLane(c.lane);
+			NoteLaneView* lane = m_editor->laneView();
+			const Note* note = m_clip->notes()[0];
+			const int x = static_cast<int>(m_editor->state().grid.xOfTick(note->pos().getTicks()));
+			QVERIFY(lane->height() >= 5);
+			QCOMPARE(pointerValueAt(lane, *note, x, 0), c.high);
+			lane->cancelDrag();
+			QCOMPARE(pointerValueAt(lane, *note, x, lane->height() - 1), c.low);
+			lane->cancelDrag();
+		}
 	}
 
 	void theControllerLaneReadsOutItsCurve()
