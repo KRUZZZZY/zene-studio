@@ -57,7 +57,7 @@ constexpr qint64 SnapshotGraceMs = 1500;
 //! A peer asks for its own re-sync at most this often.
 constexpr qint64 AutoResyncIntervalMs = 3000;
 
-qint64 nowMs()
+qint64 wallNowMs()
 {
 	return QDateTime::currentMSecsSinceEpoch();
 }
@@ -91,6 +91,16 @@ QString snapshotPathFor(const QString& hostLabel)
 }
 
 } // namespace
+
+qint64 CollabSession::nowMs() const
+{
+#ifdef LMMS_TESTING
+	// The injected instant under a test, the wall clock otherwise.
+	return m_nowMsForTesting != 0 ? m_nowMsForTesting : wallNowMs();
+#else
+	return wallNowMs();
+#endif
+}
 
 void CollabSession::installTap()
 {

@@ -969,6 +969,8 @@ src/core/ControlPathRulesTest.cpp
 	# legacy test effects, because a chain of audio-plugin devices keeps its
 	# plain effect loop and would prove nothing.
 	src/core/PatcherCommandsTest.cpp
+	# cluster new-p9-114: DeltaTap::setEnabled releases the model-change guard when its scratch growth throws.
+	src/core/DeltaTapTest.cpp
 	# An EffectChain's authored patch wiring survives saveSettings/loadSettings: the
 	# <patchwiring> child, the derived wiring when it is absent or malformed, and no
 	# child at all on a derived chain (old projects' format).
@@ -1074,6 +1076,8 @@ src/core/ControlPathRulesTest.cpp
 	# The Dummy device keeps real time (it drifted far below it on macOS: sleep overshoot was lost).
 	src/core/DummyPacingTest.cpp
 	src/core/ScriptBindingsTest.cpp
+	# cluster 5334-port: zene.midiOut() notes leave through the engine's MIDI client.
+	src/core/ScriptMidiOutTest.cpp
 	# 0.5.0 scripting spine: zene.command reaches every registered command and keeps the sandbox.
 	src/core/ScriptCommandBridgeTest.cpp
 	# 0.5.0 engine wiring E13: an LV2 plug-in's own state survives a save and a load.
@@ -1498,6 +1502,9 @@ src/core/ControlPathRulesTest.cpp
 	# Q050-288: the Sample Editor's documented range operations, checked against its buttons, the
 	# registered sample.edit_range values, the clip menu's whole-source bakes, and one undo step each.
 	src/gui/SampleEditorDocsTest.cpp
+	# gui-1202: Ctrl+Z typed in the Sample Editor's range fields reaches Edit > Undo, and the waveform
+	# redraws the restored source.
+	src/gui/SampleEditorUndoKeyTest.cpp
 	# 0.5.0 ED-176: the crossfade editor, offered where clips overlap and driven through its fields.
 	src/gui/CrossfadeEditorTest.cpp
 	# LADSPA Ports renders sample-rate-dependent ranges and their displayed defaults.
@@ -1978,6 +1985,10 @@ src/core/ControlPathRulesTest.cpp
 	# new-p16-228: an extreme Sfxr pitch renders a bounded amount of synth per audio period.
 	src/plugins/SfxrPitchBoundTest.cpp
 	src/tracks/AutomationTrackTest.cpp
+	# cluster 5212: a pattern track with no registry entry has NO pattern number - 0 is
+	# pattern zero - so destruction, the pattern store's save gate and a swap leave
+	# pattern zero alone.
+	src/tracks/PatternTrackPatternIndexTest.cpp
 	# Inherited clip paths that dereferenced getGUI() unguarded, run headless.
 	src/tracks/HeadlessGuiGuardTest.cpp
 	# The instrument track's render path: it reads no GUI state, it allocates no
@@ -2498,6 +2509,11 @@ list(APPEND LMMS_TESTS src/core/CrashReporterFramesTest.cpp)
 # real fault names its own binary and a shared library, an uncovered address is
 # written "unresolved", and a report without frame data reads back unchanged.
 list(APPEND LMMS_TESTS src/core/CrashReporterModulesTest.cpp)
+# Q050-224.4: the report's context (thread id, fault address, frames, module attribution)
+# read back as data - the reader behind crash.list_reports. A real fault's own frame 0 names
+# the test binary; text that is not a report, cut rows, overflowing numbers and hostile
+# module names stay bounded and inert.
+list(APPEND LMMS_TESTS src/core/CrashReporterContextTest.cpp)
 
 # Q050-054.1: MIDI takes recorded on armed instrument tracks by transport.record - the capture queue,
 # plain and loop passes, undo/redo, the active-take model and save/load (core); the Record menu entry
@@ -2578,6 +2594,18 @@ list(APPEND LMMS_TESTS src/gui/NoteEditorAccessibleSchemaTest.cpp)
 # reason as the tests above: the mechanical negative control (qwen/negctl.py) reads the test
 # NAMES out of `ctest -N`, and only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/ChannelDelayFormLifetimeTest.cpp)
+
+# Cluster new-p10-304-port: the chunking counters' own contract. recordRequest() takes the request's
+# frame count as std::int64_t and adds it to std::uint64_t totals with a plain cast, so a negative
+# count used to add UINT64_MAX to `frames` - the figure `plugin.host_chunking` reports. The guard
+# sits where the cast is, and this test drives the counters' public API directly: no plug-in, no
+# engine, no clock, so it runs on every platform. Registered LAST for the same reason as the tests
+# above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
+# only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/core/PluginHostChunkingTest.cpp)
+
+# cluster new-p16-193: RingBuffer cursor/span arithmetic must not wrap (32-bit position, summed offsets).
+list(APPEND LMMS_TESTS src/core/RingBufferCursorTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -4687,6 +4715,9 @@ set_tests_properties(VcaRefreshAtomicityTest PROPERTIES
 # otherwise: nothing opens a window).
 set_tests_properties(PatcherCommandsTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# DeltaTapTest constructs a real Engine to take its model-change guard.
+set_tests_properties(DeltaTapTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # PatcherWiringPersistenceTest builds chains on a real Engine for the same reason.
 set_tests_properties(PatcherWiringPersistenceTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4830,6 +4861,7 @@ set_tests_properties(WorkspaceAccessTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 set_tests_properties(PianoRollBenchmarkTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PianoRollRecordTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PianoRollUndoKeyTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(SampleEditorUndoKeyTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TouchInstrumentSurfaceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(StepRecorderWidgetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # AccessibilityHelperTest constructs the shell, so it takes the same

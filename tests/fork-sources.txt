@@ -820,6 +820,7 @@ docs/qwen-fixes-2026-10/sol-train-29-ci-registration-rebase.md
 docs/qwen-fixes-2026-10/sol-train-29-file-length.md
 plugins/Vst3Effect/Vst3HostParameters.cpp
 src/core/ControlRegistryShutdown.cpp
+src/core/CrashReporterContext.cpp
 src/core/CrashReporterModules.cpp
 src/core/TakeLanePersistence.cpp
 src/core/TakeLaneLookup.cpp
@@ -837,6 +838,7 @@ tests/src/core/ControlEditCommandsTestParts2.h
 tests/src/core/ControlPathRulesTest.cpp
 tests/src/core/ControlShutdownHookTestParts1.h
 tests/src/core/ControlShutdownHookTestParts2.h
+tests/src/core/CrashReporterContextTest.cpp
 tests/src/core/CrashReporterModulesTest.cpp
 tests/src/core/CustomAccessTestParts1.h
 tests/src/core/CustomAccessTestParts2.h
@@ -869,6 +871,7 @@ docs/qwen-fixes-2026-10/train-56-record-tools.md
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
+tests/src/core/RingBufferCursorTest.cpp
 tests/src/core/SamplePlayHandleRetireTest.cpp
 tests/src/core/UpnpMapperFakeRouterTestParts1.h
 tests/src/core/VideoTrackTestParts1.h
@@ -1171,6 +1174,7 @@ include/ControlChordSupport.h
 include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
 include/ControlCommandDef.h
+include/ControlCommandsCrashContext.h
 include/ControlCompSupport.h
 include/ControlCues.h
 include/ControlDetectSupport.h
@@ -1217,6 +1221,7 @@ include/ControllerSurface.h
 include/ControllerTemplateMenu.h
 include/CrashReportMenu.h
 include/CrashReporter.h
+include/CrashReporterContext.h
 include/CrashReporterFormat.h
 include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
@@ -1443,6 +1448,7 @@ include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
 include/RevisionComparisonText.h
 include/RevisionTimeline.h
+include/RingBufferCursor.h
 include/RoutingChainNodes.h
 include/RoutingGraph.h
 include/RoutingNode.h
@@ -1469,6 +1475,7 @@ include/ScriptEngine.h
 include/ScriptImport.h
 include/ScriptLuaQtTypes.h
 include/ScriptMemoryBudget.h
+include/ScriptMidiOut.h
 include/ScriptPackage.h
 include/SessionArrangementRecorder.h
 include/SessionAudioBake.h
@@ -1836,6 +1843,7 @@ src/core/ControlCommandsControllerConvert.cpp
 src/core/ControlCommandsControllerMap.cpp
 src/core/ControlCommandsControllerTemplates.cpp
 src/core/ControlCommandsCrash.cpp
+src/core/ControlCommandsCrashContext.cpp
 src/core/ControlCommandsCrashControl.cpp
 src/core/ControlCommandsCueMix.cpp
 src/core/ControlCommandsDawProject.cpp
@@ -2327,6 +2335,7 @@ src/core/ScriptEngine.cpp
 src/core/ScriptEngineAsync.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
+src/core/ScriptMidiOut.cpp
 src/core/ScriptPackage.cpp
 src/core/SessionAudioBake.cpp
 src/core/SessionAudioCells.cpp
@@ -3171,6 +3180,7 @@ tests/src/core/ScriptDawPairReservationTest.cpp
 # script command queue must refuse an edit and say so, not drop it in silence.
 tests/src/core/ScriptDawQueueFullTest.cpp
 tests/src/core/ScriptImportTest.cpp
+tests/src/core/ScriptMidiOutTest.cpp
 tests/src/core/SessionCommandArgsTest.cpp
 tests/src/core/ScriptDawRemovalUndoTest.cpp
 tests/src/core/SessionModelTest.cpp
@@ -3879,6 +3889,9 @@ tests/src/plugins/OscilloscopeControlsPersistenceTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p23-187.md
 # Q050-288: fork-authored proof that the Sample Editor docs and agent descriptions match the GUI/registry.
 tests/src/gui/SampleEditorDocsTest.cpp
+# gui-1202: Ctrl+Z typed in a Sample Editor range field must reach Edit > Undo (one journal step) and the
+# waveform must redraw the restored source.
+tests/src/gui/SampleEditorUndoKeyTest.cpp
 tests/control-mixing-strip-features.py
 # Q050-055.1 stage 1 (2026-10-22): panel-scoped shortcuts - the four contexts' action table and key
 # router, the automation editor's edit-mode command (stage 1's one new command), the GUI test that
@@ -4513,3 +4526,7 @@ include/ControlRestoreSteps.h
 include/ControlSessionLedger.h
 src/core/ControlRestoreSteps.cpp
 src/core/ControlSessionLedger.cpp
+tests/src/core/DeltaTapTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-114.md
+# cluster new-p16-193 (2026-12): RingBuffer cursor and span arithmetic must not wrap (size_t cursor, subtraction bounds).
+docs/qwen-fixes-2026-10/cluster-new-p16-193.md

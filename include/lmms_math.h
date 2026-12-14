@@ -45,10 +45,23 @@ namespace lmms
 {
 
 
+//! @brief Compares two floats for approximate equality.
+//!
+//! Two values are approximately equal when they are identical, when their difference is below the absolute floor
+//! F_EPSILON (which covers values near zero), or when they differ by only a few ULPs at their larger magnitude.
+//! The absolute floor alone cannot do the last part: the spacing of adjacent floats exceeds F_EPSILON from about
+//! 1e-3 upwards, so an absolute threshold would make this function exact equality at ordinary magnitudes.
 // TODO C++23: Make constexpr since std::abs() will be constexpr
 inline bool approximatelyEqual(float x, float y) noexcept
 {
-	return x == y || std::abs(x - y) < F_EPSILON;
+	if (x == y) { return true; }
+	const float diff = std::abs(x - y);
+	if (diff < F_EPSILON) { return true; }
+	// Headroom for values that took different rounding paths, in ULPs at the larger magnitude.
+	constexpr float ulps = 4.f;
+	const float tolerance = ulps * std::numeric_limits<float>::epsilon() * std::max(std::abs(x), std::abs(y));
+	// An infinite operand makes the tolerance infinite; that is not "near" a finite value.
+	return std::isfinite(diff) && diff <= tolerance;
 }
 
 // TODO C++23: Make constexpr since std::trunc() will be constexpr

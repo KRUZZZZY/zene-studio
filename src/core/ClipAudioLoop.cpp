@@ -39,13 +39,96 @@ namespace lmms
 namespace
 {
 
+//! Where the exact sum of a pass's three frame terms sits relative to the 64-bit range.
+enum class SumSide { Inside, Above, Below };
+
+/*! The exact sum of three frame terms, which a project file's stored rotation offset can push out of the 64-bit
+ *  range. `value` is the exact sum when `side` is `Inside`; otherwise only the side, which is all the fold needs:
+ *  how far the true value lies past the limit decides WHERE a pass starts, so a sum held at the limit would start
+ *  two passes a frame apart on the same loop frame (cluster new-p14-440-port, round 3). */
+struct FrameSum
+{
+	std::int64_t value = 0;
+	SumSide side = SumSide::Inside;
+};
+
+//! @a value as the zero or one the 64-bit carries of `sumFrames` are counted with.
+std::int64_t isNegative(std::int64_t value) { return value < 0 ? 1 : 0; }
+
+/*! @a a + @a b + @a c exactly, reporting the side of the range it leaves instead of overflowing. Unsigned 64-bit
+ *  arithmetic is well defined (it wraps modulo 2^64) where signed overflow is not: `low` is the sum modulo 2^64 and
+ *  `carry` counts the multiples of 2^64 the unsigned additions wrapped, so the true value is `low` plus
+ *  (`carry` - the number of negative terms) multiples of 2^64. */
+FrameSum sumFrames(std::int64_t a, std::int64_t b, std::int64_t c)
+{
+	const auto ua = static_cast<std::uint64_t>(a);
+	const auto ub = static_cast<std::uint64_t>(b);
+	const auto uc = static_cast<std::uint64_t>(c);
+	const std::uint64_t partial = ua + ub;
+	const std::uint64_t low = partial + uc;
+	const auto carry = static_cast<std::int64_t>((partial < ua ? 1u : 0u) + (low < partial ? 1u : 0u));
+	const auto negatives = isNegative(a) + isNegative(b) + isNegative(c);
+	const auto multiples = carry - negatives;  // -3..2
+	if (multiples > 0) { return {0, SumSide::Above}; }        // at least 2^64
+	if (multiples < -1) { return {0, SumSide::Below}; }       // at most -2^64
+	if (multiples == 0)
+	{
+		if (low > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) { return {0, SumSide::Above}; }
+		return {static_cast<std::int64_t>(low), SumSide::Inside};
+	}
+	// One multiple of 2^64 below `low`: the value is low - 2^64, inside the range exactly when low >= 2^63, and then
+	// the conversion is that value (C++20 defines it modulo 2^64).
+	if (low < (std::uint64_t{1} << 63)) { return {0, SumSide::Below}; }
+	return {static_cast<std::int64_t>(low), SumSide::Inside};
+}
+
+//! The non-negative remainder of @a value modulo @a span (@a span > 0), exact for every 64-bit value: `%` is signed,
+//! so the remainder is below the span in magnitude and adding the span to a negative one cannot overflow.
+std::uint64_t residueOf(std::int64_t value, std::int64_t span)
+{
+	const std::int64_t remainder = value % span;
+	return static_cast<std::uint64_t>(remainder < 0 ? remainder + span : remainder);
+}
+
+/*! The frame a pass beginning @a in + @a offset + @a elapsed frames plays, folded into the loop exactly.
+ *
+ *  `fold` takes ONE position; these three terms are summed here so that a stored offset that leaves the 64-bit range
+ *  keeps the pass's phase instead of being held at a limit. Inside the range this is `fold` itself. Above it the true
+ *  position is past the loop's end - the end is representable, checked first - so the frame is the loop's start plus
+ *  the remainder of the true position modulo the loop, each term reduced before they are added, which is exact for
+ *  every 64-bit value. Below the range it is 0, which is what `fold` gives a position before the loop. A range that is
+ *  not a loop, or whose end the frame count cannot hold, keeps `fold`'s clamp. */
+std::int64_t foldedFrom(const ClipEdits& edits, std::int64_t in, std::int64_t offset, std::int64_t elapsed)
+{
+	const FrameSum sum = sumFrames(in, offset, elapsed);
+	const std::int64_t start = edits.audioLoopStart;
+	const std::int64_t frames = edits.audioLoopFrames;
+	if (frames <= 0 || start > std::numeric_limits<std::int64_t>::max() - frames)
+	{
+		return sum.side == SumSide::Inside ? std::max<std::int64_t>(0, sum.value)
+			: (sum.side == SumSide::Above ? std::numeric_limits<std::int64_t>::max() : 0);
+	}
+	if (sum.side == SumSide::Inside) { return audioloop::fold(edits, sum.value); }
+	if (sum.side == SumSide::Below) { return 0; }
+	// Above: `in - start` is representable (both are frame positions, in >= 0), and each term is reduced before the
+	// three are added - pairwise, so no unsigned sum can wrap - which keeps the phase exact.
+	const auto span = static_cast<std::uint64_t>(frames);
+	const std::uint64_t phase = (((residueOf(in - start, frames) + residueOf(offset, frames)) % span)
+		+ residueOf(elapsed, frames)) % span;
+	return start + static_cast<std::int64_t>(phase);
+}
+
 /*! Whether @a frames source frames from @a start lie inside the clip's trimmed window [sourceIn, sourceOut): a loop
  *  outside it would play audio the trim excluded. The window never exceeds the buffer, so this also bounds the loop by
- *  the file. Both operands are 64-bit (frames is at most f_cnt_t's range), so the sum cannot overflow. */
+ *  the file. The END is compared as a DISTANCE, never as a sum: `loopfrom` and `loopframes` are read from a project
+ *  file as 64-bit values, so `start + frames` can overflow a signed 64-bit integer - undefined behaviour, and on this
+ *  compiler a wrapped negative value that passed `<= sourceOut` (cluster new-p14-440-port). */
 bool insideWindow(const SampleClip& clip, std::int64_t start, std::int64_t frames)
 {
 	const SampleWindow own = clip.sampleWindow();
-	return start >= static_cast<std::int64_t>(own.sourceIn) && start + frames <= static_cast<std::int64_t>(own.sourceOut);
+	const auto in = static_cast<std::int64_t>(own.sourceIn);
+	const auto out = static_cast<std::int64_t>(own.sourceOut);
+	return start >= in && start <= out && frames <= out - start;
 }
 
 bool comped(const SampleClip& clip)
@@ -100,9 +183,15 @@ std::int64_t elapsedFrames(const SampleClip& clip, TimePos at)
 
 std::int64_t fold(const ClipEdits& edits, std::int64_t position)
 {
-	const std::int64_t end = edits.audioLoopStart + edits.audioLoopFrames;
-	if (edits.audioLoopFrames <= 0 || position < end) { return std::max<std::int64_t>(0, position); }
-	return edits.audioLoopStart + (position - edits.audioLoopStart) % edits.audioLoopFrames;
+	const std::int64_t start = edits.audioLoopStart;
+	const std::int64_t frames = edits.audioLoopFrames;
+	// A range whose end does not fit the frame count it is stored in is not a loop - a project file can name one
+	// (cluster new-p14-440-port). There is no end to fold at, and start + frames would overflow.
+	if (frames <= 0 || start > std::numeric_limits<std::int64_t>::max() - frames) { return std::max<std::int64_t>(0, position); }
+	const std::int64_t end = start + frames;
+	if (position < end) { return std::max<std::int64_t>(0, position); }
+	// Here position >= end > start, so the difference is representable however large the stored position is.
+	return start + (position - start) % frames;
 }
 
 SampleWindow window(const SampleClip& clip, TimePos at)
@@ -178,7 +267,9 @@ bool rotated(const SampleClip& clip, int amountTicks, ClipEdits* edits, bool* tu
 	const std::int64_t first = elapsedFrames(clip, clip.startPosition());
 	if (!rotationLoop(clip, first, &after, error)) { return false; }
 	// The source frame the clip's first tick plays now; a rotation by A plays, at every tick, what A earlier did.
-	const std::int64_t now = fold(after, in + after.audioLoopOffset + first);
+	// The offset is the project file's, so the sum is taken exactly rather than held at a limit: the gesture's phase
+	// must survive whatever offset the file holds.
+	const std::int64_t now = foldedFrom(after, in, after.audioLoopOffset, first);
 	if (now < after.audioLoopStart)
 	{
 		*error = QStringLiteral("the clip starts before its loop, and that part does not repeat: only content that loops "
@@ -206,7 +297,11 @@ void SamplePlayHandle::snapshotAudioLoop(const SampleClip* clip, const SampleWin
 	const ClipEdits& edits = clip->clipEdits();
 	const auto in = static_cast<std::int64_t>(clip->sampleWindow().sourceIn);
 	const std::int64_t elapsed = static_cast<std::int64_t>(window.sourceIn) - in;
-	const std::int64_t first = audioloop::fold(edits, in + edits.audioLoopOffset + elapsed);
+	// The pass's first frame: in-point + offset + the frames it has already elapsed, summed exactly so a stored
+	// offset that leaves the 64-bit range still advances one frame per frame elapsed. The result lands inside the
+	// loop, whose range engaged() has checked against the window, so the Sample's int frame points below are in its
+	// buffer.
+	const std::int64_t first = foldedFrom(edits, in, edits.audioLoopOffset, elapsed);
 	m_loopSample.emplace(*m_sample);
 	m_loopSample->setAllPointFrames(0, static_cast<int>(m_loopSample->sampleSize()), static_cast<int>(edits.audioLoopStart),
 		static_cast<int>(edits.audioLoopStart + edits.audioLoopFrames));
