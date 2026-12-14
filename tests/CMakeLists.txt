@@ -134,6 +134,12 @@ set(LMMS_TESTS
 	# makes the measurement non-vacuous - plus a zero-allocation probe over 64
 	# blocks of the ramp path and the ramp's own fixed-capacity refusals.
 	src/core/SampleAccurateAutomationTest.cpp
+	# cluster new-p11-66: a loop wrap inside a block rebuilds the published ramps for
+	# the frames after it, rendered through Song::processNextBuffer().
+	src/core/AutomationRampJumpTest.cpp
+	# cluster new-p11-66: seeks inside a block (and at its last stretch) follow the destination from the
+	# next stretch on, rendered through Song::processNextBuffer() with the tick-stretch probe.
+	src/core/AutomationRampSeekTest.cpp
 	# The browser's engine half (W8 tag/metadata search + the waveform peak
 	# cache): the metadata probe against a byte-written RIFF/WAVE, the tag
 	# store's round-trip through its file, and the peak cache's hit/miss
@@ -147,6 +153,10 @@ set(LMMS_TESTS
 	# the same files, the wire form, an old index store, typed refusals and a
 	# collection that keeps the facets. Headless: writes its own index store.
 	src/core/BrowserTempoKeyTest.cpp
+	# cluster new-p14-424: `ext:` answers the compound preset extension the browser
+	# itself lists (*.cs.xml), so `ext:cs.xml` finds standard.cs.xml - and the final
+	# dot-part still answers, so `ext:xml` finds it as before. Headless, like its siblings.
+	src/core/BrowserSearchTest.cpp
 	src/core/BrowserCatalogTest.cpp
 	# The trim half of a bounce (the render half is a child process, so it is not
 	# reachable from a test): a range copied to another file, and the refusal
@@ -296,6 +306,8 @@ src/core/ControlPathRulesTest.cpp
 	# Cluster stress-3: plug-ins whose bus layout is not one stereo in + one stereo out (an odd channel
 	# count: mono x4 mixers, a mono side-chain) are hosted; one with no audio port is refused with why.
 	src/core/ControlHostedBusLayoutTest.cpp
+	# Cluster 4983: a saved effect state restores only onto the hosted plugin it was saved from (VST3 file+class, CLAP file+id).
+	src/core/ControlEffectStateIdentityTest.cpp
 	src/core/ControlEditCommandsTest.cpp
 	# The control selection store keeps the SELECTED NOTES' ids, so a removal
 	# cannot shift the selection onto another note (cluster new-p12-53-port).
@@ -657,6 +669,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiOutTimingTest.cpp
 	src/core/FrozenTakeHandoffTest.cpp
 	src/core/FrozenTakeRoundTwoTest.cpp
+	# new-p14-354: the frozen take's pass allowance on spans that overflow a tick_t subtraction.
+	src/core/FrozenTakeCapacityTest.cpp
 	src/core/FreezeRegionRepairTest.cpp
 	# cluster new-p10-434: a frozen take's qint64 source window is cut or refused at Sample's int bounds, never wrapped.
 	src/core/FrozenTakeWindowBoundsTest.cpp
@@ -694,6 +708,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MpeExpressionTest.cpp
 	src/core/MpeInputPathTest.cpp
 	src/core/MpeNoteStorageTest.cpp
+	# cluster 5078: the same key on two MPE member channels is two live notes.
+	src/core/MpeSameKeyChannelsTest.cpp
 	# Q050-016 round 3: the realtime half of the per-note expression streams -
 	# a copy (the audio thread's NotePlayHandle) allocates and frees nothing, an
 	# edit while a copy is alive never changes the copy's stream, the final
@@ -835,6 +851,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiHandoffQueueTest.cpp
 	# Carla's plugin boundary uses the production MIDI encoder and fixed-capacity drain with a native API stand-in.
 	src/plugins/CarlaMidiHandoffTest.cpp
+	# cluster new-p14-428: each Carla period's MIDI reaches the plug-in in time order, cuts kept in place.
+	src/plugins/CarlaMidiHandoffOrderTest.cpp
 	# cluster new-p10-545: the preallocated planes behind CarlaInstrument::playImpl(): capacity, clipping,
 	# silent planes, no allocation after construction, and a maximum period on a small thread stack.
 	src/plugins/CarlaRenderBuffersTest.cpp
@@ -1201,6 +1219,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/SampleBufferNoEngineTest.cpp
 	# Cluster new-p15-181: the engine's render-path disposal of a heap-backed sample play handle.
 	src/core/SamplePlayHandleRetireTest.cpp
+	# Cluster new-p16-342: a non-finite frame scale never reaches llround in the comp-slip spans.
+	src/core/CompSlipNonFiniteScaleTest.cpp
 	# Cluster new-p10-343: toBase64() byte count past INT_MAX.
 	src/core/SampleBufferBase64Test.cpp
 	# 0.5.0 L04 (W3): the clip list, sections, remove silence, tab to transient, note rotation.
@@ -1999,6 +2019,8 @@ src/core/ControlPathRulesTest.cpp
 	src/tracks/TakeLaneCompPlaybackTest.cpp
 	# Owner decision 12: the optional Rubber Band stretch mode, through the same clip path.
 	src/tracks/SampleClipRubberBandTest.cpp
+	# new-p9-398: a claimed Rubber Band voice outlives the pool (or clip) that built it.
+	src/tracks/RubberBandPoolLifetimeTest.cpp
 	# Q050-036: the specified warp mode set (Beats, Tones, Texture, Re-Pitch,
 	# Complex) - selection through the command, one render per mode, and a
 	# project-file round trip with different modes on separate clips.
@@ -2118,6 +2140,8 @@ ENDIF()
 # Ableton Link (WF-051, docs/LINK-SYNC.md): the follower's beat-grid arithmetic and its
 # realtime rule. Every build: the follower compiles against the stub session without Link.
 LIST(APPEND LMMS_TESTS src/core/LinkPhaseLockTest.cpp)
+# Cluster 5088: the engine phase LinkSyncEngine reports is in quarter-note beats outside 4/4 too.
+LIST(APPEND LMMS_TESTS src/core/LinkEnginePhaseTest.cpp)
 # Q050-024 (docs/LINK-AUDIO.md): the PCM stream between instances - codec, ring, loopback exchange,
 # the audio thread's allocation count, a 3 s two-thread stress, the registered commands. Loopback only.
 LIST(APPEND LMMS_TESTS src/core/LinkAudioStreamTest.cpp)
@@ -2442,6 +2466,13 @@ endif()
 # include path - the plugin itself stays a module. Registered LAST, like the test above, so
 # the mechanical negative control (qwen/negctl.py) can see its name in `ctest -N`.
 list(APPEND LMMS_TESTS src/plugins/CompressorVisualizerTest.cpp)
+
+# cluster new-p16-340: the compressor's external sidechain key follows the mid/side detector
+# transform. The test dlopen()s the built compressor module (PhaseDSidechainTest precedent),
+# which a Windows test host cannot do, so it is not registered there.
+if(NOT WIN32)
+	list(APPEND LMMS_TESTS src/plugins/CompressorExternalSidechainMidSideTest.cpp)
+endif()
 
 # cluster new-p12-56: Controller::triggerFrameCounter() ran on the render thread and emitted a
 # Qt signal there, which posted an allocated queued event per controller per period into the GUI
@@ -2967,7 +2998,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# TODO CMake 3.12: Propagate usage requirements by linking to lmmsobjs
 	target_include_directories(${LMMS_TEST_NAME} PRIVATE $<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>)
-	if(LMMS_TEST_NAME STREQUAL "CarlaMidiHandoffTest")
+	if(LMMS_TEST_NAME STREQUAL "CarlaMidiHandoffTest" OR LMMS_TEST_NAME STREQUAL "CarlaMidiHandoffOrderTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			"${CMAKE_SOURCE_DIR}/plugins/CarlaBase"
 			"${CMAKE_SOURCE_DIR}/plugins/CarlaBase/carla/source/includes"
@@ -3632,8 +3663,11 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 
 	# cluster new-p23-37: the replacement regression loads a real amplifier device.
+	# cluster new-p12-17: the empty-chain regression loads a real instrument into the track it proves is
+	# listed once it carries one (the module the instrument rows of the suite load).
 	if(LMMS_TEST_NAME STREQUAL "DeviceToolsChainTest")
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
+		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 
 	# cluster gui-1202-session-c-sfz-player-instrument-b01: the regression double-clicks the row the
@@ -4321,6 +4355,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ASAN_OPTIONS=detect_leaks=0:use_sigaltstack=0")
 endif()
 
+# cluster new-p14-354: signed overflow in Track::updateFrozenVoiceCapacity() is undefined behaviour that GCC -O2
+# happens to compile to the right value, so no playback assertion can tell the old tick_t subtraction from the
+# widened one. This object library compiles the product's own src/core/Track.cpp (not a copy) with
+# -fsanitize=signed-integer-overflow at -O2 and the test reads the instrumented function's disassembly: the
+# overflow handler is referenced only if a take or loop span is still subtracted in tick_t. The object is a
+# dependency of the test, so it is rebuilt from the current Track.cpp whenever the test is. Linux/GNU binutils only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	find_program(ZENE_OBJDUMP NAMES objdump)
+	if(ZENE_OBJDUMP)
+		add_library(TrackSpanUbsanProbe OBJECT ${CMAKE_SOURCE_DIR}/src/core/Track.cpp)
+		target_link_libraries(TrackSpanUbsanProbe PRIVATE lmmsobjs)
+		target_include_directories(TrackSpanUbsanProbe PRIVATE $<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>)
+		target_compile_definitions(TrackSpanUbsanProbe PRIVATE $<TARGET_PROPERTY:lmmsobjs,COMPILE_DEFINITIONS>)
+		target_compile_options(TrackSpanUbsanProbe PRIVATE $<TARGET_PROPERTY:lmmsobjs,COMPILE_OPTIONS>
+			-O2 -fsanitize=signed-integer-overflow)
+		set_target_properties(TrackSpanUbsanProbe PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+		add_dependencies(FrozenTakeCapacityTest TrackSpanUbsanProbe)
+		target_compile_definitions(FrozenTakeCapacityTest PRIVATE
+			"ZENE_TRACK_UBSAN_PROBE_OBJECT=\"$<TARGET_OBJECTS:TrackSpanUbsanProbe>\""
+			"ZENE_OBJDUMP=\"${ZENE_OBJDUMP}\"")
+	endif()
+endif()
+
 # The expression clock crosses the 32-bit frame boundary in one rendered
 # sample, so the regression exercises the real ExprSynth implementation without
 # simulating a day of playback.
@@ -4615,6 +4672,10 @@ set_tests_properties(ModulationLayerValueTest ModulationLayerTest ModulationAudi
 	ControlModulatorCommandsTest ControlNoteExpressionCommandsTest
 	ModulationLayerProjectRoundTripTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# AutomationRampJumpTest and AutomationRampSeekTest (new-p11-66) build a full Engine and render periods through
+# Song::processNextBuffer(), so they need the headless Qt platform.
+set_tests_properties(AutomationRampJumpTest AutomationRampSeekTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # SampleAccurateAutomationTest (feature row 9) builds a full Engine and the rack
 # fixture's real Mixer channel, renders real audio periods through
 # Song::processNextBuffer() and drives the automation.* group through the
@@ -4690,6 +4751,15 @@ target_compile_definitions(PhaseDSidechainTest PRIVATE
 # ScriptEngineTest and PluginScanCacheTest set this). Without it the load fails
 # with "undefined symbol: _ZTIN4lmms16AutomatableModelE".
 set_target_properties(PhaseDSidechainTest PROPERTIES ENABLE_EXPORTS ON)
+
+# cluster new-p16-340: CompressorExternalSidechainMidSideTest loads the built compressor module,
+# so it needs the module built first and the lmms:: core symbols exported to it.
+if(TARGET CompressorExternalSidechainMidSideTest)
+	add_dependencies(CompressorExternalSidechainMidSideTest compressor)
+	target_compile_definitions(CompressorExternalSidechainMidSideTest PRIVATE
+		COMPRESSOR_LIBRARY="$<TARGET_FILE:compressor>")
+	set_target_properties(CompressorExternalSidechainMidSideTest PROPERTIES ENABLE_EXPORTS ON)
+endif()
 
 # ---------------------------------------------------------------------------
 # RoutingGraph on the mixer channel's effect chain (docs/ROUTING-GRAPH-LIVE.md).
@@ -9983,7 +10053,7 @@ set_tests_properties(ControlWarpCommandsTest PROPERTIES
 # opens a window. AudioStretcherTest needs no Engine (it is pure DSP), but it is
 # built from the same objects; it is listed here only to keep the pair together
 # in one place whose reason is written down.
-set_tests_properties(SampleClipStretchTest SampleClipRubberBandTest SampleClipWarpModesTest SampleClipTransientRepeatTest SampleClipTransientRepeatSafetyTest
+set_tests_properties(SampleClipStretchTest SampleClipRubberBandTest RubberBandPoolLifetimeTest SampleClipWarpModesTest SampleClipTransientRepeatTest SampleClipTransientRepeatSafetyTest
 	TakeLaneCompPlaybackTest AudioStretcherTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The link.* group drives the process-wide session model (and the Song's tempo,
@@ -10196,6 +10266,37 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			$<TARGET_FILE:zene>
 	)
 	set_tests_properties(ControlOversizedRequestLine PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
+endif()
+
+# ---------------------------------------------------------------------------
+# ControlSocketEmptyPath (cluster new-p20-65, BUG 9). `--control-socket ''` was
+# accepted: the option marked the whole process agent-driven
+# (lmms::setAgentInstance) and the later `!controlSocket.isEmpty()` guard then
+# skipped ControlServer creation, so the instance ran in agent mode with no
+# socket to drive it and said nothing about it. An empty path is the option's
+# MISSING value, not "no socket requested", so it is refused during argument
+# parsing, with the same refusal and exit code as the sibling
+# `--control-socket` that carries no argument at all.
+#
+# The test drives the real binary in three cases: the empty path (exit 1, the
+# refusal on stderr, no crash-reporter session marker, no listening line, no
+# socket file anywhere in its world), the sibling with no argument (the same
+# refusal), and the same binary with a real path (still listens and writes its
+# marker) - the method control that keeps case 1's silence from being a broken
+# launcher. Registered like the other tests that spawn the binary; case 1's
+# bound is seconds, not the 120 a healthy instance gets, because the PRE-FIX
+# binary does not refuse at all and must be reported as still running.
+# ---------------------------------------------------------------------------
+if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
+	add_test(NAME ControlSocketEmptyPath
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-socket-empty-path.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlSocketEmptyPath PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)

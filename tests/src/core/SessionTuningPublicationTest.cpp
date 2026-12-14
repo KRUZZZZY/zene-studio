@@ -21,6 +21,8 @@
  */
 
 #include <QtTest>
+#include <QJsonArray>
+#include <QJsonObject>
 
 #include <atomic>
 #include <chrono>
@@ -117,6 +119,42 @@ private slots:
 		QCOMPARE(s_readerFrequency.load(std::memory_order_relaxed), 450.0f);
 		QCOMPARE(s_readerAllocations.load(std::memory_order_relaxed), std::uint64_t{0});
 		QCOMPARE(tuning->noteToFreq(60), 450.0f);
+	}
+
+	//! A positive double that narrows to float 0 is the unmapped marker on the audio thread, so
+	//! mts.set_note must refuse it (new-p8-226) and leave the table untouched.
+	void manualNoteRefusesFrequencyThatNarrowsToZero()
+	{
+		SessionTuning* tuning = SessionTuning::instance();
+		tuning->reset();
+		const float before = tuning->noteToFreq(60);
+		QString error;
+		QVERIFY2(!tuning->setNoteFrequency(60, 1e-100, QString(), &error), "1e-100 Hz must be refused");
+		QVERIFY(!error.isEmpty());
+		QCOMPARE(tuning->noteToFreq(60), before);
+		QVERIFY2(tuning->setNoteFrequency(60, 1e-30, QString(), &error), qPrintable(error));
+		QVERIFY(tuning->noteToFreq(60) > 0.0f);
+	}
+
+	//! The same entry in a replayed snapshot is refused wholesale; a literal 0 stays the legal
+	//! unmapped marker.
+	void snapshotRefusesPositiveEntryThatNarrowsToZero()
+	{
+		SessionTuning* tuning = SessionTuning::instance();
+		tuning->reset();
+		QJsonObject state = tuning->state();
+		QJsonArray frequencies = state.value(QStringLiteral("frequencies")).toArray();
+		QJsonArray withUnmapped = frequencies;
+		withUnmapped[61] = 0.0;
+		QVERIFY2(tuning->setState(QJsonObject{{QStringLiteral("frequencies"), withUnmapped}}, nullptr),
+			"a literal 0 entry must stay legal");
+		const float before = tuning->noteToFreq(60);
+		frequencies[60] = 1e-100;
+		QString error;
+		QVERIFY2(!tuning->setState(QJsonObject{{QStringLiteral("frequencies"), frequencies}}, &error),
+			"a 1e-100 entry must be refused");
+		QVERIFY(!error.isEmpty());
+		QCOMPARE(tuning->noteToFreq(60), before);
 	}
 
 	//! Stress: the writer republishes the table with changing source metadata while a reader loops on the

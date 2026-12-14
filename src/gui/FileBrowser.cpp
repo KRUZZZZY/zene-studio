@@ -241,7 +241,18 @@ void FileBrowser::onSearch(const QString& filter)
 	auto directories = m_directories.split('*');
 	if (m_showUserContent && !m_showUserContent->isChecked()) { directories.removeAll(m_userDir); }
 	if (m_showFactoryContent && !m_showFactoryContent->isChecked()) { directories.removeAll(m_factoryDir); }
-	if (directories.isEmpty()) { return; }
+	if (directories.isEmpty())
+	{
+		// BUG new-p14-110: with no directory included the query cannot match anything, so keeping
+		// the rows an earlier query left (or the unfiltered listing) would present them as this
+		// query's results. Show the empty result list instead, and stop the scan this query
+		// abandons just as the cleared-query branch above does.
+		m_searchJob.cancel();
+		m_searchTreeWidget->clear();
+		m_searchTreeWidget->show();
+		m_fileBrowserTreeWidget->hide();
+		return;
+	}
 
 	auto directoryFilters = QDir::AllEntries | QDir::NoDotAndDotDot;
 	if (m_showHiddenContent) { directoryFilters |= QDir::Hidden; }

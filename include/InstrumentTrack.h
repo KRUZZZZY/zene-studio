@@ -123,10 +123,7 @@ public:
 	/*! The live note handle playing \a key, or nullptr. Readback for the
 	 *  captured expression (and what a piano-roll expression editor would
 	 *  read while the note sounds). */
-	NotePlayHandle* playingNote( int key ) const
-	{
-		return ( key >= 0 && key < NumKeys ) ? m_notes[key] : nullptr;
-	}
+	NotePlayHandle* playingNote( int key ) const;
 
 	/*! Mark every NotePlayHandle this track is currently driving for a
 	 *  frequency recomputation (board card #712). The session-wide tuning
@@ -141,7 +138,10 @@ public:
 	{
 		for (int key = 0; key < NumKeys; ++key)
 		{
-			if (m_notes[key] != nullptr) { m_notes[key]->setFrequencyUpdate(); }
+			for (auto& channelNotes : m_notes)
+			{
+				if (channelNotes[key] != nullptr) { channelNotes[key]->setFrequencyUpdate(); }
+			}
 		}
 		for (NotePlayHandle* handle : m_processHandles)
 		{
@@ -519,7 +519,19 @@ private:
 	std::atomic<int> m_activeUiNotes{0};
 	std::atomic<std::uint32_t> m_noteOnGeneration{0};
 
-	NotePlayHandle* m_notes[NumKeys];
+	/*! Cluster 5078: the live MIDI-input notes by [channel][key]. With MPE on, each sounding note
+	 *  owns a member channel, so the same key can sound on two channels and a note-off or key
+	 *  message belongs to the channel it arrived on. Whenever the message's channel is not an MPE
+	 *  member channel the old rule holds - one voice per key, any channel resolves it (liveNote()). */
+	NotePlayHandle* m_notes[MpeExpression::ChannelCount][NumKeys];
+	//! The channel's row in m_notes (a channel outside 0..15 shares row 0).
+	static int liveRow( int channel ) { return ( channel >= 0 && channel < MpeExpression::ChannelCount ) ? channel : 0; }
+	//! The live note a message on \a channel for \a key refers to, or nullptr (InstrumentTrackNotes.cpp).
+	NotePlayHandle* liveNote( int channel, int key ) const;
+	//! The first live note on \a key whatever its channel, or nullptr.
+	NotePlayHandle* anyLiveNote( int key ) const;
+	//! Drops every m_notes reference to \a note (its destructor: the audio thread, no lock).
+	void forgetLiveNote( const NotePlayHandle* note );
 	NotePlayHandleList m_sustainedNotes;
 
 	/*! cluster new-p9-189: how many note-ons of each key are sounding. sendNoteOn()/

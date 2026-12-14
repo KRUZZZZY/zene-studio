@@ -550,7 +550,7 @@ void TrackContainer::gatherAutomationClips(AutomationRenderScratch& level, Track
 
 
 void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, AutomationRenderScratch* inner,
-	TimePos time, const AutomationLatency::ReadSnapshot& snapshot)
+	TimePos time, const AutomationLatency::ReadSnapshot& snapshot, const AutomationRampSplice* splice)
 {
 	const std::vector<Clip*>& clips = level.clips();
 
@@ -587,6 +587,8 @@ void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, Auto
 			// lock it already took, so this pass adds no mutex acquisition.
 			bool beforeFirst = false;
 			const float value = p->valueAt(relTime, &beforeFirst);
+			// new-p11-66: a transport jump's destination ramp, spliced under the lock this read holds anyway.
+			Song::spliceAutomationRampLocked(p, time, splice, snapshot);
 
 			for (AutomatableModel* model : p->objects())
 			{
