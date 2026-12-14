@@ -172,3 +172,84 @@ as reasoned, not measured.
   project. That is the designed checkpoint/undo mechanism (the displaced
   session is restored exactly this way), and the fingerprint ties a saved
   history to its own project, so it is not changed here.
+
+## Round 3 (reviewer rework: mirror the loader's two refusal predicates)
+
+The round-2 validator used `DataFile::isRecoverableDocument`, which checks
+neither of the two refusals `Song::loadProject` applies to every load
+(`src/core/Song.cpp:2304` missing `<head>`, `:2314` local plugin paths). A
+well-formed, self-consistent snapshot in either shape was still accepted
+into saved undo history and only failed when undone. Fixed at the
+`UndoHistory` call site (not inside `isRecoverableDocument`, whose
+crash-recovery adoption contract is unchanged):
+
+- `stepIsReadableSnapshot` (`src/core/UndoHistory.cpp:126`) now also
+  requires `root.elementsByTagName("head").item(0)` non-null - loadData's
+  exact selection (`src/core/DataFile.cpp:2975`, `m_head`) - and
+  `!DataFile::hasLocalPluginsIn(snapshot)`.
+- `DataFile::hasLocalPluginsIn(const QDomDocument&)`
+  (`src/core/DataFile.cpp:1240`, declared `include/DataFile.h:105`) is the
+  former `hasLocalPlugins` walk extracted verbatim, including the
+  `ELEMENTS_WITH_RESOURCES` (`sampleclip`/`audiofileprocessor`) exemption;
+  the member `hasLocalPlugins(parent, firstCall)` (`src/core/DataFile.cpp:1275`)
+  now delegates to it (whole document on first call, a cloned subtree
+  otherwise), so the loader's refusal and the history validator run the
+  identical predicate. Its only loader caller is `Song::loadProject`
+  (`src/core/Song.cpp:2314`); the DataFile/RelativePaths families below
+  cover it.
+
+Regression coverage (`tests/src/core/UndoHistoryOptionsTest.cpp`,
+deterministic - genuine snapshots decoded with `qUncompress`, mutated,
+recompressed with `qCompress`, correctly re-hashed via `rewriteStepAs`):
+
+- `aHistoryWithoutAHeadIsDiscarded` (`:400`): `<head>` removed from a genuine
+  snapshot. Asserts `Song::restoreUndoSnapshot` refuses the payload, then
+  that `project.open` discards the whole history.
+- `aHistoryWithLocalPluginPathsIsDiscarded` (`:431`): a `local:` attribute
+  added to `<song>`. Same premise + discard assertions.
+- The round-2 arbitrary-bytes case
+  (`aHistoryWithUnreadableSnapshotsIsDiscarded`) is retained unchanged.
+- Discard assertions go through `requireHistoryDiscarded` (`:357`): found,
+  `loaded_steps == 0`, non-empty `discarded`, journal depth no greater than
+  the same file's history-less load residue (measured on the stripped file
+  from a clean session - the open's own residue step is not the file's
+  history), and no `<z:undostep>` on re-save.
+
+Commands for this round (logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-247-port.r3/logs`):
+
+| Step | Command | Log | EXIT |
+| --- | --- | --- | --- |
+| RED build | `cmake --build build --target UndoHistoryOptionsTest -j4` | build-2-red.log | 0 (build-1-red.log EXIT=2: a `const QDomElement` compile error in the new test code, fixed before any run) |
+| RED test | `ctest -R '^UndoHistoryOptionsTest$' --output-on-failure` from `build/tests` | test-1-red.log | 8: both new cases FAIL with `({"discarded":"","found":true,"loaded_steps":2})`; Totals 7 passed, 2 failed |
+| GREEN build | `cmake --build build --target zene UndoHistoryOptionsTest UndoHistoryPersistenceTest ProjectContainerSaveTest -j4` | build-3-green.log | 0 |
+| GREEN test (first attempt) | `ctest -R '^UndoHistoryOptionsTest$' --output-on-failure` | test-2-green.log | 8: history discarded, but `journalDepth()` was 1 vs expected 0 - the open over a modified session leaves the Q050-044 checkpoint step (see `requireHistoryDiscarded`) |
+| GREEN test (residue-relative) | same | test-3-green.log -> test-4-green.log | 8 on the equality form (stripped open leaves 1, crafted open 0), then 0 with the measured-residue bound |
+| Family | `ctest -R 'UndoHistory\|ProjectContainerSave\|SessionCheckpoint\|UndoBounds\|UndoHonesty\|DataFile\|RevisionRestoreCreatedFileUndo\|RelativePaths' --output-on-failure` | test-5-family.log | 8 only because `RelativePathsTest` was not built ("Not Run"); all 14 built tests passed |
+| Family re-run | same | test-6-family.log | 0: 15/15 passed |
+| 4b save patch | `git diff -- include/DataFile.h src/core/DataFile.cpp src/core/UndoHistory.cpp > fix.patch && git apply -R fix.patch` | fix.patch | 0 / 0 |
+| 4b rebuild unfixed | `cmake --build build --target UndoHistoryOptionsTest -j4` | build-9-reverted.log | 0 |
+| 4b test must fail | `ctest -R '^UndoHistoryOptionsTest$' --output-on-failure` | test-7-red-reverted.log | 8: both new cases FAIL `loaded_steps:2`; Totals 7 passed, 2 failed |
+| 4b restore | `git apply fix.patch` | - | 0 |
+| 4b rebuild fixed | `cmake --build build --target zene UndoHistoryOptionsTest UndoHistoryPersistenceTest -j4` | build-10-fixed.log | 0 |
+| 4b test must pass | `ctest -R '^UndoHistoryOptionsTest$' --output-on-failure` | test-8-green.log | 0 |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p16-247-port` | gates-1.log | 0: all eight rows PASS, `RESULT: PASS` |
+
+Self-check additions for this round:
+
+1. Red/green: test-7-red-reverted.log EXIT=8 (both new cases, `loaded_steps:2`)
+   with the round-3 product diff reverted; test-8-green.log EXIT=0 restored.
+2. Deterministic: payloads are genuine snapshots decoded and mutated in-process
+   (`qUncompress`/`qCompress`, DOM edits), no clocks, sleeps or threads.
+3. Complete: the validator now mirrors all three loader refusal stages -
+   unparseable/oversize (inflate cap + depth guard), unrecognisable
+   (`isRecoverableDocument`), missing `<head>`, and local-plugin paths - at
+   the single `loadSteps` acceptance point. `isRecoverableDocument` and the
+   crash-recovery path are untouched. `hasLocalPlugins`'s other callers
+   (only `Song.cpp:2314`) keep identical behaviour through delegation.
+4. No collateral: genuine snapshots pass all checks (full round-trip family
+   15/15, including DataFile and RelativePaths); the `local:` walk still
+   exempts `sampleclip`/`audiofileprocessor`, so genuine snapshots carrying
+   local sample paths are not refused.
+5. Realtime/undo/commands: load-time only, GUI/control thread; no command
+   added; undo semantics unchanged.

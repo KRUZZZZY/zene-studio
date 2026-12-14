@@ -111,10 +111,18 @@ bool stepDamaged(const QDomElement& step, const QByteArray& bytes)
 //! True when \a bytes is a snapshot a restore could actually read back: it
 //! inflates (bounded by the same 256 MiB cap a restore applies) to a document
 //! this program recognises as a project (DataFile::isRecoverableDocument),
-//! under the same XML nesting guard every other project parse applies. The
-//! step's stored bytes/sha256 cannot prove this - they are computed by
-//! whoever wrote the file, over whatever they wrote - so a history that is
-//! merely self-consistent is not enough to be accepted into undo history.
+//! under the same XML nesting guard every other project parse applies, AND
+//! it passes the two refusals Song::loadProject applies to every load - a
+//! <head> must be present (dataFile.head(), loadData's
+//! root.elementsByTagName("head").item(0)) and no element outside
+//! ELEMENTS_WITH_RESOURCES may carry a local: plugin path
+//! (dataFile.hasLocalPlugins()). isRecoverableDocument checks neither, so
+//! both are mirrored here rather than inside it: that predicate also gates
+//! crash-recovery adoption of a <file>.new temp, whose contract is different.
+//! The step's stored bytes/sha256 cannot prove any of this - they are
+//! computed by whoever wrote the file, over whatever they wrote - so a
+//! history that is merely self-consistent is not enough to be accepted into
+//! undo history.
 bool stepIsReadableSnapshot(const QByteArray& bytes)
 {
 	QByteArray document;
@@ -124,7 +132,10 @@ bool stepIsReadableSnapshot(const QByteArray& bytes)
 		return false;
 	}
 	QDomDocument snapshot;
-	return setContent(snapshot, document) && DataFile::isRecoverableDocument(snapshot);
+	if (!setContent(snapshot, document) || !DataFile::isRecoverableDocument(snapshot)) { return false; }
+	const QDomElement root = snapshot.documentElement();
+	return !root.elementsByTagName(QStringLiteral("head")).item(0).isNull()
+		&& !DataFile::hasLocalPluginsIn(snapshot);
 }
 
 //! The steps a history section really carries: its <z:undostep> elements, one

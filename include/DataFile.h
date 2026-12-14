@@ -98,6 +98,11 @@ public:
 	bool writeFile(const QString& fn, bool withResources = false);
 	bool copyResources(const QString& resourcesDir); //!< Copies resources to the resourcesDir and changes the DataFile to use local paths to them
 	bool hasLocalPlugins(QDomElement parent = QDomElement(), bool firstCall = true) const;
+	//! The same walk as hasLocalPlugins(), over an arbitrary document's tree:
+	//! true when any element outside ELEMENTS_WITH_RESOURCES carries an
+	//! attribute value starting with the local-dir prefix. For a parsed
+	//! document that is not a DataFile (a saved undo snapshot's XML).
+	static bool hasLocalPluginsIn(const QDomDocument& doc);
 
 	QDomElement& content()
 	{
