@@ -138,11 +138,37 @@ Round-2 commands (logs in `.../new-p17-100.r2/logs/`):
 | family test | `ctest -R 'MidiClockMenuTest\|MidiClockSourceTest\|MidiClockTest\|MidiClockExpiryTest\|MidiClockCaptureOutputTest'` | 0 (5/5) | `test-4-family.log` |
 | gates | `python3 .../feature_check.py <worktree>` | 0, RESULT: PASS (8/8) | `gate-1.log` |
 
+## Round 3 (diagnostic checkpoint: screenshot committed in the worktree)
+
+The proof checker resolves the screenshot path against the worktree, so an absolute path into the log
+folder (round 2) still failed the existence check. Per the checkpoint, `src/gui/MidiClockMenu.cpp` is
+unchanged this round; the screenshot was re-captured with `ZENE_MIDI_CLOCK_SHOT_DIR` set to
+`<worktree>/shots`, committed as `shots/clock-menu-stale-follow-tempo.png` (7626 bytes, sha256
+`0c13897a524bc617ac79611792619f5a22fb205c34bee6dd4810d85735871ccb` - the same deterministic render),
+and the `build/tests/Testing/` leftover was deleted so `git status` is clean (ctest recreates it under
+`build/tests/Testing/`, which is ignored build output, not worktree state). The round-3 `proof.json`
+names the worktree path `shots/clock-menu-stale-follow-tempo.png` with that sha256 and the new HEAD
+commit. GREEN and the 4b revert-control were re-run from `build/tests` only.
+
+Round-3 commands (logs in `.../new-p17-100.r2/logs/`):
+
+| Step | Command | EXIT | Log |
+|---|---|---|---|
+| build | `cmake --build build --target MidiClockMenuTest zene -j4` | 0 | `build-5.log` |
+| shot run | `ZENE_MIDI_CLOCK_SHOT_DIR=<worktree>/shots QT_QPA_PLATFORM=offscreen ./MidiClockMenuTest followTempoDoesNotReenableFollowing` (from `build/tests`) | 0 | `test-5-shot.log` |
+| GREEN test | `ctest -R MidiClockMenuTest --output-on-failure` (from `build/tests`) | 0 | `test-6-green.log` |
+| 4b patch | `git diff f014192e80 -- src/gui/MidiClockMenu.cpp > .../fix.patch` | 0 | `fix.patch` |
+| 4b revert + build | `git apply -R .../fix.patch` then `cmake --build build --target MidiClockMenuTest -j4` | 0 / 0 | `build-6-reverted.log` |
+| 4b test reverted | `ctest -R MidiClockMenuTest --output-on-failure` (from `build/tests`) | 8 | `test-7-reverted.log` |
+| 4b re-apply + build | `git apply .../fix.patch` then `cmake --build build --target MidiClockMenuTest zene -j4` | 0 / 0 | `build-7-restored.log` |
+| family test | `ctest -R 'MidiClockMenuTest\|MidiClockSourceTest\|MidiClockTest'` | 0 (3/3) | `test-8-family.log` |
+| gates | `python3 .../feature_check.py <worktree>` | 0, RESULT: PASS (8/8) | `gate-2.log` |
+
 ## Self-check
 
-- Red with the product change reverted, green with it: `test-8-reverted-final.log` EXIT=8 and
-  `test-9-restored.log` EXIT=0 (also `test-3-reverted.log`/`test-4-restored.log` for the first version of
-  the test). The reverted builds succeeded (EXIT=0): the test uses only pre-existing code and fails on its
+- Red with the product change reverted, green with it: `test-7-reverted.log` EXIT=8 and
+  `test-6-green.log` EXIT=0 (round 3; also `test-8-reverted-final.log`/`test-9-restored.log` in round 1).
+  The reverted builds succeeded (EXIT=0): the test uses only pre-existing code and fails on its
   behaviour assertion.
 - Deterministic: no timers, sleeps, wall clock or event-loop waits; inputs are synchronous registry
   invokes and a synchronous `trigger()`.
