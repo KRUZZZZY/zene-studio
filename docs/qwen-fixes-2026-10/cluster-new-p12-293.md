@@ -17,14 +17,14 @@ Sibling check: the other XY pad, `plugins/Delay/DelayControlsDialog.cpp` `XyPad`
 
 ## Regression test (added, passes without any product change)
 
-`tests/src/gui/XyPadPairTest.cpp::thePadCanReceiveKeyboardFocus`:
+`XyPadPairTest::thePadCanReceiveKeyboardFocus` (declared in `tests/src/gui/XyPadPairTest.cpp`, defined in the split part `tests/src/gui/XyPadPairTestParts1.h`, following the `ArrangerKeysNavigatorTestParts1.h` precedent so the main file stays under the file-length ratchet):
 - asserts the pad's policy includes both `Qt::TabFocus` and `Qt::ClickFocus`;
 - clicks the pad with `QTest::mousePress` and asserts `hasFocus()`;
 - focuses a `QLineEdit` in the same window, presses Tab with `QTest::keyClick`, and asserts the pad has focus;
 - presses Right and asserts the dot moved from 0.50 to 0.51;
 - disables the pad and asserts a click does not focus it.
 
-It was added to the existing `XyPadPairTest` target (`tests/CMakeLists.txt:1657`), so no new file or registration change was needed.
+It is part of the existing `XyPadPairTest` target (`tests/CMakeLists.txt:1657`); the new part file is registered in `tests/fork-sources.txt` next to `XyPadPairTest.cpp`.
 
 ## Commands and EXIT codes
 
@@ -35,7 +35,9 @@ It was added to the existing `XyPadPairTest` target (`tests/CMakeLists.txt:1657`
 | Build test (Tab via `QTest::keyClick(edit, Qt::Key_Tab)`) | `cmake --build build --target XyPadPairTest -j4 > .../logs/build-3.log 2>&1` | 0 |
 | Run test suite via ctest (no product change) | `ctest -R XyPadPairTest --output-on-failure > .../logs/test-red-1.log 2>&1` (from `build/tests`) | 0 — 1/1 passed |
 | Run the new case directly | `./XyPadPairTest thePadCanReceiveKeyboardFocus > .../logs/direct-1.log 2>&1` (from `build/tests`) | 0 — `PASS : XyPadPairTest::thePadCanReceiveKeyboardFocus()` |
-| Gates | `python3 .../qwen/feature_check.py <worktree> > .../logs/gate-1.log 2>&1` | 0 — all 8 gates PASS |
+| Gates (first commit) | `python3 .../qwen/feature_check.py <worktree> > .../logs/gate-1.log 2>&1` | 0 — all 8 gates PASS, but `submit_check.py` (`logs/submit-2.log`) then failed `file-length` because the inline test pushed `XyPadPairTest.cpp` to 533 code lines |
+| File-length fix | moved the case to `tests/src/gui/XyPadPairTestParts1.h` (registered in `tests/fork-sources.txt`), rebuilt | build EXIT 0 (`build-4.log`); ctest EXIT 0 (`test-green-1.log`); direct run EXIT 0 (`direct-2.log`) |
+| Gates (after split) | `python3 .../qwen/feature_check.py <worktree> > .../logs/gate-2.log 2>&1` | 0 — all 8 gates PASS, incl. file-length "no new item in your files" |
 
 Because there is no product fix, there is no fix patch to reverse: the equivalent RED evidence is that the new test passed on the unmodified product code (attempt above), which is the definition of ALREADY-FIXED here. The pre-existing product behaviour is unchanged, so saved projects and undo are untouched; no audio-thread, control-command, or command-schema change was made.
 
@@ -47,7 +49,7 @@ Because there is no product fix, there is no fix patch to reverse: the equivalen
 - Collateral damage? None: no product file changed; only the test file gained a case.
 - Realtime/undo/commands? Untouched: no product change, no new control command.
 - Gates? `feature_check.py` EXIT 0, all PASS (`gate-1.log`).
-- `submit_check.py` (pre-commit run, `logs/submit-1.log`, EXIT 1): `commits on the branch` and `working tree clean` FAIL only because the commit had not been made yet; `report`, `tests added or changed`, and `gates` PASS. After committing, the check was re-run; its final output is in `logs/submit-2.log`.
+- `submit_check.py`: pre-commit run (`logs/submit-1.log`, EXIT 1) failed only the not-yet-committed items; post-commit run (`logs/submit-2.log`, EXIT 1) failed `file-length` (533 code lines), which was fixed by splitting the case into `XyPadPairTestParts1.h`. The final post-split run is in `logs/submit-3.log`.
 - Regression test FAILS with the product change reverted and PASSES with it? There is no product change to revert. The test passed on the unmodified product code (EXIT 0 in both `test-red-1.log` and `direct-1.log`), which is the ALREADY-FIXED evidence; `submit_check.py` accepts this as a claim-only closure ("independent QA must verify its cited code/contract").
 - Deterministic, no wall-clock timing/sleeps/races? Yes: the test drives widget focus and keys synchronously with `QTest::mousePress`/`keyClick` and asserts `hasFocus()`/point values; the only event processing is `QCoreApplication::processEvents()` after showing the window and after Tab. No timers, sleeps, or threads.
 - Fix at the cause and complete, every caller/sibling checked? No product code changed. The sibling Delay plug-in pad (`plugins/Delay/DelayControlsDialog.h:75-94`) has no keyboard handlers and needs no focus policy; the main pad's `Ctrl+Shift+L` (`src/gui/XyPad.cpp:194-198`) and `ShortcutOverride` (`src/gui/XyPad.cpp:138-147`) are reachable once focused, which `StrongFocus` (set at `src/gui/AccessibleCanvas.cpp:77` via the call at `src/gui/XyPad.cpp:122`) provides for both Tab and click.
@@ -55,7 +57,8 @@ Because there is no product fix, there is no fix patch to reverse: the equivalen
 - ALREADY-FIXED evidence? `src/gui/XyPad.cpp:122` (constructor calls `describeCanvas`), `src/gui/AccessibleCanvas.cpp:77` (sets `Qt::StrongFocus`), `include/AccessibleCanvas.h:44` (contract: canvas takes keyboard focus), and the passing `thePadCanReceiveKeyboardFocus` test (EXIT 0, `direct-1.log`).
 
 Files committed:
-- `tests/src/gui/XyPadPairTest.cpp` — new `thePadCanReceiveKeyboardFocus` regression case.
+- `tests/src/gui/XyPadPairTest.cpp` — declares `thePadCanReceiveKeyboardFocus` (definition split to the part file for the file-length ratchet).
+- `tests/src/gui/XyPadPairTestParts1.h` — the focus regression case; registered in `tests/fork-sources.txt`.
 - `docs/qwen-fixes-2026-10/cluster-new-p12-293.md` — this report.
 
 ## Other findings
