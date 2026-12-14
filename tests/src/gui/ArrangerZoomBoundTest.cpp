@@ -257,6 +257,44 @@ private slots:
 		QCOMPARE(model->value(), model->maxValue());
 	}
 
+	/*! new-p14-396: a wheel burst that comes back to the zoom it started at leaves nothing to go back to. One notch
+	 *  in and one back out are one gesture, so the walk must not keep the extent the burst started from - a Zoom Back
+	 *  onto it would answer the zoom the view is already at. Turns are driven with the seam's idle times, so which
+	 *  turns are one gesture is fixed by the test and not by the wall clock. */
+	void aWheelBurstThatComesBackLeavesNothingToGoBackTo()
+	{
+		const tick_t anchor = 0;
+		IntModel* model = m_editor->zoomingModel();
+		// The finding's starting zoom, 300 px a bar, which leaves the extent before it in the walk.
+		const int earlier = model->value();
+		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 300}}).ok);
+		const int start = model->value();
+		QVERIFY2(start != earlier, "the setup zoom did not move the view");
+		QVERIFY2(start + arrangerzoom::WheelNotchSteps <= model->maxValue(),
+			"the setup zoom leaves no room for a notch in");
+		const int history = arrangerzoom::historySize();
+		QVERIFY2(history >= 1, "the setup zoom left no earlier extent to walk back to");
+
+		// The finding's burst: one notch in and one back out, both turns of one gesture (idle 0 between them).
+		arrangerzoom::wheelZoomAfterIdle(m_editor, 120, false, anchor, arrangerzoom::WheelBurstMs + 1);
+		QCOMPARE(model->value(), start + arrangerzoom::WheelNotchSteps);
+		arrangerzoom::wheelZoomAfterIdle(m_editor, -120, false, anchor, 0);
+		QCOMPARE(model->value(), start);
+		QCOMPARE(arrangerzoom::historySize(), history);
+
+		// Zoom Back steps over the extent the burst started from instead of staying where the view already is.
+		QVERIFY(run(QStringLiteral("arrangement.zoom_back")).ok);
+		QCOMPARE(model->value(), earlier);
+
+		// The sibling: a gesture that ends away from where it started still leaves its one extent to go back to.
+		const int walkedBack = arrangerzoom::historySize();
+		arrangerzoom::wheelZoomAfterIdle(m_editor, -120, false, anchor, arrangerzoom::WheelBurstMs + 1);
+		QCOMPARE(model->value(), earlier - arrangerzoom::WheelNotchSteps);
+		QCOMPARE(arrangerzoom::historySize(), walkedBack + 1);
+		QVERIFY(run(QStringLiteral("arrangement.zoom_back")).ok);
+		QCOMPARE(model->value(), earlier);
+	}
+
 private:
 	QTemporaryDir m_home;
 	SongEditor* m_editor = nullptr;
