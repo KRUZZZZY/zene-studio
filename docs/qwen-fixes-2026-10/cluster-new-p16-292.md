@@ -70,9 +70,14 @@ Commands and EXIT codes (logs in the run's log folder):
   "Standalone" button after the mouse release drove it - the test sets the button text and a
   `:checked` style only so the offscreen capture shows the resulting state.
 - Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
-  (gate-1.log, rerun as gate-2.log after this report was added) EXIT=0, RESULT: PASS (fork-sources, all-sources-reproduce,
+  (gate-1.log/gate-2.log pre-commit; gate-4.log after committing, see below) EXIT=0, RESULT: PASS (fork-sources, all-sources-reproduce,
   no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity and
-  file-length all PASS).
+  file-length all PASS). Post-commit, `submit_check.py` (submit-2.log) re-ran the gates and
+  caught that the committed test file must also be re-derived into `tests/all-sources.txt`;
+  the entry list was regenerated from that manifest's own recipe (one added line,
+  `tests/src/gui/AutomatableButtonMouseTest.cpp`; `bash tests/all-sources-reproduce.sh`
+  EXIT=0, "REPRODUCES", all-sources-verify-1.log) and registered in
+  `tests/upstream-modifications.txt` in the follow-up commit.
 
 ## Self-check
 
