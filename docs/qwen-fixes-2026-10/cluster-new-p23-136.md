@@ -99,18 +99,47 @@ Registration: new test file in `tests/CMakeLists.txt` (source list + offscreen
 
 ## Self-check
 
-- RED without fix / GREEN with fix: proven by the 4b cycle above (EXIT 8 reverted,
-  EXIT 0 applied), same test binary, no test edits between the two runs.
-- No collateral: only `list()` changed in product code (plus the documented test seam);
-  all 7 callers keep their builders and labels; rows still re-read via `listId` on
-  open/refresh, so list freshness is unchanged. `LibraryMenusTest` passes.
-- No new control commands (the snapshot canary is untouched); no realtime/undo/save
-  surface touched - `ListSpec` is a GUI descriptor.
-- Siblings deliberately untouched per the round-1 checkpoint: the same double
-  evaluation remains in `ShellMenuParts::list` and `WorkspaceMenus::list` - listed
-  below as follow-ups for their own units, not silently fixed here.
+- *"The regression test FAILS with your product change reverted and PASSES with it
+  (exit codes)."* Yes - the 4b cycle in the table above, same binary, no test edits
+  between runs: reverted (`git apply -R logs/fix.patch`, rebuild) EXIT 8 with
+  `Actual (*calls): 2, Expected (1)` at `LibraryListOnceTest.cpp:156`
+  (`logs/test-4b-red.log`); reapplied (`git apply logs/fix.patch`, rebuild) EXIT 0
+  (`logs/test-4b-green.log`). `proof.json` records `red_exit: 8`, `green_exit: 0`.
+- *"The test is deterministic: no wall-clock timing, sleeps or races (name the seam
+  or injected values it uses)."* Yes. Seam: `LibraryCommandMenus::addListForTest`
+  (declared in `include/LibraryCommandMenus.h`, defined in
+  `src/gui/LibraryCommandMenus.cpp` delegating to `list()`) accepts an injected
+  counting builder - a `std::shared_ptr<int>` counter whose call 1 returns
+  title `List 1` / listId `project.locks`, later calls `List N` / `app.tasks`.
+  Assertions compare the call count, the declared `controlCommand` property and the
+  opened dialog's title - all synchronous widget state after `trigger()` +
+  `processEvents()`. No sleeps, timers, timestamps or thread races; the real-menu
+  slot uses the shipped stateless `lockedTracks()` spec.
+- *"The fix is at the cause and complete: every caller and sibling of what you
+  changed was checked and stays consistent."* The cause is the double `make()` in
+  the one `list()` helper; evaluating once there covers all 7 Library callers
+  (`src/gui/LibraryCommandMenus.cpp:212,267,268,269,270,274,276`), whose builders
+  and labels are unchanged (`git diff` for the fix commit touches only the helper,
+  4 insertions / 3 deletions). Siblings `ShellMenuParts::list`
+  (`src/gui/shell/ShellMenuParts.cpp:73-81`) and `WorkspaceMenus::list`
+  (`src/gui/WorkspaceMenus.cpp:94-103`) were checked and deliberately left alone per
+  the round-1 checkpoint (separate units; each needs its own freshness audit) -
+  recorded under Other findings, not silently changed.
+- *"No collateral damage: old projects and saved data still load as before, and any
+  limit or check you added does not hit other callers that legitimately exceed
+  it."* No limit or check was added - the change only reuses the already-built
+  `ListSpec` instead of building a second one. No saved-data, project-file or undo
+  surface is touched (`ListSpec` is a GUI descriptor; rows are still re-read via
+  `listId`/`listArgs` on open/refresh), so old projects load exactly as before.
+  `LibraryMenusTest` and the full `zene` build pass with the fix. No new control
+  commands were added (the ControlCommandsSnapshot canary is untouched) and nothing
+  new runs on the audio thread.
+- *"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the
+  intended contract that shows it."* Not applicable - verdict is FIXED (real bug,
+  evidence at the top of this report).
 - Screenshot drives the changed entry point itself (Project > Locks > Locked
-  Tracks... action trigger), not a control command, and captures the dialog it leaves.
+  Tracks... action trigger), not a control command, and captures the dialog it
+  leaves (`logs/screenshot-library-list.png`, sha256 in `proof.json`).
 
 ## Other findings
 
