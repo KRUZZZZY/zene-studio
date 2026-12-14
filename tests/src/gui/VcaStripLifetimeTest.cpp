@@ -51,6 +51,7 @@
 #include "MixerView.h"
 #include "LocklessRingBuffer.h"
 #include "SampleFrame.h"
+#include "SimpleTextFloat.h"
 #include "VcaStripView.h"
 #include "ColorChooser.h"
 #include "FontHelper.h"
@@ -82,6 +83,103 @@ public:
 
 using namespace lmms;
 using namespace lmms::gui;
+
+//! Exposes the protected value-text seam the tooltip and the screen reader both read.
+class ValueTextProbeEditor : public FloatModelEditorBase
+{
+public:
+	ValueTextProbeEditor() = default;
+	QString valueText() { return currentValueToText(); }
+};
+
+//! The same seam on the volume knob, whose currentValueToText() is an override of its own.
+class ValueTextProbeVolumeKnob : public VolumeKnob
+{
+public:
+	ValueTextProbeVolumeKnob() = default;
+	QString valueText() { return currentValueToText(); }
+};
+
+//! A knob whose protected tooltip seam the capture can read: the shared SimpleTextFloat a hover fills in.
+class CaptureKnob : public Knob
+{
+public:
+	using Knob::Knob;
+
+	QString tooltipText() const
+	{
+		const auto* label = textFloat().findChild<QLabel*>();
+		return label != nullptr ? label->text() : QString();
+	}
+};
+
+/*! The pointer entering a control - the event the product's own enterEvent handles, which fills the floating
+ *  text through currentValueToText() and starts the tooltip's display delay. */
+void moveThePointerOnto(QWidget& control)
+{
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
+	QEnterEvent enter{QPointF{10., 10.}, QPointF{10., 10.}, QPointF{10., 10.}};
+#else
+	QEvent enter{QEvent::Enter};
+#endif
+	QCoreApplication::sendEvent(&control, &enter);
+}
+
+/*! The capture panel for cluster new-p21-167-port: a real Knob bound to a FloatModel, the same knob with its
+ *  model cleared - InstrumentTrackWindow's own way of clearing one (src/gui/instrument/InstrumentTrackWindow
+ *  .cpp:373) - and, under them, what the product reports for whichever was hovered last: the tooltip's own
+ *  text and the screen reader's value (FloatModelEditorBase::accessibleValueText, what
+ *  src/gui/AccessibleWidgets.cpp:360 returns). The product's `window.screenshot` command renders it. */
+class ValueTextCapturePanel : public QWidget
+{
+public:
+	explicit ValueTextCapturePanel(QWidget* parent) : QWidget(parent)
+	{
+		setGeometry(40, 200, 560, 200);
+		auto* layout = new QVBoxLayout(this);
+		m_live = new CaptureKnob(KnobType::Styled, QStringLiteral("Cutoff"), this);
+		m_live->setModel(&m_liveModel);
+		m_live->setDescription(QStringLiteral("Cutoff"));
+		m_live->setUnit(QStringLiteral(" Hz"));
+		m_cleared = new CaptureKnob(KnobType::Styled, QStringLiteral("Pitch"), this);
+		m_cleared->setModel(nullptr);
+		m_cleared->setDescription(QStringLiteral("Pitch"));
+		m_cleared->setUnit(QStringLiteral(" st"));
+		m_report = new QLabel(this);
+		m_report->setWordWrap(true);
+		layout->addWidget(m_live);
+		layout->addWidget(m_cleared);
+		layout->addWidget(m_report);
+	}
+
+	//! The pointer moving onto @a control: the event the product's enterEvent handles, which fills the
+	//! floating text through currentValueToText(), the function this cluster changed.
+	void pointAt(CaptureKnob& control, const QString& name)
+	{
+		moveThePointerOnto(control);
+		m_hovered = &control;
+		m_hoveredName = name;
+		m_report->setText(summary());
+	}
+
+	QString summary() const
+	{
+		if (m_hovered == nullptr) { return QString(); }
+		return QStringLiteral("hovered \"%1\": tooltip \"%2\"   screen reader \"%3\"")
+			.arg(m_hoveredName, m_hovered->tooltipText(), m_hovered->accessibleValueText());
+	}
+
+	CaptureKnob& live() { return *m_live; }
+	CaptureKnob& cleared() { return *m_cleared; }
+
+private:
+	FloatModel m_liveModel{440.f, 20.f, 20000.f, 1.f, nullptr, QStringLiteral("Cutoff")};
+	CaptureKnob* m_live = nullptr;
+	CaptureKnob* m_cleared = nullptr;
+	QLabel* m_report = nullptr;
+	CaptureKnob* m_hovered = nullptr;
+	QString m_hoveredName;
+};
 
 //! ColorChooser has no Q_OBJECT, so findChildren<ColorChooser*> matched any QColorDialog (and Qt 6.12 refuses it):
 //! list the dialogs and keep only real ColorChoosers.
@@ -419,6 +517,103 @@ private slots:
 		QVERIFY(editor.isEnabled());
 	}
 
+	// cluster new-p21-167-port: the tooltip and the screen reader both read currentValueToText(); a control
+	// whose model was cleared or destroyed must report no value instead of reading through the null.
+
+	void anUnboundEditorReportsNoValueText()
+	{
+		ValueTextProbeEditor editor;
+		QVERIFY(editor.model() != nullptr);  // the constructor binds a dummy model
+		editor.setModel(nullptr);            // what InstrumentTrackWindow does to a knob it has no model for
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY(editor.valueText().isEmpty());
+		QVERIFY(editor.accessibleValueText().isEmpty());
+	}
+
+	void anEditorWhoseModelDiesReportsNoValueText()
+	{
+		ValueTextProbeEditor editor;
+		auto* model = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		editor.setModel(model);
+		QVERIFY(!editor.valueText().isEmpty());
+		delete model;  // ModelView's QPointer goes null; the widget is disabled but still asked for its text
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY(editor.valueText().isEmpty());
+		QVERIFY(editor.accessibleValueText().isEmpty());
+	}
+
+	void aLiveEditorReportsItsValueText()
+	{
+		FloatModel model(1.f, 0.f, 2.f, 0.01f);
+		ValueTextProbeEditor editor;
+		editor.setModel(&model);
+		QCOMPARE(editor.valueText(), QString::number(model.getRoundedValue()));
+		QCOMPARE(editor.accessibleValueText(), editor.valueText());
+		// Re-binding after the model was cleared names the value again: the guard is not a one-way latch.
+		editor.setModel(nullptr);
+		QVERIFY(editor.valueText().isEmpty());
+		editor.setModel(&model);
+		QCOMPARE(editor.valueText(), QString::number(model.getRoundedValue()));
+	}
+
+	void anUnboundEditorHoversWithoutAValue()
+	{
+		// A hover reaches the tooltip through mouseMoveEvent -> showTextFloat -> currentValueToText.
+		ValueTextProbeEditor editor;
+		editor.resize(40, 40);
+		editor.setModel(nullptr);
+		moveThePointerOnto(editor);
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY(editor.valueText().isEmpty());
+	}
+
+	void anUnboundVolumeKnobHoversWithoutAValue()
+	{
+		// VolumeKnob overrides currentValueToText(), so the base class guard does not cover it.
+		ValueTextProbeVolumeKnob knob;
+		knob.resize(40, 40);
+		knob.setModel(nullptr);
+		QVERIFY(knob.valueText().isEmpty());
+		moveThePointerOnto(knob);
+		QVERIFY(knob.model() == nullptr);
+	}
+
+	void aLiveVolumeKnobStillNamesItsValue()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 0.01f);
+		ValueTextProbeVolumeKnob knob;
+		knob.setModel(&model);
+		QVERIFY(!knob.valueText().isEmpty());  // the guard must not swallow a live knob's dBFS reading
+	}
+
+	//! Cluster new-p21-167-port's GUI capture: the hover on a real control whose model was cleared, the state it
+	//! leaves on screen (no value in the tooltip, none to a screen reader), and the live control beside it.
+	//! The PNGs show what the interface reports for each; the driver is the hover above, not a control command.
+	void aHoverOnAClearedControlShowsNoValue()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY(window != nullptr);
+		window->show();
+		QCoreApplication::processEvents();
+		ValueTextCapturePanel panel(window);
+		panel.show();
+		QCoreApplication::processEvents();
+
+		panel.pointAt(panel.live(), QStringLiteral("Cutoff"));
+		qInfo() << "live:" << panel.summary();
+		QCOMPARE(panel.live().tooltipText(), QStringLiteral("Cutoff 440 Hz"));
+		QCOMPARE(panel.live().accessibleValueText(), QStringLiteral("440 Hz"));
+		QVERIFY2(capture(QStringLiteral("float-editor-value-text-live")), "no capture of the live control");
+
+		panel.pointAt(panel.cleared(), QStringLiteral("Pitch"));
+		qInfo() << "cleared:" << panel.summary();
+		QCOMPARE(panel.cleared().tooltipText(), QStringLiteral("Pitch  st"));
+		QVERIFY(panel.cleared().accessibleValueText().isEmpty());
+		QVERIFY2(capture(QStringLiteral("float-editor-value-text-cleared")), "no capture of the cleared control");
+		const QFileInfo cleared{captureDir() + QStringLiteral("/float-editor-value-text-cleared.png")};
+		QVERIFY2(cleared.size() > 0, qPrintable(cleared.filePath()));
+	}
+
 	//! The GUI capture for this cluster: the product's own Knob (the class the volume, pan and plugin
 	//! controls use) driven through the reported sequence inside the real main window, so the product's
 	//! `window.screenshot` command renders what the interaction left behind. A Knob paints the same
@@ -478,6 +673,16 @@ private slots:
 	}
 
 private:
+	//! The product's own window.screenshot command, of the main window the capture panel stands in.
+	bool capture(const QString& name)
+	{
+		const QString path = captureDir() + QLatin1Char('/') + name + QStringLiteral(".png");
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("main")}});
+		if (!taken.ok) { qWarning() << "window.screenshot refused:" << taken.errorMessage; }
+		return taken.ok;
+	}
+
 	//! Where the capture case writes its PNGs: $QWEN_CAPTURE_DIR when the run sets one, else the
 	//! throwaway home (tests/src/gui/InspectorAddInsertCaptureTest.cpp does the same).
 	QString captureDir()

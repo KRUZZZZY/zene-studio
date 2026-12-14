@@ -655,6 +655,7 @@ void FloatModelEditorBase::friendlyUpdate()
 
 QString FloatModelEditorBase::currentValueToText()
 {
+	if (model() == nullptr) { return QString(); }
 	return QString::number(model()->getRoundedValue());
 }
 

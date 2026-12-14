@@ -524,6 +524,7 @@ void Knob::changeEvent(QEvent * ev)
 QString VolumeKnob::currentValueToText()
 {
 	const auto* m = model();
+	if (m == nullptr) { return QString(); }
 
 	// Using std::abs to support volume models that allow negative values.
 	// value == 0 is always assumed to be -inf.
