@@ -80,6 +80,7 @@ Builds `-j4`; ctest run from `build/tests`; no command whose EXIT is reported wa
 | 4b restore product | `git apply .../logs/fix.patch` | - | 0 |
 | 4b GREEN build | `cmake --build build --target ShortcutsCommandsTest zene -j4` | build-10.log | 0 |
 | 4b GREEN run (family) | `ctest -R '^(ShortcutsCommandsTest\|ShortcutsPageTest\|PanelShortcutsTest\|PluginShortcutsTest\|CommandPaletteTest\|CommandPaletteFocusTest\|ControllerTemplateMenuTest)$' --output-on-failure` | test-7.log | 0 (7/7) |
+| 4b GREEN run (single) | `ctest -R '^ShortcutsCommandsTest$' --output-on-failure` | test-8.log | 0 |
 | GUI proof | `ZENE_GUI_PROOF_DIR=<log folder> ./ShortcutsCommandsTest aRebuiltViewMenuKeepsItsShortcutOverride` (from build/tests) | gui-1.log | 0 (grab saved=true) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p14-321` | gates-1.log | 0 (all 8 rows PASS) |
 
