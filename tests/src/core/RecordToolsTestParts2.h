@@ -24,6 +24,39 @@
 
 // Complete fixture method definitions; included once after the fixture declaration.
 
+//! comp.select_group must check, on EVERY track and before changing any, that the lane's takes cover all of
+//! [begin, end). `TakeLaneModel` gets no clip list, so only the command can ask: without the check a track
+//! whose lane starts later, or has a gap in the range, is comped 'unresolved' (silent) and the caller is told
+//! the edit succeeded. comp.move_edge asks the same question with the same helper (takeReaches).
+void RecordToolsTest::aGroupedChoiceRefusesWhereATrackHasNoTakeCover() {
+	SampleTrack* kick = twoTakeTrack();
+	SampleTrack* snare = twoTakeTrack();
+	const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+	addTake(kick, 1, 0, 192);  // kick's lane 1 now covers [0, 384); snare's lane 1 still starts at 192
+	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
+	const auto select = [&](int begin, int end) {
+		return run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), begin},
+			{QStringLiteral("end"), end}, {QStringLiteral("lane"), 1}});
+	};
+	// Snare's lane 1 has no take over [0, 192): refused, no undo step, and kick (which could take it) is left alone.
+	QCOMPARE(select(0, 384).errorKind, ControlErrorKind::Refused);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	// A gap inside the range is refused too, though both ends are covered.
+	addTake(snare, 1, 0, 100);
+	QCOMPARE(select(0, 384).errorKind, ControlErrorKind::Refused);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	// Covered on both tracks, the choice is still accepted - as ONE step for both.
+	addTake(snare, 1, 100, 92);
+	QVERIFY(select(0, 384).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth + 1);
+}
+
 void RecordToolsTest::armedRoutesOnOneFilesystemUnderTwoMountPointsShareItsFreeSpace() {
 #ifdef __linux__
 	QTemporaryDir pool;
