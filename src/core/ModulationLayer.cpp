@@ -147,20 +147,20 @@ bool intAttribute(const QDomElement& element, const QString& name, int fallback,
 	return ok;
 }
 
-//! The source's phase, checked. False when it is present and is not a number: a
-//! phase that read as 0 is a legal phase nobody authored.
-bool readSourcePhase(const QDomElement& element, ModulatorSource* source)
+//! The source's phase, flags and trigger track, each checked. False when one is present and
+//! is not a value the writer produces: a phase that read as 0, a flag that read as off, or a
+//! trigger track that read as 0 - a REAL track id, so a corrupt trigger made the modulator
+//! restart on track 0's notes (cluster 5183). An absent trigger keeps its documented default
+//! of -1, and a parseable negative still clamps to it.
+bool readSourceFields(const QDomElement& element, ModulatorSource* source)
 {
-	return floatAttribute(element, QStringLiteral("phase"), 0.f, &source->phase);
-}
-
-//! The source's flags, checked. False when any present one is not "0" or "1": a
-//! flag that read as off is a modulator that silently drives nothing.
-bool readSourceFlags(const QDomElement& element, ModulatorSource* source)
-{
-	return boolAttribute(element, QStringLiteral("unipolar"), false, &source->unipolar)
-		&& boolAttribute(element, QStringLiteral("active"), true, &source->active)
-		&& boolAttribute(element, QStringLiteral("pervoice"), false, &source->perVoice);
+	if (!floatAttribute(element, QStringLiteral("phase"), 0.f, &source->phase)
+		|| !boolAttribute(element, QStringLiteral("unipolar"), false, &source->unipolar)
+		|| !boolAttribute(element, QStringLiteral("active"), true, &source->active)
+		|| !boolAttribute(element, QStringLiteral("pervoice"), false, &source->perVoice)
+		|| !intAttribute(element, QStringLiteral("trigger"), -1, &source->triggerTrack)) { return false; }
+	source->triggerTrack = std::max(-1, source->triggerTrack);
+	return true;
 }
 
 ModulatorSource readSource(const QDomElement& element)
@@ -172,7 +172,6 @@ ModulatorSource readSource(const QDomElement& element)
 	const QStringList values = element.attribute(QStringLiteral("steps")).split(QLatin1Char(','), Qt::SkipEmptyParts);
 	source.stepCount = static_cast<int>(std::min<qsizetype>(values.size(), ModulatorSource::MaxSteps));
 	for (int i = 0; i < source.stepCount; ++i) { source.steps[static_cast<std::size_t>(i)] = boundedValue(values[i], -1.f, 0.f); }
-	source.triggerTrack = std::max(-1, element.attribute(QStringLiteral("trigger"), QStringLiteral("-1")).toInt());
 	return source;
 }
 
@@ -222,20 +221,23 @@ bool readRoutes(const QDomElement& node, QList<ModulationRoute>* routes)
  *  that can never resolve.
  *
  *  A boolean that is present and is not "0" or "1" refuses the block the same
- *  way, and so does a route address or track that is present and is not a number.
- *  Both checks apply to named routes: each named route is checked before the
+ *  way, and so does a route address or track that is present and is not a number,
+ *  and a trigger track that is present and is not a number: toInt() read
+ *  trigger="bad" as 0, and track 0 is a real track, so the modulator restarted on
+ *  track 0's notes.
+ *  The route checks apply to named routes: each named route is checked before the
  *  modulator is added, so a corrupt route leaves nothing half-loaded. A route
  *  without a parameter is still ignored.
  */
 bool loadModulator(const QDomElement& node, ModulationLayer* layer)
 {
 	ModulatorSource source = readSource(node);
-	// Refuse invalid phases, flags and envelope attacks rather than inventing values. The attack
-	// is read only by the envelope shape, so only that shape's text is checked: a shape that does
-	// not read it keeps boundedValue()'s lenient read ("bad" as 0, "nan" as its 0.1 fallback),
-	// which is what such a block loaded with before this fix, and a numeric attack keeps its
-	// clamp to 0..1.
-	if (!readSourcePhase(node, &source) || !readSourceFlags(node, &source)) { return false; }
+	// Refuse invalid phases, flags, trigger tracks and envelope attacks rather than inventing
+	// values. The attack is read only by the envelope shape, so only that shape's text is
+	// checked: a shape that does not read it keeps boundedValue()'s lenient read ("bad" as 0,
+	// "nan" as its 0.1 fallback), which is what such a block loaded with before this fix, and a
+	// numeric attack keeps its clamp to 0..1.
+	if (!readSourceFields(node, &source)) { return false; }
 	if (source.shape == ModulationShape::Envelope) { if (!floatAttribute(node, QStringLiteral("attack"), 0.1f, &source.attack)) { return false; } }
 	else { source.attack = boundedValue(node.attribute(QStringLiteral("attack"), QStringLiteral("0.1")), 0.f, 0.1f); }
 	source.attack = std::clamp(source.attack, 0.f, 1.f);
