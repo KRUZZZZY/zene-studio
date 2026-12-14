@@ -96,11 +96,29 @@ All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-291.r1/logs/`.
 
 ## Self-check
 
-- Completion check (`submit_check.py ... new-p9-291`): run after this report is committed;
-  any FAIL/? addressed below from its output.
-- "A change under src/gui": harness run `ZENE_POSTFADER_SHOT=<logs>/shots-after ctest -R
-  '^MixerInsertLatencyTest$'` EXIT=0 (`test-4b-green2.log`); screenshot
-  `shots-after/postfader-latency.png` (sha256 in proof.json) shows the strip with the
-  post-fader probe tile and its tooltip naming 882 frames; before-state
-  `shots-before/postfader-latency.png` shows 441.
+`submit_check.py ... new-p9-291` run this session: RESULT: PASS (exit 0, no FAIL);
+`submit-check-1.log`. Its ASK items, with evidence:
+
+- RED/GREEN exit codes: product patch reverted (`git apply -R fix.patch`), rebuilt,
+  `ctest -R '^MixerInsertLatencyTest$'` EXIT=8 - `aPostFaderInsertLatencyCountedInStripAndReport`
+  FAIL, tooltip "Effects latency: 441 frames (10.0 ms)" (`test-4b-red3.log`). Patch restored
+  (`git apply fix.patch`), rebuilt, same command EXIT=0 (`test-4b-green2.log`).
+- Determinism: no wall-clock, sleeps or races. The probe device reports a fixed 441 frames;
+  `appendEffect` refreshes the cached chain latency synchronously
+  (`src/core/EffectChain.cpp:295`), and the tooltip is read after the mixer view's own
+  `syncWithMixer()` - the same seam the file's pre-existing cases use. No QSKIP anywhere.
+- Cause and completeness: root cause was both reporters reading only `m_fxChain`. Callers
+  checked: `describeStrip` (sole tooltip builder; `MixerView.cpp:607,768` covered),
+  `channelLatencyJson` (`pdc.report` + `bus.list` via `ControlCommandsBus.cpp:68,169`).
+  Siblings verified correct and untouched: `Mixer.cpp:2392,2402` tap subtractions,
+  `AutomationLatency.cpp:86,111`.
+- Collateral: no save-format/undo change; empty post chain reports 0 so old projects and
+  the byte-exact `chain_latency_frames: 0` baselines are unchanged; no new limit or check;
+  nothing new on the audio thread (cached atomic loads only, `EffectChain.h:97`).
+- ALREADY-FIXED / FALSE-POSITIVE: n/a - verdict is FIXED (REAL).
+- GUI harness: `ZENE_POSTFADER_SHOT=<logs>/shots-after ctest -R '^MixerInsertLatencyTest$'`
+  EXIT=0 (`test-4b-green2.log`); `shots-after/postfader-latency.png` opened this session -
+  strip with the post-fader probe tile, tooltip "Effects latency: 882 frames (20.0 ms)";
+  before-state `shots-before/postfader-latency.png` shows 441. Main window captured via the
+  product's `window.screenshot` in both runs.
 - No skipped tests added; no gate weakened; no control command added.
