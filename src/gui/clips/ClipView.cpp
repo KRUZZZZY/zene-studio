@@ -157,7 +157,7 @@ ClipView::ClipView( Clip * clip,
 	m_action( Action::None ),
 	m_initialMousePos( QPoint( 0, 0 ) ),
 	m_initialMouseGlobalPos( QPoint( 0, 0 ) ),
-	m_initialOffsets( QVector<TimePos>() ),
+	m_initialOffsets( QHash<Clip *, TimePos>() ),
 	m_hint( nullptr ),
 	m_mutedColor( 0, 0, 0 ),
 	m_mutedBackgroundColor( 0, 0, 0 ),
@@ -950,15 +950,20 @@ void ClipView::mouseMoveEvent( QMouseEvent * me )
 			m_trackView->trackContainerView()->selectedObjects();
 		QVector<Clip *> clips; // List of selected clips
 		int leftmost = 0; // Leftmost clip's offset from grabbed clip
-		// Populate clips, find leftmost
+		// Populate clips, find leftmost. Keyed by clip, not by position in the
+		// selection: a mixed selection holds other selectableObjects that saved
+		// no offset, so a positional index can pass the saved offsets.
 		for( QVector<selectableObject *>::iterator it = so.begin();
 							it != so.end(); ++it )
 		{
 			auto clipv = dynamic_cast<ClipView*>(*it);
 			if( clipv == nullptr ) { continue; }
 			clips.push_back( clipv->m_clip );
-			int index = std::distance( so.begin(), it );
-			leftmost = std::min(leftmost, m_initialOffsets[index].getTicks());
+			const auto offset = m_initialOffsets.constFind( clipv->m_clip );
+			if( offset != m_initialOffsets.constEnd() )
+			{
+				leftmost = std::min(leftmost, offset->getTicks());
+			}
 		}
 		// Make sure the leftmost clip doesn't get moved to a negative position
 		if ( newPos.getTicks() + leftmost < 0 ) { newPos = -leftmost; }
@@ -966,10 +971,11 @@ void ClipView::mouseMoveEvent( QMouseEvent * me )
 		for( QVector<Clip *>::iterator it = clips.begin();
 							it != clips.end(); ++it )
 		{
-			int index = std::distance( clips.begin(), it );
+			const auto offset = m_initialOffsets.constFind( *it );
+			if( offset == m_initialOffsets.constEnd() ) { continue; }
 			// 0.5.0 theme 2: a locked clip in the selection stays where it is (said on the release).
 			if (EditLocks::instance().locks(*it)) { continue; }
-			( *it )->movePosition( newPos + m_initialOffsets[index] );
+			( *it )->movePosition( newPos + *offset );
 		}
 	}
 	else if( m_action == Action::Resize || m_action == Action::ResizeLeft )
@@ -1416,7 +1422,7 @@ float ClipView::pixelsPerBar() const
 void ClipView::setInitialOffsets()
 {
 	QVector<selectableObject *> so = m_trackView->trackContainerView()->selectedObjects();
-	QVector<TimePos> offsets;
+	QHash<Clip *, TimePos> offsets;
 	for (const auto& selectedClip : so)
 	{
 		auto clipv = dynamic_cast<ClipView*>(selectedClip);
@@ -1424,7 +1430,7 @@ void ClipView::setInitialOffsets()
 		{
 			continue;
 		}
-		offsets.push_back( clipv->m_clip->startPosition() - m_initialClipPos );
+		offsets.insert( clipv->m_clip, clipv->m_clip->startPosition() - m_initialClipPos );
 	}
 
 	m_initialOffsets = offsets;
