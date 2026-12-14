@@ -98,6 +98,7 @@ void drainBoundedReply(QNetworkReply* reply)
 //! Counts a reply's bytes as they arrive, so an oversized response is aborted instead of buffered whole by Qt.
 void attachBoundedReply(QNetworkReply* reply)
 {
+	reply->setReadBufferSize(16 * 1024);
 	reply->setProperty("upnpOversized", false);
 	reply->setProperty("upnpBoundedBody", QByteArray());
 	QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] { drainBoundedReply(reply); });
