@@ -146,8 +146,14 @@ LMMS_EXPORT RevisionEntry findRevision(const QString& projectPath,
 
 //! The raw bytes of \a id - "live" included. False with \a error set when the id
 //! is unknown, its artefact is gone, or it is over MaxRevisionBytes.
+//! \a artefactPresent (optional) is set on every path: false when \a id resolves
+//! to nothing, when a file artefact is absent, or when git bytes cannot be read
+//! (a caller types those NotFound); true when an artefact is there but could
+//! not be read - over the cap, not a regular file, or an open/read failure
+//! (a caller types those Refused). It is also true on a successful file read.
 LMMS_EXPORT bool readRevisionBytes(const QString& projectPath, const QString& recoveryFile,
-	const QString& id, QByteArray* bytes, RevisionEntry* entry, QString* error);
+	const QString& id, QByteArray* bytes, RevisionEntry* entry, QString* error,
+	bool* artefactPresent = nullptr);
 
 /*! Restores \a id OVER \a projectPath's live file.
  *

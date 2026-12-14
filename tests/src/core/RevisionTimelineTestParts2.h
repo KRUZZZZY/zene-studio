@@ -102,6 +102,81 @@ void RevisionTimelineTest::anEmptyRevisionIsRefusedAndTheLiveProjectKept() {
 	QCOMPARE(QDir(m_dir.path()).entryList(QDir::Files, QDir::Name), before);
 	buildFixture();
 }
+void RevisionTimelineTest::anOverCapBackupRestoreIsRefusedNotNotFound() {
+	// Its OWN file: a sparse `.bak` one byte over the cap the timeline reads
+	// under. The artefact is present, so this is a refusal, not "not found",
+	// and the live file is left exactly as it was.
+	const QString project = path(QStringLiteral("overcap-backup.mmp"));
+	QVERIFY(writeBytes(project, documentWith(3)));
+	QFile backup(project + QStringLiteral(".bak"));
+	QVERIFY(backup.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	QVERIFY(backup.resize(RevisionTimelineBounds::MaxRevisionBytes + 1));
+	backup.close();
+
+	const ControlResult restored = ControlRegistry::instance()->invoke(
+		QStringLiteral("revisions.restore"),
+		QJsonObject{{QStringLiteral("project"), project},
+			{QStringLiteral("id"), QStringLiteral("backup")}});
+	QVERIFY(!restored.ok);
+	QCOMPARE(restored.errorKind, ControlErrorKind::Refused);
+	QCOMPARE(readBytes(project), documentWith(3));
+}
+void RevisionTimelineTest::anOverCapRev0RestoreIsRefusedNotNotFound() {
+	// The rotation half of the same split: rev0 resolves and exists, but is
+	// over the cap, so the pre-read failure is Refused and nothing is written.
+	const QString project = path(QStringLiteral("overcap-rev0.mmp"));
+	QVERIFY(writeBytes(project, documentWith(3)));
+	QFile rev0(projectRevisionPath(project, 0));
+	QVERIFY(rev0.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	QVERIFY(rev0.resize(RevisionTimelineBounds::MaxRevisionBytes + 1));
+	rev0.close();
+
+	const ControlResult restored = ControlRegistry::instance()->invoke(
+		QStringLiteral("revisions.restore"),
+		QJsonObject{{QStringLiteral("project"), project},
+			{QStringLiteral("id"), QStringLiteral("rev0")}});
+	QVERIFY(!restored.ok);
+	QCOMPARE(restored.errorKind, ControlErrorKind::Refused);
+	QCOMPARE(readBytes(project), documentWith(3));
+}
+void RevisionTimelineTest::aBackupThatIsADirectoryRestoreIsRefusedNotNotFound() {
+	// A directory at the .bak path EXISTS, so it is not an absent artefact:
+	// refusing to read it as a revision is Refused, with the live file kept.
+	const QString project = path(QStringLiteral("dir-backup.mmp"));
+	QVERIFY(writeBytes(project, documentWith(3)));
+	QVERIFY(QDir().mkdir(project + QStringLiteral(".bak")));
+
+	const ControlResult restored = ControlRegistry::instance()->invoke(
+		QStringLiteral("revisions.restore"),
+		QJsonObject{{QStringLiteral("project"), project},
+			{QStringLiteral("id"), QStringLiteral("backup")}});
+	QVERIFY(!restored.ok);
+	QCOMPARE(restored.errorKind, ControlErrorKind::Refused);
+	QCOMPARE(readBytes(project), documentWith(3));
+	QVERIFY(QFileInfo(project + QStringLiteral(".bak")).isDir());
+}
+void RevisionTimelineTest::aMissingRevisionRestoreIsStillNotFound() {
+	// Guard for the split above: an id outside the timeline (rev9) and a
+	// resolved-but-gone artefact (autosave_prev, whose .bak this test dir
+	// never holds) are still NotFound, and nothing is written.
+	const QString project = path(QStringLiteral("missing-rev.mmp"));
+	QVERIFY(writeBytes(project, documentWith(3)));
+	QVERIFY(!QFileInfo::exists(recoveryFile() + QStringLiteral(".bak")));
+	ControlRegistry* registry = ControlRegistry::instance();
+
+	const ControlResult unknown = registry->invoke(QStringLiteral("revisions.restore"),
+		QJsonObject{{QStringLiteral("project"), project},
+			{QStringLiteral("id"), QStringLiteral("rev9")}});
+	QVERIFY(!unknown.ok);
+	QCOMPARE(unknown.errorKind, ControlErrorKind::NotFound);
+
+	const ControlResult gone = registry->invoke(QStringLiteral("revisions.restore"),
+		QJsonObject{{QStringLiteral("project"), project},
+			{QStringLiteral("id"), QStringLiteral("autosave_prev")}});
+	QVERIFY(!gone.ok);
+	QCOMPARE(gone.errorKind, ControlErrorKind::NotFound);
+	QCOMPARE(readBytes(project), documentWith(3));
+}
 void RevisionTimelineTest::gitHistoryIsListedAndRestorable() {
 	if (!gitAvailable()) { QSKIP("no git on this machine"); }
 	const QString repo = path(QStringLiteral("repo"));
