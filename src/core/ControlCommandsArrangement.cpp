@@ -463,6 +463,14 @@ ControlResult setTrackSolo(const QJsonObject& args)
 	if (track == nullptr) { return error; }
 	const bool value = args.value(QStringLiteral("solo")).toBool();
 	const bool previous = track->isSolo();
+	// A request for the flag the track already carries CHANGES nothing, so it
+	// records nothing either: its whole record is the composite checkpoint below
+	// and the transaction that describes it, and a checkpoint pushed for a request
+	// that changed nothing restores the state it found - a Ctrl+Z spent on nothing
+	// while the solo the user made stays in place (new-p15-3). "changed nothing"
+	// has to mean "recorded nothing" here, because control.undo reads the newest
+	// record and refuses to step past one it cannot reverse.
+	const bool changes = value != previous;
 	QJsonObject before;
 	before.insert(QStringLiteral("track"), args.value(QStringLiteral("track")).toString());
 	before.insert(QStringLiteral("tracks"), muteSoloSnapshot());
@@ -480,36 +488,42 @@ ControlResult setTrackSolo(const QJsonObject& args)
 	// flag plus every other track's mute - so a single-object checkpoint would
 	// make one agent command cost N Ctrl+Z presses. Every song track goes into
 	// ONE composite checkpoint instead, so one undo (control.undo or the GUI's
-	// own stack, which is the same stack) restores the whole action.
-	QVector<JournallingObject*> step;
-	for (Track* songTrack : Engine::getSong()->tracks()) { step.append(songTrack); }
-	control::addUndoStep(step);
+	// own stack, which is the same stack) restores the whole action. It is taken
+	// only for a request that changes the flag (see `changes` above).
+	if (changes)
+	{
+		QVector<JournallingObject*> step;
+		for (Track* songTrack : Engine::getSong()->tracks()) { step.append(songTrack); }
+		control::addUndoStep(step);
+	}
 	track->setSolo(value);
 	// Only a request that CHANGED the flag runs the solo action: TrackView's
 	// dataChanged hook fires exactly when the model value moves, and a second
 	// toggle would otherwise re-capture the already-soloed mute states as the
 	// pre-solo snapshot (Track::m_mutedBeforeSolo), so the unsolo that follows
 	// restored the solo states instead of the ones that preceded them.
-	if (gui::getGUI() == nullptr && track->isSolo() != previous) { track->toggleSolo(); }
+	if (gui::getGUI() == nullptr && changes) { track->toggleSolo(); }
 
 	QJsonObject result;
 	result.insert(QStringLiteral("track"), args.value(QStringLiteral("track")).toString());
 	result.insert(QStringLiteral("soloed"), track->isSolo());
 	result.insert(QStringLiteral("tracks"), muteSoloSnapshot());
-	result.insert(QStringLiteral("__transaction"),
-		control::transactionPayload(before, QStringLiteral("track.set_solo"),
-			QJsonObject{{QStringLiteral("track"), args.value(QStringLiteral("track")).toString()},
-				// The state's undo target, not !value: an idempotent request changed
-				// nothing, and an inverse that unsoloed a track the caller asked to
-				// keep soloed is not the inverse of anything.
-				{QStringLiteral("solo"), previous}},
-			true,
-			QStringLiteral("composite checkpoint: every track of the song container is recorded "
-				"as ONE undo step, so the solo flag and the mute state of every other track "
-				"(which Track::toggleSolo writes from the solo model's dataChanged) are restored "
-				"together by one control.undo or one Ctrl+Z. LIMIT: Track::mutedBeforeSolo is "
-				"transient and is not part of the project file, so it is not restored - it is "
-				"re-derived on the next solo action")));
+	if (changes)
+	{
+		result.insert(QStringLiteral("__transaction"),
+			control::transactionPayload(before, QStringLiteral("track.set_solo"),
+				QJsonObject{{QStringLiteral("track"), args.value(QStringLiteral("track")).toString()},
+					// The flag this request found: the transaction describes the
+					// change above, so it is taken only when there is one.
+					{QStringLiteral("solo"), previous}},
+				true,
+				QStringLiteral("composite checkpoint: every track of the song container is recorded "
+					"as ONE undo step, so the solo flag and the mute state of every other track "
+					"(which Track::toggleSolo writes from the solo model's dataChanged) are restored "
+					"together by one control.undo or one Ctrl+Z. LIMIT: Track::mutedBeforeSolo is "
+					"transient and is not part of the project file, so it is not restored - it is "
+					"re-derived on the next solo action")));
+	}
 	return ControlResult::success(result);
 }
 
