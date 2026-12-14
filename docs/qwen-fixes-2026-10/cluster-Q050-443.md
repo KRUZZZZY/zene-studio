@@ -29,6 +29,26 @@ and cancellation pass vacuously. Restored: build exit 0 (`build-20-split.log`), 
 (`TouchLayoutTest|TouchWorkspaceTest|PatcherCommandsTest|TouchInstrumentSurfaceTest`) exit 0
 (`test-12-neighbours.log`). The existing `PatcherCanvasTest` mouse suite passes throughout.
 
+### Round 2 (review fixes)
+
+- Qt 5 compile: the Qt 5 branch rounds `screenPos()` through `QPointF::toPoint()` before
+  `QWidget::mapFromGlobal`, which takes a `QPoint` in Qt 5.15. Verified by syntax-only
+  compiles of all three touched files against Qt 5.15.19 (exit 0; `qt5-syntax-summary.log`).
+- Square is the real target: the finger hit test is `portTouchTarget.contains` (the advertised
+  square), proven by `aTouchDragFromTheCornerOfAPortTargetConnects` (press/release at the
+  square's corners) - red without the fix (circular check), green with it.
+- Mouse unchanged: `outputPortAt`/`inputPortAt` restored to the circular 10 px radius in every
+  workspace; proven by `aMousePressNearAnOutputPortStillDragsTheNode` (press 18 px inside the
+  node from its output port reorders it; no cable starts) - red with the widened radius, green
+  with the fix.
+- Non-vacuous cancel/invalid cases: each cancelled/refused gesture is first completed
+  successfully (then undone), so "nothing changed" proves the cancel/refusal, not a dead path.
+- Reversal (round 2): build exit 0 (`build-4-reversal.log`), `ctest` exit 8 (`test-4-reversal.log`)
+  with exactly the two new cases failing; restored build exit 0 (`build-5-restore.log`), tests
+  exit 0 (`test-5-restore.log`). Neighbours exit 0 (`test-6-neighbours.log`).
+- The pre-existing untracked `Testing/` directory noted by the reviewer is not present in this
+  worktree root (`git status` clean; only `build/Testing` build output exists).
+
 Screenshots (proof run, `test-10-screenshots.log` / `test-13-split.log`, exit 0):
 `patcher-touch-middrag.png` shows the dashed cable leaving the Input port toward the held
 finger mid-drag with the touch-sized buttons; `patcher-touch-connected.png` shows the
@@ -66,10 +86,11 @@ authored wiring after the lift. Both captured by the test through `window.screen
   as before. `PatcherCanvasTest` and `PatcherCommandsTest` pass, covering the existing
   save/load behaviour of the canvas commands.
 - DoD 8 (portability): Touch-point access is behind a Qt 5.15/Qt 6 spelling helper
-  (`points()`/`position()` vs `touchPoints()`/`pos()`), guarded by `QT_VERSION_CHECK`; no
-  Qt-6-only API outside the guard; no `small`/`near`/`far`/`interface`/`min`/`max`
-  identifiers; no `std::filesystem`; POSIX calls none. Qt 5.15 was not built on this box
-  (Qt 6 only), so the 5.15 branch is code-reviewed against the TouchInput.cpp precedent.
+  (`points()`/`globalPosition()` vs `touchPoints()`/`screenPos().toPoint()`), guarded by
+  `QT_VERSION_CHECK`; no Qt-6-only API outside the guard; no `small`/`near`/`far`/
+  `interface`/`min`/`max` identifiers; no `std::filesystem`; POSIX calls none. All three
+  touched files pass a syntax-only compile against Qt 5.15.19 headers with the build's own
+  defines (exit 0, round 2; `qt5-syntax-summary.log`) - the test with a Qt 5-generated moc.
 - DoD 9 (no weakened checks): Yes - no existing test, gate or ratchet weakened or deleted.
   The file-length ratchet was honoured by splitting the touch code into
   `PatcherCanvasTouch.cpp` (the PianoViewTouch.cpp pattern), not by editing the ratchet.
