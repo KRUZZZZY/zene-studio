@@ -198,29 +198,7 @@ private slots:
 
 	//! Every command of the group declares the contract's parts: a group.verb
 	//! id, both schemas, a description and an empty `requires` (headless-safe).
-	void requiredCommandsAreRegistered()
-	{
-		ControlRegistry* registry = ControlRegistry::instance();
-		const QStringList mutating = {
-			QStringLiteral("link.set_enabled"), QStringLiteral("link.set_quantum"),
-			QStringLiteral("link.set_start_stop_sync"),
-			QStringLiteral("link.set_session_tempo")};
-		const QStringList all = QStringList{QStringLiteral("link.get_state")} + mutating;
-		for (const QString& id : all)
-		{
-			QVERIFY2(registry->hasCommand(id), qPrintable(QStringLiteral("missing command %1").arg(id)));
-			const ControlCommand* cmd = registry->command(id);
-			QVERIFY(cmd != nullptr);
-			QCOMPARE(cmd->group, QStringLiteral("link"));
-			QVERIFY(!cmd->verb.isEmpty());
-			QVERIFY(!cmd->description.isEmpty());
-			QVERIFY(!cmd->argsSchema.isEmpty());
-			QVERIFY(!cmd->resultSchema.isEmpty());
-			// SPEC A13 headless parity: the declaration exists and is empty.
-			QVERIFY2(cmd->requiresDecl.isEmpty(), qPrintable(id + " declares a requires excuse"));
-			QCOMPARE(cmd->mutating, mutating.contains(id));
-		}
-	}
+	void requiredCommandsAreRegistered();
 
 	/*! The read-only half answers with the MODEL it is speaking and the limits
 	 *  it does not paper over: an empty session before anything is enabled, the
@@ -739,6 +717,8 @@ private:
 			receivedUs == 0 ? LinkSyncEngine::monotonicMicros() : receivedUs);
 	}
 };
+
+#include "ControlLinkCommandsTestParts.h"
 
 QTEST_GUILESS_MAIN(ControlLinkCommandsTest)
 #include "ControlLinkCommandsTest.moc"
