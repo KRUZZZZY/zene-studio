@@ -251,14 +251,17 @@ bool MidiClock::masterPortReady() const
 {
 	MidiPort* port = m_outputPort.load();
 	if (port == nullptr || !port->isOutputEnabled()) { return false; }
-	// A raw client (ALSA Raw-MIDI, OSS, the dummy) writes to its one device and
-	// has no destination ports to subscribe to, so an enabled port IS a ready
-	// one there. A sequencer client is only ready once a destination is
+	MidiClient* midi = m_client.load();
+	// A client with no output DEVICE (the engine's dummy fallback) has nowhere to
+	// send: its port can be enabled, and even subscribed to a name, and still reach
+	// nothing - so it is never ready. This is what separates the dummy from the
+	// device-backed raw clients it shares isRaw() with (cluster new-p10-241).
+	if (midi != nullptr && !midi->hasOutputDevice()) { return false; }
+	// A raw client WITH a device (ALSA Raw-MIDI, OSS, JACK, sndio) writes to that one
+	// device and has no destination ports to subscribe to, so an enabled port IS a
+	// ready one there. A sequencer client is only ready once a destination is
 	// subscribed, and saying otherwise would claim a clock nobody receives.
-	if (MidiClient* midi = m_client.load())
-	{
-		if (midi->isRaw()) { return true; }
-	}
+	if (midi != nullptr && midi->isRaw()) { return true; }
 	const MidiPort::Map& writable = port->writablePorts();
 	for (auto it = writable.begin(); it != writable.end(); ++it)
 	{
