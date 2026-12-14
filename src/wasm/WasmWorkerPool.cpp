@@ -214,12 +214,18 @@ bool WasmWorkerPool::drainOnce(std::size_t lane)
 			releaseWorker(slot);
 			continue;
 		}
+		// drainOnLane() runs EVERY block queued for this worker in one pass, so
+		// count the blocks it processed, not the pass: `blocks` is the
+		// documented number of queued blocks the lanes processed
+		// (WasmWorkerPool.h), and a pass that only loads (or fails to load) a
+		// module processed none. The worker's own counter is that number, and
+		// this lane holds the claim, so no other thread can advance it between
+		// the two loads.
+		const std::uint64_t processedBefore = worker->processedBlocks();
 		const bool workerDidWork = worker->drainOnLane();
-		if (workerDidWork)
-		{
-			didWork = true;
-			m_blocks.fetch_add(1, std::memory_order_relaxed);
-		}
+		if (workerDidWork) { didWork = true; }
+		const std::uint64_t processed = worker->processedBlocks() - processedBefore;
+		if (processed != 0) { m_blocks.fetch_add(processed, std::memory_order_relaxed); }
 		worker->releaseLane();
 		releaseWorker(slot);
 	}
