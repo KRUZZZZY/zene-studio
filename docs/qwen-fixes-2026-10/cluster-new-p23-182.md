@@ -112,8 +112,8 @@ All logs are in
 | 19 | `bash tests/fork-sources-gate.sh` | 1 | `017-gate-fork-sources.log` - same two failures, quoted in session |
 | 20 | `git add tests/src/core/NegativeNoteIdTest.cpp tests/CMakeLists.txt tests/fork-sources.txt tests/all-sources.txt docs/qwen-fixes-2026-10/cluster-new-p23-182.md` then `bash tests/all-sources-reproduce.sh` | 0 | `018-gate-all-sources-reproduce.log` - `REPRODUCES` |
 | 21 | `python3 …/qwen/feature_check.py <worktree>` (after staging) | **0** | `019-feature-check-final.log` - `RESULT: PASS`, all 8 gates PASS |
-| 22 | `git commit` (cluster new-p23-182) | see Self-check | (session output) |
-| 23 | `python3 …/qwen/submit_check.py <worktree> new-p23-182` | see Self-check | `020-submit-check.log` |
+| 22 | `git commit -m "test(ids): pin negative-note-id load counting for cluster new-p23-182 (FALSE-POSITIVE)"` | 0 | `021-commit.log`; commit `2dbdd634c42f68b6ef0206cde2f933c6e3705614` (the commit named in proof.json) |
+| 23 | `python3 …/qwen/submit_check.py <worktree> new-p23-182` | 0 | `020-submit-check.log` - `RESULT: PASS - submit` (6 PASS, 5 ASK answered below) |
 
 ## Gates
 
@@ -142,9 +142,61 @@ report (row 20) and staging the five paths; the re-run is row 21
 
 ## Self-check
 
-(Filled from the actual submit_check output; every "?" item is answered
-here with evidence. Rows 22-23 above are completed after the commit and
-the check run.)
+`submit_check.py` (`020-submit-check.log`, EXIT=0) printed `RESULT: PASS -
+submit` with 6 PASS lines and the 5 ASK items below, answered with evidence
+from this session's logs.
+
+1. **The regression test FAILS with the product change reverted and PASSES
+   with it (exit codes).** FALSE-POSITIVE adaptation: there is no product
+   fix to revert, so the "change" removed is the guard the report
+   describes (`Note.cpp:713` else branch), captured in
+   `…/logs/mutation.patch` (`git diff`, EXIT=0). Removed:
+   `cmake --build build --target NegativeNoteIdTest` (`010-build-red-mutation3.log`,
+   EXIT=0) then `ctest -R '^NegativeNoteIdTest$'` (`011-test-red-mutation3.log`,
+   EXIT=**8**) - the four invalid-id slots fail with
+   `Actual (ProjectIds::loadAssignments()): 0, Expected (2)/(1)` while the
+   missing-id control passes. Restored with `git apply -R mutation.patch`
+   (EXIT=0) and rebuilt (`012-build-green.log`, EXIT=0); the family run
+   (`015-test-green-family.log`, EXIT=**0**, 4/4 passed) includes
+   `NegativeNoteIdTest` green. The proof.json `red_command`/`green_command`
+   reproduce exactly these two states from the commit.
+2. **The test is deterministic: no wall-clock timing, sleeps or races.**
+   `tests/src/core/NegativeNoteIdTest.cpp` has no `qWait`, no sleep and no
+   thread: five slots load hand-written project XML from a `QTemporaryDir`
+   through `Song::loadProject` and assert `ProjectIds::loadAssignments()`,
+   `ProjectIds::next()` and the loaded note ids. The injected values are
+   the stored ids themselves (`-1`, `bogus`, absent; honest track/clip ids
+   90/91). Runs observed: baseline green (`005-…log`, EXIT=0), mutation red
+   (`011-…log`, EXIT=8), family green (`015-…log`, EXIT=0) - same outcomes
+   on every completed run.
+3. **The fix is at the cause and complete: every caller and sibling was
+   checked and stays consistent.** No product code changed (FALSE-POSITIVE);
+   the change is the new test + registration only (`git status` at commit:
+   `tests/CMakeLists.txt`, `tests/all-sources.txt`, `tests/fork-sources.txt`,
+   the new test file, this report). Siblings verified this session to keep
+   the same guard+else shape: `Track.cpp:984-996`, `Clip.cpp:229-237`,
+   `Effect.cpp:207-220`, `Mixer.cpp` (MixerChannel load, grep-verified
+   `noteLoadAssignment` at line 3065/3069), and the duplicate-repair pass
+   `Song.cpp:2242-2257`. `Note::setId` itself is left untouched on purpose:
+   counting must stay behind the `isDocumentElement` gate so COPY/clipboard
+   payloads are not inflated (see Verdict).
+4. **No collateral damage: old projects and saved data still load as
+   before; no limit or check added.** No product behaviour changed at all:
+   `src/core/Note.cpp` is byte-identical to the base (the mutation was
+   applied and reverted, `git status` clean apart from the five test/report
+   paths). The test's save/reopen round trip asserts a malformed file's
+   kept ids persist unchanged with zero second-load assignments, and the
+   `StableTrackIdsTest` / `ProjectRevIdsTest` / `TakeGroupIdReservationTest`
+   family stayed green (`015-test-green-family.log`, EXIT=0). No new check
+   or limit was added to any caller.
+5. **FALSE-POSITIVE evidence (code file:line / contract).**
+   `src/core/Note.cpp:706-718` (the `isDocumentElement` gate and the
+   `else { ProjectIds::noteLoadAssignment( id() ); }` at line 713),
+   `src/core/Note.cpp:188` (constructor-allocated kept id),
+   `src/core/ProjectIds.cpp:242-249` (count + floor raise) and
+   `src/core/ProjectIds.cpp:185` (`restoreFromDocument` floored by
+   `s_documentFloor`). The intended contract is stated at
+   `src/core/Note.cpp:688-705` and `docs/specs/SPEC-stable-ids.md` R3/R4.
 
 ## Other findings
 
