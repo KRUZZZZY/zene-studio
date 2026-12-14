@@ -205,13 +205,21 @@ ControlResult unknownPanel(const QString& panel)
 	return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no panel '%1' (%2)").arg(panel, ids.join(QStringLiteral(", "))));
 }
 
-//! window.detach's 'screen' (-1 when not given); @a refusal is set when it names no connected screen.
+//! window.detach's 'screen' (-1 when not given, and for the -1 that asks for no screen); @a refusal is set when it
+//! names no connected screen.
 int screenArg(const QJsonObject& args, QString& refusal)
 {
 	if (!args.contains(QStringLiteral("screen"))) { return -1; }
-	const int screen = args.value(QStringLiteral("screen")).toInt(-1);
+	const QJsonValue value = args.value(QStringLiteral("screen"));
+	if (value.toDouble() == -1) { return -1; }  // only the actual sentinel, not a failed integer conversion
+	const int screen = value.toInt(-1);
 	const int count = static_cast<int>(QGuiApplication::screens().size());
-	if (screen < 0 || screen >= count) { refusal = QStringLiteral("no screen %1: there are %2").arg(screen).arg(count); }
+	if (screen < 0 || screen >= count)
+	{
+		// The schema's integer has no bounds (ControlSchema.cpp:50-53), so a value outside int's range converts to
+		// -1 here: refuse it as the screen that was asked for, never as the -1 the conversion gives back.
+		refusal = QStringLiteral("no screen %1: there are %2").arg(QString::number(value.toDouble(), 'f', 0)).arg(count);
+	}
 	return screen;
 }
 

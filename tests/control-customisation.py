@@ -197,6 +197,32 @@ def check_floating(session, recorder):
     recorder.check("an unknown panel is not_found", kind(unknown) == "not_found", "reply=%r" % unknown)
 
 
+def check_screen_argument(session, recorder):
+    """window.detach's 'screen' is asked for as an index; -1 is the command's own "no screen" value,
+    the one it answers when the key is left out, so an explicit -1 asks for no screen and the panel
+    simply floats (new-p22-24). An index past the last screen is still refused, and 100000 is past
+    the last one on a machine with any number of screens; so is a value below the sentinel, -2."""
+    sentinel = session.call("window.detach", {"panel": "browser", "screen": -1})
+    floated = floating(session, "browser")
+    session.result("window.attach", {"panel": "browser"})
+    beyond = session.call("window.detach", {"panel": "browser", "screen": 100000})
+    negative = session.call("window.detach", {"panel": "browser", "screen": -2})
+    recorder.check("window.detach takes screen:-1 as \"no screen\" and still refuses -2 and an index past the last",
+                   sentinel.get("ok") is True and (sentinel.get("result") or {}).get("floating") is True
+                   and floated is True and kind(beyond) == "invalid_args" and kind(negative) == "invalid_args",
+                   "screen:-1=%r floating=%r screen:100000=%r screen:-2=%r"
+                   % (sentinel, floated, beyond, negative))
+    too_large = session.call("window.detach", {"panel": "browser", "screen": 2147483648})
+    too_small = session.call("window.detach", {"panel": "browser", "screen": -2147483649})
+    recorder.check("window.detach refuses screen values outside the integer range",
+                   kind(too_large) == "invalid_args" and kind(too_small) == "invalid_args"
+                   and floating(session, "browser") is False,
+                   "screen:2147483648=%r screen:-2147483649=%r" % (too_large, too_small))
+    named = [((reply.get("error") or {}).get("message") or "") for reply in (too_large, too_small)]
+    recorder.check("the refusal names the screen that was asked for, not the -1 a failed conversion gives back",
+                   "2147483648" in named[0] and "-2147483649" in named[1], "messages=%r" % named)
+
+
 def header_button(session, name):
     for entry in session.result("window.header_get").get("buttons") or []:
         if entry.get("name") == name:
@@ -470,6 +496,7 @@ def main(argv):
         check_shortcuts(session, recorder, instance.tmp)
         check_layouts(session, recorder)
         check_floating(session, recorder)
+        check_screen_argument(session, recorder)
         check_header(session, recorder)
         check_project_layout(session, recorder, instance.tmp)
         check_workflows(session, recorder)
