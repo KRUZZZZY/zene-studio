@@ -170,13 +170,15 @@ ControlResult setPlaylist(const QJsonObject& args)
 		scenes.push_back(scene);
 	}
 	if (scenes.empty()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("name the 'scenes', in the order they play")); }
+	// A left-out 'bars' links the chain to the row's length; an explicit negative one is not a duration.
+	const double bars = args.value(QStringLiteral("bars")).toDouble(0.0);
+	if (bars < 0.0) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'bars' must not be negative")); }
 	const bool clear = args.value(QStringLiteral("clear")).toBool(false);
 	const QString before = sessionBlockXml(*model);
 	for (std::size_t i = 0; i < scenes.size(); ++i)
 	{
 		model->scene(scenes[i]).setFollowActions(clear ? std::vector<FollowAction>{}
-			: std::vector<FollowAction>{playlistStep(scenes, i, args.value(QStringLiteral("loop")).toBool(false),
-				args.value(QStringLiteral("bars")).toDouble(0.0))});
+			: std::vector<FollowAction>{playlistStep(scenes, i, args.value(QStringLiteral("loop")).toBool(false), bars)});
 	}
 	// Armed (or, cleared, disarmed) now, and again from whatever model an undo or redo puts back (review W3-batchA #5).
 	const auto arm = [scenes]() { armScenes(scenes); };

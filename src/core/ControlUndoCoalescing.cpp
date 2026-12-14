@@ -112,6 +112,15 @@ QString coalescingKey(const QString& commandId, const QJsonObject& args)
 		if (name.isEmpty()) { continue; }
 		key += QLatin1Char(':');
 		const QJsonValue value = args.value(name);
+		// A field the call did not supply names no value, so it contributes an
+		// EMPTY field. Converting it like a supplied one made it "0"
+		// (`QJsonValue::toDouble()` answers its 0 default for a value that is
+		// not a Double), which made the absent target and the supplied value 0
+		// the SAME target. plugin.param_set is the one coalescing command whose
+		// target arguments are optional - a parameter is addressed by 'name' OR
+		// by 'index' (ControlCommandsPluginParams.cpp:233-239) - so a valid call
+		// always leaves one of the two absent (Luna cluster new-p8-95).
+		if (value.isUndefined()) { continue; }
 		key += value.isString() ? value.toString() : QString::number(value.toDouble());
 	}
 	return key;
