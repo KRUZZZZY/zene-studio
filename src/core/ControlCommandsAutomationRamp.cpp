@@ -280,6 +280,11 @@ ControlResult automationRampGet(const QJsonObject& args)
 		{
 			AutomationClip* clip = dynamic_cast<AutomationClip*>(clipInTrack);
 			if (clip == nullptr) { continue; }
+			// A cleared clip stays bound to its model but holds no points
+			// (automation.clear): it drives nothing, so it is not an automated
+			// parameter - the same hasAutomation() test ramp_set,
+			// automationParameterJson and Song::buildAutomationRamps apply.
+			if (!clip->hasAutomation()) { continue; }
 			for (const QPointer<AutomatableModel>& object : clip->objects())
 			{
 				if (object == nullptr) { continue; }
