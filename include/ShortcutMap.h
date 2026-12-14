@@ -65,7 +65,9 @@ LMMS_EXPORT QList<Binding> bindings(QMenuBar* bar);
 LMMS_EXPORT QJsonObject overrides();
 
 //! Give every action under @a bar its override, or its default back when it has none. Each
-//! action's default is remembered the first time it is seen, so resetting is exact.
+//! action's default is remembered the first time it is seen, so resetting is exact. Menus that
+//! rebuild their actions when they are shown are armed, so a recreated action gets its override
+//! back at once instead of waiting for the next apply()/bindings() (cluster new-p14-321).
 LMMS_EXPORT void apply(QMenuBar* bar);
 
 //! @a keys normalised to portable text; empty with @a ok false when it does not parse.
