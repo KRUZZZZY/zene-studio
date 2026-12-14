@@ -37,11 +37,15 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
+#include <QFont>
 #include <QJsonArray>
+#include <QLabel>
 #include <QJsonObject>
 #include <QMenu>
 #include <QPointer>
 #include <QTemporaryDir>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include <functional>
 
@@ -175,6 +179,63 @@ void saveShot(QMenu* menu, const QString& name)
 	menu->ensurePolished();
 	menu->resize(menu->sizeHint());
 	menu->grab().save(QDir(dir).filePath(name));
+}
+
+//! Observed membership of the live objects after a rebuild: the submenu's own action
+//! texts, the exclusive group's action texts and checked texts, and how many of the
+//! retired generation-1 actions are still in that group. Computed from the objects at
+//! capture time - with the fix reverted this reads group=6 / retired-in-group=2, with
+//! it group=2 / retired-in-group=0, while the submenu line is 2 either way.
+QString rebuildMembershipText(QMenu* source, QActionGroup* group,
+	const QList<QPointer<QAction>>& retired)
+{
+	QStringList menuTexts;
+	for (QAction* action : source->actions()) { menuTexts.append(action->text()); }
+	QStringList groupTexts;
+	QStringList checkedTexts;
+	for (QAction* action : group->actions())
+	{
+		groupTexts.append(action->text());
+		if (action->isChecked()) { checkedTexts.append(action->text()); }
+	}
+	int retiredInGroup = 0;
+	for (const QPointer<QAction>& old : retired)
+	{
+		if (!old.isNull() && group->actions().contains(old.data())) { ++retiredInGroup; }
+	}
+	const QStringList lines{
+		QStringLiteral("submenu actions: %1 [%2]").arg(source->actions().size()).arg(menuTexts.join(QStringLiteral(", "))),
+		QStringLiteral("group actions: %1 [%2]").arg(group->actions().size()).arg(groupTexts.join(QStringLiteral(", "))),
+		QStringLiteral("checked in group: [%1]").arg(checkedTexts.join(QStringLiteral(", "))),
+		QStringLiteral("retired gen1 still in group: %1 of %2").arg(retiredInGroup).arg(retired.size())};
+	return lines.join(QLatin1Char('\n'));
+}
+
+//! Evidence only (cluster new-p21-243 round 2): with ZENE_MIDI_CLOCK_SHOT_DIR set, save
+//! a panel showing the rendered submenu beside its observed group membership. The menu
+//! alone cannot show group membership - the old code also rendered two entries - so the
+//! membership lines, read from the live group/submenu/retired actions, are the evidence.
+void saveRebuildShot(QMenu* source, QActionGroup* group, const QList<QPointer<QAction>>& retired)
+{
+	const QString dir = qEnvironmentVariable("ZENE_MIDI_CLOCK_SHOT_DIR");
+	if (dir.isEmpty()) { return; }
+	source->ensurePolished();
+	source->resize(source->sizeHint());
+	QWidget panel;
+	QVBoxLayout layout(&panel);
+	QLabel heading(QStringLiteral("Clock Source rebuilt twice - no DeferredDelete between rebuilds"));
+	QLabel menuShot;
+	menuShot.setPixmap(source->grab());
+	QLabel membership(rebuildMembershipText(source, group, retired));
+	membership.setFont(QFont(QStringLiteral("DejaVu Sans Mono")));
+	layout.addWidget(&heading);
+	layout.addWidget(&menuShot);
+	layout.addWidget(&membership);
+	panel.setMinimumWidth(560);
+	panel.ensurePolished();
+	panel.resize(panel.sizeHint());
+	panel.show();
+	panel.grab().save(QDir(dir).filePath(QStringLiteral("clock-source-group-rebuilt.png")));
 }
 
 } // namespace
@@ -517,6 +578,11 @@ private slots:
 		// but with no processEvents in between to honour the pending deleteLaters.
 		emit source->aboutToShow();
 		emit source->aboutToShow();
+
+		// Capture the observed membership BEFORE the assertions, so a failing run
+		// (product fix reverted) records group=6/stale-retirees in the same shot
+		// shape that a passing run records group=2/no-stale-retirees.
+		saveRebuildShot(source, group, retired);
 
 		QCOMPARE(source->actions().size(), 2);
 		QCOMPARE(group->actions().size(), 2);
