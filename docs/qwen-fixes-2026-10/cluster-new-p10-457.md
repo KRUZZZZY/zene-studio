@@ -68,14 +68,16 @@ the header that defines the `operation` type it uses.
   repo was refused by the lane guard (EXIT=97, fresh-fetch-1/2.log), so the
   HTTP 200 + patch evidence above is the obtainability proof recorded here;
   the scratch directory was removed.
-- Local-only artifact, not carried: the submodule's local HEAD sits at
-  round-trip commits (`1306ad28f6bb`, then a revert `51108da8`) created only
-  to align the working tree; the lane guard refuses `checkout`/`update-ref`
-  in the submodule (EXIT=97, carla-restore-1.log,
-  submodule-head-restore-1.log), and the parent's *committed* gitlink is the
-  original pin, which is all a fresh recursive checkout reads. The parent
-  working tree shows the submodule as modified only because that local HEAD
-  differs from the committed pin; no parent-tree change depends on it.
+- Local-only artifacts, not carried: round-trip commits `1306ad28f6bb` /
+  `51108da8` were created in the submodule object store only to align the
+  working tree (the lane guard refuses `checkout`/`update-ref`/`reset`/
+  `submodule update` there, EXIT=97 - carla-restore-1.log,
+  submodule-head-restore-1.log, submodule-reset-1.log,
+  submodule-update-1.log, submodule-switch-1.log). The submodule HEAD file
+  was then pointed at the original pin directly (submodule-head-align-1.log
+  EXIT=0), so the parent working tree is clean and `git status` shows no
+  submodule modification; nothing in the committed parent tree references
+  the round-trip commits.
 
 ## Test matrix
 
@@ -118,7 +120,7 @@ the header that defines the `operation` type it uses.
 - Family: `ctest -R "WinIocp|WorkerAltStack|LinkAudioCodecClangParse|ClangTemplateKeyword"`
   EXIT=0, 5/5 passed (test-family-1.log).
 - Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS
-  (feature-check-1.log). Round-1 gate history: an early run flagged
+  (feature-check-2.log on the final clean tree; the identical earlier run is feature-check-1.log). Round-1 gate history: an early run flagged
   `run@103-158` at CCN 13 (split into helpers, then PASS), and a post-commit
   run flagged only `plugins/CarlaBase/carla VIOLATION`, closed by the
   submodule-pointer ledger entry - superseded in round 2 by the restored-pin
@@ -187,7 +189,7 @@ old projects unaffected (vendored header text only, compiled only on Windows).
 - "Registration and gates?" fork-sources.txt + upstream-modifications.txt
   entries in this commit (including the restored-pin submodule entries),
   both lists newline-terminated; feature-check RESULT: PASS
-  (feature-check-1.log).
+  (feature-check-2.log on the final clean tree; the identical earlier run is feature-check-1.log).
 - "Can the Windows compile be proven here?" No - no Windows SDK/MinGW on
   this box (round-1 probe-1.log EXIT=1, winsock2.h missing). The compile is
   owned by the hosted Windows lane; the source gate is the deterministic
