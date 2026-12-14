@@ -52,12 +52,14 @@ the file-length ratchet, `tests/CMakeLists.txt:1527-1528`):
   `List N` / `app.tasks`. Asserts: exactly 1 call after populate, the action declares
   `project.locks`, exactly 1 call after trigger, the opened dialog is titled `List 1`,
   and a second trigger still reuses the one spec (1 call, both dialogs `List 1`).
+  Call 1's columns are `name` / `retained_first`, call 2's are `kind` / `state`, so the
+  screenshot capture in this slot (`LIBRARY_CHANGING_LIST_SHOT`, lines 164-165) shows
+  the retained first spec's own "Retained first" header in pixels - the offscreen
+  capture carries no window title, and a re-evaluated builder would show Kind/State.
 - `theProjectMenuListEntryOpensItsListDialog` - the real entry point: Project >
   Locks > Locked Tracks... declares `project.locks` and opens the dialog titled
-  `CommandLists::lockedTracks().title`; captures the screenshot proof when
-  `LIBRARY_LIST_SHOT` names a path (via `window.screenshot` when the dialog is the
-  active window, else the dialog's `grab()` - the offscreen platform has no active
-  window; this run took the `window.screenshot` path, see screenshot-run.log).
+  `CommandLists::lockedTracks().title` (normal-path cover; its screenshot is not the
+  proof - the changing-builder capture above is).
 
 No sleeps, no wall-clock, no skips. GUI-only change; nothing on the audio thread, no
 new control commands, no undo or saved-format impact.
@@ -77,21 +79,32 @@ new control commands, no undo or saved-format impact.
 | 4b rebuild + rerun | `cmake --build build --target LibraryListOnceTest LibraryMenusTest zene -j4 > logs/build-4b-green.log 2>&1`; `ctest -R '^(LibraryListOnceTest\|LibraryMenusTest)$' --output-on-failure > logs/test-4b-green.log 2>&1` | 0 / 0 |
 | Screenshot | `LIBRARY_LIST_SHOT=logs/screenshot-library-list.png QT_QPA_PLATFORM=offscreen ./LibraryListOnceTest theProjectMenuListEntryOpensItsListDialog > logs/screenshot-run.log 2>&1` (from `build/tests`) | 0 |
 | Gates | `python3 .../feature_check.py <worktree> > logs/feature-check.log 2>&1` | 0 (all 8 rows PASS) |
+| Round-2 screenshot | `LIBRARY_CHANGING_LIST_SHOT=.../new-p23-136.r2/logs/screenshot-changing-list.png QT_QPA_PLATFORM=offscreen ./LibraryListOnceTest theBuilderRunsOnceAndTheDialogMatchesTheDeclaredCommand > .../new-p23-136.r2/logs/screenshot-run-final.log 2>&1` (from `build/tests`) | 0 |
+| Round-2 GREEN | `ctest -R '^(LibraryListOnceTest\|LibraryMenusTest)$' --output-on-failure > .../new-p23-136.r2/logs/test-4b-green.log 2>&1` | 0 |
+| Round-2 4b revert | `git diff 13847c8ef4^ 13847c8ef4 -- src/gui/LibraryCommandMenus.cpp > .../new-p23-136.r2/logs/fix.patch && git apply -R .../new-p23-136.r2/logs/fix.patch` | 0 |
+| Round-2 4b RED | rebuild `LibraryListOnceTest` (EXIT 0), then `ctest -R '^LibraryListOnceTest$' --output-on-failure > .../new-p23-136.r2/logs/test-4b-red.log 2>&1` | 8 |
+| Round-2 4b reapply | `git apply .../new-p23-136.r2/logs/fix.patch` | 0 |
+| Round-2 gates | `python3 .../feature_check.py <worktree> > .../new-p23-136.r2/logs/feature-check.log 2>&1` | 0 (all 8 rows PASS) |
 
 RED/GREEN detail: without the fix the seam slot fails at
-`LibraryListOnceTest.cpp:156` - `Actual (*calls): 2, Expected (1)` - the builder ran
-twice and the dialog it opened was the second answer (`List 2`/`app.tasks`) while the
-action declared `project.locks`. With the fix: 1 call, dialog `List 1`, matching
-property; `LibraryMenusTest` (the pre-existing family cover) still passes.
+`LibraryListOnceTest.cpp:160` (round 2 numbering) - `Actual (*calls): 2, Expected (1)` -
+the builder ran twice and the dialog it opened was the second answer
+(`List 2`/`app.tasks`) while the action declared `project.locks`. With the fix: 1 call,
+dialog `List 1`, matching property; `LibraryMenusTest` (the pre-existing family cover)
+still passes.
 
-Screenshot proof: `logs/screenshot-library-list.png` (sha256 in proof.json), captured
+Screenshot proof (round 2, superseding the round-1 constant-builder capture):
+`new-p23-136.r2/logs/screenshot-changing-list.png` (sha256 in proof.json), captured
 through `window.screenshot` (log line: "captured the list dialog with
-window.screenshot window=active") after triggering the real Project > Locks >
-Locked Tracks... entry. It shows that entry's list dialog: `0 item(s)`, Name/Track
-columns, Unlock / Refresh / Close - i.e. the `lockedTracks()` spec the entry declares
-(`project.locks`), opened by the changed `list()` helper. The test asserts the dialog
-title equals `CommandLists::lockedTracks().title` (the offscreen grab carries no
-window frame, so the title text itself is asserted in code, not pixels).
+window.screenshot window=active") from the changing-builder slot after triggering the
+seam entry. I opened the image this session: it shows `0 item(s)`, a find field, and
+column headers **Name / Retained first**, with Refresh / Close. "Retained first" is
+call 1's `retained_first` column (`tests/src/gui/LibraryListOnceTest.cpp:62` area) -
+only the first spec has it; a builder re-evaluated at trigger time would open call 2's
+spec and the headers would read Kind / State. The constant-builder Locked Tracks
+dialog from round 1 showed Name/Track, which either evaluation order produces, so it
+could not demonstrate the fix; this capture (and the slot's title/call-count asserts,
+`List 1` / exactly 1 call) can.
 
 Registration: new test file in `tests/CMakeLists.txt` (source list + offscreen
 `set_tests_properties`), `tests/fork-sources.txt`, and `tests/all-sources.txt`
@@ -102,7 +115,7 @@ Registration: new test file in `tests/CMakeLists.txt` (source list + offscreen
 - *"The regression test FAILS with your product change reverted and PASSES with it
   (exit codes)."* Yes - the 4b cycle in the table above, same binary, no test edits
   between runs: reverted (`git apply -R logs/fix.patch`, rebuild) EXIT 8 with
-  `Actual (*calls): 2, Expected (1)` at `LibraryListOnceTest.cpp:156`
+  `Actual (*calls): 2, Expected (1)` at `LibraryListOnceTest.cpp:160`
   (`logs/test-4b-red.log`); reapplied (`git apply logs/fix.patch`, rebuild) EXIT 0
   (`logs/test-4b-green.log`). `proof.json` records `red_exit: 8`, `green_exit: 0`.
 - *"The test is deterministic: no wall-clock timing, sleeps or races (name the seam
@@ -137,9 +150,13 @@ Registration: new test file in `tests/CMakeLists.txt` (source list + offscreen
 - *"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the
   intended contract that shows it."* Not applicable - verdict is FIXED (real bug,
   evidence at the top of this report).
-- Screenshot drives the changed entry point itself (Project > Locks > Locked
-  Tracks... action trigger), not a control command, and captures the dialog it
-  leaves (`logs/screenshot-library-list.png`, sha256 in `proof.json`).
+- Screenshot (round 2): drives the changed entry point itself - the seam menu
+  action built by `list()` - triggers it, and captures the dialog it leaves through
+  `window.screenshot` (`new-p23-136.r2/logs/screenshot-changing-list.png`, sha256 in
+  `proof.json`). The image shows the first spec's "Retained first" column header,
+  which only exists if the populated spec was retained; a second builder evaluation
+  would show Kind/State instead. (Round 1's constant-builder Locked Tracks capture
+  was replaced for exactly this reason: Name/Track appears under either behaviour.)
 
 ## Other findings
 

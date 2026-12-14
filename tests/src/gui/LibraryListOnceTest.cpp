@@ -51,6 +51,10 @@ namespace
 {
 
 //! The builder answer for call @a call: call 1 declares project.locks, every later call app.tasks.
+//! Call 1's second column is named retained_first so a screenshot of the opened dialog shows
+//! the first spec's own header ("Retained first") - call 2's kind/state headers could only
+//! appear if the builder were re-evaluated at trigger time. (No window title is rendered in
+//! the offscreen capture, so the header is the visible retained-spec marker.)
 ListSpec changingSpec(int call)
 {
 	ListSpec spec;
@@ -59,7 +63,7 @@ ListSpec changingSpec(int call)
 	{
 		spec.listId = QStringLiteral("project.locks");
 		spec.arrayKey = QStringLiteral("tracks");
-		spec.columns = {QStringLiteral("name"), QStringLiteral("track")};
+		spec.columns = {QStringLiteral("name"), QStringLiteral("retained_first")};
 	}
 	else
 	{
