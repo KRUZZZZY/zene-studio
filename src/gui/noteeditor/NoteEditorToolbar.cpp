@@ -292,11 +292,11 @@ void NoteEditor::addFoldControls(QWidget* bar, ShellOverflowRow* row)
 	for (QAction* action : {foldScale, foldUsed, foldDrums})
 	{
 		m_folds->addAction(action);
-		connect(action, &QAction::toggled, this, [this, foldDrums]() {
+		// One path for a click and for the socket: setFold also unchecks the button when the fold it was
+		// asked for has nothing to fold to and the grid shows every key instead (cluster new-p23-192).
+		connect(action, &QAction::toggled, this, [this]() {
 			QAction* on = m_folds->checkedAction();
-			if (on == foldDrums) { refresh(); }
-			m_state.grid.setFold(on != nullptr ? static_cast<NoteFold>(on->data().toInt()) : NoteFold::None);
-			emit stateChanged();
+			setFold(on != nullptr ? static_cast<NoteFold>(on->data().toInt()) : NoteFold::None);
 		});
 		row->addButton(toolButton(bar, action));
 	}
@@ -442,7 +442,9 @@ void NoteEditor::readScale()
 	std::array<bool, 12> bits{};
 	for (int i = 0; i < 12 && i < mask.size(); ++i) { bits[static_cast<std::size_t>(i)] = mask.at(i) == QLatin1Char('1'); }
 	const bool set = state.value(QStringLiteral("scale_set")).toBool();
+	const NoteFold previousFold = m_state.grid.fold();
 	m_state.grid.setScaleMask(set ? bits : std::array<bool, 12>{}, state.value(QStringLiteral("root")).toInt());
+	if (previousFold != m_state.grid.fold()) { setFold(m_state.grid.fold()); }
 	m_state.scaleName = set ? QStringLiteral("%1 %2").arg(state.value(QStringLiteral("root_name")).toString(),
 		state.value(QStringLiteral("scale")).toString()) : QString();
 	emit stateChanged();
