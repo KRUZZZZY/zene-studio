@@ -4561,3 +4561,8 @@ docs/qwen-fixes-2026-10/cluster-5078.md
 docs/qwen-fixes-2026-10/cluster-new-p10-324.md
 # cluster new-p14-354 (2026-12): the frozen take capacity span report.
 docs/qwen-fixes-2026-10/cluster-new-p14-354.md
+# cluster new-p20-65 (BUG 9): an empty --control-socket path is refused during argument parsing instead of
+# silently skipping the server and leaving the instance in agent mode with no socket. The fork-NEW
+# regression spawns the real binary with an empty value, with no value, and with a real path.
+tests/control-socket-empty-path.py
+docs/qwen-fixes-2026-10/cluster-new-p20-65.md
