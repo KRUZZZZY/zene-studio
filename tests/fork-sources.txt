@@ -4507,3 +4507,7 @@ tests/src/core/Win32SemaphoreCreateTest.cpp
 tests/win32stub/windows.h
 docs/qwen-fixes-2026-10/cluster-new-p10-408.md
 docs/qwen-fixes-2026-10/cluster-testfix-RecordToolsTest-port.md
+include/ControlRestoreSteps.h
+include/ControlSessionLedger.h
+src/core/ControlRestoreSteps.cpp
+src/core/ControlSessionLedger.cpp
