@@ -195,6 +195,11 @@ namespace lmms
 // compiles and fails on its assertions against a tree without the fix.
 constexpr int DataEntryLsbController = 38;
 
+// CC 98/99 select a Non-Registered Parameter (LSB/MSB), which replaces any
+// registered-parameter selection. Literals for the same reason as CC 38.
+constexpr int NrpnLsbController = 98;
+constexpr int NrpnMsbController = 99;
+
 void sendControlChange(OpulenzInstrument* instrument, int controller, int value)
 {
 	instrument->handleMidiEvent(
@@ -207,6 +212,12 @@ void selectRegisteredParameter(OpulenzInstrument* instrument, int msb, int lsb)
 {
 	sendControlChange(instrument, MidiControllerRegisteredParameterNumberMSB, msb);
 	sendControlChange(instrument, MidiControllerRegisteredParameterNumberLSB, lsb);
+}
+
+void selectNonRegisteredParameter(OpulenzInstrument* instrument, int msb, int lsb)
+{
+	sendControlChange(instrument, NrpnMsbController, msb);
+	sendControlChange(instrument, NrpnLsbController, lsb);
 }
 
 void sendPitchBend(OpulenzInstrument* instrument, int value)
@@ -242,6 +253,7 @@ private slots:
 	void pitchBendSensitivityIncludesDataEntryCents();
 	void pitchBendSensitivityCentsBeforeSemitones();
 	void pitchBendSensitivityResetAndOtherRpn();
+	void pitchBendSensitivityIgnoredAfterNrpnSelection();
 };
 
 void OpulenZLifetimeTest::teardownRemovesThePlayHandlesBeforeTheEmulatorIsFreed()
@@ -362,6 +374,42 @@ void OpulenZLifetimeTest::pitchBendSensitivityResetAndOtherRpn()
 
 	sendPitchBend(instrument, 16383);
 	QCOMPARE(instrument->pitchbend, 299);
+}
+
+void OpulenZLifetimeTest::pitchBendSensitivityIgnoredAfterNrpnSelection()
+{
+	auto track = std::make_unique<InstrumentTrack>(Engine::getSong());
+	auto instrumentOwner = std::make_unique<OpulenzInstrument>(track.get());
+	auto* instrument = instrumentOwner.get();
+	instrument->setParent(nullptr);
+
+	selectRegisteredParameter(instrument, 0, 0);
+	sendControlChange(instrument, MidiControllerDataEntry, 2);
+	sendControlChange(instrument, DataEntryLsbController, 50);
+	QCOMPARE(instrument->pitchBendRange, 250);
+
+	// Selecting an NRPN replaces the registered-parameter selection, so
+	// data entry from here on belongs to that NRPN (which this instrument
+	// does not implement), not to pitch-bend sensitivity. Even the first
+	// NRPN byte already deselects the RPN.
+	sendControlChange(instrument, NrpnMsbController, 1);
+	sendControlChange(instrument, DataEntryLsbController, 99);
+	QCOMPARE(instrument->pitchBendRange, 250);
+
+	selectNonRegisteredParameter(instrument, 1, 2);
+	sendControlChange(instrument, MidiControllerDataEntry, 9);
+	sendControlChange(instrument, DataEntryLsbController, 99);
+	QCOMPARE(instrument->pitchBendRange, 250);
+
+	// Reselecting RPN 0,0 makes data entry address pitch-bend sensitivity
+	// again, with the cents part restarted at zero.
+	selectRegisteredParameter(instrument, 0, 0);
+	sendControlChange(instrument, MidiControllerDataEntry, 2);
+	sendControlChange(instrument, DataEntryLsbController, 25);
+	QCOMPARE(instrument->pitchBendRange, 225);
+
+	sendPitchBend(instrument, 16383);
+	QCOMPARE(instrument->pitchbend, 224);
 }
 
 } // namespace lmms

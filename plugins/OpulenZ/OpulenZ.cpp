@@ -372,6 +372,15 @@ bool OpulenzInstrument::handleMidiEvent( const MidiEvent& event, const TimePos& 
 			RPNcoarse = event.controllerValue();
 			pitchBendRangeCents = 0;
 			break;
+		// Selecting a non-registered parameter replaces the registered
+		// parameter selection: invalidate it (the 255 sentinel used at
+		// construction) so data entry meant for the NRPN cannot move
+		// the pitch-bend range via a stale RPN 0,0 selection.
+		case MidiControllerNonRegisteredParameterNumberLSB:
+		case MidiControllerNonRegisteredParameterNumberMSB:
+			RPNcoarse = RPNfine = 255;
+			pitchBendRangeCents = 0;
+			break;
 		case MidiControllerDataEntry:
 		case MidiControllerDataEntryLSB:
 			setPitchBendRangeFromDataEntry(

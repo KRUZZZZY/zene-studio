@@ -28,9 +28,16 @@ pitch-bend-sensitivity RPN, so MSB 2 + LSB 50 bent +/-200 cents instead of +/-25
   previous default total of 100 cents.
 - plugins/OpulenZ/OpulenZ.cpp:367-380: both RPN-number CCs now also restart the
   cents part at zero (a new data-entry transaction), and CC 6 / CC 38 share one path.
-- plugins/OpulenZ/OpulenZ.cpp:403-414: `setPitchBendRangeFromDataEntry` ignores data
+- plugins/OpulenZ/OpulenZ.cpp:412-423: `setPitchBendRangeFromDataEntry` ignores data
   entry unless RPN 0,0 is selected, stores its own byte (semitones or cents), and
   rebuilds `pitchBendRange = semitones * 100 + cents`. Either byte order works.
+- Review round 2 (NRPN deselection): include/Midi.h:103-104 names the NRPN
+  controllers (98/99), and plugins/OpulenZ/OpulenZ.cpp:379-383 handles them by
+  invalidating the RPN selection (RPNcoarse/RPNfine back to the 255 construction
+  sentinel, cents part restarted). An NRPN selection therefore replaces any earlier
+  RPN 0,0 selection, so data entry addressed to the NRPN can no longer move the
+  bend range through the stale RPN. This is integer assignment only, inside the
+  same existing mutex section — no new allocation, lock or log.
 
 Sibling/internal sender preserved: InstrumentTrack::updatePitchRange
 (src/tracks/InstrumentTrack.cpp:906-916) selects RPN 0,0 and sends only CC 6 with the
@@ -58,6 +65,12 @@ asserting range 250, bend +249 at full up, and a raised F-number for key 69),
 ignored, range 300 / bend +299). The test uses the literal controller number 38 and
 only pre-existing members, so it compiles and fails on assertions against the
 unfixed tree — no sleeps, no wall-clock, deterministic integer expectations.
+Review round 2 added `pitchBendSensitivityIgnoredAfterNrpnSelection`
+(tests/src/plugins/OpulenZLifetimeTest.cpp:379): RPN 0,0 with MSB 2 / LSB 50 gives
+250, then NRPN selection (first the CC 99 byte alone, then CC 99+98) followed by
+data entry CC 6=9 / CC 38=99 must leave the range at 250, and reselecting RPN 0,0
+restores data-entry addressing (225, full-up bend +224). It spells CC 98/99 as
+test-local literals for the same revert-compiles reason as CC 38.
 
 ## Commands and EXIT codes (logs in .../runs/new-p12-171.r1/logs/)
 
@@ -83,32 +96,53 @@ unfixed tree — no sleeps, no wall-clock, deterministic integer expectations.
   shows the new helper at CCN 3, the new test slots at CCN 1, and handleMidiEvent
   unchanged at its baseline CCN 21).
 
+Review round 2 commands (logs in .../runs/new-p12-171.r2/logs/):
+
+- RED (NRPN regression written against the round-1 code): rebuild EXIT=0
+  (r2 build-1.log); `ctest -R OpulenZLifetimeTest --output-on-failure` EXIT=8
+  (r2 test-1.log): new slot FAILs, `Actual pitchBendRange: 299, Expected: 250`
+  (CC 38=99 after NRPN selection had moved the range), the three round-1 slots PASS.
+- GREEN: rebuild EXIT=0 (r2 build-2.log); `ctest -R OpulenZLifetimeTest` EXIT=0
+  (r2 test-2.log). Family: `PluginPortsMigrationTest` + `zene` build EXIT=0
+  (r2 build-3.log); `ctest -R OpulenZ --output-on-failure` EXIT=0 (r2 test-3.log), 5/5.
+- Negative control: `git diff -- include/Midi.h plugins/OpulenZ/OpulenZ.cpp >
+  .../r2/logs/fix.patch` EXIT=0; `git apply -R` EXIT=0; rebuild EXIT=0 (r2 build-4.log);
+  `ctest -R OpulenZLifetimeTest` EXIT=8 (r2 test-4.log, NRPN slot 299 vs 250);
+  `git apply` EXIT=0; rebuild EXIT=0 (r2 build-5.log); test EXIT=0 (r2 test-5.log);
+  `zene` rebuild EXIT=0 (r2 build-6.log).
+- Gates round 2: `feature_check.py <worktree>` EXIT=0 (r2 feature-check.log), all PASS.
+
 ## Registration
 
 - tests/upstream-modifications.txt: appended entries for plugins/OpulenZ/OpulenZ.cpp,
   plugins/OpulenZ/OpulenZ.h and include/Midi.h (inherited files changed), each naming
   cluster new-p12-171 and the regression slots; file still ends with a newline.
 - tests/src/plugins/OpulenZLifetimeTest.cpp was already registered in
-  tests/fork-sources.txt; no new source file was created.
+  tests/fork-sources.txt; no new source file was created. Round 2 appended two
+  further upstream-modifications.txt lines (OpulenZ.cpp, Midi.h) for the NRPN
+  deselection, each naming the new regression slot.
 
 ## Self-check
 
 Answers to the submit check's ASK items, in its order:
 
-1. Fails without / passes with: yes — with the product patch reverse-applied the
-   test run exits 8 (test-3.log: actual 200, expected 250 in all three new slots);
-   with it re-applied the same command exits 0 (test-4.log). Commands recorded above.
+1. Fails without / passes with: yes — round 1: exit 8 without (200 vs 250), 0 with.
+   Round 2 (NRPN): exit 8 without this round's product change (299 vs 250,
+   r2 test-4.log), 0 with it (r2 test-5.log). Commands recorded above.
 2. Deterministic: yes — no sleeps, timers or threads are involved. The seam is the
    real instrument's public handleMidiEvent driven directly with injected MidiEvent
-   values (RPN CCs 100/101, data entry CC 6/38, pitch bends 0/8192/16383) and the
-   assertions read the resulting integer range/bend/F-number fields.
+   values (RPN CCs 100/101, NRPN CCs 98/99, data entry CC 6/38, pitch bends
+   0/8192/16383) and the assertions read the resulting integer range/bend/F-number fields.
 3. At the cause and complete: the change is inside the one RPN handler that dropped
    CC 38. Callers/siblings checked: the only in-tree sender of this RPN,
    InstrumentTrack::updatePitchRange (InstrumentTrack.cpp:906-916, MSB-only), keeps
    its exact previous result because RPN selection restarts the cents part; external
    hardware/MIDI-file senders in either byte order now get semitones*100+cents; data
    entry under any other RPN is ignored exactly as before (pinned by
-   pitchBendSensitivityResetAndOtherRpn); no other plugin handles this RPN in-tree
+   pitchBendSensitivityResetAndOtherRpn); NRPN selection (CC 98/99, the other
+   parameter-number family) now deselects the RPN so NRPN data entry cannot reach
+   the bend range (pinned by pitchBendSensitivityIgnoredAfterNrpnSelection, including
+   the single-first-byte case); no other plugin handles this RPN in-tree
    (tree search found only OpulenZ and InstrumentTrack).
 4. No collateral damage: pitchBendRange was already a runtime-only field with a
    100-cent default; the new parts initialise to the same 100 cents and
@@ -122,9 +156,10 @@ Answers to the submit check's ASK items, in its order:
   (test-3.log EXIT=8 without, test-4.log EXIT=0 with; procedure 4b commands recorded).
 - No skip added: the test file contains no QSKIP/QEXPECT_FAIL/GTEST_SKIP/xfail
   (verified by scanning the file this session); nothing is timing-based.
-- Complexity/file length: new functions CCN 1 (tests) and 3 (helper), all <= 10;
-  test file 370 lines (< 500); OpulenZ.cpp was already over the length baseline and
-  the gate reports no new item (feature-check.log PASS).
+- Complexity/file length: new functions CCN 1 (tests) and 3 (round-1 helper), all
+  <= 10 (handleMidiEvent was already baseline-listed at CCN 21 and is not a new
+  gate item); test file 418 lines (< 500); OpulenZ.cpp was already over the length
+  baseline and the gate reports no new item (feature-check.log PASS, both rounds).
 - Registration/gates: feature_check.py RESULT: PASS, EXIT=0 (above).
 - GUI/transport files: no src/gui entry point and no Song/Record/Undo/Transport
   file is changed, so no screenshot harness or state-sequence applies; the changed
