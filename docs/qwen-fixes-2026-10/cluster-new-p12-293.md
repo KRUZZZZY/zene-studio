@@ -43,6 +43,15 @@ It is part of the existing `XyPadPairTest` target (`tests/CMakeLists.txt:1657`);
 
 Because there is no product fix, there is no fix patch to reverse: the equivalent RED evidence is that the new test passed on the unmodified product code (attempt above), which is the definition of ALREADY-FIXED here. The pre-existing product behaviour is unchanged, so saved projects and undo are untouched; no audio-thread, control-command, or command-schema change was made.
 
+## Re-verification (independent re-run, this session)
+
+Re-checked from scratch against HEAD `2892cdd9fc` (no product change on this branch since the train base `b0a1ed68be`; `git diff --name-only b0a1ed68be..HEAD` lists only the report, `tests/all-sources.txt`, `tests/fork-sources.txt` and the two test files):
+
+- Re-read `src/gui/XyPad.cpp:113-123` (constructor calls `a11y::describeCanvas` at line 122), `src/gui/AccessibleCanvas.cpp:72-85` (certifies `Qt::StrongFocus` at line 77) and `include/AccessibleCanvas.h:39-55` (contract at line 44). SHA-256 of those three files match the `proof.json` code-references (`XyPad.cpp` `98b06396…`, `AccessibleCanvas.cpp` `04373089…`, `AccessibleCanvas.h` `d1a6571e…`).
+- Rebuilt and reran the committed test on the unmodified product code: `cmake --build build --target XyPadPairTest -j4` EXIT 0 (`verify-build-5.log`); `ctest -R XyPadPairTest --output-on-failure` from `build/tests` EXIT 0, 1/1 passed (`verify-test-6.log`); `./XyPadPairTest thePadCanReceiveKeyboardFocus` EXIT 0, `PASS : XyPadPairTest::thePadCanReceiveKeyboardFocus()` (`verify-direct-7.log`).
+- Mutant check (proves the case catches the reported bug): temporarily removed the `a11y::describeCanvas(...)` call from `src/gui/XyPad.cpp` (one-line deletion, no other change), rebuilt (`verify-build-mutant-8.log`, EXIT 0) and ran `./XyPadPairTest thePadCanReceiveKeyboardFocus` → EXIT 1, `FAIL! ... '(area.focusPolicy() & Qt::TabFocus) != 0' returned FALSE` at `tests/src/gui/XyPadPairTestParts1.h:47` (`verify-direct-mutant-9.log`). Restored the line verbatim (`git diff --stat` empty, EXIT 0), rebuilt and reran ctest → EXIT 0, 1/1 passed (`verify-test-restored-11.log`).
+- Gates re-run: `feature_check.py` EXIT 0, all 8 gates PASS (`gate-verify-12.log`).
+
 ## Self-check
 
 - Is the verdict backed by code I read this session? Yes: `src/gui/XyPad.cpp:122`, `src/gui/AccessibleCanvas.cpp:77`, `include/AccessibleCanvas.h:44`, plus the Qt `focusPolicy`/`keyPressEvent` docs quoted above.
