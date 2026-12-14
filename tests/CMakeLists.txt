@@ -2596,6 +2596,9 @@ list(APPEND LMMS_TESTS src/gui/ChannelDelayFormLifetimeTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/core/PluginHostChunkingTest.cpp)
 
+# cluster new-p16-193: RingBuffer cursor/span arithmetic must not wrap (32-bit position, summed offsets).
+list(APPEND LMMS_TESTS src/core/RingBufferCursorTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)

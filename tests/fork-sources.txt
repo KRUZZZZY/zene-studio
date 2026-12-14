@@ -869,6 +869,7 @@ docs/qwen-fixes-2026-10/train-56-record-tools.md
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
+tests/src/core/RingBufferCursorTest.cpp
 tests/src/core/SamplePlayHandleRetireTest.cpp
 tests/src/core/UpnpMapperFakeRouterTestParts1.h
 tests/src/core/VideoTrackTestParts1.h
@@ -1443,6 +1444,7 @@ include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
 include/RevisionComparisonText.h
 include/RevisionTimeline.h
+include/RingBufferCursor.h
 include/RoutingChainNodes.h
 include/RoutingGraph.h
 include/RoutingNode.h
@@ -4518,3 +4520,5 @@ src/core/ControlRestoreSteps.cpp
 src/core/ControlSessionLedger.cpp
 tests/src/core/DeltaTapTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-114.md
+# cluster new-p16-193 (2026-12): RingBuffer cursor and span arithmetic must not wrap (size_t cursor, subtraction bounds).
+docs/qwen-fixes-2026-10/cluster-new-p16-193.md
