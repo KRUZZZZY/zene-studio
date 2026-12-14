@@ -83,7 +83,7 @@ LMMS_EXPORT QByteArray encodePcpMapRequest(const QByteArray& nonce, const QHostA
 LMMS_EXPORT PcpReply decodePcpReply(const QByteArray& bytes, const QByteArray& nonce);
 LMMS_EXPORT QString pcpResultText(quint8 result);
 
-//! The default gateway in /proc/net/route's text (lowest metric); null when there is none.
+//! The default gateway in /proc/net/route's text (the lowest-metric default route that is up); null when there is none.
 LMMS_EXPORT QHostAddress gatewayFromProcRoute(const QByteArray& text);
 
 //! An SSDP M-SEARCH for \a searchTarget.
