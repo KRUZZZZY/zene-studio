@@ -144,11 +144,6 @@ struct CollabClientTestAccess
 	}
 };
 
-struct CollabSessionTestAccess
-{
-	static void poll(CollabSession* session) { session->pollJournal(); }
-};
-
 } // namespace lmms::collab
 
 namespace
@@ -156,6 +151,27 @@ namespace
 
 const QByteArray ProjectBytes = QByteArrayLiteral("<?xml version=\"1.0\"?><lmms-project/>");
 constexpr int InflightRequestLimit = 256;
+
+//! The session's injected clock, reached through the meta-object system (the seam is Q_INVOKABLE, not a friend).
+//! False when the product has no such seam.
+bool setSessionClock(collab::CollabSession* session, qint64 nowMs)
+{
+	return QMetaObject::invokeMethod(session, "setNowMsForTesting", Qt::DirectConnection, Q_ARG(qint64, nowMs));
+}
+
+//! The journal watch: the session's one repeating child timer (the resync timer is single-shot).
+QTimer* sessionWatch(collab::CollabSession* session)
+{
+	for (QTimer* timer : session->findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly))
+	{
+		if (!timer->isSingleShot()) { return timer; }
+	}
+	return nullptr;
+}
+
+//! One journal poll, exactly as the 250 ms watch would deliver it, at the time the test chose.
+//! (QTimer::timeout takes a private tag in Qt 6, so the signal is emitted by name through the meta-object.)
+bool pollSession(QTimer* watch) { return QMetaObject::invokeMethod(watch, "timeout", Qt::DirectConnection); }
 
 struct Received
 {

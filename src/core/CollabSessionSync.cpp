@@ -102,13 +102,6 @@ qint64 CollabSession::nowMs() const
 #endif
 }
 
-#ifdef LMMS_TESTING
-void CollabSession::stopWatchForTesting()
-{
-	m_watch->stop();
-}
-#endif
-
 void CollabSession::installTap()
 {
 	CommandTap::install(

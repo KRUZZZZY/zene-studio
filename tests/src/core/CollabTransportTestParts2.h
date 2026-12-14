@@ -278,39 +278,50 @@ void CollabTransportTest::throttledUntrackedEditIsRetried() {
 	});
 
 	m_session = collab::CollabSession::instance();
-	// The grace and throttle checks read injected timestamps, and this test drives the watch
-	// itself, so no wall-clock window decides an outcome (the promoting-bar failure at the
-	// old qWait arrangement: slow latches consumed the three-second budget before the check).
-	m_session->stopWatchForTesting();
-	m_session->setNowMsForTesting(100'000);
+	// Every grace and throttle check reads an injected instant, and the test delivers every poll itself,
+	// so no wall-clock window decides an outcome.
+	QVERIFY2(setSessionClock(m_session, 100'000), "the session has no injected-clock seam");
 	const ControlResult joined = m_session->join(inviteFor(CollabRole::Editor, m_editorKey).encode(), QStringLiteral("Sync test"));
 	QVERIFY2(joined.ok, qPrintable(joined.errorMessage));
+	// join() starts the real watch, so stop it only now; from here the test is its only driver.
+	QTimer* watch = sessionWatch(m_session);
+	QVERIFY2(watch != nullptr, "the session has no repeating journal watch");
+	watch->stop();
+	QVERIFY(!watch->isActive());
+	QSignalSpy requests(m_session, &collab::CollabSession::changed);
 	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 1, 10000);
 	QTRY_COMPARE_WITH_TIMEOUT(song->getTempo(), hostTempo, 10000);
+	requests.clear();  // The snapshot's own notices are not resync requests.
 
-	// Inside the snapshot grace (which ends at 101500 on the injected clock) the edit is not
-	// tracked and the fingerprint is kept for later; past it, the first edit re-syncs at once.
-	collab::CollabSessionTestAccess::poll(m_session);
+	// Inside the snapshot grace (which ends at 101500 on the injected clock) the edit is not tracked:
+	// no resync request leaves the session. A request sets the session's notice at the moment it is
+	// sent, so the notice signal is the exact request counter (a host-side count could only be
+	// observed after the socket delivers it).
+	QVERIFY(pollSession(watch));
 	Engine::projectJournal()->addJournalAction([] {}, [] {});
-	collab::CollabSessionTestAccess::poll(m_session);
-	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 1, 500);
-	m_session->setNowMsForTesting(103'000);
+	QVERIFY(pollSession(watch));
+	QCOMPARE(requests.count(), 0);
+	// Past the grace the first edit re-syncs at once.
+	QVERIFY(setSessionClock(m_session, 103'000));
 	Engine::projectJournal()->addJournalAction([] {}, [] {});
-	collab::CollabSessionTestAccess::poll(m_session);
+	QVERIFY(pollSession(watch));
+	QCOMPARE(requests.count(), 1);
 	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 2, 5000);
 	QTRY_COMPARE_WITH_TIMEOUT(song->getTempo(), resyncTempo, 5000);  // The first resync snapshot arrived.
+	requests.clear();
 
 	// A second edit inside the three-second auto-resync interval (last request at 103000) is
 	// pending, not sent; at exactly the interval end the retry fires.
-	m_session->setNowMsForTesting(104'600);
-	collab::CollabSessionTestAccess::poll(m_session);
+	QVERIFY(setSessionClock(m_session, 104'600));
+	QVERIFY(pollSession(watch));
 	Engine::projectJournal()->addJournalAction([] {}, [] {});
-	m_session->setNowMsForTesting(105'999);
-	collab::CollabSessionTestAccess::poll(m_session);
-	QCOMPARE(snapshotsSent, 2);
-	m_session->setNowMsForTesting(106'000);
-	collab::CollabSessionTestAccess::poll(m_session);
-	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 3, 5000);
+	QVERIFY(setSessionClock(m_session, 105'999));
+	QVERIFY(pollSession(watch));
+	QCOMPARE(requests.count(), 0);
+	QVERIFY(setSessionClock(m_session, 106'000));
+	QVERIFY(pollSession(watch));
+	QCOMPARE(requests.count(), 1);
+	QTRY_COMPARE_WITH_TIMEOUT(snapshotsSent, 3, 2500);
 }
 void CollabTransportTest::completeOversizedLineIsRejected() {
 	QTcpServer server;

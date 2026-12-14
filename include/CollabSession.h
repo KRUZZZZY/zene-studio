@@ -65,12 +65,9 @@ class CollabHost;
  *  asks for it, because a peer's such edit cannot be expressed to the host. Undo/redo are the HOST's history,
  *  shared by everyone (per-originator undo would need per-peer journals; it is not offered), and every undo
  *  re-syncs the peers with a snapshot rather than replaying it. */
-struct CollabSessionTestAccess;
-
 class LMMS_EXPORT CollabSession : public QObject
 {
 	Q_OBJECT
-	friend struct CollabSessionTestAccess;
 public:
 	enum class Mode
 	{
@@ -99,10 +96,9 @@ public:
 #ifdef LMMS_TESTING
 	//! Test seam (CollabTransportTest): the instant the session treats as now when it compares the
 	//! snapshot grace and the auto-resync interval, instead of the wall clock. 0 (the default) keeps
-	//! the real clock. Set from the session thread only; a test drives the watch itself.
-	void setNowMsForTesting(qint64 nowMs) { m_nowMsForTesting = nowMs; }
-	//! Stops the real-time journal watch so a test's injected timestamps decide every poll.
-	void stopWatchForTesting();
+	//! the real clock. Q_INVOKABLE so a test finds it at run time through the meta-object system
+	//! (no friend access); set from the session thread only.
+	Q_INVOKABLE void setNowMsForTesting(qint64 nowMs) { m_nowMsForTesting = nowMs; }
 #endif
 
 signals:
