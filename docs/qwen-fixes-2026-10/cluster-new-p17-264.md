@@ -113,6 +113,34 @@ weakened to pass vacuously: without the product fix it still fails
   `Song::buildAutomationRamps`, and controller-convert candidates were
   checked and already apply the same predicate. No other clip enumeration
   reports automated parameters this way (`clip->objects()` callers checked).
+- Sibling commands (submit-check ASK list), each checked in source:
+  `automation.ramp_set` refuses an empty clip (`ControlCommandsAutomationRamp.cpp:183-189`) — consistent;
+  `automation.ramp_get` is the fixed command;
+  `automation.clear` itself refuses a clip with no points (`ControlCommandsAutomationEdit.cpp:148-152`) — consistent;
+  `automation.add_point` writes into the existing (possibly empty) clip via
+  `automationClipForEdit` (`ControlCommandsAutomationEdit.cpp:86-94`) — unaffected, and after it the clip has points so `ramp_get` reports it again;
+  `automation.move_point` requires the named point to exist in the time map
+  (`ControlCommandsAutomationTools.cpp:187-190`) — consistent;
+  `automation.draw_shape` draws into an editable clip (`ControlCommandsAutomationLanes.cpp:141-163`) — writes points, unaffected;
+  `automation.add_trim` / `automation.lane_add` create a new lane clip
+  (`ControlCommandsAutomationLanes.cpp:100-111`, registration :290-294) — structural creation, unaffected;
+  `automation.lanes_set_collapsed` toggles the owner track's fold flag only
+  (`ControlCommandsAutomationLanes.cpp:244-268`) — no points involved;
+  `automation.last_touched` names the last touched model
+  (`ControlCommandsAutomationLanes.cpp:227-237`) — no clip points involved;
+  `automation.get_state` counts a parameter automated only via
+  `automationParameterJson`'s `hasAutomation()` test
+  (`ControlCommandsAutomation.cpp:66-76` + `ControlAutomationSupport.cpp:434`) — consistent, now agrees with `ramp_get`;
+  `automation.mode_set` sets the model's runtime automation mode, no clip
+  required (`ControlCommandsAutomation.cpp:157-213`) — unaffected;
+  `automation.record_mode_set` toggles the clip's record flag
+  (`ControlCommandsAutomation.cpp:223-277`) — flag on the clip, not a curve report; unaffected;
+  `automation.editor_mode` is the automation editor's GUI edit mode
+  (`src/gui/ControlCommandsAutomationMode.cpp:90`) — no points involved;
+  `automation.latency_compensation` is the global latency-compensation toggle
+  (`src/core/ControlCommandsW3Engine.cpp:281`) — unaffected.
+- ALREADY-FIXED/FALSE-POSITIVE question: not applicable — verdict is FIXED
+  (real bug, evidence above); no already-fixed/false-positive claim is made.
 - Collateral: clips with points are reported byte-identically (same fields,
   same counts); no schema, snapshot, save-format, undo, or audio-thread
   behaviour changes. Empty clips were already inert in the engine and
