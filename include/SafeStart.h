@@ -216,6 +216,10 @@ bool acknowledged();
 //! was found at beginSession(), whatever the cause - a signal, SIGKILL, a power
 //! cut.) Answerable before beginSession() too: it then means "is a marker on
 //! disk", which is the same question asked before the marker is rewritten.
+//! False when install() has not succeeded: with no marker location there is no
+//! file to read, and the safe reading of a marker this module cannot check is
+//! "did not exit cleanly" (see install(), and the failure rule in the file
+//! header comment of src/core/SafeStart.cpp).
 bool previousRunExitedCleanly();
 //! Is THIS session a safe start? True only when the previous run left a marker
 //! and no acknowledgement was consumed. This is the flag the predicate reads.
@@ -249,6 +253,16 @@ void endActivePlugin();
 ActivePlugin currentActivePlugin();
 //! Test seam for observing the real scan/instantiate instrumentation call sites.
 void setActivePluginObserverForTests(std::function<void(const ActivePlugin&)> observer);
+//! Test seam: has beginSession() run for the install context that is current
+//! now? True between beginSession() and endSession(), and false after install()
+//! on BOTH of its outcomes, because the session of a context that no longer
+//! exists must not answer for the next one (install()'s resetInstall). The
+//! public predicates cannot show the FAILED-install half of that reset: while
+//! the module is not installed previousRunExitedCleanly() is false for the
+//! install() contract, whatever this flag says. A test that has to tell "the
+//! reset ran" from "the contract answered" therefore reads the flag here - see
+//! SafeStartTest::failedInstallLeavesNoStaleSessionSnapshot (cluster 4398).
+bool sessionBegunForTests();
 
 //! RAII pair for the two calls above.
 class ActivePluginScope
