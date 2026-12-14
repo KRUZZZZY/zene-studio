@@ -237,8 +237,13 @@ QMenu* addMidiClockMenu(QMenu* menu)
 			{{QStringLiteral("enabled"), on}})));
 	});
 	QObject::connect(items.followTempo, &QAction::toggled, clock, [items](bool on) {
+		// Read the current mode back, as the source entries do: this item changes only the
+		// tempo preference, so a stale menu must not switch following back on.
+		const ControlResult state = clockState();
+		const bool following = state.ok
+			&& state.result.value(QStringLiteral("slave")).toObject().value(QStringLiteral("enabled")).toBool();
 		showState(items, refusalOf(ControlRegistry::instance()->invoke(QStringLiteral("clock.slave_set"),
-			{{QStringLiteral("enabled"), true}, {QStringLiteral("follow_tempo"), on}})));
+			{{QStringLiteral("enabled"), following}, {QStringLiteral("follow_tempo"), on}})));
 	});
 	QObject::connect(clock, &QMenu::aboutToShow, clock, [items] { showState(items); });
 	QObject::connect(source, &QMenu::aboutToShow, source, [items] { rebuildSourceItems(items); });

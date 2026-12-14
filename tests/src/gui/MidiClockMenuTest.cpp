@@ -429,6 +429,49 @@ private slots:
 		QVERIFY(clock->actions().last()->text().startsWith(QStringLiteral("Clock ")));
 	}
 
+	//! cluster new-p17-100: toggling "Follow Its Tempo" changes only the tempo preference. If following
+	//! was switched off through another surface after this menu was opened, the stale checked item must
+	//! not switch following back on - the click only records the preference.
+	void followTempoDoesNotReenableFollowing()
+	{
+		QMenu parent;
+		QMenu* clock = addMidiClockMenu(&parent);
+		QAction* followTempo = item(clock, QStringLiteral("Follow Its Tempo"));
+		QVERIFY(followTempo != nullptr);
+		ControlRegistry* registry = ControlRegistry::instance();
+		// Following ON with the preference off, and the menu opened (its state read).
+		QVERIFY(registry->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("follow_tempo"), false}}).ok);
+		emit clock->aboutToShow();
+		QVERIFY(followTempo->isEnabled());
+		QVERIFY(!followTempo->isChecked());
+		// Another surface stops following; the open menu's item is now stale but still enabled.
+		QVERIFY(registry->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), false}, {QStringLiteral("follow_tempo"), false}}).ok);
+		QVERIFY(followTempo->isEnabled());
+		QVERIFY(!followTempo->isChecked());
+		// Clicking it must record the preference WITHOUT re-enabling following.
+		followTempo->trigger();
+		QVERIFY2(!clockPart("slave").value(QStringLiteral("enabled")).toBool(),
+			"toggling Follow Its Tempo re-enabled following");
+		QVERIFY2(clockPart("slave").value(QStringLiteral("follow_tempo")).toBool(),
+			"the tempo preference was not recorded");
+		// Refreshing shows the preference checked and following still off.
+		emit clock->aboutToShow();
+		QVERIFY(followTempo->isChecked());
+		QVERIFY(!followTempo->isEnabled());
+		QVERIFY(!clockPart("slave").value(QStringLiteral("enabled")).toBool());
+		saveShot(clock, QStringLiteral("clock-menu-stale-follow-tempo.png"));
+		// The normal path still works: while following, the toggle flips the preference.
+		QVERIFY(registry->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), true}}).ok);
+		emit clock->aboutToShow();
+		QVERIFY(followTempo->isEnabled());
+		followTempo->trigger();
+		QVERIFY(clockPart("slave").value(QStringLiteral("enabled")).toBool());
+		QVERIFY(!clockPart("slave").value(QStringLiteral("follow_tempo")).toBool());
+	}
+
 	/*! cluster new-p16-115: Clock Source must offer the ports midi.device_list lists
 	 *  MINUS the ones the follower cannot hold. midi.device_list reports what the MIDI
 	 *  client has; the follower stores the chosen name in a buffer of
