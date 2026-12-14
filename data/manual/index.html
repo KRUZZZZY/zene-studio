@@ -559,6 +559,12 @@ Right) to reorder the chain, Add device... to append a device, Remove to take on
 the picture always shows what <code>patcher.get_state</code> reports. Cables can only be changed on a chain whose devices the engine routes
 through its graph; on a chain of the built-in devices the cables are shown and the window says why they cannot be edited, while adding,
 reordering and removing devices work as usual. Wiring you author is not saved with the project.</p>
+<p>On a touch screen the same canvas takes one finger: drag from a port's target to another node's input target to connect - in the
+touch workspace (<code>window.appearance {"workspace": "touch"}</code>) each port's target is at least 44 x 44 logical pixels, so the
+finger does not need the drawn dot - and hold the finger on a node, then drag, to move the node in the chain; a tap or a quick slide
+only selects it. A connection the graph cannot take (a cycle, a node wired to itself) is refused and the cables stay as they were;
+if the platform cancels the gesture mid-drag, nothing is written. The mouse drags, Shift-click fan-out and Delete above work exactly
+as before.</p>
 
 <p>Which third-party plug-ins have actually been run? The compatibility page, <code>docs/PLUGIN-COMPATIBILITY.md</code>, lists the VST3, CLAP and
 LV2 plug-ins that were tried, each by its package, version and file hash, with whether it loaded, whether its own editor opened and whether its saved state
