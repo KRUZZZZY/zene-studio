@@ -40,10 +40,10 @@ namespace
 constexpr quint32 PmpLifetimeS = 7200;
 constexpr quint32 UpnpLeaseS = 3600;
 
-//! The first up, non-loopback IPv4 address, preferring a private one (the LAN side of a home router).
+//! The preferred up, non-loopback IPv4 address (the LAN side of a home router); see preferredLanAddress().
 QHostAddress firstLanInterfaceAddress()
 {
-	QHostAddress fallback;
+	QList<QHostAddress> candidates;
 	for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces())
 	{
 		const auto flags = iface.flags();
@@ -52,11 +52,10 @@ QHostAddress firstLanInterfaceAddress()
 		{
 			const QHostAddress ip = entry.ip();
 			if (ip.protocol() != QAbstractSocket::IPv4Protocol || ip.isLoopback()) { continue; }
-			if (!isPublicIPv4(ip)) { return ip; }
-			if (fallback.isNull()) { fallback = ip; }
+			candidates.append(ip);
 		}
 	}
-	return fallback;
+	return preferredLanAddress(candidates);
 }
 
 } // namespace

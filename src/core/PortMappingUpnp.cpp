@@ -56,7 +56,8 @@ bool isLanHost(const QString& host, bool allowLoopback)
 	bool isV4 = false;
 	address.toIPv4Address(&isV4);
 	if (allowLoopback && isV4 && address.isLoopback()) { return true; }  // the test seam only
-	return isV4 && !address.isLoopback() && !isPublicIPv4(address);
+	// A LAN router only: a usable private/CGNAT address, never link-local or another unusable range.
+	return isV4 && isUsableLanIPv4(address) && !isPublicIPv4(address);
 }
 
 QString replyError(QNetworkReply* reply, const QByteArray& body)
