@@ -2151,6 +2151,8 @@ src/core/ControlStemSource.cpp
 src/core/ControlStemSupport.cpp
 src/core/ControlStemWav.cpp
 src/core/ControlStructuralSupport.cpp
+src/core/ControlTempoMapState.cpp
+src/core/ControlTempoMapState.h
 src/core/ControlTrackCreation.cpp
 src/core/ControlTrackRouting.cpp
 src/core/ControlTransactions.cpp

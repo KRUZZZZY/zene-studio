@@ -53,6 +53,7 @@
 #include "ClipTransients.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ControlTempoMapState.h"
 
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
@@ -77,80 +78,6 @@ QString mapMechanism()
 		"is not inside the Song's own checkpoint (which captures "
 		"TrackContainer::saveSettings), so the map captured before the edit is written "
 		"back through TempoMapPublisher::edit when the undo stack unwinds");
-}
-
-//! The global (project-wide) tempo, which is the map's out-of-range answer.
-int globalTempo(Song* song)
-{
-	return static_cast<int>(song->getTempo());
-}
-
-//! The global time signature, the map's other out-of-range answer.
-TempoMapTimeSignature globalTimeSignature(Song* song)
-{
-	return TempoMapTimeSignature{
-		song->getTimeSigModel().numeratorModel().value(),
-		song->getTimeSigModel().denominatorModel().value() };
-}
-
-QJsonObject eventState(const TempoMapEvent& event)
-{
-	QJsonObject entry;
-	entry.insert(QStringLiteral("tick"), static_cast<qint64>(event.tick));
-	entry.insert(QStringLiteral("has_tempo"), event.hasTempo);
-	entry.insert(QStringLiteral("bpm"), event.hasTempo ? event.tempo : 0);
-	entry.insert(QStringLiteral("ramp"), event.hasTempo && event.ramp);
-	entry.insert(QStringLiteral("has_time_signature"), event.hasTimeSignature);
-	entry.insert(QStringLiteral("numerator"), event.hasTimeSignature ? event.numerator : 0);
-	entry.insert(QStringLiteral("denominator"), event.hasTimeSignature ? event.denominator : 0);
-	return entry;
-}
-
-QJsonArray eventsState(const TempoMap& map)
-{
-	QJsonArray events;
-	for (const TempoMapEvent& event : map.all()) { events.append(eventState(event)); }
-	return events;
-}
-
-/*! The map AS THE TIMELINE READS IT: the stored events, what each query answers
- *  at the play head, and the two conversions that follow from it. This is the
- *  state query's payload, and it is what makes the map observable over the
- *  socket (the release contract: not drivable or observable through the socket
- *  means not in the release). */
-QJsonObject mapState(Song* song)
-{
-	const TempoMap& map = song->tempoMap().map();
-	const tick_t position = song->getPlayPos().getTicks();
-	const TempoMapTimeSignature signature =
-		map.timeSignatureAtTick(position, globalTimeSignature(song));
-
-	QJsonObject result;
-	result.insert(QStringLiteral("active"), map.active());
-	result.insert(QStringLiteral("event_count"), map.size());
-	result.insert(QStringLiteral("max_events"), TempoMap::MaxEvents);
-	result.insert(QStringLiteral("events"), eventsState(map));
-	result.insert(QStringLiteral("global_tempo"), globalTempo(song));
-	result.insert(QStringLiteral("position_ticks"), static_cast<qint64>(position));
-	// What the map answers AT THE PLAY HEAD - the global value whenever the map
-	// is inactive, empty, or has no event at or before the play head.
-	result.insert(QStringLiteral("tempo_at_position"), song->tempoAtTick(position));
-	result.insert(QStringLiteral("timesig_at_position"),
-		QStringLiteral("%1/%2").arg(signature.numerator).arg(signature.denominator));
-	// The ticks -> time conversion, read through the map (the timeline half of
-	// D11 made observable): exact at every event, continuous across it.
-	result.insert(QStringLiteral("seconds_at_position"), song->secondsAtTick(position));
-	return result;
-}
-
-//! The map as a transaction's before-state.
-QJsonObject mapPayload(const TempoMap& map)
-{
-	QJsonObject payload;
-	payload.insert(QStringLiteral("active"), map.active());
-	payload.insert(QStringLiteral("event_count"), map.size());
-	payload.insert(QStringLiteral("events"), eventsState(map));
-	return payload;
 }
 
 /*! Apply \a fn to the map and record ONE action checkpoint that puts the map
@@ -236,7 +163,7 @@ ControlResult mutationResult(Song* song, const TempoMap& before, QJsonObject res
 	result.insert(QStringLiteral("event_count"), map.size());
 	result.insert(QStringLiteral("active"), map.active());
 	result.insert(QStringLiteral("__transaction"), control::transactionPayload(
-		mapPayload(before), inverseOp, inverseArgs, true, mapMechanism()));
+		tempoMapState::mapPayload(before), inverseOp, inverseArgs, true, mapMechanism()));
 	return ControlResult::success(result);
 }
 
@@ -273,7 +200,7 @@ void registerGetCommand(ControlRegistry& registry)
 		{QStringLiteral("seconds_at_position"), numberProperty()},
 	});
 	cmd.handler = [](const QJsonObject&) {
-		return ControlResult::success(mapState(Engine::getSong()));
+		return ControlResult::success(tempoMapState::mapState(Engine::getSong()));
 	};
 	registry.registerCommand(cmd);
 }

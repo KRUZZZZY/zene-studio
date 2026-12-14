@@ -605,6 +605,7 @@ core/ControlPathRules.cpp
 	core/UndoHistory.cpp
 	core/ControlCommandsUndoHistory.cpp
 	core/ControlCommandsTransportMap.cpp
+	core/ControlTempoMapState.cpp
 	# Punch in/out (0.3.0): the transport's punch region, on the transport group.
 	core/ControlCommandsPunch.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
