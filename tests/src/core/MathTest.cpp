@@ -99,6 +99,49 @@ private slots:
 		QCOMPARE(numDigitsAsInt(-900000000), 10);
 	}
 
+	// cluster new-p10-217: the digit loop counts at most 1e9, so every larger
+	// magnitude saturates there (10 digits, 11 with a minus sign) instead of
+	// being converted to int, which is undefined outside int's range. NaN
+	// shows no digits, like 0.
+	void NumDigitsAsIntExtremeFloat_data()
+	{
+		QTest::addColumn<float>("input");
+		QTest::addColumn<int>("expected");
+
+		// float(INT_MAX) rounds up to 2^31, one past int's range; the largest
+		// float below that is 2^31 - 2^7.
+		constexpr float belowIntMax = 2147483520.0f;
+		constexpr float intMin = -2147483648.0f; // exactly -2^31: negating it overflows
+		const float maxFloat = std::numeric_limits<float>::max();
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+
+		QTest::newRow("1e9") << 1000000000.0f << 10;
+		QTest::newRow("-1e9") << -1000000000.0f << 11;
+		QTest::newRow("2^30") << 1073741824.0f << 10;
+		QTest::newRow("-2^30") << -1073741824.0f << 11;
+		QTest::newRow("2e9") << 2000000000.0f << 10;
+		QTest::newRow("-2e9") << -2000000000.0f << 11;
+		QTest::newRow("just below INT_MAX") << belowIntMax << 10;
+		QTest::newRow("just above INT_MIN") << -belowIntMax << 11;
+		QTest::newRow("INT_MIN") << intMin << 11;
+		QTest::newRow("1e10") << 1e10f << 10;
+		QTest::newRow("-1e10") << -1e10f << 11;
+		QTest::newRow("1e30") << 1e30f << 10;
+		QTest::newRow("-1e30") << -1e30f << 11;
+		QTest::newRow("FLT_MAX") << maxFloat << 10;
+		QTest::newRow("-FLT_MAX") << -maxFloat << 11;
+		QTest::newRow("+inf") << std::numeric_limits<float>::infinity() << 10;
+		QTest::newRow("-inf") << -std::numeric_limits<float>::infinity() << 11;
+		QTest::newRow("NaN") << nan << 1;
+	}
+
+	void NumDigitsAsIntExtremeFloat()
+	{
+		QFETCH(float, input);
+		QFETCH(int, expected);
+		QCOMPARE(lmms::numDigitsAsInt(input), expected);
+	}
+
 	void NonFiniteLfoFrequencyIsIgnored()
 	{
 		lmms::Lfo lfo(48000);
