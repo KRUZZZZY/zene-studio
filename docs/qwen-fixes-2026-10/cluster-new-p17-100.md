@@ -143,12 +143,16 @@ Round-2 commands (logs in `.../new-p17-100.r2/logs/`):
 The proof checker resolves the screenshot path against the worktree, so an absolute path into the log
 folder (round 2) still failed the existence check. Per the checkpoint, `src/gui/MidiClockMenu.cpp` is
 unchanged this round; the screenshot was re-captured with `ZENE_MIDI_CLOCK_SHOT_DIR` set to
-`<worktree>/shots`, committed as `shots/clock-menu-stale-follow-tempo.png` (7626 bytes, sha256
-`0c13897a524bc617ac79611792619f5a22fb205c34bee6dd4810d85735871ccb` - the same deterministic render),
-and the `build/tests/Testing/` leftover was deleted so `git status` is clean (ctest recreates it under
-`build/tests/Testing/`, which is ignored build output, not worktree state). The round-3 `proof.json`
-names the worktree path `shots/clock-menu-stale-follow-tempo.png` with that sha256 and the new HEAD
-commit. GREEN and the 4b revert-control were re-run from `build/tests` only.
+`<worktree>/shots`, and the `build/tests/Testing/` leftover was deleted so `git status` is clean (ctest
+recreates it under `build/tests/Testing/`, which is ignored build output, not worktree state). One
+correction to the checkpoint's literal path: a PNG at the worktree root (`shots/...`) trips Gate 6
+(`no-upstream-regression`: "VIOLATION: undeclared change to upstream-inherited code", `gate-3.log`), so
+the identical file (7626 bytes, sha256 `0c13897a524bc617ac79611792619f5a22fb205c34bee6dd4810d85735871ccb`)
+is committed at `docs/ui-logs/new-p17-100/clock-menu-stale-follow-tempo.png` - the established evidence
+location - and declared in `tests/upstream-modifications.txt:1446` ("declared because docs/ allows only
+.md", the same form as the neighbouring `new-p21-151` row), after which all gates pass (`gate-5.log`,
+RESULT: PASS 8/8). The round-3 `proof.json` names that worktree path with that sha256 and the HEAD commit
+that holds it. GREEN and the 4b revert-control were re-run from `build/tests` only.
 
 Round-3 commands (logs in `.../new-p17-100.r2/logs/`):
 
