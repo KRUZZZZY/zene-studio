@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "MenuTestSupport.h"
 #include "SampleBuffer.h"
@@ -291,6 +292,37 @@ private slots:
 		QAction* crop = lmms::test::menuAction(&menu, {QStringLiteral("Crop the Sample")});
 		QVERIFY(crop != nullptr);
 		QCOMPARE(crop->property("controlCommand").toString(), QStringLiteral("sample.crop"));
+	}
+
+	/*! gui-1129 (flip c-sample-track-insert-test-signal, "an in-place waveform is outside the
+	 *  documented test-signal behavior"): the feature record said "No waveform view draws the result
+	 *  in place", which the sweep read as "the generated clip shows no waveform". Both halves are
+	 *  measured here against the tree the record describes: the record may not deny what the clip
+	 *  view and the Sample Editor both do, and the editor's open waveform must follow a destructive
+	 *  edit that the test runs through the registered command - the redraw the record now documents.
+	 *  No setClip() or setRange() call here: the view is only the one the dialog owns. */
+	void theRecordMatchesTheWaveformTheTreeDrawsInPlace()
+	{
+		const QString record = readDoc(QStringLiteral("docs/050-features/Q050-343.md"));
+		QVERIFY2(!record.isEmpty(), "docs/050-features/Q050-343.md is not reachable from the build directory");
+		QVERIFY2(!record.contains(QStringLiteral("No waveform view draws the result in place")),
+			"the record still says no waveform view draws the result in place, which the clip view and"
+			" the Sample Editor both do");
+		QVERIFY2(record.contains(QStringLiteral("A waveform view draws the result in place")),
+			"the record does not state that the generated clip and the Sample Editor draw the result"
+			" in place");
+
+		SampleSelectionView* view = m_dialog->view();
+		QVERIFY2(view != nullptr, "the Sample Editor has no waveform view");
+		QCOMPARE(view->frames(), Frames);
+		const int depth = undoDepth();
+		QVERIFY2(run(QStringLiteral("sample.edit_range"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("op"), QStringLiteral("delete")}, {QStringLiteral("from"), 0},
+			{QStringLiteral("to"), 1000}}).ok, "sample.edit_range refused the delete");
+		QCOMPARE(undoDepth(), depth + 1);
+		QCOMPARE(view->frames(), Frames - 1000);  // the OPEN editor already shows the shorter source
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "control.undo refused");
+		QCOMPARE(view->frames(), Frames);  // and one undo redraws it back the same way
 	}
 
 private:
