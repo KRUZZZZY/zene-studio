@@ -341,6 +341,32 @@ private slots:
 		QVERIFY(m_client.subscribedOut.contains(QStringLiteral("Pad:out")));
 	}
 
+	//! Cluster 5346-port, second entry point: an array passed as the arguments table to a
+	//! controller script's zene.command used to become {} (via tableToObject) and the command ran
+	//! on defaults. It is refused with invalid_args there too; the script proves it by answering
+	//! only when it sees that refusal.
+	void arrayArgumentsAreRefusedNotDiscarded()
+	{
+		QString error;
+		const QString path = writeScript(QStringLiteral("arrayargs.lua"),
+			"function on_midi(e)\n"
+			"  local reply, err, kind = zene.command('mixer.get_state', {'discarded'})\n"
+			"  if reply == nil and kind == 'invalid_args' then surface.send_cc(1, 2, 42) end\n"
+			"  local r2, e2, k2 = zene.command('mixer.get_state', 'oops')\n"
+			"  if r2 == nil and k2 == 'invalid_args' then surface.send_cc(1, 3, 43) end\n"
+			"end\n");
+		ControllerScript* script = start(QStringLiteral("arrayargs"), path, &error);
+		QVERIFY2(script != nullptr, qPrintable(error));
+		script->port().processInEvent(cc(1, 1, 1));
+		script->drain();
+		QCOMPARE(script->state().value(QStringLiteral("errors")).toInt(), 0);
+		QCOMPARE(m_client.sent.size(), 2);
+		QCOMPARE(static_cast<int>(m_client.sent.at(0).second.controllerNumber()), 2);
+		QCOMPARE(static_cast<int>(m_client.sent.at(0).second.controllerValue()), 42);
+		QCOMPARE(static_cast<int>(m_client.sent.at(1).second.controllerNumber()), 3);
+		QCOMPARE(static_cast<int>(m_client.sent.at(1).second.controllerValue()), 43);
+	}
+
 	//! A script cannot reach files or the OS, and cannot start another script.
 	void theSandboxHoldsAndScriptsCannotStartScripts()
 	{
