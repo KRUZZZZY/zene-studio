@@ -95,6 +95,37 @@ includes in the new test code); fixed in the test itself, build-3.log is the RED
 
 ## Self-check
 
+Answers to the submit check's ASK items, with evidence:
+
+1. *Test fails without the fix, passes with it:* with the product change reverted
+   (`git apply -R .../logs/fix.patch`, build-9.log EXIT 0) `ctest -R '^ShortcutsCommandsTest$'`
+   exits 8 (test-6.log: both new cases FAIL, recreated actions' shortcuts are `""`); restored
+   (`git apply`, build-10.log EXIT 0) the same ctest exits 0 (test-8.log). The RED runs are also
+   test-1.log (EXIT 8, before the fix existed) and test-2.log (EXIT 0, first GREEN).
+2. *Deterministic:* the new cases drive the rebuild by emitting the menu's own `aboutToShow()`
+   signal on the real View / Controller Templates menus and read the live `QAction` shortcut
+   immediately. No sleeps, no wall-clock timing, no races; the seam is that signal (the same one
+   `QMenu` emits when shown, and the one the existing tests in CommandPaletteTest/VideoClipsGuiTest
+   emit to rebuild the View menu).
+3. *At the cause, every caller and sibling checked:* callers of `ShortcutMap::apply` are the shell
+   first-show pass (`src/gui/shell/Shell.cpp:161`), `MacroMenu::followProject`/`refreshIn`
+   (`src/gui/MacroMenu.cpp:159,181`) and the `storeShortcuts` write/undo callback
+   (`src/gui/ControlCommandsShortcuts.cpp:131-132`, used by set/reset/import/preset); all now arm as
+   a side effect of applying, and `bindings()` (`src/gui/ShortcutMap.cpp:246`) arms too, matching
+   its existing repair-on-list behaviour. Lazy-rebuild siblings checked and covered centrally: View
+   (`MainWindow.cpp:562,1518`), Controller Templates (`MainWindow.cpp:486`,
+   `ControllerTemplateMenu.cpp:152`), Layouts (`LayoutMenu.cpp:167`), Bind a Workflow
+   (`RecordLaunchMenus.cpp:223`), MIDI Clock source (`MidiClockMenu.cpp:244`); Tools populates once
+   (`MainWindow.cpp:1960` guard) and MacroMenu already re-applied after its refresh - both remain
+   correct under the idempotent arming.
+4. *No collateral damage:* the on-disk override format (`ui/shortcuts` -> `overrides` object) and
+   the id scheme (palette-walk label cleaning, reproduced in `menuLabel`) are unchanged, so saved
+   shortcuts and old configs load exactly as before; `applyTo`'s remembered-default logic is reused
+   unchanged, so a recreated action's code default is still what a reset restores. No limit or
+   check was added (arming is a no-op for an already-armed menu, and for a menu no longer under
+   the bar). Nothing outside menu-show handling changed behaviour.
+5. *ALREADY-FIXED / FALSE-POSITIVE evidence:* not applicable - verdict is FIXED (see Verdict).
+
 - Realtime/audio thread: no audio, process or render code changed (`git diff --stat`: only
   `include/ShortcutMap.h`, `src/gui/ShortcutMap.cpp`, the test, and this report). The new handler
   runs on the GUI thread when a menu is shown; it allocates only there, never per audio period.
