@@ -63,13 +63,18 @@ that the client disconnected the held server socket. No sleeps: synchronisation
 is the existing QSignalSpy `finished` wait and `QTRY_VERIFY_WITH_TIMEOUT` on
 the socket-disconnect flag.
 
-Round 2 adds `repliesHaveAFiniteReadBufferSize`
-(`tests/src/core/UpnpMapperFakeRouterTestParts1.h:163`): with the router
-holding the AddPortMapping reply in flight, it reads the live reply's
-`readBufferSize()` via the mapper's `QNetworkAccessManager` and requires
-16384. Without the `setReadBufferSize` line the value is 0 (Qt unlimited)
-and the test fails, while the cumulative-abort test still passes — proving
-the buffer limit is its own, separately necessary layer.
+Round 2/3 adds `repliesHaveAFiniteReadBufferSize`
+(`tests/src/core/UpnpMapperFakeRouterTestParts1.h:164`): with the router
+holding replies in flight, it reads each live reply's `readBufferSize()` via
+the mapper's `QNetworkAccessManager` and requires 16384 — first for the
+in-flight description GET reply, then (after releasing it) for the held
+AddPortMapping SOAP reply, covering both families that share
+`attachBoundedReply()`. Without the `setReadBufferSize` line the value is 0
+(Qt unlimited) and the test fails at the description assert, while the
+cumulative-abort test still passes — proving the buffer limit is its own,
+separately necessary layer. The fake router gained `holdDescriptions`
+(rows held exactly like SOAP actions) so the GET assert is deterministic,
+not a poll race.
 
 ## Commands and EXIT codes (logs in the run log folder)
 
@@ -118,6 +123,29 @@ Round 2 (r2 log folder, numbered files; the QA one-liner
   (`05-build-green.log`), `ctest -R 'PortMapping|UpnpMapper'` EXIT=0
   (`06-test-green-family.log`, 3/3 passed).
 
+Round 3 (diagnostic checkpoint: extend the buffer test to the description
+GET; same r2 log folder, numbered 10-18; both layers are in the one shared
+`attachBoundedReply()` at `src/core/PortMappingUpnp.cpp:99-105` — buffer
+limit at :101 before the `readyRead` connect at :104, cumulative
+count-and-abort over the 256 KiB cap at :45 retained as the hard cap):
+
+- Targeted RED: removed only the `setReadBufferSize` line, rebuilt
+  (`10-build-red-buffer2.log`, EXIT=0), ctest from `build/tests` EXIT=8
+  (`11-test-red-buffer2.log`): FAIL at the description assert — Actual
+  `descriptionReply->readBufferSize()` 0, Expected 16384
+  (`UpnpMapperFakeRouterTestParts1.h:182`), all other slots passed.
+  Line restored (`git checkout -- src/core/PortMappingUpnp.cpp`, EXIT=0);
+  focused rebuild/run EXIT=0 (`12-build-green-focused.log`,
+  `13-test-green-focused.log`).
+- Full 4b again: `git diff f014192e80 HEAD -- src/core/PortMappingUpnp.cpp >
+  fix.patch` EXIT=0, `git apply -R` EXIT=0, rebuild EXIT=0
+  (`14-build-red-full2.log`), ctest EXIT=8 (`15-test-red-full2.log`: both
+  new tests FAIL). `git apply` EXIT=0, rebuild test+family+`zene` EXIT=0
+  (`16-build-green-full2.log`), `ctest -R 'PortMapping|UpnpMapper'` from
+  `build/tests` EXIT=0 (`17-test-green-family2.log`, 3/3 passed). No
+  `Testing/` directory exists in the worktree (checked; tree clean apart
+  from this round's test/report edits).
+
 Gates:
 
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
@@ -160,6 +188,14 @@ Gates:
   address unknown" outcome rather than failing a succeeded mapping.
 - ALREADY-FIXED / FALSE-POSITIVE: not applicable — verdict is FIXED on a
   REAL defect (evidence at the top).
+- Round 3 additions: the buffer-size test now asserts the finite 16384
+  buffer on the in-flight description GET reply as well as the held
+  AddPortMapping reply (both via the single shared `attachBoundedReply()`);
+  targeted RED without the line fails at the GET assert (EXIT=8,
+  `11-test-red-buffer2.log`), full revert fails both new tests (EXIT=8,
+  `15-test-red-full2.log`), re-apply passes the family (EXIT=0,
+  `17-test-green-family2.log`); `feature_check.py` round-3 rerun EXIT=0
+  PASS (`18-feature-check2.log`); no `Testing/` directory present.
 - Round 2 additions to the above: the finite read-buffer layer fails/passes
   on its own (targeted RED EXIT=8 with the line removed, oversized test still
   passing; GREEN EXIT=0 in `06-test-green-family.log`), the full-patch revert

@@ -122,6 +122,7 @@ public:
 	Mode mode = Mode::Normal;
 	QList<Recorded> requests;
 	bool holdActions = false;  //!< when set, SOAP answers wait in `held` until releaseHeld() sends them
+	bool holdDescriptions = false;  //!< when set, description answers likewise wait in `held`
 	QList<HeldAction> held;
 	bool oversizedDisconnected = false;  //!< the client closed the held oversized socket
 	QPointer<QTcpSocket> oversizedSocket;
@@ -233,7 +234,8 @@ private:
 
 	void respond(QTcpSocket* socket, const Recorded& request)
 	{
-		if (holdActions && !request.requestLine.startsWith("GET")) { held.append({socket, request}); return; }
+		const bool isGet = request.requestLine.startsWith("GET");
+		if ((holdActions && !isGet) || (holdDescriptions && isGet)) { held.append({socket, request}); return; }
 		answer(socket, request);
 		return;
 	}

@@ -35,6 +35,7 @@ void UpnpMapperFakeRouterTest::init() {
 	m_router.mode = Mode::Normal;
 	m_router.requests.clear();
 	m_router.holdActions = false;
+	m_router.holdDescriptions = false;
 	m_router.held.clear();
 	m_router.resetOversized();
 	m_gateway.silent = false;
@@ -161,14 +162,26 @@ void UpnpMapperFakeRouterTest::oversizedRepliesAreAbortedWhileTheyArrive() {
 	}
 }
 void UpnpMapperFakeRouterTest::repliesHaveAFiniteReadBufferSize() {
-	// The held AddPortMapping reply stays in flight, so its Qt receive buffer can be inspected directly:
-	// attachBoundedReply() must cap it (finite), not leave Qt's unlimited default.
+	// Each held reply stays in flight, so its Qt receive buffer can be inspected directly:
+	// attachBoundedReply() must cap it (finite), not leave Qt's unlimited default. Both reply
+	// families go through that shared helper: the description GET and the SOAP replies.
+	m_router.holdDescriptions = true;
 	m_router.holdActions = true;
 	UpnpMapper mapper;
 	mapper.setSearchEndpoint(QHostAddress(QHostAddress::LocalHost), m_router.searchPort(), true);
 	QSignalSpy finished(&mapper, &UpnpMapper::finished);
 	auto* http = mapper.findChild<QNetworkAccessManager*>(); QVERIFY(http);
 	mapper.map(41749, 41749, 3600, QHostAddress(m_lan));
+	QTRY_COMPARE_WITH_TIMEOUT(m_router.count("GET /rootDesc.xml"), 1, 5000);
+	QNetworkReply* descriptionReply = nullptr;
+	for (QNetworkReply* reply : http->findChildren<QNetworkReply*>())
+	{
+		if (reply->request().url().path() == QStringLiteral("/rootDesc.xml")) { descriptionReply = reply; }
+	}
+	QVERIFY(descriptionReply);
+	QCOMPARE(descriptionReply->readBufferSize(), qint64(16 * 1024));
+	m_router.holdDescriptions = false;
+	m_router.releaseHeld(0);  // the description answer; the AddPortMapping request that follows is held
 	QTRY_COMPARE_WITH_TIMEOUT(m_router.count("AddPortMapping"), 1, 5000);
 	QNetworkReply* addReply = nullptr;
 	for (QNetworkReply* reply : http->findChildren<QNetworkReply*>())
