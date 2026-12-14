@@ -200,9 +200,11 @@ bool checkNewEndPosition(int position, int length, int index, ControlResult* err
 	return false;
 }
 
-//! One entry of note.add_many checked: key 0..127, position >= 0, length >= 1, velocity 0..200.
+//! One entry of note.add_many checked: no field an entry does not read (control::readNoteEntryKeys),
+//! then key 0..127, position >= 0, length >= 1, velocity 0..200.
 bool readNewNote(const QJsonObject& entry, int index, Note* out, ControlResult* error)
 {
+	if (!readNoteEntryKeys(entry, index, error)) { return false; }
 	const int key = entry.value(QStringLiteral("key")).toInt(-1);
 	const int position = entry.value(QStringLiteral("position")).toInt(-1);
 	const int length = entry.value(QStringLiteral("length")).toInt(0);

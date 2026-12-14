@@ -3120,6 +3120,7 @@ tests/src/core/InstrumentRoutingTest.cpp
 tests/src/core/InstrumentRoutingTestParts1.h
 tests/src/core/InstrumentRoutingTestParts2.h
 tests/src/core/JournalBeginGuardTest.cpp
+tests/src/core/JournallingObjectIdReleaseTest.cpp
 tests/src/core/JournallingObjectRestoreTest.cpp
 tests/src/core/LadspaManagerTest.cpp
 tests/src/core/LadspaPortCountFixture.cpp
@@ -3472,6 +3473,7 @@ tests/src/core/VcaGroupTest.cpp
 tests/src/core/VcaRefreshAtomicityTest.cpp
 tests/src/core/VideoAudioNameTest.cpp
 tests/src/core/VideoClipsTest.cpp
+tests/src/core/VideoDecoderDisplayTest.cpp
 tests/src/core/VideoFfmpegTest.cpp
 tests/src/core/VideoTestClip.h
 tests/src/core/VideoTestClipPortabilityTest.cpp
@@ -3852,6 +3854,7 @@ tests/src/plugins/SfzFlexEnvelopeZeroStageTest.cpp
 tests/src/plugins/SfzGateStereoLinkTest.cpp
 tests/src/plugins/SfzPlayerRealtimeTest.cpp
 tests/src/plugins/SfzPlayerTest.cpp
+tests/src/plugins/SfzSimdGainAVXAlignmentTest.cpp
 tests/src/plugins/SfzSimdGainAVXTest.cpp
 tests/src/plugins/SfzSimdHelperAlignmentTest.cpp
 tests/src/plugins/SfzTestSupport.h

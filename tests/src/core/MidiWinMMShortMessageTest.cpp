@@ -443,9 +443,21 @@ private slots:
 		const lmms::MidiPort* port = portId(1);
 		output.subscribeWritablePort(port, QStringLiteral("A:out"), true);
 
-		// Declared before the guard, so a failing QVERIFY below opens the gate first and the
+		// Declared first, so the failing path below joins before the finished flag goes away.
+		// A joining holder around std::thread, not std::jthread: libc++ gates jthread and
+		// <stop_token> behind -fexperimental-library until LLVM 20, and the hosted macOS job's
+		// Xcode 16.4 is below that (cluster ci-f98dfbb1ff83e8f1).
+		std::atomic<bool> clearReturned{false};
+		struct JoiningThread
+		{
+			std::thread thread;
+			~JoiningThread()
+			{
+				if (thread.joinable()) { thread.join(); }
+			}
+		} teardown;
+		// Declared after the joiner, so a failing QVERIFY below opens the gate first and the
 		// teardown thread is then joined, instead of leaving the worker stuck in the driver call.
-		std::jthread teardown;
 		struct OpenGateOnExit
 		{
 			GatedSink& gate;
@@ -455,8 +467,7 @@ private slots:
 		output.processOutEvent(port, 0x1234u);
 		sink.entered.acquire(); // the worker is now inside the gated driver call
 
-		std::atomic<bool> clearReturned{false};
-		teardown = std::jthread([&output, &clearReturned]
+		teardown.thread = std::thread([&output, &clearReturned]
 		{
 			output.clearDevices();
 			clearReturned.store(true, std::memory_order_release);
@@ -473,7 +484,7 @@ private slots:
 			"clearDevices() returned while a sink call was still inside the driver");
 
 		sink.release.release();
-		teardown.join();
+		teardown.thread.join();
 		QVERIFY(clearReturned.load(std::memory_order_acquire));
 		QVERIFY(sink.finished.load(std::memory_order_acquire));
 		QCOMPARE(sink.sent.size(), std::size_t{1});

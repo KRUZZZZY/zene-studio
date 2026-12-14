@@ -137,12 +137,18 @@ struct FreeBoyVoicePoolRegistry
 #ifdef LMMS_TESTING
 	std::atomic<bool> reaperPausedForTesting{false};
 #endif
-	// Voice cleanup runs on the audio thread, so retired pools are reclaimed here.
-	std::jthread reaperThread{[this](std::stop_token stop) {
-		while (!stop.stop_requested())
+	// Voice cleanup runs on the audio thread, so retired pools are reclaimed here. A std::thread
+	// and a stop flag, not std::jthread: libc++ gates jthread and the <stop_token> family behind
+	// -fexperimental-library until LLVM 20, so an Apple toolchain below that (the hosted job's
+	// Xcode 16.4) declares neither at any -std= level (cluster ci-f98dfbb1ff83e8f1). The flag is
+	// the stop request the poller re-reads, and the destructor joins it, exactly what jthread's
+	// destructor did.
+	std::atomic<bool> reaperStopRequested{false};
+	std::thread reaperThread{[this] {
+		while (!reaperStopRequested.load(std::memory_order_acquire))
 		{
 			std::this_thread::sleep_for(std::chrono::milliseconds{100});
-			if (stop.stop_requested()) { break; }
+			if (reaperStopRequested.load(std::memory_order_acquire)) { break; }
 #ifdef LMMS_TESTING
 			if (reaperPausedForTesting.load(std::memory_order_relaxed)) { continue; }
 #endif
@@ -153,6 +159,11 @@ struct FreeBoyVoicePoolRegistry
 			collectRetiredFreeBoyVoicePoolsLocked(*this);
 		}
 	}};
+	~FreeBoyVoicePoolRegistry()
+	{
+		reaperStopRequested.store(true, std::memory_order_release);
+		if (reaperThread.joinable()) { reaperThread.join(); }
+	}
 };
 
 auto freeBoyVoicePoolRegistry() -> FreeBoyVoicePoolRegistry&

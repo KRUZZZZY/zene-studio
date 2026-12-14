@@ -895,6 +895,10 @@ src/core/ControlPathRulesTest.cpp
 	# A JournallingObject restored with a file id while no project journal exists
 	# (before Engine::init): the restore must not dereference the null journal.
 	src/core/JournallingObjectRestoreTest.cpp
+	# The id a journalling object gives back (cluster new-p21-201): an object built
+	# with no journal carries id 0, and destroying it - or giving it an id - while
+	# an engine is live must not write that id into the journal's table.
+	src/core/JournallingObjectIdReleaseTest.cpp
 	src/core/UndoBoundsTest.cpp
 	# WF-033: the undo history saved with the project - a real save -> open -> undo
 	# round trip through the control surface, checking every undo against the
@@ -1368,6 +1372,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/VideoClipsTest.cpp
 	# cluster new-p8-242-port: the FFmpeg stream's refused seek (the video track's decoder behind it)
 	src/core/VideoFfmpegTest.cpp
+	# cluster new-p16-258 (BUG 17): a frame's display width, stretched by its sample aspect ratio, cannot overflow
+	src/core/VideoDecoderDisplayTest.cpp
 	# 0.5.0 L12 (Q050-042): old-version patterns keep their note and pattern lengths after upgrade and save/reopen.
 	src/core/LegacyPatternUpgradeTest.cpp
 	src/core/VideoTestClipTest.cpp
@@ -2659,6 +2665,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			ZENE_APP_BINARY="$<TARGET_FILE:zene>"
 			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 		add_dependencies(${LMMS_TEST_NAME} zene)
+		add_test(NAME MainCliRenderTracksTest COMMAND MainCliStartupTest
+			missingTrackOutputIsRejectedBeforeSessionStartup trackRenderWritesIntoTheGivenDirectory)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "HydrogenImportTest")
 		target_sources(${LMMS_TEST_NAME} PRIVATE
@@ -7335,6 +7343,30 @@ if(TARGET sfzplayer_sfizz
 		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz/simd)
 	target_link_libraries(SfzSimdGainAVXTest PRIVATE sfzplayer_sfizz)
 	set_tests_properties(SfzSimdGainAVXTest PROPERTIES SKIP_RETURN_CODE 77)
+
+	# gainAVX must include the gain array in its unaligned-prologue check, exactly as gainSSE does.
+	# An optimiser may fold that aligned gain load into an arithmetic operand, which accepts a
+	# misaligned address and hides the fault, so this target compiles HelpersAVX.cpp from its own
+	# source with the alignment sanitizer, which aborts on any 32-byte-aligned load of a
+	# misaligned address instead of relying on the generated code's choice of instruction.
+	add_executable(SfzSimdGainAVXAlignmentTest
+		src/plugins/SfzSimdGainAVXAlignmentTest.cpp
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz/simd/HelpersAVX.cpp)
+	add_test(NAME SfzSimdGainAVXAlignmentTest COMMAND SfzSimdGainAVXAlignmentTest)
+	target_compile_features(SfzSimdGainAVXAlignmentTest PRIVATE cxx_std_17)
+	target_include_directories(SfzSimdGainAVXAlignmentTest PRIVATE
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz/simd
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/simde
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/filesystem/include)
+	set_source_files_properties(
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz/simd/HelpersAVX.cpp
+		PROPERTIES COMPILE_FLAGS "-mavx -Wno-error")
+	target_compile_options(SfzSimdGainAVXAlignmentTest PRIVATE
+		-fsanitize=alignment -fno-sanitize-recover=alignment)
+	target_link_options(SfzSimdGainAVXAlignmentTest PRIVATE -fsanitize=alignment)
+	set_tests_properties(SfzSimdGainAVXAlignmentTest PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # The NAM engine's block-spanning silence prewarm is tested without loading the
