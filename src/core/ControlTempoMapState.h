@@ -14,5 +14,5 @@ namespace control::tempoMapState
 {
 QJsonObject mapState(Song* song);
 QJsonObject mapPayload(const TempoMap& map);
-}
-}
+} // namespace control::tempoMapState
+} // namespace lmms
