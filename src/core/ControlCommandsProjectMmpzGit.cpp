@@ -164,6 +164,20 @@ int conflictCountFromReport(const QString& text)
 	return m.hasMatch() ? m.captured(1).toInt() : -1;
 }
 
+//! The count a reply states, for both commands that report one: exit 0 is the
+//! tool's own "none marked" answer, which names no number because there is none
+//! to name, so it is 0. Every other exit is the tool saying the file DOES carry
+//! conflicts, and the count is then the number its report states - or -1 (still
+//! unknown) when the report states none. 0 is the reply that means "not
+//! conflicted" / "a clean merge", so an unstated count must never be clamped
+//! into it (cluster new-p21-52: it was, and a caller was told a conflicted file
+//! was clean).
+int reportedConflictCount(int exitCode, const QString& reportText)
+{
+	if (exitCode == 0) { return 0; }
+	return conflictCountFromReport(reportText);
+}
+
 struct DiffSummary
 {
 	int added = -1;
@@ -240,11 +254,10 @@ QJsonArray operationLines(const QString& text)
 //! whether or not one was written.
 ControlResult mergeResult(const RunResult& r, const QString& ours, const QString& report)
 {
-	const int conflicts = conflictCountFromReport(r.stderrText);
 	const QString sidecar = ours + QStringLiteral(".mmpz-git-conflicts.json");
 	QJsonObject result;
 	result.insert(QStringLiteral("merged_file"), ours);
-	result.insert(QStringLiteral("conflicts"), r.exitCode == 0 ? 0 : qMax(conflicts, 0));
+	result.insert(QStringLiteral("conflicts"), reportedConflictCount(r.exitCode, r.stderrText));
 	result.insert(QStringLiteral("report_path"), report);
 	result.insert(QStringLiteral("report"), r.exitCode == 0 ? QString() : r.stderrText);
 	result.insert(QStringLiteral("sidecar"), QFile::exists(sidecar) ? sidecar : QString());
@@ -407,10 +420,8 @@ void registerProjectConflicts(ControlRegistry& registry)
 		if (toolFailed(r, QStringLiteral("conflicts"), &error)) { return error; }
 
 		const QString text = r.stdoutText + r.stderrText;
-		int count = conflictCountFromReport(text);
-		if (r.exitCode == 0 && count < 0) { count = 0; } // "no conflicts marked in ..."
 		QJsonObject result;
-		result.insert(QStringLiteral("conflict_count"), qMax(count, 0));
+		result.insert(QStringLiteral("conflict_count"), reportedConflictCount(r.exitCode, text));
 		result.insert(QStringLiteral("report"), text);
 		return ControlResult::success(result);
 	};

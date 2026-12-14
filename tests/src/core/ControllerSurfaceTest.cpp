@@ -32,6 +32,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <cmath>
 #include <limits>
 
 #include "LmmsTypes.h"
@@ -188,13 +189,65 @@ private slots:
 
 		const f_cnt_t actualFrames = Controller::runningFrames();
 		const float actualTime = Controller::runningTime();
-		const float expectedTime = static_cast<float>(expectedFrames /
-			Engine::audioEngine()->outputSampleRate());
+		//! Seconds, not whole seconds: the old expectation divided two integers
+		//! before converting, which mirrored the truncation this file's two
+		//! runningTime() tests now pin down.
+		const float expectedTime = static_cast<float>(static_cast<double>(expectedFrames) /
+			static_cast<double>(Engine::audioEngine()->outputSampleRate()));
 		Controller::resetFrameCounter();
 
 		QCOMPARE(actualTime, expectedTime);
 		QCOMPARE(actualFrames, expectedFrames);
 		QCOMPARE(sizeof(Controller::runningFrames()), sizeof(f_cnt_t));
+	}
+
+	/*! One period is a fraction of a second, and runningTime() must report it:
+	 *  the frame count and the sample rate are both integral (f_cnt_t,
+	 *  sample_rate_t), so dividing them before the conversion to float rounded
+	 *  every elapsed time down to whole seconds - 0.0 for the first second,
+	 *  1.0 until the second, and so on. The clock is injected through s_periods,
+	 *  the seam the frame-width test above already uses: no wall clock and no
+	 *  sleeping. */
+	void runningTimeIsFractionalWithinTheFirstSecond()
+	{
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const double rate = Engine::audioEngine()->outputSampleRate();
+		//! A period is shorter than a second in every rate the engine accepts;
+		//! otherwise there is no truncation to make visible here.
+		QVERIFY(rate > static_cast<double>(frames));
+
+		RunningFrameCountProbeController::setPeriods(1);
+		const float onePeriod = Controller::runningTime();
+		Controller::resetFrameCounter();
+
+		const float expected = static_cast<float>(static_cast<double>(frames) / rate);
+		QVERIFY2(onePeriod > 0.0f,
+			qPrintable(QStringLiteral("a period of %1 frames at %2 Hz answers 0 s")
+				.arg(frames).arg(rate)));
+		QVERIFY2(std::fabs(onePeriod - expected) <= expected * 1e-5f,
+			qPrintable(QStringLiteral("runningTime() = %1 s, expected %2 s")
+				.arg(onePeriod).arg(expected)));
+	}
+
+	/*! The same clock a period later moves by exactly that period, not by zero
+	 *  and then by a whole second: the quantization the finding describes is
+	 *  only invisible at a one-off reading. */
+	void runningTimeAdvancesByOnePeriodNotByOneSecond()
+	{
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const double rate = Engine::audioEngine()->outputSampleRate();
+		QVERIFY(rate > static_cast<double>(frames));
+
+		RunningFrameCountProbeController::setPeriods(1);
+		const float first = Controller::runningTime();
+		RunningFrameCountProbeController::setPeriods(2);
+		const float second = Controller::runningTime();
+		Controller::resetFrameCounter();
+
+		const float step = static_cast<float>(static_cast<double>(frames) / rate);
+		QVERIFY2(std::fabs((second - first) - step) <= step * 1e-5f,
+			qPrintable(QStringLiteral("a period advanced the clock by %1 s, expected %2 s")
+				.arg(static_cast<double>(second - first)).arg(static_cast<double>(step))));
 	}
 
 	void resettingFrameCounterRefreshesControllerBuffer()
@@ -474,6 +527,50 @@ private slots:
 		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(4));
 	}
 
+	/*! A feedback write the port cannot carry is reported as a failure.
+	 *  MidiPort::processOutEvent() gates the write on the port's mode, so with
+	 *  the port input-only the event is dropped before the MIDI client sees
+	 *  it - the port's written counter stays put. sendFeedback() must not
+	 *  answer true for a write the port refused; the positive control below
+	 *  proves the false is that gate and not a sendFeedback() that always says
+	 *  no. */
+	void FeedbackWriteReportsFailureWhenThePortCannotSend()
+	{
+		FloatModel fader(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Fader Knob"));
+
+		// The public method on a freshly bound control: feedback was never
+		// enabled, so the port is input-only and cannot send.
+		MidiController* controller = bindThroughMidiLearn(&fader, 6, 40);
+		QVERIFY(controller != nullptr);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(0));
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(0));
+
+		// The positive control: feedback on moves the port to Duplex, and the
+		// same call now writes and says so.
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
+		const quint64 written = controller->midiPort().outputEventsWritten();
+		QVERIFY(controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+
+		// Turning feedback off gives the port its Input mode back - the
+		// reconfiguration path - and the answer follows the port back.
+		controller->setFeedbackEnabled(false);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+
+		// A port the user disabled is the same answer, and the port is left as
+		// the rest of the file expects it.
+		controller->midiPort().setMode(MidiPort::Mode::Disabled);
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+		controller->midiPort().setMode(MidiPort::Mode::Input);
+	}
+
 	/*! Mapping templates: save the project's current bindings under a name,
 	 *  list the name, read it back with the surface flags intact, and apply it.
 	 *  The template store is files outside the project, so this test writes a
@@ -658,6 +755,74 @@ private slots:
 			"a template that bound nothing marked the project modified");
 
 		QVERIFY(surface.removeTemplate(kUnresolvableTemplate));
+	}
+
+	/*! Luna cluster 2772: controller.template_delete of a name the store does
+	 *  NOT hold removes no file, so it must record no undo step. Before the fix
+	 *  the handler attached an IRREVERSIBLE transaction whatever removeTemplate
+	 *  returned, and the registry records the newest transaction's step - so
+	 *  control.undo answered 'irreversible' for the no-op and the caller's real
+	 *  edit, still on the journal, stayed applied.
+	 *
+	 *  The delete that DOES remove a file is the negative control at the top:
+	 *  it must still record its one honest irreversible step. */
+	void DeletingATemplateThatDoesNotExistRecordsNoUndoStep()
+	{
+		// The template store hangs off the working directory; keep this case in
+		// a directory of its own and put the previous one back on every return
+		// path (the pattern the two template cases above use).
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		ControllerSurface& surface = ControllerSurface::instance();
+		auto invoke = [registry](const char* id, const QJsonObject& args) {
+			return registry->invoke(QString::fromLatin1(id), args);
+		};
+
+		// Negative control: a delete that removes the file still records.
+		QVERIFY(surface.saveTemplate(kTemplate));
+		const ControlResult deleted = invoke("controller.template_delete",
+			{{QStringLiteral("name"), kTemplate}});
+		QVERIFY2(deleted.ok, qPrintable(deleted.errorMessage));
+		QVERIFY(deleted.result.value(QStringLiteral("removed")).toBool());
+		QVERIFY(registry->lastTransaction() != nullptr);
+		QCOMPARE(registry->lastTransaction()->command, QStringLiteral("controller.template_delete"));
+
+		// The real edit whose undo the no-op must not block: one Song
+		// checkpoint, so control.undo has a step to unwind.
+		Song* song = Engine::getSong();
+		const int tempoBefore = song->getTempo();
+		const int wanted = tempoBefore == 133 ? 120 : 133;
+		const ControlResult edited = invoke("transport.set_tempo", {{QStringLiteral("bpm"), wanted}});
+		QVERIFY2(edited.ok, qPrintable(edited.errorMessage));
+		const ControlRegistry::Transaction* record = registry->lastTransaction();
+		QVERIFY(record != nullptr);
+		QVERIFY(record->step != 0);
+		const QString recordedCommand = record->command;  // copies: the list can grow
+		const quint64 recordedStep = record->step;
+
+		// The no-op: nothing of that name is in the store, so no file changes...
+		const ControlResult noop = invoke("controller.template_delete",
+			{{QStringLiteral("name"), QStringLiteral("zene-surface-never-saved")}});
+		QVERIFY2(noop.ok, qPrintable(noop.errorMessage));
+		QVERIFY2(!noop.result.value(QStringLiteral("removed")).toBool(),
+			"a name that is not in the store was reported as removed");
+
+		// ...so the previous edit is still the newest transaction, and one undo
+		// reaches it instead of spending itself on a no-op.
+		QVERIFY(registry->lastTransaction() != nullptr);
+		QCOMPARE(registry->lastTransaction()->command, recordedCommand);
+		QCOMPARE(registry->lastTransaction()->step, recordedStep);
+		const ControlResult undone = invoke("control.undo", QJsonObject());
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(), "nothing was undone");
+		QCOMPARE(undone.result.value(QStringLiteral("undone_command")).toString(), recordedCommand);
+		QCOMPARE(song->getTempo(), tempoBefore);
 	}
 
 	/*! The surface flags survive the project's own serialisation: they are

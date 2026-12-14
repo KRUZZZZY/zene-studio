@@ -25,6 +25,8 @@
  */
 #include <QtTest/QtTest>
 
+#include <limits>
+
 #include "SessionModel.h"
 #include "SessionPlayback.h"
 #include "SessionScheduler.h"
@@ -176,6 +178,26 @@ private slots:
 		scheduler.processAudio( clock( 10 ), kFramesPerPeriod );
 		scheduler.processAudio( clock( kTicksPerBar + 50 ), kFramesPerPeriod );
 		QCOMPARE( int( scheduler.playbackForColumn( 0 ).positionTicks ), 50 );
+	}
+
+	//! new-p10-388: a cell start near INT_MAX plus the elapsed position must saturate, not wrap
+	//! to a negative position that the render path would read.
+	void aHugeCellStartSaturatesInsteadOfWrapping()
+	{
+		SessionScheduler scheduler;
+		constexpr tick_t huge = std::numeric_limits<tick_t>::max();
+		QVERIFY( scheduler.publishSlotContent( 0, 0, 7, 0, false, huge ) );
+		QVERIFY( scheduler.requestLaunch( 0, 0, LaunchMode::Trigger, LaunchQuantisation::Bar ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( 0 ).positionTicks, huge );
+
+		scheduler.processAudio( clock( 100 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( 0 ).positionTicks, huge );
+
+		// The ordinary start still just adds.
+		QVERIFY( scheduler.publishSlotContent( 0, 0, 7, 0, false, 48 ) );
+		scheduler.processAudio( clock( 100 ), kFramesPerPeriod );
+		QCOMPARE( int( scheduler.playbackForColumn( 0 ).positionTicks ), 148 );
 	}
 
 	//! Re-publishing a cell replaces its content; it does not take a second

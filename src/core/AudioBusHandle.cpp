@@ -302,39 +302,38 @@ void AudioBusHandle::doProcessing()
 }
 
 
-void AudioBusHandle::addPlayHandle(PlayHandle* handle)
+bool AudioBusHandle::addPlayHandle(PlayHandle* handle)
 {
 	topUpPlayHandleCapacityOnControlThread();
-	postPlayHandleEdit(PlayHandleEdit{handle, true});
+	return postPlayHandleEdit(PlayHandleEdit{handle, true});
 }
 
 void AudioBusHandle::removePlayHandle(PlayHandle* handle)
 {
-	postPlayHandleEdit(PlayHandleEdit{handle, false});
+	static_cast<void>(postPlayHandleEdit(PlayHandleEdit{handle, false}));
 }
 
 void AudioBusHandle::removePlayHandleUnderEngineChangeLock(PlayHandle* handle)
 {
 	// Engine removal already holds its change lock, so drain prior edits and apply this one in order.
 	applyPlayHandleEdits();
-	applyPlayHandleEdit(PlayHandleEdit{handle, false});
+	static_cast<void>(applyPlayHandleEdit(PlayHandleEdit{handle, false}));
 }
 
-void AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
+bool AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
 {
 	if (s_renderStageOwnsList)
 	{
 		// Note setup and post-worker cleanup run between bus reads. Editing here avoids
 		// waiting for a consumer stage that cannot start until this stage returns.
-		applyPlayHandleEdit(edit);
-		return;
+		return applyPlayHandleEdit(edit);
 	}
 	if (RealtimeScope::isActive() && AudioEngineWorkerThread::deferPlayHandleEdit(this, edit.handle, edit.add))
 	{
-		return;
+		return true;
 	}
-	if (m_playHandleEdits.push(edit)) { return; }
-	if (!RealtimeScope::isActive() && pushPlayHandleEditWhileConsumerDrains(edit)) { return; }
+	if (m_playHandleEdits.push(edit)) { return true; }
+	if (!RealtimeScope::isActive() && pushPlayHandleEditWhileConsumerDrains(edit)) { return true; }
 	if (RealtimeScope::isActive())
 	{
 		// An unexpected realtime producer has no safe list-ownership handoff here.
@@ -342,7 +341,7 @@ void AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
 		// while owner-stage additions defer at capacity for the next period.
 		m_droppedPlayHandleEdits.fetch_add(1, std::memory_order_relaxed);
 		Engine::audioEngine()->recordDroppedPlayHandleEdit();
-		return;
+		return false;
 	}
 
 	// Nothing has drained the queue for a while (no render is running, or it is blocked behind a change lock
@@ -352,8 +351,9 @@ void AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
 	engine->requestChangeInModel();
 	m_producerDrainedPlayHandleEdits.fetch_add(1, std::memory_order_relaxed);
 	applyPlayHandleEdits();
-	applyPlayHandleEdit(edit);
+	const bool applied = applyPlayHandleEdit(edit);
 	engine->doneChangeInModel();
+	return applied;
 }
 
 void AudioBusHandle::applyPlayHandleEdits()
@@ -372,7 +372,8 @@ void AudioBusHandle::applyPlayHandleEdits()
 	PlayHandleEdit edit{};
 	while (m_playHandleEdits.pop(&edit))
 	{
-		applyPlayHandleEdit(edit);
+		// An add dropped here was already reported as accepted when it was queued (follow-up, not new-p17-223).
+		static_cast<void>(applyPlayHandleEdit(edit));
 		m_playHandleEditsConsumed.fetch_add(1, std::memory_order_release);
 	}
 }
@@ -396,11 +397,11 @@ bool AudioBusHandle::pushPlayHandleEditWhileConsumerDrains(const PlayHandleEdit&
 	return false;
 }
 
-void AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
+bool AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
 {
 	if (edit.add)
 	{
-		if (appendPlayHandleWithoutGrowth(edit.handle)) { return; }
+		if (appendPlayHandleWithoutGrowth(edit.handle)) { return true; }
 		m_capacityDeferredPlayHandleEditCountTotal.fetch_add(1, std::memory_order_relaxed);
 		if (m_capacityDeferredPlayHandleEditCount < m_capacityDeferredPlayHandleEdits.size())
 		{
@@ -412,19 +413,20 @@ void AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
 			// Keep the refusal visible in the engine's control.ping audio status.
 			m_droppedPlayHandleEdits.fetch_add(1, std::memory_order_relaxed);
 			Engine::audioEngine()->recordDroppedPlayHandleEdit();
+			return false;
 		}
-		return;
+		return true;
 	}
 	PlayHandleList::Iterator it = std::find(m_playHandles.begin(), m_playHandles.end(), edit.handle);
 	if (it != m_playHandles.end())
 	{
 		m_playHandles.erase(it);
-		return;
+		return true;
 	}
 	if (m_inlinePlayHandle == edit.handle)
 	{
 		m_inlinePlayHandle = nullptr;
-		return;
+		return true;
 	}
 	for (std::size_t i = 0; i < m_capacityDeferredPlayHandleEditCount; ++i)
 	{
@@ -434,8 +436,10 @@ void AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
 			m_capacityDeferredPlayHandleEdits[move - 1] = m_capacityDeferredPlayHandleEdits[move];
 		}
 		--m_capacityDeferredPlayHandleEditCount;
-		return;
+		return true;
 	}
+	// A removal of a handle the bus never listed has nothing to undo.
+	return true;
 }
 
 bool AudioBusHandle::appendPlayHandleWithoutGrowth(PlayHandle* handle) noexcept

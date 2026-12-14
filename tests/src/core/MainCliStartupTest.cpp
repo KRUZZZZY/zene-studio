@@ -60,10 +60,23 @@ QProcessEnvironment cliEnvironment(const QString& home)
 	return environment;
 }
 
-CliRun runCli(const QString& home, const QStringList& arguments)
+CliRun runCli(const QString& home, const QStringList& arguments, bool forceConsoleMessages = false)
 {
+	QProcessEnvironment environment = cliEnvironment(home);
+	// Qt writes qCritical()/qWarning() lines only when it believes stderr is a
+	// console, and under ctest stderr is a pipe or a file. The CLI's refusals go
+	// through usageError() -> qCritical(), so without this switch the test could
+	// not read the sentence it is checking.
+	if (forceConsoleMessages)
+	{
+		environment.insert(QStringLiteral("QT_ASSUME_STDERR_HAS_CONSOLE"), QStringLiteral("1"));
+	}
+	else
+	{
+		environment.remove(QStringLiteral("QT_ASSUME_STDERR_HAS_CONSOLE"));
+	}
 	QProcess process;
-	process.setProcessEnvironment(cliEnvironment(home));
+	process.setProcessEnvironment(environment);
 	process.start(zeneBinary(), arguments);
 	if (!process.waitForStarted(30000))
 	{
@@ -85,6 +98,32 @@ bool writeFile(const QString& path, const QByteArray& contents)
 	QFile file(path);
 	return file.open(QIODevice::WriteOnly | QIODevice::Truncate)
 		&& file.write(contents) == contents.size();
+}
+
+bool copyFile(const QString& from, const QString& to)
+{
+	QFile source(from);
+	if (!source.open(QIODevice::ReadOnly))
+	{
+		return false;
+	}
+	return writeFile(to, source.readAll());
+}
+
+QString projectFixturePath()
+{
+#ifdef ZENE_SOURCE_DIR
+	return QDir(QStringLiteral(ZENE_SOURCE_DIR)).filePath(QStringLiteral("tests/emptyproject.mmp"));
+#else
+	return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../../tests/emptyproject.mmp"));
+#endif
+}
+
+QStringList entriesIn(const QString& directory)
+{
+	QStringList entries = QDir(directory).entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
+	entries.sort();
+	return entries;
 }
 
 QString configForWorkingDirectory(const QString& root)
@@ -143,7 +182,59 @@ private slots:
 		const CliRun dumped = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("dump"), compressedPath});
 		QCOMPARE(dumped.status, QProcess::NormalExit);
 		QCOMPARE(dumped.exitCode, EXIT_SUCCESS);
-		QCOMPARE(dumped.standardOutput, source + '\n');
+		// A v1 round trip is the identity (src/core/main.cpp:149-157): the dump of
+		// a compressed document is the bytes --compress was handed, nothing added.
+		QCOMPARE(dumped.standardOutput, source);
+	}
+
+	// `--dump` is a byte transport: its stdout is the document, so a v1 round trip
+	// (compress then dump) has to return exactly the bytes it was given. The dump
+	// path printed the document with printf("%s\n"), which appended a byte of its
+	// own - visible only on a source that does not already end in '\n', which is
+	// why the round-trip case above (its source ends in '\n') never showed it.
+	void dumpReturnsADocumentWithoutATrailingNewlineByteForByte()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QByteArray source = QByteArrayLiteral("<multimedia-project version=\"1.0\"/>");
+		QVERIFY(!source.endsWith('\n'));
+		const QString sourcePath = QDir(home.path()).filePath(QStringLiteral("no-final-newline.mmp"));
+		QVERIFY(writeFile(sourcePath, source));
+		const CliRun compressed = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("compress"), sourcePath});
+		QCOMPARE(compressed.status, QProcess::NormalExit);
+		QCOMPARE(compressed.exitCode, EXIT_SUCCESS);
+		QVERIFY(!compressed.standardOutput.isEmpty());
+		const QString compressedPath = QDir(home.path()).filePath(QStringLiteral("no-final-newline.mmpz"));
+		QVERIFY(writeFile(compressedPath, compressed.standardOutput));
+		const CliRun dumped = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("dump"), compressedPath});
+		QCOMPARE(dumped.status, QProcess::NormalExit);
+		QCOMPARE(dumped.exitCode, EXIT_SUCCESS);
+		QCOMPARE(dumped.standardOutput.size(), source.size());
+		QCOMPARE(dumped.standardOutput, source);
+	}
+
+	void dumpPreservesNonUtf8DocumentBytes()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QByteArray source = QByteArrayLiteral("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><project name=\"caf\xe9\"/>");
+		// The fixture has to BE non-UTF-8, or this case would pass while the dump
+		// path still converted the bytes: 0xE9 alone is not a valid UTF-8
+		// sequence, so a QString round trip replaces it with EF BF BD.
+		QVERIFY(source.contains('\xE9'));
+		QVERIFY(QString::fromUtf8(source).toUtf8() != source);
+		const QString input = QDir(home.path()).filePath(QStringLiteral("latin1.mmp"));
+		QVERIFY(writeFile(input, source));
+		const CliRun compressed = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("compress"), input});
+		QCOMPARE(compressed.status, QProcess::NormalExit);
+		QCOMPARE(compressed.exitCode, EXIT_SUCCESS);
+		QVERIFY(!compressed.standardOutput.isEmpty());
+		const QString frame = QDir(home.path()).filePath(QStringLiteral("latin1.mmpz"));
+		QVERIFY(writeFile(frame, compressed.standardOutput));
+		const CliRun dumped = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("dump"), frame});
+		QCOMPARE(dumped.status, QProcess::NormalExit);
+		QCOMPARE(dumped.exitCode, EXIT_SUCCESS);
+		QCOMPARE(dumped.standardOutput, source);
 	}
 
 	void failedControlSocketStartupClearsBothSessionMarkers()
@@ -216,6 +307,71 @@ private slots:
 		QCOMPARE(mkdirFailure.exitCode, EXIT_FAILURE);
 		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-session-open.marker"))));
 		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-safe-start.marker"))));
+	}
+
+	//! `rendertracks` writes one file per track INTO a directory, so the project
+	//! path is not a destination. Without -o the render used the project's own
+	//! file as that directory, failed on "<project>.mmp/<n>_<track>.wav" and died
+	//! on the write error (exit 139 here) instead of refusing the command. The
+	//! refusal belongs where "master" and "exportstems" already make theirs:
+	//! before a project is loaded and before any session marker is armed.
+	//!
+	//! What is asserted is the process: a refusal is visible here as a clean
+	//! EXIT_FAILURE with no project loaded and nothing written - before the fix
+	//! the same command CRASHED instead. The sentence is checked twice: once with
+	//! QT_ASSUME_STDERR_HAS_CONSOLE (stderr is a console) and once on the plain
+	//! run whose stderr is redirected, which is the invocation a script sees and
+	//! the one that was silent while the refusal went through Qt logging.
+	void missingTrackOutputIsRejectedBeforeSessionStartup()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString config = configForWorkingDirectory(home.path());
+		QVERIFY(!config.isEmpty());
+		const QString workingDirectory = QDir(home.path()).filePath(QStringLiteral("working"));
+		const QString project = QDir(home.path()).filePath(QStringLiteral("song.mmp"));
+		QVERIFY(copyFile(projectFixturePath(), project));
+		const QStringList before = entriesIn(home.path());
+
+		const CliRun missingOutput = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("rendertracks"), project}, true);
+		QVERIFY2(!missingOutput.standardOutput.contains("Loading project..."),
+			"the missing-output refusal ran after project loading");
+		QCOMPARE(missingOutput.status, QProcess::NormalExit);
+		QCOMPARE(missingOutput.exitCode, EXIT_FAILURE);
+		QVERIFY2(missingOutput.standardError.contains("No output directory specified for rendertracks (use -o)"),
+			missingOutput.standardError.constData());
+		// The refusal wrote nothing beside the project: no track file and no
+		// "<project>.mmp" directory that the render would have written into.
+		QCOMPARE(entriesIn(home.path()), before);
+		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-session-open.marker"))));
+		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-safe-start.marker"))));
+		const CliRun redirected = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("rendertracks"), project});
+		QCOMPARE(redirected.status, QProcess::NormalExit);
+		QCOMPARE(redirected.exitCode, EXIT_FAILURE);
+		QVERIFY2(redirected.standardError.contains("No output directory specified for rendertracks (use -o)"),
+			redirected.standardError.constData());
+	}
+
+	//! The refusal above must not take the destination away from a caller that
+	//! gives one: `rendertracks <project> -o <dir>` still renders every track of
+	//! the project into that directory.
+	void trackRenderWritesIntoTheGivenDirectory()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString config = configForWorkingDirectory(home.path());
+		QVERIFY(!config.isEmpty());
+		QTemporaryDir output;
+		QVERIFY(output.isValid());
+
+		const CliRun rendered = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("rendertracks"), projectFixturePath(), QStringLiteral("-o"), output.path()});
+		QVERIFY2(rendered.status == QProcess::NormalExit, rendered.standardError.constData());
+		QCOMPARE(rendered.exitCode, EXIT_SUCCESS);
+		const QStringList written = QDir(output.path()).entryList({QStringLiteral("*.wav")}, QDir::Files);
+		QVERIFY2(written.size() >= 2, qPrintable(written.join(QLatin1Char(' '))));
 	}
 };
 

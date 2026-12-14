@@ -89,6 +89,19 @@ NoteVector scopeNotes(const MidiClip& clip, NoteScope scope, const QString& clip
 //! same string a caller passed in.
 QString scopeName(NoteScope scope);
 
+/*! Whether a note.add_many entry (@a entry, the list's @a index) carries only the
+ *  four fields an entry reads - key, position, length, velocity - and false with
+ *  an InvalidArgs refusal naming the unknown field otherwise.
+ *
+ *  A field an entry does not take is a caller's mistake, not a value to drop:
+ *  {key, position, length, velocitiy} was accepted and the note added at the
+ *  default velocity (Luna cluster new-p18-2). note.add refuses a field it does not
+ *  take through its objectSchema's additionalProperties false, and note.edit does
+ *  the same with its own field table; an add_many entry is an object inside an
+ *  array, which the schema subset leaves unchecked, so its keys are checked here.
+ */
+bool readNoteEntryKeys(const QJsonObject& entry, int index, ControlResult* error);
+
 /*! The undo checkpoint of a note edit - taken ONLY when the edit changes
  *  something.
  *

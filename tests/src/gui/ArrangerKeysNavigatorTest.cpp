@@ -365,6 +365,33 @@ private slots:
 		QCOMPARE(positionNow(), stays);
 	}
 
+	//! End stops on the navigator's own last position - the span its frame is drawn against - not a bar short of it.
+	void endStopsAtTheNavigatorsEnd()
+	{
+		prepareSong();
+		QAbstractSlider* nav = navigator();
+		QVERIFY(nav != nullptr);
+		nav->setFocus();
+		scrollTo(0);
+		QVERIFY2(nav->maximum() > 2 * Bar, qPrintable(QStringLiteral("range %1 ticks").arg(nav->maximum())));
+		const int end = nav->maximum();
+		proofShot(QStringLiteral("ZENE_NAVIGATOR_SHOT_BEFORE"));  // the strip and the arranger before the key
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		proofShot(QStringLiteral("ZENE_NAVIGATOR_SHOT_AFTER"));  // and the state End leaves
+		// Pressed again it stays there: the end is derived from where the view is now.
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		// The song grows: the strip's end moves out with it, and End still reaches it.
+		clipAt(track(), 60 * Bar, Bar);
+		QCoreApplication::processEvents();
+		scrollTo(0);
+		const int grown = nav->maximum();
+		QVERIFY2(grown > end, qPrintable(QStringLiteral("range %1 ticks, was %2").arg(grown).arg(end)));
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), grown);
+	}
+
 	void theWheelZoomsAroundThePointerAndASidewaysTurnGoesOn()
 	{
 		prepareSong();
@@ -471,6 +498,11 @@ private slots:
 		QCOMPARE(playPos(), previous);  // Tab with Shift is the same backward move
 	}
 
+	// cluster gui-1202: Tab / Shift+Tab with a clip focused are the arranger's keys; the two slots are defined in
+	// ArrangerKeysNavigatorTestParts1.h, which keeps this file under the 500-code-line ratchet.
+	void tabWithAClipFocusedReachesTheTransients();
+	void tabAtTheLastTransientKeepsThePositionAndTheFocus();
+
 	void tabWithNoTransientLeavesPositionAndSays()
 	{
 		restorePlayPos(500);  // an empty song: nothing to find either way
@@ -548,6 +580,15 @@ private:
 	int playPos() const { return static_cast<int>(Engine::getSong()->getPlayPos().getTicks()); }
 	void restorePlayPos(int ticks) { Engine::getSong()->setPlayPos(ticks); }
 
+	//! The window as the control socket's window.screenshot renders it, when a proof run names the path.
+	void proofShot(const QString& variable)
+	{
+		const QString path = qEnvironmentVariable(variable.toUtf8().constData());
+		if (path.isEmpty()) { return; }
+		const ControlResult shot = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+	}
+
 	bool focusArranger()
 	{
 		getGUI()->mainWindow()->activateWindow();
@@ -567,6 +608,8 @@ private:
 	SongEditor* m_editor = nullptr;
 	std::vector<Track*> m_tracks;
 };
+
+#include "ArrangerKeysNavigatorTestParts1.h"
 
 QTEST_MAIN(ArrangerKeysNavigatorTest)
 #include "ArrangerKeysNavigatorTest.moc"

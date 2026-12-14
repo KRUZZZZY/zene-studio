@@ -575,32 +575,32 @@ void MidiClipView::mousePressEvent( QMouseEvent * _me )
 	// when mouse button is pressed in pattern mode
 
 	{
-//	get the step number that was clicked on and
-//	do calculations in floats to prevent rounding errors...
-		float tmp = ((static_cast<float>(pos.x()) - BORDER_WIDTH)
-			* static_cast<float>(m_clip->m_steps)) / static_cast<float>(width() - BORDER_WIDTH * 2);
-
-		int step = int( tmp );
+//	get the step number that was clicked on. As in wheelEvent above, a float index is only exact
+//	up to 2^24 steps, so the offset is widened before the multiplication.
+		const qint64 step = static_cast<qint64>(pos.x() - BORDER_WIDTH) * m_clip->m_steps
+			/ std::max(1, width() - BORDER_WIDTH * 2);
 
 //	debugging to ensure we get the correct step...
-//		qDebug( "Step (%f) %d", tmp, step );
+//		qDebug( "Step (%lld) %d", static_cast<long long>(step), static_cast<int>(step) );
 
 		if( step >= m_clip->m_steps )
 		{
-			qDebug( "Something went wrong in clip.cpp: step %d doesn't exist in clip!", step );
+			qDebug( "Something went wrong in clip.cpp: step %lld doesn't exist in clip!",
+				static_cast<long long>(step) );
 			return;
 		}
 
-		Note * n = m_clip->noteAtStep( step );
+		const int stepIndex = static_cast<int>( step );
+		Note * n = m_clip->noteAtStep( stepIndex );
 
 		if( n == nullptr )
 		{
-			m_clip->addStepNote( step );
+			m_clip->addStepNote( stepIndex );
 		}
 		else // note at step found
 		{
 			m_clip->addJournalCheckPoint();
-			m_clip->setStep( step, false );
+			m_clip->setStep( stepIndex, false );
 		}
 
 		Engine::getSong()->setModified();
@@ -645,23 +645,22 @@ void MidiClipView::wheelEvent(QWheelEvent * we)
 				(fixedClips() || pixelsPerBar() >= 96) &&
 				pos.y() > height() - m_stepBtnOff.height())
 	{
-//	get the step number that was wheeled on and
-//	do calculations in floats to prevent rounding errors...
-		float tmp = ((float(pos.x()) - BORDER_WIDTH) *
-				float(m_clip -> m_steps)) / float(width() - BORDER_WIDTH*2);
-
-		int step = int( tmp );
+//	get the step number that was wheeled on. The count may be millions of steps, and a float
+//	is only exact up to 2^24: (x - border) * steps / width landed on the neighbouring step for
+//	a clip near the loader's limit. Widen the offset before multiplying, as the step menu does.
+		const qint64 step = static_cast<qint64>(pos.x() - BORDER_WIDTH) * m_clip->m_steps
+			/ std::max(1, width() - BORDER_WIDTH * 2);
 
 		if( step >= m_clip->m_steps )
 		{
 			return;
 		}
 
-		Note * n = m_clip->noteAtStep( step );
+		Note * n = m_clip->noteAtStep( static_cast<int>( step ) );
 		const int direction = (we->angleDelta().y() > 0 ? 1 : -1) * (we->inverted() ? -1 : 1);
 		if(!n && direction > 0)
 		{
-			n = m_clip->addStepNote( step );
+			n = m_clip->addStepNote( static_cast<int>( step ) );
 			n->setVolume( 0 );
 		}
 		if( n != nullptr )

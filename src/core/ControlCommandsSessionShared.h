@@ -47,6 +47,7 @@
 #ifndef LMMS_CONTROL_COMMANDS_SESSION_SHARED_H
 #define LMMS_CONTROL_COMMANDS_SESSION_SHARED_H
 
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -223,6 +224,43 @@ inline bool gridContains(const SessionModel& model, int track, int scene, Contro
 		QStringLiteral("slot (track %1, scene %2) is outside the grid (%3 tracks x %4 scenes); "
 			"session.set_grid resizes it").arg(track).arg(scene)
 			.arg(model.trackCount()).arg(model.sceneCount()));
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// the ranges a slot edit takes
+// ---------------------------------------------------------------------------
+
+//! The Session View's BPM range for a clip's warp tempo, and the two ends have two different owners.
+//! The upper end is the project reader's: it keeps only a finite value in (0, MaxWarpBpm] and falls
+//! back to the field's default outside it (sessionSerialization::bpmAttribute, SessionModelPrivate.h).
+//! The lower end is what the bake can use: it divides by this tempo (SessionAudioBake.cpp:
+//! warpSpeed = tempo / warpBpm), so a tempo far below the engine's own minimum overflows that ratio -
+//! at 120 BPM a warp_bpm of 1e-307 gives warpSpeed 1.2e309 (infinite) and stretched() then emits
+//! max(1, frames/inf) = ONE frame - and no session tempo is below MinTempo (Song.h), so a clip
+//! recorded slower than that could never play at its own rate anyway.
+constexpr double MaxWarpBpm = 4096.0;
+constexpr double MinWarpBpm = static_cast<double>(MinTempo);
+
+//! session.set_slot's `warp_bpm` argument: the tempo the clip was recorded at, which the bake divides
+//! by. It used to be written through unchecked, so nan or 1e30 reached that ratio, 0 or a negative
+//! silently switched warping off, and a tiny positive made the ratio infinite while the reader keeps
+//! only (0, 4096] (so a stored 1e30 also came back as a different clip after a reload). False, with
+//! @a error, for a value outside that usable range or not a number - before anything is captured or
+//! written, as sceneTempoValid does for a scene's tempo. One exception: the value @a slot already
+//! holds passes, because a project saved before this check may carry one, the cell's form re-sends
+//! every field (so refusing it would make that cell uneditable), nothing changes when it is written
+//! back, and a caller cannot use it to introduce the value anywhere else. Lives in this half rather
+//! than beside the call: ControlCommandsSession.cpp sits on the 500-line ratchet.
+inline bool slotWarpBpmValid(const QJsonObject& args, const ClipSlot& slot, ControlResult* error)
+{
+	if (!args.contains(QStringLiteral("warp_bpm"))) { return true; }
+	const double bpm = args.value(QStringLiteral("warp_bpm")).toDouble();
+	const bool usable = std::isfinite(bpm) && bpm >= MinWarpBpm && bpm <= MaxWarpBpm;
+	if (usable || (std::isfinite(bpm) && bpm == slot.warpBpm())) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+		QStringLiteral("warp_bpm %1 is not a clip tempo: it must be finite and in (%2, %3] BPM")
+			.arg(bpm).arg(MinWarpBpm).arg(MaxWarpBpm));
 	return false;
 }
 

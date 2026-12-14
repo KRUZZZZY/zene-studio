@@ -183,6 +183,22 @@ public:
 	FrameProbeView m_view;
 };
 
+//! A stand-in timer handler: it counts the onTimer() calls the run loop delivers to it.
+class TimerProbeHandler : public Steinberg::Linux::ITimerHandler
+{
+public:
+	Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void** obj) override
+	{
+		if (obj != nullptr) { *obj = nullptr; }
+		return Steinberg::kNoInterface;
+	}
+	Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+	Steinberg::uint32 PLUGIN_API release() override { return 1; }
+	void PLUGIN_API onTimer() override { ++ticks; }
+
+	int ticks = 0;
+};
+
 //! The queue @a changes holds for parameter @a id, or nullptr.
 auto queueFor(Steinberg::Vst::IParameterChanges& changes, Steinberg::Vst::ParamID id) -> Steinberg::Vst::IParamValueQueue*
 {
@@ -234,11 +250,13 @@ private slots:
 	void testPrepareRejectsInvalidRequests();
 	void testComponentHandlerAnswersInterfaceQueries();
 	void testEditorFrameRefusesANullOutPointer();
+	void testEditorTimerPeriodPastQtsSignedIntervalIsRefused();
 	void testNonFiniteParameterValuesAreRefused();
 	void testReprepareGateQuiescesAllActiveAudioCalls();
 	void testDroppedOutputCounterUsesAtomicAccess();
 	void testDroppedMidiCounterUsesAtomicAccess();
 	void testRetriggerGetsANewNoteId();
+	void testNonFiniteNoteExpressionIsNotCarried();
 	void testEditorRefusalWithoutAnErrorStringDoesNotCrash();
 
 private:
@@ -721,6 +739,51 @@ void Vst3HostTest::testEditorFrameRefusesANullOutPointer()
 	session.close();
 }
 
+/*! Cluster 5218: Linux::TimerInterval is a uint64, the run loop's period a uint32, and QTimer's
+ *  interval a signed int. The adapter's uint32 cast shortened 2^32 ms to 0 - which the run loop runs
+ *  as 1 ms, so an editor's 49-day timer became a spin - and 2^31 ms then reached Qt as a negative
+ *  interval, which Qt answers with a timer that never starts (6.10 and later: a warning and 1 ms).
+ *  A period the run loop cannot honour is refused instead, and no handler is kept. */
+void Vst3HostTest::testEditorTimerPeriodPastQtsSignedIntervalIsRefused()
+{
+	FrameProbeController controller;
+	Vst3EditorSession session(&controller);
+	session.setWindowSystem(PluginWindowSystem::X11);
+	QString error;
+	QVERIFY2(session.open(reinterpret_cast<void*>(1), &error), qPrintable(error));
+	Steinberg::IPlugFrame* frame = controller.m_view.frame();
+	QVERIFY(frame != nullptr);
+	// The run loop is asked for by its UID, spelled here for the reason Vst3EditorSession.cpp
+	// spells it: the SDK declares Linux::IRunLoop on every platform but defines its ::iid only
+	// when it builds for Linux (public.sdk/source/common/commoniids.cpp), so naming it would not
+	// link elsewhere. The interface itself is what an editor asks the frame for.
+	const Steinberg::TUID runLoopIid = INLINE_UID(0x18C35366, 0x97764F1A, 0x9C5B8385, 0x7A871389);
+	Steinberg::Linux::IRunLoop* loop = nullptr;
+	QCOMPARE(frame->queryInterface(runLoopIid, reinterpret_cast<void**>(&loop)), Steinberg::kResultOk);
+	QVERIFY(loop != nullptr);
+
+	TimerProbeHandler handler;
+	const auto widest = static_cast<Steinberg::Linux::TimerInterval>(std::numeric_limits<int>::max());
+	QCOMPARE(loop->registerTimer(&handler, widest + 1), Steinberg::kInvalidArgument);
+	QCOMPARE(session.runLoopTimers(), 0);
+	// 2^32 ms is the value the adapter's cast to uint32 turned into 0 ms, which the run loop
+	// clamps to 1 ms: a period that asks for a timer is never shortened into a faster one.
+	QCOMPARE(loop->registerTimer(&handler, Steinberg::Linux::TimerInterval{1} << 32),
+		Steinberg::kInvalidArgument);
+	QCOMPARE(session.runLoopTimers(), 0);
+
+	// The widest period the run loop can honour still registers, and unregisters.
+	QCOMPARE(loop->registerTimer(&handler, widest), Steinberg::kResultOk);
+	QCOMPARE(session.runLoopTimers(), 1);
+	QCOMPARE(loop->unregisterTimer(&handler), Steinberg::kResultOk);
+	QCOMPARE(session.runLoopTimers(), 0);
+	QCOMPARE(session.timerDeliveries(), 0u);
+	QCOMPARE(handler.ticks, 0);
+
+	loop->release();
+	session.close();
+}
+
 /*! Luna cluster 3625: a plug-in or a caller that reports a value with no
  *  meaning - NaN, or a double that overflows float - cannot have it stored in
  *  the parameter array the audio thread reads: std::clamp() passes NaN through
@@ -890,6 +953,62 @@ void Vst3HostTest::testRetriggerGetsANewNoteId()
 	QCOMPARE(release.noteOff.noteId, voiceA);
 	QCOMPARE(tail.noteExpressionValue.noteId, voiceA);
 	QCOMPARE(after.noteExpressionValue.noteId, voiceB);
+}
+
+/*! new-p16-261: std::clamp does not sanitize NaN - both of its comparisons are false - so a
+ *  non-finite note-expression value passed through it unchanged, outside the [0,1] a VST3 note
+ *  expression value is defined on. The host refuses it, as it already refuses an expression with
+ *  no note id, and as the modulation layer already refuses a non-finite project value
+ *  (ModulationLayer.cpp:101). A finite value, including one an infinity saturates to, keeps the
+ *  clamp's behaviour exactly. */
+void Vst3HostTest::testNonFiniteNoteExpressionIsNotCarried()
+{
+	constexpr int Frames = 1024;
+	const auto nan = std::numeric_limits<double>::quiet_NaN();
+	const auto infinity = std::numeric_limits<double>::infinity();
+	const MidiEventIn nanExpression{kNoteExpressionMidiType, 3, 60, 0, 10, true, 7, nan};
+	Steinberg::Vst::Event converted{};
+	QVERIFY2(!midiToVst3Event(nanExpression, 0, 5, &converted),
+		"a NaN note-expression value named no value, yet the host carried it to the plug-in");
+
+	const auto noteAt = [](int type, int frame, int velocity) {
+		return MidiEventIn{static_cast<std::uint8_t>(type), 3, 60, static_cast<std::uint8_t>(velocity), frame, true};
+	};
+	const auto expressionAt = [](int frame, double value) {
+		return MidiEventIn{kNoteExpressionMidiType, 3, 60, 0, frame, true, 7, value};
+	};
+	auto queue = std::make_unique<MidiQueue>();
+	QVERIFY(queue->push(noteAt(MidiNoteOn, 0, 100)));
+	QVERIFY(queue->push(expressionAt(10, nan)));        // refused: it names no value
+	QVERIFY(queue->push(expressionAt(20, 0.5)));        // carried unchanged
+	QVERIFY(queue->push(expressionAt(30, 2.0)));        // out of range: clamped, as before
+	QVERIFY(queue->push(expressionAt(40, infinity)));   // saturated, as before
+	QVERIFY(queue->push(expressionAt(50, -infinity)));  // saturated, as before
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+	Steinberg::Vst::EventList events{kMaxMidiEventsPerBlock};
+
+	// Audio thread: the refusal is two comparisons on a double - it allocates and frees nothing.
+	lmms::test::resetAllocationCount();
+	lmms::test::tlCountAllocations = true;
+	const int drained = drainMidiIntoEventList(*queue, scratch, events, 0, Frames);
+	lmms::test::tlCountAllocations = false;
+	QCOMPARE(lmms::test::tlAllocationCount, std::uint64_t{0});
+	QCOMPARE(lmms::test::tlFreeCount, std::uint64_t{0});
+
+	QCOMPARE(drained, 6);
+	QCOMPARE(events.getEventCount(), 5);  // the NaN expression is the one event that is not carried
+	Steinberg::Vst::Event event{};
+	QCOMPARE(events.getEvent(0, event), Steinberg::kResultOk);
+	QCOMPARE(event.type, Steinberg::Vst::Event::kNoteOnEvent);
+	QCOMPARE(events.getEvent(1, event), Steinberg::kResultOk);
+	QCOMPARE(event.type, Steinberg::Vst::Event::kNoteExpressionValueEvent);
+	QCOMPARE(event.noteExpressionValue.value, 0.5);
+	QCOMPARE(events.getEvent(2, event), Steinberg::kResultOk);
+	QCOMPARE(event.noteExpressionValue.value, 1.0);
+	QCOMPARE(events.getEvent(3, event), Steinberg::kResultOk);
+	QCOMPARE(event.noteExpressionValue.value, 1.0);
+	QCOMPARE(events.getEvent(4, event), Steinberg::kResultOk);
+	QCOMPARE(event.noteExpressionValue.value, 0.0);
 }
 
 /*! An editor view whose platform support and attach can each be refused, for the editor's refusal paths. */

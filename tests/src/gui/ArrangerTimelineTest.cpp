@@ -350,6 +350,10 @@ private slots:
 
 	void theLandmarksAreFoundAndNamed();
 
+	//! Cluster new-p9-560: a marker within a bar of the tick limit and no later marker spans up to the largest
+	//! representable tick, not to a wrapped end before its start - which made the navigator's zoom a silent no-op.
+	void aMarkerNearTheTickLimitKeepsARepresentableSpan();
+
 	//! Wave 3: the navigator keeps a readable size from the design tokens, rings its keyboard focus, and is a
 	//! slider - the arranger's start - that follows the arranger and that a screen reader can set.
 	void theNavigatorIsAReadableSliderOverTheSong();
@@ -388,6 +392,11 @@ private slots:
 	void theNavigatorRangeIncludesSongsNearTheTickLimit();
 
 	void oversizedScrollPositionsReachTheEndOfTheArranger();
+
+	/*! Cluster new-p15-247: the tick a ruler lane hit names is the arranger's own start plus the pointer's pixel
+	 *  offset. Scrolled to the last bar the tick range holds, that sum passes tick_t's limit - summed in tick_t it
+	 *  wrapped negative, so the hit test named no tick and a click on the chord in that very bar did nothing. */
+	void aRulerLaneClickAtTheTickLimitNamesTheChordThere();
 
 	/*! ED-150: the transient overlay of a sample clip shows the transients of the audio the clip
 	 *  PLAYS. A reversed clip sounds the MIRROR of its window (Sample::render reverses the whole

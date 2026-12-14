@@ -214,6 +214,16 @@ bool existsWithoutOverwrite(const QFileInfo& target, const QJsonObject& args)
 	return target.exists() && !args.value(QStringLiteral("overwrite")).toBool(false);
 }
 
+//! @a name as the saved entry's file name: kept exactly when it already carries the entry's
+//! extension - a cell or clip named e.g. "kick.wav", prefilled by the Save to Library menus, or
+//! typed whole on the socket (appending again would save "kick.wav.wav"); any other name gains
+//! the one extension.
+QString libraryFileName(const QString& name, bool audio)
+{
+	const QString extension = audio ? QStringLiteral(".wav") : QStringLiteral(".mid");
+	return name.endsWith(extension, Qt::CaseInsensitive) ? name : name + extension;
+}
+
 //! The file @a args asks for: its folder ('dir' or <user samples>/Clips), name and the subject's extension.
 bool targetPath(const QJsonObject& args, bool audio, const QString& defaultName, QString* path, ControlResult* error)
 {
@@ -230,7 +240,7 @@ bool targetPath(const QJsonObject& args, bool audio, const QString& defaultName,
 		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("cannot create %1").arg(dir));
 		return false;
 	}
-	*path = QDir(dir).filePath(name + (audio ? QStringLiteral(".wav") : QStringLiteral(".mid")));
+	*path = QDir(dir).filePath(libraryFileName(name, audio));
 	const QFileInfo target(*path);
 	if (target.isSymLink())
 	{

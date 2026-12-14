@@ -159,6 +159,26 @@ void DeviceDspTest::rejectedCombFeedbackDelaysPreserveThePreviousDelay() {
 		QCOMPARE(delay.update(0.0, 0), 1.0);
 	}
 }
+void DeviceDspTest::nonFiniteDelaysAreRefusedByEveryDelayPrimitive() {
+	// Anchor: the shared split keeps the previous tap instead of casting a non-finite value.
+	QVERIFY2(splitterRefusesUnrepresentableDelays(),
+		"splitDelay must not convert a value that is not a finite frame count");
+
+	StereoCombFeedback comb(8);
+	QVERIFY2(refusedDelaysKeepThePreviousTap(comb, 1.0, 10.0),
+		"CombFeedback::setDelay must keep the previous delay instead of casting a non-finite value");
+
+	StereoCombFeedfwd feedforward(8);
+	QVERIFY2(refusedDelaysKeepThePreviousTap(feedforward, 1.0, 10.0),
+		"CombFeedfwd::setDelay must keep the previous delay instead of casting a non-finite value");
+
+	StereoAllpassDelay allpass(8);
+	QVERIFY2(refusedDelaysKeepThePreviousTap(allpass, 1.0, 10.0),
+		"AllpassDelay::setDelay must keep the previous delay instead of casting a non-finite value");
+
+	QVERIFY2(dualTapRefusedDelaysKeepThePreviousTaps(),
+		"CombFeedbackDualtap::setDelays must refuse a pair before applying either tap");
+}
 void DeviceDspTest::zeroThresholdFoldbackDistortionBypassesSafely() {
 	DspEffectLibrary::FoldbackDistortion foldback{0.0f, 1.5f};
 	const sample_t output = foldback.nextSample(0.5f);

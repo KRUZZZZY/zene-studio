@@ -99,6 +99,28 @@ QPushButton* button(QWidget* dialog, const QString& text)
 	return nullptr;
 }
 
+//! The editor's summary line: the one that says how many ticks the two clips share.
+QLabel* summaryLabel(QWidget* dialog)
+{
+	for (QLabel* candidate : dialog->findChildren<QLabel*>())
+	{
+		if (candidate->text().contains(QStringLiteral("overlap by"))) { return candidate; }
+	}
+	return nullptr;
+}
+
+//! Evidence for this slot: shows @a editor under the offscreen platform and, when ZENE_EVIDENCE_DIR is set, writes it
+//! as <ZENE_EVIDENCE_DIR>/<step>.png. Renders only - it touches no clip and runs no command.
+void recordEditor(QWidget* editor, const char* step)
+{
+	const QString dir = qEnvironmentVariable("ZENE_EVIDENCE_DIR");
+	if (dir.isEmpty()) { return; }
+	editor->show();
+	if (!QTest::qWaitForWindowExposed(editor)) { qWarning("%s was not exposed; its screenshot may be blank", step); }
+	editor->grab().save(dir + QLatin1Char('/') + QLatin1String(step) + QStringLiteral(".png"));
+	editor->close();
+}
+
 void type(QSpinBox* into, int value)
 {
 	into->setFocus();
@@ -274,6 +296,47 @@ private slots:
 		QCOMPARE(dialog.overlap(), 0);
 		QVERIFY(summary->text().contains(QStringLiteral("0 ticks")));
 		QVERIFY(curves->accessibleDescription().contains(QStringLiteral("over 1 ticks")));
+	}
+
+	void clipsInReverseOrderReportTheTicksTheyShare()
+	{
+		// Constructed backwards - out starts after in, which openFor() never does - the editor still reports the span
+		// the two clips share (144..192, 48 ticks), and nothing once they stop sharing ticks.
+		const TimePos firstStart = m_first->startPosition();
+		const TimePos firstLength = m_first->length();
+		const TimePos secondStart = m_second->startPosition();
+		const TimePos secondLength = m_second->length();
+		const ClipEdits firstEdits = m_first->clipEdits();
+		const ClipEdits secondEdits = m_second->clipEdits();
+		const auto restore = qScopeGuard([&] {
+			m_first->movePosition(firstStart);
+			m_first->changeLength(firstLength);
+			m_second->movePosition(secondStart);
+			m_second->changeLength(secondLength);
+			m_first->setClipEdits(firstEdits);
+			m_second->setClipEdits(secondEdits);
+		});
+		m_first->setClipEdits(ClipEdits{});
+		m_second->setClipEdits(ClipEdits{});
+		m_first->movePosition(TimePos(0));
+		m_first->changeLength(TimePos(192));
+		m_second->movePosition(TimePos(144));
+		m_second->changeLength(TimePos(192));
+
+		CrossfadeEditorDialog dialog(m_second, m_first);
+		dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+		QCOMPARE(dialog.outClip(), m_second);
+		QCOMPARE(dialog.inClip(), m_first);
+		QCOMPARE(dialog.overlap(), 48);
+		QCOMPARE(dialog.outSide().ticks, 48);
+		QCOMPARE(dialog.inSide().ticks, 48);
+		QLabel* summary = summaryLabel(&dialog);
+		QVERIFY(summary != nullptr);
+		QVERIFY2(summary->text().contains(QStringLiteral("48 ticks")), qPrintable(summary->text()));
+		recordEditor(&dialog, "crossfade-editor-reversed");
+
+		m_first->changeLength(TimePos(100));  // the earlier clip now ends before the later one starts: no shared ticks
+		QCOMPARE(dialog.overlap(), 0);
 	}
 
 	void unrelatedClipChangesPreservePendingControls()

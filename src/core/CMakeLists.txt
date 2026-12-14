@@ -152,6 +152,8 @@ SET(LMMS_SESSION_SRCS
 		core/SessionAudioRecorder.cpp
 		# Q050-089.2: render.realtime's capture of the master mix (include/RealtimeExport.h).
 		core/RealtimeExport.cpp
+		# gui-1203: the memory the render thread touches is pinned in RAM (include/RealtimeMemory.h).
+		core/RealtimeMemory.cpp
 		# ...and a launched audio cell rendering its clip through its sample track (include/SessionAudioCells.h).
 		core/SessionAudioCells.cpp
 		core/SessionAudioBake.cpp
@@ -497,6 +499,11 @@ core/ControlPathRules.cpp
 	core/ControlCommandsProject.cpp
 	core/ControlRenderStaging.cpp
 	core/ControlCommandsProjectFiles.cpp
+	# Cluster 1175: the session half of a revision restore. The ledger records which session state a restore that
+	# undoes a project.save puts back; the steps file holds project.restore_revision's recorded undo/redo and its
+	# transaction (split out so the handler stays inside the complexity and file-length gates).
+	core/ControlSessionLedger.cpp
+	core/ControlRestoreSteps.cpp
 	# M3.2: the File menu / toolbar verbs the registry lacked (project.new, ...).
 	core/ControlCommandsProjectLifecycle.cpp
 	# The in-app revision timeline (feature-list row 76, OWNER-31 item 30): the
@@ -1082,6 +1089,7 @@ core/ControlPathRules.cpp
 	core/InstrumentOutputBuses.cpp
 	core/InstrumentMidiParts.cpp
 	core/InstrumentLayers.cpp
+	core/InstrumentLayerZoneRemap.cpp
 	core/ModulationVoices.cpp
 	core/ControlCommandsPluginBuses.cpp
 	core/ControlCommandsPluginParts.cpp
@@ -1119,6 +1127,7 @@ core/ControlPathRules.cpp
 	core/ScriptDawEdit.cpp
 	core/ScriptDawEffects.cpp
 	core/ScriptEngine.cpp
+	core/ScriptEngineAsync.cpp
 	core/ScriptImport.cpp
 	core/ScriptPackage.cpp
 	core/LmmsSemaphore.cpp

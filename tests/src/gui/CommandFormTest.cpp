@@ -38,6 +38,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequenceEdit>
@@ -177,6 +178,18 @@ bool underAdvanced(const QWidget* widget)
 	return false;
 }
 
+//! Keep a picture of @a widget when ZENE_FORM_SHOT names a folder: the GUI proof of what a test drove.
+//! Without the variable there is no picture to keep, and nothing to check.
+bool saveFormShot(QWidget& widget, const QString& name)
+{
+	const QString folder = qEnvironmentVariable("ZENE_FORM_SHOT");
+	if (folder.isEmpty()) { return true; }
+	if (!QDir().mkpath(folder)) { return false; }
+	widget.resize(560, 480);
+	widget.show();
+	return widget.grab().save(QDir(folder).filePath(name));
+}
+
 CommandCall echo(QJsonObject fixed = {}, bool ask = true)
 {
 	return CommandCall{QStringLiteral("formtest.echo"), std::move(fixed), {}, QString(), ask};
@@ -262,6 +275,26 @@ QStringList wireTermsOf(const CommandForm* form)
 		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
 	}
 	if (about.contains(QLatin1Char('`'))) { found.append(QStringLiteral("a code span in the instructions")); }
+	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
+	return found;
+}
+
+//! The control-API terms a MIDI clock form still shows (cluster gui-1201-session-c, UX T03): the id at its foot or
+//! in a label, and in its instructions a dotted command id, a documentation path, a wire error kind, a code span
+//! or a snake_case word. Empty for a form that reads as prose.
+QStringList clockWireTermsOf(const CommandForm* form, const QString& id)
+{
+	QStringList found;
+	if (!footnoteOf(form).isEmpty()) { found.append(QStringLiteral("the foot shows '%1'").arg(footnoteOf(form))); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(id)) { found.append(label->text()); }
+	}
+	const QString about = aboutOf(form);
+	for (const char* term : {"clock.", "midi.", "control.", "docs/", ".md", "invalid_args", "audio thread", "`"})
+	{
+		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
+	}
 	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
 	return found;
 }
@@ -432,6 +465,34 @@ private slots:
 		QVERIFY2(form.collect(&args, &error), qPrintable(error));
 		QCOMPARE(args.value(QStringLiteral("count")).toInt(), 3);
 		QVERIFY(!args.contains(QStringLiteral("ratio")));
+	}
+
+	//! An integer field reads its text back with toLongLong(), so a fractional number could be written
+	//! into it but never read back: setField() refuses it before the field holds it. A whole number is
+	//! an integer however JSON spells it, and a number field beside it still takes a fraction.
+	void anIntegerFieldRefusesAFractionalValue()
+	{
+		CommandForm form(echo());
+		auto* count = form.findChild<QLineEdit*>(QStringLiteral("field:count"));
+		QVERIFY(count != nullptr);
+		QVERIFY2(!form.setField(QStringLiteral("count"), 1.5), "an integer field took a fractional value");
+		QVERIFY2(!form.setField(QStringLiteral("count"), -3.25), "an integer field took a negative fraction");
+		QCOMPARE(count->text(), QString());  // refused means untouched: the field still holds nothing
+		QVERIFY2(form.setField(QStringLiteral("count"), 3), "an integer field refused a whole number");
+		QCOMPARE(count->text(), QStringLiteral("3"));
+		QVERIFY2(form.setField(QStringLiteral("count"), 4.0), "an integer field refused a whole number written 4.0");
+		QCOMPARE(count->text(), QStringLiteral("4"));
+		QJsonObject args;
+		QString error;
+		QVERIFY(form.setField(QStringLiteral("name"), QStringLiteral("x")));
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("count")).toInt(), 4);
+		// The number field beside it still takes a fraction: only integer fields changed.
+		QVERIFY2(form.setField(QStringLiteral("ratio"), 1.25), "a number field refused a fraction");
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("ratio")).toDouble(), 1.25);
+		QVERIFY2(saveFormShot(form, QStringLiteral("command-form-integer-count.png")),
+			"the form's state could not be kept for the GUI proof");
 	}
 
 	void stringFieldsPreserveEdgeWhitespace()
@@ -1166,6 +1227,47 @@ private slots:
 			QVERIFY2(form->grab().save(shot), qPrintable(shot));
 		}
 		form->close();
+	}
+
+	//! cluster gui-1201-session-c (UX T03): Project tools > Sync > Follow MIDI Clock... (and its sibling Send MIDI
+	//! Clock...) are a person's dialogs. The entry names the command in words, so the form leaves the raw id off its
+	//! foot (gui-1129's contract), and its instructions carry no command id, documentation path or wire term. The
+	//! registry keeps its own text for control.commands_list and MCP, where those terms are the point.
+	void theSyncClockFormsReadInWordsWithoutTheWireTerms()
+	{
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		const QList<QStringList> entries{{QStringLiteral("Follow MIDI Clock..."), QStringLiteral("clock.slave_set")},
+			{QStringLiteral("Send MIDI Clock..."), QStringLiteral("clock.master_set")}};
+		QStringList problems;
+		for (const QStringList& entry : entries)
+		{
+			QAction* action = menuAction(&menu, {QStringLiteral("Sync"), entry.at(0)});
+			QVERIFY2(action != nullptr, qPrintable(entry.at(0)));
+			QCOMPARE(action->property("controlCommand").toString(), entry.at(1));
+			QVERIFY2(action->isEnabled(), "the command the entry runs is not registered");
+			// The command's own documentation still names the route it takes.
+			const ControlCommand* command = ControlRegistry::instance()->command(entry.at(1));
+			QVERIFY(command != nullptr);
+			QVERIFY2(command->description.contains(QStringLiteral("midi.device_list")) ||
+				command->description.contains(QStringLiteral("clock.get_state")), qPrintable(command->description));
+			CommandForm* form = formOpenedBy(action);
+			QVERIFY2(form != nullptr, qPrintable(entry.at(0)));
+			for (const QString& term : clockWireTermsOf(form, entry.at(1)))
+			{
+				problems.append(QStringLiteral("%1: %2").arg(entry.at(0), term));
+			}
+			QVERIFY2(aboutOf(form).contains(QStringLiteral("clock"), Qt::CaseInsensitive), qPrintable(aboutOf(form)));
+			// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+			const QString shot = qEnvironmentVariable("ZENE_SYNC_CLOCK_FORM_SHOT");
+			if (!shot.isEmpty())
+			{
+				form->resize(560, 560);
+				QVERIFY2(form->grab().save(QStringLiteral("%1-%2.png").arg(shot, entry.at(1))), qPrintable(shot));
+			}
+			form->close();
+		}
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" | "))));
 	}
 
 	//! cluster gui-1129 (UX T04), the class rather than the three strings: every command the launcher's

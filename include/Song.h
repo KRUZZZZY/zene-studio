@@ -837,6 +837,14 @@ private:
 	 *  tempo automation is a separate, still-open in-list item. */
 	void followTempoMap();
 
+	/*! The Link follower stopped setting the frame/tick rate for this block
+	 *  (LinkPeriod::Released): hand the block the rate the engine's OWN sources
+	 *  give it, in that same block - the tempo map's tempo at the play head when
+	 *  one is in force, the engine's own tempo when not (docs/LINK-SYNC.md section
+	 *  5 item 4). Called from processNextBuffer() on the audio thread; no
+	 *  allocation, no lock, no log. */
+	void restoreEngineRate();
+
 	/*! The modulation layer's per-block pass (docs/MODULATION.md). Reads the
 	 *  publisher's lock-free snapshot and writes each resolved route's target
 	 *  once, from the LFO value at the block's own play position. Returns

@@ -433,10 +433,30 @@ std::string refusalOf(const AudioStreamConfig& c)
 	if (!why.empty() || !c.enabled) { return why; }
 	if (!c.send && !c.receive) { return "enable at least one of send and receive"; }
 	if (c.send && c.peerAddress.empty()) { return "sending needs a peer address (an IPv4 literal)"; }
-	return addressRefusal(c);
+	why = addressRefusal(c);
+	if (!why.empty()) { return why; }
+	if (receivesFromAnyHostOnTheNetwork(c))
+	{
+		return "receiving on " + c.bindAddress + " needs a peer address (an IPv4 literal, not 0.0.0.0): only loopback may receive from any sender";
+	}
+	return {};
 }
 
 } // namespace
+
+//! Receiving on an address other than loopback with no sender named (empty peer, or 0.0.0.0, which the
+//! socket reads as "no filter") would mix in audio from any host that can reach the port. Loopback stays
+//! open to any local source (the default setup).
+bool receivesFromAnyHostOnTheNetwork(const AudioStreamConfig& c)
+{
+	std::uint32_t bind = 0;
+	std::uint32_t peer = 0;
+	if (!c.receive) { return false; }
+	const bool peerNamed = !c.peerAddress.empty() && parseIpv4(c.peerAddress, peer) && peer != 0;
+	if (peerNamed) { return false; }
+	if (!parseIpv4(c.bindAddress, bind)) { bind = 0; }   // fail closed: an unreadable bind is not loopback
+	return (bind >> 24) != 127;
+}
 
 void LinkAudioStream::resetCounters()
 {

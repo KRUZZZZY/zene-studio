@@ -167,6 +167,26 @@ private slots:
 		QVERIFY2(button.icon().isNull(), "the icon just removed is still on the button");
 	}
 
+	//! The reported sequence on a Pattern track: choose an icon, clear it, and its type glyph is on the header again.
+	void clearingAPatternTracksChosenIconShowsItsTypeGlyphAgain()
+	{
+		Track* track = Track::create(Track::Type::Pattern, Engine::getSong());
+		QVERIFY(track != nullptr);
+		QCoreApplication::processEvents();
+		QToolButton button;
+		std::string shown;
+		const QString name = shellicons::ids().value(0);
+		QVERIFY(!name.isEmpty());
+		TrackLooks::instance().setIcon(track->id(), name);
+		QVERIFY(applyTrackIcon(&button, track, &shown));
+		QVERIFY(!button.icon().isNull());
+		TrackLooks::instance().setIcon(track->id(), QString());
+		QVERIFY(!applyTrackIcon(&button, track, &shown));
+		QVERIFY(shown.empty());
+		QVERIFY2(sameGlyph(button.icon(), QIcon(embed::getIconPixmap("pattern_track"))),
+			"clearing the chosen icon left the Pattern header blank instead of its pattern glyph");
+	}
+
 	void repaintingTheHeadersTouchesEveryTrackLabelButton()
 	{
 		for (int i = 0; i < 3; ++i)
@@ -322,6 +342,26 @@ private slots:
 		QTRY_VERIFY(watched.isNull());  // the track is gone
 		QTRY_COMPARE(pixelOf(*orphan, 3, 21), pal.control);
 		delete orphan;
+	}
+
+	//! The complement of the case above: a dead-quiet shared channel must not silence the track's own output either.
+	void aTrackWhoseChannelIsSilentStillShowsItsOwnOutput()
+	{
+		while (Engine::mixer()->numChannels() < 3) { Engine::mixer()->createChannel(); }
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QCoreApplication::processEvents();
+		// The track shares channel 2, which carries nothing; the track's own bus carries a peak.
+		track->mixerChannelModel()->setValue(2);
+		Engine::mixer()->mixerChannel(2)->m_rmsLeft.set(0.f);
+		Engine::mixer()->mixerChannel(2)->m_rmsRight.set(0.f);
+		track->audioBusHandle()->recordPeak(0.9f);
+		LevelBar* bar = trackLevelBar(track, nullptr);
+		QCOMPARE(bar->accessibleName(), QStringLiteral("The track's level"));
+		bar->show();
+		const tokens::Palette& pal = tokens::palette();
+		QTRY_COMPARE(pixelOf(*bar, 3, 21), pal.meterHigh);
+		delete bar;
 	}
 
 private:

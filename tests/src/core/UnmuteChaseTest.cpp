@@ -30,7 +30,9 @@
 #include <QJsonObject>
 
 #include <condition_variable>
+#include <limits>
 #include <mutex>
+#include <new>
 #include <thread>
 
 #include "AudioEngine.h"
@@ -42,6 +44,7 @@
 #include "MidiPlayback.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
+#include "ProjectIds.h"
 #include "ProjectJournal.h"
 #include "Song.h"
 
@@ -84,6 +87,38 @@ bool renderUntilSilent(const InstrumentTrack* track)
 	}
 	return handleKeys(track).isEmpty();
 }
+
+//! The first unreleased note handle of @a track, or null.
+const NotePlayHandle* liveHandle(const InstrumentTrack* track)
+{
+	for (PlayHandle* handle : Engine::audioEngine()->playHandles())
+	{
+		auto* note = dynamic_cast<NotePlayHandle*>(handle);
+		if (note != nullptr && note->instrumentTrack() == track && !note->isReleased()) { return note; }
+	}
+	return nullptr;
+}
+
+//! Construct a clip in the storage at @a where, holding key 60 at 0 (length 384).
+MidiClip* buildClipAt(void* where, InstrumentTrack* track)
+{
+	auto* clip = new (where) MidiClip(track);
+	clip->addNote(Note(TimePos(384), TimePos(0), 60), false);
+	return clip;
+}
+
+//! True when @a clip holds exactly one note and its id is the saturated INT_MAX.
+bool noteIdIsSaturated(const MidiClip* clip)
+{
+	return clip->notes().size() == 1 && clip->notes().front()->id() == std::numeric_limits<int>::max();
+}
+
+//! Saturates the project id counter at INT_MAX (every new id repeats) and resets it on every exit path.
+struct SaturatedIds
+{
+	SaturatedIds() { ProjectIds::observe(std::numeric_limits<int>::max()); }
+	~SaturatedIds() { ProjectIds::reset(); }
+};
 
 /*! Holds @a track's processing lock from another thread - as a second render context does in
  *  production - so InstrumentTrack::play()'s tryLock fails while it is alive. The lock is released
@@ -319,6 +354,44 @@ private slots:
 		renderPeriods(3);
 		QCOMPARE(handleKeys(m_track), (QList<int>{60, 60}));
 		QVERIFY(renderUntilSilent(m_track));  // stopped: both notes drain, none stuck
+
+		QVERIFY(run(QStringLiteral("transport.midi_options"), {{QStringLiteral("chase"), false}}).ok);
+		QVERIFY(!MidiPlayback::instance().chase());
+	}
+
+	//! new-p15-139: a play handle that outlives its clip must not be taken for a note of a clip later built
+	//! at the same address, even when the new note carries the same id (the counter saturates at INT_MAX).
+	void deletedClipsHandleDoesNotSuppressNewClipAtItsAddress()
+	{
+		Engine::getSong()->clearProject();
+		m_track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		m_track->loadInstrument(QStringLiteral("tripleoscillator"));
+		QVERIFY(run(QStringLiteral("transport.midi_options"), {{QStringLiteral("chase"), true}}).ok);
+		const SaturatedIds saturated;  // every id from here on is INT_MAX
+		Song* song = Engine::getSong();
+		void* raw = ::operator new(sizeof(MidiClip));
+		MidiClip* clipA = buildClipAt(raw, m_track);
+		QVERIFY(noteIdIsSaturated(clipA));
+
+		song->setPlayPos(96, Song::PlayMode::Song);
+		song->playSong();
+		renderPeriods(3);
+		QCOMPARE(handleKeys(m_track), (QList<int>{60}));
+		const NotePlayHandle* tail = liveHandle(m_track);
+		QVERIFY(tail != nullptr);
+		QCOMPARE(tail->sourceNoteId(), std::numeric_limits<int>::max());
+
+		// Clip A dies with its handle still ringing; clip B takes its address and repeats its note id.
+		clipA->~MidiClip();
+		MidiClip* clipB = buildClipAt(raw, m_track);
+		QCOMPARE(static_cast<void*>(clipB), raw);
+		QVERIFY(noteIdIsSaturated(clipB));
+
+		// B's note is another clip's note: it is chased beside the old tail, not suppressed by it.
+		song->setPlayPos(160, Song::PlayMode::Song);
+		renderPeriods(3);
+		QCOMPARE(handleKeys(m_track), (QList<int>{60, 60}));
+		QVERIFY(renderUntilSilent(m_track));
 
 		QVERIFY(run(QStringLiteral("transport.midi_options"), {{QStringLiteral("chase"), false}}).ok);
 		QVERIFY(!MidiPlayback::instance().chase());

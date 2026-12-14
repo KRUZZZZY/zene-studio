@@ -1,6 +1,6 @@
 /*
  * DeviceToolsChainTest.cpp - post-fader inserts, the device delta, clip printing, plugin.replace and folding and options,
- *                              and the randomise and blend 'amount' (a non-finite one is refused)
+ *                              and the randomise and blend 'amount' (one outside 0..1 or not finite is refused)
  *                              (split out of DeviceToolsTest to keep both under the file-length ratchet)
  *
  * Copyright (c) 2026 Zene Studio contributors
@@ -120,6 +120,13 @@ bool setParameter(const QString& target, const QString& plugin, const QString& n
 {
 	return run(QStringLiteral("plugin.param_set"), {{QStringLiteral("target"), target}, {QStringLiteral("plugin"), plugin},
 		{QStringLiteral("name"), name}, {QStringLiteral("value"), value}}).ok;
+}
+
+//! Put the device's current settings in plugin.ab's slot @a slot ('a' or 'b'), the pair plugin.blend mixes.
+bool storeSetting(const QString& target, const QString& plugin, const QString& slot)
+{
+	return run(QStringLiteral("plugin.ab"), {{QStringLiteral("target"), target}, {QStringLiteral("plugin"), plugin},
+		{QStringLiteral("action"), QStringLiteral("store")}, {QStringLiteral("slot"), slot}}).ok;
 }
 
 //! @a blocks periods of a steady (@a level, @a level) signal through channel @a index's chain; the
@@ -434,7 +441,7 @@ private slots:
 
 	//! A non-finite number is refused before anything is written: a NaN compares false against both bounds of a range,
 	//! so a NaN 'amount' of plugin.randomise / plugin.blend (std::clamp hands it back) or 'editor_scale' of plugin.options
-	//! used to be written. A finite amount past 1 still clamps.
+	//! used to be written. (The range itself, a finite amount past 1, is anAmountOutsideTheRangeIsRefusedNotClamped.)
 	void aNonFiniteNumberIsRefusedNotWritten()
 	{
 		Effect* effect = effectOn(1);
@@ -468,12 +475,60 @@ private slots:
 		blended.insert(QStringLiteral("amount"), nan);
 		QCOMPARE(run(QStringLiteral("plugin.blend"), blended).errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 50.0);
+	}
+
+	//! The 'amount' of plugin.randomise and plugin.blend is documented as 0..1 (0.5 when left out) and the args schema
+	//! takes any number, so the handler used to clamp it: `amount: 2` answered ok as if it were 1, writing values the
+	//! caller never asked for, and `amount: -0.5` answered ok as a no-op. Both are refused with InvalidArgs now - the
+	//! way note.flam's 'velocity' refuses its own documented range in the handler - and both ends of the range are
+	//! still taken.
+	void anAmountOutsideTheRangeIsRefusedNotClamped()
+	{
+		Effect* effect = effectOn(1);
+		// No QSKIP: tests/CMakeLists.txt adds the amplifier module to this target (add_dependencies), so it is built.
+		QVERIFY2(effect != nullptr, "this binary needs the amplifier module that tests/CMakeLists.txt builds with it");
+		const QString amp = control::effectIdOf(effect);
+		const QJsonObject device{{QStringLiteral("target"), ch(1)}, {QStringLiteral("plugin"), amp}};
+		// Whatever an earlier case left Volume at, write a different value: that write is the one undo step the
+		// refusals below must not add to.
+		const double before = parameterValue(ch(1), amp, QStringLiteral("Volume"));
+		const double written = before == 150.0 ? 120.0 : 150.0;
+		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), written));
+		for (const double amount : {2.0, 1.5, -0.5})
+		{
+			QJsonObject random = device;
+			random.insert(QStringLiteral("amount"), amount);
+			random.insert(QStringLiteral("seed"), 7);
+			const ControlResult refused = run(QStringLiteral("plugin.randomise"), random);
+			QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+			QVERIFY2(refused.errorMessage.contains(QStringLiteral("amount")), qPrintable(refused.errorMessage));
+			QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), written);
+		}
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the refusals took no step: this takes the write above back
+		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), before);
+
+		// plugin.blend refuses it too, and the pair it would mix stays as it was.
 		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 100.0));
-		QJsonObject past = device;
-		past.insert(QStringLiteral("amount"), 2.0);
-		// Clamped to 1: the value lands on B (50). Unclamped it would overshoot to 100 + 2 * (50 - 100) = 0.
-		QVERIFY2(run(QStringLiteral("plugin.blend"), past).ok, "a finite amount above 1 is clamped, not refused");
+		QVERIFY(storeSetting(ch(1), amp, QStringLiteral("a")));
+		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 50.0));
+		QVERIFY(storeSetting(ch(1), amp, QStringLiteral("b")));
+		for (const double amount : {2.0, -0.5})
+		{
+			QJsonObject mixed = device;
+			mixed.insert(QStringLiteral("amount"), amount);
+			QCOMPARE(run(QStringLiteral("plugin.blend"), mixed).errorKind, ControlErrorKind::InvalidArgs);
+			QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 50.0);
+		}
+		// The ends of the range are taken: 1 is B, 0 is A.
+		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 75.0));
+		QJsonObject toB = device;
+		toB.insert(QStringLiteral("amount"), 1.0);
+		QVERIFY2(run(QStringLiteral("plugin.blend"), toB).ok, "amount 1 is the top of the range and is still taken");
 		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 50.0);
+		QJsonObject toA = device;
+		toA.insert(QStringLiteral("amount"), 0.0);
+		QVERIFY2(run(QStringLiteral("plugin.blend"), toA).ok, "amount 0 is the bottom of the range and is still taken");
+		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 100.0);
 	}
 };
 

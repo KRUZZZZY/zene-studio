@@ -279,13 +279,25 @@ ActivePlugin crashSuspect();
 //! place the acknowledgement is written: in an ordinary session it would be
 //! consumed by the NEXT launch, and it would hide the crash marker that launch
 //! finds.
-void acknowledge();
+//! Returns the WRITE's own result, so a caller can report the failure instead of
+//! assuming the decision was recorded: false when this session is not a safe
+//! start, and false when the file could not be written (an unwritable working
+//! directory, a full disk, or a directory occupying the name). The file's
+//! PRESENCE is the signal the next launch reads, so a caller that must be sure
+//! reads acknowledged() back as well.
+bool acknowledge();
 
 //! Clear the marker now: unlink the marker and the acknowledgement, so the next
-//! launch is a normal one, and leave safe-start mode in this session, so a
-//! project loaded after this call loads its third-party plugins. The verb for
-//! "the cause is known and fixed".
-void clear();
+//! launch is a normal one, and - when both really went - leave safe-start mode
+//! in this session, so a project loaded after this call loads its third-party
+//! plugins. The verb for "the cause is known and fixed".
+//! Returns TRUE only when both files are really gone. A file that cannot be
+//! unlinked (a read-only working directory, a path something else holds) leaves
+//! the decision exactly as it was: the marker is still the signal the next
+//! launch reads, so this session STAYS in safe-start mode and the session switch
+//! keeps the value it had. A caller told false must not report the state as
+//! cleared - the next launch is still a safe one.
+bool clear();
 
 // ---------------------------------------------------------------------------
 // the load-time predicate

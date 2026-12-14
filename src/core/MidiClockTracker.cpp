@@ -39,6 +39,19 @@ int messageIndex(MidiClockMessage message)
 	return static_cast<int>(message);
 }
 
+//! The counter slot of \a message in an array of \a slotCount counters, or
+//! \a slotCount when it has none. None is the empty monitor slot, not a MIDI
+//! message, and the byte parser really hands it over for every real-time byte
+//! outside the family (0xF9, 0xFD, 0xFE); a value outside the enum would index
+//! past the array. Both the counting side and the reporting side go through
+//! here, so they cannot disagree about which messages have a counter.
+std::size_t counterSlot(MidiClockMessage message, std::size_t slotCount) noexcept
+{
+	if (message == MidiClockMessage::None) { return slotCount; }
+	const std::size_t index = static_cast<std::size_t>(messageIndex(message));
+	return index < slotCount ? index : slotCount;
+}
+
 //! BPM of a pulse interval, from the grid: MidiClockPulsesPerQuarter pulses
 //! make a quarter note, so 60 / (24 * intervalSeconds).
 double bpmOfIntervalNs(double intervalNs)
@@ -164,7 +177,13 @@ void MidiClockTracker::pulse(quint64 timestampNs) noexcept
 void MidiClockTracker::received(MidiClockMessage message, quint32 value,
 	quint64 timestampNs) noexcept
 {
-	m_messageCounts[static_cast<std::size_t>(messageIndex(message))].fetch_add(1);
+	// A message without a counter (None, or a value outside the enum) is not
+	// counted at all: counting None would write a slot no reader can reach,
+	// because messageCount(None) answers 0.
+	const std::size_t slotCount = m_messageCounts.size();
+	const std::size_t index = counterSlot(message, slotCount);
+	if (index == slotCount) { return; }
+	m_messageCounts[index].fetch_add(1);
 	if (message == MidiClockMessage::Clock)
 	{
 		pulse(timestampNs);
@@ -195,7 +214,15 @@ void MidiClockTracker::unlock() noexcept
 
 void MidiClockTracker::update(quint64 timestampNs) noexcept
 {
-	if (!m_locked.load()) { return; }
+	// The timeout belongs to the WINDOW, not to the lock: a stream that stops
+	// after a few pulses and never locked still keeps its old timestamps in the
+	// measurement window, and the next pulse after the pause would measure
+	// across the gap - a window that reports a tempo several times too slow,
+	// whose drift check then throws the lock away a whole quarter note later
+	// than the stream's own rate would have given it. So the window is aged
+	// whether or not it locked, and only when there is one to age: after an
+	// expiry (or a reset, or a STOP) `m_windowStartNs` is back to 0.
+	if (!m_locked.load() && m_windowStartNs.load() == 0) { return; }
 	const quint64 last = m_lastPulseNs.load();
 	const quint64 ageMs = timestampNs > last ? (timestampNs - last) / 1000000 : 0;
 	if (ageMs > LockTimeoutMs) { unlock(); }
@@ -238,8 +265,12 @@ void MidiClockTracker::setDriftBoundMs(double ms) noexcept
 
 quint32 MidiClockTracker::messageCount(MidiClockMessage message) const noexcept
 {
-	if (message == MidiClockMessage::None) { return 0; }
-	return m_messageCounts[static_cast<std::size_t>(messageIndex(message))].load();
+	// The same slot rule as received(), so a message that is not counted is also
+	// not reported, and the index can never leave the array.
+	const std::size_t slotCount = m_messageCounts.size();
+	const std::size_t index = counterSlot(message, slotCount);
+	if (index == slotCount) { return 0; }
+	return m_messageCounts[index].load();
 }
 
 } // namespace lmms

@@ -125,6 +125,34 @@ QString projectWithUnparseableSetId(const QString& version)
 		"</lmms-project>\n").arg(version);
 }
 
+/*! A current project of three plain tracks that carry the schema's integer
+ *  attributes with text that is NOT a number beside text that is: one track with
+ *  none of them, one the file HID (`visible="0"`), and one whose `visible` and
+ *  `mixlink` are unreadable ("bad") while its `autolanes` is a real 1 - the shape
+ *  a corrupted or hand-edited project carries. */
+QString projectWithUnreadableTrackAttributes(const QString& version)
+{
+	return QString(
+		"<?xml version=\"1.0\"?>\n"
+		"<lmms-project version=\"%1\" type=\"song\" creator=\"LMMS\">\n"
+		"  <head/>\n"
+		"  <song>\n"
+		"    <trackcontainer type=\"song\">\n"
+		"      <track type=\"0\" name=\"Defaulted\" muted=\"0\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Hidden\" muted=\"0\" visible=\"0\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Unreadable\" muted=\"0\" visible=\"bad\""
+		" autolanes=\"1\" mixlink=\"bad\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"    </trackcontainer>\n"
+		"  </song>\n"
+		"</lmms-project>\n").arg(version);
+}
+
 } // namespace
 
 
@@ -294,6 +322,43 @@ private slots:
 		QVERIFY(!folder->isRouting());
 		QVERIFY(folder->mixerChannel() < 0);
 		QVERIFY(other->childCount() == 0);
+		removeAll(name);
+	}
+
+	//! (d2) RESET ON ABSENCE for the track's own LOOKS (cluster new-p9-488):
+	//! `color` and `trackheight` are attribute-valued rules of the same schema,
+	//! so an element that names neither - the checkpoint of a track saved before
+	//! it was coloured or resized - must take BOTH back off an object that
+	//! carries them. Otherwise one control.undo could never undo the first
+	//! colour or the first resize: the restore would keep the value it found.
+	//! The same element WITH both attributes still applies them, which is what
+	//! separates a reset from an unconditional clear.
+	void colourAndHeightResetOnAbsence()
+	{
+		const QString name = QStringLiteral("d2-looks");
+		Track* track = addTrack(Track::Type::Instrument, name);
+		QVERIFY(track != nullptr);
+		track->setColor(QColor(QStringLiteral("#3366cc")));
+		track->setHeight(96);
+		QCOMPARE(track->getHeight(), 96);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("track"));
+		element.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Instrument));
+		element.setAttribute(QStringLiteral("name"), name);
+		element.appendChild(doc.createElement(QStringLiteral("instrumenttrack")));
+		track->loadSettings(element);
+		QVERIFY2(!track->color().has_value(), "a track element with no color attribute is "
+			"uncoloured, whatever the object held before the call");
+		QCOMPARE(track->getHeight(), DEFAULT_TRACK_HEIGHT);
+
+		// The control: an element that names both still applies both.
+		element.setAttribute(QStringLiteral("color"), QStringLiteral("#cc4477"));
+		element.setAttribute(QStringLiteral("trackheight"), 72);
+		track->loadSettings(element);
+		QVERIFY(track->color().has_value());
+		QCOMPARE(track->color()->name(), QStringLiteral("#cc4477"));
+		QCOMPARE(track->getHeight(), 72);
 		removeAll(name);
 	}
 
@@ -1553,6 +1618,46 @@ private slots:
 		removeAll(name);
 	}
 
+	//! Redo runs TrackContainer::applyVisibilitySet(), which emits the signal
+	//! itself, so a redo refreshes the rows exactly once like the initial apply
+	//! and the undo (which emits by hand because it writes the flags itself).
+	void applyRedoEmitsVisibilityChanged()
+	{
+		const QString name = QStringLiteral("m-apply-redo-signal");
+		Track* member = addTrack(Track::Type::Instrument, name);
+		Track* other = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		QSignalSpy visibilitySpy(song, &TrackContainer::visibilityChanged);
+		const QString setName = QStringLiteral("ApplyRedoSignal");
+		const QString priorActive = song->activeVisibilitySet();
+		QVERIFY2(invokeCommand(QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(member)}}}),
+			qPrintable(QStringLiteral("track.visibility_set_save failed")));
+		QVERIFY2(invokeCommand(QStringLiteral("track.visibility_set_apply"),
+			QJsonObject{{QStringLiteral("name"), setName}}),
+			qPrintable(QStringLiteral("track.visibility_set_apply failed")));
+		QVERIFY2(member->isVisible() && !other->isVisible(),
+			"the apply shows the set's member and hides the track outside it");
+		QVERIFY2(invokeCommand(QStringLiteral("control.undo")),
+			qPrintable(QStringLiteral("undo failed")));
+		QVERIFY2(member->isVisible() && other->isVisible()
+			&& song->activeVisibilitySet() == priorActive,
+			"the undo restores every captured flag and the previous active name");
+
+		visibilitySpy.clear();
+		QVERIFY2(invokeCommand(QStringLiteral("control.redo")),
+			qPrintable(QStringLiteral("redo failed")));
+		// exactly one signal on the redo: the view re-lays out once, not twice and
+		// not never - this is the assertion the reported missing emit would trip
+		QCOMPARE(visibilitySpy.count(), 1);
+		QVERIFY2(member->isVisible() && !other->isVisible()
+			&& song->activeVisibilitySet() == setName,
+			"the redo leaves the applied visibility in force");
+		song->removeVisibilitySet(setName);
+		removeAll(name);
+	}
+
 	//! Redo runs TrackContainer::showAllTracks(), whose signal must refresh the
 	//! view just as the initial call and undo do.
 	void showAllRedoEmitsVisibilityChanged()
@@ -1591,6 +1696,42 @@ private slots:
 		removeAll(name);
 	}
 
+	//! (n) Text that is NOT a number takes the DECLARED DEFAULT of the schema
+	//! table, never the 0 a silent toInt() answers: 0 is a value this vocabulary
+	//! already MEANS (the file HID the track), so reading `visible="bad"` as 0 hid
+	//! a track the file never hid (cluster new-p14-347). The siblings of that read
+	//! in the same schema block are read the same way - a `mixlink` that is not an
+	//! id must not become channel 0, the master - while a numeric one still parses.
+	void unreadableAttributeTextTakesTheDeclaredDefault()
+	{
+		const QString path = m_dir.filePath(QStringLiteral("unreadable-text.mmp"));
+		writeFile(path, projectWithUnreadableTrackAttributes(projectVersion()));
+		loadProject(path);
+
+		Track* defaulted = trackNamed(QStringLiteral("Defaulted"));
+		Track* hidden = trackNamed(QStringLiteral("Hidden"));
+		Track* unreadable = trackNamed(QStringLiteral("Unreadable"));
+		QVERIFY2(defaulted != nullptr, "the fixture's default track did not load");
+		QVERIFY2(hidden != nullptr, "the fixture's hidden track did not load");
+		QVERIFY2(unreadable != nullptr, "the fixture's unreadable track did not load");
+		QVERIFY2(defaulted->isVisible(), "a track element with no visible attribute is visible");
+		QVERIFY2(!hidden->isVisible(), "visible=\"0\" is a track the file hid, and it stays hid");
+		QVERIFY2(unreadable->isVisible(),
+			"visible=\"bad\" is not the value 0: it takes the declared default (visible)");
+		QVERIFY2(unreadable->automationLanesCollapsed(), "a numeric autolanes still folds the lanes");
+		QVERIFY2(unreadable->linkedChannelId() < 0,
+			"mixlink=\"bad\" is not channel id 0: it takes the declared default (no link)");
+
+		// The re-save states the state the LOAD produced: exactly one hidden track,
+		// and no link adopted from text that named no channel.
+		const QString saved = m_dir.filePath(QStringLiteral("unreadable-text-resaved.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(saved, false));
+		const QString text = readFile(saved);
+		QVERIFY(!text.isEmpty());
+		QCOMPARE(static_cast<int>(text.count(QStringLiteral("visible=\"0\""))), 1);
+		QVERIFY2(!text.contains(QStringLiteral("mixlink")), qPrintable(text));
+	}
+
 private:
 	//! The state the visibility-set commands change: the active name, every set
 	//! with its members, and every track's visible flag. One string so a replay can
@@ -1611,6 +1752,13 @@ private:
 				+ (tracks[static_cast<size_t>(i)]->isVisible() ? QStringLiteral("=1") : QStringLiteral("=0"));
 		}
 		return state;
+	}
+
+	//! Whether the registry accepted \a op with \a args, and nothing else: the
+	//! verdict a command check reads.
+	bool invokeCommand(const QString& op, const QJsonObject& args = QJsonObject())
+	{
+		return ControlRegistry::instance()->invoke(op, args).ok;
 	}
 
 	//! The inverse the newest A16 record reports - the op and args a client reads.
@@ -1651,6 +1799,16 @@ private:
 			if (track->name() == name) { doomed.push_back(track); }
 		}
 		for (Track* track : doomed) { control::removeTrack(track); }
+	}
+
+	//! The track the song container holds under \a name, or nullptr.
+	Track* trackNamed(const QString& name)
+	{
+		for (Track* track : Engine::getSong()->tracks())
+		{
+			if (track->name() == name) { return track; }
+		}
+		return nullptr;
 	}
 
 	//! A no-op track.set_routing answers with a transaction deliberately (the comment at

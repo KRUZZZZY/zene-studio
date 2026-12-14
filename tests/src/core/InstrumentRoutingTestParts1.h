@@ -168,9 +168,9 @@ void InstrumentRoutingTest::outputBusesRouteAndDeliver() {
 	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
 	PlanarBlock block(frames);
 	silenceChannel(target.index);
-	buses.deliver(block.pointers, 4, frames, true);
+	buses.deliver(block.pointers, 4, frames, 0.0f);
 	QVERIFY(!Engine::mixer()->mixerChannel(target.index)->m_hasInput);  // muted: nothing delivered
-	buses.deliver(block.pointers, 4, frames, false);
+	buses.deliver(block.pointers, 4, frames, 1.0f);
 	const MixerChannel* channel = Engine::mixer()->mixerChannel(target.index);
 	QVERIFY(channel->m_hasInput);
 	QCOMPARE(channel->m_buffer[frames - 1][0], 0.5f);
@@ -201,11 +201,11 @@ void InstrumentRoutingTest::outputBusReroutedDelayLineStartsEmpty() {
 	std::fill(quiet.data[3].begin(), quiet.data[3].end(), 0.0f);
 
 	QVERIFY(buses.route(1, target.id));
-	buses.deliver(loud.pointers, 4, frames, false);  // the loud block now sits in the delay line
+	buses.deliver(loud.pointers, 4, frames, 1.0f);  // the loud block now sits in the delay line
 	QVERIFY(buses.route(1, -1));                     // unrouted: the line must not keep it
 	QVERIFY(buses.route(1, target.id));
 	silenceChannel(target.index);
-	buses.deliver(quiet.pointers, 4, frames, false);
+	buses.deliver(quiet.pointers, 4, frames, 1.0f);
 
 	const MixerChannel* channel = Engine::mixer()->mixerChannel(target.index);
 	QCOMPARE(channel->m_buffer[frames - 1][0], 0.0f);  // stale loud audio would emerge here
@@ -376,6 +376,15 @@ void InstrumentRoutingTest::midiPartsForgetChannelAfterClear() {
 	QCOMPARE(parts.noteOnChannel(60, 100, 0), 0);  // retriggered with no parts: the fallback channel
 	QCOMPARE(parts.channelOfKey(60, 9), 9);        // nothing remembered: key pressure keeps its channel
 	QCOMPARE(parts.noteOffChannel(60, 9), 9);      // not channel 1, where the earlier note-on of key 60 went
+}
+//! Cluster new-p18-37: a part zone reads velocity through the track's base velocity (the layer path's rule).
+void InstrumentRoutingTest::midiPartsUseTheTrackBaseVelocity() {
+	InstrumentMidiParts parts;
+	parts.zones().addZone(zoneOf(60, 127, 150, 200, 2));  // loud notes only (note volume 150..200)
+	parts.zones().addZone(zoneOf(60, 127, 0, 200, 4));
+	QCOMPARE(parts.noteOnChannel(70, 100, 0, 100), 4);  // base velocity 100: velocity 100 is volume 100, not loud
+	QCOMPARE(parts.noteOnChannel(70, 100, 0, 50), 2);   // base velocity 50: velocity 100 is volume 200
+	QCOMPARE(parts.noteOnChannel(70, 100, 0), 2);       // the default base velocity keeps volume 158
 }
 void InstrumentRoutingTest::zonesReportEveryMatch() {
 	RackZones zones;
