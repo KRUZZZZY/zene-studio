@@ -61,6 +61,12 @@ Gate, with its output in `logs/gates-1.log`:
 * `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p10-392`
   -> EXIT=0, all eight rows PASS, `RESULT: PASS`.
 
+Completion check, with its output in `logs/submit-1.log`:
+
+* `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p10-392 new-p10-392`
+  -> EXIT=0, every mechanical row PASS, `RESULT: PASS - submit`; its ASK items are the ones
+  answered in the Self-check section below.
+
 No product file was changed and no test was added: the finding is not real, so there is nothing to
 regress.
 
