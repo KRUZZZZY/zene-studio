@@ -44,8 +44,8 @@
  *
  * The subject module is modules/wasm/gain.wasm (built into WASM_MODULE_DIR):
  * stereo, out[i] = in[i] * host_get_param(0), and the render drives parameter 0
- * with 0.5 - so a correct render is 0.5 * the stimulus and a render that
- * dropped or reordered blocks is visible in the samples.
+ * with 0.5 - so a correct render is 0.5 * the stimulus and a render that dropped
+ * a block or served one twice is visible in the samples.
  */
 
 #include <QtTest>
@@ -105,16 +105,61 @@ void observeAudioEndpointEntry(void* context)
 	}
 }
 
-//! The stimulus: a rising ramp inside one block, repeated - so a block that
-//! was dropped, reordered or processed twice shows up as a displaced sample.
+//! The stimulus: a rising ramp inside every block, scaled by a per-block level,
+//! so no two blocks carry the same samples. A block that was dropped, served
+//! twice or overwritten by the one before it is then a displaced sample at every
+//! frame of the moved block. A pattern that repeats in every block cannot show
+//! that: swapping two of them leaves the samples identical, which is what the old
+//! comment here claimed was visible (the sequencing test holds this).
 std::vector<float> stimulus(std::uint32_t frames, float scale = StimulusGain)
 {
+	const std::uint32_t blocks = (frames + TestBlockFrames - 1) / TestBlockFrames;
 	std::vector<float> out(frames, 0.0f);
 	for (std::uint32_t i = 0; i < frames; ++i)
 	{
-		out[i] = scale * static_cast<float>(i % TestBlockFrames) / static_cast<float>(TestBlockFrames);
+		const std::uint32_t block = i / TestBlockFrames;
+		const std::uint32_t within = i % TestBlockFrames;
+		const float step = static_cast<float>(within + 1) / static_cast<float>(TestBlockFrames + 1);
+		const float level = static_cast<float>(block + 1) / static_cast<float>(blocks + 1);
+		out[i] = scale * step * level;
 	}
 	return out;
+}
+
+//! The WHOLE output sequence, not a stride through it: every frame of \p run must
+//! be RenderParam0 * \p input. Empty when it is; otherwise one line naming the
+//! first frame that is not, so a block that was dropped, served twice or
+//! overwritten by the one before it - a displaced sample - is reported where it
+//! happens. A sample that is not within
+//! 1e-6 of the input is reported, and that includes a NaN, which no ordered
+//! comparison accepts.
+QString firstDisplacedFrame(const OfflineRender& run, const std::vector<float>& input,
+	std::uint32_t frames)
+{
+	if (run.output.size() != frames)
+	{
+		return QStringLiteral("the render is %1 frames long, not %2")
+			.arg(static_cast<qulonglong>(run.output.size()))
+			.arg(frames);
+	}
+	for (std::uint32_t frame = 0; frame < frames; ++frame)
+	{
+		const float expected = RenderParam0 * input[frame];
+		// The negation of the comparison the stride loop asserted
+		// (`fabs(...) < 1e-6f`), never `fabs(...) >= 1e-6f`: a NaN makes both
+		// ordered comparisons false, so `>=` would report a NaN output as a
+		// match and weaken the assertion it replaced.
+		if (!(std::fabs(run.output[frame] - expected) < 1e-6f))
+		{
+			return QStringLiteral("frame %1 (block %2, offset %3) is %4, not %5")
+				.arg(frame)
+				.arg(frame / TestBlockFrames)
+				.arg(frame % TestBlockFrames)
+				.arg(run.output[frame])
+				.arg(expected);
+		}
+	}
+	return QString();
 }
 
 bool writeMemoryGrowthModule(QTemporaryFile& file)
@@ -307,6 +352,8 @@ private slots:
 	void testOfflineRenderIsDeterministicWithinTheMeasuredFloor();
 	void testComparatorDetectsADifference();
 	void testADifferentStimulusRendersDifferently();
+	void testTheFullSequenceCheckReportsASequencingFault();
+	void testTheFullSequenceCheckReportsNaNSamples();
 
 private:
 	std::string m_module;
@@ -905,18 +952,21 @@ void WasmWorkerPoolTest::testOfflineRenderIsDeterministicWithinTheMeasuredFloor(
 		QCOMPARE(run.blocks, static_cast<std::uint64_t>(expectedBlocks));
 	}
 
-	// The render itself is right: out = 0.5 * in, sample for sample. This is
-	// what stops a "deterministic" verdict from being earned by silence.
+	// The render itself is right: out = 0.5 * in, EVERY frame, not a stride
+	// through the buffer. With a stimulus that is distinct block to block, a
+	// dropped, doubled or overwritten block is a displaced sample, and the whole
+	// sequence is what makes that measurable - a stride can step over a moved
+	// block. This is also what stops a "deterministic" verdict from being earned
+	// by silence.
 	for (const OfflineRender& run : outcome.runs)
 	{
-		for (std::uint32_t i = 0; i < TestFrames; i += 97)
-		{
-			QVERIFY2(std::fabs(run.output[i] - RenderParam0 * input[i]) < 1e-6f,
-				qPrintable(QStringLiteral("frame %1 is %2, not %3")
-							   .arg(i)
-							   .arg(run.output[i])
-							   .arg(RenderParam0 * input[i])));
-		}
+		const QString mismatch = firstDisplacedFrame(run, input, TestFrames);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(mismatch));
+	}
+	for (const OfflineRender& run : outcome.control)
+	{
+		const QString mismatch = firstDisplacedFrame(run, input, TestFrames);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(mismatch));
 	}
 
 	// The verdict, with both sides measured in this call.
@@ -998,6 +1048,53 @@ void WasmWorkerPoolTest::testADifferentStimulusRendersDifferently()
 	// ... and each of them is still reproducible within its own floor.
 	QVERIFY(first.deterministic);
 	QVERIFY(second.deterministic);
+}
+
+// The sequencing fault an offline render can express: a block overwritten by the
+// one before it (a block served twice, or a module that did not advance). The
+// render itself keeps one block in flight - WasmOfflineRender.h:152-156, "a block
+// is always collected before the next is submitted, so a module's own state
+// advances in block order and no block can be reordered or dropped" - so what is
+// held here is the ORACLE and the stimulus, and it holds only while the stimulus
+// is distinct block to block: with a repeated ramp this overwrite is invisible,
+// because block 2 then carries exactly the samples it is expected to carry.
+void WasmWorkerPoolTest::testTheFullSequenceCheckReportsASequencingFault()
+{
+	const std::vector<float> input = stimulus(TestFrames);
+	OfflineRender run;
+	run.output.resize(input.size());
+	std::transform(input.begin(), input.end(), run.output.begin(),
+		[](float sample) { return RenderParam0 * sample; });
+	QVERIFY2(firstDisplacedFrame(run, input, TestFrames).isEmpty(),
+		"a correct render was reported as displaced");
+
+	// Block 2 (frames 256-511) overwritten with block 1 (frames 0-255).
+	std::copy_n(run.output.begin(), TestBlockFrames, run.output.begin() + TestBlockFrames);
+	const QString reported = firstDisplacedFrame(run, input, TestFrames);
+	QVERIFY2(reported.contains(QStringLiteral("frame 256")),
+		qPrintable(QStringLiteral("the overwritten block was reported as %1, not at frame 256")
+					   .arg(reported.isEmpty() ? QStringLiteral("a match") : reported)));
+}
+
+// The full-sequence check must reject exactly what the stride loop's assertion
+// rejected. That assertion was `fabs(out - expected) < 1e-6f`, and a NaN makes
+// every ordered comparison false: a predicate written as `fabs(...) >= 1e-6f`
+// is false for NaN too, so a NaN output would be reported as a match. The check
+// has to be the negation of the old less-than test, and this holds it there.
+void WasmWorkerPoolTest::testTheFullSequenceCheckReportsNaNSamples()
+{
+	const std::vector<float> input(static_cast<std::size_t>(TestFrames), 0.0f);
+	OfflineRender run;
+	run.output.assign(static_cast<std::size_t>(TestFrames), 0.0f);
+	QVERIFY2(firstDisplacedFrame(run, input, TestFrames).isEmpty(),
+		"a silent render of a silent input was reported as displaced");
+
+	const std::uint32_t broken = 3 * TestBlockFrames + 7;
+	run.output[broken] = std::nanf("");
+	const QString reported = firstDisplacedFrame(run, input, TestFrames);
+	QVERIFY2(!reported.isEmpty(), "a NaN output sample was accepted as matching its input");
+	QVERIFY2(reported.contains(QStringLiteral("frame 775")),
+		qPrintable(QStringLiteral("the NaN was not reported at frame 775: %1").arg(reported)));
 }
 
 } // namespace lmms::wasm
