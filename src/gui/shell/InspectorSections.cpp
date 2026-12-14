@@ -95,6 +95,14 @@ QString clipKey(const Clip* clip)
 	return QStringLiteral("clip|%1|%2").arg(pointerKey(clip)).arg(dynamic_cast<const MidiClip*>(clip) != nullptr ? 1 : 0);
 }
 
+//! Nulls @a slot when it points inside the retired @a widget (new-p23-120): a successor section is a
+//! sibling, not a descendant, so this never clears a live successor's field.
+template <typename T>
+void clearIfRetired(QPointer<T>& slot, QWidget* widget)
+{
+	if (!slot.isNull() && widget->isAncestorOf(slot)) { slot = nullptr; }
+}
+
 } // namespace
 
 void InspectorPanel::retireSection(Section& slot)
@@ -114,6 +122,9 @@ void InspectorPanel::retireSection(Section& slot)
 		m_mute = nullptr;
 		m_solo = nullptr;
 	}
+	clearIfRetired(m_channelName, widget);
+	clearIfRetired(m_clipName, widget);
+	clearIfRetired(m_noteCount, widget);
 }
 
 void InspectorPanel::placeSection(Section& slot, const QString& key, const std::function<QWidget*()>& make, int index)

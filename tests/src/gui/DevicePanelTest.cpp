@@ -1763,6 +1763,40 @@ private slots:
 		delete track;
 	}
 
+	//! new-p23-120: retireSection must clear the channel/clip QPointer caches when their ancestor
+	//! section is retired, not only when deleteLater runs. Without that, rebuild()->syncToggles()
+	//! in the same call stack (before processEvents) still writes to the retired widget.
+	void theRetiredChannelSectionIsNotSynced()
+	{
+		ShellSelection::instance()->setTrack(nullptr);
+		QCoreApplication::processEvents();
+		auto* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* mixerChannel = Engine::mixer()->mixerChannel(index);
+		const QString channel = control::channelIdOf(mixerChannel);
+		const QString before = mixerChannel->m_name;
+		InspectorPanel inspector;
+		inspector.show();
+		ShellSelection::instance()->setChannel(channel);
+		inspector.rebuild();
+		QCoreApplication::processEvents();
+		QPointer<QLineEdit> retired = childNamed<QLineEdit>(&inspector, QStringLiteral("Channel name"));
+		QVERIFY(!retired.isNull());
+		QCOMPARE(retired->text(), before);
+		retired->setText(QStringLiteral("Retired text"));
+		// Retire the channel section without a replacement, and do not process deleteLater.
+		ShellSelection::instance()->setTrack(track);
+		inspector.rebuild();
+		// Rename the channel directly and rebuild again, still before deleteLater runs.
+		mixerChannel->m_name = QStringLiteral("Renamed elsewhere");
+		inspector.rebuild();
+		QVERIFY(!retired.isNull());
+		QCOMPARE(retired->text(), QStringLiteral("Retired text"));
+		QCoreApplication::processEvents();
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
 	//! ED-016: a typed start outside the note range is refused before note.edit can see an overflowed position.
 	void theInspectorRejectsAnOverflowingSelectedNoteStart()
 	{
