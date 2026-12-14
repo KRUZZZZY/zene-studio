@@ -3325,6 +3325,7 @@ tests/src/core/ProjectRevisionRestoreStagingTest.cpp
 tests/src/core/ProjectSectionTest.cpp
 tests/src/core/ProjectStateTest.cpp
 tests/src/core/ProjectToolsTest.cpp
+tests/src/core/ProjectToolsTestParts.h
 tests/src/core/ProjectVersionTest.cpp
 tests/src/core/ProvenanceSectionTest.cpp
 tests/src/core/ProvenanceTargetTest.h

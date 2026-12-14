@@ -180,7 +180,7 @@
 #     tests/src/core/MpscQueueTest.cpp tests/src/core/NoteCurvesAcrossTest.cpp tests/src/core/NoteEditRangeTest.cpp \
 #     tests/src/core/NoteEditingCommandsTest.cpp tests/src/core/NotePlaybackTest.cpp tests/src/core/NoteShapeValidationTest.cpp \
 #     tests/src/core/NoteToolsTest.cpp tests/src/core/PortMappingCodecTest.cpp tests/src/core/ProjectMarkersTest.cpp \
-#     tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
+#     tests/src/core/ProjectToolsTestParts.h tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
 #     tests/src/core/RangeEditsTest.cpp tests/src/core/RealtimeSnapshotTest.cpp tests/src/core/RecordToolsTest.cpp \
 #     tests/src/core/RecordingPassTest.cpp tests/src/core/SampleBufferResampleTest.cpp tests/src/core/ScriptCommandBridgeTest.cpp \
 #     tests/src/core/SessionPerformTest.cpp tests/src/core/SidechainInputsTest.cpp tests/src/core/SurroundTest.cpp \
@@ -283,7 +283,7 @@
 #          tests/src/core/MpscQueueTest.cpp tests/src/core/NoteCurvesAcrossTest.cpp tests/src/core/NoteEditRangeTest.cpp \
 #          tests/src/core/NoteEditingCommandsTest.cpp tests/src/core/NotePlaybackTest.cpp tests/src/core/NoteShapeValidationTest.cpp \
 #          tests/src/core/NoteToolsTest.cpp tests/src/core/PortMappingCodecTest.cpp tests/src/core/ProjectMarkersTest.cpp \
-#          tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
+#          tests/src/core/ProjectToolsTestParts.h tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
 #          tests/src/core/RangeEditsTest.cpp tests/src/core/RealtimeSnapshotTest.cpp tests/src/core/RecordToolsTest.cpp \
 #          tests/src/core/RecordingPassTest.cpp tests/src/core/SampleBufferResampleTest.cpp tests/src/core/ScriptCommandBridgeTest.cpp \
 #          tests/src/core/SessionPerformTest.cpp tests/src/core/SidechainInputsTest.cpp tests/src/core/SurroundTest.cpp \
@@ -3126,6 +3126,7 @@ tests/src/core/ProjectRevisionRestoreStagingTest.cpp
 tests/src/core/ProjectSectionTest.cpp
 tests/src/core/ProjectStateTest.cpp
 tests/src/core/ProjectToolsTest.cpp
+tests/src/core/ProjectToolsTestParts.h
 
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-absent-socket.py tests/control-export-settings.py tests/control-freeze-commands-transcript.py tests/control-headless-no-audio-device.py tests/freeze_bounce_evidence.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_instance_diagnosis.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/render-software-tag.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-track-folder.py tests/control-retro-capture.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-detect-commands.py tests/control-session-api-proof.py ; \
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-headless-no-audio-device.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/control-export-settings.py tests/control-commands-snapshot.py tests/control-wasm-sandbox.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-retro-capture.py tests/control-clock-commands.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-detect-commands.py tests/control-session-api-proof.py ; \
