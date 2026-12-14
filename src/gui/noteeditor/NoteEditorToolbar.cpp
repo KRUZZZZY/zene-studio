@@ -529,7 +529,11 @@ void NoteEditor::zoomToSelection()
 		const int fitted = fittedRowHeight(grid, lowest, highest, height);
 		if (fitted < grid.rowHeight()) { grid.setRowHeight(fitted); }
 	}
-	grid.centreOnKey((lowest + highest) / 2);
+	const int lowRow = grid.rowOfKey(lowest);
+	const int highRow = grid.rowOfKey(highest);
+	const int centreKey = lowRow >= 0 && highRow >= 0
+		? grid.rows()[static_cast<std::size_t>((lowRow + highRow) / 2)] : (lowest + highest) / 2;
+	grid.centreOnKey(centreKey);
 	emit stateChanged();
 }
 
