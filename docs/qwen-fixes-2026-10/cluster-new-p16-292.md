@@ -38,18 +38,28 @@ Fix (`src/gui/widgets/AutomatableButton.cpp`, `include/AutomatableButton.h`):
   pending click and ends the momentary non-checkable state.
 - Siblings checked: `PixmapButton` forwards press/release to this base (its non-checkable
   `m_pressed` visual is untouched; its second release after a double-click no longer emits
-  a spurious `clicked()` because no press is pending then); `LedCheckBox` has no mouse
-  overrides and is checkable via `setLedColor`; the copy-modifier drag and middle-button
+  a spurious `clicked()` because no press is pending then), now pinned by the
+  `groupedPixmapButtonDoubleClickLeavesOneDoubleClick` case (press/release/double-click/
+  press/release leaves exactly one `doubleClicked()` and the group active);
+  `LedCheckBox` has no mouse overrides and is checkable via `setLedColor`, now pinned by
+  `standaloneLedCheckBoxTogglesOnMouseRelease`; the copy-modifier drag and middle-button
   reset branches of `mousePressEvent` are unchanged; `click()`/`nextCheckState()` keyboard
-  and accessibility paths are unchanged and still toggle the model.
+  and accessibility paths are unchanged and still toggle the model. Both new sibling
+  cases fail without the product fix (round-2 RED, test-2-red.log lines 247/277).
 
 Regression test: `tests/src/gui/AutomatableButtonMouseTest.cpp` (registered in
-`tests/CMakeLists.txt` beside `ClipMuteRepaintTest`), six cases: standalone toggles on
+`tests/CMakeLists.txt` beside `ClipMuteRepaintTest`), eight cases: standalone toggles on
 release not press with `clicked(bool)` carrying the new state; release-without-press and
 release-outside do not click; non-checkable stays momentary; grouped button activates on
 release; external model (the mixer mute/solo shape) toggles on mouse click; programmatic
-`click()` still toggles. Deterministic: `QTest::mousePress`/`mouseRelease`/`mouseClick` at
-`rect().center()` and one explicit outside point - no sleeps, timing or races.
+`click()` still toggles; grouped `PixmapButton` (which forwards press/release to this base,
+`src/gui/widgets/PixmapButton.cpp:69-93`) driven through press/release/double-click/
+press/release leaves exactly one `doubleClicked()` and the group active; standalone
+`LedCheckBox` (no mouse overrides, checkable via `setLedColor`, `src/gui/widgets/LedCheckBox.cpp:91`)
+toggles on mouse release. Deterministic: `QTest::mousePress`/`mouseRelease`/`mouseClick`/
+`mouseDClick` at `rect().center()` and one explicit outside point - no sleeps, timing or races;
+the sibling cases assert the model is still unchanged right after the press, which is exactly
+what the pre-fix press-side toggle violated.
 
 Commands and EXIT codes (logs in the run's log folder):
 - `cmake --build build --target AutomatableButtonMouseTest -j4` (build-5.log) EXIT=0
@@ -78,6 +88,24 @@ Commands and EXIT codes (logs in the run's log folder):
   `tests/src/gui/AutomatableButtonMouseTest.cpp`; `bash tests/all-sources-reproduce.sh`
   EXIT=0, "REPRODUCES", all-sources-verify-1.log) and registered in
   `tests/upstream-modifications.txt` in the follow-up commit.
+- Round 2 (r2 logs, this session; product fix 42ee585eb0 untouched, only the test
+  file and this report change): the two sibling cases above were added with
+  after-press assertions. Build of the extended test EXIT=0 (build-1.log);
+  `ctest -R AutomatableButtonMouseTest --output-on-failure` from `build/tests`
+  EXIT=0 (test-1.log). 4b: product patch from `git diff HEAD~2 HEAD` on
+  `src/gui/widgets/AutomatableButton.cpp include/AutomatableButton.h`
+  (fix.patch, DIFF_EXIT=0); `git apply -R` EXIT=0; rebuild EXIT=0 (build-2-red.log);
+  ctest EXIT=8 (test-2-red.log: 5 passed, 5 failed - the original three cases at
+  test lines 112/138/185 plus the new PixmapButton case at line 247 and the
+  LedCheckBox case at line 277); `git apply` EXIT=0; rebuild of
+  `AutomatableButtonMouseTest zene` EXIT=0 (build-3-green.log); ctest EXIT=0
+  (test-3-green.log). Related suites
+  `ctest -R 'AutomatableModelTest|AccessibilityHelperTest|AccessibilityWalkTest' --output-on-failure`
+  EXIT=0, 3/3 passed (test-4-related.log). Fresh screenshot from the rebuilt binary
+  (test-5-screenshot.log) EXIT=0, sha256
+  f763e05ef11d72b819b4b65197a25b946973cce2cec88f7b6f5ce53c1bad8391 - the opened image
+  shows the green checked "Standalone" button after the mouse release. Gates re-run
+  this session: `feature_check.py` EXIT=0, RESULT: PASS (gate-1.log).
 
 ## Self-check
 
@@ -95,11 +123,12 @@ Commands and EXIT codes (logs in the run's log folder):
   cannot double-toggle; every other entry into check-state (`click()`/Space/accessibility
   via `nextCheckState()` at `AutomatableButton.cpp:206`, the public `toggle()` slot, group
   activation via `activateButton`) funnels through the same `toggle()`/model write as
-  before. `PixmapButton` (forwards to this base; inspected, its double-click second release
-  now correctly does not click) and `LedCheckBox` (no mouse overrides) were checked;
-  copy-drag and middle-button press branches are untouched. Portability: only long-standing
-  Qt API is used - `setDown(bool)` is public in Qt 5.15 (Qt 5.15.18 docs, `down` property
-  access functions) and in the Qt 6.12 header (`qabstractbutton.h:63`); no Qt-6-only API.
+  before. `PixmapButton` and `LedCheckBox` are now covered by executed cases, not
+  inspection alone (round-2 RED/GREEN above); copy-drag and middle-button press branches
+  are untouched. Portability: only long-standing Qt API is used - `setDown(bool)` is public
+  in Qt 5.15 (Qt 5.15.18 docs, `down` property access functions) and in the Qt 6.12 header
+  (`qabstractbutton.h:63`); no Qt-6-only API. The two new test functions are CCN-clean
+  (gates PASS).
 - No collateral damage: no saved-data, project-file or model-format change - the same
   `BoolModel` is written by the same `toggle()`/`setValue` path (one journal checkpoint per
   click, as the press-toggle did before), so old projects load exactly as before and undo

@@ -27,6 +27,8 @@
 
 #include "AutomatableButton.h"
 #include "Engine.h"
+#include "LedCheckBox.h"
+#include "PixmapButton.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -219,6 +221,66 @@ private slots:
 		QCOMPARE(clickedSpy.at(0).at(0).toBool(), true);
 		button.click();
 		QCOMPARE(button.model()->value(), false);
+	}
+
+	void groupedPixmapButtonDoubleClickLeavesOneDoubleClick()
+	{
+		IntModel groupModel(0, 0, 1, nullptr, QStringLiteral("Selection"), false);
+		QWidget parent;
+		AutomatableButtonGroup group(&parent, QStringLiteral("Group"));
+		PixmapButton first(&parent, QStringLiteral("First"));
+		PixmapButton second(&parent, QStringLiteral("Second"));
+		group.addButton(&first);
+		group.addButton(&second);
+		group.setModel(&groupModel);
+		showButton(parent, first);
+		second.resize(140, 36);
+		second.show();
+		QCoreApplication::processEvents();
+
+		QCOMPARE(first.model()->value(), true);
+		QCOMPARE(second.model()->value(), false);
+
+		QSignalSpy doubleClickedSpy(&second, &PixmapButton::doubleClicked);
+		QSignalSpy clickedSpy(&second, &QPushButton::clicked);
+		QTest::mousePress(&second, Qt::LeftButton, Qt::NoModifier, centreOf(second));
+		QCOMPARE(second.model()->value(), false);
+		QCOMPARE(group.model()->value(), 0);
+		QTest::mouseRelease(&second, Qt::LeftButton, Qt::NoModifier, centreOf(second));
+		QCOMPARE(doubleClickedSpy.count(), 0);
+		QCOMPARE(group.model()->value(), 1);
+		QCOMPARE(second.model()->value(), true);
+		QCOMPARE(first.model()->value(), false);
+		QCOMPARE(clickedSpy.count(), 1);
+
+		QTest::mouseDClick(&second, Qt::LeftButton, Qt::NoModifier, centreOf(second));
+		QCOMPARE(doubleClickedSpy.count(), 1);
+		QTest::mousePress(&second, Qt::LeftButton, Qt::NoModifier, centreOf(second));
+		QCOMPARE(doubleClickedSpy.count(), 1);
+		QTest::mouseRelease(&second, Qt::LeftButton, Qt::NoModifier, centreOf(second));
+		QCOMPARE(doubleClickedSpy.count(), 1);
+		QCOMPARE(clickedSpy.count(), 2);
+		QCOMPARE(group.model()->value(), 1);
+		QCOMPARE(second.model()->value(), true);
+		QCOMPARE(first.model()->value(), false);
+	}
+
+	void standaloneLedCheckBoxTogglesOnMouseRelease()
+	{
+		QWidget parent;
+		LedCheckBox box(QStringLiteral("Solo"), &parent, QStringLiteral("Solo"));
+		showButton(parent, box);
+		QVERIFY(box.isVisible());
+
+		QCOMPARE(box.model()->value(), false);
+		QTest::mousePress(&box, Qt::LeftButton, Qt::NoModifier, centreOf(box));
+		QCOMPARE(box.model()->value(), false);
+		QTest::mouseRelease(&box, Qt::LeftButton, Qt::NoModifier, centreOf(box));
+		QCOMPARE(box.model()->value(), true);
+		QVERIFY(checkedProperty(box));
+
+		QTest::mouseClick(&box, Qt::LeftButton, Qt::NoModifier, centreOf(box));
+		QCOMPARE(box.model()->value(), false);
 	}
 };
 
