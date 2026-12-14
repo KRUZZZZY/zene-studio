@@ -2948,6 +2948,7 @@ tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserPreviewWindowTest.cpp
 tests/src/core/BrowserTempoKeyTest.cpp
 tests/src/core/BrowserTestSupport.h
+tests/src/core/BrowserThumbnailReplacementTest.cpp
 tests/src/core/CapturePublisherTest.cpp
 tests/src/core/ChordDetectTest.cpp
 tests/src/core/ChordProgressionTest.cpp

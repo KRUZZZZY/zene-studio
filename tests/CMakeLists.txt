@@ -1246,6 +1246,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MasteringSequenceTest.cpp
 	# 0.5.0 L11 (W3): a clip into the library, the index and similar sounds, thumbnails, the matched preview, history.
 	src/core/LibraryBrowserTest.cpp
+	# Cluster new-p17-273: a same-size, restored-mtime replacement must not serve the old thumbnail.
+	src/core/BrowserThumbnailReplacementTest.cpp
 	# Cluster 102: browser.preview decodes only its 30-second window, not the whole file first.
 	src/core/BrowserPreviewWindowTest.cpp
 	# Q050-183.1: audio.device_list's running-backend fields; audio.test_tone reaches the master output, stops, and leaves the project alone.
