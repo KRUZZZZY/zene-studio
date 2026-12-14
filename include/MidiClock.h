@@ -320,15 +320,18 @@ public:
 	 *  before-state named no port, unsubscribe the one the call subscribed, so
 	 *  control.undo restores the SUBSCRIPTION and not only the flag. */
 	void restoreMaster(bool enabled, const QString& port);
-	//! True when an output port exists AND it is subscribed to a client port.
+	/*! True when the clock's client has an output DEVICE and its output port exists and is subscribed to a client
+	 *  port - or, on a raw client that has a device, is simply enabled. FALSE on a client with no device at all (the
+	 *  dummy, `MidiClient::hasOutputDevice()` false): there no byte can leave the machine whatever the port says, and
+	 *  a subscribed name does not change that (cluster new-p10-241). */
 	bool masterPortReady() const;
 	/*! Why \a port cannot be this clock's master destination, empty when it can be one. A client that NAMES
 	 *  its output destinations (every sequencer client: `midi.device_list`'s `outputs`) must offer it,
 	 *  because a name it does not offer is a name nothing subscribes to - the master would then report
-	 *  success while sending nowhere. A RAW client (ALSA Raw-MIDI, JACK, OSS, sndio, the dummy) has ONE
-	 *  device and no destination ports to name, so any name is accepted there: that is the rule
-	 *  masterPortReady() already applies to a raw port, and a name is configuration memory a recorded undo
-	 *  step replays. Control thread. */
+	 *  success while sending nowhere. A client that names no destinations - the raw device clients (ALSA Raw-MIDI,
+	 *  JACK, OSS, sndio) and the dummy, which has no device - accepts any name: it is configuration memory a recorded
+	 *  undo step replays, and whether output is possible at all is a separate question that masterPortReady() answers.
+	 *  Control thread. */
 	QString masterPortProblem(const QString& port) const;
 	//! 1000 * framesPerPeriod / sampleRate: the largest delay between the tick
 	//! a pulse belongs to and the pulse. The master's ONLY timing granularity,

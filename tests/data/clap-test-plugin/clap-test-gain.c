@@ -639,6 +639,8 @@ static bool gain_activate(const clap_plugin_t* plugin, double sample_rate, uint3
 	uint32_t max_frames_count)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
+	/* cluster new-p17-248: CLAP_TEST_GAIN_REFUSE_ACTIVATE makes activate() refuse, so a host's prepare fails after a good load. */
+	if (getenv("CLAP_TEST_GAIN_REFUSE_ACTIVATE") != NULL) { return false; }
 	(void)sample_rate;
 	(void)min_frames_count;
 	/* The host tells the plug-in the largest block it will ever be asked for.

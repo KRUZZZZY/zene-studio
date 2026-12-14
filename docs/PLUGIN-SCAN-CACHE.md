@@ -128,8 +128,9 @@ Shape:
    candidate set, counted, and remembered in `ScanStats.quarantinedPaths` /
    `quarantinedReasons` — the "what did you skip and why" report;
 4. **planning pass**: each remaining file is either *loaded* (no record, a changed record, or a
-   record that cannot be rebuilt faithfully), *served from the cache*, or *skipped* (remembered as
-   `not-a-plugin` / `load-failed`);
+   record that cannot be rebuilt faithfully, or a remembered `load-failed`: its cause, such as a
+   missing dependency, can be fixed without changing the file's fingerprint), *served from the
+   cache*, or *skipped* (remembered as `not-a-plugin`);
 5. the cheap pre-load pass (still there, unchanged in shape) covers only the files this run loads;
 6. the resolve loop: cache-served entries get a rebuilt descriptor and a `QLibrary` that is
    **pointed at the file but not loaded**; everything else takes the original code path verbatim and

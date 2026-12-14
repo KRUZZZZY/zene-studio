@@ -91,6 +91,16 @@ In the Windows port (which no Zene target compiles off Windows):
   scanned.
   Regression test: tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp (host Windows
   IP Helper stand-in in tests/src/core/win32-iphlpapi-host/).
+- link/include/ableton/platforms/windows/ScanIpIfAddrs.hpp: the scan added every IPv4
+  address the API reported, including the addresses of an adapter that is not operational.
+  An unplugged cable, a disabled NIC or a VPN that is down keeps its configured address,
+  and Link discovery then tried to use that stale address. The scan is documented as
+  covering the active interfaces and the posix port skips the same ones (IFF_RUNNING), so
+  an adapter whose OperStatus is not IfOperStatusUp now contributes nothing, while the
+  IPv6 pass needs no test of its own (a name only enters its map from the filtered pass).
+  Regression test: tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp, cases
+  anAdapterThatIsDownIsSkipped, onlyTheOperationalAdaptersAddressesAreReported,
+  aNonOperationalAdapterDoesNotHideTheAdaptersAfterIt, everyNonOperationalStateIsSkipped.
 Those four files therefore differ from their MANIFEST.tsv blobs, which still record
 upstream. Every other file is a byte-identical copy.
 The configuration upstream's CMake applies
