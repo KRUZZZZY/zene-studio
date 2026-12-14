@@ -187,3 +187,68 @@ void RevisionTimelineTest::anAutosaveOfTheSameProjectReachedThroughASymlinkIsLis
 		QStringLiteral("autosave")).isEmpty());
 }
 #endif
+void RevisionTimelineTest::gitReportKeepsRepositoryApartFromHistory() {
+	// BUG 7 (cluster new-p12-202): after a `git log` that RAN, the report took
+	// `in_repository` from whether the log LISTED anything. A project the
+	// repository does not track makes `git log -- <path>` exit 0 with no output
+	// (measured), so a project that IS in a repository was reported as
+	// `in_repository: false` while the report's own reason said the file was in
+	// a repository. Repository membership and history are two answers.
+	const QString repo = path(QStringLiteral("untracked-repo"));
+	QVERIFY(QDir().mkpath(repo));
+	QVERIFY(writeBytes(repo + QStringLiteral("/other.mmp"), documentWith(1)));
+	commitFileInFreshRepository(repo, QStringLiteral("other.mmp"));
+	const QString project = repo + QStringLiteral("/untracked.mmp");
+	QVERIFY(writeBytes(project, documentWith(2)));
+
+	const QJsonObject report = gitReportOf(project, recoveryFile());
+	QVERIFY2(report.value(QStringLiteral("in_repository")).toBool(), qPrintable(gitReasonOf(report)));
+	QCOMPARE(report.value(QStringLiteral("listed")).toInt(), 0);
+	QVERIFY2(gitReasonOf(report).contains(QStringLiteral("no commit names it")),
+		qPrintable(gitReasonOf(report)));
+}
+void RevisionTimelineTest::theRegistryReportsTheRepositoryOfAnUntrackedProject() {
+	// The same report through `revisions.list`, dispatched the way a socket
+	// client dispatches it: a reply must not carry `in_repository: false` for a
+	// project that lives in a repository.
+	const QString repo = path(QStringLiteral("registry-repo"));
+	QVERIFY(QDir().mkpath(repo));
+	QVERIFY(writeBytes(repo + QStringLiteral("/other.mmp"), documentWith(1)));
+	commitFileInFreshRepository(repo, QStringLiteral("other.mmp"));
+	const QString project = repo + QStringLiteral("/untracked.mmp");
+	QVERIFY(writeBytes(project, documentWith(2)));
+
+	const QJsonObject git = gitReportThroughTheRegistry(project);
+	QVERIFY2(git.value(QStringLiteral("in_repository")).toBool(), qPrintable(gitReasonOf(git)));
+	QCOMPARE(git.value(QStringLiteral("listed")).toInt(), 0);
+}
+void RevisionTimelineTest::gitReportOfAnUnbornRepositoryStillNamesTheRepository() {
+	// The FAILURE half of the same question: a repository with no commits yet
+	// makes `git log` exit non-zero, so the answer cannot come from the log at
+	// all - git has to be asked whether the directory is a work tree. The
+	// report's own reason must not then call it "not a repository".
+	const QString repo = path(QStringLiteral("unborn-repo"));
+	QVERIFY(QDir().mkpath(repo));
+	runGitIn(repo, {QStringLiteral("init"), QStringLiteral("--quiet")});
+	const QString project = repo + QStringLiteral("/unborn.mmp");
+	QVERIFY(writeBytes(project, documentWith(1)));
+
+	const QJsonObject report = gitReportOf(project, recoveryFile());
+	QVERIFY2(report.value(QStringLiteral("in_repository")).toBool(), qPrintable(gitReasonOf(report)));
+	QVERIFY2(!gitReasonOf(report).contains(QStringLiteral("not a repository")),
+		qPrintable(gitReasonOf(report)));
+}
+void RevisionTimelineTest::aDirectoryOutsideAnyRepositoryIsNotReportedAsOne() {
+	// The negative control: the expected answer is read from git itself, so a
+	// directory that is not a work tree is held against git's own word rather
+	// than against an assumption about where the temp directory lives.
+	const QString plain = path(QStringLiteral("plain-dir"));
+	QVERIFY(QDir().mkpath(plain));
+	const QString project = plain + QStringLiteral("/song.mmp");
+	QVERIFY(writeBytes(project, documentWith(1)));
+	const bool gitSaysRepository = gitOutputIn(plain, {QStringLiteral("rev-parse"),
+		QStringLiteral("--is-inside-work-tree")}).trimmed() == QByteArrayLiteral("true");
+
+	const QJsonObject report = gitReportOf(project, recoveryFile());
+	QCOMPARE(report.value(QStringLiteral("in_repository")).toBool(), gitSaysRepository);
+}
