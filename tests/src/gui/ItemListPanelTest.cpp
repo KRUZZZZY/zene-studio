@@ -298,6 +298,65 @@ private slots:
 		QVERIFY(multipleSelectionAvailable);
 	}
 
+	// cluster new-p9-207: a clip deleted and recreated at the same address with the same displayed properties
+	// reproduces the clips list's display signature, so look() must still refresh its QPointer cache (and emit
+	// changed) rather than keep the nulled pointer. The new clip is made by deleting the old one and creating
+	// its replacement with no allocation in between, so the allocator hands back the freed chunk; the look()
+	// that follows is forced synchronously by a no-op edit of a different clip through the source (runAndLook).
+	void aRecreatedClipAtTheSameAddressIsRefreshed()
+	{
+		constexpr int targetPosition = 384;
+		constexpr int targetLength = 96;
+		Clip* target = m_track->createClip(TimePos(targetPosition));
+		QVERIFY(target != nullptr);
+		target->setName(QStringLiteral("RecreatedTarget"));
+		target->changeLength(TimePos(targetLength));
+		const quintptr address = reinterpret_cast<quintptr>(target);
+		QObject owner;
+		ItemListSource* source = itemlists::clips(&owner);
+		QVERIFY(source != nullptr);
+		const int targetRow = clipsRowForId(source, control::clipIdOf(target));
+		const int otherRow = clipsRowForId(source, control::clipIdOf(m_clip));
+		QVERIFY(targetRow >= 0);
+		QVERIFY(otherRow >= 0);
+		const int otherStart = source->value(otherRow, 2);
+
+		Clip* recreated = replaceClip(target);
+		for (int attempt = 0; attempt < 8 && reinterpret_cast<quintptr>(recreated) != address; ++attempt)
+		{
+			recreated = replaceClip(recreated);
+		}
+		QVERIFY(recreated != nullptr);
+		const quintptr recreatedAddress = reinterpret_cast<quintptr>(recreated);
+		const bool reused = recreatedAddress == address;
+		recreated->setName(QStringLiteral("RecreatedTarget"));
+		recreated->changeLength(TimePos(targetLength));
+
+		source->setValue(otherRow, 2, otherStart);
+
+		const QString recreatedId = control::clipIdOf(recreated);
+		QString shownId;
+		QString shownName;
+		int shownStart = -1;
+		int shownLength = -1;
+		if (targetRow >= 0 && targetRow < source->rowCount())
+		{
+			shownId = source->rowId(targetRow);
+			shownName = source->text(targetRow, 1);
+			shownStart = source->value(targetRow, 2);
+			shownLength = source->value(targetRow, 3);
+		}
+		m_track->removeClip(recreated);
+		delete recreated;
+		qDebug() << "new-p9-207 clip addresses: original" << address << "recreated" << recreatedAddress
+			<< "reused" << reused;
+		QVERIFY2(reused, "the recreated clip did not land at the freed clip's address, so this regression cannot run");
+		QCOMPARE(shownId, recreatedId);
+		QCOMPARE(shownName, QStringLiteral("RecreatedTarget"));
+		QCOMPARE(shownStart, targetPosition);
+		QCOMPARE(shownLength, targetLength);
+	}
+
 	void insertRefusesOneTickCompSegment()
 	{
 		const QString track = invoke(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
@@ -644,6 +703,26 @@ private slots:
 	}
 
 private:
+	//! The row @a source shows for clip @a id, or -1.
+	int clipsRowForId(ItemListSource* source, const QString& id) const
+	{
+		for (int row = 0; row < source->rowCount(); ++row)
+		{
+			if (source->rowId(row) == id) { return row; }
+		}
+		return -1;
+	}
+
+	//! Delete @a clip and immediately create its replacement at the same start, with nothing allocated between
+	//! the free and the new MidiClip, so the new clip reuses the freed chunk's address.
+	Clip* replaceClip(Clip* clip)
+	{
+		const int start = clip->startPosition().getTicks();
+		m_track->removeClip(clip);
+		delete clip;
+		return m_track->createClip(TimePos(start));
+	}
+
 	QTemporaryDir m_home;
 	InstrumentTrack* m_track = nullptr;
 	MidiClip* m_clip = nullptr;

@@ -42,6 +42,7 @@
 #include <QToolButton>
 
 #include "AccessibleWidgets.h"
+#include "Clip.h"
 #include "CompSwipeStrip.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -53,8 +54,10 @@
 #include "Mixer.h"
 #include "NoteCanvas.h"
 #include "NoteEditor.h"
+#include "Song.h"
 #include "SongEditor.h"
 #include "TakeLanesPanel.h"
+#include "Track.h"
 #include "XyPad.h"
 
 using namespace lmms;
@@ -138,6 +141,56 @@ void clickListRow(ItemListPanel* panel, int row, Qt::KeyboardModifiers modifiers
 	QTableView* table = panel->table();
 	const QModelIndex index = table->model()->index(row, 0);
 	QTest::mouseClick(table->viewport(), Qt::LeftButton, modifiers, table->visualRect(index).center());
+}
+
+//! The track whose control id is @a id, or nullptr.
+Track* trackById(const QString& id)
+{
+	for (Track* track : Engine::getSong()->tracks())
+	{
+		if (control::trackIdOf(track) == id) { return track; }
+	}
+	return nullptr;
+}
+
+//! The row @a source shows for clip @a id, or -1.
+int clipsRowForId(ItemListSource* source, const QString& id)
+{
+	for (int row = 0; row < source->rowCount(); ++row)
+	{
+		if (source->rowId(row) == id) { return row; }
+	}
+	return -1;
+}
+
+//! Delete @a clip and immediately create its replacement at the same start, with nothing allocated between
+//! the free and the new MidiClip, so the new clip reuses the freed chunk's address.
+Clip* replaceClipOnTrack(Track* track, Clip* clip)
+{
+	const int start = clip->startPosition().getTicks();
+	track->removeClip(clip);
+	delete clip;
+	return track->createClip(TimePos(start));
+}
+
+//! Remove @a clip from @a track and delete it.
+void discardClip(Track* track, Clip* clip)
+{
+	track->removeClip(clip);
+	delete clip;
+}
+
+//! The cell @a panel's model shows at @a row / @a column.
+QString listCell(ItemListPanel* panel, int row, int column)
+{
+	return panel->table()->model()->index(row, column).data().toString();
+}
+
+//! Type @a text into @a panel's cell at @a row / @a column, as the table's editor does.
+bool editListCell(ItemListPanel* panel, int row, int column, const QString& text)
+{
+	QAbstractItemModel* model = panel->table()->model();
+	return model->setData(model->index(row, column), text, Qt::EditRole);
 }
 
 //! The rows @a panel's list shows as selected, in row order.
@@ -243,6 +296,90 @@ private slots:
 		SongEditorWindow* window = getGUI()->songEditor();
 		QVERIFY(window != nullptr);
 		clickOpensAndCloses(window, window->m_editor, QStringLiteral("clips"));
+	}
+
+	// cluster new-p9-207: the arranger's clips list shows a clip that was deleted and recreated at the same
+	// address with the same properties (its look() cache must not keep the nulled QPointer), driven through
+	// the arranger's List button, the list's own cells and the window.screenshot capture.
+	void theClipsListShowsARecreatedClipAtTheSameAddress()
+	{
+		SongEditorWindow* window = getGUI()->songEditor();
+		QVERIFY(window != nullptr);
+		const QString trackId = invoke(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!trackId.isEmpty());
+		Track* track = trackById(trackId);
+		QVERIFY(track != nullptr);
+		Clip* other = track->createClip(TimePos(0));
+		Clip* target = track->createClip(TimePos(384));
+		QVERIFY(other != nullptr);
+		QVERIFY(target != nullptr);
+		other->setName(QStringLiteral("OtherClip"));
+		other->changeLength(TimePos(192));
+		target->setName(QStringLiteral("Recreated"));
+		target->changeLength(TimePos(96));
+		const quintptr address = reinterpret_cast<quintptr>(target);
+		QToolButton* button = listButton(window, QStringLiteral("clips"));
+		QVERIFY(button != nullptr);
+		button->click();
+		ItemListPanel* panel = ItemListPanel::find(window->m_editor, QStringLiteral("clips"));
+		QVERIFY(panel != nullptr);
+		QVERIFY(panel->isVisible());
+		const int targetRow = clipsRowForId(panel->source(), control::clipIdOf(target));
+		const int otherRow = clipsRowForId(panel->source(), control::clipIdOf(other));
+		QVERIFY(targetRow >= 0);
+		QVERIFY(otherRow >= 0);
+		QCOMPARE(listCell(panel, targetRow, 1), QStringLiteral("Recreated"));
+
+		Clip* recreated = replaceClipOnTrack(track, target);
+		for (int attempt = 0; attempt < 8 && reinterpret_cast<quintptr>(recreated) != address; ++attempt)
+		{
+			recreated = replaceClipOnTrack(track, recreated);
+		}
+		QVERIFY(recreated != nullptr);
+		const bool reused = reinterpret_cast<quintptr>(recreated) == address;
+		recreated->setName(QStringLiteral("Recreated"));
+		recreated->changeLength(TimePos(96));
+
+		const bool edited = editListCell(panel, otherRow, 2, listCell(panel, otherRow, 2));
+		const bool shown = QTest::qWaitFor([panel, targetRow] {
+			return targetRow >= 0 && targetRow < panel->source()->rowCount()
+				&& listCell(panel, targetRow, 1) == QStringLiteral("Recreated");
+		});
+		const QString recreatedId = control::clipIdOf(recreated);
+		QString shownId;
+		if (targetRow >= 0 && targetRow < panel->source()->rowCount()) { shownId = panel->source()->rowId(targetRow); }
+		const int panelWidth = panel->width();
+		const int panelHeight = panel->height();
+		panel->raise();
+		panel->activateWindow();
+		const bool active = QTest::qWaitFor([panel] { return QApplication::activeWindow() == panel; });
+		const QString path = QDir(QCoreApplication::applicationDirPath())
+			.absoluteFilePath(QStringLiteral("zene-clips-list-recreated-clip.png"));
+		QFile::remove(path);
+		int shotWidth = 0;
+		int shotHeight = 0;
+		bool shotOk = false;
+		if (active)
+		{
+			const ControlResult shot = invoke(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path},
+				{QStringLiteral("window"), QStringLiteral("active")}});
+			shotOk = shot.ok && QFileInfo::exists(path);
+			shotWidth = shot.result.value(QStringLiteral("width")).toInt();
+			shotHeight = shot.result.value(QStringLiteral("height")).toInt();
+		}
+		button->click();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		discardClip(track, recreated);
+		discardClip(track, other);
+
+		QVERIFY2(reused, "the recreated clip did not reuse the freed clip's address, so this regression cannot run");
+		QVERIFY(edited);
+		QVERIFY2(shown, "the clips list did not show the recreated clip");
+		QCOMPARE(shownId, recreatedId);
+		QVERIFY2(shotOk, "the clips list window was not captured");
+		QCOMPARE(shotWidth, panelWidth);
+		QCOMPARE(shotHeight, panelHeight);
 	}
 
 	void theXyPadListsItsAxes()
