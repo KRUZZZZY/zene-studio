@@ -247,7 +247,8 @@ void recordFinalRecur(const QJsonObject& entry, const Note* note, int index, Fin
 //! combined pair on every such row makes each row leave the same final pattern, in any order.
 //! A batch that sets no mask row keeps the note's mask (cut to its new pattern by
 //! conditionsAfter, as a lone recur_length row always has), so clearing the length still clears it.
-bool finalizeRecurs(std::vector<Edit>* edits, const FinalNoteRecurs& recurrences, ControlResult* error)
+//! The recurrence left invalid by a mask row under a zero combined length, earliest mask row first.
+const FinalNoteRecur* firstInvalidRecur(const FinalNoteRecurs& recurrences)
 {
 	const FinalNoteRecur* firstInvalid = nullptr;
 	for (const auto& entry : recurrences)
@@ -259,12 +260,12 @@ bool finalizeRecurs(std::vector<Edit>* edits, const FinalNoteRecurs& recurrences
 			firstInvalid = &recur;
 		}
 	}
-	if (firstInvalid != nullptr)
-	{
-		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-			QStringLiteral("edits[%1].recur_mask needs a recur_length").arg(firstInvalid->maskIndex));
-		return false;
-	}
+	return firstInvalid;
+}
+
+//! Write each note's combined recurrence pair into every one of its recurrence-bearing rows.
+void applyCombinedRecurs(std::vector<Edit>* edits, const FinalNoteRecurs& recurrences)
+{
 	for (Edit& edit : *edits)
 	{
 		if (!edit.values.contains(QStringLiteral("recur_length")) && !edit.values.contains(QStringLiteral("recur_mask"))) { continue; }
@@ -272,6 +273,18 @@ bool finalizeRecurs(std::vector<Edit>* edits, const FinalNoteRecurs& recurrences
 		edit.values.insert(QStringLiteral("recur_length"), recur.recurLength);
 		edit.values.insert(QStringLiteral("recur_mask"), recur.recurMask);
 	}
+}
+
+bool finalizeRecurs(std::vector<Edit>* edits, const FinalNoteRecurs& recurrences, ControlResult* error)
+{
+	const FinalNoteRecur* firstInvalid = firstInvalidRecur(recurrences);
+	if (firstInvalid != nullptr)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("edits[%1].recur_mask needs a recur_length").arg(firstInvalid->maskIndex));
+		return false;
+	}
+	applyCombinedRecurs(edits, recurrences);
 	return true;
 }
 
