@@ -147,27 +147,133 @@ bool SessionScheduler::applySlotContent( const SessionSlotContent& content ) noe
 }
 
 
+namespace
+{
+
+// One refused cell in ONE atomic word (3537), bit 63 down:
+//   valid(1) | track(15) | scene(16) | pattern(32)
+// Zero is an empty slot, so cell (0,0) is representable (its valid bit is
+// set) and a reader gets a consistent track/scene/pattern from one load.
+constexpr std::uint64_t RefusedValid = std::uint64_t( 1 ) << 63;
+constexpr std::uint64_t RefusedCellMask = 0xffffffff00000000ull; // valid + track + scene
+
+using RefusedSlots = std::array<std::atomic<std::uint64_t>, SessionScheduler::MaxRefusedContentCells>;
+using RefusedStamps = std::array<std::uint32_t, SessionScheduler::MaxRefusedContentCells>;
+
+
+bool packRefusedCell( const SessionSlotContent& content, std::uint64_t& packed ) noexcept
+{
+	if( static_cast<unsigned>( content.track ) > 0x7fffu || static_cast<unsigned>( content.scene ) > 0xffffu )
+	{
+		return false; // cannot be named; still counted in droppedCommands()
+	}
+	packed = RefusedValid | ( std::uint64_t( content.track ) << 48 ) | ( std::uint64_t( content.scene ) << 32 )
+		| std::uint64_t( static_cast<std::uint32_t>( content.patternId ) );
+	return true;
+}
+
+
+// The slot a refusal writes: the cell's own slot, else the first empty one,
+// else the one refused longest ago (smallest stamp). Audio thread only.
+std::size_t pickRefusedSlot( const RefusedSlots& table, const RefusedStamps& stamps, std::uint64_t packed ) noexcept
+{
+	std::size_t empty = table.size();
+	std::size_t stalest = 0;
+	for( std::size_t i = 0; i < table.size(); ++i )
+	{
+		const std::uint64_t value = table[i].load( std::memory_order_relaxed );
+		if( ( value & RefusedCellMask ) == ( packed & RefusedCellMask ) )
+		{
+			return i;
+		}
+		if( value == 0 && empty == table.size() )
+		{
+			empty = i;
+		}
+		if( stamps[i] < stamps[stalest] )
+		{
+			stalest = i;
+		}
+	}
+	return empty < table.size() ? empty : stalest;
+}
+
+} // namespace
+
+
 void SessionScheduler::noteRefusedContentCell( const SessionSlotContent& content ) noexcept
 {
-	(void) content; // stub: recording lands in the next commit (3537)
+	// Audio thread, from applyCommand's Content branch (3537). Bounded scans
+	// and one release store into fixed storage: no allocation, no lock, no log.
+	// A cell refused twice keeps one slot and its newest pattern.
+	std::uint64_t packed = 0;
+	if( !packRefusedCell( content, packed ) )
+	{
+		return;
+	}
+	const std::size_t slot = pickRefusedSlot( m_refusedContent, m_refusedStamp, packed );
+	m_refusedStamp[slot] = ++m_refusedClock;
+	m_refusedContent[slot].store( packed, std::memory_order_release );
 }
 
 
 void SessionScheduler::noteContentInstalled( const SessionSlotContent& content ) noexcept
 {
-	(void) content; // stub (3537)
+	// Audio thread (3537): a successful install - a first entry, a replacement,
+	// or an empty publish that takes no entry - means the cell is published
+	// now, so any refusal recorded for it is stale. Emptying the slot is one
+	// store; there is no count or order to repair.
+	std::uint64_t packed = 0;
+	if( !packRefusedCell( content, packed ) )
+	{
+		return;
+	}
+	for( std::size_t i = 0; i < m_refusedContent.size(); ++i )
+	{
+		if( ( m_refusedContent[i].load( std::memory_order_relaxed ) & RefusedCellMask ) == ( packed & RefusedCellMask ) )
+		{
+			m_refusedContent[i].store( 0, std::memory_order_release );
+			m_refusedStamp[i] = 0;
+		}
+	}
 }
 
 
 void SessionScheduler::clearRefusedContentCells() noexcept
 {
-	// stub (3537)
+	// Audio thread (3537), beside m_slotContent.clear() in consumeResetRequest:
+	// a project change starts a fresh grid, so last project's refusals must
+	// not name cells of the next one.
+	for( std::size_t i = 0; i < m_refusedContent.size(); ++i )
+	{
+		m_refusedContent[i].store( 0, std::memory_order_release );
+		m_refusedStamp[i] = 0;
+	}
+	m_refusedClock = 0;
 }
 
 
 QList<SessionScheduler::RefusedContentCell> SessionScheduler::refusedContentCells() const noexcept
 {
-	return {}; // stub (3537)
+	// Model thread (3537): scans every slot, in slot-index order, with one
+	// acquire load each. A slot is one word, so the track, scene and pattern
+	// of an entry always belong together; a refusal landing mid-scan is seen
+	// or not, never half-seen. There is no shared count to race on.
+	QList<RefusedContentCell> refused;
+	for( const std::atomic<std::uint64_t>& slot : m_refusedContent )
+	{
+		const std::uint64_t value = slot.load( std::memory_order_acquire );
+		if( ( value & RefusedValid ) == 0 )
+		{
+			continue;
+		}
+		RefusedContentCell entry;
+		entry.track = static_cast<int>( ( value >> 48 ) & 0x7fffu );
+		entry.scene = static_cast<int>( ( value >> 32 ) & 0xffffu );
+		entry.patternId = static_cast<int>( static_cast<std::int32_t>( static_cast<std::uint32_t>( value ) ) );
+		refused.append( entry );
+	}
+	return refused;
 }
 
 

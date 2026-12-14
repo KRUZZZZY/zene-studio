@@ -377,7 +377,7 @@ void SessionScheduler::applyCommand( const Command& command, const SessionClockC
 		// path (#597). Touches no launch state. Counted like a dropped press
 		// when the fixed table has no free entry, so a cell that was queued
 		// but never installed cannot be mistaken for a published one - and
-		// named in the refused ring (3537), because the count alone cannot
+		// named in the refused-cell slots (3537), because the count alone cannot
 		// say WHICH cell was not published. A successful install (including
 		// a replacement or an empty publish) clears any earlier refusal of
 		// the same cell: it is published now.
