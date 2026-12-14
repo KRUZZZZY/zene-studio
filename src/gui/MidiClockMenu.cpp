@@ -178,6 +178,14 @@ void rebuildSourceItems(const ClockItems& items)
 	for (QAction* item : items.source->actions())
 	{
 		items.source->removeAction(item);
+		// Detach synchronously, not only at deferred deletion: until the event
+		// loop reaps them they would otherwise stay in the exclusive group (and
+		// as children of the submenu), so a rebuild before that turn leaves
+		// stale checked entries competing with the live ones. Reparenting to
+		// nullptr means destroying the submenu cannot delete them early either;
+		// deleteLater still reaps them on the next turn.
+		items.sources->removeAction(item);
+		item->setParent(nullptr);
 		item->deleteLater();
 	}
 	addSourceItem(items, QString(), QMenu::tr("Any Input"), chosen);

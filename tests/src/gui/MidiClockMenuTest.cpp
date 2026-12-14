@@ -33,10 +33,14 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QActionGroup>
+#include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
+#include <QPointer>
 #include <QTemporaryDir>
 
 #include <functional>
@@ -83,6 +87,12 @@ QMenu* sourceMenu(QMenu* clock)
 {
 	QAction* entry = item(clock, QStringLiteral("Clock Source"));
 	return entry != nullptr ? entry->menu() : nullptr;
+}
+
+//! The exclusive QActionGroup holding the Clock Source entries of \a source, or nullptr.
+QActionGroup* sourceGroup(QMenu* source)
+{
+	return source != nullptr ? source->findChild<QActionGroup*>() : nullptr;
 }
 
 //! A clock-source name the follower can hold, exactly at its capacity: the
@@ -480,6 +490,50 @@ private slots:
 		QVERIFY2(!refused.ok, "the withheld name must be one clock.slave_set refuses");
 		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(clockPart("slave").value(QStringLiteral("source_port")).toString(), holdable);
+	}
+
+	//! cluster new-p21-243: a rebuild must retire the old entries SYNCHRONOUSLY from the
+	//! submenu, from the exclusive group and from the submenu's child list. Deferred
+	//! deletion alone leaves them in items.sources (and as children of the menu) until
+	//! the event loop turns, so a second rebuild before that turn accumulates stale
+	//! checked entries in the group. No event loop turn happens between the rebuilds
+	//! below - that absence is the point, not a timing race.
+	void rebuildRetiresOldSourceActionsSynchronously()
+	{
+		DeviceListReply devices({QStringLiteral("PortA")});
+		QVERIFY2(devices.installed(), "midi.device_list is not registered");
+		QMenu parent;
+		QMenu* clock = addMidiClockMenu(&parent);
+		QMenu* source = sourceMenu(clock);
+		QVERIFY(source != nullptr);
+		QActionGroup* group = sourceGroup(source);
+		QVERIFY(group != nullptr);
+		QCOMPARE(source->actions().size(), 2);   // "Any Input" and PortA
+		QCOMPARE(group->actions().size(), 2);
+		QList<QPointer<QAction>> retired;
+		for (QAction* action : source->actions()) { retired.append(action); }
+
+		// Two rebuilds, exactly as opening Clock Source twice runs rebuildSourceItems,
+		// but with no processEvents in between to honour the pending deleteLaters.
+		emit source->aboutToShow();
+		emit source->aboutToShow();
+
+		QCOMPARE(source->actions().size(), 2);
+		QCOMPARE(group->actions().size(), 2);
+		for (const QPointer<QAction>& old : retired)
+		{
+			QVERIFY(!old.isNull());
+			QVERIFY2(old->parent() == nullptr, "retired source action is still a child of the submenu");
+			QVERIFY2(old->actionGroup() == nullptr, "retired source action is still in the exclusive group");
+			QVERIFY(!group->actions().contains(old.data()));
+		}
+		saveShot(source, QStringLiteral("clock-source-rebuilt.png"));
+
+		// Deferred deletion still reaps the reparented retirees once dispatched.
+		// (processEvents() alone does not deliver DeferredDelete events; Qt's
+		// documented dispatcher workaround is sendPostedEvents for them.)
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		for (const QPointer<QAction>& old : retired) { QVERIFY(old.isNull()); }
 	}
 
 private:
