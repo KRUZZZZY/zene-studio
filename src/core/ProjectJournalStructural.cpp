@@ -65,7 +65,8 @@ void ProjectJournal::addJournalStructure( std::function<void()> undoAction,
 	std::function<void()> redoAction, qint64 payloadBytes )
 {
 	const StackChangeNotice stackNotice( this );
-	if( !isJournalling() || !undoAction ) { return; }
+	// cluster new-p14-238: replay journalling suppressed, as in addJournalAction.
+	if( !isJournalling() || !undoAction || isReplayingAction() ) { return; }
 
 	m_redoCheckPoints.clear();
 

@@ -61,10 +61,52 @@ ProjectJournal::ProjectJournal() :
 
 
 
+namespace
+{
+
+//! cluster new-p14-238: sets \a on in \a state (a DataFile) and the top object's
+//! own journalling flag, so a capture serialises with the journal-only payload
+//! (s_capturingState) and turns journalling ON for the object being captured.
+//! An armed sample clip has journalling off (that is what stops its take's
+//! changes journaling), and JournallingObject::saveState() answers a null
+//! element for such an object - so a track captured for the redo side would
+//! omit the armed clip entirely, and the redo's restore would delete it
+//! instead of re-arming it. Forcing the top object does not reach the clips a
+//! track serialises below it; Clip::saveState() forces those, each with its
+//! own flag put back. The object's own flag is restored untouched on the way
+//! out: capture serialises, it does not re-enable the object it read.
+class CaptureScope
+{
+public:
+	explicit CaptureScope( JournallingObject * jo ) :
+		m_jo( jo ),
+		m_wasJournalling( jo->isJournalling() ),
+		m_wasCapturing( ProjectJournal::capturingState() )
+	{
+		ProjectJournal::setCapturingState( true );
+		m_jo->setJournalling( true );
+	}
+	~CaptureScope()
+	{
+		m_jo->setJournalling( m_wasJournalling );
+		ProjectJournal::setCapturingState( m_wasCapturing );
+	}
+	CaptureScope( const CaptureScope& ) = delete;
+	CaptureScope& operator=( const CaptureScope& ) = delete;
+
+private:
+	JournallingObject * m_jo;
+	bool m_wasJournalling;
+	bool m_wasCapturing;
+};
+
+} // namespace
+
 //! Captures \a jo's current state, which becomes the redo half of a step.
 void ProjectJournal::captureState( JournallingObject * jo, SavedObject * into ) const
 {
 	DataFile currentState( DataFile::Type::JournalData );
+	const CaptureScope scope( jo );
 	jo->saveState( currentState, currentState.content() );
 	*into = SavedObject( jo->id(), currentState, serialisedBytes( currentState ) );
 }
@@ -155,6 +197,11 @@ void ProjectJournal::undo()
 		// after the free would be a restore of a dead journal id.
 		bool did = restoreStep( c, &redo );
 		bool redoable = true;
+		// cluster new-p14-238: the actions replay with journalling suppressed
+		// (isReplayingAction): an action that arms a clip journals its arm as a
+		// track checkpoint, which mid-replay would clear the redo stack this
+		// undo is filling and leave a stray undo step behind the one it took.
+		++m_replayDepth;
 		for( int i = c.actions.size() - 1; i >= 0; --i )
 		{
 			// Undo is LIFO, so the recorded operations run in reverse push order
@@ -167,6 +214,7 @@ void ProjectJournal::undo()
 			undoAction();
 			did = true;
 		}
+		--m_replayDepth;
 		if( !did ) { continue; }
 		if( redoable ) { m_redoCheckPoints.push( redo ); }
 		else { m_redoCheckPoints.clear(); }
@@ -193,8 +241,10 @@ void ProjectJournal::redo()
 		bool did = restoreStep( c, &undoState );
 		// Redo replays the recorded operations in push order - the order the command ran them, so a
 		// later one finds what an earlier one made (a chain before the devices put on it) - and the
-		// undo record keeps that order for the next undo to run backwards.
+		// undo record keeps that order for the next undo to run backwards. cluster new-p14-238: the
+		// replay runs with journalling suppressed (isReplayingAction) - see undo().
 		bool declined = false;
+		++m_replayDepth;
 		for( const auto & action : c.actions )
 		{
 			if( !action.second ) { continue; }
@@ -203,13 +253,16 @@ void ProjectJournal::redo()
 			if( !m_redoDecline.isEmpty() ) { declined = true; break; }
 			did = true;
 		}
+		--m_replayDepth;
 		if( declined )
 		{
 			// The declining action changed nothing, and it is the last action appended. The actions this step
 			// replayed before it are taken back, in reverse, and the step goes back on the redo stack: a redo
 			// that did nothing is not an applied step, so the undo stack gets no entry for it.
 			undoState.actions.removeLast();
+			++m_replayDepth;
 			for( int i = undoState.actions.size() - 1; i >= 0; --i ) { undoState.actions.at( i ).first(); }
+			--m_replayDepth;
 			m_redoCheckPoints.push( c );
 			break;
 		}
@@ -260,12 +313,20 @@ void ProjectJournal::setStackObserver( std::function<void()> observer )
 void ProjectJournal::addJournalCheckPoint( JournallingObject *jo )
 {
 	const StackChangeNotice stackNotice( this );
-	if( !isJournalling() ) { return; }
+	// cluster new-p14-238: a checkpoint requested while undo()/redo() replays a
+	// recorded action is the replay's own journalling, not a new edit - taken,
+	// it would clear the redo stack and sit behind the step being traversed.
+	if( !isJournalling() || isReplayingAction() ) { return; }
 
 	// WF-033: taken before the object's own capture - both are pre-change.
 	const Snapshot before = snapshotForObjectStep();
 	DataFile dataFile( DataFile::Type::JournalData );
-	jo->saveState( dataFile, dataFile.content() );
+	// cluster new-p14-238: taken through captureState(), so a checkpoint of an
+	// object whose own journalling is off (an armed clip's track) still holds
+	// that object, with the journal-only payload a restore needs.
+	SavedObject captured;
+	captureState( jo, &captured );
+	dataFile = captured.data;
 
 	const int bytes = serialisedBytes( dataFile );
 	m_redoCheckPoints.clear();
@@ -283,7 +344,8 @@ void ProjectJournal::addJournalCheckPoint( JournallingObject *jo )
 void ProjectJournal::addJournalCheckPoint( const QVector<JournallingObject *> &objects )
 {
 	const StackChangeNotice stackNotice( this );
-	if( !isJournalling() ) { return; }
+	// cluster new-p14-238: see the single-object form above.
+	if( !isJournalling() || isReplayingAction() ) { return; }
 
 	// One checkpoint, N objects: undo() pops it once and restores all of them,
 	// which is what makes one agent command one Ctrl+Z (SPEC A16).
@@ -314,7 +376,8 @@ void ProjectJournal::addJournalCheckPoint( const QVector<JournallingObject *> &o
 void ProjectJournal::addJournalAction( std::function<void()> undoAction, std::function<void()> redoAction )
 {
 	const StackChangeNotice stackNotice( this );
-	if( !isJournalling() || !undoAction ) { return; }
+	// cluster new-p14-238: see addJournalCheckPoint above.
+	if( !isJournalling() || !undoAction || isReplayingAction() ) { return; }
 
 	m_redoCheckPoints.clear();
 	// An action-only step serialises nothing of its own (its bytes are 0): what
