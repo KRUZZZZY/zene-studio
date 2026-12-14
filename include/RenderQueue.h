@@ -67,7 +67,11 @@ struct LMMS_EXPORT RenderJob
 	//! it waits is the next job's, not this one's.
 	ControlExportPreset settings;
 	State state = State::Queued;
+	//! The status the job's child process reported (QProcess::exitCode); 0 until one ends.
 	int exitCode = 0;
+	//! What a job that ends without a process of its own records: one cancelled before it started, and a
+	//! conversion, whose work is a worker of this process. Not 0, which is a process's code for success.
+	static constexpr int NoProcessExitCode = -1;
 	QString error;
 	QString operation;
 	QJsonObject commandArgs;
