@@ -1129,6 +1129,7 @@ core/ControlPathRules.cpp
 	core/ScriptEngine.cpp
 	core/ScriptEngineAsync.cpp
 	core/ScriptImport.cpp
+	core/ScriptMidiOut.cpp
 	core/ScriptPackage.cpp
 	core/LmmsSemaphore.cpp
 	core/SerializingObject.cpp
