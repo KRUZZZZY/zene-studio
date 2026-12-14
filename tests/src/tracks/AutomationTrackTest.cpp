@@ -102,6 +102,52 @@ float* visibleAutomationSamples(Clip& clip, const lmms::TimePos& segmentStart,
 	}
 }
 
+//! Whether @a T names the value that means "no track", rather than leaving callers a bare -1.
+template<typename T>
+concept NamesNoTrackId = requires { T::NoTrackId; };
+
+//! include/AutomationTrack.h as the compiler sees it - the regression reads the public contract it states.
+QString automationTrackHeader()
+{
+	const QString path = QDir(QCoreApplication::applicationDirPath())
+		.filePath(QStringLiteral("../../include/AutomationTrack.h"));
+	QFile header(path);
+	return header.open(QIODevice::ReadOnly) ? QString::fromUtf8(header.readAll()) : QString();
+}
+
+//! The public doc comment directly above followsTrack()'s declaration.
+QString followsTrackDocComment(const QString& header)
+{
+	const int declaration = header.indexOf(QStringLiteral("int followsTrack()"));
+	const int comment = declaration < 0 ? -1 : header.lastIndexOf(QStringLiteral("/*!"), declaration);
+	return comment < 0 ? QString() : header.mid(comment, declaration - comment);
+}
+
+/*! The sentinel's public contract, compiled only when the class names it: NoTrackId is -1, a lane at
+ *  NoTrackId saves no `follows` attribute, and 0 - a REAL track id - is written as one. A template,
+ *  so a tree without the name still builds and the test fails on the QVERIFY below rather than at
+ *  compile time. */
+template<typename Lane>
+void checkNoTrackSentinel()
+{
+	QVERIFY2(NamesNoTrackId<Lane>, "AutomationTrack must name its no-track value instead of documenting 0 as none");
+	if constexpr (NamesNoTrackId<Lane>)
+	{
+		QCOMPARE(Lane::NoTrackId, -1);
+
+		Lane lane(lmms::Engine::getSong());
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("automationtrack"));
+		lane.setFollowsTrack(Lane::NoTrackId);
+		lane.saveTrackSpecificSettings(doc, element, false);
+		QVERIFY2(!element.hasAttribute(QStringLiteral("follows")), "NoTrackId must save no follows attribute");
+
+		lane.setFollowsTrack(0);  // ids start at 0, so 0 is track 0 and must be written, not dropped
+		lane.saveTrackSpecificSettings(doc, element, false);
+		QCOMPARE(element.attribute(QStringLiteral("follows")), QStringLiteral("0"));
+	}
+}
+
 } // namespace
 
 void* operator new[](std::size_t size)
@@ -481,6 +527,28 @@ private slots:
 		QVERIFY(static_cast<tick_t>(patternBars) * TimePos::ticksPerBar() > 0);
 
 		patternTrack.play(TimePos(0), 4410, 0, -1);
+	}
+
+	// BUG new-p15-268 (ported as new-p15-268-port): the public comment said `0` means no track,
+	// while 0 is a real track id and -1 is the sentinel the code uses
+	// (saveTrackSpecificSettings writes `follows` only for a non-negative id;
+	// automation.get_state reports no owner for a negative one). A caller who
+	// followed the comment and called setFollowsTrack(0) to clear the association
+	// instead made the lane follow track 0.
+	void testFollowsTrackDocumentsTheNoTrackSentinel()
+	{
+		using namespace lmms;
+
+		checkNoTrackSentinel<AutomationTrack>();
+
+		const QString header = automationTrackHeader();
+		QVERIFY2(!header.isEmpty(), "include/AutomationTrack.h must be readable from the test binary");
+		const QString documented = followsTrackDocComment(header);
+		QVERIFY2(!documented.isEmpty(), "followsTrack() must state its public contract in a doc comment");
+		QVERIFY2(!documented.contains(QStringLiteral("0 for none")),
+			qPrintable(QStringLiteral("followsTrack() still documents 0 as no track, but 0 is track 0: ") + documented));
+		QVERIFY2(documented.contains(QStringLiteral("NoTrackId")) && documented.contains(QStringLiteral("-1")),
+			qPrintable(QStringLiteral("followsTrack() must document NoTrackId (-1) as the no-track value: ") + documented));
 	}
 
 	// A `follows` attribute that is not a number is not a track id: track ids start at

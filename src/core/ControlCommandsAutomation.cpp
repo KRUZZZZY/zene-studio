@@ -94,7 +94,7 @@ QJsonObject trackState(Track* track, int index, bool automatedOnly, int* automat
 	// otherwise; `automation_lane_count` counts the lanes following THIS track and
 	// `lanes_collapsed` is the owner-side fold flag (automation.lanes_set_collapsed).
 	const auto* lane = dynamic_cast<const AutomationTrack*>(track);
-	const int followedId = lane != nullptr ? lane->followsTrack() : -1;
+	const int followedId = lane != nullptr ? lane->followsTrack() : AutomationTrack::NoTrackId;
 	entry.insert(QStringLiteral("follows"), followedId >= 0
 		? control::trackIdOf(Engine::getSong()->findTrackById(followedId)) : QString());
 	entry.insert(QStringLiteral("automation_lane_count"),

@@ -38,6 +38,14 @@ class LMMS_EXPORT AutomationTrack : public Track
 {
 	Q_OBJECT
 public:
+	/*! The no-track value of followsTrack(): `-1`.
+	 *
+	 *  Track ids start at 0, so 0 is a REAL track and cannot mean "no track" - a lane told to
+	 *  follow 0 follows the first track. This one value is what every reader and writer of the
+	 *  relation uses: the member's default, the absence of the `follows` attribute, the
+	 *  arranger's `followsTrack() >= 0` test and automation.get_state's empty `follows`. */
+	static constexpr int NoTrackId = -1;
+
 	AutomationTrack( TrackContainer* tc, bool _hidden = false );
 	~AutomationTrack() override = default;
 
@@ -55,15 +63,16 @@ public:
 	void saveTrackSpecificSettings(QDomDocument& doc, QDomElement& parent, bool presetMode) override;
 	void loadTrackSpecificSettings( const QDomElement & _this ) override;
 
-	/*! 0.5.0 ED-181/190: the track this automation lane belongs to (its Track::id(), 0 for none) -
-	 *  the lane sits under that track and, when the arranger says so, its points move with that
-	 *  track's clips. Saved as `follows`, only when set. */
+	/*! 0.5.0 ED-181/190: the track this automation lane belongs to (its Track::id()), or
+	 *  NoTrackId (-1) when it belongs to no track - ids start at 0, so 0 is a real track, never
+	 *  "none". The lane sits under that track and, when the arranger says so, its points move
+	 *  with that track's clips. Saved as `follows`, only when set. */
 	int followsTrack() const { return m_followsTrack; }
 	void setFollowsTrack(int trackId) { m_followsTrack = trackId; }
 
 private:
 	friend class gui::AutomationTrackView;
-	int m_followsTrack = -1;  // no track: ids start at 0, so 0 is a track (it made every lane follow track 0)
+	int m_followsTrack = NoTrackId;  // no track: ids start at 0, so 0 is a track (it made every lane follow track 0)
 
 } ;
 
