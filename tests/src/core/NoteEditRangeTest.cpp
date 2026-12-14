@@ -93,6 +93,21 @@ private:
 			QJsonArray{QJsonObject{{QStringLiteral("note"), note}, {QStringLiteral("velocity"), value}}}}});
 	}
 
+	//! One note.edit batch with the given rows.
+	ControlResult editBatch(const QJsonArray& edits)
+	{
+		return run(QStringLiteral("note.edit"),
+			{{QStringLiteral("clip"), clip()}, {QStringLiteral("edits"), edits}});
+	}
+
+	//! The two recurrence halves of one edit, split across two rows for one note.
+	QJsonArray splitRecurrence(const QString& note, bool maskFirst, int recurLength = 2, int recurMask = 1)
+	{
+		const QJsonObject lengthRow{{QStringLiteral("note"), note}, {QStringLiteral("recur_length"), recurLength}};
+		const QJsonObject maskRow{{QStringLiteral("note"), note}, {QStringLiteral("recur_mask"), recurMask}};
+		return maskFirst ? QJsonArray{maskRow, lengthRow} : QJsonArray{lengthRow, maskRow};
+	}
+
 	//! Coalescing groups same-command calls inside a wall-clock window; 0 makes each call its own undo step.
 	static bool setCoalescing(int windowMs)
 	{
@@ -227,6 +242,62 @@ private slots:
 		QCOMPARE(m_clip->notes()[0]->pos().getTicks(), originalPosition);
 		QCOMPARE(m_clip->notes()[0]->length().getTicks(), 48);
 		QVERIFY(setCoalescing(control::UndoCoalesceWindowMs));
+	}
+
+	//! new-p17-12: the recurrence halves split across rows are checked as the pattern the batch
+	//! leaves behind, not each row against the note's ORIGINAL recur_length. Length first, then
+	//! mask: the mask row alone, read against the note as it is now (length 0), was refused.
+	void recurrenceSplitLengthThenMaskIsAccepted()
+	{
+		QVERIFY(setCoalescing(0));
+		freshClip();
+		const QString id = control::noteIdOf(m_clip->notes()[0]);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurLength, 0);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurMask, 0);
+
+		const ControlResult result = editBatch(splitRecurrence(id, false));
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("edited")).toInt(), 2);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurLength, 2);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurMask, 1);
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurLength, 0);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurMask, 0);
+		QVERIFY(setCoalescing(control::UndoCoalesceWindowMs));
+	}
+
+	//! Mask first, then length: same combined pattern, and the mask must survive - a mask row
+	//! applied on its own against length 0 is cut to 0 by conditionsAfter before the length row lands.
+	void recurrenceSplitMaskThenLengthKeepsMask()
+	{
+		QVERIFY(setCoalescing(0));
+		freshClip();
+		const QString id = control::noteIdOf(m_clip->notes()[0]);
+
+		const ControlResult result = editBatch(splitRecurrence(id, true));
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("edited")).toInt(), 2);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurLength, 2);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurMask, 1);
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurLength, 0);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurMask, 0);
+		QVERIFY(setCoalescing(control::UndoCoalesceWindowMs));
+	}
+
+	//! The combined-reading negative control: the split halves end with length 0 and a nonzero
+	//! mask, which is still no pattern at all - refused, and nothing is written.
+	void recurrenceSplitEndingWithoutLengthIsRejected()
+	{
+		freshClip();
+		const QString id = control::noteIdOf(m_clip->notes()[0]);
+
+		const ControlResult result = editBatch(splitRecurrence(id, true, 0, 1));
+		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurLength, 0);
+		QCOMPARE(m_clip->notes()[0]->conditions().recurMask, 0);
 	}
 
 	//! new-p12-152: a saved quantise position with no quantise length was read as a one-tick
