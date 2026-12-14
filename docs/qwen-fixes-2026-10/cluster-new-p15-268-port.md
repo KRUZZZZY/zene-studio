@@ -153,6 +153,25 @@ fork-sources / all-sources-reproduce / no-upstream-regression gates pass
   no undo step introduced, and no code that runs on the audio thread
   changed (a `static constexpr` and comments; the loader/saver are
   document-load only), so the ControlCommandsSnapshot canary is unaffected.
+- **Sibling commands in the changed command file** (`src/core/
+  ControlCommandsAutomation.cpp`): `automation.add_point`, `automation.
+  add_trim`, `automation.clear`, `automation.draw_shape`,
+  `automation.editor_mode`, `automation.last_touched`,
+  `automation.latency_compensation`, `automation.mode_set`,
+  `automation.move_point`, `automation.ramp_get`, `automation.ramp_set`
+  and `automation.record_mode_set` operate on points, modes and parameters
+  of a resolved track/clip and neither read nor write `followsTrack()` — a
+  grep of `src/` for `followsTrack` finds only
+  `ControlCommandsAutomation.cpp:97` (this fix) and `AutomationTrack`
+  itself. `automation.get_state` is the one reader (reported value
+  unchanged: `NoTrackId` still reports no owner, any `>= 0` id still
+  resolves). `automation.lane_add` is the one writer, via
+  `ControlCommandsAutomationLanes.cpp:76` (`lane->setFollowsTrack
+  (owner->id())`, always a real non-negative id, never the sentinel).
+  `automation.lanes_set_collapsed` goes through
+  `Track::automationLaneChildren()`, which compares `followsTrack()` for
+  equality with the owner's id and is unaffected. No command was added,
+  removed or renamed, so `commands_snapshot.json` is untouched.
 - **Combined gate table:** run 13, EXIT=0, all eight rows PASS for this
   patch (`gate-1.log`).
 
