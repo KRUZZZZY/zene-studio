@@ -223,7 +223,7 @@ void ClipSlot::restoreState( const QDomElement& element )
 	intAttribute( element, QStringLiteral( "quantisation" ), quantisation );
 	m_launchQuantisation = launchQuantisationFromInt( quantisation, true );
 	m_legato = clipIntegerAttribute( element, QStringLiteral( "legato" ), 0 ) != 0;
-	m_loopStart = clipIntegerAttribute( element, QStringLiteral( "loopstart" ), 0 );
+	setLoopStart( clipIntegerAttribute( element, QStringLiteral( "loopstart" ), 0 ) );
 	m_loopLength = clipIntegerAttribute( element, QStringLiteral( "looplength" ), 0 );
 	m_gainDb = static_cast<float>( gainDbAttribute( element, QStringLiteral( "gain" ), 0.0 ) );
 	m_transpose = clipIntegerAttribute( element, QStringLiteral( "transpose" ), 0 );

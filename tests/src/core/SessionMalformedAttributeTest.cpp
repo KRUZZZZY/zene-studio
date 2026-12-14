@@ -46,6 +46,7 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QString>
+#include <limits>
 
 #include "Engine.h"
 #include "Song.h"
@@ -209,6 +210,38 @@ private slots:
 		QVERIFY( model.restoreState( session ) );
 		QCOMPARE( model.slot( 1, 1 ).patternId(), 7 );
 		QVERIFY( model.slot( 0, 0 ).isEmpty() );
+	}
+
+	//! new-p10-388: a loop start above the ceiling is clamped by the setter and when a project loads;
+	//! an ordinary or negative one is kept exactly.
+	void hugeLoopStartIsClampedOnSetAndOnLoad()
+	{
+		ClipSlot slot;
+		slot.setLoopStart( std::numeric_limits<int>::max() );
+		QCOMPARE( slot.loopStart(), 1 << 30 );
+		slot.setLoopStart( 48 );
+		QCOMPARE( slot.loopStart(), 48 );
+		slot.setLoopStart( -5 );
+		QCOMPARE( slot.loopStart(), -5 );
+
+		const QDomElement huge = parseElement( QStringLiteral(
+			"<clip type=\"1\" pattern=\"3\" loopstart=\"2147483647\"/>" ) );
+		QVERIFY( !huge.isNull() );
+		ClipSlot loaded;
+		loaded.restoreState( huge );
+		QCOMPARE( loaded.loopStart(), 1 << 30 );
+	}
+
+	//! new-p10-388 (control): a project's ordinary loop start loads exactly as it was saved.
+	void anOrdinaryLoopStartLoadsExactlyAsSaved()
+	{
+		const QDomElement clip = parseElement( QStringLiteral(
+			"<clip type=\"1\" pattern=\"3\" loopstart=\"96\" looplength=\"384\"/>" ) );
+		QVERIFY( !clip.isNull() );
+		ClipSlot loaded;
+		loaded.restoreState( clip );
+		QCOMPARE( loaded.loopStart(), 96 );
+		QCOMPARE( loaded.loopLength(), 384 );
 	}
 
 	//! new-p9-425: a <session version> that does not read as a version must not
