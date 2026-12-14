@@ -322,6 +322,112 @@ void RackMacrosTest::anUnchangedMacroScalarStillUndoesItsParameterWrite() {
 	QCOMPARE(gain->value(), 10.0f);
 	QVERIFY(macros.removeMacro(macro));
 }
+void RackMacrosTest::oneMacroSetIsOneUndoStep() {
+	QVERIFY(revtest::run(QStringLiteral("control.set_undo_coalescing"),
+		{{QStringLiteral("window_ms"), 0}}).ok);
+	RackMacros& macros = rackUnderTest().macros();
+	const int macro = macros.addMacro(QStringLiteral("One step"), 0.0f);
+	QVERIFY(macro >= 0);
+	QCOMPARE(macros.addTarget(macro, targetOf(kGainName, 0.0f, 1.0f)), 0);
+	QCOMPARE(macros.addTarget(macro, targetOf(kPanName, 0.0f, 1.0f)), 1);
+	FloatModel* const gain = gainModel();
+	FloatModel* const pan = panModel();
+	QVERIFY(gain != nullptr && pan != nullptr);
+	gain->setValue(10.0f);
+	pan->setValue(20.0f);
+
+	ProjectJournal* const journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	const int before = journal->undoDepth();
+	const ControlResult applied = revtest::run(QStringLiteral("rack.macro_set"),
+		{{QStringLiteral("channel"), underTestChannel()}, {QStringLiteral("macro"), macroId(macro)},
+			{QStringLiteral("value"), 1.0}});
+	QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+	QCOMPARE(applied.result.value(QStringLiteral("applied")).toInt(), 2);
+	QCOMPARE(gain->value(), kGainMaximum);
+	QCOMPARE(pan->value(), kPanMaximum);
+	QCOMPARE(journal->undoDepth(), before + 1);
+
+	// The GUI's Ctrl+Z (MainWindow::undo) calls journal->undo() directly, with
+	// no registry merge around it. The replay must write no checkpoint of its
+	// own: the depth falls by exactly one and the redo stack holds exactly
+	// the one step. A control.undo would mask a leak here - its own
+	// runHandler merge folds whatever the replay pushed into one step.
+	journal->undo();
+	QCOMPARE(journal->undoDepth(), before);
+	QCOMPARE(journal->redoDepth(), 1);
+	QCOMPARE(macros.macro(macro)->value, 0.0f);
+	QCOMPARE(gain->value(), 10.0f);
+	QCOMPARE(pan->value(), 20.0f);
+
+	journal->redo();
+	QCOMPARE(journal->undoDepth(), before + 1);
+	QCOMPARE(journal->redoDepth(), 0);
+	QCOMPARE(macros.macro(macro)->value, 1.0f);
+	QCOMPARE(gain->value(), kGainMaximum);
+	QCOMPARE(pan->value(), kPanMaximum);
+
+	// Undo AGAIN on the direct path: if the redo replay leaked checkpoints,
+	// this undoes a phantom partial state instead of the macro_set step.
+	journal->undo();
+	QCOMPARE(journal->undoDepth(), before);
+	QCOMPARE(macros.macro(macro)->value, 0.0f);
+	QCOMPARE(gain->value(), 10.0f);
+	QCOMPARE(pan->value(), 20.0f);
+	QVERIFY(macros.removeMacro(macro));
+}
+void RackMacrosTest::oneMacroPairIsOneUndoStep() {
+	QVERIFY(revtest::run(QStringLiteral("control.set_undo_coalescing"),
+		{{QStringLiteral("window_ms"), 0}}).ok);
+	RackMacros& macros = rackUnderTest().macros();
+	const int xMacro = macros.addMacro(QStringLiteral("Pair one step X"), 0.0f);
+	const int yMacro = macros.addMacro(QStringLiteral("Pair one step Y"), 0.0f);
+	QVERIFY(xMacro >= 0 && yMacro >= 0);
+	QCOMPARE(macros.addTarget(xMacro, targetOf(kGainName, 0.0f, 1.0f)), 0);
+	QCOMPARE(macros.addTarget(yMacro, targetOf(kPanName, 0.0f, 1.0f)), 0);
+	FloatModel* const gain = gainModel();
+	FloatModel* const pan = panModel();
+	QVERIFY(gain != nullptr && pan != nullptr);
+	gain->setValue(10.0f);
+	pan->setValue(20.0f);
+
+	ProjectJournal* const journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	const int before = journal->undoDepth();
+	const ControlResult applied = revtest::run(QStringLiteral("rack.macro_set_pair"),
+		{{QStringLiteral("channel"), underTestChannel()},
+			{QStringLiteral("x_macro"), macroId(xMacro)}, {QStringLiteral("x_value"), 1.0},
+			{QStringLiteral("y_macro"), macroId(yMacro)}, {QStringLiteral("y_value"), 1.0}});
+	QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+	QCOMPARE(gain->value(), kGainMaximum);
+	QCOMPARE(pan->value(), kPanMaximum);
+	QCOMPARE(journal->undoDepth(), before + 1);
+
+	// GUI-direct undo/redo (MainWindow::undo/redo): the replay must write no
+	// checkpoint of its own, or one pair call costs several Ctrl+Z presses.
+	journal->undo();
+	QCOMPARE(journal->undoDepth(), before);
+	QCOMPARE(journal->redoDepth(), 1);
+	QCOMPARE(macros.macro(xMacro)->value, 0.0f);
+	QCOMPARE(macros.macro(yMacro)->value, 0.0f);
+	QCOMPARE(gain->value(), 10.0f);
+	QCOMPARE(pan->value(), 20.0f);
+
+	journal->redo();
+	QCOMPARE(journal->undoDepth(), before + 1);
+	QCOMPARE(journal->redoDepth(), 0);
+	QCOMPARE(macros.macro(xMacro)->value, 1.0f);
+	QCOMPARE(macros.macro(yMacro)->value, 1.0f);
+	QCOMPARE(gain->value(), kGainMaximum);
+	QCOMPARE(pan->value(), kPanMaximum);
+
+	journal->undo();
+	QCOMPARE(journal->undoDepth(), before);
+	QCOMPARE(gain->value(), 10.0f);
+	QCOMPARE(pan->value(), 20.0f);
+	QVERIFY(macros.removeMacro(yMacro));
+	QVERIFY(macros.removeMacro(xMacro));
+}
 void RackMacrosTest::aLoadDoesNotClaimTheLastTouchedModel() {
 	FloatModel* const edited = gainModel();
 	QVERIFY(edited != nullptr);

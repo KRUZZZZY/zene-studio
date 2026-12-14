@@ -215,7 +215,14 @@ void writeMacroAssignments(const MacroRestore& restore)
 		QString why;
 		AutomatableModel* model = rackMacroTargetModel(*rack, entry.first, &why);
 		if (model == nullptr) { continue; }
-		model->setValue(entry.second);
+		// Replay writes NEVER journal: this runs inside a journal undo/redo
+		// action (the GUI's Ctrl+Z calls journal->undo() directly, with no
+		// registry merge around it). A journalling setValue here would push
+		// one fresh checkpoint per parameter - several undo steps for the one
+		// call being undone - and clear the redo stack mid-replay. The step
+		// being replayed already carries both halves; lastTouched still
+		// updates (it does not depend on the journal flag).
+		model->setValue(entry.second, false, false);
 	}
 }
 

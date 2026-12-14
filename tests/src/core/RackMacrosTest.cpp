@@ -58,6 +58,7 @@
 #include "ControlReversibility.h"
 #include "RackMacros.h"
 #include "RackTestSupport.h"
+#include "ProjectJournal.h"
 #include "RackZones.h"
 #include "ReversibilityTestSupport.h"
 
@@ -178,6 +179,15 @@ private slots:
 
 	//! A macro with an unchanged scalar still needs undo when it repairs a target.
 	void anUnchangedMacroScalarStillUndoesItsParameterWrite();
+
+	//! One rack.macro_set that drives TWO parameters is ONE undo step, and
+	//! undoing/replaying it writes no checkpoint of its own: the depth moves
+	//! by exactly one, forward and back.
+	void oneMacroSetIsOneUndoStep();
+
+	//! The pair sibling on the same direct path: one rack.macro_set_pair is
+	//! one step, and its undo/redo replay writes no checkpoint of its own.
+	void oneMacroPairIsOneUndoStep();
 
 	//! Cluster 5524: a project load and a model initialization are not a person's
 	//! change, so neither may become the "last touched" model (ED-191). This is

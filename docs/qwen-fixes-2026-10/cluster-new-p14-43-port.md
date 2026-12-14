@@ -1,0 +1,47 @@
+FIXED
+
+Cluster: new-p14-43-port — "Port: rack.macro_set may create several undo steps for one call"
+
+## Verdict evidence
+
+REAL. Two defects in the macro write family each created several journal steps for one call:
+
+1. Forward double-checkpoint (`src/core/RackMacros.cpp:360-364`, before fix): `RackMacros::apply` called `model->addJournalCheckPoint()` explicitly and then `model->setValue(written, false, journalWrites)`, and `AutomatableModel::setValue` (`src/core/AutomatableModel.cpp:508`) checkpoints again when `journal` is true. One `rack.macro_set` driving two parameters therefore pushed 5 journal steps (2 explicit + 2 from setValue + 1 action), measured with temporary journal instrumentation (removed before submission): serials 5,6 for one model and 7,8 for the other, then action serial 9 — all relying on `ControlRegistry::runHandler`'s `mergeCheckpointsSince` (`src/core/ControlRegistry.cpp:554`) to fold them into one visible step. The header contract (`include/RackMacros.h:191-194`) promises "a journal checkpoint of every model it writes" — one per model, not two.
+
+2. Replay journalling (`src/core/ControlRackSupport.cpp:218`, before fix): `writeMacroAssignments` — the undo/redo replay for both `rack.macro_set` and `rack.macro_set_pair` — called `model->setValue(entry.second)` with the default `journal=true`. `ProjectJournal::undo()`/`redo()` run actions with journalling still on, and the GUI's Ctrl+Z (`src/gui/MainWindow.cpp:1793`, `Engine::projectJournal()->undo()` direct) has no registry merge around it. For the pair step (action-only, no object captures) each replayed write pushed a fresh checkpoint: one GUI undo of a pair call left depth 6 where 4 was correct (measured, test-8.log), the extra steps restoring single parameters on later Ctrl+Z presses, and each push also clears the redo stack mid-replay (`src/core/ProjectJournal.cpp:271`). For `rack.macro_set` the fitted-value guard usually masks this because the merged step's object captures were already restored — except when one macro binds the same parameter twice, where the second replay write differs and pushes.
+
+The in-process `control.undo` path masked defect 2 because its own `runHandler` merge folds replay pushes back into one step, which is why the existing suite never saw it.
+
+## Fix
+
+- `src/core/RackMacros.cpp` — removed the explicit `addJournalCheckPoint()`; `setValue(..., journalWrites)` is the one checkpoint per written model (and it is skipped when the fitted value is unchanged, which the explicit call was not).
+- `src/core/ControlRackSupport.cpp` — replay writes now pass `journal=false`: `model->setValue(entry.second, false, false)`. `lastTouched` still updates (it does not depend on the journal flag, `src/core/AutomatableModel.cpp:506-518`), matching the pair path's documented behaviour.
+
+Siblings checked: `rack.macro_set_pair` passes `journalWrites=false` already and is unchanged forward; its replay goes through the same `writeMacroAssignments`, now fixed. Direct `RackMacros::apply` callers (tests only) now get exactly one checkpoint per changed model. No other caller of `writeMacroAssignments` exists. No control commands added; nothing on the audio thread touched (macros are control-thread only); old projects unaffected (no persisted format change).
+
+## Regression tests
+
+Added to `tests/src/core/RackMacrosTest.cpp` / `RackMacrosTestParts2.h`:
+
+- `oneMacroSetIsOneUndoStep` — one `rack.macro_set` driving two parameters: depth +1 forward, and GUI-direct `journal->undo()`/`redo()` move depth by exactly one with correct macro/parameter values, including a second undo after redo.
+- `oneMacroPairIsOneUndoStep` — the pair sibling on the same direct path: depth +1 forward, exactly one step undone/redone with correct values, no phantom steps.
+
+Commands and EXIT codes (logs in the run log folder):
+
+- Build test (first RED attempt, pair test not yet written): `cmake --build build --target RackMacrosTest -j4 > .../logs/build-2.log 2>&1` EXIT=0; `./RackMacrosTest oneMacroSetIsOneUndoStep` (from `build/tests`) EXIT=0 — the macro_set-only assertion passed pre-fix, as predicted by the fitted-value guard analysis.
+- RED (pair, pre-fix): `./RackMacrosTest oneMacroPairIsOneUndoStep > .../logs/test-8.log 2>&1` EXIT=1 — `FAIL! ... Actual (journal->undoDepth()): 6 Expected (before): 4` at `RackMacrosTestParts2.h(409)`.
+- Fix applied; build EXIT=0 (`build-9.log`); `./RackMacrosTest oneMacroSetIsOneUndoStep oneMacroPairIsOneUndoStep > .../logs/test-9.log 2>&1` EXIT=0.
+- Full family with fix: `ctest -R '^RackMacrosTest$' --output-on-failure > .../logs/test-10.log 2>&1` (from `build/tests`) EXIT=0.
+- Procedure 4b RED proof: `git diff -- src/core/RackMacros.cpp src/core/ControlRackSupport.cpp > .../logs/fix.patch` EXIT=0; `git apply -R .../logs/fix.patch` EXIT=0; rebuild EXIT=0 (`build-11.log`); `./RackMacrosTest oneMacroPairIsOneUndoStep > .../logs/test-11.log 2>&1` RED_EXIT=1 (depth 6 vs 4 again). Then `git apply .../logs/fix.patch` EXIT=0; rebuild EXIT=0 (`build-12.log`); `./RackMacrosTest oneMacroPairIsOneUndoStep > .../logs/test-12.log 2>&1` GREEN_EXIT=0.
+- `cmake --build build --target zene -j4 > .../logs/build-13.log 2>&1` EXIT=0; family re-run EXIT=0 (`test-13.log`).
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1` EXIT=0 — all PASS (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length).
+
+No wall-clock timing in the tests: coalescing window set to 0, depths read synchronously from the journal.
+
+## Self-check
+
+(to be filled after submit_check)
+
+## Other findings
+
+- A single macro binding the SAME parameter twice (two targets, different windows): undo replay writes the per-target previous values in forward order, so the final value is the second target's previous, not the pre-call value, whenever object-capture restore does not mask it. Pre-existing, unrelated to step counts; left for its own finding. The pair path already handles shared parameters by ordering its two `writeMacroAssignments` calls in reverse.
