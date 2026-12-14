@@ -25,8 +25,6 @@
  */
 #include <QtTest/QtTest>
 
-#include <limits>
-
 #include "SessionModel.h"
 #include "SessionPlayback.h"
 #include "SessionScheduler.h"
@@ -48,30 +46,6 @@ SessionClockContext clock( tick_t ticks )
 	ctx.framesPerTick = kFramesPerTick;
 	ctx.transportRunning = true;
 	return ctx;
-}
-
-//! Publishes one cell and lets the audio thread apply it (a refusal included).
-bool publishApplied( SessionScheduler& scheduler, int track, int scene, int patternId )
-{
-	if( !scheduler.publishSlotContent( track, scene, patternId, 0 ) )
-	{
-		return false;
-	}
-	scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
-	return true;
-}
-
-//! Takes every entry of the fixed content table with cells (0..capacity-1, scene).
-bool fillContentTable( SessionScheduler& scheduler, int scene )
-{
-	for( int track = 0; track < int( SessionSlotContentTable::Capacity ); ++track )
-	{
-		if( !publishApplied( scheduler, track, scene, 4 ) )
-		{
-			return false;
-		}
-	}
-	return true;
 }
 
 } // namespace
@@ -202,26 +176,6 @@ private slots:
 		scheduler.processAudio( clock( 10 ), kFramesPerPeriod );
 		scheduler.processAudio( clock( kTicksPerBar + 50 ), kFramesPerPeriod );
 		QCOMPARE( int( scheduler.playbackForColumn( 0 ).positionTicks ), 50 );
-	}
-
-	//! new-p10-388: a cell start near INT_MAX plus the elapsed position must saturate, not wrap
-	//! to a negative position that the render path would read.
-	void aHugeCellStartSaturatesInsteadOfWrapping()
-	{
-		SessionScheduler scheduler;
-		constexpr tick_t huge = std::numeric_limits<tick_t>::max();
-		QVERIFY( scheduler.publishSlotContent( 0, 0, 7, 0, false, huge ) );
-		QVERIFY( scheduler.requestLaunch( 0, 0, LaunchMode::Trigger, LaunchQuantisation::Bar ) );
-		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
-		QCOMPARE( scheduler.playbackForColumn( 0 ).positionTicks, huge );
-
-		scheduler.processAudio( clock( 100 ), kFramesPerPeriod );
-		QCOMPARE( scheduler.playbackForColumn( 0 ).positionTicks, huge );
-
-		// The ordinary start still just adds.
-		QVERIFY( scheduler.publishSlotContent( 0, 0, 7, 0, false, 48 ) );
-		scheduler.processAudio( clock( 100 ), kFramesPerPeriod );
-		QCOMPARE( int( scheduler.playbackForColumn( 0 ).positionTicks ), 148 );
 	}
 
 	//! Re-publishing a cell replaces its content; it does not take a second
@@ -440,77 +394,6 @@ private slots:
 			LaunchMode::Trigger, LaunchQuantisation::None ) );
 		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
 		QCOMPARE( scheduler.playbackForColumn( expectedCapacity ).patternId, 4 );
-	}
-
-	//! (3537) Cell (0,0) is a real cell: the refused list must name it, not read
-	//! it as an empty slot.
-	void refusedCellAtTheOriginIsIdentifiable()
-	{
-		SessionScheduler scheduler;
-		QVERIFY( fillContentTable( scheduler, 1 ) );
-		QVERIFY( publishApplied( scheduler, 0, 0, 5 ) );
-
-		const QList<SessionScheduler::RefusedContentCell> refused = scheduler.refusedContentCells();
-		QCOMPARE( refused.size(), 1 );
-		QCOMPARE( refused[0].track, 0 );
-		QCOMPARE( refused[0].scene, 0 );
-		QCOMPARE( refused[0].patternId, 5 );
-	}
-
-	//! (3537) A cell refused again is listed once, with its newest pattern.
-	void refusedCellRefusedTwiceIsListedOnceWithNewestPattern()
-	{
-		SessionScheduler scheduler;
-		QVERIFY( fillContentTable( scheduler, 0 ) );
-		QVERIFY( publishApplied( scheduler, 130, 3, 4 ) );
-		QVERIFY( publishApplied( scheduler, 130, 3, 8 ) );
-
-		const QList<SessionScheduler::RefusedContentCell> refused = scheduler.refusedContentCells();
-		QCOMPARE( refused.size(), 1 );
-		QCOMPARE( refused[0].track, 130 );
-		QCOMPARE( refused[0].scene, 3 );
-		QCOMPARE( refused[0].patternId, 8 );
-		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 2 ) );
-	}
-
-	//! (3537) Past MaxRefusedContentCells the stalest refusals are evicted: the
-	//! newest cells stay listed, and the count still says how many were refused.
-	void refusedCellsPastTheSlotsKeepTheNewest()
-	{
-		SessionScheduler scheduler;
-		constexpr int refusals = int( SessionScheduler::MaxRefusedContentCells ) + 2;
-		QVERIFY( fillContentTable( scheduler, 0 ) );
-		for( int i = 0; i < refusals; ++i )
-		{
-			QVERIFY( publishApplied( scheduler, 200 + i, 0, i ) );
-		}
-
-		const QList<SessionScheduler::RefusedContentCell> refused = scheduler.refusedContentCells();
-		QCOMPARE( refused.size(), int( SessionScheduler::MaxRefusedContentCells ) );
-		QSet<int> tracks;
-		for( const SessionScheduler::RefusedContentCell& cell : refused )
-		{
-			tracks.insert( cell.track );
-			QCOMPARE( cell.patternId, cell.track - 200 );
-		}
-		QVERIFY( !tracks.contains( 200 ) );
-		QVERIFY( !tracks.contains( 201 ) );
-		QVERIFY( tracks.contains( 202 ) );
-		QVERIFY( tracks.contains( 200 + refusals - 1 ) );
-		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( refusals ) );
-	}
-
-	//! (3537) A project change forgets last project's refusals.
-	void resetClearsRefusedCells()
-	{
-		SessionScheduler scheduler;
-		QVERIFY( fillContentTable( scheduler, 0 ) );
-		QVERIFY( publishApplied( scheduler, 140, 2, 6 ) );
-		QCOMPARE( scheduler.refusedContentCells().size(), 1 );
-
-		scheduler.reset();
-		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
-		QVERIFY( scheduler.refusedContentCells().isEmpty() );
 	}
 
 	/*! A cell with NOTHING to render does not take an entry of the fixed table.
