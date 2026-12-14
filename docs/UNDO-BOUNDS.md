@@ -121,8 +121,9 @@ that declares `coalescesWrapped` (only `arrangement.nudge` today) joins its ONE 
 that call's target: a burst is one undo step and one record (extended per press, `commands` counts the presses), and
 a press after an unrelated command starts a new one. A wrapper with two or more nested calls never joins a run. A call
 a mutating command runs never coalesces into a step below that command (`ControlRegistry::runHandler`). The
-`arrangement.nudge` row is `not_mutating`, so the anti-drift test accepts a declaration on a wrapper only when the
-command is non-mutating and carries `coalescesWrapped`; every other declaration must still be `true_inverse`.
+`arrangement.nudge`'s registration is non-mutating (`cmd.mutating = false`) and carries `coalescesWrapped`, so the
+anti-drift test accepts the declaration on that wrapper; its TABLE row is `true_inverse` (cluster new-p14-75: a
+successful call changes project state through `clip.move`), and every other declaration is `true_inverse` too.
 
 Every one of them is `true_inverse` (a live `ProjectJournal` checkpoint), which is a requirement and not
 a coincidence: a step can only be merged into another step if both restore live state. The anti-drift

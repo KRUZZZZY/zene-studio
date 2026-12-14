@@ -42,11 +42,19 @@
 #include <QVector>
 #include <QFile>
 
+#include <memory>
+#include <vector>
+
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "ProjectJournal.h"
 #include "ReversibilityTestSupport.h"
+#include "SampleBuffer.h"
+#include "SampleClip.h"
+#include "SampleTrack.h"
+#include "Song.h"
 
 
 //! Where the published A16 histogram lives (tests/CMakeLists.txt passes the path;
@@ -533,6 +541,60 @@ private slots:
 		const ControlResult opened = run(QStringLiteral("project.open"),
 			{{QStringLiteral("path"), QStringLiteral("/nonexistent/a16.mmp")}});
 		QVERIFY(!opened.ok);
+	}
+
+	//! cluster new-p14-75: range.consolidate and arrangement.nudge change clips (through
+	//! clip.consolidate / clip.move) yet were classed not_mutating, so the SPEC A16 table
+	//! told every consumer they write nothing while a call left a journal step and a
+	//! transaction record saying so. Both rows are true_inverse now, while the
+	//! registrations stay non-mutating wrappers: each record is still its nested call's.
+	void clipChangingWrappersAreClassedTrueInverse()
+	{
+		const control::ReversibilityTable& table = control::ReversibilityTable::instance();
+		for (const QString& id : {QStringLiteral("range.consolidate"), QStringLiteral("arrangement.nudge")})
+		{
+			const control::ReversibilityEntry* entry = table.lookup(id);
+			QVERIFY2(entry != nullptr, qPrintable(id + " has no contract row"));
+			QCOMPARE(entry->cls, control::ReversibilityClass::TrueInverse);
+			QVERIFY2(entry->reversible, qPrintable(id + " must declare its nested step reversible"));
+			QVERIFY2(!entry->mechanism.isEmpty(), qPrintable(id + " must name its inverse mechanism"));
+			QVERIFY2(!ControlRegistry::instance()->command(id)->mutating,
+				qPrintable(id + " stays a non-mutating wrapper: its record is its nested call's"));
+		}
+	}
+
+	//! The same finding, behaviourally: a real range.consolidate over one sample track is
+	//! ONE undo step whose record is classed true_inverse, and control.undo puts the
+	//! source clips back. (arrangement.nudge's burst is ArrangerTimelineTest's and
+	//! ControlRegistryNestingTest's to prove; its row is checked above.)
+	void rangeConsolidateIsOneUndoStepThroughItsNestedRecord()
+	{
+		auto* track = new SampleTrack(Engine::getSong());
+		const QString trackId = control::trackIdOf(track);
+		for (const int position : {0, 192})
+		{
+			auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(position)));
+			QVERIFY(clip != nullptr);
+			const std::vector<SampleFrame> frames(44100, SampleFrame(0.0f, 0.0f));
+			clip->setSampleBuffer(std::make_shared<SampleBuffer>(frames.data(), frames.size(), 44100));
+			clip->changeLength(TimePos(192));
+		}
+		QVERIFY(run(QStringLiteral("range.set"),
+			{{QStringLiteral("start"), 0}, {QStringLiteral("end"), 384}, {QStringLiteral("tracks"), QJsonArray{trackId}}}).ok);
+		ControlRegistry::instance()->clearTransactions();
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const int depthBefore = journal->undoDepth();
+		const ControlResult ran = run(QStringLiteral("range.consolidate"));
+		QVERIFY2(ran.ok, qPrintable(ran.errorMessage));
+		QCOMPARE(journal->undoDepth() - depthBefore, 1);
+		QCOMPARE(revtest::clipsOf(trackId).size(), 1);
+		const QJsonObject record = stateOf(QStringLiteral("clip.consolidate"));
+		QCOMPARE(record.value(QStringLiteral("class")).toString(), QStringLiteral("true_inverse"));
+		QVERIFY(record.value(QStringLiteral("reversible")).toBool());
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(revtest::clipsOf(trackId).size(), 2);
+		QVERIFY(run(QStringLiteral("range.clear")).ok);
 	}
 };
 

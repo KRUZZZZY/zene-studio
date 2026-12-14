@@ -60,6 +60,12 @@ namespace control
 //!                 captured). An undo attempt must FAIL, typed, never pretend.
 //!   NotMutating   the command changes no project state; there is nothing to
 //!                 reverse. (A command is not "reversible" for doing nothing.)
+//!                 A non-mutating WRAPPER that changes clips only through a nested
+//!                 mutating command (range.consolidate, arrangement.nudge) is NOT
+//!                 here: a successful call changes project state, so its row is
+//!                 true_inverse with the nested step as mechanism, while its
+//!                 registration stays non-mutating (its record is the nested
+//!                 call's).
 enum class ReversibilityClass
 {
 	NotMutating,
