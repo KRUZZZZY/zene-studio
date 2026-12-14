@@ -156,6 +156,13 @@ private slots:
 	//! A schedule's own budget is scoped to its fire: it reads and changes only its copy and the engine
 	//! budget is untouched afterwards; a schedule without a budget reads the engine's.
 	void aScheduleBudgetIsScopedToItsFire();
+
+	//! A Busy dispatch that dispatches nothing must not advance the schedule's
+	//! last_fire_ticks: the skipped position is not a fire. The natural bug is
+	//! to record last_fire_ticks when a fire is OFFERED (or when a Busy result
+	//! comes back) rather than when a dispatch completes; this pins that a
+	//! busy-skip leaves last_fire_ticks at its previous value (or -1).
+	void aBusySkipDoesNotUpdateLastFireTicks();
 };
 
 void ScriptClockPollBudgetTest::aHighBudgetFireDoesNotRunInsideThePoll()
@@ -311,6 +318,55 @@ void ScriptClockPollBudgetTest::aScheduleBudgetIsScopedToItsFire()
 	QVERIFY2(scopedError.contains(QLatin1String("seen 4242 999")), qPrintable(scopedError));
 	QVERIFY2(plainError.contains(QLatin1String("seen 5000000")), qPrintable(plainError));
 	QCOMPARE(afterBudget, static_cast<quint64>(5000000));
+}
+
+void ScriptClockPollBudgetTest::aBusySkipDoesNotUpdateLastFireTicks()
+{
+	Song* song = Engine::getSong();
+	QVERIFY(song != nullptr);
+	ScriptClock& clock = ScriptClock::instance();
+	QString error;
+	QCOMPARE(clock.scheduleCount(), 0);
+	ScriptEngine* engine = ScriptEngine::instance();
+
+	const QString victim = QStringLiteral("lc-t-pb-busy-victim");
+	QVERIFY2(armAll(clock, {victim}, QStringLiteral("return 1"), 0, error), qPrintable(error));
+
+	// Another run holds the engine (the finding's "another run is active"):
+	// a fire the clock offers now is refused Busy, dispatches nothing and
+	// stays owed. startRun claims the engine, so the clock's own
+	// m_inFlight is false and startFire genuinely takes its Busy branch -
+	// unlike a clock fire already in flight, which short-circuits dispatch
+	// before startFire is reached.
+	QVERIFY2(engine->startRun(QStringLiteral("while true do end"),
+		QStringLiteral("=(busy-test)"), 0x7fffffff,
+		[](const ScriptEngine::AsyncRunResult&) {}),
+		"the external run must hold the engine before the victim is offered");
+
+	song->playSong();
+	clock.pollOnce();              // anchor the grid; the play edge queues no bar
+	const int busyBefore = clock.stateJson().value(QStringLiteral("counters"))
+		.toObject().value(QStringLiteral("busy_skips")).toInt();
+
+	crossBars(song, clock, 2);     // two boundaries offered while Busy
+
+	const QJsonObject entry = entryFor(clock.stateJson(), victim);
+	const int busyAfter = clock.stateJson().value(QStringLiteral("counters"))
+		.toObject().value(QStringLiteral("busy_skips")).toInt();
+	const qint64 lastFire = entry.value(QStringLiteral("last_fire_ticks"))
+		.toVariant().toLongLong();
+
+	song->stop();
+	engine->cancelAsyncRun();
+	engine->waitForAsyncRun();
+	QVERIFY2(removeAll(clock, {victim}, error), qPrintable(error));
+	const bool settled = QTest::qWaitFor([&] { return !engine->asyncRunActive(); }, 30000);
+
+	QVERIFY2(busyAfter > busyBefore, "the Busy refusal must have been taken");
+	QCOMPARE(entry.value(QStringLiteral("fires")).toInt(), 0);
+	QCOMPARE(lastFire, static_cast<qint64>(-1));
+	QCOMPARE(entry.value(QStringLiteral("pending_fires")).toInt(), 2);
+	QVERIFY(settled);
 }
 
 QTEST_GUILESS_MAIN(ScriptClockPollBudgetTest)
