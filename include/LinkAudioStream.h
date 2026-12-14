@@ -152,6 +152,11 @@ struct AudioStreamConfig
 	int latencyMs = DefaultAudioLatencyMs;               //!< jitter-buffer target
 };
 
+//! True when \a c would receive on a non-loopback bind with no usable sender filter: the peer is empty or the
+//! unspecified address 0.0.0.0 (the socket treats zero as "no filter"). Fails closed: an address that does not
+//! parse counts as unspecified (bind) or absent (peer). configure() refuses it and openSocket() re-checks it.
+LMMS_EXPORT bool receivesFromAnyHostOnTheNetwork(const AudioStreamConfig& c);
+
 //! A consistent-enough snapshot of the counters (each one atomic; the set is not a transaction).
 struct AudioStreamReport
 {
