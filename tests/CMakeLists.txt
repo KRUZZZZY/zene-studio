@@ -8248,6 +8248,21 @@ if(PYTHON3_EXECUTABLE)
 	set_tests_properties(WorkerAltStackRegistration PROPERTIES TIMEOUT 60)
 endif()
 
+# cluster new-p10-457: the Windows IOCP io_context passes its `operation*`
+# to post_immediate_completion(win_iocp_operation*) - valid on this branch
+# because operation.hpp typedefs operation to win_iocp_operation under IOCP,
+# but fragile: the header used the spelling without including that header
+# itself, so the conversion depended on a transitive include and no hosted
+# Linux lane compiles IOCP. The gate pins the self-contained include in both
+# vendored copies; probes prove it rejects the transitive-only spellings.
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME WinIocpOperationTypeCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/win-iocp-operation-type-check.py
+			--root ${CMAKE_SOURCE_DIR})
+	set_tests_properties(WinIocpOperationTypeCheck PROPERTIES TIMEOUT 60)
+endif()
+
 # The crash reporter's ARM/DISARM proof redeclares sigaction() to inject a failed
 # installation, and both crash reporter tests call sigemptyset(). glibc declares
 # sigaction() noexcept through __THROW and sigemptyset() a function; Apple's libc
