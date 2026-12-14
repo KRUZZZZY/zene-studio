@@ -148,7 +148,12 @@ QJsonArray importsJson()
 int collectModules(const QString& root, QJsonArray* modules)
 {
 	QDir dir(root);
-	if (!dir.exists()) { return -1; }
+	// exists() alone does not make a directory READABLE: a directory this process
+	// may not list passes the exists() test and yields an empty entryInfoList, so
+	// the caller would report "no modules" for a directory that holds some
+	// (cluster 4953). QDir::isReadable() is the permission rule the doc comment
+	// and the caller's refusal text both state.
+	if (!dir.exists() || !dir.isReadable()) { return -1; }
 
 	const QFileInfoList entries =
 		dir.entryInfoList(QDir::Files | QDir::Readable, QDir::Name);
