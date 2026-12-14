@@ -297,6 +297,17 @@ bool hasIsolatedStartPeak(const std::vector<double>& novelty, double floor, doub
 	return novelty.size() > 1 && novelty[0] > floor && novelty[0] >= novelty[1] && novelty[1] <= threshold;
 }
 
+//! The mirror at the end of the envelope: an isolated onset in the final frame, which has no
+//! following frame to fall to. The preceding frame must stay at or below the threshold, so a
+//! signal that is already rising through the threshold (a crescendo cut at the end of the
+//! span) is not re-read as a fresh transient there.
+bool hasIsolatedEndPeak(const std::vector<double>& novelty, double floor, double threshold)
+{
+	return novelty.size() > 1 && novelty.back() > floor
+		&& novelty.back() >= novelty[novelty.size() - 2]
+		&& novelty[novelty.size() - 2] <= threshold;
+}
+
 bool transientPeaks(const std::vector<double>& novelty, const float* mono, std::size_t limit, std::vector<std::size_t>* peaks)
 {
 	double rms = 0.0;
@@ -317,6 +328,13 @@ bool transientPeaks(const std::vector<double>& novelty, const float* mono, std::
 	{
 		if (novelty[i] <= threshold || novelty[i] < novelty[i - 1] || novelty[i] < novelty[i + 1]) { continue; }
 		peaks->push_back(i);
+	}
+	// The last window can clip a hit at the file edge just as the first can: its only neighbour
+	// is the preceding frame, so an isolated rise there is a transient too. The loop above never
+	// tests the final frame (it has no following frame), so without this it is unreportable.
+	if (hasIsolatedEndPeak(novelty, floor, threshold))
+	{
+		peaks->push_back(novelty.size() - 1);
 	}
 	return true;
 }
