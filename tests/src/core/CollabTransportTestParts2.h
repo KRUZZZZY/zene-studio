@@ -447,3 +447,30 @@ void CollabTransportTest::joinLimiterBoundsAttemptsAndFailures() {
 	QVERIFY(!failures.admit(b, 60));
 	QVERIFY(failures.admit(QStringLiteral("198.51.100.9"), 60));
 }
+void CollabTransportTest::repeatedHelloDoesNotRebroadcastThePeerList() {
+	CollabClient client;
+	wire(client);
+	client.join(inviteFor(CollabRole::Editor, m_editorKey), QStringLiteral("Alice"));
+	QTRY_VERIFY_WITH_TIMEOUT(joined(client), 10000);
+	// The peer list naming this peer is the join's last frame; once it is here, nothing from the join is in flight.
+	QTRY_COMPARE_WITH_TIMEOUT(firstPeerName(client.peers()), QStringLiteral("Alice"), 10000);
+
+	QSignalSpy peersChanged(&client, &CollabClient::peersChanged);
+	CollabLink* link = CollabClientTestAccess::link(client);
+	QVERIFY(link != nullptr);
+	for (int i = 0; i < 5; ++i)
+	{
+		link->send({{QStringLiteral("type"), QStringLiteral("hello")}, {QStringLiteral("name"), QStringLiteral("Mallory")},
+			{QStringLiteral("proto"), 1}});
+	}
+
+	// A request on the same connection follows the hellos, so its reply proves the host read every one of them.
+	QSignalSpy replies(&client, &CollabClient::replied);
+	QVERIFY(client.request(QStringLiteral("collab.ping"), QJsonObject()) > 0);
+	QTRY_COMPARE_WITH_TIMEOUT(replies.size(), 1, 5000);
+
+	// A connection introduces itself once: a repeat may not cost the host a peer-list frame per message.
+	QCOMPARE(peersChanged.size(), 0);
+	QCOMPARE(firstPeerName(client.peers()), QStringLiteral("Alice"));
+	QCOMPARE(firstPeerName(m_host->peersJson()), QStringLiteral("Alice"));
+}
