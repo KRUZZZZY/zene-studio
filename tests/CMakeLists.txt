@@ -3662,6 +3662,12 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
+	# cluster new-p18-30: the picker the rack opens must list the build's own effect, so its Format column
+	# carries the native word ("Built-in") rather than an empty list - build the amplifier module with it.
+	if(LMMS_TEST_NAME STREQUAL "EffectRackAddTest" AND TARGET amplifier)
+		add_dependencies(${LMMS_TEST_NAME} amplifier)
+	endif()
+
 	# Q050-156: the sampler-take tests load both sampler modules; the GUI test needs an offscreen platform.
 	if(LMMS_TEST_NAME STREQUAL "SamplerTakeTest" OR LMMS_TEST_NAME STREQUAL "SamplerTakeGuiTest")
 		add_dependencies(${LMMS_TEST_NAME} audiofileprocessor slicert)
