@@ -155,6 +155,37 @@ void RevisionTimelineTest::compareReportsTheDifferenceAndTheIdentity() {
 	QCOMPARE(compressed.value(QStringLiteral("differing_tag_count")).toInt(), 0);
 	QVERIFY(!compressed.value(QStringLiteral("identical")).toBool());
 }
+void RevisionTimelineTest::tagsInsideCommentsAndCdataAreNotCounted() {
+	// A '>' inside the comment and inside the CDATA precedes a quoted <note>
+	// (and a distinct <bogus>): skipping only to the first '>' would resume
+	// inside the construct and count those phantom notes.
+	const QByteArray plain = "<?xml version=\"1.0\"?><song><note/></song>";
+	const QByteArray withConstructs = "<?xml version=\"1.0\"?><song>"
+		"<!-- a > <note> <bogus> --><![CDATA[x > <note> <bogus>]]>"
+		"<note/></song>";
+	const QJsonObject comparison = compareRevisionDocuments(withConstructs, plain);
+	QVERIFY(comparison.value(QStringLiteral("readable")).toBool());
+	QCOMPARE(comparison.value(QStringLiteral("differing_tag_count")).toInt(), 0);
+	QCOMPARE(comparison.value(QStringLiteral("a")).toObject()
+		.value(QStringLiteral("elements")).toInt(), 2);
+	QCOMPARE(comparison.value(QStringLiteral("b")).toObject()
+		.value(QStringLiteral("elements")).toInt(), 2);
+	QCOMPARE(comparison.value(QStringLiteral("element_delta")).toInt(), 0);
+
+	// Unterminated constructs degrade to end-of-text, per the hand-edited
+	// tolerance: the quoted tag is not counted and the scan terminates.
+	const QByteArray songOnly = "<?xml version=\"1.0\"?><song></song>";
+	const QJsonObject unterminatedComment = compareRevisionDocuments(
+		QByteArray("<?xml version=\"1.0\"?><song><!-- never > <note>"), songOnly);
+	QCOMPARE(unterminatedComment.value(QStringLiteral("differing_tag_count")).toInt(), 0);
+	QCOMPARE(unterminatedComment.value(QStringLiteral("a")).toObject()
+		.value(QStringLiteral("elements")).toInt(), 1);
+	const QJsonObject unterminatedCdata = compareRevisionDocuments(
+		QByteArray("<?xml version=\"1.0\"?><song><![CDATA[never > <note>"), songOnly);
+	QCOMPARE(unterminatedCdata.value(QStringLiteral("differing_tag_count")).toInt(), 0);
+	QCOMPARE(unterminatedCdata.value(QStringLiteral("a")).toObject()
+		.value(QStringLiteral("elements")).toInt(), 1);
+}
 void RevisionTimelineTest::comparisonBoundsDifferenceConstruction() {
 	const QJsonObject comparison = compareRevisionDocuments(
 		documentWithTagCounts(32, 1), documentWithTagCounts(32, 2));

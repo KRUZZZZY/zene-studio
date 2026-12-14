@@ -213,6 +213,12 @@ private slots:
 	//! differ, and byte identity for a document against itself.
 	void compareReportsTheDifferenceAndTheIdentity();
 
+	//! Luna cluster 5290: tags quoted inside a comment or a CDATA section do
+	//! not count as elements, even when a '>' inside the construct precedes
+	//! the quoted tag. A real element after the construct still counts, and
+	//! an unterminated construct ends the scan instead of hanging.
+	void tagsInsideCommentsAndCdataAreNotCounted();
+
 	//! The result stays capped while the total counts every difference, and the
 	//! helper constructs JSON entries only after it knows they fit the cap.
 	void comparisonBoundsDifferenceConstruction();
