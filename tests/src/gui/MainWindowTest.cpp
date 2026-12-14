@@ -64,6 +64,7 @@
 #include "ShellRegionTabs.h"
 #include "Song.h"
 #include "UndoHistoryPanel.h"
+#include "../../../src/gui/ValueAnnouncementState.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -103,6 +104,41 @@ void clickBottomTab(const QString& id, const QString& expectedPanel)
 	QVERIFY(!shell->model().isVisible(QStringLiteral("detail")));
 }
 
+//! The review record of the steps the test drives: the action the decision returned and the pending flag it left,
+//! drawn only when ZENE_GUI_PROOF_DIR names a folder (a no-op otherwise, like captureProof), through the product's
+//! own window.screenshot of the record window.
+void recordAnnouncementDecision(const QStringList& rows)
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+	if (dir.isEmpty()) { return; }
+	QDir().mkpath(dir);
+	QStringList text = rows;
+	text.append(QStringLiteral("src/gui/ValueAnnouncementState.h - valueChangeAction()"));
+	QLabel record(text.join(QLatin1Char('\n')));
+	record.setFont(QFont(QStringLiteral("monospace")));
+	record.setStyleSheet(QStringLiteral("color: #101010; background: #ffffff;"));
+	record.setMargin(16);
+	record.show();
+	record.activateWindow();
+	QVERIFY(QTest::qWaitForWindowExposed(&record));
+	QTRY_VERIFY(QApplication::activeWindow() == &record);
+	const ControlResult shot = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), QDir(dir).filePath(QStringLiteral("value-announcement-pending-state.png"))},
+			{QStringLiteral("window"), QStringLiteral("active")}});
+	QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+}
+
+QString actionName(lmms::a11y::detail::ValueChangeAction action)
+{
+	using lmms::a11y::detail::ValueChangeAction;
+	switch (action)
+	{
+		case ValueChangeAction::NoChange: return QStringLiteral("NoChange");
+		case ValueChangeAction::Defer: return QStringLiteral("Defer");
+		default: return QStringLiteral("Announce");
+	}
+}
+
 } // namespace
 
 class MainWindowTest : public QObject
@@ -124,6 +160,29 @@ private slots:
 	{
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	// The accessible-value decision (cluster new-p14-359): a deferred change, then the settled value that is
+	// announced. The flag the decision set itself must be clear when it returns. The record is drawn here, not
+	// only in ItemListPanelTest's regression, because this test has the main window window.screenshot draws.
+	void theAnnouncementDecisionLeavesNothingPending()
+	{
+		using a11y::detail::ValueChangeAction;
+		using a11y::detail::valueChangeAction;
+		bool pending = false;
+		QStringList rows{QStringLiteral("step  value  said  settling  action    pending after")};
+		const auto decide = [&](const QString& value, const QString& said, bool settling) {
+			const ValueChangeAction action = valueChangeAction(value, said, settling, pending);
+			rows.append(QStringLiteral("%1     %2      %3     %4        %5  %6").arg(rows.size())
+				.arg(value, said, settling ? QStringLiteral("true") : QStringLiteral("false"), actionName(action),
+					pending ? QStringLiteral("true") : QStringLiteral("false")));
+			return action;
+		};
+		QCOMPARE(decide(QStringLiteral("B"), QStringLiteral("A"), true), ValueChangeAction::Defer);
+		const ValueChangeAction announcement = decide(QStringLiteral("C"), QStringLiteral("A"), false);
+		recordAnnouncementDecision(rows);  // before the assertion, so a run without the fix keeps its picture
+		QCOMPARE(announcement, ValueChangeAction::Announce);
+		QVERIFY2(!pending, "the announcement consumes the deferred change, so nothing stale may stay pending");
 	}
 
 	void hidingAFloatingEditorTakesItsWindowFrameWithIt()
