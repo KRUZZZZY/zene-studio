@@ -3651,8 +3651,11 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 
 	# cluster new-p23-37: the replacement regression loads a real amplifier device.
+	# cluster new-p12-17: the empty-chain regression loads a real instrument into the track it proves is
+	# listed once it carries one (the module the instrument rows of the suite load).
 	if(LMMS_TEST_NAME STREQUAL "DeviceToolsChainTest")
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
+		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 
 	# cluster gui-1202-session-c-sfz-player-instrument-b01: the regression double-clicks the row the
