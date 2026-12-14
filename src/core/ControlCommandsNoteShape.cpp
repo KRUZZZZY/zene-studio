@@ -61,20 +61,20 @@ namespace
 constexpr int MaxRatchet = 16;
 
 //! Whether scaling @a notes about @a pivot keeps each rounded note end inside the longest song;
-//! bounds the doubles first so a huge factor cannot overflow the rounding.
+//! bounds the doubles first so a huge factor cannot overflow the rounding. A scaled position below
+//! zero is out of range too: a note position is 0..MaxSongLength everywhere else (Note::loadSettings,
+//! note.edit's position field, ControlCommandsClipArrange.cpp's fitsTick), and the pivot is the scope's
+//! earliest note, so only a note already below zero can scale there. Zero itself is in range.
 bool scaledFits(const QVector<Note*>& notes, tick_t pivot, double time, double length)
 {
 	const auto limit = static_cast<double>(MaxSongLength);
 	return std::all_of(notes.begin(), notes.end(), [=](const Note* note) {
 		const double scaledPosition = pivot + (note->pos().getTicks() - pivot) * time;
 		const double scaledLength = note->length().getTicks() * length;
-		if (!(scaledPosition <= limit) || !(scaledLength <= limit) || !(scaledPosition + scaledLength <= limit))
-		{
-			return false;
-		}
+		if (!(scaledPosition >= 0.0) || !(scaledPosition <= limit) || !(scaledLength <= limit) || !(scaledPosition + scaledLength <= limit)) { return false; }
 		const tick_t roundedPosition = static_cast<tick_t>(std::lround(scaledPosition));
 		const tick_t roundedLength = std::max<tick_t>(1, static_cast<tick_t>(std::lround(scaledLength)));
-		return roundedPosition + roundedLength <= MaxSongLength;
+		return roundedPosition >= 0 && roundedPosition + roundedLength <= MaxSongLength;
 	});
 }
 
@@ -124,7 +124,7 @@ ControlResult scaleNotes(const QJsonObject& args)
 	for (const Note* note : notes) { pivot = std::min<tick_t>(pivot, note->pos().getTicks()); }
 	if (!scaledFits(notes, pivot, time, length))
 	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("those factors move notes past the longest song (%1 ticks)")
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("those factors move notes outside the song (0..%1 ticks)")
 			.arg(MaxSongLength));
 	}
 	const ScaledShape shape = scaledShape(notes, pivot, time, length);
