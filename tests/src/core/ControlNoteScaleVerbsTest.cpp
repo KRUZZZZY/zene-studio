@@ -1068,6 +1068,35 @@ private slots:
 		QCOMPARE(noteKey(fixture.clip, 1), 60);
 		QCOMPARE(noteKey(fixture.clip, 2), 62);
 
+		// Cluster new-p8-55: the recorded inverse must be replayable through the
+		// command surface. control.undo takes no arguments (empty schema,
+		// additionalProperties:false), so {clip,scope} fails validation before
+		// the handler runs. Copy it first: the invoke appends its own record.
+		{
+			ControlRegistry* registry = ControlRegistry::instance();
+			const ControlRegistry::Transaction* transaction = registry->lastTransaction();
+			QVERIFY(transaction != nullptr);
+			QCOMPARE(transaction->command, QStringLiteral("scale.snap_notes"));
+			const QJsonObject inverse = transaction->inverse;
+			QCOMPARE(inverse.value(QStringLiteral("op")).toString(),
+				QStringLiteral("control.undo"));
+			const QJsonObject inverseArgs = inverse.value(QStringLiteral("args")).toObject();
+			QVERIFY2(inverseArgs.isEmpty(),
+				"the snap's recorded control.undo inverse must carry no arguments");
+			const ControlResult replayed = registry->invoke(
+				inverse.value(QStringLiteral("op")).toString(), inverseArgs);
+			QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+			QCOMPARE(noteKey(fixture.clip, 1), 61);
+			QCOMPARE(noteKey(fixture.clip, 0), 60);
+			QCOMPARE(noteKey(fixture.clip, 2), 62);
+			// Re-snap for the trap/undo checks below (one more undo step).
+			const ControlResult resnapped = run(QStringLiteral("scale.snap_notes"),
+				QJsonObject{{QStringLiteral("clip"), fixture.clip}});
+			QVERIFY2(resnapped.ok, qPrintable(resnapped.errorMessage));
+			QCOMPARE(resnapped.result.value(QStringLiteral("notes_moved")).toInt(), 1);
+			QCOMPARE(noteKey(fixture.clip, 1), 60);
+		}
+
 		// THE TRAP, from the state it lives in: the clip is now entirely in scale, so
 		// re-running the snap moves NOTHING - which is why the checkpoint, and not the
 		// snap, is the recorded inverse.

@@ -138,15 +138,14 @@ ControlResult snapNotes(const QJsonObject& args)
 	before.insert(QStringLiteral("note_count"), static_cast<int>(clip->notes().size()));
 	before.insert(QStringLiteral("root"), resolved.root);
 	before.insert(QStringLiteral("scale"), resolved.scale);
-	QJsonObject inverseArgs;
-	inverseArgs.insert(QStringLiteral("clip"), clipId(ref.id));
-	inverseArgs.insert(QStringLiteral("scope"), scopeName(scope));
 	// A snap that moved nothing has no step behind it, so it has no inverse to
 	// record: a record would claim a reverse that does not exist.
+	// control.undo takes no arguments (empty schema, additionalProperties:false),
+	// so the inverse is recorded argument-free; the clip stays in `before`.
 	if (changes)
 	{
 		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(before, QStringLiteral("control.undo"), inverseArgs, true,
+			transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), true,
 				grooveClipMechanism() + QStringLiteral("; and the snap itself is NOT an inverse: a "
 					"note it moved is now IN the scale, so re-running it would move nothing and "
 					"would not bring the old key back")));
