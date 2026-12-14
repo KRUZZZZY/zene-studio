@@ -1329,6 +1329,9 @@ src/core/ControlPathRulesTest.cpp
 	# (script.set_memory_budget) and the measurements script.run reports.
 	src/core/ScriptMemoryBudgetTest.cpp
 	src/core/ScriptStabilisationTest.cpp
+	# cluster new-p15-186: a bad element in a QStringList argument used to strand
+	# the partially built list (its buffers sit outside Lua's memory budget).
+	src/core/ScriptLuaQtTypesTest.cpp
 	src/core/SlideNotesTest.cpp
 	# The Standard MIDI File conductor track (feature row 33: tempo-map export /
 	# SMF cross-DAW interchange): the four interchange.* ids, their schemas and
