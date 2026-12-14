@@ -6554,23 +6554,15 @@
             "type": "string"
           },
           "fade_in": {
-            "maximum": 2147483647,
-            "minimum": -2147483648,
             "type": "integer"
           },
           "fade_out": {
-            "maximum": 2147483647,
-            "minimum": -2147483648,
             "type": "integer"
           },
           "from": {
-            "maximum": 2147483647,
-            "minimum": -2147483648,
             "type": "integer"
           },
           "to": {
-            "maximum": 2147483647,
-            "minimum": -2147483648,
             "type": "integer"
           }
         },
