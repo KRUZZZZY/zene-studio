@@ -188,6 +188,8 @@ private slots:
 	//! The pair sibling on the same direct path: one rack.macro_set_pair is
 	//! one step, and its undo/redo replay writes no checkpoint of its own.
 	void oneMacroPairIsOneUndoStep();
+	void repeatedTargetRestoresOriginalValue();
+	void pairRepeatedTargetRestoresOriginalValue();
 
 	//! Cluster 5524: a project load and a model initialization are not a person's
 	//! change, so neither may become the "last touched" model (ED-191). This is

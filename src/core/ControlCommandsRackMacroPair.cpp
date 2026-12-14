@@ -176,9 +176,11 @@ ControlResult setPair(const QJsonObject& args)
 	const QJsonObject before{{QStringLiteral("channel"), id}, {QStringLiteral("x_macro"), macroId(x)},
 		{QStringLiteral("x_value"), static_cast<double>(rack.macros().macro(x)->value)}, {QStringLiteral("y_macro"), macroId(y)},
 		{QStringLiteral("y_value"), static_cast<double>(rack.macros().macro(y)->value)}};
-	const MacroApplied ax = applyMacroValue(rack, id, x, xValue, false);
-	const MacroApplied ay = applyMacroValue(rack, id, y, yValue, false);
+	MacroApplied ax = applyMacroValue(rack, id, x, xValue, false);
+	MacroApplied ay = applyMacroValue(rack, id, y, yValue, false);
 	const bool changed = macroPairChanged(ax, ay);
+	std::reverse(ax.undo.parameters.begin(), ax.undo.parameters.end());
+	std::reverse(ay.undo.parameters.begin(), ay.undo.parameters.end());
 	// ONE step for both macros and every parameter they wrote. Undone in reverse, so a parameter both macros drive gets
 	// back the value it had before X wrote it, not the one Y found.
 	if (changed)
