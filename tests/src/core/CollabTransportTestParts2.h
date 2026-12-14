@@ -447,6 +447,41 @@ void CollabTransportTest::joinLimiterBoundsAttemptsAndFailures() {
 	QVERIFY(!failures.admit(b, 60));
 	QVERIFY(failures.admit(QStringLiteral("198.51.100.9"), 60));
 }
+void CollabTransportTest::joinLimiterPrunesExpiredAddresses() {
+	// Addresses that never return are forgotten once their window and any ban have expired: a later
+	// arrival drops every stale entry instead of leaving one permanent entry per source address.
+	JoinLimiter limiter;
+	for (int i = 0; i < 50; ++i)
+	{
+		QVERIFY(limiter.admit(QStringLiteral("198.51.100.%1").arg(i), 1000));
+	}
+	QCOMPARE(limiter.trackedCount(), 50);
+	const qint64 later = 1000 + JoinLimiter::WindowMs + JoinLimiter::BanMs + 1;
+	QVERIFY(limiter.admit(QStringLiteral("203.0.113.1"), later));
+	QCOMPARE(limiter.trackedCount(), 1);
+
+	// An address still inside its ban stays tracked (and refused) while expired neighbours are dropped.
+	JoinLimiter banned;
+	const QString blocked = QStringLiteral("198.51.100.200");
+	for (int i = 0; i < JoinLimiter::MaxFailures; ++i) { QVERIFY(banned.admit(blocked, 0)); banned.recordFailure(blocked, 0); }
+	QVERIFY(banned.admit(QStringLiteral("198.51.100.201"), JoinLimiter::WindowMs + 1));
+	QCOMPARE(banned.trackedCount(), 2);
+	QVERIFY(!banned.admit(blocked, JoinLimiter::WindowMs + 1));
+	QVERIFY(banned.admit(blocked, JoinLimiter::BanMs + JoinLimiter::WindowMs + 1));
+
+	// The table is bounded even when nothing has expired yet: distinct fresh addresses do not grow it
+	// past the cap, and the oldest entry is the one evicted to make room.
+	JoinLimiter capped;
+	const QString oldest = QStringLiteral("10.0.0.0");
+	for (int i = 0; i < JoinLimiter::MaxAttempts; ++i) { QVERIFY(capped.admit(oldest, 5000)); }
+	QVERIFY(!capped.admit(oldest, 5000));
+	for (int i = 1; i <= JoinLimiter::MaxTrackedAddresses + 76; ++i)
+	{
+		QVERIFY(capped.admit(QStringLiteral("10.0.%1.%2").arg(i / 256).arg(i % 256), 5000));
+	}
+	QCOMPARE(capped.trackedCount(), JoinLimiter::MaxTrackedAddresses);
+	QVERIFY(capped.admit(oldest, 5000));
+}
 void CollabTransportTest::repeatedHelloDoesNotRebroadcastThePeerList() {
 	CollabClient client;
 	wire(client);

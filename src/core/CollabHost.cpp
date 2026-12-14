@@ -91,8 +91,41 @@ QByteArray frameOf(const QJsonObject& message)
 
 } // namespace
 
+void JoinLimiter::pruneExpired(qint64 now)
+{
+	for (auto it = m_entries.begin(); it != m_entries.end();)
+	{
+		const Entry& entry = it.value();
+		// The same expiry the window reset in entryFor applies, plus the ban must have elapsed: dropping
+		// a still-banned address would forget the ban, resetting a returned address forgets only counts.
+		if (now - entry.windowStart > WindowMs && now >= entry.bannedUntil) { it = m_entries.erase(it); }
+		else { ++it; }
+	}
+}
+
+void JoinLimiter::makeRoom(qint64 now)
+{
+	pruneExpired(now);
+	if (m_entries.size() < MaxTrackedAddresses) { return; }
+	// Nothing expired: evict the oldest entry (earliest window; smallest address breaks ties, so the
+	// choice does not depend on hash order). Bounding memory wins over remembering every live ban.
+	auto victim = m_entries.begin();
+	for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
+	{
+		if (it.value().windowStart < victim.value().windowStart
+			|| (it.value().windowStart == victim.value().windowStart && it.key() < victim.key()))
+		{
+			victim = it;
+		}
+	}
+	m_entries.erase(victim);
+}
+
 JoinLimiter::Entry& JoinLimiter::entryFor(const QString& address, qint64 now)
 {
+	// Growth only happens for a new address, so that is the moment stale entries are dropped and the cap
+	// enforced; a returning address keeps its counts (or gets the window reset below) untouched.
+	if (!m_entries.contains(address)) { makeRoom(now); }
 	Entry& entry = m_entries[address];
 	if (now - entry.windowStart > WindowMs) { entry.windowStart = now; entry.attempts = 0; entry.failures = 0; }
 	return entry;
