@@ -3128,6 +3128,9 @@ tests/src/core/ProjectToolsTest.cpp
 
 tests/src/core/ProvenanceSectionTest.cpp
 tests/src/core/ProvenanceValueShapeTest.cpp
+# Cluster new-p10-324: the provenance target must come from an address field, not from a track NAME
+# that merely spells one. Split into a companion header so ProvenanceSectionTest.cpp keeps its measured length.
+tests/src/core/ProvenanceTargetTest.h
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/RackMacrosTest.cpp
 tests/src/core/RackTestSupport.h
@@ -4548,3 +4551,5 @@ tests/src/core/AutomationRampSeekTest.cpp
 # cluster 5078: live notes are identified by channel and key.
 tests/src/core/MpeSameKeyChannelsTest.cpp
 docs/qwen-fixes-2026-10/cluster-5078.md
+# cluster new-p10-324: the <z:change> target must come from an address field, never from a track name that spells one.
+docs/qwen-fixes-2026-10/cluster-new-p10-324.md
