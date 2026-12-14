@@ -165,15 +165,20 @@ void CompSwipeStrip::setState(const QJsonObject& state)
 	}
 	setMinimumHeight(RowHeight * std::max<int>(1, static_cast<int>(m_lanes.size())));
 	rebuildTakes();
+	clampKeyPlaceToSpan();
+	updateGeometry();
+	update();
+	emit stateChanged();
+}
+
+void CompSwipeStrip::clampKeyPlaceToSpan()
+{
 	m_keyRow = std::clamp(m_keyRow, 0, std::max(0, static_cast<int>(m_lanes.size()) - 1));
 	if (m_keyTick < m_begin || m_keyTick >= m_end) { m_keyTick = m_begin; }
 	// A mark whose anchor the new span no longer covers is dropped: the strip must not announce it,
 	// and Enter must not comp it, as a range measured in the old span. A mark still inside survives the
 	// panel's periodic refresh.
 	if (m_keyAnchor >= 0 && (m_keyAnchor < m_begin || m_keyAnchor >= m_end)) { m_keyAnchor = -1; }
-	updateGeometry();
-	update();
-	emit stateChanged();
 }
 
 int CompSwipeStrip::tickAt(int x) const

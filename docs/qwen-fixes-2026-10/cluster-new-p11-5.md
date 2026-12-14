@@ -34,15 +34,24 @@ With the fix it is `-1` (`test-2.log`, `test-4.log`).
 
 ## Fix
 
-`src/gui/CompSwipeStrip.cpp:170-173` (no header change, no new function, no command):
+`src/gui/CompSwipeStrip.cpp:178-186` in the new `clampKeyPlaceToSpan()` helper (declared at
+`include/CompSwipeStrip.h:146`), called from `setState()` at :168; no command changed:
 
 ```cpp
+m_keyRow = std::clamp(m_keyRow, 0, std::max(0, static_cast<int>(m_lanes.size()) - 1));
 if (m_keyTick < m_begin || m_keyTick >= m_end) { m_keyTick = m_begin; }
 // A mark whose anchor the new span no longer covers is dropped: the strip must not announce it,
 // and Enter must not comp it, as a range measured in the old span. A mark still inside survives the
 // panel's periodic refresh.
 if (m_keyAnchor >= 0 && (m_keyAnchor < m_begin || m_keyAnchor >= m_end)) { m_keyAnchor = -1; }
 ```
+
+The row clamp and the cursor pull-back are the base code's own lines, moved verbatim into the
+helper; the anchor line is the only new behaviour. The helper exists because the completion
+check's complexity gate flagged the inline version: `setState` reached CCN 12 with the added
+condition (`submit-1.log`: `NEW: new function over target: ...CompSwipeStrip::setState@130-177
+... (CCN 12)`), over the limit of 10. Splitting the three span clamps out keeps both `setState`
+and the helper under it (`gates-2.log`: complexity PASS, no new item).
 
 The condition is the cursor's own test at :169, applied to the anchor: the anchor drops exactly
 when it falls outside the drawn span `[m_begin, m_end)` (the span is the comp's and the takes'
@@ -97,17 +106,27 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-5.r1/logs`
 | 4b: re-apply | `git apply logs/fix.patch` | 0 | `git diff --stat`: both files again |
 | 4b: rebuild family | `cmake --build build --target zene CanvasKeyboardTest TakeLanesPanelTest MidiCompLaneGuiTest ItemListPanelTest ArrangerTakePunchTest -j4` | 0 | `build-4.log` |
 | 4b + family: test must PASS | `cd build/tests && ctest -R '^(CanvasKeyboardTest\|TakeLanesPanelTest\|MidiCompLaneGuiTest\|ItemListPanelTest\|ArrangerTakePunchTest)$' --output-on-failure` | 0 | `test-4.log`: `100% tests passed out of 5` |
+| Completion check, first run | `python3 .../qwen/submit_check.py <worktree> new-p11-5` | 1 | `submit-1.log`: `FAIL gates ... CCN 12` for `setState` — the inline condition pushed it over 10; fixed by the helper split above |
+| Build, final shape | `cmake --build build --target zene CanvasKeyboardTest TakeLanesPanelTest MidiCompLaneGuiTest ItemListPanelTest ArrangerTakePunchTest -j4` | 0 | `build-5.log` (and `build-7.log` after the 4b restore) |
+| Test, final shape | same family `ctest` command | 0 | `test-5.log`, `test-7.log`: `100% tests passed out of 5` |
+| 4b (final shape): save product patch vs base | `git diff f014192e8 -- src/gui/CompSwipeStrip.cpp include/CompSwipeStrip.h > logs/fix-final.patch` | 0 | `fix-final.patch` (42 lines) |
+| 4b: reverse it | `git apply -R logs/fix-final.patch` | 0 | product back at base; test file remains |
+| 4b: build reversed tree | `cmake --build build --target zene CanvasKeyboardTest -j4` | 0 | `build-6.log` |
+| 4b: test must FAIL | `cd build/tests && ctest -R '^CanvasKeyboardTest$' --output-on-failure` | 8 | `test-6.log` |
+| 4b: re-apply + rebuild | `git apply logs/fix-final.patch` (0), family build (0) | 0 | `build-7.log` |
+| 4b: test must PASS | family `ctest` command | 0 | `test-7.log`: `100% tests passed out of 5` |
 | GUI harness, comp strip (first attempt) | `QT_QPA_PLATFORM=offscreen python3 logs/gui-comp-driver.py build/zene logs/gui` | 1 | `gui-1.log`: all comp checks ok; the driver wrongly assumed `window.toggle inspector` shows (it toggles) |
-| GUI harness, comp strip | same, driver reads `window.get_state` and shows the panel only when hidden | 0 | `gui-2.log`: `PASS: comp strip GUI driver (every check held)` |
+| GUI harness, comp strip | same, driver reads `window.get_state` and shows the panel only when hidden | 0 | `gui-2.log`; rerun on the final build `gui-3.log` EXIT=0, same screenshot sha256 |
 | GUI harness, shell (reviewed driver) | `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene logs/gui/shell` | 0 | `gui-shell.log`: `PASS: shell control-surface driver (every check held)` |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log`: all 8 rows PASS (see below) |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` (first shape) and `gates-2.log` (final shape): all 8 rows PASS |
 
 ## Gates
 
-`feature_check.py` EXIT=0 (`gates-1.log`), verbatim this time:
+`feature_check.py` EXIT=0 (`gates-2.log`, final shape; `gates-1.log` for the first shape),
+verbatim:
 
 ```
-feature-check kads-new-p11-5 (base f014192e8, 2 changed files; logs in .../build/feature-check)
+feature-check kads-new-p11-5 (base f014192e8, 4 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -119,8 +138,9 @@ feature-check kads-new-p11-5 (base f014192e8, 2 changed files; logs in .../build
 RESULT: PASS
 ```
 
-`src/gui/CompSwipeStrip.cpp` is already registered in `tests/fork-sources.txt` (the fork-sources
-row is the gate's own confirmation); no new product file was added, so no list changed.
+Both changed product files (`src/gui/CompSwipeStrip.cpp`, `include/CompSwipeStrip.h`) are
+already registered in `tests/fork-sources.txt` (the fork-sources row is the gate's own
+confirmation); no new product file was added, so no list changed.
 
 ## GUI harness
 
@@ -151,7 +171,8 @@ last digit group as hashed; see `gui-shell.log`).
   (no guard exists on this branch) and not FALSE-POSITIVE (the stale anchor is observable:
   `test-1.log` FAIL).
 - **Regression test fails without the fix, passes with it.** RED `test-1.log` EXIT=8; GREEN
-  `test-2.log` EXIT=0; 4b reversed `test-3.log` EXIT=8, restored `test-4.log` EXIT=0.
+  `test-2.log` EXIT=0; 4b (first shape) reversed `test-3.log` EXIT=8, restored `test-4.log`
+  EXIT=0; 4b (final shape, vs base) reversed `test-6.log` EXIT=8, restored `test-7.log` EXIT=0.
 - **Deterministic.** The span is injected through `setState()` states; keys are driven with
   `QTest::keyClick` on the real widget; no sleep, clock, thread or race.
 - **Fix at the cause, complete.** One condition at `src/gui/CompSwipeStrip.cpp:173`, using the
@@ -167,11 +188,23 @@ last digit group as hashed; see `gui-shell.log`).
   same single `comp.select`, and dropping a stale mark means Enter comps the segment under
   the cursor instead — one honest undo step, exactly as the no-mark path already did.
 - **Registration and gates.** `feature_check.py` verbatim EXIT=0, all rows PASS
-  (`gates-1.log`); `src/gui/CompSwipeStrip.cpp` already in `tests/fork-sources.txt`.
+  (`gates-1.log`, `gates-2.log`); `src/gui/CompSwipeStrip.cpp` and `include/CompSwipeStrip.h`
+  already in `tests/fork-sources.txt`. The first completion-check run (`submit-1.log` EXIT=1)
+  flagged `setState` at CCN 12; the helper split above brings it under 10 with no gate change.
 - **GUI harness.** Socket driver EXIT=0 (`gui-2.log`) with the Inspector screenshot opened
   and checked (sha256 above); reviewed shell driver EXIT=0 (`gui-shell.log`).
-- **Completion check.** `submit_check.py` run after the commit; its output is answered here
-  from the logs cited above (see the run recorded in `submit-1.log` if present).
+- **Completion check.** First run `submit-1.log` EXIT=1 (complexity, answered above). The
+  final run's table is recorded in `submit-2.log`; every ASK item is answered by the bullets
+  above, with the log cited for each:
+  - *test fails reverted, passes restored*: `test-6.log` EXIT=8 / `test-7.log` EXIT=0 (final
+    shape), plus `test-1.log`/`test-2.log` for the first shape.
+  - *deterministic*: injected `setState` spans via `compStripState()` (:123), driven with
+    `QTest::keyClick`; no sleep, clock or thread.
+  - *fix at the cause, callers and siblings*: `CompSwipeStrip.cpp:178-186`; every
+    `m_keyAnchor` writer/reader read (see Fix above).
+  - *no collateral damage*: in-span marks survive (asserted); no command/save/limit changed;
+    5-test family green (`test-7.log`).
+  - *ALREADY-FIXED / FALSE-POSITIVE*: not the verdict; base code cited under Verdict.
 
 ## Other findings
 
