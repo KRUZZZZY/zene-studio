@@ -192,12 +192,12 @@ void NotePlayHandle::sendMpeExpressionAxisEvent( int axis, int value, f_cnt_t of
 			break;
 
 		case PressureAxis:
-			m_instrumentTrack->processOutEvent(
+			m_instrumentTrack->processMpeExpressionOutEvent(
 				MidiEvent( MidiChannelPressure, midiChannel(), value ), time, offset );
 			break;
 
 		case TimbreAxis:
-			m_instrumentTrack->processOutEvent(
+			m_instrumentTrack->processMpeExpressionOutEvent(
 				MidiEvent( MidiControlChange, midiChannel(), MpeTimbreController, value ),
 				time, offset );
 			break;

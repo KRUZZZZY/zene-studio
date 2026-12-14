@@ -713,7 +713,7 @@ void InstrumentTrack::processInEvent( const MidiEvent& event, const TimePos& tim
 
 	// If the event wasn't handled, check if there's a loaded instrument and if so send the
 	// event to it. If it returns false means the instrument didn't handle the event, so we trigger a warning.
-	if (eventHandled == false && !(instrument() && instrument()->handleMidiEvent(event, time, offset)))
+	if (eventHandled == false && !forwardLiveEventToInstrument(event, time, offset))
 	{
 		qWarning("InstrumentTrack: unhandled MIDI event %d", event.type());
 	}
@@ -723,19 +723,146 @@ void InstrumentTrack::processInEvent( const MidiEvent& event, const TimePos& tim
 
 
 
+int InstrumentTrack::mpeOwnerAxis( const MidiEvent& event ) noexcept
+{
+	if( event.type() == MidiChannelPressure ) { return 0; }
+	if( event.type() == MidiControlChange && event.controllerNumber() == MpeTimbreController ) { return 1; }
+	return -1;
+}
+
+
+
+
+int InstrumentTrack::mpeAxisValue( const MidiEvent& event, int axis ) noexcept
+{
+	return axis == 0 ? event.channelPressure() : event.controllerValue();
+}
+
+
+
+
+InstrumentTrack::MpeAxisOwner InstrumentTrack::mpeOwnerAfter( const MidiEvent& event, int axis, MpeOutRole role ) noexcept
+{
+	if( role != MpeOutRole::NoteExpression ) { return MpeAxisOwner::Other; }
+	return mpeAxisValue( event, axis ) == 0 ? MpeAxisOwner::Neutral : MpeAxisOwner::NoteExpression;
+}
+
+
+
+
+void InstrumentTrack::markMpeOwners( MpeOwnerTable& owners, std::uint16_t channelMask, int axis, MpeAxisOwner owner ) noexcept
+{
+	for( int channel = 0; channel < 16; ++channel )
+	{
+		if( ( ( channelMask >> channel ) & 1u ) == 0 ) { continue; }
+		owners[channel][axis].store( static_cast<std::uint8_t>( owner ), std::memory_order_relaxed );
+	}
+}
+
+
+
+
+void InstrumentTrack::noteMpeChannelWrite( const MidiEvent& event, MpeOutRole role, std::uint16_t instrumentMask ) noexcept
+{
+	const int axis = mpeOwnerAxis( event );
+	if( axis < 0 ) { return; }
+
+	const MpeAxisOwner owner = mpeOwnerAfter( event, axis, role );
+	markMpeOwners( m_mpeInstrumentOwner, instrumentMask, axis, owner );
+	// The MIDI port filters by output channel but never remaps: it saw the event on event.channel().
+	markMpeOwners( m_mpePortOwner, static_cast<std::uint16_t>( 1u << ( event.channel() & 0x0f ) ), axis, owner );
+}
+
+
+
+
+bool InstrumentTrack::forwardLiveEventToInstrument( const MidiEvent& event, const TimePos& time, f_cnt_t offset )
+{
+	if( instrument() == nullptr ) { return false; }
+
+	// A live pressure/CC74 is the receiver's state from here on, not the engine's leftover: say so
+	// BEFORE it is handed over, so an expressionless note-on that follows keeps it.
+	const int axis = mpeOwnerAxis( event );
+	if( axis >= 0 )
+	{
+		markMpeOwners( m_mpeInstrumentOwner, static_cast<std::uint16_t>( 1u << ( event.channel() & 0x0f ) ),
+			axis, MpeAxisOwner::Other );
+	}
+	return instrument()->handleMidiEvent( event, time, offset );
+}
+
+
+
+
+bool InstrumentTrack::takeBackMpeAxis( std::atomic<std::uint8_t>& owner ) noexcept
+{
+	auto expected = static_cast<std::uint8_t>( MpeAxisOwner::NoteExpression );
+	return owner.compare_exchange_strong( expected, static_cast<std::uint8_t>( MpeAxisOwner::Neutral ),
+		std::memory_order_relaxed );
+}
+
+
+
+
+MidiEvent InstrumentTrack::neutralMpeEvent( int axis, int channel ) noexcept
+{
+	// The values a note carrying no expression has (MpeNoteExpression{}: pressure 0, timbre 0).
+	const auto channelByte = static_cast<int8_t>( channel );
+	if( axis == 0 ) { return MidiEvent( MidiChannelPressure, channelByte, MpeNoteExpression{}.pressure ); }
+	return MidiEvent( MidiControlChange, channelByte, MpeTimbreController, MpeNoteExpression{}.timbre );
+}
+
+
+
+
+void InstrumentTrack::clearStaleInstrumentExpression( int channel, const TimePos& time, f_cnt_t offset )
+{
+	for( int axis = 0; axis < MpeAxisCount; ++axis )
+	{
+		if( takeBackMpeAxis( m_mpeInstrumentOwner[channel & 0x0f][axis] ) )
+		{
+			// To this one channel, through the instrument alone: no part broadcast, no MIDI port.
+			m_instrument->handleMidiEvent( neutralMpeEvent( axis, channel ), time, offset );
+		}
+	}
+}
+
+
+
+
+void InstrumentTrack::clearStalePortExpression( int channel, const TimePos& time, f_cnt_t offset )
+{
+	for( int axis = 0; axis < MpeAxisCount; ++axis )
+	{
+		if( takeBackMpeAxis( m_mpePortOwner[channel & 0x0f][axis] ) )
+		{
+			m_midiPort.processOutEvent( neutralMpeEvent( axis, channel ), time, offset );
+		}
+	}
+}
+
+
+
+
 void InstrumentTrack::processOutEvent( const MidiEvent& event, const TimePos& time, f_cnt_t offset )
 {
-	processOutEventImpl(event, time, offset, nullptr);
+	processOutEventImpl(event, time, offset, nullptr, MpeOutRole::Plain);
+}
+
+void InstrumentTrack::processMpeExpressionOutEvent( const MidiEvent& event, const TimePos& time, f_cnt_t offset )
+{
+	processOutEventImpl(event, time, offset, nullptr, MpeOutRole::NoteExpression);
 }
 
 void InstrumentTrack::processOutEventForNote(const MidiEvent& event, const TimePos& time, f_cnt_t offset,
-	std::atomic_bool& baseInstrumentAccepted)
+	std::atomic_bool& baseInstrumentAccepted, bool clearStaleExpression)
 {
-	processOutEventImpl(event, time, offset, &baseInstrumentAccepted);
+	processOutEventImpl(event, time, offset, &baseInstrumentAccepted,
+		clearStaleExpression ? MpeOutRole::ExpressionlessNoteOn : MpeOutRole::Plain);
 }
 
 void InstrumentTrack::processOutEventImpl(const MidiEvent& event, const TimePos& time, f_cnt_t offset,
-	std::atomic_bool* baseInstrumentAccepted)
+	std::atomic_bool* baseInstrumentAccepted, MpeOutRole role)
 {
 	// do nothing if we do not have an instrument instance (e.g. when loading settings)
 	if( m_instrument == nullptr )
@@ -757,7 +884,7 @@ void InstrumentTrack::processOutEventImpl(const MidiEvent& event, const TimePos&
 		// 0.5.0 (MX-112 layer zones, MX-114 MIDI parts, MX-120 voices): the note paths are in
 		// InstrumentTrackNotes.cpp, moved out of this function unchanged but for those three.
 		case MidiNoteOn:
-			sendNoteOn( event, key, handleEventOutputChannel, time, offset, baseInstrumentAccepted );
+			sendNoteOn( event, key, handleEventOutputChannel, time, offset, baseInstrumentAccepted, role );
 			break;
 
 		case MidiNoteOff:
@@ -765,8 +892,15 @@ void InstrumentTrack::processOutEventImpl(const MidiEvent& event, const TimePos&
 			break;
 
 		default:
-			sendChannelEvent( transposedEvent, time, offset );
+			sendChannelEvent( transposedEvent, time, offset, role );
 			break;
+	}
+
+	// Cluster 5200: the external port keeps its own channel state, so an expressionless note-on
+	// takes the engine's stale expression back on ITS channel before the port sees the note-on.
+	if( role == MpeOutRole::ExpressionlessNoteOn && event.type() == MidiNoteOn )
+	{
+		clearStalePortExpression( event.channel(), time, offset );
 	}
 
 	// if appropriate, midi-port does further routing

@@ -67,6 +67,8 @@
 #include <QtTest>
 
 #include <QByteArray>
+#include <QDomDocument>
+#include <QDomElement>
 #include <QFile>
 #include <QTemporaryDir>
 
@@ -79,11 +81,13 @@
 #include "../plugins/MpeConsumerProbe.h"
 #include "AllocationProbe.h"
 #include "AudioDevice.h"
+#include "ArticulationEvents.h"
 #include "AudioEngine.h"
 #include "BufferManager.h"
 #include "DummyInstrument.h"
 #include "Engine.h"
 #include "Instrument.h"
+#include "InstrumentMidiParts.h"
 #include "InstrumentTrack.h"
 #include "Midi.h"
 #include "MpeExpression.h"
@@ -91,6 +95,7 @@
 #include "Note.h"
 #include "NotePlayHandle.h"
 #include "PluginFactory.h"
+#include "RackZones.h"
 #include "RealtimeScope.h"
 #include "SampleFrame.h"
 #include "Song.h"
@@ -995,7 +1000,220 @@ private slots:
 		Engine::updateFramesPerTick();
 	}
 
+	//! Cluster 5200: pressure and CC74 are channel state. Against a receiver that KEEPS them
+	//! (retain mode - what a real MPE instrument does), an expressive note followed by an
+	//! expressionless one on the same channel must not hand the second note the first's
+	//! expression: the engine sends the neutral values with the second note-on.
+	void anExpressionlessNoteDoesNotInheritThePreviousNotesExpression()
+	{
+		const RetainStateScope retain( m_track->instrument() );
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+
+		// The level of a note nothing coloured (also clears any state earlier slots left).
+		const float plain = renderWithExpression( 0, 0, false );
+		QVERIFY2( plain > 0.05f, "the consumer fixture rendered nothing for a plain note" );
+
+		// First note: captured pressure and timbre, played and released on its channel.
+		int channel = 0;
+		float sustained = 0.f;
+		{
+			Note note( TimePos::fromFrames( m_frames * 8, Engine::framesPerTick() ), TimePos( 0 ), kKey );
+			note.setMpeExpression( MpeNoteExpression{ 0, 64, 32 } );
+			NotePlayHandle first( m_track, 0, m_frames * 8, note, nullptr, -1, NotePlayHandle::Origin::MidiClip );
+			channel = first.midiChannel();
+			sustained = renderBlock( &first );
+			first.noteOff( 0 );
+
+			// The release tail keeps the expression it was played with: the engine must
+			// not reset the channel at note-off.
+			const float tail = renderBlock( &first );
+			QVERIFY2( std::fabs( tail - sustained ) < 1e-6f,
+				qPrintable( QStringLiteral( "the release tail changed from %1 to %2: the channel was reset at note-off" )
+					.arg( sustained ).arg( tail ) ) );
+		}
+		QVERIFY2( std::fabs( sustained / plain - expectedGain( 64, 32 ) ) < 0.01f,
+			qPrintable( QStringLiteral( "the expressive note is %1x the plain one, the fixture asks for %2x" )
+				.arg( sustained / plain ).arg( expectedGain( 64, 32 ) ) ) );
+
+		// Second note on the same channel, no expression of its own.
+		const float second = renderWithExpression( 0, 0, false );
+		std::fprintf( stdout,
+			"MPE_EVIDENCE retained channel state: plain=%.6f expressive=%.6f next-without-expression=%.6f "
+			"pressure=%d timbre=%d\n", plain, sustained, second,
+			probe->value( lmms::testmpe::Axis::Pressure, channel ),
+			probe->value( lmms::testmpe::Axis::Timbre, channel ) );
+		std::fflush( stdout );
+
+		QVERIFY2( std::fabs( second - plain ) < 1e-6f,
+			qPrintable( QStringLiteral( "an expressionless note rendered at %1 after an expressive note on the same "
+				"channel; a note nothing coloured renders at %2 - it inherited the previous note's pressure/CC74" )
+				.arg( second ).arg( plain ) ) );
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, channel ), 0 );
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Timbre, channel ), 0 );
+
+		// The neutral values reach the receiver BEFORE the second note-on, so a receiver that
+		// samples its channel state when the voice starts is neutral, and nothing follows the note-on.
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Pressure, channel ), 0 );
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Timbre, channel ), 0 );
+		QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, channel ), 0 );
+
+		// A third plain note finds the channel already neutral and starts neutral as well.
+		renderWithExpression( 0, 0, false );
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Pressure, channel ), 0 );
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Timbre, channel ), 0 );
+		QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, channel ), 0 );
+	}
+
+	//! Cluster 5200: a live controller written after an expressive note is the receiver's state
+	//! now, not the engine's leftover: the next expressionless note keeps it. Only the axis the
+	//! engine still owns (CC74) is neutralised.
+	void aLiveControllerWrittenAfterAnExpressiveNoteIsKept()
+	{
+		const RetainStateScope retain( m_track->instrument() );
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+		MpeExpression::setEnabled( false );  // live pressure is forwarded to the instrument only with MPE input off
+		const int channel = m_track->midiPort()->realOutputChannel();
+
+		const float plain = renderWithExpression( 0, 0, false );  // spends any state earlier slots left
+		QVERIFY2( plain > 0.05f, "the consumer fixture rendered nothing for a plain note" );
+		playExpressiveNote( 64, 32, -1 );
+
+		sendLivePressure( channel, 40 );
+		const float held = renderWithExpression( 0, 0, false );
+		sendLivePressure( channel, 0 );
+
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Pressure, channel ), 40 );
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Timbre, channel ), 0 );
+		QVERIFY2( std::fabs( held / plain - expectedGain( 40, 0 ) ) < 0.01f,
+			qPrintable( QStringLiteral( "the note is %1x the plain one, the live pressure asks for %2x" )
+				.arg( held / plain ).arg( expectedGain( 40, 0 ) ) ) );
+	}
+
+	//! Cluster 5200: a CC74 the note's own articulation sends ahead of its note-on is that note's
+	//! timbre; the engine must not overwrite it with the neutral value.
+	void aCc74ArticulationOnAnExpressionlessNoteIsKept()
+	{
+		const RetainStateScope retain( m_track->instrument() );
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+		const int channel = m_track->midiPort()->realOutputChannel();
+
+		const float plain = renderWithExpression( 0, 0, false );
+		QVERIFY2( plain > 0.05f, "the consumer fixture rendered nothing for a plain note" );
+		playExpressiveNote( 64, 32, -1 );
+
+		ArticulationEvents articulation;
+		articulation.controller = MpeTimbreController;
+		articulation.value = 50;
+		const float articulated = renderPlainNote( -1, articulation );
+
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Timbre, channel ), 50 );
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Pressure, channel ), 0 );
+		QVERIFY2( std::fabs( articulated / plain - expectedGain( 0, 50 ) ) < 0.01f,
+			qPrintable( QStringLiteral( "the articulated note is %1x the plain one, CC74=50 asks for %2x" )
+				.arg( articulated / plain ).arg( expectedGain( 0, 50 ) ) ) );
+	}
+
+	//! Cluster 5200: with MIDI parts, note-ons go to the part's channel and channel events are
+	//! broadcast to every part channel, so two input channels share one receiver channel. An
+	//! expressionless note on a different input channel must still find that channel neutral.
+	void aPartChannelSharedByTwoInputChannelsIsReset()
+	{
+		const RetainStateScope retain( m_track->instrument() );
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+		constexpr int kPartChannel = 5;
+		const PartZoneScope parts( m_track, kPartChannel );
+
+		playExpressiveNote( 64, 32, 1 );
+		renderPlainNote( 2 );
+
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Pressure, kPartChannel ), 0 );
+		QCOMPARE( probe->stateAtNoteOn( lmms::testmpe::Axis::Timbre, kPartChannel ), 0 );
+	}
+
+	//! Cluster 5200: the engine only undoes what it wrote. Channel state it never wrote (a
+	//! hardware controller's live pressure) reaches an expressionless note untouched.
+	void aChannelTheEngineNeverWroteIsNotReset()
+	{
+		const RetainStateScope retain( m_track->instrument() );
+		renderWithExpression( 0, 0, false );  // spends any mark an earlier slot left
+
+		const float plain = renderWithExpression( 0, 0, false );
+		// Live pressure straight to the receiver, as the input path delivers it with MPE off.
+		m_track->instrument()->handleMidiEvent( MidiEvent( MidiChannelPressure, int8_t{ 0 }, int16_t{ 40 } ) );
+		const float held = renderWithExpression( 0, 0, false );
+		m_track->instrument()->handleMidiEvent( MidiEvent( MidiChannelPressure, int8_t{ 0 }, int16_t{ 0 } ) );
+
+		QVERIFY2( std::fabs( held / plain - expectedGain( 40, 0 ) ) < 0.01f,
+			qPrintable( QStringLiteral( "live pressure was clobbered: the note is %1x the plain one, "
+				"the held pressure asks for %2x" ).arg( held / plain ).arg( expectedGain( 40, 0 ) ) ) );
+	}
+
 private:
+	//! Puts the fixture into retain mode (a receiver that keeps channel pressure and CC74) and
+	//! always puts it back, so a failed assertion cannot leave the other slots on a retaining receiver.
+	struct RetainStateScope
+	{
+		explicit RetainStateScope( Instrument* instrument ) : m_instrument( instrument ) { set( 1 ); }
+		~RetainStateScope() { set( 0 ); }
+		void set( int on )
+		{
+			QDomDocument document;
+			QDomElement element = document.createElement( QStringLiteral( "mpetestconsumer" ) );
+			element.setAttribute( QStringLiteral( "retainstate" ), on );
+			m_instrument->restoreState( element );
+		}
+		Instrument* m_instrument;
+	};
+
+	//! Gives the track ONE MIDI part covering every key and velocity on \a channel, and takes it away
+	//! again, so a failed assertion cannot leave the other slots on a track with parts.
+	struct PartZoneScope
+	{
+		PartZoneScope( InstrumentTrack* track, int channel ) : m_track( track )
+		{
+			RackZone zone;  // the default zone spans every key and velocity
+			zone.chain = channel;
+			m_track->midiParts().zones().addZone( zone );
+		}
+		~PartZoneScope() { m_track->midiParts().zones().clear(); }
+		InstrumentTrack* m_track;
+	};
+
+	//! An expressive note (\a pressure, \a timbre) on \a midiChannel (-1: the track's own): one block
+	//! sustained, then released and one release block rendered.
+	void playExpressiveNote( int pressure, int timbre, int midiChannel )
+	{
+		Note note( TimePos::fromFrames( m_frames * 8, Engine::framesPerTick() ), TimePos( 0 ), kKey );
+		note.setMpeExpression( MpeNoteExpression{ 0, pressure, timbre } );
+		NotePlayHandle handle( m_track, 0, m_frames * 8, note, nullptr, midiChannel,
+			NotePlayHandle::Origin::MidiClip );
+		renderBlock( &handle );
+		handle.noteOff( 0 );
+		renderBlock( &handle );
+	}
+
+	//! One block of a note that carries no expression, on \a midiChannel (-1: the track's own),
+	//! sending \a articulation ahead of its note-on.
+	float renderPlainNote( int midiChannel, const ArticulationEvents& articulation = ArticulationEvents{} )
+	{
+		Note note( TimePos::fromFrames( m_frames * 8, Engine::framesPerTick() ), TimePos( 0 ), kKey );
+		NotePlayHandle handle( m_track, 0, m_frames * 8, note, nullptr, midiChannel,
+			NotePlayHandle::Origin::MidiClip );
+		handle.setArticulation( articulation );
+		return renderBlock( &handle );
+	}
+
+	//! Live channel pressure through the track's MIDI input path, as a hardware controller sends it.
+	void sendLivePressure( int channel, int pressure )
+	{
+		m_track->processInEvent( MidiEvent( MidiChannelPressure, static_cast<int8_t>( channel ),
+			static_cast<int16_t>( pressure ) ) );
+	}
+
 	//! One block of one note, rendered through the real playback path. The
 	//! level is read from the LAST frame of the block: the declicking fade-in
 	//! and the note's own attack live at the front of it, and a constant level

@@ -374,7 +374,7 @@ TimePos InstrumentTrack::loopedPosition(const MidiClip* clip, const TimePos& pos
 // ---------------------------------------------------------------------------
 
 void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackChannel, const TimePos& time, f_cnt_t offset,
-	std::atomic_bool* baseInstrumentAccepted)
+	std::atomic_bool* baseInstrumentAccepted, MpeOutRole role)
 {
 	// MX-112: a layer rack whose zones leave the track's own instrument out of this note.
 	const int baseVelocity = m_midiPort.baseVelocity();  // the zones' note volume 100, as liveLayersFor reads it
@@ -396,6 +396,9 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 			// below restarts that one voice.
 			if (previousChannel != channel) { noteVoiceChanged(false, previousChannel, key, offset); }
 		}
+		// Cluster 5200: an expressionless note's channel goes neutral BEFORE its note-on, so a receiver that
+		// samples the channel state when the voice starts does not take the previous note's expression.
+		if (role == MpeOutRole::ExpressionlessNoteOn) { clearStaleInstrumentExpression(channel, time, offset); }
 		m_instrument->handleMidiEvent(MidiEvent(MidiNoteOn, channel, key, event.velocity()), time, offset);
 		noteVoiceChanged(true, channel, key, offset);  // MX-120: a per-voice modulator's voice
 	}
@@ -433,10 +436,17 @@ void InstrumentTrack::sendNoteOff(const MidiEvent& event, int key, int fallbackC
 	recordNoteOffActivity();	// polled by InstrumentTrackView; no queued Qt signal on the event path
 }
 
-void InstrumentTrack::sendChannelEvent(const MidiEvent& event, const TimePos& time, f_cnt_t offset)
+void InstrumentTrack::sendChannelEvent(const MidiEvent& event, const TimePos& time, f_cnt_t offset, MpeOutRole role)
 {
 	// MX-114: with MIDI parts a channel-wide message reaches every part's channel.
-	if (!sendToParts(event, time, offset)) { m_instrument->handleMidiEvent(event, time, offset); }
+	std::uint16_t written = sendToParts(event, time, offset);
+	if (written == 0)
+	{
+		m_instrument->handleMidiEvent(event, time, offset);
+		written = static_cast<std::uint16_t>(1u << (event.channel() & 0x0f));
+	}
+	// Cluster 5200: who now owns the pressure / CC74 on the channels the instrument just got it on.
+	noteMpeChannelWrite(event, role, written);
 }
 
 void InstrumentTrack::loadMidiControllers(const QDomElement& element)
@@ -447,16 +457,17 @@ void InstrumentTrack::loadMidiControllers(const QDomElement& element)
 	}
 }
 
-bool InstrumentTrack::sendToParts(const MidiEvent& event, const TimePos& time, f_cnt_t offset)
+std::uint16_t InstrumentTrack::sendToParts(const MidiEvent& event, const TimePos& time, f_cnt_t offset)
 {
-	// Audio thread (processOutEvent): a handful of copies of a POD event, no allocation.
-	if (!m_midiParts.active()) { return false; }
+	// Audio thread (processOutEvent): a handful of copies of a POD event, no allocation. Returns the mask of the
+	// channels written (0 without parts), so the pressure / CC74 owner state follows the channels actually hit.
+	if (!m_midiParts.active()) { return 0; }
 	if (event.type() == MidiKeyPressure)
 	{
 		MidiEvent copy(event);
 		copy.setChannel(static_cast<int8_t>(m_midiParts.channelOfKey(event.key(), event.channel())));
 		m_instrument->handleMidiEvent(copy, time, offset);
-		return true;
+		return static_cast<std::uint16_t>(1u << (copy.channel() & 0x0f));
 	}
 	// Every part's channel, and the track's own one for the notes no part claims.
 	const std::uint16_t channels = static_cast<std::uint16_t>(m_midiParts.channelMask() | (1u << (event.channel() & 0x0f)));
@@ -467,7 +478,7 @@ bool InstrumentTrack::sendToParts(const MidiEvent& event, const TimePos& time, f
 		copy.setChannel(static_cast<int8_t>(channel));
 		m_instrument->handleMidiEvent(copy, time, offset);
 	}
-	return true;
+	return channels;
 }
 
 void InstrumentTrack::noteVoiceChanged(bool on, int channel, int key, f_cnt_t offset)

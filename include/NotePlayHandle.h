@@ -111,8 +111,18 @@ public:
 	 *
 	 *  Channel pressure followed by CC74 (MpeTimbreController) - the two axes
 	 *  an MPE controller sends per note. A note that carries no expression
-	 *  sends nothing at all, so a project that never captured expression
-	 *  reaches the instrument exactly as it did before.
+	 *  sends nothing here, so a project that never captured expression reaches
+	 *  the instrument exactly as it did before - with one exception (cluster
+	 *  5200): pressure and CC74 are channel state, so when the engine's own
+	 *  earlier expression send left them standing on the channel this note's
+	 *  note-on takes, play() asks the track to hand the receiver the neutral
+	 *  values BEFORE that note-on (processOutEventForNote's clearStaleExpression,
+	 *  set when !hasMpeExpression()). The track decides per channel and per axis
+	 *  from who wrote the value last, so a live controller or the note's own
+	 *  articulation CC is kept, and MIDI parts' channels are covered (see
+	 *  InstrumentTrack::processMpeExpressionOutEvent). The expression sends this
+	 *  function and the stream make go through that entry point. Never at
+	 *  note-off: a release tail keeps the expression it was played with.
 	 *
 	 *  Realtime rule: two MidiEvents and a virtual call, no allocation and no
 	 *  lock, exactly like the note-on it is sent with.
