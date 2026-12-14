@@ -29,11 +29,14 @@
 #include <QtGlobal>
 
 #include "ConfigManager.h"
+#include "ControlProjectAssets.h"
 #include "DataFile.h"
+#include "DeprecationHelper.h"
 #include "DocumentIndex.h"
 #include "Engine.h"
 #include "ProvenanceSection.h"
 #include "Song.h"
+#include "XmlDepthGuard.h"
 
 namespace lmms
 {
@@ -103,6 +106,25 @@ bool stepDamaged(const QDomElement& step, const QByteArray& bytes)
 	return step.tagName() != StepName || bytes.isEmpty()
 		|| step.attribute(QStringLiteral("bytes")).toLongLong() != bytes.size()
 		|| step.attribute(QStringLiteral("sha256")) != sha256Of(bytes);
+}
+
+//! True when \a bytes is a snapshot a restore could actually read back: it
+//! inflates (bounded by the same 256 MiB cap a restore applies) to a document
+//! this program recognises as a project (DataFile::isRecoverableDocument),
+//! under the same XML nesting guard every other project parse applies. The
+//! step's stored bytes/sha256 cannot prove this - they are computed by
+//! whoever wrote the file, over whatever they wrote - so a history that is
+//! merely self-consistent is not enough to be accepted into undo history.
+bool stepIsReadableSnapshot(const QByteArray& bytes)
+{
+	QByteArray document;
+	if (!control::inflateQtCompressedWithinCap(bytes, control::MaxProjectAssetDocumentBytes, &document)
+		|| document.isEmpty() || !projectXmlDepthWithinLimit(document))
+	{
+		return false;
+	}
+	QDomDocument snapshot;
+	return setContent(snapshot, document) && DataFile::isRecoverableDocument(snapshot);
 }
 
 //! The steps a history section really carries: its <z:undostep> elements, one
@@ -492,7 +514,7 @@ void UndoHistory::loadSteps(const QDomElement& section)
 	for (QDomElement step = section.firstChildElement(); !step.isNull(); step = step.nextSiblingElement())
 	{
 		const QByteArray bytes = QByteArray::fromBase64(step.text().toLatin1());
-		if (stepDamaged(step, bytes))
+		if (stepDamaged(step, bytes) || !stepIsReadableSnapshot(bytes))
 		{
 			m_load.discarded = QStringLiteral("undo step %1 of the saved history is damaged").arg(snapshots.size());
 			return;

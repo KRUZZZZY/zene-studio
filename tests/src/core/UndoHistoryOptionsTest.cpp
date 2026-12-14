@@ -44,6 +44,9 @@
 
 #include <QtTest>
 
+#include <QCryptographicHash>
+#include <QDomDocument>
+#include <QDomElement>
 #include <QFile>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -70,6 +73,16 @@ private:
 	Baseline buildBaseline()
 	{
 		return undotest::buildBaseline(m_dir.path());
+	}
+
+	//! Rewrites \a payload into its <z:undostep>, correctly: matching bytes and sha256.
+	static void rewriteStepAs(QDomElement step, const QByteArray& payload)
+	{
+		step.setAttribute(QStringLiteral("bytes"), payload.size());
+		step.setAttribute(QStringLiteral("sha256"),
+			QStringLiteral("sha256:") + QString::fromLatin1(
+				QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex()));
+		step.firstChild().setNodeValue(QString::fromLatin1(payload.toBase64()));
 	}
 
 private slots:
@@ -222,6 +235,57 @@ private slots:
 		QVERIFY2(report.value(QStringLiteral("saved_steps")).toInt() == 1,
 			qPrintable(QStringLiteral("the merged step lost its pre-edit snapshot: ") + compact(report)));
 		QCOMPARE(textOf(file).count(QStringLiteral("<z:undostep")), 1);
+	}
+
+	//! A self-consistent history whose steps carry NO readable snapshot is
+	//! discarded whole: the file's own bytes/sha256/fingerprint can all match
+	//! (a crafted or foreign writer computes them over anything), so a step
+	//! that does not inflate to a recognisable project document must not be
+	//! accepted into undo history for a later undo to fail on - or inflate a
+	//! zip bomb against. The history loads as nothing and says why, and a
+	//! re-saved project carries no steps from it.
+	void aHistoryWithUnreadableSnapshotsIsDiscarded()
+	{
+		const Baseline base = buildBaseline();
+		QVERIFY(!base.track.isEmpty());
+		QVERIFY(run(QStringLiteral("project.set_undo_history"), {{QStringLiteral("setting"), QStringLiteral("on")}}).ok);
+		QVERIFY(run(QStringLiteral("track.rename"), {{QStringLiteral("track"), base.track}, {QStringLiteral("name"), QStringLiteral("one")}}).ok);
+		QVERIFY(run(QStringLiteral("track.rename"), {{QStringLiteral("track"), base.track}, {QStringLiteral("name"), QStringLiteral("two")}}).ok);
+		const QString file = path(QStringLiteral("crafted.mmp"));
+		QVERIFY(run(QStringLiteral("project.save"), {{QStringLiteral("path"), file}}).ok);
+		QCOMPARE(textOf(file).count(QStringLiteral("<z:undostep")), 2);
+
+		// The payloads are not snapshots at all: plain bytes that no inflate
+		// turns into a project document. The step's own bytes/sha256 are
+		// rewritten to match, so the history stays self-consistent.
+		QDomDocument document;
+		{
+			QFile in(file);
+			QVERIFY(in.open(QIODevice::ReadOnly) && document.setContent(&in));
+		}
+		QDomElement history = document.documentElement().firstChildElement(QStringLiteral("song"))
+			.firstChildElement(QStringLiteral("z:undohistory"));
+		QVERIFY(!history.isNull());
+		for (QDomElement step = history.firstChildElement(QStringLiteral("z:undostep")); !step.isNull();
+			step = step.nextSiblingElement(QStringLiteral("z:undostep")))
+		{
+			rewriteStepAs(step, QByteArrayLiteral("this is not a snapshot"));
+		}
+		const QString crafted = path(QStringLiteral("crafted-bad.mmp"));
+		{
+			QFile out(crafted);
+			QVERIFY(out.open(QIODevice::WriteOnly));
+			QTextStream stream(&out);
+			document.save(stream, 1);
+		}
+		QVERIFY(run(QStringLiteral("project.open"), {{QStringLiteral("path"), crafted}}).ok);
+		const QJsonObject load = historyState().value(QStringLiteral("last_load")).toObject();
+		QVERIFY2(load.value(QStringLiteral("found")).toBool() && load.value(QStringLiteral("loaded_steps")).toInt() == 0
+			&& !load.value(QStringLiteral("discarded")).toString().isEmpty(), qPrintable(compact(load)));
+		QCOMPARE(journalDepth(), 0);
+		const QString resaved = path(QStringLiteral("crafted-resaved.mmp"));
+		QVERIFY(run(QStringLiteral("project.save"), {{QStringLiteral("path"), resaved}}).ok);
+		QCOMPARE(textOf(resaved).count(QStringLiteral("<z:undostep")), 0);
 	}
 };
 
