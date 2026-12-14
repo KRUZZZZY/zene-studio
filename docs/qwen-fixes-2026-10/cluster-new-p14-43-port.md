@@ -40,7 +40,11 @@ No wall-clock timing in the tests: coalescing window set to 0, depths read synch
 
 ## Self-check
 
-(to be filled after submit_check)
+- RED/GREEN with exit codes: product change reverted via `git apply -R fix.patch` (EXIT=0), rebuild EXIT=0, `./RackMacrosTest oneMacroPairIsOneUndoStep` RED_EXIT=1 (`test-11.log`: depth 6 vs expected 4); patch re-applied (EXIT=0), rebuild EXIT=0, same command GREEN_EXIT=0 (`test-12.log`). Neither test uses `QSKIP`/`QEXPECT_FAIL`.
+- Deterministic: no sleeps or wall-clock reads. The coalescing window is set to 0 (`control.set_undo_coalescing`), and all assertions read journal depth/values synchronously after each call. Window arithmetic uses the fixture's exact binary-representable values (0..100 / -100..100 parameters).
+- Cause and siblings: both macro write paths fixed — forward checkpointing in `RackMacros::apply` and replay journalling in `writeMacroAssignments` (shared by `rack.macro_set` and `rack.macro_set_pair`). Every caller of `RackMacros::apply` (only `applyMacroValue`, `src/core/ControlCommandsRackMacroPair.cpp:60`, plus tests) and of `writeMacroAssignments` (only the two macro handlers) was checked; the pair's `journalWrites=false` forward behaviour is unchanged.
+- No collateral damage: no persisted format change, no new limits or checks; `lastTouched` behaviour preserved (independent of the journal flag); full `RackMacrosTest` family passes (`ctest -R '^RackMacrosTest$'` EXIT=0) and `zene` rebuilds EXIT=0.
+- Verdict is FIXED (not ALREADY-FIXED/FALSE-POSITIVE), so the code-citation item does not apply; evidence is above.
 
 ## Other findings
 
