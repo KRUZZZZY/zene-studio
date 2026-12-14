@@ -1804,6 +1804,10 @@ src/core/ControlPathRulesTest.cpp
 	# gui-1129: a clip muted through the arrangement's context menu is PAINTED muted, and the undo paints
 	# it back (the clip mute model announces through Clip::dataChanged; a selected clip takes a muted tone).
 	src/gui/ClipMuteRepaintTest.cpp
+	# cluster new-p16-292: a standalone checkable AutomatableButton toggles its model on mouse
+	# release through nextCheckState() (clicked(bool) carries the new state); release without a
+	# press or outside the button does not click, the non-checkable momentary case is unchanged.
+	src/gui/AutomatableButtonMouseTest.cpp
 	# Q050-111: the audio clip's Clip effects... window - add, move, bypass, a parameter and remove, CLICKED.
 	src/gui/ClipEffectsDialogTest.cpp
 	# Q050-125: the clip-gain handle, envelope points and the polarity item are DRAGGED/TRIGGERED on the

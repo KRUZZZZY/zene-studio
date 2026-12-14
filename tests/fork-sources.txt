@@ -4567,3 +4567,6 @@ docs/qwen-fixes-2026-10/cluster-new-p14-354.md
 # regression spawns the real binary with an empty value, with no value, and with a real path.
 tests/control-socket-empty-path.py
 docs/qwen-fixes-2026-10/cluster-new-p20-65.md
+# cluster new-p16-292: a standalone checkable AutomatableButton toggles its model on mouse release through nextCheckState() - regression test (fork-NEW) and report.
+tests/src/gui/AutomatableButtonMouseTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-292.md
