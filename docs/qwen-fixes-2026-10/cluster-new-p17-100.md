@@ -112,6 +112,32 @@ registry is ready in this test harness, so that path cannot be forced without a 
 `enabled:false`, the safe direction. No TSan run (not available on this box); the change adds no shared
 state, only a read on the GUI thread.
 
+## Round 2 (proof-manifest path)
+
+Round 1 was sent back for one reason only: `proof.json` named the screenshot by the relative path
+`shots/clock-menu-stale-follow-tempo.png`, which the proof checker resolves against the worktree
+(`/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p17-100/shots/...` - absent).
+The screenshot itself existed in the round-1 log folder. This round re-captured it into the round-2 log
+folder (identical sha256 `0c13897a…71ccb`, viewed again: "Follow Its Tempo" ticked but greyed, "Follow
+External Clock" unticked, "Clock not sending, not following"), re-ran GREEN, the 4b negative control and
+the family suite, and the round-2 `proof.json` names the screenshot by its ABSOLUTE path
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-100.r2/logs/shots/clock-menu-stale-follow-tempo.png`.
+No product or test code changed this round.
+
+Round-2 commands (logs in `.../new-p17-100.r2/logs/`):
+
+| Step | Command | EXIT | Log |
+|---|---|---|---|
+| build | `cmake --build build --target MidiClockMenuTest zene -j4` | 0 | `build-1.log` |
+| shot run | `ZENE_MIDI_CLOCK_SHOT_DIR=.../new-p17-100.r2/logs/shots QT_QPA_PLATFORM=offscreen ./MidiClockMenuTest followTempoDoesNotReenableFollowing` | 0 | `test-1-shot.log` |
+| GREEN test | `ctest -R MidiClockMenuTest --output-on-failure` | 0 | `test-2-green.log` |
+| 4b patch | `git diff f014192e80 -- src/gui/MidiClockMenu.cpp > .../fix.patch` | 0 | `fix.patch` |
+| 4b revert + build | `git apply -R .../fix.patch` then `cmake --build build --target MidiClockMenuTest -j4` | 0 / 0 | `build-2-reverted.log` |
+| 4b test reverted | `ctest -R MidiClockMenuTest --output-on-failure` | 8 | `test-3-reverted.log` |
+| 4b re-apply + build | `git apply .../fix.patch` then `cmake --build build --target MidiClockMenuTest zene -j4` | 0 / 0 | `build-3-restored.log` |
+| family test | `ctest -R 'MidiClockMenuTest\|MidiClockSourceTest\|MidiClockTest\|MidiClockExpiryTest\|MidiClockCaptureOutputTest'` | 0 (5/5) | `test-4-family.log` |
+| gates | `python3 .../feature_check.py <worktree>` | 0, RESULT: PASS (8/8) | `gate-1.log` |
+
 ## Self-check
 
 - Red with the product change reverted, green with it: `test-8-reverted-final.log` EXIT=8 and
