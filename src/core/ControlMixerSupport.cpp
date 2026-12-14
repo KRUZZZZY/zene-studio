@@ -158,9 +158,14 @@ QJsonObject channelLatencyJson(MixerChannel& channel)
 	out.insert(QStringLiteral("muted"), channel.m_muteModel.value());
 	// Published by Mixer::updateLatencyCompensation() once per period.
 	out.insert(QStringLiteral("input_latency_frames"), channel.inputLatencyFrames());
-	// What this channel's own effect chain adds to its output
-	// (EffectChain::latencyFrames, refreshed by EffectChain::refreshLatency).
-	out.insert(QStringLiteral("chain_latency_frames"), channel.m_fxChain.latencyFrames());
+	// What this channel's own effect chains add to its output: the pre-fader fx chain plus
+	// the post-fader inserts (MX-082), the same sum the PDC graph compensates
+	// (Mixer::resolveLatency) and the strip tooltip names (MixerStripInfo::describeStrip).
+	// cluster new-p9-291: previously only m_fxChain, which under-reported by the post-fader
+	// inserts' latency. Each chain's cached latencyFrames() is already >= 0.
+	out.insert(QStringLiteral("chain_latency_frames"),
+		std::max(0, channel.m_fxChain.latencyFrames())
+		+ std::max(0, channel.m_postInserts.chain().latencyFrames()));
 	// Q050-089.1: what the channel's hardware insert adds, the figure the mixer's PDC counts
 	// (hardwareio::insertLatency: the override, else the measured figure; 0 while off or bypassed).
 	out.insert(QStringLiteral("hardware_insert_latency_frames"), hardwareio::insertLatency(channel));
