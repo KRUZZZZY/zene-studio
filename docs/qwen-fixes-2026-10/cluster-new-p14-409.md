@@ -116,6 +116,17 @@ Gates:
 - `python3 feature_check.py <worktree> > feature-check-1.log 2>&1` EXIT=0 - RESULT: PASS
   (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace,
   no-tautology, doc-figures, complexity and file-length all PASS; no new item).
+  This first run was before the report was committed, when the new test file was still
+  untracked, so the recipe-derived `tests/all-sources.txt` did not yet list it.
+- After committing, `submit_check.py` (below) re-ran the gates and they FAILed on exactly
+  that: `fork-sources`/`all-sources-reproduce` exit 1 - the recipe derives
+  `tests/src/gui/AutomationDropUndoTest.cpp` and the manifest was missing it
+  (`feature-check-2.log`, `build/feature-check/fork-sources.log`). Fixed by inserting the
+  one derived line into `tests/all-sources.txt` in recipe (LC_ALL=C sort) order, between
+  `AutomationClipDisconnectTest.cpp` and `AutomationEditorEditingTest.cpp`, then:
+  `bash tests/all-sources-reproduce.sh > all-sources-reproduce-1.log 2>&1` EXIT=0
+  ("REPRODUCES"), and `feature_check.py > feature-check-3.log` EXIT=0 - RESULT: PASS
+  (all eight gates). The fix is in the second commit on this branch.
 
 ## Self-check
 
@@ -148,7 +159,9 @@ Filled after `submit_check.py` (see below); every "?" answered with evidence.
   queued view build, the same pattern as `AutomationLaneChildGuiTest`.
 - Check: registration complete. Evidence: `tests/CMakeLists.txt` source entry +
   offscreen property, `tests/fork-sources.txt`, `tests/upstream-modifications.txt`
-  (all end with a newline - verified `0a`); feature_check fork-sources/all-sources PASS.
+  (all end with a newline - verified `0a`), and `tests/all-sources.txt` carries the
+  recipe-derived line (`bash tests/all-sources-reproduce.sh` EXIT=0, "REPRODUCES");
+  feature_check fork-sources/all-sources PASS (`feature-check-3.log`).
 
 ## Other findings
 
@@ -159,6 +172,21 @@ Filled after `submit_check.py` (see below); every "?" answered with evidence.
   `AutomationTrackView.cpp:87-88` is safe only because `AutomationTrack::createClip`
   always returns an `AutomationClip`; unchanged here (not the defect under fix).
 
-submit_check: run after this report is written; its FAIL/"?" items are answered in the
-Self-check section above. Output recorded in the session log
-(`submit-check-1.log`) and summarised here once run.
+submit_check (round 1): `python3 submit_check.py <worktree> new-p14-409 >
+submit-check-1.log 2>&1` EXIT=1 - PASS commits/report/tests/registration, FAIL gates
+(the `tests/all-sources.txt` line above, since fixed), and five ASK items, each answered
+in the Self-check section above with evidence:
+- regression test fails reverted / passes applied: `test-revert-1.log` EXIT=8 vs
+  `test-restore-1.log` EXIT=0 (also `test-red-2.log` EXIT=8 vs `test-green-1.log` EXIT=0).
+- determinism: no sleeps/clocks; the only synchronisation is `processEvents()` for the
+  queued view build; the model's value is injected (0.75) and read back by value.
+- fix at the cause, siblings checked: the checkpoint sits at the drop callsite only;
+  `createClip`/`addObject` shared paths (loader, global clip, resolveAllIDs) stay
+  checkpoint-free; the symmetric disconnect checkpoint
+  (`AutomationClipView.cpp:122`) and the paste/mousePress track checkpoints
+  (`TrackContentWidget.cpp:461`, `:626`) already follow this shape.
+- no collateral damage: no format change, no new limit/check, no control command; the
+  checkpoint serialises the existing Track XML at the one moment it was previously
+  never captured.
+- verdict is FIXED (real defect), so the ALREADY-FIXED/FALSE-POSITIVE evidence item
+  does not apply; the REAL evidence is at the top of this report.
