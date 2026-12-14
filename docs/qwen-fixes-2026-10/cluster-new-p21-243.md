@@ -45,7 +45,7 @@ detachment steps are needed; neither alone suffices.
   `theSourceSubmenuOffersOnlyNamesTheCommandAccepts`, `choosingASourceRefreshesTheLine` -
   choosing a source still drives exactly one `clock.slave_set`, mode untouched).
 - Failure / exhaustion path (the bug): `rebuildRetiresOldSourceActionsSynchronously`
-  (`tests/src/gui/MidiClockMenuTest.cpp:562-603`) - two `aboutToShow` rebuilds with NO
+  (`tests/src/gui/MidiClockMenuTest.cpp:577-618`) - two `aboutToShow` rebuilds with NO
   event-loop turn between (the absence of a turn is the deterministic condition, no sleeps
   or wall clock anywhere). Without the fix the group holds 6 actions for a 2-entry menu;
   with it 2, retirees have `parent()==nullptr`, `actionGroup()==nullptr`, are absent from
@@ -80,9 +80,10 @@ detachment steps are needed; neither alone suffices.
   with the live entry until reaped.
 - `src/gui/MidiClockMenu.cpp:252` - the rebuild runs on the source submenu's own
   `aboutToShow`; `:253` runs it once at construction.
-- `tests/src/gui/MidiClockMenuTest.cpp:562-603` - the regression slot (above);
-  `:184-212` computes the observed membership text from the live objects at capture
-  time and `:218-239` renders it beside the submenu (round-2 screenshot evidence).
+- `tests/src/gui/MidiClockMenuTest.cpp:577-618` - the regression slot (above);
+  `:187-202` (`retiredLines`) counts still-in-group / parent-null / group-null over the
+  retired QPointers, `:209-227` computes the observed membership text from the live
+  objects at capture time and `:233-254` renders it beside the submenu.
 - Registration: `src/gui/MidiClockMenu.cpp` and the test already appear in
   `tests/fork-sources.txt` (lines 2483 and 3726 at base); no new file, so no list change.
   `feature_check` PASS below confirms.
@@ -141,31 +142,39 @@ Main binary and gates:
 
 Round 1's menu-only screenshot (`clock-source-rebuilt.png`) was sent back as
 test-proves-nothing, correctly: both implementations render the same two visible entries,
-so it did not show the changed action-group state. Superseded in round 2 by a membership
-panel captured from the same real rebuild sequence. The changed entry point is the Clock
-Source submenu (`src/gui/MidiClockMenu.cpp:252`). No control-socket command opens menus
-(searched `menu.open`/`menu.trigger`/`ui.menu` in `src/core/*.cpp` in round 1 - no such
-command), so the harness is the QtTest itself driving the widget: the slot emits the
-submenu's own `aboutToShow` twice (the real rebuild trigger), then `saveRebuildShot`
-(`tests/src/gui/MidiClockMenuTest.cpp:218-239`) grabs the rendered submenu beside lines
+so it did not show the changed action-group state; it is demoted and no longer used as
+evidence. Superseded by a membership panel captured from the same real rebuild sequence,
+extended at the diagnostic checkpoint with the retired parent/actionGroup counts. The
+changed entry point is the Clock Source submenu (`src/gui/MidiClockMenu.cpp:252`). No
+control-socket command opens menus (searched `menu.open`/`menu.trigger`/`ui.menu` in
+`src/core/*.cpp` in round 1 - no such command), so the harness is the QtTest itself
+driving the widget: the slot emits the submenu's own `aboutToShow` twice (the real
+rebuild trigger), then `saveRebuildShot`
+(`tests/src/gui/MidiClockMenuTest.cpp:233-254`) grabs the rendered submenu beside lines
 computed at capture time from the live submenu, group and retired actions
-(`rebuildMembershipText`, `:189-212`) - nothing in the text is hard-coded. The capture
-runs BEFORE the slot's assertions (`:585`), so a reverted-product run records the stale
-state in the identical shot shape.
+(`rebuildMembershipText` `:209-227` plus `retiredLines` `:187-202`, which counts
+still-in-group, `parent()==nullptr` and `actionGroup()==nullptr` over the retired
+QPointer list) - nothing in the text is hard-coded. The capture runs BEFORE any of the
+slot's QCOMPARE/QVERIFY assertions (`:600`, assertions from `:603`), so a
+reverted-product run records the stale state in the identical shot shape. Product fix
+(`src/gui/MidiClockMenu.cpp:187-189`) and existing assertions are untouched this round
+(`git diff HEAD -- src/gui/MidiClockMenu.cpp` is empty, verified this session).
 
 - GREEN (fix applied): `logs/shots-green/clock-source-group-rebuilt.png` sha256
-  `9c6258cda215565940cf33166de07bf353116ad9ee1304c5ce902a1ea29c58ac` - opened and checked
+  `4c0e9d30f37275367b39ba316965d73865b961689b7b7a51e1284d16d3a6d821` - opened and checked
   this session: submenu pixmap (Any Input checked, PortA) plus
   "submenu actions: 2 [Any Input, PortA]" / "group actions: 2 [Any Input, PortA]" /
-  "checked in group: [Any Input]" / "retired gen1 still in group: 0 of 2".
-- RED (product patch reverse-applied, see round-2 commands below):
+  "checked in group: [Any Input]" / "retired gen1 still in group: 0 of 2" /
+  "retired gen1 parent==nullptr: 2 of 2" / "retired gen1 actionGroup==nullptr: 2 of 2".
+- RED (only the MidiClockMenu.cpp patch reverse-applied, see diagnostic commands below):
   `logs/shots-red/clock-source-group-rebuilt.png` sha256
-  `58d4164ace69beae665c82baa399609f75e2b0c1eec1eb1d4a0d447230897736` - opened and checked:
+  `3264ec4fc064f611422c7f66f9190c8d64ea4e9860f8998e212e028e93f7ab13` - opened and checked:
   IDENTICAL submenu pixmap (Any Input checked, PortA) plus "submenu actions: 2 [...]" /
   "group actions: 6 [Any Input, PortA, Any Input, PortA, Any Input, PortA]" /
-  "checked in group: [Any Input]" / "retired gen1 still in group: 2 of 2". The pair
-  isolates exactly the changed behaviour - synchronous group membership - which the
-  menu rendering alone cannot show.
+  "checked in group: [Any Input]" / "retired gen1 still in group: 2 of 2" /
+  "retired gen1 parent==nullptr: 0 of 2" / "retired gen1 actionGroup==nullptr: 0 of 2".
+  The pair isolates exactly the changed behaviour - synchronous group membership and
+  detachment - which the menu rendering alone cannot show.
 
 ### Round-2 commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-243.r2/logs; ctest from build/tests)
 
@@ -184,6 +193,19 @@ patch the round-1 `git diff` produced.
 - `cmake --build build --target zene -j4 > build-4-zene.log 2>&1` EXIT=0
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > feature-check-1.log 2>&1` EXIT=0 - RESULT: PASS (all gates PASS)
 
+### Diagnostic-checkpoint commands (same r2 log folder; panel extended with parent/actionGroup counts)
+
+- `cmake --build build --target MidiClockMenuTest -j4 > build-5.log 2>&1` EXIT=0
+- `ZENE_MIDI_CLOCK_SHOT_DIR=<r2 logs>/shots-green ctest -R MidiClockMenuTest --output-on-failure > test-4-green.log 2>&1` EXIT=0 (1/1 passed; green panel above)
+- `git diff b445a2ebd1^ -- src/gui/MidiClockMenu.cpp > fix2.patch && git apply -R fix2.patch` EXIT=0 (b445a2ebd1 is the round-1 fix commit; only the product patch reversed)
+- `cmake --build build --target MidiClockMenuTest -j4 > build-6-red.log 2>&1` EXIT=0
+- `ZENE_MIDI_CLOCK_SHOT_DIR=<r2 logs>/shots-red ctest -R MidiClockMenuTest --output-on-failure > test-5-red.log 2>&1` EXIT=8 - FAIL group size 6 vs 2 at MidiClockMenuTest.cpp:603 (red panel above)
+- `git apply fix2.patch` EXIT=0
+- `cmake --build build --target MidiClockMenuTest -j4 > build-7-green.log 2>&1` EXIT=0
+- `ZENE_MIDI_CLOCK_SHOT_DIR=<r2 logs>/shots-green ctest -R MidiClockMenuTest --output-on-failure > test-6-green.log 2>&1` EXIT=0 (1/1 passed; green panel regenerated, hash above)
+- `cmake --build build --target zene -j4 > build-8-zene.log 2>&1` EXIT=0
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > feature-check-2.log 2>&1` EXIT=0 - RESULT: PASS (all gates PASS)
+
 ## Self-check
 
 - Decision with evidence: FIXED (narrowed). Real defect = deferred-only detachment left
@@ -195,7 +217,9 @@ patch the round-1 `git diff` produced.
   test-4-red-proof.log EXIT=8 (product patch reverse-applied) vs test-3-green.log /
   test-5-green-proof.log EXIT=0 (patch applied); re-proved unchanged in round 2 with the
   membership capture added (r2 test-2-red.log EXIT=8 with the fix reversed /
-  r2 test-3-green.log EXIT=0 restored - see Screenshot section). Deterministic: synchronous emits and
+  r2 test-3-green.log EXIT=0 restored), and again at the diagnostic checkpoint with the
+  parent/actionGroup counts added (r2 test-5-red.log EXIT=8 / test-6-green.log EXIT=0 -
+  see Screenshot section). Deterministic: synchronous emits and
   synchronous assertions, DeferredDelete dispatched explicitly; no sleeps, timers or
   wall clock added (the pre-existing `QTRY_COMPARE_WITH_TIMEOUT` slot is untouched).
 - Complete at the cause: the only retiree path is `rebuildSourceItems`; both holders

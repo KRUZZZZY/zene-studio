@@ -181,11 +181,31 @@ void saveShot(QMenu* menu, const QString& name)
 	menu->grab().save(QDir(dir).filePath(name));
 }
 
+//! Retired generation-1 lines read from the live QPointers: still in the group, already
+//! detached from the submenu (parent()==nullptr), and already out of any group
+//! (actionGroup()==nullptr). With the fix: 0 / 2 / 2 of 2; reverted: 2 / 0 / 0 of 2.
+QStringList retiredLines(QActionGroup* group, const QList<QPointer<QAction>>& retired)
+{
+	int inGroup = 0;
+	int parentNull = 0;
+	int groupNull = 0;
+	for (const QPointer<QAction>& old : retired)
+	{
+		if (old.isNull()) { continue; }
+		if (group->actions().contains(old.data())) { ++inGroup; }
+		if (old->parent() == nullptr) { ++parentNull; }
+		if (old->actionGroup() == nullptr) { ++groupNull; }
+	}
+	return {QStringLiteral("retired gen1 still in group: %1 of %2").arg(inGroup).arg(retired.size()),
+		QStringLiteral("retired gen1 parent==nullptr: %1 of %2").arg(parentNull).arg(retired.size()),
+		QStringLiteral("retired gen1 actionGroup==nullptr: %1 of %2").arg(groupNull).arg(retired.size())};
+}
+
 //! Observed membership of the live objects after a rebuild: the submenu's own action
-//! texts, the exclusive group's action texts and checked texts, and how many of the
-//! retired generation-1 actions are still in that group. Computed from the objects at
-//! capture time - with the fix reverted this reads group=6 / retired-in-group=2, with
-//! it group=2 / retired-in-group=0, while the submenu line is 2 either way.
+//! texts, the exclusive group's action texts and checked texts, and the retired
+//! generation-1 counts above. Computed from the objects at capture time - with the fix
+//! reverted this reads group=6 / retired-in-group=2, with it group=2 / retired-in-group=0,
+//! while the submenu line is 2 either way.
 QString rebuildMembershipText(QMenu* source, QActionGroup* group,
 	const QList<QPointer<QAction>>& retired)
 {
@@ -198,16 +218,11 @@ QString rebuildMembershipText(QMenu* source, QActionGroup* group,
 		groupTexts.append(action->text());
 		if (action->isChecked()) { checkedTexts.append(action->text()); }
 	}
-	int retiredInGroup = 0;
-	for (const QPointer<QAction>& old : retired)
-	{
-		if (!old.isNull() && group->actions().contains(old.data())) { ++retiredInGroup; }
-	}
-	const QStringList lines{
+	QStringList lines{
 		QStringLiteral("submenu actions: %1 [%2]").arg(source->actions().size()).arg(menuTexts.join(QStringLiteral(", "))),
 		QStringLiteral("group actions: %1 [%2]").arg(group->actions().size()).arg(groupTexts.join(QStringLiteral(", "))),
-		QStringLiteral("checked in group: [%1]").arg(checkedTexts.join(QStringLiteral(", "))),
-		QStringLiteral("retired gen1 still in group: %1 of %2").arg(retiredInGroup).arg(retired.size())};
+		QStringLiteral("checked in group: [%1]").arg(checkedTexts.join(QStringLiteral(", ")))};
+	lines.append(retiredLines(group, retired));
 	return lines.join(QLatin1Char('\n'));
 }
 
