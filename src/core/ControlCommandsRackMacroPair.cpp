@@ -49,6 +49,54 @@ namespace lmms
 
 using namespace control;
 
+namespace
+{
+
+//! The parameters a target's identity names: same chain/effect/parameter as
+//! @a sameResolvedParameter below. Defined beside the builder that collapses
+//! on it (also below), so the undo parameters and the pair's changed-check
+//! agree on what "the same parameter" is.
+bool sameMacroParameter(const RackMacroTarget& left, const RackMacroTarget& right)
+{
+	return left.chain == right.chain && left.effect == right.effect && left.parameter == right.parameter;
+}
+
+//! Collapses @a undo/@a redo onto one entry per resolved parameter, keeping
+//! the FIRST previous and the LAST written in first-occurrence order. One
+//! macro may bind the same parameter twice (two windows); replaying both
+//! entries forward would leave the parameter at the intermediate first
+//! write on undo, so the recorded pair is the net before/after of that
+//! parameter. The forward writes and their JSON report stay per-write.
+void canonicalizeMacroParameters(MacroRestore& undo, MacroRestore& redo)
+{
+	std::vector<std::pair<RackMacroTarget, float>> collapsedUndo;
+	std::vector<std::pair<RackMacroTarget, float>> collapsedRedo;
+	for (std::size_t i = 0; i < undo.parameters.size(); ++i)
+	{
+		const RackMacroTarget& target = undo.parameters[i].first;
+		const auto found = std::find_if(collapsedUndo.begin(), collapsedUndo.end(),
+			[&target](const std::pair<RackMacroTarget, float>& candidate) {
+				return sameMacroParameter(candidate.first, target);
+			});
+		if (found == collapsedUndo.end())
+		{
+			collapsedUndo.push_back(undo.parameters[i]);
+			collapsedRedo.push_back(redo.parameters[i]);
+		}
+		else
+		{
+			// A repeat keeps the FIRST previous (the value before this call)
+			// in @a collapsedUndo and the LAST written in @a collapsedRedo.
+			collapsedRedo[static_cast<std::size_t>(found - collapsedUndo.begin())].second =
+				redo.parameters[i].second;
+		}
+	}
+	undo.parameters = std::move(collapsedUndo);
+	redo.parameters = std::move(collapsedRedo);
+}
+
+} // namespace
+
 MacroApplied applyMacroValue(Rack& rack, const QString& channelId, int macro, float value, bool journalParameters)
 {
 	MacroApplied out;
@@ -70,6 +118,7 @@ MacroApplied applyMacroValue(Rack& rack, const QString& channelId, int macro, fl
 		entry.insert(QStringLiteral("written"), static_cast<double>(write.written));
 		out.writes.append(entry);
 	}
+	canonicalizeMacroParameters(out.undo, out.redo);
 	out.skipped = targets - static_cast<int>(writes.size());
 	return out;
 }
@@ -176,11 +225,9 @@ ControlResult setPair(const QJsonObject& args)
 	const QJsonObject before{{QStringLiteral("channel"), id}, {QStringLiteral("x_macro"), macroId(x)},
 		{QStringLiteral("x_value"), static_cast<double>(rack.macros().macro(x)->value)}, {QStringLiteral("y_macro"), macroId(y)},
 		{QStringLiteral("y_value"), static_cast<double>(rack.macros().macro(y)->value)}};
-	MacroApplied ax = applyMacroValue(rack, id, x, xValue, false);
-	MacroApplied ay = applyMacroValue(rack, id, y, yValue, false);
+	const MacroApplied ax = applyMacroValue(rack, id, x, xValue, false);
+	const MacroApplied ay = applyMacroValue(rack, id, y, yValue, false);
 	const bool changed = macroPairChanged(ax, ay);
-	std::reverse(ax.undo.parameters.begin(), ax.undo.parameters.end());
-	std::reverse(ay.undo.parameters.begin(), ay.undo.parameters.end());
 	// ONE step for both macros and every parameter they wrote. Undone in reverse, so a parameter both macros drive gets
 	// back the value it had before X wrote it, not the one Y found.
 	if (changed)

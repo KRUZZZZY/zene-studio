@@ -32,7 +32,6 @@
  * Boston, MA 02110-1301 USA.
  */
 
-#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <utility>
@@ -483,10 +482,8 @@ void registerMacroSet(ControlRegistry& registry)
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("'value' must be a finite number: a macro's value is a 0..1 scalar"));
 		}
-		MacroApplied applied = applyMacroValue(rack, channelIdText, macro, requested);
+		const MacroApplied applied = applyMacroValue(rack, channelIdText, macro, requested);
 		const bool changed = macroAppliedChanged(applied);
-		// Invert repeated writes to the same parameter in reverse order.
-		std::reverse(applied.undo.parameters.begin(), applied.undo.parameters.end());
 		// ONE undo step for the macro's own scalar AND every parameter it
 		// wrote: the step re-resolves each target at undo time, so it carries no
 		// raw model pointer.

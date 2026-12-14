@@ -19,6 +19,17 @@ The in-process `control.undo` path masked defect 2 because its own `runHandler` 
 
 Siblings checked: `rack.macro_set_pair` passes `journalWrites=false` already and is unchanged forward; its replay goes through the same `writeMacroAssignments`, now fixed. Direct `RackMacros::apply` callers (tests only) now get exactly one checkpoint per changed model. No other caller of `writeMacroAssignments` exists. No control commands added; nothing on the audio thread touched (macros are control-thread only); old projects unaffected (no persisted format change).
 
+## Round 3: repeated-target undo ordering
+
+QA's round-2 review (`63339df9a6`) added per-call-site `std::reverse` patches and the tests `repeatedTargetRestoresOriginalValue` / `pairRepeatedTargetRestoresOriginalValue`: a macro binding the same parameter twice undid to the intermediate value (50) instead of the original (10). This round replaces those call-site patches with the diagnostic checkpoint's canonicalization inside `applyMacroValue` (`src/core/ControlCommandsRackMacroPair.cpp`, the sole builder shared by `rack.macro_set` and `rack.macro_set_pair`): undo/redo `parameters` collapse to one entry per resolved parameter (chain/effect/parameter identity, as in `sameResolvedParameter`), keeping the first previous and the last written in first-occurrence order. Forward writes and the `writes` JSON report stay per-write and unchanged; the three `std::reverse` call-site patches (one in `ControlCommandsRackMacros.cpp`, two in `ControlCommandsRackMacroPair.cpp`) are removed (and the now-unused `<algorithm>` include in `ControlCommandsRackMacros.cpp`). Repeated-target undo then writes the single original value, order-independent of journal object-capture restore (`src/core/ProjectJournal.cpp:156`). The read-only helpers `macroAppliedChanged`/`macroPairChanged` keep working on the collapsed vectors (undo/redo stay parallel by construction).
+
+Round-3 commands (logs in the r3 run log folder):
+
+- QA base with only its reverse patches reverted (`git apply -R qa-reverse.patch`): `./RackMacrosTest repeatedTargetRestoresOriginalValue pairRepeatedTargetRestoresOriginalValue > .../r3/logs/test-2.log 2>&1` EXIT=2 — both FAIL, actual 50 expected 10 (`RackMacrosTestParts1.h(468)` / `(440)`).
+- With canonicalization: build EXIT=0 (`build-3.log`); `./RackMacrosTest repeatedTargetRestoresOriginalValue pairRepeatedTargetRestoresOriginalValue oneMacroSetIsOneUndoStep oneMacroPairIsOneUndoStep > .../r3/logs/test-3.log 2>&1` EXIT=0.
+- Full family EXIT=0 (`test-4.log`); `zene` rebuild EXIT=0 (`build-8.log`); family re-run EXIT=0 (`test-8.log`); gates EXIT=0, all PASS (`gates-1.log`).
+- Honest RED for this round: a plain revert of the round-3 delta restores QA's reverse patches, which also pass, so RED was proven against the QA parent (`423492fdda`): product files checked out at that base, rebuild EXIT=0 (`build-6.log`), `./RackMacrosTest repeatedTargetRestoresOriginalValue pairRepeatedTargetRestoresOriginalValue > .../r3/logs/test-6.log 2>&1` RED_EXIT=2 (actual 50, expected 10, both tests). GREEN after re-applying the fix: GREEN_EXIT=0 (`test-7.log`).
+
 ## Regression tests
 
 Added to `tests/src/core/RackMacrosTest.cpp` / `RackMacrosTestParts2.h`:
@@ -40,7 +51,7 @@ No wall-clock timing in the tests: coalescing window set to 0, depths read synch
 
 ## Self-check
 
-- RED/GREEN with exit codes: product change reverted via `git apply -R fix.patch` (EXIT=0), rebuild EXIT=0, `./RackMacrosTest oneMacroPairIsOneUndoStep` RED_EXIT=1 (`test-11.log`: depth 6 vs expected 4); patch re-applied (EXIT=0), rebuild EXIT=0, same command GREEN_EXIT=0 (`test-12.log`). Neither test uses `QSKIP`/`QEXPECT_FAIL`.
+- RED/GREEN with exit codes: product change reverted via `git apply -R fix.patch` (EXIT=0), rebuild EXIT=0, `./RackMacrosTest oneMacroPairIsOneUndoStep` RED_EXIT=1 (`test-11.log`: depth 6 vs expected 4); patch re-applied (EXIT=0), rebuild EXIT=0, same command GREEN_EXIT=0 (`test-12.log`). Neither test uses `QSKIP`/`QEXPECT_FAIL`. Round 3: RED against the QA parent base (`423492fdda`) RED_EXIT=2 for both repeated-target tests (`test-6.log` in r3 logs: actual 50, expected 10), GREEN_EXIT=0 with the canonicalization (`test-7.log`); the intermediate revert of only the round-3 delta correctly passed, since it restores QA's reverse patches (`test-5.log`).
 - Deterministic: no sleeps or wall-clock reads. The coalescing window is set to 0 (`control.set_undo_coalescing`), and all assertions read journal depth/values synchronously after each call. Window arithmetic uses the fixture's exact binary-representable values (0..100 / -100..100 parameters).
 - Cause and siblings: both macro write paths fixed — forward checkpointing in `RackMacros::apply` and replay journalling in `writeMacroAssignments` (shared by `rack.macro_set` and `rack.macro_set_pair`). Every caller of `RackMacros::apply` (only `applyMacroValue`, `src/core/ControlCommandsRackMacroPair.cpp:60`, plus tests) and of `writeMacroAssignments` (only the two macro handlers) was checked; the pair's `journalWrites=false` forward behaviour is unchanged.
 - No collateral damage: no persisted format change, no new limits or checks; `lastTouched` behaviour preserved (independent of the journal flag); full `RackMacrosTest` family passes (`ctest -R '^RackMacrosTest$'` EXIT=0) and `zene` rebuilds EXIT=0.
@@ -48,4 +59,4 @@ No wall-clock timing in the tests: coalescing window set to 0, depths read synch
 
 ## Other findings
 
-- A single macro binding the SAME parameter twice (two targets, different windows): undo replay writes the per-target previous values in forward order, so the final value is the second target's previous, not the pre-call value, whenever object-capture restore does not mask it. Pre-existing, unrelated to step counts; left for its own finding. The pair path already handles shared parameters by ordering its two `writeMacroAssignments` calls in reverse.
+- (Round 2's repeated-target note is now fixed — see "Round 3" above; QA's tests cover it.)
