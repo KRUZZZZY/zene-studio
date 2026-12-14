@@ -102,7 +102,11 @@ inline QPoint globalPosition(const QMouseEvent* me)
 }
 
 //! Backwards-compatible adapter for QJsonValue::toInteger (Qt 6 only). Qt 6 returns the default for anything
-//! that is not a whole number representable as qint64; so does the Qt 5 branch (a Qt 5 number is a double).
+//! that is not a whole number representable as qint64; so does the Qt 5 branch, with one deliberate tightening:
+//! a Qt 5 number is a double, so integers at or above 2^53 in magnitude may already have been rounded by the
+//! parse (9007199254740993 arrives as 9007199254740992.0) and cannot be told apart from exact ones. The Qt 5
+//! branch therefore returns the default for |number| >= 2^53 instead of handing back an altered integer; the
+//! Qt 6 branch keeps the full qint64 range because it can hold programmatic integers exactly.
 inline qint64 jsonInteger(const QJsonValue& value, qint64 defaultValue = 0)
 {
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
@@ -110,8 +114,9 @@ inline qint64 jsonInteger(const QJsonValue& value, qint64 defaultValue = 0)
 #else
 	if (!value.isDouble()) { return defaultValue; }
 	const double number = value.toDouble();
-	// NaN fails the first test, infinities and out-of-range values the others; 2^63 itself is out of range.
-	if (!(number == std::floor(number)) || number < -9223372036854775808.0 || number >= 9223372036854775808.0)
+	// NaN fails the first test, infinities and out-of-range values the others; 2^53 itself is out of range
+	// because it is the first magnitude at which consecutive integers stop being distinct doubles.
+	if (!(number == std::floor(number)) || std::abs(number) >= 9007199254740992.0)
 	{
 		return defaultValue;
 	}
