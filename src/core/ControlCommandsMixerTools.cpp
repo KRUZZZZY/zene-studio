@@ -489,7 +489,9 @@ ControlResult clean(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a bypassed device's state is too large to keep for an undo"));
 	}
 	const int removed = removeDevicesRecorded(chainFinder(args), bypassed);
-	Engine::getSong()->setModified();
+	// Nothing removed (nothing bypassed, or the journal refused every step) is no edit: marking the project
+	// modified then dirties a saved file over a call that changed not one device (new-p21-37, as mixer.console_apply).
+	if (removed > 0) { Engine::getSong()->setModified(); }
 	return ControlResult::success({{QStringLiteral("removed"), removed}});
 }
 
