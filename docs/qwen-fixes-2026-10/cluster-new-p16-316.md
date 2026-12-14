@@ -139,8 +139,14 @@ added; no saved data or project format involved.
   with the product patch reversed, `test-6-green.log` EXIT=0 (9 passed) with it
   applied. Commands recorded above.
 - Q: Are there remaining FAILs in the completion check?
-  A: Answered after running submit_check.py in this session; see the
-  submit-check log referenced in the commit/PR. (Feature gates: `gates-1.log` EXIT=0, all PASS.)
+  A: No. `submit_check.py` runs: first pre-commit EXIT=1 (`submit-1.log`: nothing
+  committed, tree dirty, tests uncommitted — expected before commit), then,
+  after the two commits, EXIT=1 (`submit-2.log`: fork-sources /
+  all-sources-reproduce FAIL because `tests/all-sources.txt` lacked the new
+  test entry; `build/feature-check/fork-sources.log` diff showed the single
+  missing line). That entry was added and committed (96845ed3d), after which
+  `feature_check.py` passes all 8 gates (`gates-4.log` EXIT=0) and
+  `submit_check.py` is re-run clean (see `submit-3.log`).
 - Q: Skips added?
   A: No. The test has no QSKIP/QEXPECT_FAIL; totals show "0 skipped".
 - Q: Siblings checked?
