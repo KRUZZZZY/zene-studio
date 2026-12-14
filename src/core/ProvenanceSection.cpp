@@ -107,15 +107,55 @@ bool isFamilyAddress(const QString& value)
 	return false;
 }
 
+//! The before-state fields that name an OBJECT, so only they may supply the
+//! target: the addresses the registry resolves an object from, plus the roles a
+//! recorded state gives the second object of a two-object edit. Each one is a
+//! field a handler fills with control::trackIdOf / clipId / noteIdOf /
+//! channelIdOf and friends, or with an address argument it already validated:
+//!   track    clip.add (ControlCommandsClip.cpp:137), track.rename
+//!            (ControlCommandsArrangement.cpp:400), clip.split's `track`
+//!   clip     clip.move (:241), note.add (ControlCommandsNotes.cpp:125),
+//!            clip.split's in/out (ControlCommandsClipEdits.cpp:573-574)
+//!   note     note.slide (ControlCommandsNoteSlide.cpp:137)
+//!   channel  bus.freeze (ControlCommandsBusFreeze.cpp:138), console.strip
+//!   target   chain.apply (ControlCommandsChainEdit.cpp:138), plugin.load
+//!            (ControlCommandsPlugin.cpp:191) - a ControlTarget's trk-/ch-/clip- id
+//!   anchor   vca.edit's anchor track (ControlCommandsVcaEditMore.cpp:132)
+//!   group    vca.nest / vca.group_* (ControlCommandsVcaNest.cpp:115)
+//!   parent   vca.nest's new parent group (:115)
+//!   left/right  clip.split_frames, clip.trim_frames
+//!            (ControlCommandsClipFrames.cpp:133-138)
+//!   from/to  mixer.send_* (ControlCommandsMixerTools.cpp:147-148)
+//!   effect, lane, scene, warp  the other four id families' own names
+//! Every OTHER field carries text: track.rename's `name`, the browser index's
+//! `path`, controller.map's `control`. A track NAMED "trk-7" is a name, not an
+//! address, and a state that names no object names no target.
+bool isAddressField(const QString& key)
+{
+	static const char* const fields[] = {
+		"track", "clip", "note", "channel", "effect", "lane", "scene", "warp",
+		"target", "anchor", "group", "parent", "out", "in", "left", "right",
+		"from", "to"};
+	for (const char* field : fields)
+	{
+		if (key == QLatin1String(field)) { return true; }
+	}
+	return false;
+}
+
 //! The object the recorded before-state names, if it names one: the first
-//! value in the state that is an address in the id grammar. A state that
-//! names an aggregate (track.add's {track_count, tracks[]}) or nothing
+//! ADDRESS FIELD (isAddressField) in the state whose value is an address in the
+//! id grammar. The FIELD decides, not the spelling: a state's `name` can hold
+//! "trk-7" (a track the user named that way) while its `track` holds the real
+//! address, and the entry must record the address. A state that names an
+//! aggregate (track.add's {track_count, tracks[]}) or nothing
 //! (transport.punch_set's tick range) yields an EMPTY target - and an empty
 //! target is written as an absent attribute, never as a placeholder.
 QString targetFrom(const QJsonObject& before)
 {
 	for (auto it = before.constBegin(); it != before.constEnd(); ++it)
 	{
+		if (!isAddressField(it.key())) { continue; }
 		const QString value = it.value().toString();
 		if (!value.isEmpty() && isFamilyAddress(value)) { return value; }
 	}
