@@ -87,3 +87,49 @@ void CustomAccessTest::retryingADeletedFinalWorkflowStepIsRefused() {
 	QCOMPARE(status.value(QStringLiteral("skipped_steps")).toArray(), QJsonArray{3});
 	QVERIFY(run(QStringLiteral("workflow.remove"), {{QStringLiteral("name"), name}}).ok);
 }
+
+//! Luna new-p22-91 (defined here, not in Parts1, which is at the 500-code-line ratchet): the
+//! implicit path of selection.save (no 'clips') takes the current selection - headless, the
+//! control surface's selected clip, which deleting its clip does not clear - so a stale id
+//! there must be dropped, not persisted. The explicit-'clips' refusal is the Parts1 case
+//! aClipIdThatNamesNoClipIsRefusedByTheValidator.
+void CustomAccessTest::anImplicitlySelectedClipThatNoLongerExistsIsNotSaved() {
+	QVERIFY(run(QStringLiteral("range.set"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 0}}).ok);
+	QVERIFY(run(QStringLiteral("clip.select"), {{QStringLiteral("clip"), QString()}}).ok);
+	const ControlResult added = run(QStringLiteral("clip.add"),
+		{{QStringLiteral("track"), control::trackIdOf(m_track)}, {QStringLiteral("position"), 0}, {QStringLiteral("length"), 192}});
+	QVERIFY2(added.ok, qPrintable(added.errorMessage));
+	const QString clip = added.result.value(QStringLiteral("clip")).toString();
+	QVERIFY(!clip.isEmpty());
+	QVERIFY(run(QStringLiteral("clip.select"), {{QStringLiteral("clip"), clip}}).ok);
+	// Normal path: a live selection is saved by the implicit path, clip included.
+	const ControlResult live = run(QStringLiteral("selection.save"), {{QStringLiteral("name"), QStringLiteral("implicit-live")}});
+	QVERIFY2(live.ok, qPrintable(live.errorMessage));
+	QCOMPARE(live.result.value(QStringLiteral("clips")).toArray(), QJsonArray{clip});
+	QVERIFY(run(QStringLiteral("selection.remove"), {{QStringLiteral("name"), QStringLiteral("implicit-live")}}).ok);
+	const int kept = run(QStringLiteral("selection.list")).result.value(QStringLiteral("count")).toInt();
+	// The clip goes away; the surface selection still names it.
+	const ControlResult deleted = run(QStringLiteral("clip.delete"), {{QStringLiteral("clip"), clip}});
+	QVERIFY2(deleted.ok, qPrintable(deleted.errorMessage));
+	// With nothing else selected, the stale id alone is not a selection: refused, nothing stored.
+	const ControlResult stale = run(QStringLiteral("selection.save"), {{QStringLiteral("name"), QStringLiteral("implicit-stale")}});
+	QVERIFY2(!stale.ok, "a stale implicitly selected clip was saved as a selection");
+	QCOMPARE(stale.errorKind, ControlErrorKind::Refused);
+	QCOMPARE(run(QStringLiteral("selection.list")).result.value(QStringLiteral("count")).toInt(), kept);
+	for (const QJsonValue& entry : run(QStringLiteral("selection.list")).result.value(QStringLiteral("selections")).toArray())
+	{
+		QVERIFY2(entry.toObject().value(QStringLiteral("name")).toString() != QStringLiteral("implicit-stale"),
+			"the stale clip id was persisted");
+	}
+	// With a range selected, the stale clip is dropped and the range alone is saved - the same
+	// selection an empty surface selection would have saved.
+	QVERIFY(run(QStringLiteral("range.set"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 1920}}).ok);
+	const ControlResult ranged = run(QStringLiteral("selection.save"), {{QStringLiteral("name"), QStringLiteral("implicit-stale")}});
+	QVERIFY2(ranged.ok, qPrintable(ranged.errorMessage));
+	QVERIFY2(ranged.result.value(QStringLiteral("clips")).toArray().isEmpty(), "the stale clip id rode along with the range");
+	QVERIFY(ranged.result.value(QStringLiteral("captures")).toArray().contains(QStringLiteral("range")));
+	QVERIFY(!ranged.result.value(QStringLiteral("captures")).toArray().contains(QStringLiteral("clips")));
+	QVERIFY(run(QStringLiteral("selection.remove"), {{QStringLiteral("name"), QStringLiteral("implicit-stale")}}).ok);
+	QVERIFY(run(QStringLiteral("range.set"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 0}}).ok);
+	QVERIFY(run(QStringLiteral("clip.select"), {{QStringLiteral("clip"), QString()}}).ok);
+}

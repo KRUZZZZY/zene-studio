@@ -322,6 +322,24 @@ bool firstUnknownClip(const QJsonArray& ids, QString* unknown)
 	return false;
 }
 
+//! The ids in @a ids that still name a clip in the project, in order. The implicit path of
+//! selection.save (no 'clips' argument) saves the selection as it is now, and the control
+//! surface's selected clip is not cleared when its clip is deleted - so an id there can name
+//! nothing, and must not be persisted. Such ids are dropped, exactly as applySelection drops
+//! the missing ones when a saved selection comes back; an explicitly given id is refused
+//! instead (firstUnknownClip), because the caller named it.
+QJsonArray liveClipIds(const QJsonArray& ids)
+{
+	QJsonArray live;
+	for (const QJsonValue& id : ids)
+	{
+		ClipRef ref;
+		ControlResult missing;
+		if (resolveClip(id.toString(), &ref, &missing)) { live.append(id); }
+	}
+	return live;
+}
+
 ControlResult saveSelection(const QJsonObject& args)
 {
 	QString name;
@@ -329,7 +347,7 @@ ControlResult saveSelection(const QJsonObject& args)
 	if (!namedOrRefuse(args, &name, &error)) { return error; }
 	const QJsonObject range = currentRange();
 	const bool given = args.contains(QStringLiteral("clips"));
-	const QJsonArray clips = given ? args.value(QStringLiteral("clips")).toArray() : selectedClips();
+	QJsonArray clips = given ? args.value(QStringLiteral("clips")).toArray() : selectedClips();
 	// The schema validator checks the array itself, but not its items; reject them before toString() can coerce one.
 	for (const QJsonValue& id : clips)
 	{
@@ -344,6 +362,7 @@ ControlResult saveSelection(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no clip '%1'").arg(unknown));
 	}
+	if (!given) { clips = liveClipIds(clips); }
 	if (range.isEmpty() && clips.isEmpty())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("nothing is selected: select clips or a range first"));

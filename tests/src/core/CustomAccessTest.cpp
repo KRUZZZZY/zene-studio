@@ -170,6 +170,12 @@ private slots:
 	//! them - it is not the "nothing unknown" answer the validator used to return.
 	void aClipIdThatNamesNoClipIsRefusedByTheValidator();
 
+	//! Luna new-p22-91: selection.save without 'clips' saves the selection as it is now, and the
+	//! control surface's selected clip is not cleared when its clip is deleted - so the implicit
+	//! path must drop an id that names no clip instead of persisting it, exactly as the explicit
+	//! path above refuses one.
+	void anImplicitlySelectedClipThatNoLongerExistsIsNotSaved();
+
 	//! Luna cluster 4917: a view-memory save or remove claims to be undoable and records an undo
 	//! step, so its recorded transaction must say what it took back and how - not fall back on the
 	//! registry's "this command recorded no inverse or snapshot" record.
