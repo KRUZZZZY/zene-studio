@@ -573,7 +573,11 @@ private:
 	};
 
 	void applyCommand(const ScriptCommand& command);
-	void applyCommands(std::size_t max);
+	//! Drain at most \a max commands, returning how many were applied. The
+	//! count comes from the queue's drain itself, never from a pending()
+	//! depth delta: the producer can enqueue while the apply side drains,
+	//! so the delta does not equal the number applied (cluster new-p12-246).
+	std::size_t applyCommands(std::size_t max);
 	void resetRunState();
 
 	/*! Report a finished run to the console.

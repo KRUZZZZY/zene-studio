@@ -451,10 +451,10 @@ ScriptEngine::RunResult ScriptEngine::runOnWorker(const QString& source, const Q
 
 int ScriptEngine::processCommands()
 {
-	const int before = static_cast<int>(m_commands.pending());
-	applyCommands(ScriptCommandQueueCapacity);
-	const int after = static_cast<int>(m_commands.pending());
-	const int applied = before - after;
+	// The count is what drain() applied, reported directly. A before/after
+	// pending() delta would miscount whenever the producer enqueues while
+	// the apply side drains (cluster new-p12-246).
+	const int applied = static_cast<int>(applyCommands(ScriptCommandQueueCapacity));
 	if (applied > 0)
 	{
 		emit commandsApplied(applied);
@@ -463,9 +463,9 @@ int ScriptEngine::processCommands()
 }
 
 
-void ScriptEngine::applyCommands(std::size_t max)
+std::size_t ScriptEngine::applyCommands(std::size_t max)
 {
-	m_commands.drain([this](const ScriptCommand& command) {
+	return m_commands.drain([this](const ScriptCommand& command) {
 		applyCommand(command);
 	}, max);
 }
