@@ -109,6 +109,37 @@ private slots:
 		QCOMPARE(static_cast<int>(motor.pitchBend()), 100);
 	}
 
+	/*! Cluster new-p8-150: an LED request for a kind that is not a button has no event. Kind::None and
+	 *  Kind::Fader used to encode as note 0 - strip 0's record LED - so a caller asking for an LED the
+	 *  surface does not have lit (or blanked) another button instead of being refused. */
+	void aKindWithoutAButtonHasNoLed()
+	{
+		const mcu::Kind withoutButton[] = {mcu::Kind::None, mcu::Kind::Fader, mcu::Kind::FaderTouch,
+			mcu::Kind::VPot, mcu::Kind::Jog};
+		for (const mcu::Kind kind : withoutButton)
+		{
+			for (const bool lit : {true, false})
+			{
+				const MidiEvent event = mcu::ledEvent(kind, 0, lit);
+				QVERIFY2(event.type() != MidiNoteOn, qPrintable(QStringLiteral("kind %1 with lit=%2 encoded note %3 "
+					"instead of no event").arg(static_cast<int>(kind)).arg(lit).arg(event.key())));
+				QCOMPARE(static_cast<int>(event.key()), -1);
+			}
+		}
+	}
+
+	//! The notes the buttons already had stay where they were: the refusal above moves no LED.
+	void theButtonsKeepTheirLedNotes()
+	{
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Rec, 0, true).key(), 0);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Select, 7, true).key(), 31);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::VPotPush, 2, true).key(), 34);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Mute, 9, true).key(), 23);  // the strip still clamps into 0..7
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Record, -1, true).key(), 95);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Record, 3, true).key(), 95);  // a global button ignores the strip
+		QCOMPARE(static_cast<int>(mcu::ledEvent(mcu::Kind::Rec, 0, false).velocity()), 0);
+	}
+
 	void aSurfaceDrivesTheSongsTracks()
 	{
 		Song* song = Engine::getSong();
