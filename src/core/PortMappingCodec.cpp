@@ -126,6 +126,17 @@ bool decodePmpPayload(PmpReply& reply, const QByteArray& bytes)
 	return true;
 }
 
+//! The MAP fields of a full PCP reply: a success is only accepted with our nonce, and the granted
+//! port and address live past the common header.
+bool decodePcpMapFields(PcpReply& reply, const QByteArray& bytes, const QByteArray& nonce)
+{
+	if (bytes.size() < PcpHeaderBytes + PcpMapBytes) { return reply.result != 0; }
+	if (bytes.mid(PcpHeaderBytes, PcpNonceBytes) != nonce.left(PcpNonceBytes)) { return false; }
+	reply.externalPort = get16(bytes, PcpHeaderBytes + 18);
+	reply.externalAddress = mappedFrom(bytes, PcpHeaderBytes + 20);
+	return true;
+}
+
 //! One /proc/net/route row's gateway when it is a default route that is up, with its metric.
 bool defaultRouteOf(const QList<QByteArray>& fields, quint32* gateway, int* metric)
 {
@@ -262,14 +273,7 @@ PcpReply decodePcpReply(const QByteArray& bytes, const QByteArray& nonce)
 	// A refusal may carry only the common header (opcode data is optional, RFC 6887 7.2): the result
 	// code then is the whole answer, and treating it as silence would spend the retries answering a
 	// gateway that already refused. A success needs the MAP fields, so a short success stays invalid.
-	const bool full = bytes.size() >= PcpHeaderBytes + PcpMapBytes;
-	if (!full && reply.result == 0) { return PcpReply(); }
-	if (full && bytes.mid(PcpHeaderBytes, PcpNonceBytes) != nonce.left(PcpNonceBytes)) { return PcpReply(); }
-	if (full)
-	{
-		reply.externalPort = get16(bytes, PcpHeaderBytes + 18);
-		reply.externalAddress = mappedFrom(bytes, PcpHeaderBytes + 20);
-	}
+	if (!decodePcpMapFields(reply, bytes, nonce)) { return PcpReply(); }
 	reply.valid = true;
 	return reply;
 }

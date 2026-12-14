@@ -64,7 +64,14 @@ Run from the worktree unless noted; logs in
 | 4b reversed test | `ctest -R PortMappingCodecTest --output-on-failure` | test-4b2-reversed.log | 8 |
 | 4b restored build | `cmake --build build --target PortMappingCodecTest -j4` after `git apply .../fix2.patch` | build-4b2-restored.log | 0 |
 | 4b restored test | `ctest -R PortMappingCodecTest --output-on-failure` | test-4b2-restored.log | 0 |
-| feature_check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | feature-check2.log | 0 (all PASS) |
+| CCN split build | `cmake --build build --target PortMappingCodecTest -j4` | build-ccn.log | 0 |
+| CCN split test | `ctest -R PortMappingCodecTest --output-on-failure` | test-ccn.log | 0 |
+| 4b final reversed build | `cmake --build build --target PortMappingCodecTest -j4` after `git apply -R .../fix-all.patch` | build-4b3-reversed.log | 0 |
+| 4b final reversed test | `ctest -R PortMappingCodecTest --output-on-failure` | test-4b3-reversed.log | 8 |
+| 4b final restored build | `cmake --build build --target PortMappingCodecTest -j4` after `git apply .../fix-all.patch` | build-4b3-restored.log | 0 |
+| 4b final restored test | `ctest -R PortMappingCodecTest --output-on-failure` | test-4b3-restored.log | 0 |
+| zene rebuild | `cmake --build build --target zene -j4` | build-zene-ccn.log | 0 |
+| feature_check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | feature-check-ccn.log | 0 (all PASS) |
 
 The first `feature_check.py` run exited 1 on file-length alone
 (`PortMappingCodecTest.cpp` at 514); the two new slot bodies were moved into the
@@ -74,11 +81,22 @@ passed with no new item. RED/GREEN/4b were re-proven after that move
 
 ## Self-check
 
-- RED without the fix: `test-red.log` and `test-4b2-reversed.log`, EXIT=8, with
+- RED without the fix: `test-red.log`, `test-4b2-reversed.log` and
+  `test-4b3-reversed.log`, EXIT=8, with
   `pcpShortErrorDecode() 'refused.valid' returned FALSE` and the fallback test's
-  request-count mismatch.
-- GREEN with the fix: `test-green2.log`, `test-5-split.log`, `test-4b2-restored.log`,
+  request-count mismatch. Final proof reverses the whole product diff against
+  the base (`fix-all.patch`), not just the last commit.
+- GREEN with the fix: `test-green2.log`, `test-5-split.log`,
+  `test-4b2-restored.log`, `test-ccn.log` and `test-4b3-restored.log`,
   EXIT=0, 1/1 ctest (PortMappingCodecTest) passed.
+- Deterministic: the seam is the pure codec functions plus the fake UDP gateway
+  on 127.0.0.1 already used by this suite; every input is a fixed byte string
+  (`hex(...)`, `be32(...)`) and the fallback check counts requests, with no
+  sleeps, injected timestamps or retries on wall-clock time.
+- Complexity: an intermediate `decodePcpReply` reached CCN 11 and the submit
+  check failed on it; the MAP-field/nonce tail was extracted into
+  `decodePcpMapFields` (`src/core/PortMappingCodec.cpp:129`), after which
+  `feature_check.py` passes with no new complexity item (feature-check-ccn.log).
 - Sibling checked: NAT-PMP `decodePmpPayload` is the same pattern and is fixed
   in the same commit; UPnP SOAP error handling is unrelated (HTTP body, not a
   fixed-size header).
@@ -88,7 +106,10 @@ passed with no new item. RED/GREEN/4b were re-proven after that move
 - Realtime/undo/commands: not applicable — pure parser change, no new control
   command, no audio-thread code touched.
 - Registration: no new product file; `PortMappingGrantTest.h` is already
-  registered; `feature_check.py` PASS on all eight gates (feature-check2.log).
+  registered; `feature_check.py` PASS on all eight gates (feature-check-ccn.log).
+- ALREADY-FIXED/FALSE-POSITIVE: not applicable (verdict is FIXED); the evidence
+  above is the pre-fix code at `src/core/PortMappingCodec.cpp:243` and the
+  fallback at `src/core/PortMappingPmp.cpp:220`.
 
 ## Other findings
 
