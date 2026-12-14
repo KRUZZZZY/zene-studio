@@ -98,13 +98,45 @@ identically, and previously rejected inputs raise the identical error.
 
 ## Self-check
 
-- Completion check `submit_check.py` FAILs: none outstanding at writing time
-  (see the check output recorded after this file was written; any ASK item is
-  answered here from the logs above).
-- "?" items from the check: none that this fix is responsible for; the one
-  red family test (`ScriptEngineTest::testInstrumentParameterReadWrite`) is a
-  missing-plugin-module environment failure documented in prior cluster
-  reports, unrelated to this change.
+Completion check (`submit_check.py`, submit-check-1.log): RESULT: PASS -
+submit, EXIT=0. Its five ASK items, answered with this session's evidence:
+
+1. *Test fails without the fix, passes with it.* Reverted:
+   `git apply -R fix.patch` (REVERSE_EXIT=0), rebuild (BUILD_EXIT=0),
+   `ctest -R ScriptLuaQtTypesTest` -> EXIT=8 (test-4b-red.log): heap growth
+   3,299,632 bytes vs the 131,072 limit. Re-applied: `git apply fix.patch`
+   (APPLY_EXIT=0), rebuild, same ctest -> EXIT=0 (test-green-2.log).
+2. *Deterministic.* No clocks, sleeps or races: the leak half measures glibc
+   `mallinfo2` heap bytes across a fixed count (200) of fixed-size (8192-char)
+   failing conversions, after two warm-up windows and explicit
+   `lua_gc(LUA_GCCOLLECT)` before each reading; the seam is the direct
+   `Stack<QStringList>::get` harness plus the allocator counter. The RED
+   growth figure was byte-identical across two independent runs
+   (test-red-4.log, test-4b-red.log: both 3,299,632 bytes).
+3. *Fix at the cause, siblings consistent.* The change is confined to
+   `Stack<QStringList>::get` in `include/ScriptLuaQtTypes.h`: validation uses
+   `lua_type` only (never `lua_tolstring`, so caller tables are not mutated on
+   the failure path) and accepts exactly `LUA_TSTRING`/`LUA_TNUMBER` per
+   `src/3rdparty/lua/lapi.c:405-423`; the index is absolutised up front. The
+   building loop, the non-table-returns-empty guard, `Stack<QStringList>::push`,
+   `Stack<QString>::get`, and both push-side `QStringList` callers
+   (`src/core/ScriptDawBindings.cpp:444`, `src/core/ScriptBindings.cpp:1100`)
+   are untouched. A C++-exception "fix" was rejected: direct `Stack::get`
+   callers sit inside C `lua_pcall` frames where a foreign exception is UB.
+4. *No collateral damage.* No saved-data or project format is involved (pure
+   Lua-stack conversion). Every previously accepted input converts
+   identically - pinned by the behaviour battery (`{'a','b'}`, `{'a', 42}`
+   coercion, `{}`, non-tables) - and previously rejected inputs raise the
+   identical error (`luaL_typeerror(L, -1, "string")` with the element on
+   top). No limit was added; the validation pass is O(n) stack reads with no
+   allocation. The wider script family passed (test-family-2.log); the one
+   red slot there, `ScriptEngineTest::testInstrumentParameterReadWrite`,
+   fails on the missing `tripleoscillator` plugin module in this tree
+   (ScriptEngineTest.cpp:645), a pre-existing environment failure documented
+   in cluster-new-p12-228.md:84 and cluster-new-p14-284.md:81, unrelated to
+   this header.
+5. *ALREADY-FIXED / FALSE-POSITIVE evidence.* Not applicable: the verdict is
+   FIXED (first line of this report), on the evidence above.
 
 ## Other findings
 
