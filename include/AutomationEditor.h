@@ -136,6 +136,12 @@ protected:
 	void stepKeyPoint(int direction);
 	void moveKeyPoint(int ticks, float value);
 	void drawKeyPoint(QPainter& p);
+	//! ED-194 (new-p9-582): re-check the stored point once a clip change has settled. A Draw click,
+	//! a drag or a value nudge takes the point out of the map and puts it back within one gesture,
+	//! and a journal restore clears the map before rebuilding it, so the choice is dropped only when
+	//! no point is at its tick after the change (next event-loop turn, or the gesture's release).
+	void scheduleKeyPointCheck();
+	void revalidateKeyPoint();
 	//! ED-180 (AutomationEditorFades.cpp): the ghost sample clip's gain curve - its fades, gain and envelope - over
 	//! the waveform drawn behind the automation, in the band @a top..@a top + @a height.
 	void drawGhostFades(QPainter& p, int top, int height);
@@ -289,6 +295,7 @@ private:
 	TimeLineWidget * m_timeLine;
 	bool m_scrollBack;
 	int m_keyTick = -1;  //!< ED-194: the point the keys edit, or -1
+	bool m_keyPointCheckQueued = false;  //!< ED-194 (new-p9-582): a re-check waits for the next event-loop turn
 
 	void drawCross(QPainter & p );
 	void drawAutomationPoint( QPainter & p, timeMap::iterator it );
