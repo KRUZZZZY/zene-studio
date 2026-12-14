@@ -11495,3 +11495,12 @@ set_tests_properties(AddSendFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=off
 # (qwen/negctl.py reads "Test #<n>:" with one space).
 add_test(NAME SyncClockFormsTest COMMAND CommandFormTest theSyncClockFormsReadInWordsWithoutTheWireTerms)
 set_tests_properties(SyncClockFormsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# cluster gui-1202-menu-launcher-record-what-i-played-into--4a2f1a27cf19-port: the Launcher's capture
+# dialog (Record What I Played Into a Cell...) is judged by one case in CommandFormTest, whose own
+# ctest entry is numbered below 1000 and prints right-aligned ("Test  #643:"), invisible to the
+# mechanical negative control (qwen/negctl.py) that reads "Test #<n>:" out of `ctest -N`. Numbered
+# here, at the end of the file, ctest prints the number with one space, and the command names the
+# function, so it runs exactly that one case.
+add_test(NAME LauncherCaptureFormTest COMMAND CommandFormTest theLauncherCaptureFormLeavesOutTheRawCommandId)
+set_tests_properties(LauncherCaptureFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

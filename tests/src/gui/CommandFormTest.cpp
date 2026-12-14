@@ -63,6 +63,7 @@
 #include "ListTable.h"
 #include "MenuBarExtras.h"
 #include "MenuTestSupport.h"
+#include "RecordLaunchMenus.h"
 #include "RenameDialog.h"
 #include "SessionGridMenus.h"
 #include "ShortcutMap.h"
@@ -357,6 +358,50 @@ QString rawIdLeak(QAction* action, const QString& id)
 	}
 	form->close();
 	return problems.join(QStringLiteral(" | "));
+}
+
+//! The Record and the Launcher menu RecordLaunchMenus.cpp installs (object names recordMenu, launcherMenu),
+//! found the way the shell's bar holds them: as the top-level menus it was given.
+QList<QMenu*> recordLaunchMenus(QMenuBar* bar)
+{
+	installRecordLaunchMenus(bar);
+	QList<QMenu*> out;
+	for (QAction* top : bar->actions())
+	{
+		QMenu* menu = top->menu();
+		if (menu != nullptr && (menu->objectName() == QStringLiteral("recordMenu")
+			|| menu->objectName() == QStringLiteral("launcherMenu"))) { out.append(menu); }
+	}
+	return out;
+}
+
+//! The entry at @a path under whichever of @a menus holds it, or nullptr.
+QAction* menuEntryIn(const QList<QMenu*>& menus, const QStringList& path)
+{
+	for (QMenu* menu : menus)
+	{
+		if (QAction* action = menuAction(menu, path)) { return action; }
+	}
+	return nullptr;
+}
+
+//! The Record and Launcher entries RecordLaunchMenus.cpp builds with its `run` helper that ask a question: each
+//! names its command in words and each opens that command's form (cluster gui-1202).
+QList<WordedEntry> wordedRecordLaunchEntries()
+{
+	return {
+		{{QStringLiteral("Count-In and Pre-Roll...")}, QStringLiteral("transport.record_options")},
+		{{QStringLiteral("Metronome Sound and Level...")}, QStringLiteral("transport.metronome_options")},
+		{{QStringLiteral("Record From the Master or a Channel...")}, QStringLiteral("record.route_source")},
+		{{QStringLiteral("Record What I Played Into a Cell...")}, QStringLiteral("session.capture_to_slot")},
+		{{QStringLiteral("Controller"), QStringLiteral("Connect...")}, QStringLiteral("session.bindings_connect")},
+		{{QStringLiteral("Controller"), QStringLiteral("Bind the Next Note...")}, QStringLiteral("session.bind_learn")},
+		{{QStringLiteral("Controller"), QStringLiteral("Bind a Note...")}, QStringLiteral("session.bind")},
+		{{QStringLiteral("Controller"), QStringLiteral("Unbind a Note...")}, QStringLiteral("session.unbind")},
+		{{QStringLiteral("Controller"), QStringLiteral("Bind a Command to a Note or Control Change...")},
+			QStringLiteral("session.bind_command")},
+		{{QStringLiteral("Controller"), QStringLiteral("Unbind a Command...")}, QStringLiteral("session.unbind_command")},
+	};
 }
 
 //! A sample track called `<b>Muted</b>` in a project of its own: a name the project's data holds and the fixed row
@@ -1348,6 +1393,76 @@ private slots:
 		QVERIFY2(value->textFormat() == Qt::PlainText,
 			qPrintable(QStringLiteral("the fixed row renders the project's own name '%1' as rich text").arg(value->text())));
 		form->close();
+	}
+
+	//! cluster gui-1202 (UX T04): Launcher > Record What I Played Into a Cell... is a person's dialog. The entry
+	//! names the command in words, so the form it opens leaves the raw id off its foot (gui-1129's contract, as
+	//! the Grid Size, Second Tool and Save Memory Location forms above) - and still asks for the cell the notes
+	//! land in.
+	void theLauncherCaptureFormLeavesOutTheRawCommandId()
+	{
+		if (Engine::getSong() == nullptr) { Engine::init(true); }
+		QMenuBar bar;
+		const QList<QMenu*> menus = recordLaunchMenus(&bar);
+		QAction* capture = menuEntryIn(menus, {QStringLiteral("Record What I Played Into a Cell...")});
+		QVERIFY2(capture != nullptr, "the Launcher menu offered no Record What I Played Into a Cell...");
+		QCOMPARE(capture->property("controlCommand").toString(), QStringLiteral("session.capture_to_slot"));
+		QVERIFY2(capture->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(capture);
+		QVERIFY2(form != nullptr, "Record What I Played Into a Cell... opened no command form");
+		QCOMPARE(form->windowTitle(), commandName(QStringLiteral("session.capture_to_slot")));
+		QVERIFY2(footnoteOf(form).isEmpty(), qPrintable(footnoteOf(form)));
+		for (const QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("session.capture_to_slot")), qPrintable(label->text()));
+		}
+		// It still asks for the cell it lands in, and the arguments go where the fields say.
+		QCOMPARE(form->fields().size(), 4);
+		for (const char* key : {"track", "scene", "instrument", "bars"})
+		{
+			QVERIFY2(form->fields().contains(QLatin1String(key)), key);
+		}
+		QVERIFY(form->setField(QStringLiteral("track"), 1));
+		QVERIFY(form->setField(QStringLiteral("scene"), 0));
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("track")).toInt(), 1);
+		QCOMPARE(args.value(QStringLiteral("scene")).toInt(), 0);
+		// The dialog the entry leaves on screen, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_LAUNCHER_CAPTURE_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 460);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		form->close();
+	}
+
+	//! cluster gui-1202, the class rather than the one entry: every Record and Launcher entry RecordLaunchMenus.cpp
+	//! builds with its `run` helper names its command in words, so the form each opens leaves the raw id off its
+	//! foot. The registry, the palette and the Command Lists dialog keep theirs, where the id is the point.
+	void everyWordedRecordAndLauncherEntryLeavesTheRawIdOffItsForm()
+	{
+		if (Engine::getSong() == nullptr) { Engine::init(true); }
+		QMenuBar bar;
+		const QList<QMenu*> menus = recordLaunchMenus(&bar);
+		QVERIFY2(menus.size() == 2, qPrintable(QStringLiteral("the bar holds %1 of the two menus").arg(menus.size())));
+		QStringList problems;
+		for (const WordedEntry& entry : wordedRecordLaunchEntries())
+		{
+			const QString label = entry.path.join(QStringLiteral(" > "));
+			QAction* action = menuEntryIn(menus, entry.path);
+			if (action == nullptr) { problems.append(QStringLiteral("%1: no such entry").arg(label)); continue; }
+			if (action->property("controlCommand").toString() != entry.id)
+			{
+				problems.append(QStringLiteral("%1 runs %2").arg(label, action->property("controlCommand").toString()));
+				continue;
+			}
+			const QString leak = rawIdLeak(action, entry.id);
+			if (!leak.isEmpty()) { problems.append(QStringLiteral("%1: %2").arg(label, leak)); }
+		}
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" || "))));
 	}
 };
 

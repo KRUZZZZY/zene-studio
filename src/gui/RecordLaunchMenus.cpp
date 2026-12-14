@@ -48,7 +48,14 @@ namespace
 
 QAction* run(QMenu* menu, const QString& label, const QString& id, const QJsonObject& args = {}, bool ask = false)
 {
-	return addCommandAction(menu, label, id, [id, args, ask] { return CommandCall{id, args, {}, QString(), ask}; });
+	// gui-1202: every entry here names its command in words, so the form it opens leaves the raw id off its
+	// foot (gui-1129's contract: an id is not a name the interface speaks). The palette, the Command Lists
+	// dialog and the socket still speak ids, where that is the point.
+	return addCommandAction(menu, label, id, [id, args, ask] {
+		CommandCall call{id, args, {}, QString(), ask};
+		call.showCommandId = false;
+		return call;
+	});
 }
 
 //! comp.cycle on the selected track at the play position, in @a direction; with no track
