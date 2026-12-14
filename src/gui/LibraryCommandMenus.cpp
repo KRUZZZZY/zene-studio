@@ -237,6 +237,11 @@ void syncMenu(QMenu* menu)
 
 } // namespace
 
+void addListForTest(QMenu* menu, const char* label, std::function<ListSpec()> make)
+{
+	list(menu, label, std::move(make));
+}
+
 void populateProject(QMenu* menu)
 {
 	// Q050-055.2: what follows the selection, as menu actions - so a key can also be given to them for the whole window.

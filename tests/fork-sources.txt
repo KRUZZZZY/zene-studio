@@ -3267,6 +3267,9 @@ tests/src/tracks/HeadlessGuiGuardTest.cpp
 # snapshot. One file, three slots.
 tests/src/tracks/InstrumentTrackRenderPathTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
+# cluster new-p23-136: a Project menu list entry evaluates its builder once, so the command
+# the entry declares is the list it opens (fork-NEW).
+tests/src/gui/LibraryListOnceTest.cpp
 tests/src/gui/BrowserIndexErrorViewTest.cpp
 tests/src/gui/MidiCommandBindingsGuiTest.cpp
 tests/src/gui/ModulatorPanelTest.cpp
