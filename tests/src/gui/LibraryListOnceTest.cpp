@@ -157,6 +157,8 @@ private slots:
 		QList<CommandListDialog*> dialogs = listDialogs();
 		QCOMPARE(dialogs.size(), 1);
 		QCOMPARE(dialogs.first()->windowTitle(), QStringLiteral("List 1"));
+		const QString shot = qEnvironmentVariable("LIBRARY_CHANGING_LIST_SHOT");
+		if (!shot.isEmpty()) { QVERIFY2(saveDialogShot(dialogs.first(), shot), qPrintable(shot)); }
 
 		action->trigger();  // and again: still the one populated spec
 		QCoreApplication::processEvents();
