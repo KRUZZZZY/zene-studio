@@ -174,11 +174,14 @@ void CompSwipeStrip::setState(const QJsonObject& state)
 void CompSwipeStrip::clampKeyPlaceToSpan()
 {
 	m_keyRow = std::clamp(m_keyRow, 0, std::max(0, static_cast<int>(m_lanes.size()) - 1));
-	if (m_keyTick < m_begin || m_keyTick >= m_end) { m_keyTick = m_begin; }
-	// A mark whose anchor the new span no longer covers is dropped: the strip must not announce it,
-	// and Enter must not comp it, as a range measured in the old span. A mark still inside survives the
-	// panel's periodic refresh.
-	if (m_keyAnchor >= 0 && (m_keyAnchor < m_begin || m_keyAnchor >= m_end)) { m_keyAnchor = -1; }
+	const bool cursorReset = m_keyTick < m_begin || m_keyTick > m_end;
+	if (cursorReset) { m_keyTick = m_begin; }
+	// A mark is dropped when the refresh moved either of its ends: an anchor the new span no
+	// longer covers (past m_end included - End makes m_end a valid anchor), or a cursor that
+	// had to be reset to the span start, which would otherwise pair the old anchor with the
+	// reset cursor into a range nobody marked. A mark still wholly inside survives the panel's
+	// periodic refresh.
+	if (m_keyAnchor >= 0 && (cursorReset || m_keyAnchor < m_begin || m_keyAnchor > m_end)) { m_keyAnchor = -1; }
 }
 
 int CompSwipeStrip::tickAt(int x) const

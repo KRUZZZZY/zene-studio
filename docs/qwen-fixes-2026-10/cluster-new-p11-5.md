@@ -29,68 +29,92 @@ edit — and the stale anchor then flows to both readers:
 
 Observed without the fix (log `test-1.log`): after marking a range in `[0, 768)` and refreshing
 to `[384, 768)`, `strip.keyAnchor()` was still `48` where `-1` was expected
-(`FAIL! ... Actual (strip.keyAnchor()): 48 / Expected (-1)`, `CanvasKeyboardTest.cpp(604)`).
-With the fix it is `-1` (`test-2.log`, `test-4.log`).
+(`FAIL! ... Actual (strip.keyAnchor()): 48 / Expected (-1)`).
+With the fix it is `-1` (round 1 logs `test-2.log`, `test-4.log`).
+
+### Round 2: two refresh cases the first fix mishandled
+
+The reviewer found two more defects in the round-1 condition, both in
+`clampKeyPlaceToSpan()`:
+
+1. **Endpoint anchor.** Round 1 dropped an anchor `>= m_end`. But `m_end` is a valid
+   cursor/anchor tick: `movedTick()` maps End to `m_end` (:487) and `moveKey()` clamps the
+   cursor inclusively (`std::clamp(moved, m_begin, m_end)`, :473), so End followed by
+   Shift+Left legitimately marks a range ending at the exclusive endpoint. The round-1
+   condition cleared that valid mark on an *unchanged* refresh. RED at this case:
+   `Actual (strip.keyAnchor()): -1 / Expected (768)` (`test-1.log`, round 2).
+2. **Cursor leaves, anchor stays.** When a refresh excluded the cursor but not the anchor,
+   the cursor reset to `m_begin` while the anchor was retained, so the announced and
+   Enter-comped range became `[m_begin, anchor)` — a range nobody marked.
+
+Both are the same root cause: validity is a property of the *pair*, not of either end alone.
+The cursor's current test also accepts `m_keyTick == m_end` (inclusive clamp, so the cursor
+can legitimately sit there); the reset test must mirror it, and the anchor test must use the
+same inclusive bound.
 
 ## Fix
 
-`src/gui/CompSwipeStrip.cpp:178-186` in the new `clampKeyPlaceToSpan()` helper (declared at
+`src/gui/CompSwipeStrip.cpp:174-182` in `clampKeyPlaceToSpan()` (declared at
 `include/CompSwipeStrip.h:146`), called from `setState()` at :168; no command changed:
 
 ```cpp
 m_keyRow = std::clamp(m_keyRow, 0, std::max(0, static_cast<int>(m_lanes.size()) - 1));
-if (m_keyTick < m_begin || m_keyTick >= m_end) { m_keyTick = m_begin; }
-// A mark whose anchor the new span no longer covers is dropped: the strip must not announce it,
-// and Enter must not comp it, as a range measured in the old span. A mark still inside survives the
-// panel's periodic refresh.
-if (m_keyAnchor >= 0 && (m_keyAnchor < m_begin || m_keyAnchor >= m_end)) { m_keyAnchor = -1; }
+const bool cursorReset = m_keyTick < m_begin || m_keyTick > m_end;
+if (cursorReset) { m_keyTick = m_begin; }
+// A mark is dropped when the refresh moved either of its ends: an anchor the new span no
+// longer covers (past m_end included - End makes m_end a valid anchor), or a cursor that
+// had to be reset to the span start, which would otherwise pair the old anchor with the
+// reset cursor into a range nobody marked. A mark still wholly inside survives the panel's
+// periodic refresh.
+if (m_keyAnchor >= 0 && (cursorReset || m_keyAnchor < m_begin || m_keyAnchor > m_end)) { m_keyAnchor = -1; }
 ```
 
-The row clamp and the cursor pull-back are the base code's own lines, moved verbatim into the
-helper; the anchor line is the only new behaviour. The helper exists because the completion
-check's complexity gate flagged the inline version: `setState` reached CCN 12 with the added
-condition (`submit-1.log`: `NEW: new function over target: ...CompSwipeStrip::setState@130-177
-... (CCN 12)`), over the limit of 10. Splitting the three span clamps out keeps both `setState`
-and the helper under it (`gates-2.log`: complexity PASS, no new item).
+The span is the comp's and the takes' union (:144-165, computed before this line), and both
+bounds are inclusive to match `moveKey`'s clamp (:473): `m_end` is a legitimate cursor and
+anchor tick, so an unchanged refresh keeps an endpoint mark, and a refresh whose end moves
+inside it (anchor `> m_end`) drops it. A reset cursor drops the mark regardless of the
+anchor: pairing the surviving anchor with the reset cursor would fabricate a range, and
+clamping the anchor to `m_begin` would fabricate a different one — either would be comped by
+Enter (:516-520). Dropping is the existing "no range" treatment: `accessibleValue()` falls
+back to `"at %2"`, `compAtCursor()` falls back to the segment under the cursor / the beat
+there. The row clamp is the base code's own line, moved verbatim into the helper; the helper
+exists because the completion check's complexity gate flagged the inline version (`setState`
+reached CCN 12); splitting the clamps out keeps both under 10 (`gates-1.log` round 2:
+complexity PASS).
 
-The condition is the cursor's own test at :169, applied to the anchor: the anchor drops exactly
-when it falls outside the drawn span `[m_begin, m_end)` (the span is the comp's and the takes'
-union, :144-165, computed before this line). A mark still inside survives, so the panel's
-300 ms refresh does not wipe a range the user is still marking — clearing unconditionally would
-break that, and clamping the anchor to `m_begin` would silently fabricate a different range
-than the one the user marked, which Enter would then comp. Dropping is the same treatment the
-cursor's out-of-span case already gets, minus the fabrication: the cursor restarts at the span
-start because a cursor must sit somewhere; a mark is optional, and `-1` is its existing
-"no range" value (`accessibleValue()` falls back to `"at %2"`, `compAtCursor()` falls back to
-the segment under the cursor / the beat there).
-
-Callers and siblings checked: the only writer of `m_keyAnchor` besides `setState()`'s new line
-is `moveKey()` (:462-463, sets it to the pre-move cursor on Shift, clears it without Shift),
-Escape (:495) and `compAtCursor()` (:520, clears after invoking) — all read above and unchanged.
-Both readers (`accessibleValue()`, `paintKeyCursor()`, `compAtCursor()`) consume the same
-member, so the one line covers announcement, paint and Enter. The drag state
+Callers and siblings checked: the only writers of `m_keyAnchor` beside this line are
+`moveKey()` (:471-472, anchors at the pre-move cursor on Shift, clears without Shift),
+Escape (:504) and `compAtCursor()` (:529, clears after invoking) — all read and unchanged.
+Both readers (`accessibleValue()`, `paintKeyCursor()`, `compAtCursor()` :516-525) consume the
+same member, so this one condition covers announcement, paint and Enter. The drag state
 (`m_dragLane`/`m_dragFrom`/`m_dragTo`) is a live mouse/touch gesture, not a remembered mark,
 and is untouched. Nothing runs on the audio thread: `setState()` is a GUI refresh, and the
-change is one comparison.
+change is a few comparisons.
 
 ## Regression tests
 
 `tests/src/gui/CanvasKeyboardTest.cpp`, in the file that already holds the comp strip's
-keyboard tests, beside `theCompStripHasAKeyboardCursor()` (:511):
+keyboard tests, beside `theCompStripHasAKeyboardCursor()`:
 
-- `aRefreshedCompStripDropsAMarkOutsideItsNewSpan()` (:581). It marks a range in `[0, 768)`
-  with Right / Shift+Right on the real widget, then refreshes: the same span keeps the mark;
+- `aRefreshedCompStripDropsAMarkOutsideItsNewSpan()`. It marks a range in `[0, 768)` with
+  Right / Shift+Right on the real widget, then refreshes: the same span keeps the mark;
   `[384, 768)` (anchor below the span) drops it and the accessible value no longer says
-  "marked"; a second mark anchored near 768 dropped by `[0, 384)` (anchor at the exclusive
-  end) likewise. The states are built by the `compStripState(begin, end)` helper (:123) in the
-  shape `comp.get_state` reports, injected through the widget's own `setState()` contract —
-  deterministic, no sleeps, clocks or threads.
-- RED: `test-1.log` EXIT=8 (anchor 48 retained). GREEN: `test-2.log` EXIT=0. 4b proof below:
-  reversed `test-3.log` EXIT=8, restored family `test-4.log` EXIT=0.
+  "marked". Round 2 adds: End + Shift+Left marks to the exclusive endpoint 768, which
+  survives an unchanged refresh (and is pictured, below); the same mark drops under
+  `[0, 384)`; and a mark whose cursor the refresh excludes (span ends at the anchor) drops
+  instead of pairing with the reset cursor. The states are built by the
+  `compStripState(begin, end)` helper in the shape `comp.get_state` reports, injected through
+  the widget's own `setState()` contract — deterministic, no sleeps, clocks or threads.
+- RED (round 2, round-1 product): `test-1.log` EXIT=8 at the endpoint case
+  (`Actual -1 / Expected 768`). GREEN: `test-2.log`, `test-3.log`, `test-5.log` EXIT=0.
+  4b proof (round 2, vs base `f014192e8`): reversed `test-4.log` EXIT=8, restored family
+  `test-5.log` EXIT=0.
 
 ## Commands and EXIT codes
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-5.r1/logs`
+Log folders: round 1 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-5.r1/logs`,
+round 2 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-5.r2/logs` (r2 logs cited below
+without the folder). Round-1 rows are kept for the record; the round-2 rows supersede them.
 
 | Step | Command (worktree unless noted) | EXIT | Log / result |
 |---|---|---|---|
@@ -119,14 +143,27 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-5.r1/logs`
 | GUI harness, comp strip | same, driver reads `window.get_state` and shows the panel only when hidden | 0 | `gui-2.log`; rerun on the final build `gui-3.log` EXIT=0, same screenshot sha256 |
 | GUI harness, shell (reviewed driver) | `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene logs/gui/shell` | 0 | `gui-shell.log`: `PASS: shell control-surface driver (every check held)` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` (first shape) and `gates-2.log` (final shape): all 8 rows PASS |
+| **Round 2** Build, pristine | `cmake --build build --target CanvasKeyboardTest -j4` | 0 | r2 `build-0.log` |
+| **Round 2** Build, RED (extended test, round-1 product) | `cmake --build build --target CanvasKeyboardTest -j4` | 0 | r2 `build-1.log` |
+| **Round 2** Test, RED | `cd build/tests && ctest -R '^CanvasKeyboardTest$' --output-on-failure` | 8 | r2 `test-1.log`: endpoint case `Actual (strip.keyAnchor()): -1 / Expected (768)` |
+| **Round 2** Build, GREEN | `cmake --build build --target zene CanvasKeyboardTest -j4` | 0 | r2 `build-2.log` |
+| **Round 2** Test, GREEN (+ captures) | `cd build/tests && ZENE_LANE_CAPTURE_DIR=<r2>/logs/capture ctest -R '^CanvasKeyboardTest$' --output-on-failure` | 0 | r2 `test-2.log` |
+| **Round 2** Build + family test | family build, then family `ctest` with captures | 0 | r2 `build-3.log`, `test-3.log`: `100% tests passed out of 5` |
+| **Round 2** 4b: save patch vs base | `git diff f014192e8 -- src/gui/CompSwipeStrip.cpp include/CompSwipeStrip.h > <r2>/logs/fix.patch` | 0 | `fix.patch` (45 lines) |
+| **Round 2** 4b: reverse | `git apply -R <r2>/logs/fix.patch` | 0 | product at base; test remains |
+| **Round 2** 4b: build reversed | `cmake --build build --target zene CanvasKeyboardTest -j4` | 0 | r2 `build-4.log` |
+| **Round 2** 4b: test must FAIL | `cd build/tests && ctest -R '^CanvasKeyboardTest$' --output-on-failure` | 8 | r2 `test-4.log` |
+| **Round 2** 4b: re-apply + rebuild | `git apply <r2>/logs/fix.patch` (0), family build (0) | 0 | r2 `build-5.log` |
+| **Round 2** 4b: test must PASS | family `ctest` with captures | 0 | r2 `test-5.log`: `100% tests passed out of 5` |
+| **Round 2** Gates | `python3 .../qwen/feature_check.py <worktree>` | 0 | r2 `gates-1.log`: all 8 rows PASS, complexity no new item |
 
 ## Gates
 
-`feature_check.py` EXIT=0 (`gates-2.log`, final shape; `gates-1.log` for the first shape),
-verbatim:
+`feature_check.py` EXIT=0 (round 2: r2 `gates-1.log`, 5 changed files; round 1:
+`gates-2.log`), verbatim:
 
 ```
-feature-check kads-new-p11-5 (base f014192e8, 4 changed files; logs in .../build/feature-check)
+feature-check kads-new-p11-5 (base f014192e8, 5 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -144,24 +181,33 @@ confirmation); no new product file was added, so no list changed.
 
 ## GUI harness
 
-Changed entry point: the comp strip in the Inspector (`TakeLanesPanel`, shown by
-`window.select {track}` + the inspector panel). Driver: `logs/gui-comp-driver.py` over the
-control socket against the real `build/zene` — `track.add` -> `trk-9`, two `comp.lane_add`,
-`comp.select [0, 768)` on lane 1, `comp.get_state` reports the one segment, `window.select`
-selects the track, inspector shown, `window.screenshot` (EXIT=0, `gui-2.log`).
+Round 1's socket driver (`gui-comp-driver.py`, Inspector screenshot) was sent back as
+test-proves-nothing: it created a comp through the control socket and never drove a keyboard
+mark or a span refresh. The socket has no key-press verb for the strip (checked: no
+`window.key*`/`keyPress` command exists in the product), so the changed interaction — marking
+with keys, then refreshing — is driven on the real widget in
+`CanvasKeyboardTest::aRefreshedCompStripDropsAMarkOutsideItsNewSpan` and pictured with the
+test file's existing `captureWidget` seam (`ZENE_LANE_CAPTURE_DIR`, the same mechanism as
+cluster new-p16-148's lane captures):
 
-`logs/gui/comp-strip-inspector.png` (1600x1000, sha256
-`a25a32a6532ddbf38f30960f150a210482f5da27b4204f6e12cee66160c785ef`), opened and checked: the
-Inspector's comp section shows Lane 0 / Lane 1 rows with Lane 1 highlighted and
-"Comp: 1.1.1 to 5.1.1: lane 1" — the strip drawn from that `comp.get_state`, i.e. the state
-`setState()` feeds. The keyboard marking and the refresh itself are driven on the real widget
-in `CanvasKeyboardTest::aRefreshedCompStripDropsAMarkOutsideItsNewSpan`, because the socket
-has no key-press verb for the strip; the socket driver proves the live shell shows the strip
-the fix guards. The reviewed shell driver also ran green (`gui-shell.log` EXIT=0; arrange
-sha256 `cd158b43ea97fe22a4ee34824b715c2d24ee0c977f71077d58b8eded0a6f9353`, mix
-`416ef8c993dc1ce24ff9f8653eee9871a45d249ad436c66fd838506c97f27554`, edit
-`32596b0868cc36bca2b716f5a2a40b85f20c00b091a8fb553f0015f759036ba7` —
-last digit group as hashed; see `gui-shell.log`).
+- `capture/comp-mark-before-refresh.png` (sha256
+  `62730d7a586f4efafe150a0ce9ea00b927521094c334bad25737ef7aeb5398f2`), opened and checked:
+  Lane 0 row with the cursor outline at the span's right edge and the marked-range band
+  spanning the selection's last beat — the live endpoint mark (cursor at 768 after End,
+  Shift+Left anchored there).
+- `capture/comp-mark-dropped-on-refresh.png` (sha256
+  `7e92a060a4b6516adcced54129faf33e5fcd2c98e93c3a860017e8d0add37aa9`), opened and checked:
+  after the cursor-excluding refresh, Lane 0 shows only its comp segment — no cursor
+  outline, no marked band — i.e. the mark the refresh dropped. (The widget grab has no
+  focus, so `paintKeyCursor` draws neither outline; the absence of the band is the state
+  the fix leaves, and the test asserts `keyAnchor() == -1` and the accessible value beside
+  the picture.)
+
+Both captures are produced by the test run itself (`test-5.log`, EXIT=0) from the driven
+keys and refreshes above — no control command stands in for the strip. Round 1's socket
+driver and shell driver remain as live-shell evidence only (`gui-2.log`, `gui-3.log`,
+`gui-shell.log`, all EXIT=0 in round 1), and are no longer claimed as proof of the keyboard
+interaction.
 
 ## Self-check
 
@@ -170,40 +216,47 @@ last digit group as hashed; see `gui-shell.log`).
   (`src/gui/TakeLanesPanel.cpp:57,233-234,323`); both readers cited above. Not ALREADY-FIXED
   (no guard exists on this branch) and not FALSE-POSITIVE (the stale anchor is observable:
   `test-1.log` FAIL).
-- **Regression test fails without the fix, passes with it.** RED `test-1.log` EXIT=8; GREEN
-  `test-2.log` EXIT=0; 4b (first shape) reversed `test-3.log` EXIT=8, restored `test-4.log`
-  EXIT=0; 4b (final shape, vs base) reversed `test-6.log` EXIT=8, restored `test-7.log` EXIT=0.
+- **Regression test fails without the fix, passes with it.** Round 2: RED at the endpoint
+  case on the round-1 product (`test-1.log` EXIT=8, `Actual -1 / Expected 768`); GREEN
+  `test-2.log`/`test-3.log` EXIT=0; 4b vs base reversed `test-4.log` EXIT=8, restored
+  `test-5.log` EXIT=0. (Round 1: `test-1.log` EXIT=8 / `test-2.log` EXIT=0, 4b
+  `test-3.log`/`test-4.log`, then `test-6.log`/`test-7.log` for the helper shape.)
 - **Deterministic.** The span is injected through `setState()` states; keys are driven with
-  `QTest::keyClick` on the real widget; no sleep, clock, thread or race.
-- **Fix at the cause, complete.** One condition at `src/gui/CompSwipeStrip.cpp:173`, using the
-  cursor's own span test (:169) and the drawn span (:144-165). Every writer/reader of
-  `m_keyAnchor` was read (`moveKey` :462-463, Escape :495, `compAtCursor` :507/:510/:520,
-  `accessibleValue` :337-340, `paintKeyCursor` :312-315); the drag/touch state is a live
-  gesture, not a remembered mark, and is untouched.
-- **No collateral damage.** A mark still inside the span survives the 300 ms refresh (asserted
-  in the test); no command, save format or limit changed, so no legitimate caller is rejected;
-  the 5-test comp family passes (`test-4.log`).
+  `QTest::keyClick` on the real widget; no sleep, clock, thread or race. The captures come
+  from the same driven run via the `ZENE_LANE_CAPTURE_DIR` seam, not from wall-clock waits.
+- **Fix at the cause, complete.** One condition at `src/gui/CompSwipeStrip.cpp:181`, with the
+  inclusive bounds matching `moveKey`'s clamp (:473) and the cursor-reset term covering the
+  pair-fabrication case. Every writer/reader of `m_keyAnchor` was read (`moveKey` :471-472,
+  Escape :504, `compAtCursor` :516-529, `accessibleValue`, `paintKeyCursor`); the drag/touch
+  state is a live gesture, not a remembered mark, and is untouched.
+- **No collateral damage.** In-span marks — including an endpoint mark at `m_end` — survive
+  the 300 ms refresh (asserted); no command, save format or limit changed, so no legitimate
+  caller is rejected; the 5-test comp family passes (`test-5.log`).
 - **Realtime / undo / commands.** GUI refresh only; no audio-thread code, allocation, lock or
   log added; no control command added or changed (no canary risk); the strip still runs the
   same single `comp.select`, and dropping a stale mark means Enter comps the segment under
   the cursor instead — one honest undo step, exactly as the no-mark path already did.
-- **Registration and gates.** `feature_check.py` verbatim EXIT=0, all rows PASS
-  (`gates-1.log`, `gates-2.log`); `src/gui/CompSwipeStrip.cpp` and `include/CompSwipeStrip.h`
-  already in `tests/fork-sources.txt`. The first completion-check run (`submit-1.log` EXIT=1)
-  flagged `setState` at CCN 12; the helper split above brings it under 10 with no gate change.
-- **GUI harness.** Socket driver EXIT=0 (`gui-2.log`) with the Inspector screenshot opened
-  and checked (sha256 above); reviewed shell driver EXIT=0 (`gui-shell.log`).
-- **Completion check.** First run `submit-1.log` EXIT=1 (complexity, answered above). The
-  final run's table is recorded in `submit-2.log`; every ASK item is answered by the bullets
-  above, with the log cited for each:
-  - *test fails reverted, passes restored*: `test-6.log` EXIT=8 / `test-7.log` EXIT=0 (final
-    shape), plus `test-1.log`/`test-2.log` for the first shape.
-  - *deterministic*: injected `setState` spans via `compStripState()` (:123), driven with
+- **Registration and gates.** `feature_check.py` verbatim EXIT=0, all rows PASS (round 1
+  `gates-1.log`/`gates-2.log`; round 2 r2 `gates-1.log`); `src/gui/CompSwipeStrip.cpp` and
+  `include/CompSwipeStrip.h` already in `tests/fork-sources.txt`. Round 1's first
+  completion-check run (`submit-1.log` EXIT=1) flagged `setState` at CCN 12; the helper split
+  keeps it under 10 with no gate change.
+- **GUI harness.** The keyboard mark + refresh interaction is driven on the real widget and
+  pictured before/after (`capture/comp-mark-before-refresh.png`,
+  `capture/comp-mark-dropped-on-refresh.png`, sha256s above, both opened); the socket has no
+  key verb for the strip, so no control command stands in for it. Round 1's socket/shell
+  drivers (EXIT=0) are live-shell context only.
+- **Completion check.** Round 1: `submit-1.log` EXIT=1 (complexity, answered above), then
+  `submit-2.log` EXIT=0. Round 2's final run is recorded in r2 `submit-1.log`; every ASK item
+  is answered by the bullets above, with the log cited for each:
+  - *test fails reverted, passes restored*: r2 `test-4.log` EXIT=8 / `test-5.log` EXIT=0 (vs
+    base), plus r2 `test-1.log` EXIT=8 for the round-1 product at the endpoint case.
+  - *deterministic*: injected `setState` spans via `compStripState()`, driven with
     `QTest::keyClick`; no sleep, clock or thread.
-  - *fix at the cause, callers and siblings*: `CompSwipeStrip.cpp:178-186`; every
+  - *fix at the cause, callers and siblings*: `CompSwipeStrip.cpp:174-182`; every
     `m_keyAnchor` writer/reader read (see Fix above).
-  - *no collateral damage*: in-span marks survive (asserted); no command/save/limit changed;
-    5-test family green (`test-7.log`).
+  - *no collateral damage*: in-span and endpoint marks survive (asserted); no
+    command/save/limit changed; 5-test family green (`test-5.log`).
   - *ALREADY-FIXED / FALSE-POSITIVE*: not the verdict; base code cited under Verdict.
 
 ## Other findings
