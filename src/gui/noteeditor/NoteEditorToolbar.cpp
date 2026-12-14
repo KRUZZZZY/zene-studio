@@ -110,6 +110,23 @@ bool toolForKey(const QKeyEvent* event, NoteTool* tool)
 	return it != std::end(kTools);
 }
 
+//! The row height that fits the pitch span @a lowest..@a highest into @a height px, computed as
+//! zoomToFit computes it (NoteEditor.cpp): the rows the fold actually shows, a margin of rows on
+//! each side, between the grid's 6 px floor and 32 px; a span too wide for the floor gets the
+//! floor. NoteGrid::setRowHeight clamps again, so an accessible-mode floor above 6 px still wins.
+int fittedRowHeight(const NoteGrid& grid, int lowest, int highest, int height)
+{
+	constexpr int minRowHeight = 6;  // NoteGrid::setRowHeight's own floor
+	constexpr int maxFitRowHeight = 32;
+	const int lowRow = grid.rowOfKey(lowest);
+	const int highRow = grid.rowOfKey(highest);
+	const int rows = lowRow >= 0 && highRow >= 0 ? std::max(lowRow, highRow) - std::min(lowRow, highRow) + 1
+		: highest - lowest + 1;
+	const int margin = std::clamp((rows + 3) / 8, 1, 6);
+	const int wanted = height / (rows + 2 * margin);
+	return wanted >= minRowHeight ? std::clamp(wanted, minRowHeight, maxFitRowHeight) : minRowHeight;
+}
+
 constexpr GridChoice kGrid[] = {
 	{"1/1", 192}, {"1/2", 96}, {"1/4", 48}, {"1/8", 24}, {"1/16", 12}, {"1/32", 6},
 	{"1/4 T", 32}, {"1/8 T", 16}, {"1/16 T", 8}, {"Off", 1},
@@ -498,9 +515,21 @@ void NoteEditor::zoomToSelection()
 	// A beat of room on each side, so the notes do not touch the edges.
 	const int room = DefaultTicksPerBar / 4;
 	m_pendingFit = false;
-	m_state.grid.setPixelsPerTick(std::max(1, m_canvas->width() - 16) / static_cast<double>(last - first + 2 * room));
-	m_state.grid.setScrollTicks(std::max(0, first - room));
-	m_state.grid.centreOnKey((lowest + highest) / 2);
+	NoteGrid& grid = m_state.grid;
+	grid.setViewport(std::max(1, m_canvas->width()), std::max(1, m_canvas->height()));
+	grid.setPixelsPerTick(std::max(1, m_canvas->width() - 16) / static_cast<double>(last - first + 2 * room));
+	grid.setScrollTicks(std::max(0, first - room));
+	// Vertical fit (new-p18-68): shrink the rows when the selected pitch span does not already fit
+	// the canvas height, as zoomToFit does for the whole clip - centring alone left a wide span
+	// (keys 0 and 127 at the default 14 px rows is 1792 px) offscreen on both sides. Shrink-only:
+	// a span that already fits keeps the user's current row height instead of growing to the fit.
+	const int height = m_canvas->height();
+	if (height >= 60)
+	{
+		const int fitted = fittedRowHeight(grid, lowest, highest, height);
+		if (fitted < grid.rowHeight()) { grid.setRowHeight(fitted); }
+	}
+	grid.centreOnKey((lowest + highest) / 2);
 	emit stateChanged();
 }
 
