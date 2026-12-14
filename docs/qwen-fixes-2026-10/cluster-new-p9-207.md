@@ -132,6 +132,14 @@ FAIL!  : ItemListButtonsTest::theClipsListShowsARecreatedClipAtTheSameAddress() 
   (`logs/test-5-red-4b.log` EXIT=8); restoring it (`logs/4b-2-restore.log` EXIT=0, rebuilt
   `logs/build-7-green.log` EXIT=0) passes (`logs/test-6-green-4b.log` EXIT=0). No skip was added anywhere;
   address reuse is asserted with `QVERIFY2(reused, ...)`.
+- **Deterministic, no wall-clock timing:** no sleeps or races in either test. The seam is that delete and
+  recreate happen with no allocation and no event-loop spin between them (so the 400 ms poll cannot fire in
+  between and the freed chunk is the next `MidiClip` allocation), address reuse is asserted rather than
+  skipped, and `look()` is forced synchronously by a no-op cell edit through the list. The real-application
+  driver's only wait is `QTest::qWaitFor` on the panel cell's text (an event-loop condition).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED (REAL). The pre-fix code
+  at `src/gui/ItemListSurfaceSources.cpp` old line 339 returned before refreshing `m_clips`, and the RED runs
+  (`logs/test-1-red.log` EXIT=8, `logs/test-5-red-4b.log` EXIT=8) show the bug reproducing on this branch.
 - **Fix at the cause, complete:** the pointer comparison lives in `ClipsSource::look()` itself, the one funnel
   for the poll, `runAndLook()` and `remove()`; a pointer mismatch now refreshes `m_clips` and emits `changed()`
   (not a silent assignment), so the panel reloads. Siblings `XySource`/`CompSource` were checked and have no
