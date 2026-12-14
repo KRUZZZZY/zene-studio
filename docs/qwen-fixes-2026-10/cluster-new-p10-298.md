@@ -20,7 +20,12 @@ Fix (all in `src/core/PortMappingUpnp.cpp`, no header change):
   cumulative count passes the cap. The oversized flag is set before `abort()`,
   so a synchronous `finished` re-entering `boundedBody()` sees it and returns
   immediately (no double-finish/delete). Counting actual arrived bytes covers
-  chunked replies; a Content-Length-only check would not.
+  chunked replies; a Content-Length-only check would not. Round 2 (reviewer
+  correction): `attachBoundedReply()` also calls
+  `reply->setReadBufferSize(16 * 1024)` (`src/core/PortMappingUpnp.cpp:101`),
+  so Qt's own receive buffer is finite/throttling too, not only our drained
+  copy — per Qt docs `bytesAvailable()` can exceed the size, which is why the
+  cumulative count-and-abort above is retained as the authoritative cap.
 - Attach points covering every reply family: description GET
   (`src/core/PortMappingUpnp.cpp:202`), the shared SOAP path used by
   AddPortMapping and GetExternalIPAddress (`src/core/PortMappingUpnp.cpp:241`),
@@ -58,6 +63,14 @@ that the client disconnected the held server socket. No sleeps: synchronisation
 is the existing QSignalSpy `finished` wait and `QTRY_VERIFY_WITH_TIMEOUT` on
 the socket-disconnect flag.
 
+Round 2 adds `repliesHaveAFiniteReadBufferSize`
+(`tests/src/core/UpnpMapperFakeRouterTestParts1.h:163`): with the router
+holding the AddPortMapping reply in flight, it reads the live reply's
+`readBufferSize()` via the mapper's `QNetworkAccessManager` and requires
+16384. Without the `setReadBufferSize` line the value is 0 (Qt unlimited)
+and the test fails, while the cumulative-abort test still passes — proving
+the buffer limit is its own, separately necessary layer.
+
 ## Commands and EXIT codes (logs in the run log folder)
 
 RED (test written first, no product change):
@@ -87,12 +100,31 @@ Procedure step 4b (prove the test catches the bug):
 - `git apply .../logs/fix.patch` — EXIT=0; rebuild test + `zene` — EXIT=0 (`build-green4b.log`);
   `ctest -R '^UpnpMapperFakeRouterTest$'` — EXIT=0 (`test-green4b.log`, PASS with fix: confirmed)
 
+Round 2 (r2 log folder, numbered files; the QA one-liner
+`setReadBufferSize(16 * 1024)` was already merged on this branch as
+95176e2a4a, so the round-2 product proof is targeted at that line):
+
+- Targeted RED: removed only the `setReadBufferSize` line, rebuilt
+  (`01-build-red-buffer.log`, EXIT=0), ctest EXIT=8 (`02-test-red-buffer.log`):
+  `repliesHaveAFiniteReadBufferSize` FAIL — Actual `readBufferSize()` 0,
+  Expected 16384 — while `oversizedRepliesAreAbortedWhileTheyArrive` PASSED.
+  Line restored (`git checkout -- src/core/PortMappingUpnp.cpp`, EXIT=0).
+- Full 4b: `git diff f014192e80 HEAD -- src/core/PortMappingUpnp.cpp >
+  .../new-p10-298.r2/logs/fix.patch` (EXIT=0; the round-1 working-tree diff
+  is empty because QA merged the line, so the patch is taken against the
+  pre-fix base), `git apply -R` EXIT=0, rebuild EXIT=0
+  (`03-build-red-full.log`), ctest EXIT=8 (`04-test-red-full.log`: both new
+  tests FAIL). `git apply` EXIT=0, rebuild test+family+`zene` EXIT=0
+  (`05-build-green.log`), `ctest -R 'PortMapping|UpnpMapper'` EXIT=0
+  (`06-test-green-family.log`, 3/3 passed).
+
 Gates:
 
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
   — EXIT=0, RESULT: PASS (fork-sources, all-sources-reproduce,
   no-upstream-regression, check-namespace, no-tautology, doc-figures,
-  complexity and file-length all PASS; `feature-check.log`).
+  complexity and file-length all PASS; `feature-check.log`; round 2 rerun
+  EXIT=0 RESULT PASS in `new-p10-298.r2/logs/07-feature-check.log`).
 
 ## Self-check
 
@@ -128,6 +160,12 @@ Gates:
   address unknown" outcome rather than failing a succeeded mapping.
 - ALREADY-FIXED / FALSE-POSITIVE: not applicable — verdict is FIXED on a
   REAL defect (evidence at the top).
+- Round 2 additions to the above: the finite read-buffer layer fails/passes
+  on its own (targeted RED EXIT=8 with the line removed, oversized test still
+  passing; GREEN EXIT=0 in `06-test-green-family.log`), the full-patch revert
+  fails both new tests (EXIT=8, `04-test-red-full.log`) and re-apply passes
+  (EXIT=0). The previously flagged untracked `Testing/` directory is no
+  longer present (`git status` clean, no such path in the worktree).
 
 ## Other findings
 

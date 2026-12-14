@@ -393,6 +393,8 @@ private slots:
 
 	void oversizedRepliesAreAbortedWhileTheyArrive();
 
+	void repliesHaveAFiniteReadBufferSize();
+
 	void noRouterAtAllEndsTheSearchWithAPlainMessage();
 
 	void startMapsThroughNatPmpWhenTheGatewayAnswers();

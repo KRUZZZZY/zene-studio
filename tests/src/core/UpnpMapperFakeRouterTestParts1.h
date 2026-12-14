@@ -160,6 +160,28 @@ void UpnpMapperFakeRouterTest::oversizedRepliesAreAbortedWhileTheyArrive() {
 		QTRY_VERIFY_WITH_TIMEOUT(m_router.oversizedDisconnected, 5000);
 	}
 }
+void UpnpMapperFakeRouterTest::repliesHaveAFiniteReadBufferSize() {
+	// The held AddPortMapping reply stays in flight, so its Qt receive buffer can be inspected directly:
+	// attachBoundedReply() must cap it (finite), not leave Qt's unlimited default.
+	m_router.holdActions = true;
+	UpnpMapper mapper;
+	mapper.setSearchEndpoint(QHostAddress(QHostAddress::LocalHost), m_router.searchPort(), true);
+	QSignalSpy finished(&mapper, &UpnpMapper::finished);
+	auto* http = mapper.findChild<QNetworkAccessManager*>(); QVERIFY(http);
+	mapper.map(41749, 41749, 3600, QHostAddress(m_lan));
+	QTRY_COMPARE_WITH_TIMEOUT(m_router.count("AddPortMapping"), 1, 5000);
+	QNetworkReply* addReply = nullptr;
+	for (QNetworkReply* reply : http->findChildren<QNetworkReply*>())
+	{
+		if (reply->request().rawHeader("SOAPAction").contains("AddPortMapping")) { addReply = reply; }
+	}
+	QVERIFY(addReply);
+	QCOMPARE(addReply->readBufferSize(), qint64(16 * 1024));
+	m_router.holdActions = false;
+	m_router.releaseHeld(0);
+	QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+	QVERIFY2(finished.first().first().value<MappingResult>().ok, "the held mapping did not complete after release");
+}
 void UpnpMapperFakeRouterTest::noRouterAtAllEndsTheSearchWithAPlainMessage() {
 	m_router.mode = Mode::Silent;
 	UpnpMapper mapper;
