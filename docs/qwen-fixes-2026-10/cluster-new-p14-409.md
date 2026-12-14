@@ -60,6 +60,18 @@ seeded point intact (`valueAt(TimePos(0))` == the model's inverse-scaled value).
 No sleeps, no wall-clock, no skips. An optional `ZENE_TEST_SHOT` grab of the lane view
 produces the screenshot artifact below.
 
+Round 2 (ci-compile): the drag-enter event is built with `QPoint(10, 10)`, matching the
+`QDragEnterEvent(const QPoint&, ...)` constructor that Qt 5.15 (`qdragenterevent.html`,
+5.15.18) and Qt 6.8.7 declare, and that Qt 6.12 still accepts (deprecated - use the
+`QPointF` constructor there; the 6.12 docs declare only the `QPointF` form). The
+`QPointF` form this test originally used compiles only on 6.12 and fails the Qt 5 CI
+build, so the portable `QPoint` form is used; on this host it builds with no deprecation
+warning in the log (`build-1.log`: no `deprecat`/`error:`/`warning:` lines). The drop
+itself keeps `QDropEvent(QPointF, ...)`, which both 5.15 and 6.x declare. The QA lane
+applied this one-line change (`ea41051a85`); this round re-verifies it: the test passes
+with the fix and still fails with the product change reverted (below). Qt 5 was checked
+against its API documentation, not built on this host.
+
 Note on the harness shape: the reviewer's suggested bare `TrackContainerView` over the
 song cannot host a track row - `src/gui/tracks/TrackContentWidget.cpp:89` connects to
 `getGUI()->songEditor()->m_editor` in its constructor, so the first version of this test
@@ -171,6 +183,24 @@ Filled after `submit_check.py` (see below); every "?" answered with evidence.
 - The unchecked `dynamic_cast<AutomationClip*>(clip)` dereference at
   `AutomationTrackView.cpp:87-88` is safe only because `AutomationTrack::createClip`
   always returns an `AutomationClip`; unchanged here (not the defect under fix).
+
+Round 2 re-verification (r2 logs; `QPoint` drag-enter, assertions unchanged):
+- `cmake --build build --target AutomationDropUndoTest -j4 > build-1.log 2>&1` EXIT=0,
+  no deprecation/error/warning lines; `ctest -R AutomationDropUndoTest > test-1.log 2>&1`
+  EXIT=0 - Passed (GREEN as submitted).
+- Procedure 4b re-run against the fix base diff (`82f94f241d..HEAD`):
+  `git diff ... -- src/gui/tracks/AutomationTrackView.cpp > fix.patch` EXIT=0,
+  `git apply -R fix.patch` EXIT=0, rebuild `build-revert-1.log` EXIT=0,
+  `ctest -R AutomationDropUndoTest > test-revert-2.log 2>&1` EXIT=8 - same FAIL
+  (`undoDepth()` 0 vs 1, at `AutomationDropUndoTest.cpp:186`);
+  `git apply fix.patch` EXIT=0, rebuild `build-restore-1.log` EXIT=0,
+  `ctest -R AutomationDropUndoTest > test-restore-1.log 2>&1` EXIT=0 - Passed.
+- Family `test-family-1.log` EXIT=0 (4/4); screenshot re-run `test-shot-1.log` EXIT=0,
+  grab sha256 `28834aca64195b74973ebf1f17c9a6cf1ecb677673d8778d982c45fb69d8a430`
+  (byte-identical to round 1; viewed again - the lane shows the purple dropped clip).
+- Tree state: `git status --porcelain` empty; no `Testing/` directory exists in the
+  worktree root. Round 1's review noted a pre-existing untracked `Testing/` left
+  untouched; it is not present now (verified this session before any edit).
 
 submit_check (round 1): `python3 submit_check.py <worktree> new-p14-409 >
 submit-check-1.log 2>&1` EXIT=1 - PASS commits/report/tests/registration, FAIL gates
