@@ -344,6 +344,10 @@ private slots:
 	//! its stable key must not be overwritten by the parameter whose display name is that key.
 	void aDisplayNameEqualToAnotherStableKeyDoesNotOverwriteIt();
 
+	//! The same collision in the other order: the parameter whose display name is a later
+	//! duplicate's stable key comes FIRST, so its literal name must not be taken either.
+	void aDisplayNameEqualToLaterStableKeyDoesNotOverwriteIt();
+
 	//! MX-093: randomise moves every setting inside its range; blend sets the A/B midpoint; both undo.
 	void settingsAreRandomisedAndBlended();
 
@@ -380,6 +384,26 @@ private slots:
 };
 
 #include "DeviceToolsTestParts1.h"
+
+// Defined here, not in DeviceToolsTestParts1.h, whose code-line count is at the file-length ratchet.
+void DeviceToolsTest::aDisplayNameEqualToLaterStableKeyDoesNotOverwriteIt() {
+	AliasCollisionEffect effect(nullptr);
+	const QList<AutomatableModel*> all{&effect.m_first, &effect.m_second, &effect.m_third};
+	// The FIRST parameter's display name is the THIRD parameter's stable key, and the third
+	// is the later duplicate of "Gain": reserving every stable key must stop the first from
+	// taking that name literally, or the third's fallback would overwrite its alias.
+	effect.m_first.setDisplayName(parameteraliases::keysOf(&effect, all).at(2));
+	effect.m_second.setDisplayName(QStringLiteral("Gain"));
+	effect.m_third.setDisplayName(QStringLiteral("Gain"));
+	DeviceOptions options;
+	parameteraliases::setAlias(&effect, &effect.m_first, QStringLiteral("Alpha"), &options);
+	parameteraliases::setAlias(&effect, &effect.m_second, QStringLiteral("Beta"), &options);
+	parameteraliases::setAlias(&effect, &effect.m_third, QStringLiteral("Gamma"), &options);
+
+	const QJsonObject reported = parameteraliases::toJson(&effect, options);
+	QStringList values; for (auto it = reported.begin(); it != reported.end(); ++it) { values << it.value().toString(); } values.sort();
+	QCOMPARE(values, QStringList({QStringLiteral("Alpha"), QStringLiteral("Beta"), QStringLiteral("Gamma")}));
+}
 
 void DeviceToolsTest::aNonFiniteCrossoverIsRefused() {
 	// A fresh channel, so the split starts at "none" whatever the cases before this one did.
