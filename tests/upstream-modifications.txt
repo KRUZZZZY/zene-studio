@@ -6553,3 +6553,4 @@ docs/KNOWN-LIMITATIONS.md	cluster new-p12-8: the pattern-clip entry now says the
 docs/SAMPLE-ACCURATE-AUTOMATION.md	cluster new-p12-8: limitation 2 adds that a pattern clip always renders at block precision, so its reported mode is block and a block request is a no-op rather than a second way in.
 docs/FEATURE-LIST-0.3.0.md	cluster new-p12-8: row 9 says the pattern-clip refusal is the sample mode it cannot render, and that a block request there is answered changed:false.
 data/manual/index.html	cluster new-p12-8: the sample-accurate paragraph says a pattern clip renders at block precision, so automation.ramp_get reports block and a block request is answered changed:false.
+tests/src/gui/AutomationDropUndoTest.cpp	cluster new-p14-409: regression for dropping a parameter onto an automation lane being one undo step (AutomationTrackView::dropEvent).

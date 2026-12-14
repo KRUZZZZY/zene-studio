@@ -4499,3 +4499,4 @@ tests/alsa-capture-docs-agree.py
 tests/src/core/Win32SemaphoreCreateTest.cpp
 tests/win32stub/windows.h
 docs/qwen-fixes-2026-10/cluster-new-p10-408.md
+tests/src/gui/AutomationDropUndoTest.cpp
