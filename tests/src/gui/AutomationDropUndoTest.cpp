@@ -158,7 +158,7 @@ private slots:
 		std::unique_ptr<QMimeData> mime(StringPairDrag::createMimeData(
 			QStringLiteral("automatable_model"), QString::number(model->id())));
 		QVERIFY(mime != nullptr);
-		QDragEnterEvent enter(QPointF(10.0, 10.0), Qt::CopyAction, mime.get(),
+		QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, mime.get(),
 			Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(view, &enter);
 		QDropEvent drop(QPointF(10.0, 10.0), Qt::CopyAction, mime.get(),
