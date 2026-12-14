@@ -13,11 +13,20 @@ uses the ``operation`` spelling (``do_dispatch``, ``abandon_operations``,
 ``schedule_timer``) without including the header that defines it itself.
 If the transitive include ever drops out, the Windows IOCP build stops
 compiling with exactly the error the finding describes -- on a platform no
-hosted Linux lane compiles. This gate pins the self-contained include, and
-the matching Carla hylia copy of the same vendored header.
+hosted Linux lane compiles. This gate pins the self-contained include in
+the ableton-link vendored header named by the finding.
+
+The matching Carla hylia copy of the same vendored header is deliberately
+NOT gated here (round 2): the round-1 attempt advanced the
+plugins/CarlaBase/carla submodule gitlink to a local-only commit
+(1306ad28f6bb) that does not exist in falktx/carla, so a fresh recursive
+checkout (required by .github/workflows/build.yml) could not obtain it.
+The submission therefore carries no Carla gitlink advance; the Carla copy
+keeps its original pinned revision and its original header text, and this
+gate checks only the in-tree ableton-link header.
 
 Usage: win-iocp-operation-type-check.py [--root <source tree>]
-Exit 0 only when every checked header includes operation.hpp itself, the
+Exit 0 only when the checked header includes operation.hpp itself, the
 IOCP typedef aliases operation to win_iocp_operation, and every negative
 probe is rejected.
 """
@@ -29,7 +38,6 @@ import sys
 
 HEADERS = (
     "src/3rdparty/ableton-link/asio/include/asio/detail/win_iocp_io_context.hpp",
-    "plugins/CarlaBase/carla/source/modules/hylia/link/asio/detail/win_iocp_io_context.hpp",
 )
 OPERATION_HPP = "src/3rdparty/ableton-link/asio/include/asio/detail/operation.hpp"
 INCLUDE_NEEDLE = '#include "asio/detail/operation.hpp"'
@@ -160,7 +168,7 @@ def run(argv=None):
     if failures:
         print("%d check(s) failed" % failures, file=sys.stderr)
         return 1
-    print("both IOCP headers include operation.hpp themselves; probes agree")
+    print("the IOCP header includes operation.hpp itself; probes agree")
     return 0
 
 
