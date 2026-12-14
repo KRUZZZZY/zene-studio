@@ -244,8 +244,20 @@ private slots:
 
 		// 18 px out from each port's centre: inside the 44 px touch target, well outside the
 		// drawn port (6 px radius) - a finger aims at the target, not at the dot.
-		QVERIFY2(touchDrag(nearOutput(canvas(), 0, 0, 18), nearInput(canvas(), 2, 0, 18)),
-			"the touch drag was not delivered");
+		const QPointF from = nearOutput(canvas(), 0, 0, 18);
+		const QPointF to = nearInput(canvas(), 2, 0, 18);
+		if (!qEnvironmentVariable("ZENE_PATCHER_TOUCH_MIDDRAG_SCREENSHOT").isEmpty())
+		{
+			QVERIFY(touchPress(from));
+			QVERIFY(touchMove((from + to) / 2));
+			captureWindow(qEnvironmentVariable("ZENE_PATCHER_TOUCH_MIDDRAG_SCREENSHOT"));
+			QVERIFY(touchMove(to));
+			QVERIFY(touchRelease(to));
+		}
+		else
+		{
+			QVERIFY2(touchDrag(from, to), "the touch drag was not delivered");
+		}
 		QCOMPARE(canvas()->graph().edges.size(), 4);
 		QVERIFY(canvas()->graph().indexOfEdge(PatcherEdge{QStringLiteral("input"), 0, QStringLiteral("effect:1"), 0}) >= 0);
 		QVERIFY(sameAsAgent());
