@@ -196,6 +196,19 @@ ControlResult punchSet(const QJsonObject& args)
 	const bool enabled = !args.contains(QStringLiteral("enabled"))
 		|| args.value(QStringLiteral("enabled")).toBool();
 
+	// A call that asks for the state the transport already holds writes nothing, so it
+	// costs no undo step: no checkpoint is taken, and the registry reads the call as a
+	// change that did not happen (ControlRegistry::changedNothing). Without this guard a
+	// repeat stacked a Timeline checkpoint that reverses nothing on top of the real edit -
+	// the next control.undo spent itself restoring the identical region and left the
+	// original in place. The same rule transport.metronome_options and the trim/chord
+	// setters follow, and the reply is the state either way.
+	if (timeline.punchBegin() == start && timeline.punchEnd() == end
+		&& timeline.punchEnabled() == enabled)
+	{
+		return ControlResult::success(punchStateJson(timeline, song));
+	}
+
 	const QJsonObject before = punchStateJson(timeline, song);
 	// SPEC A16: the checkpoint is taken BEFORE the write, so the refusal above
 	// has already written nothing and one undo restores the pre-call region.
