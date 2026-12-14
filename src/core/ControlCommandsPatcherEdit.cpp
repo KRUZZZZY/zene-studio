@@ -395,8 +395,17 @@ ControlResult setWiring(const QJsonObject& args)
 	// deriving it. Comparing the edges alone reported `changed: false` next to
 	// `wiring: "authored"`, so the authored/derived state is compared too.
 	const bool isAuthored = chain.patchActive();
-	result.insert(QStringLiteral("changed"),
-		wasAuthored != isAuthored || !before.equals(control::effectiveWiring(chain)));
+	const bool changed = wasAuthored != isAuthored || !before.equals(control::effectiveWiring(chain));
+	result.insert(QStringLiteral("changed"), changed);
+	// BUG 9: a wiring the chain already has is not recorded. The transaction
+	// below would be a reversible no-op on top of the last real change - its
+	// `before` names the wiring still in force - so the next control.undo would
+	// spend its one step restoring exactly that and leave the real edit in
+	// place. The registry already treats a Snapshot row that replies
+	// changed:false with no transaction and no journal step as changing nothing
+	// (ControlRegistry.cpp's changedNothing), so this is the only seam needed:
+	// an unchanged call returns the same result without the private payload.
+	if (!changed) { return ControlResult::success(result); }
 
 	// SPEC A16: an EffectChain is a Model and a SerializingObject, not a
 	// JournallingObject, so there is no live checkpoint to take. The inverse is
