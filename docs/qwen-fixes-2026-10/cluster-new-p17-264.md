@@ -17,8 +17,7 @@ new-p17-264: FIXED — `automation.ramp_get` counts cleared automation as active
 - Every sibling reader already treats an empty clip as not automated, and the
   fix applies the same test:
   - `automation.ramp_set` refuses an empty clip with a typed `Refused`
-    (`src/core/ControlCommandsAutomationRamp.cpp:183-189`, now shifted by the
-    fix below it — refusal text unchanged).
+    (`src/core/ControlCommandsAutomationRamp.cpp:183-189`).
   - `automationParameterJson` reports `automated` only when
     `clip != nullptr && clip->hasAutomation()`
     (`src/core/ControlAutomationSupport.cpp:434`).
@@ -29,12 +28,25 @@ new-p17-264: FIXED — `automation.ramp_get` counts cleared automation as active
 
 ## Fix
 
-`src/core/ControlCommandsAutomationRamp.cpp:283-287` (in `automationRampGet`):
-skip any automation clip with no points before enumerating its objects:
+Skip any automation clip with no points before enumerating its objects.
+Round 1 did this with an inline `if (!clip->hasAutomation()) { continue; }`
+inside `automationRampGet`, which raised that function's CCN 12 → 13 and was
+sent back by the external check (ratchet regression; baseline must not be
+re-anchored). Round 2 splits the function instead, same file, no behaviour
+change beyond the same skip:
 
-```cpp
-if (!clip->hasAutomation()) { continue; }
-```
+- `usableRampClip` (`src/core/ControlCommandsAutomationRamp.cpp:248-252`, CCN 3):
+  returns the clip only when it is an `AutomationClip` holding points
+  (`clip != nullptr && clip->hasAutomation()`); a cleared clip yields nullptr.
+- `appendRampEntriesForClip` (`:257-277`, CCN 9): the former per-object loop
+  (addressability, track filter, block-mode trim, counts, entry append),
+  unchanged apart from accumulating into a `RampGetState` (`:233-239`).
+- `automationRampGet` (`:315-339`, CCN 4, was 13 with the inline guard, 12 on
+  the base): thin enumeration over `control::automationTracks()`, calling the
+  two helpers above. Lizard measured these values this session
+  (r2/logs/complexity-1.log: gate PASS, no REGRESSION line for this file;
+  `tests/complexity-baseline.tsv` untouched — the gate merely notes the
+  grandfathered entry is now dead weight).
 
 Consequences, all intended and consistent with the siblings above: a cleared
 clip contributes no `parameters` entry, no `count`, no
@@ -100,6 +112,37 @@ weakened to pass vacuously: without the product fix it still fails
 - Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
   → EXIT=0 (logs/feature-check-1.log; all 8 rows PASS, RESULT: PASS)
 
+Round-2 commands (log folder `new-p17-264.r2/logs`; round-1 logs above are in
+`new-p17-264.r1/logs`). Round 2 changes only
+`src/core/ControlCommandsAutomationRamp.cpp` (the split above); the test file
+is unchanged from round 1.
+
+- Build: `cmake --build build --target SampleAccurateAutomationTest -j4`
+  → EXIT=0 (r2/logs/build-1-green.log)
+- Test: `ctest -R SampleAccurateAutomationTest --output-on-failure`
+  (from build/tests) → EXIT=0 (r2/logs/test-1-green.log)
+- 4b (patch taken against the pre-fix base `82f94f241d`, since HEAD already
+  held round 1's fix):
+  `git diff 82f94f241d -- src/core/ControlCommandsAutomationRamp.cpp > r2/logs/fix.patch` → EXIT=0;
+  `git apply -R r2/logs/fix.patch` → EXIT=0; rebuild → EXIT=0
+  (r2/logs/build-2-red4b.log); ctest → EXIT=8 (r2/logs/test-2-red4b.log;
+  19 passed, 1 failed: `'!reportedInMode(gain.id(), "sample")' returned FALSE`);
+  `git apply r2/logs/fix.patch` → EXIT=0; rebuild → EXIT=0
+  (r2/logs/build-3-green4b.log); ctest → EXIT=0 (r2/logs/test-3-green4b.log)
+- Full binary: `cmake --build build --target zene -j4` → EXIT=0
+  (r2/logs/build-4-zene.log)
+- Complexity gate (the round-1 rejection):
+  `bash tests/complexity-gate.sh --check` → EXIT=0
+  (r2/logs/complexity-1.log; `PASS (check mode: no regressions; baseline not
+  written)`, plus the informational `improved: ... automationRampGet ... is
+  no longer over CCN 10` note — baseline file unchanged).
+  `--scope all` → EXIT=1 with 213 pre-existing train-wide regressions in
+  unrelated files (r2/logs/complexity-2-all.log); for
+  `ControlCommandsAutomationRamp.cpp` it contains only the same `improved:`
+  note and no REGRESSION line.
+- Gates: `feature_check.py` → EXIT=0 (r2/logs/feature-check-1.log; all 8 rows
+  PASS, RESULT: PASS)
+
 ## Self-check
 
 - RED/GREEN: test fails without the product change (EXIT=8, both the initial
@@ -151,6 +194,16 @@ weakened to pass vacuously: without the product fix it still fails
   (snapshot canary unmoved); undo behaviour untouched (and exercised).
 - Registration/gates: no new files; both changed files were already
   registered; `feature_check.py` exits 0 with all rows PASS (above).
+- Complexity ratchet (round-2 rejection): `automationRampGet` CCN is now 4 by
+  lizard (base 12, round-1 inline guard 13); the two new helpers are CCN 3
+  (`usableRampClip`) and 9 (`appendRampEntriesForClip`), both ≤ 10.
+  `bash tests/complexity-gate.sh --check` exits 0 with no REGRESSION line for
+  this file (r2/logs/complexity-1.log). `tests/complexity-baseline.tsv` was
+  not edited or re-anchored; the gate's only note is that the grandfathered
+  `automationRampGet` entry is now dead weight, left in place deliberately.
+  The split is behaviour-preserving: same enumeration order, same filters,
+  same counts (the round-1 test passes unchanged, and fails again when the
+  product patch is reverted to the base, r2 4b above).
 
 ## Other findings
 
