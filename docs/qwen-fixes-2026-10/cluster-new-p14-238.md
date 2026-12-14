@@ -118,19 +118,29 @@ command was added (the `ControlCommandsSnapshot` canary is unmoved).
 
 ## Self-check
 
-- FIXED verdict backed by evidence seen this session: yes (above).
-- Deterministic regression test, fails without / passes with: yes (RED/GREEN
-  above, including the 4b reverse-apply proof). No sleeps or timing in the new
-  assertions; the redo/undo round-trip is synchronous.
+- FAILS with the product change reverted, PASSES with it: yes, with exit codes.
+  Reverted (`git apply -R fix.patch`, rebuild `build-8-redproof.log` EXIT=0):
+  ctest EXIT=8 (`test-8-redproof.log`), the single failure
+  `clipSetRecordIsUndoneAndRedoneByControl() 'armedOf()' returned FALSE`.
+  Restored (`git apply fix.patch`, rebuild `build-9-greenproof.log` EXIT=0):
+  ctest EXIT=0 (`test-9-greenproof.log`), 100% passed.
+- Deterministic: yes. The new assertions drive control.undo/control.redo
+  synchronously against a stopped song (the test calls `song->stop()` first);
+  no sleeps, no wall-clock, no races. The clip is re-resolved by its stable id
+  (`clipIdOf` over the song's tracks), never by a held pointer.
 - Fix at the cause and complete: yes - capture omission, missing flag, and
   replay journalling all addressed; menu/toggle/track-arm siblings checked.
-- No collateral damage: project saves never carry the flag (capture gate), old
-  projects load disarmed as before; the arm checkpoint's one-disconnect window
-  is control-thread only and restores the slot immediately. The local TSan does
-  not run on this box (AGENTS.md): the only shared state touched is the clip's
-  own journalling flag, written on the control thread during capture/restore
-  exactly as the existing `saveJournallingState` windows do; audio-thread reads
-  of the arm flag go through the model as before.
+- No collateral damage: yes. Project saves never carry the flag (it is written
+  only while `capturingState()` is set, which a save never sets), and old
+  projects load disarmed as before (reset on absence in `loadSettings`); no new
+  limit or check was added, so no caller is newly refused. The arm checkpoint's
+  one-disconnect window is control-thread only and restores the slot immediately.
+  The local TSan does not run on this box (AGENTS.md): the only shared state
+  touched is the clip's own journalling flag, written on the control thread
+  during capture/restore exactly as the existing `saveJournallingState` windows
+  do; audio-thread reads of the arm flag go through the model as before.
+- ALREADY-FIXED / FALSE-POSITIVE citation: not applicable (verdict FIXED, not
+  either); the REAL evidence is the file:line list under "Verdict evidence".
 - Realtime/undo/commands: nothing new on the audio thread; undo stays one
   honest step (asserted by the second undo); no command added.
 - Registration: `tests/upstream-modifications.txt` gained one line per changed
