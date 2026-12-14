@@ -510,6 +510,62 @@ QString controlEffectStateXml(Effect* effect)
 	return doc.toString();
 }
 
+namespace
+{
+
+//! The attribute values of \a attributes that identify a hosted plugin: every
+//! attribute but display metadata ("name" and VST2 "maker").
+Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap identityOf(
+	Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap attributes)
+{
+	attributes.remove(QStringLiteral("name"));
+	attributes.remove(QStringLiteral("maker"));
+	return attributes;
+}
+
+//! The reason a document's hosted_id (a LADSPA label, the "plugin" key attribute)
+//! is not the device's, or an empty string when it is or the document has none.
+QString hostedIdMismatch(const QDomElement& root,
+	const Plugin::Descriptor::SubPluginFeatures::Key& key)
+{
+	const QString hostedId = root.attribute(QStringLiteral("hosted_id"));
+	const QString deviceId = key.attributes.value(QStringLiteral("plugin"));
+	if (hostedId.isEmpty() || hostedId == deviceId) { return QString(); }
+	return QStringLiteral("the state file holds hosted plugin '%1'; this device is '%2'")
+		.arg(hostedId, deviceId);
+}
+
+//! An empty string when a state document names the hosted plugin \a key, else
+//! the reason it names another one.
+//!
+//! The root's hosted_id and hosted_uri only identify a LADSPA label or an LV2
+//! URI. A VST3 key is (file, class) and a CLAP key is (file, id), so for those
+//! formats both are empty and the document's own identity is hosted_file plus
+//! the wrapper's <key> element (the last child of the body, where
+//! controlEffectStateXml() appends it): state saved from one class or plugin ID
+//! must not load into another. A document older than either of them carries no
+//! such field and is not held to it.
+QString hostedIdentityMismatch(const QDomElement& root, const QDomElement& body,
+	const Plugin::Descriptor::SubPluginFeatures::Key& key)
+{
+	if (key.attributes.isEmpty()) { return QString(); }
+	const QString deviceFile = key.attributes.value(QStringLiteral("file"));
+	if (root.hasAttribute(QStringLiteral("hosted_file"))
+		&& root.attribute(QStringLiteral("hosted_file")) != deviceFile)
+	{
+		return QStringLiteral("the state file holds hosted plugin file '%1'; this device is '%2'")
+			.arg(root.attribute(QStringLiteral("hosted_file")), deviceFile);
+	}
+	const QDomElement keyElement = body.lastChildElement(QStringLiteral("key"));
+	if (keyElement.isNull()) { return QString(); }
+	const Plugin::Descriptor::SubPluginFeatures::Key documentKey(keyElement);
+	if (identityOf(documentKey.attributes) == identityOf(key.attributes)) { return QString(); }
+	return QStringLiteral("the state file holds a different hosted plugin than this device "
+		"(its bundle, class or plugin ID does not match)");
+}
+
+} // namespace
+
 ControlResult controlRestoreEffectState(Effect* effect, const QByteArray& xml)
 {
 	QDomDocument doc;
@@ -537,13 +593,11 @@ ControlResult controlRestoreEffectState(Effect* effect, const QByteArray& xml)
 			QStringLiteral("the state file holds '%1' state; this device is '%2'")
 				.arg(root.attribute(QStringLiteral("plugin")), plugin));
 	}
-	const QString hostedId = root.attribute(QStringLiteral("hosted_id"));
 	const Plugin::Descriptor::SubPluginFeatures::Key& key = effect->key();
-	if (!hostedId.isEmpty() && hostedId != key.attributes.value(QStringLiteral("plugin")))
+	const QString hostedIdMessage = hostedIdMismatch(root, key);
+	if (!hostedIdMessage.isEmpty())
 	{
-		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("the state file holds hosted plugin '%1'; this device is '%2'")
-				.arg(hostedId, key.attributes.value(QStringLiteral("plugin"))));
+		return ControlResult::failure(ControlErrorKind::Refused, hostedIdMessage);
 	}
 	// An LV2 device is identified by its URI, and every LV2 effect shares the
 	// descriptor name "lv2effect" - so without this check a state file written
@@ -563,6 +617,11 @@ ControlResult controlRestoreEffectState(Effect* effect, const QByteArray& xml)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("the state file carries no <%1> element").arg(effect->nodeName()));
+	}
+	const QString identityMismatch = hostedIdentityMismatch(root, body, key);
+	if (!identityMismatch.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, identityMismatch);
 	}
 	effect->restoreState(body);
 

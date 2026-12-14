@@ -298,6 +298,10 @@ private slots:
 	//! Repeating the current mode and crossover must not create a second journal step.
 	void reapplyingAnUnchangedRackSplitDoesNotAddUndoStep();
 
+	//! new-p22-13: 'crossovers' is an array in the command's args schema, so a number, string, boolean, null or
+	//! object is refused before the handler - never read as "no crossovers" - and leaves the split untouched.
+	void aNonArrayCrossoverIsRefusedBeforeTheHandler();
+
 	//! new-p12-195: a split whose count exceeds the five frequencies the array holds is clamped where
 	//! it is stored, and saving such a split reads nothing past the end of crossovers.
 	void anOverlongCrossoverCountIsClampedAndSavedSafely();

@@ -820,6 +820,7 @@ docs/qwen-fixes-2026-10/sol-train-29-ci-registration-rebase.md
 docs/qwen-fixes-2026-10/sol-train-29-file-length.md
 plugins/Vst3Effect/Vst3HostParameters.cpp
 src/core/ControlRegistryShutdown.cpp
+src/core/CrashReporterContext.cpp
 src/core/CrashReporterModules.cpp
 src/core/TakeLanePersistence.cpp
 src/core/TakeLaneLookup.cpp
@@ -828,6 +829,7 @@ src/wasm/WasmSandboxModules.cpp
 tests/src/core/ArrangeToolsTestParts1.h
 tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
+tests/src/core/CompSlipNonFiniteScaleTest.cpp
 tests/src/core/ControlAutomationScriptTestParts1.h
 tests/src/core/ControlAutomationScriptTestParts2.h
 tests/src/core/ControlDeviceCatalogueTestParts1.h
@@ -837,6 +839,7 @@ tests/src/core/ControlEditCommandsTestParts2.h
 tests/src/core/ControlPathRulesTest.cpp
 tests/src/core/ControlShutdownHookTestParts1.h
 tests/src/core/ControlShutdownHookTestParts2.h
+tests/src/core/CrashReporterContextTest.cpp
 tests/src/core/CrashReporterModulesTest.cpp
 tests/src/core/CustomAccessTestParts1.h
 tests/src/core/CustomAccessTestParts2.h
@@ -869,6 +872,7 @@ docs/qwen-fixes-2026-10/train-56-record-tools.md
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
+tests/src/core/RingBufferCursorTest.cpp
 tests/src/core/SamplePlayHandleRetireTest.cpp
 tests/src/core/UpnpMapperFakeRouterTestParts1.h
 tests/src/core/VideoTrackTestParts1.h
@@ -1171,6 +1175,7 @@ include/ControlChordSupport.h
 include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
 include/ControlCommandDef.h
+include/ControlCommandsCrashContext.h
 include/ControlCompSupport.h
 include/ControlCues.h
 include/ControlDetectSupport.h
@@ -1217,6 +1222,7 @@ include/ControllerSurface.h
 include/ControllerTemplateMenu.h
 include/CrashReportMenu.h
 include/CrashReporter.h
+include/CrashReporterContext.h
 include/CrashReporterFormat.h
 include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
@@ -1443,6 +1449,7 @@ include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
 include/RevisionComparisonText.h
 include/RevisionTimeline.h
+include/RingBufferCursor.h
 include/RoutingChainNodes.h
 include/RoutingGraph.h
 include/RoutingNode.h
@@ -1469,6 +1476,7 @@ include/ScriptEngine.h
 include/ScriptImport.h
 include/ScriptLuaQtTypes.h
 include/ScriptMemoryBudget.h
+include/ScriptMidiOut.h
 include/ScriptPackage.h
 include/SessionArrangementRecorder.h
 include/SessionAudioBake.h
@@ -1836,6 +1844,7 @@ src/core/ControlCommandsControllerConvert.cpp
 src/core/ControlCommandsControllerMap.cpp
 src/core/ControlCommandsControllerTemplates.cpp
 src/core/ControlCommandsCrash.cpp
+src/core/ControlCommandsCrashContext.cpp
 src/core/ControlCommandsCrashControl.cpp
 src/core/ControlCommandsCueMix.cpp
 src/core/ControlCommandsDawProject.cpp
@@ -2327,6 +2336,7 @@ src/core/ScriptEngine.cpp
 src/core/ScriptEngineAsync.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
+src/core/ScriptMidiOut.cpp
 src/core/ScriptPackage.cpp
 src/core/SessionAudioBake.cpp
 src/core/SessionAudioCells.cpp
@@ -2729,6 +2739,9 @@ tests/control_socket_flows.py
 tests/control_clock_capture_checks.py
 tests/control_socket_harness.py
 tests/control_vendor_libs.py
+# cluster 4953: the wasm.list root-fixture half of tests/control-wasm-sandbox.py, split out so
+# neither file passes the code-line target (the transcript was at 540 with it inline).
+tests/control_wasm_unlistable_root.py
 # Q050-145: product-new static documentation gate - re-verifies the README's
 # current no-tier/no-activation wording against LICENSE.txt and the narrowed
 # product-source search on every run (ctest DocPricingModelGate).
@@ -2884,6 +2897,7 @@ tests/src/core/BrowserFeaturesWindowTest.cpp
 tests/src/core/BrowserIndexLoadTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserPreviewWindowTest.cpp
+tests/src/core/BrowserSearchTest.cpp
 tests/src/core/BrowserTestSupport.h
 tests/src/core/ClipEditsTest.cpp
 tests/src/core/ClipGainEnvelopeTest.cpp
@@ -2917,6 +2931,7 @@ tests/src/core/ControlCrashAcknowledgeTest.cpp
 
 tests/src/core/ControlDeviceCatalogueTest.cpp
 tests/src/core/ControlEditCommandsTest.cpp
+tests/src/core/ControlEffectStateIdentityTest.cpp
 tests/src/core/ControlHostedDeviceCatalogueTest.cpp
 tests/src/core/ControlLinkCommandsTest.cpp
 tests/src/core/ControlMidiReconnectSharedTest.cpp
@@ -2976,6 +2991,7 @@ docs/qwen-fixes-2026-10/sol-train-62-file-length-3145.md
 # cluster new-p12-317: WAV export write/close failure reporting (device, render, RenderManager).
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
+tests/src/core/FrozenTakeCapacityTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
 tests/src/core/FrozenTakeWindowBoundsTest.cpp
@@ -3012,6 +3028,7 @@ tests/src/core/TrackPresetCommandsTest.cpp
 tests/src/core/LinkAudioCodecTest.cpp
 tests/src/core/LinkAudioStreamTest.cpp
 tests/src/core/LinkAudioStreamTestSupport.h
+tests/src/core/LinkEnginePhaseTest.cpp
 tests/src/core/LinkPhaseLockTest.cpp
 tests/src/core/LinkRealtimeProbe.h
 tests/src/core/LinkTransportEdgeTest.cpp
@@ -3091,6 +3108,7 @@ tests/src/core/PatcherWiringPersistenceTest.cpp
 tests/src/core/PhaseScopeTapTest.cpp
 tests/src/core/PluginHostMetadataTest.cpp
 tests/src/core/PortMappingCodecTest.cpp
+tests/src/core/PortMappingGrantTest.h
 tests/src/core/PortMappingOrchestratorTest.cpp
 tests/src/core/ProjectContainerEntriesTest.cpp
 tests/src/core/ProjectContainerSaveTest.cpp
@@ -3115,6 +3133,9 @@ tests/src/core/ProjectToolsTest.cpp
 
 tests/src/core/ProvenanceSectionTest.cpp
 tests/src/core/ProvenanceValueShapeTest.cpp
+# Cluster new-p10-324: the provenance target must come from an address field, not from a track NAME
+# that merely spells one. Split into a companion header so ProvenanceSectionTest.cpp keeps its measured length.
+tests/src/core/ProvenanceTargetTest.h
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/RackMacrosTest.cpp
 tests/src/core/RackTestSupport.h
@@ -3171,6 +3192,7 @@ tests/src/core/ScriptDawPairReservationTest.cpp
 # script command queue must refuse an edit and say so, not drop it in silence.
 tests/src/core/ScriptDawQueueFullTest.cpp
 tests/src/core/ScriptImportTest.cpp
+tests/src/core/ScriptMidiOutTest.cpp
 tests/src/core/SessionCommandArgsTest.cpp
 tests/src/core/ScriptDawRemovalUndoTest.cpp
 tests/src/core/SessionModelTest.cpp
@@ -3275,6 +3297,8 @@ tests/src/plugins/CarlaParamFloatModelTest.cpp
 tests/src/plugins/ClapInstrumentViewTest.cpp
 # cluster new-p15-293: direct fixture regressions for CLAP instrument state, event counts and reactivation.
 tests/src/plugins/ClapTestInstrumentUnitTest.cpp
+# cluster new-p17-248: refused-activation status regression, split from ClapEffectIntegrationTest.cpp.
+tests/src/plugins/ClapEffectPrepareErrorTest.h
 tests/src/gui/DelayControlsDialog.h
 tests/src/gui/EqFader.h
 tests/src/gui/TrackAddRoutingTest.cpp
@@ -3344,6 +3368,8 @@ tests/src/gui/ArticulationMapEditorTest.cpp
 tests/src/plugins/ExprSynthTest.cpp
 # BUG 16 (new-p10-136): file manager discovery falls back when the MIME query returns nothing.
 tests/src/gui/FileRevealerTest.cpp
+# cluster new-p9-398: a claimed Rubber Band voice outlives its pool.
+tests/src/tracks/RubberBandPoolLifetimeTest.cpp
 tests/src/tracks/SampleClipRubberBandTest.cpp
 # Q050-036: the specified warp mode set - selection through the command, one
 # deterministic render per mode, and a project-file round trip across clips.
@@ -3483,6 +3509,7 @@ tests/src/gui/ArrangerTakePunchTest.cpp
 tests/src/gui/NoteMelodyTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
 tests/src/plugins/CarlaKnobCleanupTest.cpp
+tests/src/plugins/CarlaMidiHandoffOrderTest.cpp
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
 tests/src/plugins/CarlaRenderBuffersTest.cpp
@@ -3879,6 +3906,9 @@ tests/src/plugins/OscilloscopeControlsPersistenceTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p23-187.md
 # Q050-288: fork-authored proof that the Sample Editor docs and agent descriptions match the GUI/registry.
 tests/src/gui/SampleEditorDocsTest.cpp
+# gui-1202: Ctrl+Z typed in a Sample Editor range field must reach Edit > Undo (one journal step) and the
+# waveform must redraw the restored source.
+tests/src/gui/SampleEditorUndoKeyTest.cpp
 tests/control-mixing-strip-features.py
 # Q050-055.1 stage 1 (2026-10-22): panel-scoped shortcuts - the four contexts' action table and key
 # router, the automation editor's edit-mode command (stage 1's one new command), the GUI test that
@@ -4513,3 +4543,27 @@ include/ControlRestoreSteps.h
 include/ControlSessionLedger.h
 src/core/ControlRestoreSteps.cpp
 src/core/ControlSessionLedger.cpp
+tests/src/core/DeltaTapTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-114.md
+# cluster new-p16-193 (2026-12): RingBuffer cursor and span arithmetic must not wrap (size_t cursor, subtraction bounds).
+docs/qwen-fixes-2026-10/cluster-new-p16-193.md
+# cluster new-p16-340: the compressor's external sidechain key follows the mid/side detector transform - regression test (fork-NEW) and report.
+tests/src/plugins/CompressorExternalSidechainMidSideTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-340.md
+# cluster new-p11-66 (2026-11-29): a transport jump inside a block rebuilds the published automation ramps (fork-NEW regression).
+tests/src/core/AutomationRampJumpTest.cpp
+# cluster new-p11-66 (round 3): the seek regressions and the shared fixture of the automation ramp jump tests (fork-NEW).
+tests/src/core/AutomationRampJumpSupport.h
+tests/src/core/AutomationRampSeekTest.cpp
+# cluster 5078: live notes are identified by channel and key.
+tests/src/core/MpeSameKeyChannelsTest.cpp
+docs/qwen-fixes-2026-10/cluster-5078.md
+# cluster new-p10-324: the <z:change> target must come from an address field, never from a track name that spells one.
+docs/qwen-fixes-2026-10/cluster-new-p10-324.md
+# cluster new-p14-354 (2026-12): the frozen take capacity span report.
+docs/qwen-fixes-2026-10/cluster-new-p14-354.md
+# cluster new-p20-65 (BUG 9): an empty --control-socket path is refused during argument parsing instead of
+# silently skipping the server and leaving the instance in agent mode with no socket. The fork-NEW
+# regression spawns the real binary with an empty value, with no value, and with a real path.
+tests/control-socket-empty-path.py
+docs/qwen-fixes-2026-10/cluster-new-p20-65.md

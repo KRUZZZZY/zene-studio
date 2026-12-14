@@ -538,6 +538,85 @@ private slots:
 		QVERIFY2(listed != nullptr, "session.command_bindings has no reversibility row");
 		QCOMPARE(listed->cls, control::ReversibilityClass::NotMutating);
 	}
+
+	//! cluster new-p23-134: a stored binding with no "key" at all binds no note, so learning MIDI
+	//! note 0 leaves it alone. Its key used to be read with toInt()'s default of 0, which made the
+	//! launcher's learn delete it - and the same edit prunes the command store.
+	void learningNoteZeroLeavesABindingWithoutKeyAlone()
+	{
+		const QJsonObject keylessLauncher{{QStringLiteral("channel"), 0}, {QStringLiteral("action"), QStringLiteral("scene")},
+			{QStringLiteral("scene"), 1}};
+		const QJsonObject keylessCommand{{QStringLiteral("trigger"), QStringLiteral("note")}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("command"), QStringLiteral("miditest.count")}};
+		LaunchBindings::setBindings({keylessLauncher});
+		LaunchBindings::setCommandBindings({keylessCommand});
+
+		LaunchBindings* bindings = LaunchBindings::connect(QString(), QString());
+		QVERIFY(bindings != nullptr);
+		QVERIFY2(run(QStringLiteral("session.bind_learn"), {{QStringLiteral("action"), QStringLiteral("stop_all")}}).ok,
+			"the next note could not be armed for learning");
+		bindings->applyNote(LaunchNote{0, 0, true});  // the next note played is MIDI note 0
+
+		// The learned binding is stored beside the keyless entry, which is NOT read as key 0 and dropped.
+		QCOMPARE(LaunchBindings::bindings().size(), 2);
+		QVERIFY(LaunchBindings::bindings().contains(keylessLauncher));
+		QCOMPARE(LaunchBindings::bindings().last().toObject().value(QStringLiteral("key")).toInt(-1), 0);
+		// The same edit prunes the command store: a keyless command binding is not key 0 either.
+		QCOMPARE(LaunchBindings::commandBindings().size(), 1);
+		QCOMPARE(LaunchBindings::commandBindings().first().toObject(), keylessCommand);
+
+		// One undo step puts both stores back exactly as they were.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(LaunchBindings::bindings(), QJsonArray{keylessLauncher});
+		QCOMPARE(LaunchBindings::commandBindings(), QJsonArray{keylessCommand});
+	}
+
+	//! cluster new-p23-134, the other half: the fix must not stop a note's OWN binding from being
+	//! taken over - a stored binding that really is on key 0, channel 0 is still replaced.
+	void learningNoteZeroStillReplacesItsOwnBinding()
+	{
+		const QJsonObject launcher{{QStringLiteral("key"), 0}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("action"), QStringLiteral("scene")}, {QStringLiteral("scene"), 1}};
+		const QJsonObject command{{QStringLiteral("trigger"), QStringLiteral("note")}, {QStringLiteral("key"), 0},
+			{QStringLiteral("channel"), 0}, {QStringLiteral("command"), QStringLiteral("miditest.count")}};
+		LaunchBindings::setBindings({launcher});
+		LaunchBindings::setCommandBindings({command});
+		LaunchBindings* bindings = LaunchBindings::connect(QString(), QString());
+		QVERIFY(bindings != nullptr);
+		QVERIFY(run(QStringLiteral("session.bind_learn"), {{QStringLiteral("action"), QStringLiteral("stop_all")}}).ok);
+		bindings->applyNote(LaunchNote{0, 0, true});
+
+		QCOMPARE(LaunchBindings::bindings().size(), 1);
+		QCOMPARE(LaunchBindings::bindings().first().toObject().value(QStringLiteral("action")).toString(),
+			QStringLiteral("stop_all"));
+		QVERIFY(LaunchBindings::commandBindings().isEmpty());
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(LaunchBindings::bindings(), QJsonArray{launcher});
+		QCOMPARE(LaunchBindings::commandBindings(), QJsonArray{command});
+	}
+
+	//! cluster new-p23-134: the command family reads a stored key the same way - session.bind,
+	//! session.unbind and session.bind_command on key 0 leave a binding that has no key alone.
+	void keyZeroCommandsLeaveABindingWithoutKeyAlone()
+	{
+		const QJsonObject keyless{{QStringLiteral("channel"), 0}, {QStringLiteral("action"), QStringLiteral("scene")},
+			{QStringLiteral("scene"), 1}};
+		LaunchBindings::setBindings({keyless});
+		const ControlResult unbound = run(QStringLiteral("session.unbind"), {{QStringLiteral("key"), 0}, {QStringLiteral("channel"), 0}});
+		QVERIFY2(!unbound.ok, "session.unbind deleted a stored binding that has no key");
+		QCOMPARE(unbound.errorKind, ControlErrorKind::NotFound);
+		QCOMPARE(LaunchBindings::bindings(), QJsonArray{keyless});
+
+		QVERIFY(run(QStringLiteral("session.bind"), {{QStringLiteral("key"), 0}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("action"), QStringLiteral("scene")}, {QStringLiteral("scene"), 0}}).ok);
+		QCOMPARE(LaunchBindings::bindings().size(), 2);
+		QVERIFY(LaunchBindings::bindings().contains(keyless));
+
+		// bind_command on note 0 takes over the launcher binding on key 0, channel 0 - and only that one.
+		QVERIFY(run(QStringLiteral("session.bind_command"), noteBinding(0, 0, QStringLiteral("miditest.count"))).ok);
+		QCOMPARE(LaunchBindings::bindings(), QJsonArray{keyless});
+		QCOMPARE(LaunchBindings::commandBindings().size(), 1);
+	}
 };
 
 QTEST_MAIN(MidiCommandBindingsTest)
