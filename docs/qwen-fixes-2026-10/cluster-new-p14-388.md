@@ -47,7 +47,7 @@ unchanged and noted below.
 
 ## Regression test
 
-`tests/src/gui/KnobKeyboardTest.cpp:1012-1052`, slot `lcdSpinBoxValueInterfaceMatchesTheDisplayedNumber`,
+`tests/src/gui/KnobKeyboardTest.cpp`, slot `lcdSpinBoxValueInterfaceMatchesTheDisplayedNumber`,
 next to the existing offset-text assertion in `theOtherControlsSayWhatTheyAre`. It builds the finding's own
 scenario (model 60, range 0–99, offset 1) and asserts: shown text `61`; `currentValue()` 61;
 `minimumValue()` 1; `maximumValue()` 100; `minimumStepSize()` 1; `setCurrentValue(61)` leaves the model at
@@ -55,9 +55,43 @@ scenario (model 60, range 0–99, offset 1) and asserts: shown text `61`; `curre
 `setCurrentValue(200)` clamps through the model to 99 and reports back 100. A second, offset-free LCD
 (model 5, 0–100) asserts the unchanged contract: 5/0/100 reported, `setCurrentValue(7)` stores 7.
 
+Round 2 (the send-back was that the round-1 screenshot showed the mixer window but not the accessible
+value): the same slot now also builds a real window with the offset `LcdSpinBox` on an
+`LcdAccessibleBoard`, drives it through `QAccessibleValueInterface` (read current/min/max, set 61, set 62),
+records each result, asserts the field's own painted string (`displayTextForTest()`,
+`include/LcdWidget.h:66`) is `62`, and captures the board to `lcd-accessible-offset.png` via the file's
+existing `capturePath()` seam. The gated slot `lcdSpinBoxAccessibleProofPicture` writes the same board and
+numbers to `$ZENE_GUI_PROOF_DIR` when that variable is set (a no-op otherwise, like the file's other proof
+shots) — that is the screenshot in `proof.json`: the LCD cell shows `62` and the lines below are the
+interface's own reported and written numbers from the same calls.
+
 ## Commands and exit codes
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-388.r1/logs`.
+Round-1 logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-388.r1/logs`; round-2 logs (the
+screenshot send-back) are in `.../new-p14-388.r2/logs` and are the ones that matter now. Round 2 made no
+product-code change — only the test gained the proof board — and re-proved red/green there:
+
+| # | command (from the worktree unless noted) | log (r2) | exit |
+|---|------------------------------------------|----------|------|
+| R1 | `cmake --build build --target KnobKeyboardTest -j4` (board added) | `build-1.log` | 0 |
+| R2 | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` (path assertion wrong for the default capture dir) | `test-1.log` | **8** |
+| R3 | rebuild + rerun after dropping that assertion | `build-3.log`, `test-3.log` | 0, **0** |
+| R4 | `./KnobKeyboardTest lcdSpinBoxValueInterfaceMatchesTheDisplayedNumber lcdSpinBoxAccessibleProofPicture`, then with `ZENE_GUI_PROOF_DIR=<r2 logs>` | `test-named-2.log`, `proof-shot-3.log` | 0, 0 |
+| R5 | `git diff c0482f9ec4 HEAD -- src/gui/AccessibleWidgets.cpp > fix.patch` + `git apply -R` + rebuild + ctest | `build-6-red-patched.log`, `test-4-red-patched.log` | 0, 0, 0, **8** |
+| R6 | `git apply fix.patch` + rebuild + ctest | `build-7-reapplied.log`, `test-5-green-reapplied.log` | 0, 0, **0** |
+| R7 | `ctest -R '^(KnobKeyboardTest\|CanvasKeyboardTest\|AccessibilityWalkTest)$' --output-on-failure` (from `build/tests`) | `test-family.log` | **0** (3/3) |
+| R8 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1.log` | 0 |
+| R9 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-388` (after the round-2 commit) | `submit-2.log` | **0** |
+
+The proof picture (`lcd-accessible-offset.png` in the r2 log folder, sha256
+`ddb1bf06ffebd82224cf6d4c510783072b9161088059edd115c843a5be2c3aa1`, opened and checked): an LCD cell
+painting `62`, then `LCD shows (model 60 + offset 1): 61  text(Value)=62`,
+`accessible currentValue=61 minimumValue=1 maximumValue=100 step=1`,
+`setCurrentValue(61) -> model=60  setCurrentValue(62) -> model=61 (shows 62)` and the invariant line —
+every number produced by the accessible calls in `refreshLcdBoard()`, not typed in. The round-1 shell
+capture (`r1 logs/shots/shell-mix.png`) is superseded by this one and no longer cited as proof.
+
+Round 1 (for the record):
 
 | # | command | log | exit |
 |---|---------|-----|------|
@@ -91,15 +125,9 @@ Gates (#10), all rows `PASS`: `fork-sources`, `all-sources-reproduce`, `no-upstr
 `check-namespace`, `no-tautology`, `doc-figures`, `complexity` (no new item in my files), `file-length`
 (no new item in my files); `RESULT: PASS`, unpiped `EXIT=0`.
 
-GUI harness (#9): `PASS: shell control-surface driver (every check held)`, `EXIT=0` (`gui-screenshot.log`).
-The mix view capture (`shots/shell-mix.png`, sha256
-`416ef8c993dc1ce24ff9f8653eee9871a45d249ad436c66fd838506c97f27554`) shows the Master channel strip whose
-channel-number LCD is the in-product `LcdSpinBox` with offset 1, driven through the real binary's
-`window.set_view` / `window.screenshot` control commands. The accessible value itself is not visible in a
-pixels-only capture; it is proven by the regression test above, which drives the same `LcdSpinBox` widget
-class through `QAccessible::queryAccessibleInterface`. `shots/shell-arrange.png` sha256
-`cd158b43ea97fe22a4ee34824b715c2d24ee0c977f71077d58b8eded0a6f9353`, `shots/shell-edit.png` sha256
-`32596b0868cc36bca2b716f5a2a40b85f20c00b091a8fb553f0015f559036ba7`.
+GUI harness (#9, round 1): `PASS: shell control-surface driver (every check held)`, `EXIT=0`
+(`gui-screenshot.log`). Superseded in round 2 by the proof picture in the table above, which shows the
+accessible read/write results themselves rather than a window that merely contains an LCD.
 
 ## Registration
 
@@ -116,11 +144,14 @@ existing test file. The fix is `.cpp`-only; `zene` plus the test binaries were r
    ctest `EXIT=8` (`test-3-red-patched.log`). Restored: `git apply` (`EXIT=0`), rebuild
    (`build-4-reapplied.log`, `EXIT=0`), ctest `EXIT=0` (`test-4-green-reapplied.log`), matching the first
    green run (`test-2-green.log`, `EXIT=0`). The family run (`test-family-2.log`, 3/3) passes with the fix.
+   Round 2 re-proved both directions on the extended test: `test-4-red-patched.log` `EXIT=8` with the product
+   hunk reverse-applied, `test-5-green-reapplied.log` `EXIT=0` restored (table rows R5–R6).
 2. **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
    The seam is the model and the offset themselves: the slot sets `IntModel(60, 0, 99)` and
    `lcd.setDisplayOffset(1)`, then reads and writes through the real `QAccessibleValueInterface`. No timer, no
    `QTest::qWait`, no event-loop wait, no file or network input, no `QSKIP`/`QEXPECT_FAIL`; it runs entirely on
-   the GUI thread in-process. The GUI harness uses the control socket's bounded requests, not timing.
+   the GUI thread in-process (the round-2 board's captures are synchronous `grab().save()` calls driven by
+   the same assertions, rows R3–R4).
 3. **The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.**
    The cause is the split between the shown number (`lcdText()`, `src/gui/AccessibleWidgets.cpp:302-305`,
    and the paint at `src/gui/widgets/LcdSpinBox.cpp:67`) and the value interface. All four accessors plus the
