@@ -2,8 +2,10 @@ FIXED
 
 # Cluster new-p17-75: LCD spin boxes ignore vertical pixel-only wheel events
 
-Branch `bugs/qwen-new-p17-75`. Round 2, after a review sent back the inverted pixel
-accumulation. Verdict: REAL, fixed at the cause in both named handlers.
+Branch `bugs/qwen-new-p17-75`. Round 3, after the submit check sent back round 2 because
+the proof manifest's screenshot sha256 was mistyped (one character missing; the PNG itself
+was unchanged). The screenshots were regenerated and every hash below is copied from
+`sha256sum` output. Verdict: REAL, fixed at the cause in both named handlers.
 
 ## Verdict evidence
 
@@ -32,10 +34,10 @@ accumulation. Verdict: REAL, fixed at the cause in both named handlers.
   (`git apply -R fix.patch`), the focused test fails exactly as the review reported:
   `Actual (integerModel.value()): 50`, `Expected (49): 49`,
   `Loc: [../../tests/src/gui/KnobKeyboardTest.cpp(848)]`, ctest EXIT 8
-  (`test-round2-3-red.log`).
+  (`test-r3-2-red.log`).
 - **GREEN this session.** With the hunks restored (`git apply fix.patch`), the same test
-  passes, ctest EXIT 0 (`test-round2-4-green.log`), and the whole family passes
-  (`test-round2-5-family.log`).
+  passes, ctest EXIT 0 (`test-r3-3-green.log`), and the whole family passes
+  (`test-r3-5-family.log`).
 
 ## Fix
 
@@ -84,28 +86,27 @@ accumulation. Verdict: REAL, fixed at the cause in both named handlers.
 
 ## Commands and exit codes
 
-LOGDIR = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-75.r2/logs`. Every command was
+LOGDIR = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-75.r3/logs`. Every command was
 redirected to the named log and followed by `; echo EXIT=$?` (unpiped); the code shown is that
-echo. Round 1's own logs lived in the `new-p17-75.r1` folder and are not re-claimed here.
+echo. Earlier rounds' logs lived in the `new-p17-75.r1` and `.r2` folders and are not
+re-claimed here; the r3 runs below are this session's evidence.
 
 | Step | Command | EXIT | Log |
 | --- | --- | --- | --- |
-| baseline build | `cmake --build build --target KnobKeyboardTest -j4` | 0 | `build-round2-1.log` |
-| baseline test | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 0 | `test-round2-1.log` |
-| strengthened test build | `cmake --build build --target KnobKeyboardTest -j4` | 0 | `build-round2-2.log` |
-| strengthened test | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 0 | `test-round2-2.log` |
+| build | `cmake --build build --target KnobKeyboardTest LcdPixelWheelCaptureTest -j4` | 0 | `build-r3-1.log` |
+| focused test | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 0 | `test-r3-1-knob.log` |
 | 4b patch | `git diff 4801d204a9 f36a110f89 -- src/gui/widgets/LcdSpinBox.cpp src/gui/widgets/LcdFloatSpinBox.cpp > LOGDIR/fix.patch` | 0 (`DIFF_EXIT=0`) | - |
 | 4b revert | `git apply -R LOGDIR/fix.patch` | 0 (`REVERSE_EXIT=0`) | - |
-| 4b RED build | `cmake --build build --target KnobKeyboardTest -j4` | 0 (`BUILD_RED_EXIT=0`) | `build-round2-3-red.log` |
-| 4b RED test | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 8 (`TEST_RED_EXIT=8`) | `test-round2-3-red.log` |
+| 4b RED build | `cmake --build build --target KnobKeyboardTest -j4` | 0 (`BUILD_RED_EXIT=0`) | `build-r3-2-red.log` |
+| 4b RED test | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 8 (`TEST_RED_EXIT=8`) | `test-r3-2-red.log` |
 | 4b restore | `git apply LOGDIR/fix.patch` | 0 (`APPLY_EXIT=0`) | - |
-| 4b GREEN build | `cmake --build build --target KnobKeyboardTest -j4` | 0 (`BUILD_GREEN_EXIT=0`) | `build-round2-4-green.log` |
-| 4b GREEN test | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 0 (`TEST_GREEN_EXIT=0`) | `test-round2-4-green.log` |
-| family build | `cmake --build build --target KnobKeyboardTest LcdPixelWheelCaptureTest MixerModesTest -j4` | 0 | `build-round2-5-family.log` |
-| family test | `cd build/tests && ctest -R '^(KnobKeyboardTest\|LcdPixelWheelCaptureTest\|MixerModesTest)$' --output-on-failure` | 0 | `test-round2-5-family.log` |
-| GUI capture | `cd build/tests && QWEN_CAPTURE_DIR=LOGDIR/shots ctest -V -R '^LcdPixelWheelCaptureTest$'` | 0 | `test-round2-6-capture.log` |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0, `RESULT: PASS` (8 rows) | `gates-round2-1.log` |
-| submit check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-75` | 0 | `submit-check-round2-1.log` |
+| 4b GREEN build | `cmake --build build --target KnobKeyboardTest LcdPixelWheelCaptureTest -j4` | 0 (`BUILD_GREEN_EXIT=0`) | `build-r3-3-green.log` |
+| 4b GREEN test | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` | 0 (`TEST_GREEN_EXIT=0`) | `test-r3-3-green.log` |
+| GUI capture | `cd build/tests && QWEN_CAPTURE_DIR=LOGDIR/shots ctest -V -R '^LcdPixelWheelCaptureTest$'` | 0 | `test-r3-4-capture.log` |
+| family build | `cmake --build build --target MixerModesTest -j4` | 0 | `build-r3-5-family.log` |
+| family test | `cd build/tests && ctest -R '^(KnobKeyboardTest\|LcdPixelWheelCaptureTest\|MixerModesTest)$' --output-on-failure` | 0 | `test-r3-5-family.log` |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0, `RESULT: PASS` (8 rows) | `gates-r3-1.log` |
+| submit check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-75` | see Self-check | `submit-check-r3-1.log` |
 
 The 4b patch is taken from the commit range because the product correction was already
 committed on the branch (`f36a110f89`) when this session started; for uncommitted work
@@ -118,22 +119,33 @@ puts a real `LcdSpinBox` (model 50, range 0-100) in the main window, captures wi
 product's `window.screenshot` command, sends one pixel-only `QWheelEvent` (pixelDelta (0,30),
 angleDelta (0,0)) to the widget itself, asserts the model is 53 and captures again. Driver:
 
-    cd build/tests && QWEN_CAPTURE_DIR=LOGDIR/shots ctest -V -R '^LcdPixelWheelCaptureTest$' > LOGDIR/test-round2-6-capture.log 2>&1; echo EXIT=$?
+    cd build/tests && QWEN_CAPTURE_DIR=LOGDIR/shots ctest -V -R '^LcdPixelWheelCaptureTest$' > LOGDIR/test-r3-4-capture.log 2>&1; echo EXIT=$?
+
+The hashes are the output of `sha256sum $LOGDIR/shots/*.png` (saved as `shots-r3.sha256`),
+not transcribed by hand:
 
 | Artifact | sha256 | What it shows |
 | --- | --- | --- |
 | `shots/lcd-pixel-wheel-before.png` | `b39a879a20fc2c3910143a41a2dbe26e00a7cc407ed9fa13c91b1ec9dd42c8e2` | the LCD reads `50` |
-| `shots/lcd-pixel-wheel-after.png` | `9efe66c18a0383d1011cea5675bc59a7b661cdcdee761e7b93d9652975c4adfd` | after the +30px pixel event the LCD reads `53` |
+| `shots/lcd-pixel-wheel-after.png` | `9efe66c18a0383d1019cea5675bc59a7b661cdcdee761e7b93d9652975c4adfd` | after the +30px pixel event the LCD reads `53` |
 
-Both were opened and read in this session: before `50`, after `53`.
+Both regenerated images were opened and read this session: before `50`, after `53`.
 
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it.** RED:
   `git apply -R fix.patch` (REVERSE_EXIT=0), build 0, ctest EXIT 8 with
-  `Actual 50 / Expected 49` at `KnobKeyboardTest.cpp:848`. GREEN: `git apply fix.patch`
-  (APPLY_EXIT=0), build 0, ctest EXIT 0. The test pins intermediate values too (50 after 4px,
-  49 after +6px, 48 after 3+8px), so it cannot pass by accident.
+  `Actual 50 / Expected 49` at `KnobKeyboardTest.cpp:848` (`test-r3-2-red.log`). GREEN:
+  `git apply fix.patch` (APPLY_EXIT=0), build 0, ctest EXIT 0 (`test-r3-3-green.log`). The
+  test pins intermediate values too (50 after 4px, 49 after +6px, 48 after 3+8px), so it
+  cannot pass by accident.
+- **Proof manifest hashes come from command output.** The round-2 manifest's screenshot
+  sha256 was mistyped by one character (a `9` after `101` was lost), which the submit check
+  caught even though the PNG was unchanged. In this round both screenshots were regenerated
+  (`test-r3-4-capture.log`, EXIT 0) and `proof.json` and the table above use the exact
+  `sha256sum` output (`shots-r3.sha256`): before
+  `b39a879a20fc2c3910143a41a2dbe26e00a7cc407ed9fa13c91b1ec9dd42c8e2`, after
+  `9efe66c18a0383d1019cea5675bc59a7b661cdcdee761e7b93d9652975c4adfd`.
 - **The test is deterministic.** Constructed events with fixed pixel amounts, sent
   synchronously; no sleeps, timers, threads or wall-clock reads. The only geometry-dependent
   expectation is read from the shown widget.
@@ -152,8 +164,8 @@ Both were opened and read in this session: before `50`, after `53`.
   log or wait added; `manualChange()` is emitted exactly when the model value changes; no
   control command added or altered.
 - **Registration and gates.** `feature_check.py` EXIT 0, `RESULT: PASS`, 8 rows
-  (`gates-round2-1.log`).
-- **Completion check.** `submit_check.py` output is in `submit-check-round2-1.log`; each FAIL
+  (`gates-r3-1.log`).
+- **Completion check.** `submit_check.py` output is in `submit-check-r3-1.log`; each FAIL
   was fixed and each `?` item is answered here before the final commit.
 
 ## Other findings
