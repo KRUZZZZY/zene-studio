@@ -278,13 +278,6 @@ private:
 
 public:
 #ifdef LMMS_TESTING
-	//! Test seam (cluster new-p21-234): pools owned right now.
-	std::size_t malletsVoicePoolCountForTesting() const;
-
-	//! Test seam (cluster new-p21-234): slots in use per owned pool, in
-	//! ownership order (the last entry is the published pool).
-	std::vector<int> malletsVoicePoolSlotsInUseForTesting() const;
-
 	//! Test seams (cluster new-p21-234): hold the render reader bracket open
 	//! so the test can prove a deferred prune retries on a later timer tick.
 	//! Invoked through the meta-object by the test, so a product build

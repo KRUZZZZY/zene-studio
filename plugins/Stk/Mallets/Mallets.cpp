@@ -403,28 +403,6 @@ void MalletsInstrument::reclaimRetiredPoolsIfPending()
 }
 
 #ifdef LMMS_TESTING
-//! Test seam (cluster new-p21-234): how many pools this instrument owns - the
-//! published one plus every retired one it has not pruned yet. The regression
-//! test drives sample-rate changes synchronously and reads the count to
-//! prove an idle retired pool is released once its last note ends.
-std::size_t MalletsInstrument::malletsVoicePoolCountForTesting() const
-{
-	return m_pools.size();
-}
-
-//! Test seam (cluster new-p21-234): slots in use per owned pool, in ownership
-//! order (the last entry is the published pool).
-std::vector<int> MalletsInstrument::malletsVoicePoolSlotsInUseForTesting() const
-{
-	std::vector<int> counts;
-	counts.reserve( m_pools.size() );
-	for( const auto& pool : m_pools )
-	{
-		counts.push_back( pool->slotsInUse() );
-	}
-	return counts;
-}
-
 //! Test seam (cluster new-p21-234): open the render reader bracket without a
 //! note, so the regression can prove a deferred prune is retried on a later
 //! control-thread timer tick.
