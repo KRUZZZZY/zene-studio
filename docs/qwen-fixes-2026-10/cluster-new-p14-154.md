@@ -1,4 +1,4 @@
-FALSE-POSITIVE
+FIXED
 
 # new-p14-154 — Wide inclusive random ranges never reach the upper endpoint
 
@@ -133,6 +133,51 @@ Verification rerun in the r2 log folder:
   log folder.
 - `feature_check.py` → `gates-1.log` GATES_EXIT=0, RESULT: PASS
 
+### Round 2 correction: the defect is REAL at 64-bit overflow widths
+
+Two sweep errors in the paragraph above are corrected here — they do not
+change the fix below, but the record must not claim them:
+
+1. The "no overflow-branch bad width" sweep skipped widths above
+   INT64_MAX, i.e. it sampled **zero** true overflow widths. Re-swept over
+   the actual overflow range (widths in (2^63, 2^64)): **1558 bad widths**,
+   first at 18446744073709371393 = 2^64−188223, off by exactly 1
+   (`logs/probeovf3-run.log`).
+2. Behavioural proof on the true overflow branch
+   (`fastRandRangeOverflows(INT64_MIN, INT64_MIN+W) == 1`): max draw
+   truncates to width−1, result stops 1 short of the high endpoint, and
+   1,000,000 fresh-thread draws never return it
+   (`logs/probeovf4-run.log`).
+
+So the finding's mechanism is wrong for 32-bit widths (max draw is 32767,
+endpoint reachable — round 1 evidence stands) but the defect class is
+real for 64-bit overflow widths, via floating-point rounding of the
+multiply form rather than the claimed 32766 cap. Verdict is therefore
+FIXED, not FALSE-POSITIVE.
+
+Fix (`include/lmms_math.h`, overflow branch of `fastRandInc`): draw once
+into `draw`; when `draw == 32767` use `offset = high - low` exactly,
+otherwise the unchanged `trunc(draw * width * (1/32767))`. The clamp then
+fires only at the type limits as before. One draw per call is preserved,
+so per-thread sequences are unchanged for all non-max draws; result
+distribution changes only for the max draw on previously-broken widths
+(now equals the endpoint instead of endpoint−1).
+
+Regression test `FastRandIncWideInt64OverflowRangeReachesHighEndpointTest`
+(fresh `std::thread`, width 2^64−188223 from INT64_MIN):
+
+- RED: build `build-6-red2.log` EXIT=0, ctest `test-6-red2.log`
+  CTEST_EXIT=8 (`sawHighEnd` FALSE)
+- GREEN: build `build-7-green2.log` EXIT=0, ctest `test-7-green2.log`
+  CTEST_EXIT=0
+- 4b: `git diff -- include/lmms_math.h > fix2.patch`, `git apply -R`
+  REVERT_EXIT=0, rebuild `build-8-reverted2.log` EXIT=0, ctest
+  `test-8-reverted2.log` CTEST_EXIT=8; `git apply fix2.patch`
+  APPLY_EXIT=0, rebuild `build-9-restored2.log` EXIT=0, ctest
+  `test-9-restored2.log` CTEST_EXIT=0
+- `zene` rebuilt: `build-10-zene.log` EXIT=0; gates `gates-2.log`
+  GATES_EXIT=0, RESULT: PASS
+
 Commands (worktree root unless noted):
 
 - `cmake --build build --target MathTest -j4` → `logs/build-1.log` EXIT=0 (first revision of the test deadlocked on a same-affinity `BlockingQueuedConnection`; test-1.log CTEST_EXIT=8 is that harness bug, fixed by switching to `std::thread`)
@@ -147,12 +192,12 @@ Commands (worktree root unless noted):
 ## Self-check
 
 - The regression test FAILS with your product change reverted and PASSES with it (exit codes).
-  The product change is the line-101 doc correction; reverting it leaves
-  the test green (CTEST_EXIT=0, `logs/test-3-reverted.log`) — that is the
-  substance of the FALSE-POSITIVE verdict, recorded rather than hidden.
-  Sensitivity is proven against the defective mapping the finding
-  describes: ratio `1.0L/32768` → CTEST_EXIT=8 (`logs/test-4-negative-control.log`);
-  restored `1.0L/32767` → CTEST_EXIT=0 (`logs/test-5-restored.log`).
+  `FastRandIncWideInt64OverflowRangeReachesHighEndpointTest`: RED without
+  the fix CTEST_EXIT=8 (`test-6-red2.log`); GREEN with it CTEST_EXIT=0
+  (`test-7-green2.log`). Formal 4b: product revert → CTEST_EXIT=8
+  (`test-8-reverted2.log`), restored → CTEST_EXIT=0
+  (`test-9-restored2.log`). (Round 1's doc-only revert passing is
+  superseded by this behavioural fix; see Round 2 correction.)
 - The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).
   Seam: a fresh `std::thread` starts with the initial thread-local seed
   (`include/lmms_math.h:104`, no reseed API); the endpoint is hit at draw
@@ -168,11 +213,10 @@ Commands (worktree root unless noted):
   serialised from `lmms_math.h`. `zene` rebuilt EXIT=0
   (`logs/build-6-zene.log`); the full `MathTest` family passes.
 - If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.
-  `include/lmms_math.h:106` (`% 32768`, max draw 32767),
-  `:237` (`1.0L/32767`), `:240` (max draw maps to full width), probe
-  evidence in `logs/probe-run.log` (endpoint 0 returned at iteration 58508;
-  0 unreachable widths in the 1..2^32-1 sweep, both precisions,
-  `logs/probe2-run.log`).
+  N/A — verdict is FIXED. (The 32-bit half of the original claim was
+  indeed false: `include/lmms_math.h:106` gives a 32767 max draw and the
+  endpoint is reachable, `logs/probe-run.log`; the 64-bit overflow half
+  was real, `logs/probeovf4-run.log`.)
 
 ## Other findings
 

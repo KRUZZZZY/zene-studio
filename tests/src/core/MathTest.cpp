@@ -24,6 +24,7 @@
 
 #include <QObject>
 #include <QProcess>
+#include <cstdint>
 #include <limits>
 #include <thread>
 #include <type_traits>
@@ -93,6 +94,33 @@ private slots:
 		worker.join();
 		QVERIFY2(inBounds, "fastRandInc(INT_MIN, 0) escaped its range");
 		QVERIFY2(sawHighEnd, "fastRandInc(INT_MIN, 0) never returned its high endpoint 0");
+	}
+
+	// cluster new-p14-154 (round 2): for 64-bit overflow widths the multiply
+	// form (draw * width * 1/32767) can round one ULP below the width
+	// (width 18446744073709371393 = 2^64-188223 truncates to width-1), so the
+	// max draw never reaches the inclusive high endpoint. Range starts at
+	// INT64_MIN so it takes the overflow branch. Fresh thread: max draw at
+	// iteration 58508; the 1,000,000 cap is a safety bound.
+	void FastRandIncWideInt64OverflowRangeReachesHighEndpointTest()
+	{
+		using namespace lmms;
+		using Int64 = std::int64_t;
+		constexpr Int64 kMin = std::numeric_limits<Int64>::min();
+		constexpr auto kHigh = static_cast<Int64>(static_cast<std::uint64_t>(kMin) + 18446744073709371393ULL);
+		bool sawHighEnd = false;
+		bool inBounds = true;
+		std::thread worker([&] {
+			for (int i = 0; i < 1000000 && !sawHighEnd; ++i)
+			{
+				const Int64 value = fastRandInc(kMin, kHigh);
+				inBounds = inBounds && value >= kMin && value <= kHigh;
+				sawHighEnd = value == kHigh;
+			}
+		});
+		worker.join();
+		QVERIFY2(inBounds, "fastRandInc(INT64_MIN, INT64_MIN+width) escaped its range");
+		QVERIFY2(sawHighEnd, "fastRandInc(INT64_MIN, ...) never returned its high endpoint for overflow width 2^64-188223");
 	}
 
 	void FastRandNarrowRangeReturnTypeTest()

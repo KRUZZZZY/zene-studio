@@ -237,7 +237,14 @@ inline auto fastRandInc(T from, T to) noexcept
 			constexpr auto FAST_RAND_RATIO = 1.0L / 32767;
 			const auto low = static_cast<long double>(std::min(from, to));
 			const auto high = static_cast<long double>(std::max(from, to));
-			const auto offset = std::trunc(fastRand() * (high - low) * FAST_RAND_RATIO);
+			const int draw = fastRand();
+			// The max draw must land exactly on the high endpoint. For wide
+			// overflow widths the product draw * width * (1/32767) can round
+			// one ULP below the width, truncating to width-1 and leaving the
+			// inclusive endpoint unreachable (e.g. int64 width 2^64-188223).
+			const auto offset = draw == 32767
+				? high - low
+				: std::trunc(draw * (high - low) * FAST_RAND_RATIO);
 			const auto result = low + offset;
 			if (result <= static_cast<long double>(std::numeric_limits<T>::min()))
 			{
