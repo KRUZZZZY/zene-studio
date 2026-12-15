@@ -4587,3 +4587,4 @@ docs/qwen-fixes-2026-10/cluster-new-p20-65.md
 # cluster new-p10-557: a CLAP port channel count above INT_MAX is refused, not narrowed to a negative int.
 tests/src/plugins/ClapHostPortCountTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p10-557.md
+docs/qwen-fixes-2026-10/cluster-new-p12-182.md

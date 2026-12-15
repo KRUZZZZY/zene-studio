@@ -133,13 +133,19 @@ private:
 	friend struct UpnpMapperTestAccess;
 	void onSsdpReadyRead();
 	void onSearchTimeout();
+	//! Fetch one candidate's description. While searching, several fetches may be in flight; each new
+	//! candidate is fetched too, and the first *valid* gateway wins (new-p12-182).
 	void fetchDescription(const QUrl& location);
 	void onDescription(QNetworkReply* reply, const QUrl& location);
+	//! A candidate failed validation. Keep searching while the window is open or another fetch is still out;
+	//! otherwise report the failure (new-p12-182).
+	void onCandidateRejected(const QString& message);
 	void addMapping(quint32 lease);
 	void onAdded(QNetworkReply* reply, quint32 lease);
 	void onExternalAddress(QNetworkReply* reply);
 	QNetworkReply* soap(const QString& action, const SoapArgs& args);
 	void finish(bool ok, const QString& message);
+	bool tryDecide();  //!< claim the attempt's single outcome; false once it is decided (new-p12-182)
 
 	QUdpSocket* m_ssdp;
 	QTimer* m_searchTimer;
@@ -156,6 +162,10 @@ private:
 	bool m_mapped = false;
 	bool m_active = false;  //!< true from map() until unmap(): the newest attempt owns the router's entry for its port
 	quint64 m_generation = 0;  //!< bumped by map() and unmap(); a callback from an older generation is ignored
+	QList<QUrl> m_triedLocations;  //!< SSDP locations already fetched this search: a repeat answer is not fetched again (new-p12-182)
+	QString m_searchFailure;  //!< the last candidate rejection while searching; reported if the window closes with nothing valid (new-p12-182)
+	int m_candidatesInFlight = 0;  //!< description fetches started while searching that have not answered yet (new-p12-182)
+	bool m_decided = false;  //!< the attempt is won or lost: later description replies for it are ignored (new-p12-182)
 	MappingResult m_result;
 };
 

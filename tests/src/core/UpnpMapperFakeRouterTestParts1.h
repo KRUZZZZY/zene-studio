@@ -127,6 +127,22 @@ void UpnpMapperFakeRouterTest::aDeviceThatIsNotAGatewayAndAnUnreadableDescriptio
 	}
 	QCOMPARE(m_router.count("AddPortMapping"), 0);
 }
+void UpnpMapperFakeRouterTest::aBadFirstCandidateDoesNotPreventFindingAWorkingGateway() {
+	// cluster new-p12-182: the mapper used to stop searching at the first acceptable SSDP URL and fail the
+	// whole mapping when that description was invalid, ignoring a working gateway that answered right after.
+	m_router.mode = Mode::BadThenGood;
+	UpnpMapper mapper;
+	const MappingResult result = map(mapper, 41747, 3600);
+	QVERIFY2(result.ok, qPrintable(result.message));
+	QCOMPARE(result.method, QStringLiteral("upnp"));
+	QCOMPARE(result.externalPort, quint16(41747));
+	QCOMPARE(m_router.count("GET /brokenDesc.xml"), 1);
+	QCOMPARE(m_router.count("GET /rootDesc.xml"), 1);
+	QCOMPARE(m_router.count("AddPortMapping"), 1);
+	QVERIFY2(m_router.last("AddPortMapping").requestLine.startsWith("POST /ctl/IPConn"), qPrintable(m_router.last("AddPortMapping").requestLine));
+	mapper.unmap();
+	QTRY_COMPARE_WITH_TIMEOUT(m_router.count("DeletePortMapping"), 1, 5000);
+}
 void UpnpMapperFakeRouterTest::aWanServiceWithoutControlUrlIsRefusedAndNeverTalkedTo() {
 	// cluster new-p9-362: with no <controlURL> the empty relative URL resolved to rootDesc.xml, so the mapper
 	// posted AddPortMapping to the description and reported a mapping that the router never made.
