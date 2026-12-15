@@ -64,6 +64,41 @@ static void JackMidiShutdown(void *arg)
 	QMessageBox::information(gui::getGUI()->mainWindow(), msg_short, msg_long);
 }
 
+namespace
+{
+
+#ifdef LMMS_TESTING
+// cluster new-p9-275: the seam behind usePortStandInForNextConstruction() below. A test cannot
+// make jack_port_register() fail on demand - the host may run a JACK server - so it supplies the
+// ports the constructor is to treat as registered.
+jack_port_t* g_standInInput = nullptr;
+jack_port_t* g_standInOutput = nullptr;
+AudioJack* g_standInAudioJack = nullptr;
+bool g_standInPending = false;
+void (*g_publicationProbe)( void*, jack_port_t*, jack_port_t* ) = nullptr;
+void* g_publicationProbeContext = nullptr;
+#endif
+
+//! True when a test installed a construction stand-in; consumes it and hands its parts back.
+bool takeConstructionStandIn( jack_port_t*& input, jack_port_t*& output, AudioJack*& audioJack )
+{
+#ifdef LMMS_TESTING
+	if( !g_standInPending ) { return false; }
+	g_standInPending = false;
+	input = g_standInInput;
+	output = g_standInOutput;
+	audioJack = g_standInAudioJack;
+	return true;
+#else
+	(void)input;
+	(void)output;
+	(void)audioJack;
+	return false;
+#endif
+}
+
+} // namespace
+
 MidiJack::MidiJack() :
 	MidiClientRaw(),
 	m_jackClient( nullptr ),
@@ -77,12 +112,15 @@ MidiJack::MidiJack() :
 	// so that we can also process during the callback
 
 	m_jackAudio = dynamic_cast<AudioJack*>(Engine::audioEngine()->audioDev());
-	if( m_jackAudio )
+
+	jack_port_t* standInInput = nullptr;
+	jack_port_t* standInOutput = nullptr;
+	AudioJack* standInAudioJack = nullptr;
+	const bool hasStandIn = takeConstructionStandIn( standInInput, standInOutput, standInAudioJack );
+	if( standInAudioJack != nullptr ) { m_jackAudio = standInAudioJack; }
+
+	if( !hasStandIn && m_jackAudio == nullptr )
 	{
-		// if a jack connection has been created for audio we use that
-		m_jackAudio->addMidiClient(this);
-	}else{
-		m_jackAudio = nullptr;
 		m_jackClient = jack_client_open(probeDevice().toLatin1().data(),
 										JackNoStartServer, nullptr);
 
@@ -95,7 +133,15 @@ MidiJack::MidiJack() :
 		}
 	}
 
-	if(jackClient())
+	if( hasStandIn )
+	{
+		// cluster new-p9-275: stand-ins take the place of what the registrations below return,
+		// at the same point in this constructor - which is what the publication order is held
+		// against - but without a client, so a test needs no JACK server.
+		m_output_port = standInOutput;
+		m_input_port = standInInput;
+	}
+	else if( jackClient() )
 	{
 		// 0.5.0 (engine audit E25): MIDI out - the messages processOutEvent() queues are
 		// written to this port by JackMidiWrite() in the JACK process callback.
@@ -113,7 +159,43 @@ MidiJack::MidiJack() :
 			start( QThread::LowPriority );
 		}
 	}
+
+	// cluster new-p9-275: last, so AudioJack's process callback cannot reach a port that is not
+	// there yet. The destructor has always had the matching order - removeMidiClient() first,
+	// then unregister.
+	publishToAudioJack();
 }
+
+void MidiJack::publishToAudioJack()
+{
+#ifdef LMMS_TESTING
+	if( g_publicationProbe != nullptr )
+	{
+		g_publicationProbe( g_publicationProbeContext, m_input_port, m_output_port );
+	}
+#endif
+	if( m_jackAudio != nullptr )
+	{
+		// if a jack connection has been created for audio we use that
+		m_jackAudio->addMidiClient( this );
+	}
+}
+
+#ifdef LMMS_TESTING
+void MidiJack::useStandInForNextConstruction( jack_port_t* input, jack_port_t* output, AudioJack* audioJack )
+{
+	g_standInInput = input;
+	g_standInOutput = output;
+	g_standInAudioJack = audioJack;
+	g_standInPending = true;
+}
+
+void MidiJack::setPublicationProbeForTesting( void (*probe)( void*, jack_port_t*, jack_port_t* ), void* context )
+{
+	g_publicationProbe = probe;
+	g_publicationProbeContext = context;
+}
+#endif
 
 MidiJack::~MidiJack()
 {
@@ -184,6 +266,10 @@ void MidiJack::JackMidiRead(jack_nframes_t nframes)
 {
 	const MidiInputGate::Scope dispatch(m_inputGate);
 	if (!dispatch) { return; }
+	// cluster new-p9-275: never hand JACK a port we do not have. AudioJack's process callback
+	// reaches this from the moment the client is published, and jack_port_register() can fail,
+	// so there may be no input port. This runs on the realtime thread: one compare, no lock.
+	if (m_input_port == nullptr) { return; }
 #ifdef LMMS_TESTING
 	m_inputReadsForTesting.fetch_add(1);
 #endif
