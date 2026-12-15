@@ -113,20 +113,54 @@ changes, captured after the flush that deleted it before the fix.
 
 ## Self-check
 
-- Reproducible bug with evidence: RED run above fails at exactly the reported
-  mechanism (`test-10-revert-red.log`, EXIT=8) and passes with the fix
-  (EXIT=0); the same assertion also failed in the first MainWindowTest
-  placement (`test-1-red.log`).
-- Fix at the cause, complete: single handler change at
+- Regression test fails without the fix, passes with it (exit codes): with the
+  product patch reverted (`git apply -R logs/fix.patch`, EXIT=0, build EXIT=0)
+  the ctest run failed, EXIT=8, at
+  `'surviving != nullptr' (reopening before the deferred delete left no visible
+  Settings dialog)` (`test-10-revert-red.log`, Totals 2 passed, 1 failed);
+  with the patch re-applied (EXIT=0, build EXIT=0) the same ctest passed,
+  EXIT=0 (`test-11-reapply-green.log`). The same assertion also failed in the
+  first MainWindowTest placement (`test-1-red.log`, EXIT=8).
+- Deterministic, no wall-clock timing/sleeps/races: the seam is the explicit
+  event-queue flush. The test runs `close()` then the second `window.settings`
+  with no `processEvents`/`sendPostedEvents` in between (asserting the guard
+  is still non-null), then flushes with
+  `sendPostedEvents(nullptr, QEvent::DeferredDelete)` - modelled on
+  `CrossfadeEditorTest::reopeningBeforeDeferredDeleteCreatesNewEditor`
+  (`tests/src/gui/CrossfadeEditorTest.cpp:207-224`). No timers, sleeps or
+  injected timestamps are involved; timing cannot change the outcome.
+- Fix at the cause and complete: single handler change at
   `src/gui/ControlCommandsShell.cpp:145-155`; both callers (Edit > Settings
-  menu via `MainWindow::showSettingsDialog`, and the control socket) funnel
-  into it. No new control command added, so no snapshot/canary movement.
-- No collateral damage: no project/config/undo format touched; normal
-  reuse-while-open and delete-on-close behaviour unchanged and covered by the
-  untouched `MainWindowTest` (EXIT=0). Realtime/audio threads untouched (GUI
-  handler only); undo untouched (journalling toggle behaviour preserved and
-  asserted). Local TSan does not run on this box (per brief); the change is
+  menu via `MainWindow::showSettingsDialog` at `src/gui/MainWindow.cpp:1359-1364`,
+  and the control socket) funnel into it, so fixing the handler covers both.
+  No new control command added, so no snapshot/canary movement.
+- No collateral damage: no project/config/undo format touched and no limit or
+  check added (the flush is a no-op when no deletion is queued, so legitimate
+  reuse-while-open is unchanged); normal reuse and delete-on-close behaviour
+  unchanged and covered by the untouched `MainWindowTest` (EXIT=0) and by the
+  new test's own close/flush assertions. Realtime/audio threads untouched
+  (GUI handler only); undo untouched (journalling toggle behaviour preserved
+  and asserted). Local TSan does not run on this box (per brief); the change is
   GUI-thread event-queue flushing only, no new cross-thread state.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable - verdict is FIXED (REAL bug,
+  reproduced above on this branch before the fix).
+- Sibling commands (submit_check ASK list): this commit's product diff touches
+  only the `window.settings` handler body in
+  `src/gui/ControlCommandsShell.cpp` (plus two includes); the `static
+  QPointer<gui::SetupDialog>` at `:144` is local to that handler's lambda, so
+  no sibling command can share or be affected by it. In the same file:
+  `app.about` (`:170-187`) constructs a fresh dialog per invocation and holds
+  no static pointer, so the queued-delete reuse pattern cannot occur;
+  `app.online_help` (`:189-209`) opens a browser URL and holds no dialog.
+  The remaining listed commands - `app.ask`, `app.help`, `app.task_cancel`,
+  `app.tasks`, `app.tour`, `app.tours`, `app.update_check_get`,
+  `app.update_check_run`, `app.update_check_set`, `app.version`,
+  `app.whats_new` - are registered outside this file, their code is untouched
+  by this diff, and none shares state with the settings handler (no helper,
+  schema or shared variable was changed), so each stays consistent by
+  construction. The other `WA_DeleteOnClose` handlers in this file
+  (command palette `:226`, shortcuts `:249`, panels `:273-396`) likewise
+  construct a fresh dialog per invocation with no static reuse.
 - Registration: new test file added to `tests/CMakeLists.txt`,
   `tests/all-sources.txt` (sorted position) and `tests/fork-sources.txt`
   (ends with newline); gates PASS (`gates-3.log`).
