@@ -456,6 +456,42 @@ private slots:
 		QVERIFY(GuidedTour::start(QStringLiteral("no-such-tour"), &window, &error) == nullptr);
 	}
 
+	//! new-p21-181: starting a tour replaces the running one at once. The old tour cannot
+	//! wait for the event loop's deferred deletion: until then its event filters and
+	//! scrollbar connections stay live and a second overlay coexists with the new one.
+	//! No processEvents between the starts, so only a synchronous replacement passes.
+	//! A failed start (no such tour) leaves the running tour untouched.
+	void aSecondTourReplacesTheFirstSynchronously()
+	{
+		QWidget window;
+		window.resize(800, 600);
+		// Visible step-0 targets, so showStep does not toggle the real shell's panels.
+		for (const QString& target : {QStringLiteral("shellPanel_browser"), QStringLiteral("shellPanel_mixer"),
+			 QStringLiteral("shellPanel_arranger")})
+		{
+			auto* widget = new QWidget(&window);
+			widget->setObjectName(target);
+			widget->setGeometry(10, 10, 100, 100);
+			widget->show();
+		}
+		window.show();
+		QString error;
+		GuidedTour* current = GuidedTour::start(QStringLiteral("first-beat"), &window, &error);
+		QVERIFY2(current != nullptr, qPrintable(error));
+		QVERIFY(GuidedTour::start(QStringLiteral("no-such-tour"), &window, &error) == nullptr);
+		QCOMPARE(window.findChildren<GuidedTour*>().size(), 1);
+		for (const QString& name : {QStringLiteral("mixing"), QStringLiteral("recording")})
+		{
+			QPointer<GuidedTour> previous = current;
+			current = GuidedTour::start(name, &window, &error);
+			QVERIFY2(current != nullptr, qPrintable(error));
+			QVERIFY2(previous.isNull(), "the replaced tour was still alive after start() returned without the event loop running");
+			QCOMPARE(window.findChildren<GuidedTour*>().size(), 1);
+		}
+		QVERIFY(saveTourShot(window));
+		delete current;
+	}
+
 	void aMalformedTourIsNotListedOrStarted()
 	{
 		// The tours folder holds one usable tour and two that would show nothing: one whose step has no
@@ -917,6 +953,14 @@ private:
 		else { dialog->close(); }
 	}
 #endif
+
+	//! Grab @a window, the standing tour's overlay included, to $ZENE_TOUR_REPLACED_SHOT when set:
+	//! evidence for the replacement, written only when a driver asks for it.
+	bool saveTourShot(QWidget& window) const
+	{
+		const QString path = qEnvironmentVariable("ZENE_TOUR_REPLACED_SHOT");
+		return path.isEmpty() || window.grab().save(path, "PNG");
+	}
 
 	//! The manual tab's browser (@c HelpCenter holds the manual and the command reference).
 	QTextBrowser* manualBrowser(HelpCenter& centre)
