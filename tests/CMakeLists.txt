@@ -1825,6 +1825,9 @@ src/core/ControlPathRulesTest.cpp
 	# project.save_version on a project whose version number cannot be advanced: the command
 	# must refuse at once and leave the file it cannot replace alone.
 	src/gui/ControlCommandsSaveVersionTest.cpp
+	# cluster new-p9-79: window.settings reopened while the previous dialog is queued for
+	# deferred deletion must survive the flush as a fresh visible dialog.
+	src/gui/SettingsDialogReopenTest.cpp
 	# A MIDI-driven control's menu: soft takeover and LED feedback through controller.*.
 	src/gui/MidiControllerMenuTest.cpp
 	# Edit > Controller Templates over a throwaway working directory.
@@ -5169,6 +5172,7 @@ set_tests_properties(VisibilitySetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFO
 set_tests_properties(CaptureMidiMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ProjectContainerSaveAsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControlCommandsSaveVersionTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(SettingsDialogReopenTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiControllerMenuTest LfoControllerUserWaveTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControllerTemplateMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackRenderMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
