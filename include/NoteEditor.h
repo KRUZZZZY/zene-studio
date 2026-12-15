@@ -256,6 +256,9 @@ private:
 	//! and a held audition key is released on the instrument it sounds on.
 	void cancelGestures();
 	void fitIfPending();
+	//! Refresh the toolbar's clip title: the clip's name, elided in the middle to the label's
+	//! current width (new-p17-116), with the whole name and its track in the tooltip.
+	void showClipTitle();
 	//! gui-1211: the canvas retries the deferred fit from its own resize, when layout gives it
 	//! a usable size after this editor's resize check ran (the canvas is sized after its parent).
 	friend class NoteCanvas;

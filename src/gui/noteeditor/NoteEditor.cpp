@@ -72,17 +72,6 @@ int visibleRows(const NoteGrid& grid)
 	return std::max(0, last - first + 1);
 }
 
-//! The header's title: the clip's name, elided in the middle to the label's width, with the
-//! whole name and its track in the tooltip.
-void showClipTitle(QLabel* label, const MidiClip* clip)
-{
-	const QString name = clip == nullptr ? NoteEditor::tr("No clip")
-		: clip->name().isEmpty() ? NoteEditor::tr("Untitled clip") : clip->name();
-	const Track* track = clip != nullptr ? clip->getTrack() : nullptr;
-	label->setText(label->fontMetrics().elidedText(name, Qt::ElideMiddle, label->maximumWidth()));
-	label->setToolTip(track != nullptr ? NoteEditor::tr("%1 (track %2)").arg(name, track->name()) : name);
-}
-
 } // namespace
 
 NoteEditor::NoteEditor(QWidget* parent)
@@ -275,7 +264,7 @@ void NoteEditor::refresh()
 		m_state.grid.setFold(NoteFold::Drums);
 	}
 	if (previousFold != m_state.grid.fold()) { setFold(m_state.grid.fold()); }
-	showClipTitle(m_clipLabel, m_state.clip);  // a rename is a dataChanged too
+	showClipTitle();  // a rename is a dataChanged too
 	m_canvas->clipChanged();
 	emit stateChanged();
 }
