@@ -4615,3 +4615,8 @@ tests/src/gui/LedCheckBoxColorTest.cpp
 tests/src/gui/LedCheckBoxColorCaptureTest.cpp
 # cluster new-p16-52 (2026-12): a DAWproject mixer channel's submix role is restored on import.
 tests/src/core/DawProjectMixerRoleImportTest.cpp
+# cluster new-p20-71: Reverse Notes / both Split tools / Clear on a linked clip are ONE undo step over
+# the whole link group (docs/LINKED-CLIPS.md, "the rules" 4); the peer state the mirror writes is
+# captured with the edited clip instead of in a second step.
+tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p20-71.md
