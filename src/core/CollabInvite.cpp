@@ -38,6 +38,7 @@ constexpr char Alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 constexpr char Prefix[] = "ZENE1-";
 constexpr quint8 Version = 1;
 constexpr quint8 Ipv6Flag = 0x80;
+constexpr quint8 ScopeFlag = 0x04;  //!< Bit 2: an IPv6 scope ID trails the key (previously unused).
 constexpr int ChecksumBytes = 4;
 
 QByteArray checksumOf(const QByteArray& body)
@@ -90,7 +91,13 @@ bool readBody(const QByteArray& body, Invite* out, QString* error)
 {
 	const auto flags = static_cast<quint8>(body.at(1));
 	const int addressLength = (flags & Ipv6Flag) ? 16 : 4;
-	if (body.size() != 2 + addressLength + 2 + InviteKeyBytes)
+	const bool scoped = (flags & ScopeFlag) != 0;
+	const int fixedLength = 2 + addressLength + 2 + InviteKeyBytes;
+	// A scoped invite carries its scope as the trailing bytes after the key; the flag is IPv6-only
+	// and a scope must be non-empty, so a scoped body is longer than the fixed part. An unscoped
+	// body is exactly the original v1 form, so invites shared before scopes were carried still decode.
+	const bool lengthOk = scoped ? ((flags & Ipv6Flag) != 0 && body.size() > fixedLength) : body.size() == fixedLength;
+	if (!lengthOk)
 	{
 		*error = QStringLiteral("this invite has the wrong length; copy it again, whole");
 		return false;
@@ -108,8 +115,9 @@ bool readBody(const QByteArray& body, Invite* out, QString* error)
 		return false;
 	}
 	out->address = addressFrom(body.mid(2, addressLength));
+	if (scoped) { out->address.setScopeId(QString::fromUtf8(body.mid(fixedLength))); }
 	out->port = decodedPort;
-	out->key = body.right(InviteKeyBytes);
+	out->key = body.mid(2 + addressLength + 2, InviteKeyBytes);
 	return true;
 }
 
@@ -167,13 +175,20 @@ QString Invite::encode() const
 {
 	bool v6 = false;
 	const QByteArray addr = addressBytes(address, &v6);
+	// The scope ID is part of the address (a fe80::/10 address is unreachable without it),
+	// so it must be carried, not dropped: an interface name or index as UTF-8 after the key.
+	const QByteArray scope = v6 ? address.scopeId().toUtf8() : QByteArray();
+	quint8 flags = static_cast<quint8>(role);
+	if (v6) { flags |= Ipv6Flag; }
+	if (!scope.isEmpty()) { flags |= ScopeFlag; }
 	QByteArray body;
 	body.append(static_cast<char>(Version));
-	body.append(static_cast<char>(static_cast<quint8>(role) | (v6 ? Ipv6Flag : 0)));
+	body.append(static_cast<char>(flags));
 	body.append(addr);
 	body.append(static_cast<char>(port >> 8));
 	body.append(static_cast<char>(port & 0xff));
 	body.append(key.left(InviteKeyBytes));
+	body.append(scope);
 	return QLatin1String(Prefix) + base32Encode(body + checksumOf(body));
 }
 

@@ -268,6 +268,27 @@ private slots:
 		QVERIFY(randomInviteKey() != randomInviteKey());
 	}
 
+	//! A scoped IPv6 (link-local) invite must keep its scope: without it the address
+	//! is unreachable, because Qt requires a scope ID for fe80::/10 connections.
+	void inviteRoundTripPreservesIPv6Scope()
+	{
+		Invite invite;
+		invite.address = QHostAddress(QStringLiteral("fe80::1%eth0"));
+		QCOMPARE(invite.address.scopeId(), QStringLiteral("eth0"));
+		invite.port = 41740;
+		invite.role = CollabRole::Viewer;
+		invite.key = QByteArray(InviteKeyBytes, 'k');
+		Invite back;
+		QString error;
+		QVERIFY2(Invite::decode(invite.encode(), &back, &error), qPrintable(error));
+		QCOMPARE(back.address.scopeId(), invite.address.scopeId());
+		QCOMPARE(back.address, invite.address);
+		QVERIFY2(back.address.toString().contains(QStringLiteral("%eth0")), qPrintable(back.address.toString()));
+		QCOMPARE(back.port, invite.port);
+		QCOMPARE(back.role, invite.role);
+		QCOMPARE(back.key, invite.key);
+	}
+
 	//! A missing LAN address must not produce an invite another machine cannot reach.
 	void lanInviteRequiresDetectedAddress()
 	{
