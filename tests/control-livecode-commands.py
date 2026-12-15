@@ -385,6 +385,34 @@ def check_refusals_are_typed(session, recorder):
                    "before=%r after=%r" % (before, after))
 
 
+def check_an_empty_id_cannot_become_a_schedule(session, recorder):
+    """An explicit empty id must never reach the clock (cluster new-p16-12-port).
+
+    `livecode.unschedule` refuses an empty id, so an entry SCHEDULED under one
+    could never be taken off by the surface - it would stay armed with nothing
+    able to address it. ScriptClock::setSchedule's empty-id refusal is what
+    keeps the two consistent; this is its transcript, and it fails if that
+    guard ever goes away: the schedule call would answer ok, the clock would
+    hold an id-less entry, and unschedule would still refuse to remove it.
+    """
+    before = schedule_shape(clock_state(session))
+    refused = session.typed_error("livecode.schedule", {"id": "", "source": "return 1"})
+    message = str(refused.get("message") or "")
+    recorder.check("livecode.schedule refuses an explicit empty id as invalid_args",
+                   refused.get("kind") == "invalid_args" and "empty" in message,
+                   "kind=%r message=%r" % (refused.get("kind"), message))
+    after = schedule_shape(clock_state(session))
+    recorder.check("the refused empty id left no schedule on the clock", after == before,
+                   "before=%r after=%r" % (before, after))
+    # The other half of the finding: the surface cannot address an empty id, so
+    # an entry carrying one would be unremovable. Nothing here carries one.
+    unaddressable = session.typed_error("livecode.unschedule", {"id": ""})
+    empty_ids = [one.get("id") for one in schedule_shape(clock_state(session)) if one.get("id") == ""]
+    recorder.check("unschedule's empty-id refusal has no schedule to strand",
+                   unaddressable.get("kind") == "invalid_args" and not empty_ids,
+                   "kind=%r empty ids on the clock=%r" % (unaddressable.get("kind"), empty_ids))
+
+
 def livecode_records(session):
     """This group's A16 records, oldest first."""
     transactions = session.result("control.transactions").get("transactions") or []
@@ -576,6 +604,7 @@ def run_checks(session, instance, recorder, script_path):
     check_transport_edges(session, recorder)
     check_overrun_hits_the_bound(session, recorder, bars_before)
     check_refusals_are_typed(session, recorder)
+    check_an_empty_id_cannot_become_a_schedule(session, recorder)
     check_transactions_and_undo(session, recorder)
     check_live_edit_replaces_in_place(session, recorder)
     check_path_refusals_quote_the_file_size(session, instance, recorder)
