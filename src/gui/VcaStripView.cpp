@@ -158,14 +158,16 @@ void VcaStripView::fillMenu(QMenu* menu)
 
 void VcaStripView::contextMenuEvent(QContextMenuEvent* event)
 {
-	// The menu is the strip's child (its actions connect with `this` as receiver), but
 	// exec() runs a nested event loop: a strip destroyed meanwhile (its group removed,
-	// or MixerView's refresh deleting it) deletes its child menu, so the menu is a heap
-	// object held by a QPointer, never a stack object destroyed a second time.
-	QPointer<QMenu> owned = new QMenu(this);
+	// or MixerView's refresh deleting it) must not take the open menu down with it.
+	// The menu is parentless and held by a QPointer; the strip's destroyed signal closes
+	// it so exec() unwinds, and the menu is deleted after exec only if still alive.
+	// Actions connect with `this` as receiver, so they auto-disconnect with the strip.
+	QPointer<QMenu> owned = new QMenu();
 	fillMenu(owned.data());
+	connect(this, &QObject::destroyed, owned.data(), &QMenu::close);
 	owned->exec(event->globalPos());
-	delete owned.data();  // null when the strip (and so the menu) went away while the menu ran
+	delete owned.data();  // null if the menu was already deleted while exec ran
 }
 
 
