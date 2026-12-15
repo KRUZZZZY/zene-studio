@@ -258,6 +258,19 @@ public:
 	//! Record a journal edit whose asynchronous command completed after invoke() returned.
 	void recordCompletedEdit(const QString& commandId, const QJsonObject& args, const QJsonObject& before,
 		const QJsonObject& report, quint64 step);
+	/*! An ASYNCHRONOUS command's journal step arrived after its record was written
+	 *  (`mastering.run` answers with an ACK and pushes the run's ACTION checkpoint when the
+	 *  render child finishes). The record that declared `applies: "journal_later"` and had no
+	 *  step takes \a step, and becomes the NEWEST record: the step it describes is the
+	 *  journal's top, and control.undo reads the newest record to decide which step it is
+	 *  unwinding - a record left below a command that ran in the meantime makes control.undo
+	 *  report the run's own step as an "unrecorded edit" (cluster 3052).
+	 *
+	 *  False when no such deferred record for \a commandId is retained (nothing to adopt), or
+	 *  \a step is 0 (the command left no step after all): a record whose step never arrived
+	 *  keeps the honest shape the ACK gave it.
+	 */
+	bool adoptDeferredStep(const QString& commandId, quint64 step);
 	QJsonArray transactions() const;
 
 	//! The coalescing window in force, milliseconds (0 = grouping disabled),
@@ -488,8 +501,11 @@ LMMS_EXPORT void registerTelemetryCommands(ControlRegistry& registry);
  *  telemetry.consent via the dynamic property "controlCommand") and that
  *  command's registry handler. SPEC A11: one action, one implementation.
  *
- *  Refuses, typed, in an unattended run (include/UnattendedRun.h): the screen
- *  is modal, and a dialog nobody can answer is a hang, not a consent.
+ *  Refuses, typed, only where no person can answer it: a platform with no
+ *  display ("requires: display", include/UnattendedRun.h). An agent instance
+ *  (--control-socket) on a visible display must open it from the menu - the
+ *  person clicked - while socket callers are refused in the registry
+ *  (`requires: human`) before this handler runs, so consent stays a human act.
  */
 LMMS_EXPORT ControlResult openTelemetryConsentScreen();
 

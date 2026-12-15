@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-01T14:55:28Z",
+  "captured_at": "2026-12-12T06:39:46Z",
   "commands": [
     {
       "args_schema": {
@@ -3803,7 +3803,7 @@
             "type": "string"
           },
           "min_pitch_classes": {
-            "maximum": 13,
+            "maximum": 12,
             "minimum": 1,
             "type": "integer"
           },
@@ -3866,7 +3866,7 @@
             "type": "object"
           },
           "min_pitch_classes": {
-            "maximum": 13,
+            "maximum": 12,
             "minimum": 1,
             "type": "integer"
           },
@@ -3894,7 +3894,7 @@
             "type": "string"
           },
           "min_pitch_classes": {
-            "maximum": 13,
+            "maximum": 12,
             "minimum": 1,
             "type": "integer"
           },
@@ -4164,7 +4164,7 @@
         ],
         "type": "object"
       },
-      "description": "GENERATE a named progression into a MIDI clip as notes. The walk and the key are the pre-existing vocabulary's: each step of the progression is the chord on that SCALE DEGREE, built by stacking the scale's own tones in thirds and named by this engine's chord table (a stack the table cannot name comes back with an empty 'chord' and is still written). 'pattern' is block, arpeggio_up, arpeggio_down or broken; 'step_ticks' is how long each chord lasts (default one 4/4 bar); 'steps' defaults to one pass of the walk. SEEDED AND REPEATABLE: 'variation' (0..1, default 0) opens the draws - each chord's voicing, its position and its velocity - and every draw is a pure function of 'seed' and that chord's own identity, so the same request reproduces the same take note for note and a different seed gives a different one. With 'variation' 0 nothing is drawn and the seed decides nothing. Reversible through the ProjectJournal (MidiClip checkpoint).",
+      "description": "GENERATE a named progression into a MIDI clip as notes. The walk and the key are the pre-existing vocabulary's: each step of the progression is the chord on that SCALE DEGREE, built by stacking the scale's own tones in thirds and named by this engine's chord table (a stack the table cannot name comes back with an empty 'chord' and is still written). 'pattern' is block, arpeggio_up, arpeggio_down or broken; 'step_ticks' is how long each chord lasts (default one 4/4 bar); 'steps' defaults to one pass of the walk. SEEDED AND REPEATABLE: 'variation' (0..1, default 0) opens the draws - each chord's voicing, its position and its velocity - and every draw is a pure function of 'seed' and that chord's own identity, so the same request reproduces the same take note for note and a different seed usually gives a different one - but uniqueness is NOT guaranteed, because the draws' space is finite (a one-chord, one-tick take at a small 'variation' has three outcomes). With 'variation' 0 nothing is drawn and the seed decides nothing. Reversible through the ProjectJournal (MidiClip checkpoint).",
       "group": "chord",
       "id": "chord.progression_generate",
       "mutating": true,
@@ -7800,7 +7800,7 @@
         ],
         "type": "object"
       },
-      "description": "comp.select on several tracks at once - 'tracks', or the edit set of VCA group 'group' (a kit recorded across tracks): lane 'lane' supplies [begin, end) on every one, slipped 'srcpos'. Refused, with nothing changed, when any track cannot take it. One undo step for all of them.",
+      "description": "comp.select on several tracks at once - 'tracks', or the edit set of VCA group 'group', never both (a kit recorded across tracks): lane 'lane' supplies [begin, end) on every one, slipped 'srcpos'. Refused, with nothing changed, when any track cannot take it. One undo step for all of them.",
       "group": "comp",
       "id": "comp.select_group",
       "mutating": true,
@@ -7915,18 +7915,21 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "record": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "steps": {
             "maximum": 1000,
             "minimum": -1000,
             "type": "integer"
           }
         },
-        "required": [
-          "steps"
-        ],
+        "required": [],
         "type": "object"
       },
-      "description": "Walk the undo history several steps at once: 'steps' negative undoes that many, positive redoes them - control.undo / control.redo run in turn, so an irreversible command stops the walk where it stands ('stopped' says why) and a coalesced run is one step. 'steps' in the reply is how far it went.",
+      "description": "Walk the undo history several steps at once: 'steps' negative undoes that many, positive redoes them - control.undo / control.redo run in turn, so an irreversible command stops the walk where it stands ('stopped' says why) and a coalesced run is one step. 'steps' in the reply is how far it went. 'record' names a ROW of control.transactions instead (0 = the newest, the order the Undo History panel lists): the walk goes down to that row, undoing a process record on the way (script.set_memory_budget, control.set_undo_depth) by its recorded inverse and passing it, so the project edit underneath is reached; the reply puts the rows walked in 'steps' and the row in 'record'. An irreversible row still stops the walk, typed.",
       "group": "control",
       "id": "control.history_jump",
       "mutating": false,
@@ -8530,7 +8533,7 @@
         ],
         "type": "object"
       },
-      "description": "Start a Lua control-surface script ('path', an absolute .lua file) under 'name', bound to the MIDI client's 'input' and 'output' ports (midi.device_list / surface.mcu_ports names). Each event from the input calls the script's on_midi(event) - event.type (note_on, note_off, cc, pitch_bend, ...), channel 1..16, key/velocity or controller/value - and the script runs registered commands with zene.command(id, args) and sends feedback to the output with surface.send_cc(channel, cc, value) and surface.send_note(channel, key, velocity). Sandboxed (no files, no OS), 1,000,000 Lua instructions per call, 8 MiB of Lua memory; 8 errors in a row stop it, and a lost input or output port is reported and re-bound when it returns. Replaces a running script of that name. Device state: not recorded, not saved.",
+      "description": "Start a Lua control-surface script ('path', a .lua file - absolute or relative to the entry working directory) under 'name', bound to the MIDI client's 'input' and 'output' ports (midi.device_list / surface.mcu_ports names). Each event from the input calls the script's on_midi(event) - event.type (note_on, note_off, cc, pitch_bend, ...), channel 1..16, key/velocity or controller/value - and the script runs registered commands with zene.command(id, args) and sends feedback to the output with surface.send_cc(channel, cc, value) and surface.send_note(channel, key, velocity). Sandboxed (no files, no OS), 1,000,000 Lua instructions per call, 8 MiB of Lua memory; 8 errors in a row stop it, and a lost input or output port is reported and re-bound when it returns. Replaces a running script of that name. Device state: not recorded, not saved.",
       "group": "controller",
       "id": "controller.script_start",
       "mutating": false,
@@ -9037,7 +9040,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The crash reporter's state: whether it is installed, where its report directory is, every report it holds (path, existence, size, last-written time), whether a report is still pending an offer, whether the offered sentinel is present, whether a session marker says the previous run exited uncleanly, its two hard bounds, and the upload policy. Read-only, and it answers in every configuration.",
+      "description": "The crash reporter's state: whether it is installed, where its report directory is, every report it holds (path, existence, size, last-written time, and the crash context read from the file: signal, thread_id, fault_address, program_counter, frames with their module attribution, the module rows, version, platform and project), whether a report is still pending an offer, whether the offered sentinel is present, whether a session marker says the previous run exited uncleanly, its two hard bounds, and the upload policy. Read-only, and it answers in every configuration.",
       "group": "crash",
       "id": "crash.list_reports",
       "mutating": false,
@@ -10031,6 +10034,9 @@
           },
           "src_quality_choices": {
             "type": "array"
+          },
+          "src_quality_staged": {
+            "type": "string"
           }
         },
         "required": [],
@@ -10353,6 +10359,9 @@
           },
           "src_quality_choices": {
             "type": "array"
+          },
+          "src_quality_staged": {
+            "type": "string"
           }
         },
         "required": [],
@@ -10400,6 +10409,9 @@
           },
           "src_quality_choices": {
             "type": "array"
+          },
+          "src_quality_staged": {
+            "type": "string"
           }
         },
         "required": [],
@@ -10447,6 +10459,59 @@
           },
           "src_quality_choices": {
             "type": "array"
+          },
+          "src_quality_staged": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "src_quality": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "src_quality"
+        ],
+        "type": "object"
+      },
+      "description": "Remember the Resampling choice for the next export WITHOUT applying it: 'linear', 'sinc_fastest', 'sinc_medium' or 'sinc_best'. This is what the export dialog's Resampling combo runs. Unlike export.set_src_quality it does not reconfigure the engine's retained sample-rate converters (the whole realtime voice pool); it only stores the choice, reported as `src_quality_staged` by export.get_settings. The dialog hands the staged value to its render, which applies it for the render's lifetime and puts the previous converter selection back when it ends, so a Sinc-best choice is not left resident after the export.",
+      "group": "export",
+      "id": "export.stage_src_quality",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "dither": {
+            "type": "boolean"
+          },
+          "dither_mode": {
+            "type": "string"
+          },
+          "dither_mode_choices": {
+            "type": "array"
+          },
+          "loudness_report": {
+            "type": "boolean"
+          },
+          "previous": {
+            "type": "string"
+          },
+          "src_quality": {
+            "type": "string"
+          },
+          "src_quality_choices": {
+            "type": "array"
+          },
+          "src_quality_staged": {
+            "type": "string"
           }
         },
         "required": [],
@@ -10985,6 +11050,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "scope": {
+            "enum": [
+              "clip",
+              "selection"
+            ],
+            "type": "string"
+          },
           "seed": {
             "maximum": 2147483647,
             "minimum": 0,
@@ -11000,7 +11072,7 @@
         ],
         "type": "object"
       },
-      "description": "Apply a named groove to a MIDI clip's notes: each note is snapped to the slot it is nearest to and given that slot's tick and that slot's velocity. 'strength' (0..1, default 1) is how far each note travels toward both, so 0.5 is half the feel and 1 is the groove exactly - at which point a second apply has nothing left to do. 'random_ticks' (0..192, default 0) and 'random_velocity' (0..200, default 0) add a jitter on top of the groove, drawn from each note's own identity and 'seed', so the same call on the same notes reproduces the same take. Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo restores every position and velocity.",
+      "description": "Apply a named groove to a MIDI clip's notes: each note is snapped to the slot it is nearest to and given that slot's tick and that slot's velocity. 'strength' (0..1, default 1) is how far each note travels toward both, so 0.5 is half the feel and 1 is the groove exactly - at which point a second apply has nothing left to do. 'random_ticks' (0..192, default 0) and 'random_velocity' (0..200, default 0) add a jitter on top of the groove, drawn from each note's own identity and 'seed', so the same call on the same notes reproduces the same take. 'scope' ('clip' default, or 'selection') limits the apply to the clip's selected notes. Reversible through the ProjectJournal (MidiClip checkpoint): one control.undo restores every position and velocity.",
       "group": "groove",
       "id": "groove.apply",
       "mutating": true,
@@ -11107,6 +11179,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "clip",
+              "selection"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -11116,7 +11195,7 @@
         ],
         "type": "object"
       },
-      "description": "Capture the feel of a MIDI clip's notes into a NAMED groove: each slot's step becomes the mean timing deviation of the notes that fell in it and their mean velocity. The name is the key - extracting over an existing name replaces that groove. One undoable step (a recorded action checkpoint: the pool is project state the Song's journal checkpoint does not carry).",
+      "description": "Capture the feel of a MIDI clip's notes into a NAMED groove: each slot's step becomes the mean timing deviation of the notes that fell in it and their mean velocity. 'scope' ('clip' default, or 'selection') limits the capture to the clip's selected notes. The name is the key - extracting over an existing name replaces that groove. One undoable step (a recorded action checkpoint: the pool is project state the Song's journal checkpoint does not carry).",
       "group": "groove",
       "id": "groove.extract",
       "mutating": true,
@@ -36371,6 +36450,9 @@
           "member_count": {
             "type": "integer"
           },
+          "member_names": {
+            "type": "array"
+          },
           "members": {
             "type": "array"
           },
@@ -36462,6 +36544,9 @@
           },
           "member_count": {
             "type": "integer"
+          },
+          "member_names": {
+            "type": "array"
           },
           "members": {
             "type": "array"
@@ -36869,6 +36954,9 @@
           "member_count": {
             "type": "integer"
           },
+          "member_names": {
+            "type": "array"
+          },
           "members": {
             "type": "array"
           },
@@ -37008,6 +37096,9 @@
           "member_count": {
             "type": "integer"
           },
+          "member_names": {
+            "type": "array"
+          },
           "members": {
             "type": "array"
           },
@@ -37082,6 +37173,9 @@
           },
           "member_count": {
             "type": "integer"
+          },
+          "member_names": {
+            "type": "array"
           },
           "members": {
             "type": "array"
@@ -37192,6 +37286,9 @@
           "member_count": {
             "type": "integer"
           },
+          "member_names": {
+            "type": "array"
+          },
           "members": {
             "type": "array"
           },
@@ -37289,6 +37386,9 @@
           "member_count": {
             "type": "integer"
           },
+          "member_names": {
+            "type": "array"
+          },
           "members": {
             "type": "array"
           },
@@ -37380,6 +37480,9 @@
           "member_count": {
             "type": "integer"
           },
+          "member_names": {
+            "type": "array"
+          },
           "members": {
             "type": "array"
           },
@@ -37458,6 +37561,9 @@
           "member_count": {
             "type": "integer"
           },
+          "member_names": {
+            "type": "array"
+          },
           "members": {
             "type": "array"
           },
@@ -37529,6 +37635,9 @@
           },
           "member_count": {
             "type": "integer"
+          },
+          "member_names": {
+            "type": "array"
           },
           "members": {
             "type": "array"
@@ -37604,6 +37713,9 @@
           },
           "member_count": {
             "type": "integer"
+          },
+          "member_names": {
+            "type": "array"
           },
           "members": {
             "type": "array"
@@ -38530,7 +38642,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "How the interface looks, from the next start: 'scale' (0.5..3), the one interface zoom - text, icons and controls scale together; an explicit QT_SCALE_FACTOR still wins - 'palette' (dark, high_contrast - text at 7:1 on every surface - or light), 'accessible', accessible mode: larger click targets, strong focus rings, the high-contrast palette and reduced motion, and 'workspace' (standard or touch): the touch workspace holds the launcher's cells, scene and stop buttons to at least 44 x 44 Qt logical pixels at 100% zoom. Kept for older callers: 'font_scale' sets the zoom when 'scale' is not given, and 'density' sets accessible mode (standard off; comfortable or touch on) when 'accessible' is not given - it does not choose the workspace. A field left out keeps its value; none reads them. A preference in the config file; a change is one undo step.",
+      "description": "How the interface looks: 'scale' (0.5..3), the one interface zoom - text, icons and controls scale together; an explicit QT_SCALE_FACTOR still wins - 'palette' (dark, high_contrast - text at 7:1 on every surface - or light), 'accessible', accessible mode: larger click targets, strong focus rings, the high-contrast palette and reduced motion - these three apply from the next start - and 'workspace' (standard or touch), which applies at once, with no restart: the touch workspace holds the launcher's cells, scene and stop buttons to at least 44 x 44 Qt logical pixels at 100% zoom, and the open launcher is re-sized when it changes ('workspace_applies' is \"now\"). Kept for older callers: 'font_scale' sets the zoom when 'scale' is not given, and 'density' sets accessible mode (standard off; comfortable or touch on) when 'accessible' is not given - it does not choose the workspace. A field left out keeps its value; none reads them. A preference in the config file; a change is one undo step.",
       "group": "window",
       "id": "window.appearance",
       "mutating": true,
@@ -39618,7 +39730,7 @@
             "type": "boolean"
           },
           "row_height": {
-            "maximum": 40,
+            "maximum": 64,
             "minimum": 6,
             "type": "integer"
           },
@@ -40664,23 +40776,23 @@
       }
     }
   ],
-  "count": 940,
+  "count": 941,
   "instance": {
-    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181/build/zene",
-    "binary_bytes": 36994912,
-    "binary_sha256": "04ff629b7df38b6c545ab23cb5fa6dbd3cf5ad409dbc418bb5fd8e9c50958e0c",
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181",
-    "lane_head": "2ffbf4a64c8011b3b5ba7085ac82ed5bb4f9af51",
+    "binary": null,
+    "binary_bytes": null,
+    "binary_sha256": null,
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1211-session-choose-dither-and-sample-rate-co-3aa183147ae4/tools/zene-pa-agentctl",
+    "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-vr7w7o5x/zene.sock",
-    "version": "0.4.0-alpha.9224+005dcb2"
+    "source_socket": "/tmp/z1211.sock",
+    "version": "0.4.0-alpha.10499+a83511e"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 78,
-    "id_count": 940,
-    "ids_sha256": "a6ac71a5655b08cae64aa8e97be19ff273d37395d27dab686e2f91d4f7dc8b4d"
+    "id_count": 941,
+    "ids_sha256": "c86425611169c64d5d9ed62bb05d55a41187d8b14f36076caf24e9ef244d9f4e"
   }
 }

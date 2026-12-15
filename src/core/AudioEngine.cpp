@@ -25,6 +25,11 @@
 #include "AudioEngine.h"
 #include <stdexcept>
 
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #include "AutomatableModel.h"
 #include "ControlRoom.h"
 #include "RenderPeriodClock.h"
@@ -469,6 +474,56 @@ void AudioEngine::disposePlayHandle(PlayHandle* handle, bool realtime) noexcept
 	else { delete handle; }
 }
 
+
+
+void AudioEngine::refuseStagedPlayHandle(PlayHandle* handle, LocklessListElement* staged) noexcept
+{
+	if (!RealtimeScope::isActive())
+	{
+		m_newPlayHandles.free(staged);
+		disposePlayHandle(handle, false);
+		return;
+	}
+	// Both of these releases are realtime-safe; anything else would free or delete on the audio thread.
+	if (m_sampleVoicePool != nullptr && m_sampleVoicePool->find(handle) != nullptr)
+	{
+		m_newPlayHandles.free(staged);
+		disposePlayHandle(handle, true);
+		return;
+	}
+	if (handle->handOverToOwner())
+	{
+		m_newPlayHandles.free(staged);
+		return;
+	}
+	// The element is already reserved, so parking needs no capacity and cannot fail.
+	staged->next = m_refusedPlayHandles.load(std::memory_order_relaxed);
+	while (!m_refusedPlayHandles.compare_exchange_weak(staged->next, staged,
+		std::memory_order_release, std::memory_order_relaxed))
+	{
+		// compare_exchange_weak refreshed staged->next
+	}
+}
+
+
+
+void AudioEngine::reclaimRefusedPlayHandles() noexcept
+{
+	LocklessListElement* e = m_refusedPlayHandles.exchange(nullptr, std::memory_order_acquire);
+	if (e == nullptr) { return; }
+	// A handle's destructor may touch its track (a note leaving its instrument), so keep the render out.
+	// The change lock is recursive: the removal paths already hold it.
+	requestChangeInModel();
+	while (e != nullptr)
+	{
+		LocklessListElement* const next = e->next;
+		disposePlayHandle(e->value, false);
+		m_newPlayHandles.free(e);
+		e = next;
+	}
+	doneChangeInModel();
+}
+
 static thread_local bool s_renderingThread = false;
 
 #ifdef LMMS_TESTING
@@ -569,6 +624,8 @@ AudioEngine::AudioEngine(bool renderOnly)
 		// Q050-016 round 3: free the expression-stream snapshots the render path
 		// retired (a playing handle held the last reference) - here, off it.
 		MpeStreamSnapshot::reclaimRetired();
+		// Cluster new-p17-223: dispose the handles a realtime producer parked after its bus refused them.
+		reclaimRefusedPlayHandles();
 		// Cluster new-p15-253: the single control-thread activation, free and port point
 		// (serviceAudioBusHandlesOnControlThread). The control thread is the one that may
 		// allocate and call the device.
@@ -617,6 +674,9 @@ AudioEngine::~AudioEngine()
 		m_workers[w]->wait();
 	}
 
+	// Cluster new-p17-223: the workers are joined; parked refused handles go before the voice pool and
+	// the staging list's allocator.
+	reclaimRefusedPlayHandles();
 	// The pooled bus unregisters its device port in its destructor, so it must go before the device.
 	m_sampleVoicePool.reset();
 	// Q050-277: the MIDI clock's capture sender must be done with the client (an in-flight send finished, nothing
@@ -1137,6 +1197,20 @@ void AudioEngine::foldSynthesisLoads(std::uint64_t period) noexcept
 
 
 
+namespace
+{
+//! gui-1211: the calling thread's kernel id (0 where there is no /proc to read it back from). A plain
+//! gettid, taking no lock; the render path asks once per thread.
+int currentThreadId() noexcept
+{
+#ifdef __linux__
+	return static_cast<int>(::syscall(SYS_gettid));
+#else
+	return 0;
+#endif
+}
+} // namespace
+
 void AudioEngine::noteLatePeriod() noexcept
 {
 	// Q050-074.1: an offline render (an export) has no deadline to miss.
@@ -1145,7 +1219,15 @@ void AudioEngine::noteLatePeriod() noexcept
 	if (song == nullptr || song->isExporting() || rate == 0) { return; }
 	const auto periodMicros = static_cast<std::uint32_t>(std::uint64_t{1000000} * m_framesPerPeriod / rate);
 	const std::uint32_t tookMicros = m_profiler.lastPeriodMicros();
-	if (tookMicros > periodMicros) { m_latePeriods.record(m_periodStartTick, m_periodSongPlaying, tookMicros, periodMicros); }
+	if (tookMicros > periodMicros)
+	{
+		// gui-1211: monotonic-clock figures only - no system call on the render thread (see RenderThreadTotals).
+		LatePeriodLog::PeriodCost cost;
+		cost.measured = true;
+		cost.ownJobMicros = static_cast<std::uint32_t>((AudioEngineWorkerThread::renderOwnNanos() - m_periodStartOwnNanos) / 1000);
+		cost.workerWaitMicros = static_cast<std::uint32_t>((AudioEngineWorkerThread::renderSpinNanos() - m_periodStartSpinNanos) / 1000);
+		m_latePeriods.record(m_periodStartTick, m_periodSongPlaying, tookMicros, periodMicros, cost);
+	}
 }
 
 
@@ -1236,6 +1318,12 @@ std::span<const SampleFrame> AudioEngine::renderNextPeriod()
 		~PeriodEnd() { RenderPeriodClock::markPeriodEnd(); }
 	} periodEnd;
 	m_profiler.startPeriod();
+	// gui-1211: what a late period's mark compares against (thread-local reads, no system call) ...
+	m_periodStartOwnNanos = AudioEngineWorkerThread::renderOwnNanos();
+	m_periodStartSpinNanos = AudioEngineWorkerThread::renderSpinNanos();
+	// ... and which thread renders, for the off-thread /proc reading (a thread's id is looked up once per thread).
+	static thread_local const int tid = currentThreadId();
+	if (m_renderThreadId.load(std::memory_order_relaxed) != tid) { m_renderThreadId.store(tid, std::memory_order_relaxed); }
 	s_renderingThread = true;
 	// Q050-074.1: this thread is the only writer, so a load and a store number the period.
 	const std::uint64_t period = m_renderedPeriods.load(std::memory_order_relaxed) + 1;
@@ -1349,6 +1437,7 @@ void AudioEngine::clear()
 void AudioEngine::clearNewPlayHandles()
 {
 	requestChangeInModel();
+	reclaimRefusedPlayHandles();
 	for( LocklessListElement * e = m_newPlayHandles.popList(); e; )
 	{
 		PlayHandle* const handle = e->value;
@@ -1779,10 +1868,22 @@ bool AudioEngine::addPlayHandle( PlayHandle* handle )
 		|| handle->type() == PlayHandle::Type::InputMonitorHandle
 		|| handle->type() == PlayHandle::Type::SessionCellHandle || !criticalXRuns())
 	{
-		if (m_newPlayHandles.push(handle))
+		// Cluster new-p17-223: reserve the staging slot, then ask the bus. Publish only an add the bus
+		// accepted; a dropped bus edit must not leave a staged handle that the bus never lists.
+		if (LocklessListElement* const staged = m_newPlayHandles.reserve(handle))
 		{
-			handle->audioBusHandle()->addPlayHandle(handle);
-			return true;
+			if (handle->audioBusHandle()->addPlayHandle(handle))
+			{
+				m_newPlayHandles.publish(staged);
+				return true;
+			}
+			if (handle->type() == PlayHandle::Type::InputMonitorHandle)
+			{
+				m_newPlayHandles.free(staged);  // the caller keeps ownership
+				return false;
+			}
+			refuseStagedPlayHandle(handle, staged);
+			return false;
 		}
 
 		if (handle->type() == PlayHandle::Type::InputMonitorHandle)
@@ -1858,6 +1959,8 @@ void AudioEngine::topUpPlayHandleCapacityOnControlThread()
 void AudioEngine::removePlayHandle(PlayHandle * ph)
 {
 	requestChangeInModel();
+	// Cluster new-p17-223: a parked refused handle must not outlive the track this removal tears down.
+	if (!RealtimeScope::isActive()) { reclaimRefusedPlayHandles(); }
 	// check thread affinity as we must not delete play-handles
 	// which were created in a thread different than the audio engine thread
 	if (ph->affinityMatters() && ph->affinity() == QThread::currentThread())
@@ -1913,6 +2016,8 @@ void AudioEngine::removePlayHandle(PlayHandle * ph)
 void AudioEngine::removePlayHandlesOfTypes(Track * track, PlayHandle::Types types)
 {
 	requestChangeInModel();
+	// Cluster new-p17-223: a parked refused handle must not outlive the track this removal tears down.
+	if (!RealtimeScope::isActive()) { reclaimRefusedPlayHandles(); }
 	PlayHandleList::Iterator it = m_playHandles.begin();
 	while( it != m_playHandles.end() )
 	{

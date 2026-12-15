@@ -217,6 +217,44 @@ QString documentIndexNamespaceUri()
 	return QStringLiteral( "urn:zene:core:1" );
 }
 
+namespace
+{
+
+/*! The URI the `z` prefix resolves to in scope at \a element, or an empty
+ *  QString when it is not bound at all. The NEAREST declaration wins, which is
+ *  XML's own rule and the one this build's writers rely on: the index writer
+ *  binds the prefix on the document's root, and a section writer binds it on
+ *  the section it emits (Song::writeLanesSection), so both spellings have to
+ *  resolve here rather than only the root's. */
+QString zPrefixUriInScope( const QDomElement & element )
+{
+	for( QDomNode node = element; node.isElement(); node = node.parentNode() )
+	{
+		const QDomElement candidate = node.toElement();
+		if( candidate.hasAttribute( documentIndexNamespaceAttribute() ) )
+		{
+			return candidate.attribute( documentIndexNamespaceAttribute() );
+		}
+	}
+	return QString();
+}
+
+} // namespace
+
+QDomElement documentIndexElement( const QDomElement & root )
+{
+	const QDomElement element = root.firstChildElement( documentIndexNodeName() );
+	if( element.isNull() ) { return QDomElement(); }
+
+	// Namespace processing is OFF in this build's reader (reduceDocumentSections()
+	// documents why), so the literal name `z:index` matches whatever namespace
+	// the document happened to bind `z` to. The binding is what tells this
+	// project's index from a foreign element that merely shares its name.
+	if( zPrefixUriInScope( element ) != documentIndexNamespaceUri() ) { return QDomElement(); }
+
+	return element;
+}
+
 const DocumentSection* DocumentIndex::section( const QString & name ) const
 {
 	for( const DocumentSection & candidate : sections )
@@ -310,7 +348,7 @@ DocumentIndex parseDocumentIndex( const QDomElement & root )
 {
 	DocumentIndex index;
 
-	const QDomElement element = root.firstChildElement( documentIndexNodeName() );
+	const QDomElement element = documentIndexElement( root );
 	if( element.isNull() ) { return index; }
 
 	for( QDomNode node = element.firstChild(); !node.isNull(); node = node.nextSibling() )

@@ -154,6 +154,31 @@ private slots:
 		QVERIFY(std::abs(value(QStringLiteral("1e-1 + 0.1"), 0.0) - 0.2) < 1e-6);
 	}
 
+	//! Cluster 5171: an exponent's explicit sign is part of the number. "1e+3" is 1000,
+	//! not a parse failure at the 'e'; every exponent digit is consumed; and a sign with
+	//! nothing after it is still a malformed number. The plus and the minus share one
+	//! scanner, so the unsigned and negative forms are checked here beside it.
+	void aSignedExponentIsReadWhole()
+	{
+		QVERIFY(compiles(QStringLiteral("1e+3")));
+		QVERIFY(compiles(QStringLiteral("1E+3")));
+		QVERIFY(compiles(QStringLiteral("2E+4")));
+		QVERIFY(compiles(QStringLiteral("1.5e+2")));
+		QVERIFY(compiles(QStringLiteral("1e+30")));
+		// In range, so the value is visible instead of being clamped to 1: 100 * 0.01 is 1.
+		QVERIFY(std::abs(value(QStringLiteral("1e+2 * 0.01"), 0.0) - 1.0) < 1e-6);
+		// Every exponent digit belongs to the number: one left behind is a parse error.
+		QCOMPARE(value(QStringLiteral("1e+23 / 1e+23"), 0.0), 1.0);
+		// The unsigned form still reads whole - the finding's "1e3 is refused" does not
+		// reproduce - and the negative form still keeps its sign.
+		QCOMPARE(value(QStringLiteral("1e3 / 1000"), 0.0), 1.0);
+		QVERIFY(compiles(QStringLiteral("1e-3")));
+		// A sign with no digits is still refused, so is a doubled sign and a split one.
+		QVERIFY(!compiles(QStringLiteral("1e+")));
+		QVERIFY(!compiles(QStringLiteral("1e++3")));
+		QVERIFY(!compiles(QStringLiteral("1e+ 3")));
+	}
+
 	//! Cluster 3265: a finite literal larger than the float range is refused at
 	//! compile time, because the evaluator turns the resulting infinity into
 	//! silence rather than the clamped 1 the contract promises.
@@ -261,6 +286,60 @@ private slots:
 			.attribute(QStringLiteral("trigger")).toInt(), track->id());
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(first().source.triggerTrack, -1);
+	}
+
+	//! BUG 3 (cluster new-p9-47): a per-voice modulator runs one cycle per note of its trigger track,
+	//! and voice_set refuses to enable that without one. Letting the modulator run free on the timeline
+	//! with trigger_set therefore clears the per-voice flag in the SAME edit, instead of leaving a
+	//! modulator marked per-voice with no track whose notes could restart it.
+	void clearingTheTriggerTurnsPerVoiceOff()
+	{
+		const QString id = created();
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		const ControlResult voice = run(QStringLiteral("modulator.voice_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), control::trackIdOf(track)}});
+		QVERIFY2(voice.ok, qPrintable(voice.errorMessage));
+		QVERIFY2(first().source.perVoice, "voice_set did not make the modulator per-voice");
+
+		const ControlResult cleared = run(QStringLiteral("modulator.trigger_set"),
+			{{QStringLiteral("modulator"), id}, {QStringLiteral("track"), QStringLiteral("none")}});
+		QVERIFY2(cleared.ok, qPrintable(cleared.errorMessage));
+		QCOMPARE(first().source.triggerTrack, -1);
+		QVERIFY2(!first().source.perVoice, "a modulator that follows no track stayed per-voice");
+		// The reply and the runtime the audio thread reads carry the same state.
+		const QJsonObject source = cleared.result.value(QStringLiteral("source")).toObject();
+		QVERIFY(!source.contains(QStringLiteral("per_voice")));
+		QVERIFY(!source.contains(QStringLiteral("trigger")));
+		QVERIFY(!publisher().runtime().sources[0].perVoice);
+
+		// ONE undo puts the follower and its per-voice mode back together.
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "control.undo refused the trigger clear");
+		QCOMPARE(first().source.triggerTrack, track->id());
+		QVERIFY(first().source.perVoice);
+	}
+
+	//! ... and a clear with nothing left to clear records no second step (which would shadow the first),
+	//! while per-voice mode can still be turned on again with a track of its own.
+	void aRepeatedClearKeepsUndoAndTheWayBack()
+	{
+		const QString id = created();
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		const QString trackId = control::trackIdOf(track);
+		QVERIFY(run(QStringLiteral("modulator.voice_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), trackId}}).ok);
+		const int afterVoice = Engine::projectJournal()->undoDepth();
+		const QJsonObject clear{{QStringLiteral("modulator"), id}, {QStringLiteral("track"), QStringLiteral("none")}};
+		QVERIFY(run(QStringLiteral("modulator.trigger_set"), clear).ok);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), afterVoice + 1);
+		QVERIFY(run(QStringLiteral("modulator.trigger_set"), clear).ok);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), afterVoice + 1);  // the same state: no second step
+
+		QVERIFY(run(QStringLiteral("modulator.voice_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), trackId}}).ok);
+		QVERIFY(first().source.perVoice);
+		QCOMPARE(first().source.triggerTrack, track->id());
 	}
 };
 

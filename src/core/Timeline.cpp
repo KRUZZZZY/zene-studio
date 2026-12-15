@@ -28,7 +28,77 @@
 
 #include <QDomElement>
 
+#include "Song.h"
+#include "TempoMap.h"
+
 namespace lmms {
+
+namespace {
+
+/*! Seconds from tick 0 to \a ticks at ONE frame-per-tick rate: the arithmetic
+ *  this class has always used, kept verbatim for a song with no tempo map
+ *  (absent, empty, or switched off), which is every project that predates it. */
+double singleRateSeconds(tick_t ticks)
+{
+	return ticks * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
+}
+
+/*! The tempo map's own tick-to-seconds answer for \a ticks into \a seconds.
+ *
+ *  True only when the song carries an ACTIVE, non-empty map; false leaves the
+ *  caller with its own single-rate arithmetic, which is what every project that
+ *  predates the map keeps.
+ *
+ *  The map is read from the PUBLISHED copy, never from the control thread's
+ *  authoritative one (`Song::tempoMap().map()`), because this runs on threads
+ *  that are not the control thread: the RENDER thread (Song::process advances the
+ *  timeline, and Song::enforceLoop wraps the loop there) and the Ableton Link
+ *  follower's own thread. Two realtime-safe reads, in this order:
+ *
+ *   1. `withRealtimeMap()` (include/TempoMap.h:355) - the slot is pinned for the
+ *      call: three bounded attempts, no allocation, no lock, no wait. It returns
+ *      false when every attempt lost to a publication.
+ *   2. `snapshot()` (include/TempoMap.h:339) - exactly one bounded copy of the
+ *      published map, no retry and no wait, so it ALWAYS answers with the last
+ *      completed edit. That is the exhaustion fallback: a lost pin must not turn
+ *      a seek or an advance into the single-rate value, it only costs one copy. */
+bool mappedSecondsAt(tick_t ticks, double* seconds)
+{
+	Song* const song = Engine::getSong();
+	if (song == nullptr) { return false; }
+
+	const int globalTempo = static_cast<int>(song->getTempo());
+	bool mapped = false;
+	const auto apply = [&](const TempoMap& map)
+	{
+		// An inactive or empty map is the pre-map engine on every path
+		// (include/TempoMap.h), so the caller's fallback stays bit-identical to it.
+		if (!map.active() || map.empty()) { return; }
+		mapped = true;
+		*seconds = map.secondsAtTick(ticks, globalTempo);
+	};
+	if (!song->tempoMap().withRealtimeMap(apply)) { apply(song->tempoMap().snapshot()); }
+	return mapped;
+}
+
+} // namespace
+
+double Timeline::elapsedSecondsFor(tick_t ticks) const
+{
+	double seconds = 0.0;
+	if (mappedSecondsAt(ticks, &seconds)) { return seconds; }
+	return singleRateSeconds(ticks);
+}
+
+double Timeline::advancedElapsedSeconds(tick_t increment) const
+{
+	// `m_pos` already holds the tick this advance reached, so the map answer is the
+	// time AT it - a tempo event crossed by `increment` is integrated, not skipped.
+	double seconds = 0.0;
+	if (mappedSecondsAt(ticks(), &seconds)) { return seconds; }
+	return m_elapsedSeconds + increment * Engine::framesPerTick()
+		/ Engine::audioEngine()->outputSampleRate();
+}
 
 void Timeline::setLoopBegin(TimePos begin)
 {

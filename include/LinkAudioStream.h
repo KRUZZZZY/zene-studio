@@ -121,7 +121,8 @@ public:
 	AudioRing& operator=(const AudioRing&) = delete;
 
 	std::size_t capacity() const { return m_capacity; }
-	//! Frames readable now (either side may ask).
+	//! Frames readable now (either side may ask); never more than capacity(), and a snapshot across the
+	//! two counter loads, so it can be one instant stale.
 	std::size_t fill() const;
 	//! Producer: write up to \a frames (all or what fits); returns the frames written.
 	std::size_t write(const float* interleaved, std::size_t frames);
@@ -131,6 +132,14 @@ public:
 	std::size_t read(float* interleaved, std::size_t frames);
 	//! Consumer: drop up to \a frames; returns the frames dropped.
 	std::size_t skip(std::size_t frames);
+
+#ifdef LMMS_TESTING
+	/*! Test seam: \a probe runs inside fill(), between the load of the consumer's tail and the
+	 *  load of the producer's head, so a test can move both counters inside that window and pin
+	 *  the snapshot fill() returns for it - with no thread and no race. It is null in the product;
+	 *  a test build without a probe pays one pointer test per call. */
+	static void setFillProbeForTest(void (*probe)(AudioRing*));
+#endif
 
 private:
 	const std::size_t m_capacity;
@@ -151,6 +160,11 @@ struct AudioStreamConfig
 	int peerPort = DefaultAudioPort;
 	int latencyMs = DefaultAudioLatencyMs;               //!< jitter-buffer target
 };
+
+//! True when \a c would receive on a non-loopback bind with no usable sender filter: the peer is empty or the
+//! unspecified address 0.0.0.0 (the socket treats zero as "no filter"). Fails closed: an address that does not
+//! parse counts as unspecified (bind) or absent (peer). configure() refuses it and openSocket() re-checks it.
+LMMS_EXPORT bool receivesFromAnyHostOnTheNetwork(const AudioStreamConfig& c);
 
 //! A consistent-enough snapshot of the counters (each one atomic; the set is not a transaction).
 struct AudioStreamReport

@@ -34,13 +34,39 @@
 namespace lmms::portmap
 {
 
+namespace
+{
+
+//! Why a success answer did not open the requested port, or an empty string when it did. A map request asks for a
+//! lease, and the gateway may shorten it (RFC 6886 3.3): a zero granted lifetime answers with the mapping's
+//! deletion, or with no mapping at all, and external port zero leaves nothing to reach. MappingResult::lifetime
+//! documents zero as UPnP's permanent lease only, and PortMapping never renews a zero lifetime, so taking one here
+//! would report a port as open that the router shut. A deletion request (lifetime zero, no suggested port) expects
+//! exactly this answer, so it is not checked.
+QString missingMappingReason(quint32 requestedLifetime, quint32 grantedLifetime, quint16 externalPort)
+{
+	if (requestedLifetime == 0) { return QString(); }
+	if (grantedLifetime == 0) { return QStringLiteral("the router answered with a zero lifetime, so no mapping was made"); }
+	if (externalPort == 0) { return QStringLiteral("the router answered without an external port, so no mapping was made"); }
+	return QString();
+}
+
+} // namespace
+
 QJsonObject MappingResult::toJson() const
 {
+	// Nothing here probes the port from outside (that would need a server, which this design does not have), so a
+	// router that accepted the mapping and reports a public address has told us one thing: the address. Whether
+	// inbound connections arrive through it is a separate question - an ISP firewall or another upstream filter can
+	// still drop them. "public_address" reports the address classification; "reachable_from_internet" and
+	// "verified_from_outside" are reserved for a successful external probe, so both stay false.
+	const bool verifiedFromOutside = false;
 	return QJsonObject{{QStringLiteral("ok"), ok}, {QStringLiteral("method"), method},
 		{QStringLiteral("external_address"), externalAddress.isNull() ? QString() : externalAddress.toString()},
 		{QStringLiteral("external_port"), externalPort}, {QStringLiteral("lifetime_s"), static_cast<double>(lifetime)},
-		{QStringLiteral("reachable_from_internet"), ok && isPublicIPv4(externalAddress)},
-		{QStringLiteral("verified_from_outside"), false}, {QStringLiteral("message"), message}};
+		{QStringLiteral("public_address"), ok && isPublicIPv4(externalAddress)},
+		{QStringLiteral("reachable_from_internet"), ok && verifiedFromOutside},
+		{QStringLiteral("verified_from_outside"), verifiedFromOutside}, {QStringLiteral("message"), message}};
 }
 
 PmpMapper::PmpMapper(QObject* parent) :
@@ -200,6 +226,8 @@ void PmpMapper::handlePcp(const QByteArray& datagram)
 	if (reply.pmpOnly) { m_pcpFailure = QStringLiteral("the router speaks NAT-PMP only"); advance(Step::PmpAddress); return; }
 	if (!reply.valid) { return; }
 	if (reply.result != 0) { m_pcpFailure = pcpResultText(reply.result); advance(Step::PmpAddress); return; }
+	const QString missing = missingMappingReason(m_lifetime, reply.lifetime, reply.externalPort);
+	if (!missing.isEmpty()) { m_pcpFailure = missing; advance(Step::PmpAddress); return; }
 	m_result.method = QStringLiteral("pcp");
 	m_result.externalAddress = reply.externalAddress;
 	m_result.externalPort = reply.externalPort;
@@ -219,6 +247,8 @@ void PmpMapper::handlePmp(const QByteArray& datagram)
 		advance(Step::PmpMap);
 		return;
 	}
+	const QString missing = missingMappingReason(m_lifetime, reply.lifetime, reply.externalPort);
+	if (!missing.isEmpty()) { finish(false, QStringLiteral("NAT-PMP: %1").arg(missing)); return; }
 	m_result.method = QStringLiteral("nat-pmp");
 	m_result.externalPort = reply.externalPort;
 	m_result.lifetime = reply.lifetime;

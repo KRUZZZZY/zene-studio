@@ -27,7 +27,8 @@
  *  division), and refuses - with the reason, writing nothing anywhere - a file that is not a Standard MIDI
  *  File, is truncated, uses an SMPTE division, is a format other than 0 or 1 (a format 2 file's sequences do
  *  not share a tick origin, so they cannot be placed on one timeline), has a data byte with its high bit set,
- *  or holds no note.
+ *  holds no note, or holds a note whose start or end does not fit the engine's tick (tick_t): a division can
+ *  scale a valid file tick far past that range, and such a note has no position to be placed at.
  *  Tempo and metre are not read: a clip carries notes in beats, and tempo is the session's. Pure: no engine,
  *  no file other than the bytes it is given, so a test hands it any bytes. */
 #ifndef LMMS_SMF_NOTE_READ_H

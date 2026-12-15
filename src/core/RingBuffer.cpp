@@ -27,6 +27,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "MixHelpers.h"
+#include "RingBufferCursor.h"
 
 #include <limits>
 #include <stdexcept>
@@ -35,20 +36,6 @@ namespace lmms
 
 namespace
 {
-
-std::size_t positionAfterOffset(std::size_t position, std::int64_t offset, std::size_t size)
-{
-	if (offset >= 0)
-	{
-		const auto advance = static_cast<std::size_t>(static_cast<std::uint64_t>(offset) % size);
-		const std::size_t untilWrap = size - position;
-		return advance < untilWrap ? position + advance : advance - untilWrap;
-	}
-
-	const auto magnitude = static_cast<std::uint64_t>(-(offset + 1)) + 1;
-	const auto rewind = static_cast<std::size_t>(magnitude % size);
-	return position >= rewind ? position - rewind : size - (rewind - position);
-}
 
 f_cnt_t checkedFramesFromMilliseconds(float milliseconds, sample_rate_t samplerate)
 {
@@ -68,17 +55,7 @@ f_cnt_t checkedFramesFromMilliseconds(float milliseconds, sample_rate_t samplera
 
 size_t checkedBufferSize(f_cnt_t requestedFrames, f_cnt_t periodFrames)
 {
-	if (requestedFrames > std::numeric_limits<f_cnt_t>::max() - periodFrames)
-	{
-		throw std::length_error("RingBuffer size plus period exceeds the frame-count range");
-	}
-
-	const f_cnt_t bufferFrames = requestedFrames + periodFrames;
-	if (bufferFrames > std::numeric_limits<size_t>::max() / sizeof(SampleFrame))
-	{
-		throw std::length_error("RingBuffer allocation size exceeds the addressable range");
-	}
-	return static_cast<size_t>(bufferFrames);
+	return ringbuffer::checkedBufferSize<f_cnt_t>(requestedFrames, periodFrames, sizeof(SampleFrame));
 }
 
 f_cnt_t checkedRateScaledFrames(f_cnt_t frames, sample_rate_t newRate, sample_rate_t oldRate)
@@ -181,13 +158,13 @@ void RingBuffer::setSamplerateAware( bool b )
 
 void RingBuffer::advance()
 {
-	m_position = ( m_position + m_fpp ) % m_size;
+	m_position = ringbuffer::advanceCursor( m_position, m_fpp, m_size );
 }
 
 
 void RingBuffer::movePosition( std::int64_t amount )
 {
-	m_position = static_cast<unsigned int>(positionAfterOffset(m_position, amount, m_size));
+	m_position = ringbuffer::offsetCursor( m_position, amount, m_size );
 }
 
 
@@ -199,15 +176,14 @@ void RingBuffer::movePosition( float amount )
 
 void RingBuffer::pop( SampleFrame* dst )
 {
-	if( m_position + m_fpp <= m_size ) // we won't go over the edge so we can just memcpy here
+	if( m_fpp <= m_size - m_position ) // we won't go over the edge so we can just memcpy here
 	{
 		memcpy( dst, & m_buffer [ m_position ], m_fpp * sizeof( SampleFrame ) );
 		zeroSampleFrames(&m_buffer[m_position], m_fpp);
 	}
 	else
 	{
-		f_cnt_t first = m_size - m_position;
-		f_cnt_t second = m_fpp - first;
+		const auto [first, second] = ringbuffer::splitSpan( m_position, m_fpp, m_size );
 		
 		memcpy( dst, & m_buffer [ m_position ], first * sizeof( SampleFrame ) );
 		zeroSampleFrames(&m_buffer[m_position], first);
@@ -216,22 +192,21 @@ void RingBuffer::pop( SampleFrame* dst )
 		zeroSampleFrames(m_buffer, second);
 	}
 	
-	m_position = ( m_position + m_fpp ) % m_size;
+	m_position = ringbuffer::advanceCursor( m_position, m_fpp, m_size );
 }
 
 
 void RingBuffer::read( SampleFrame* dst, std::int64_t offset )
 {
-	const std::size_t pos = positionAfterOffset(m_position, offset, m_size);
+	const std::size_t pos = ringbuffer::offsetCursor(m_position, offset, m_size);
 	
-	if( pos + m_fpp <= m_size ) // we won't go over the edge so we can just memcpy here
+	if( m_fpp <= m_size - pos ) // we won't go over the edge so we can just memcpy here
 	{
 		memcpy( dst, & m_buffer [pos], m_fpp * sizeof( SampleFrame ) );
 	}
 	else
 	{
-		f_cnt_t first = m_size - pos;
-		f_cnt_t second = m_fpp - first;
+		const auto [first, second] = ringbuffer::splitSpan( pos, m_fpp, m_size );
 		
 		memcpy( dst, & m_buffer [pos], first * sizeof( SampleFrame ) );
 		
@@ -248,16 +223,15 @@ void RingBuffer::read( SampleFrame* dst, float offset )
 
 void RingBuffer::read( SampleFrame* dst, std::int64_t offset, f_cnt_t length )
 {
-	const std::size_t pos = positionAfterOffset(m_position, offset, m_size);
+	const std::size_t pos = ringbuffer::offsetCursor(m_position, offset, m_size);
 	
-	if( pos + length <= m_size ) // we won't go over the edge so we can just memcpy here
+	if( length <= m_size - pos ) // we won't go over the edge so we can just memcpy here
 	{
 		memcpy( dst, & m_buffer [pos], length * sizeof( SampleFrame ) );
 	}
 	else
 	{
-		f_cnt_t first = m_size - pos;
-		f_cnt_t second = length - first;
+		const auto [first, second] = ringbuffer::splitSpan( pos, length, m_size );
 		
 		memcpy( dst, & m_buffer [pos], first * sizeof( SampleFrame ) );
 		
@@ -274,17 +248,16 @@ void RingBuffer::read( SampleFrame* dst, float offset, f_cnt_t length )
 
 void RingBuffer::write( SampleFrame* src, f_cnt_t offset, f_cnt_t length )
 {
-	const f_cnt_t pos = ( m_position + offset ) % m_size;
+	const std::size_t pos = ringbuffer::advanceCursor( m_position, offset, m_size );
 	if( length == 0 ) { length = m_fpp; }
 	
-	if( pos + length <= m_size ) // we won't go over the edge so we can just memcpy here
+	if( length <= m_size - pos ) // we won't go over the edge so we can just memcpy here
 	{
 		memcpy( & m_buffer [pos], src, length * sizeof( SampleFrame ) );
 	}
 	else
 	{
-		f_cnt_t first = m_size - pos;
-		f_cnt_t second = length - first;
+		const auto [first, second] = ringbuffer::splitSpan( pos, length, m_size );
 
 		memcpy( & m_buffer [pos], src, first * sizeof( SampleFrame ) );
 		
@@ -301,17 +274,16 @@ void RingBuffer::write( SampleFrame* src, float offset, f_cnt_t length )
 
 void RingBuffer::writeAdding( SampleFrame* src, f_cnt_t offset, f_cnt_t length )
 {
-	const f_cnt_t pos = ( m_position + offset ) % m_size;
+	const std::size_t pos = ringbuffer::advanceCursor( m_position, offset, m_size );
 	if( length == 0 ) { length = m_fpp; }
 	
-	if( pos + length <= m_size ) // we won't go over the edge so we can just memcpy here
+	if( length <= m_size - pos ) // we won't go over the edge so we can just memcpy here
 	{
 		MixHelpers::add( & m_buffer [pos], src, length );
 	}
 	else
 	{
-		f_cnt_t first = m_size - pos;
-		f_cnt_t second = length - first;
+		const auto [first, second] = ringbuffer::splitSpan( pos, length, m_size );
 
 		MixHelpers::add( & m_buffer[pos], src, first );
 		
@@ -328,18 +300,17 @@ void RingBuffer::writeAdding( SampleFrame* src, float offset, f_cnt_t length )
 
 void RingBuffer::writeAddingMultiplied( SampleFrame* src, f_cnt_t offset, f_cnt_t length, float level )
 {
-	const f_cnt_t pos = ( m_position + offset ) % m_size;
+	const std::size_t pos = ringbuffer::advanceCursor( m_position, offset, m_size );
 	//qDebug( "pos %d m_pos %d ofs %d siz %d", pos, m_position, offset, m_size );
 	if( length == 0 ) { length = m_fpp; }
 	
-	if( pos + length <= m_size ) // we won't go over the edge so we can just memcpy here
+	if( length <= m_size - pos ) // we won't go over the edge so we can just memcpy here
 	{
 		MixHelpers::addMultiplied( & m_buffer[pos], src, level, length );
 	}
 	else
 	{
-		f_cnt_t first = m_size - pos;
-		f_cnt_t second = length - first;
+		const auto [first, second] = ringbuffer::splitSpan( pos, length, m_size );
 
 		MixHelpers::addMultiplied( & m_buffer[pos], src, level, first );
 		
@@ -357,17 +328,16 @@ void RingBuffer::writeAddingMultiplied( SampleFrame* src, float offset, f_cnt_t 
 
 void RingBuffer::writeSwappedAddingMultiplied( SampleFrame* src, f_cnt_t offset, f_cnt_t length, float level )
 {
-	const f_cnt_t pos = ( m_position + offset ) % m_size;
+	const std::size_t pos = ringbuffer::advanceCursor( m_position, offset, m_size );
 	if( length == 0 ) { length = m_fpp; }
 	
-	if( pos + length <= m_size ) // we won't go over the edge so we can just memcpy here
+	if( length <= m_size - pos ) // we won't go over the edge so we can just memcpy here
 	{
 		MixHelpers::addSwappedMultiplied( & m_buffer [pos], src, level, length );
 	}
 	else
 	{
-		f_cnt_t first = m_size - pos;
-		f_cnt_t second = length - first;
+		const auto [first, second] = ringbuffer::splitSpan( pos, length, m_size );
 
 		MixHelpers::addSwappedMultiplied( & m_buffer [pos], src, level, first );
 		

@@ -70,6 +70,53 @@
 #include "ReversibilityTestSupport.h"
 #include "../../../thirdparty/mts-esp/libMTSClient.h"
 
+// cluster new-p14-143: the client's master table (`global`) is internal to
+// libMTSClient.cpp, and the installed IPC library (libMTS.so) may be absent -
+// in which case every online query is inert - so the note-filter regression
+// below drives the client through a fake master. This file therefore compiles
+// that source itself, the same idiom and for the same duplicate-symbol reason
+// as AafImportTest.cpp, with the exported MTS_* names renamed so this copy
+// cannot collide with the one lmmsobjs already links.
+#define MTS_RegisterClient             localMtsRegisterClient
+#define MTS_DeregisterClient           localMtsDeregisterClient
+#define MTS_HasMaster                  localMtsHasMaster
+#define MTS_Client_ShouldUpdateLibrary localMtsClientShouldUpdateLibrary
+#define MTS_ShouldFilterNote           localMtsShouldFilterNote
+#define MTS_NoteToFrequency            localMtsNoteToFrequency
+#define MTS_RetuningAsRatio            localMtsRetuningAsRatio
+#define MTS_RetuningInSemitones        localMtsRetuningInSemitones
+#define MTS_FrequencyToNote            localMtsFrequencyToNote
+#define MTS_FrequencyToNoteAndChannel  localMtsFrequencyToNoteAndChannel
+#define MTS_GetScaleName               localMtsGetScaleName
+#define MTS_GetPeriodRatio             localMtsGetPeriodRatio
+#define MTS_GetPeriodSemitones         localMtsGetPeriodSemitones
+#define MTS_GetMapSize                 localMtsGetMapSize
+#define MTS_GetMapStartKey             localMtsGetMapStartKey
+#define MTS_GetRefKey                  localMtsGetRefKey
+#define MTS_ParseMIDIDataU             localMtsParseMidiDataU
+#define MTS_ParseMIDIData              localMtsParseMidiData
+#define MTS_HasReceivedMTSSysEx        localMtsHasReceivedMtsSysEx
+#include "../../../thirdparty/mts-esp/libMTSClient.cpp"
+#undef MTS_RegisterClient
+#undef MTS_DeregisterClient
+#undef MTS_HasMaster
+#undef MTS_Client_ShouldUpdateLibrary
+#undef MTS_ShouldFilterNote
+#undef MTS_NoteToFrequency
+#undef MTS_RetuningAsRatio
+#undef MTS_RetuningInSemitones
+#undef MTS_FrequencyToNote
+#undef MTS_FrequencyToNoteAndChannel
+#undef MTS_GetScaleName
+#undef MTS_GetPeriodRatio
+#undef MTS_GetPeriodSemitones
+#undef MTS_GetMapSize
+#undef MTS_GetMapStartKey
+#undef MTS_GetRefKey
+#undef MTS_ParseMIDIDataU
+#undef MTS_ParseMIDIData
+#undef MTS_HasReceivedMTSSysEx
+
 using namespace lmms;
 using namespace revtest;
 
@@ -221,6 +268,27 @@ void installNegativeDegreeFixture(Song* song, const std::vector<int>& degrees)
 		0, 127, 69, 69, 440.0f));
 }
 
+//! A keymap element in the shape Song::saveKeymapStates() writes: a 12-entry
+//! 1:1 map whose middle and base key are both 69, so its base key's own pitch
+//! is the reference frequency itself and no interval ratio can hide a zero one.
+QDomElement twelveDegreeKeymapElement(QDomDocument& document)
+{
+	QDomElement element = document.createElement(QStringLiteral("keymap"));
+	document.appendChild(element);
+	element.setAttribute(QStringLiteral("description"), QStringLiteral("unusable base"));
+	element.setAttribute(QStringLiteral("first_key"), 0);
+	element.setAttribute(QStringLiteral("last_key"), 127);
+	element.setAttribute(QStringLiteral("middle_key"), 69);
+	element.setAttribute(QStringLiteral("base_key"), 69);
+	for (int degree = 0; degree < 12; ++degree)
+	{
+		QDomElement degreeElement = document.createElement(QStringLiteral("degree"));
+		degreeElement.setAttribute(QStringLiteral("value"), degree);
+		element.appendChild(degreeElement);
+	}
+	return element;
+}
+
 struct RefusalCase
 {
 	QString id;
@@ -289,6 +357,119 @@ const QVector<RefusalCase>& refusalCases(const QString& missingPath)
 }
 
 using MtsClientPtr = std::unique_ptr<MTSClient, decltype(&MTS_DeregisterClient)>;
+
+// cluster new-p14-143: a fake MTS-ESP master for the note-filter regression.
+// libMTS is what normally answers these four callbacks, and it is not
+// installed on this box, so the queries would never reach the online paths.
+constexpr int MtsChannelCount = 16;
+constexpr int MtsNoteCount = 128;
+
+bool s_mtsAllChannels[MtsNoteCount] = {};
+bool s_mtsChannelFiltered[MtsChannelCount][MtsNoteCount] = {};
+bool s_mtsMultiChannelFiltered[MtsChannelCount][MtsNoteCount] = {};
+bool s_mtsMultiChannelTuning[MtsChannelCount] = {};
+double s_mtsFrequencies[MtsNoteCount] = {};
+double s_mtsMultiChannelFrequencies[MtsChannelCount][MtsNoteCount] = {};
+
+bool fakeMtsHasMaster() { return true; }
+
+//! MTS_ShouldFilterNote as libMTS answers it: the -1 "all channels" entry and
+//! the queried channel's own entry are both consulted.
+bool fakeMtsShouldFilterNote(char note, signed char channel)
+{
+	const int index = note & 127;
+	if (s_mtsAllChannels[index]) { return true; }
+	if (channel < 0 || channel >= MtsChannelCount) { return false; }
+	return s_mtsChannelFiltered[channel][index];
+}
+
+bool fakeMtsShouldFilterNoteMultiChannel(char note, signed char channel)
+{
+	if (channel < 0 || channel >= MtsChannelCount) { return false; }
+	return s_mtsMultiChannelFiltered[channel][note & 127];
+}
+
+bool fakeMtsUseMultiChannelTuning(signed char channel)
+{
+	return channel >= 0 && channel < MtsChannelCount && s_mtsMultiChannelTuning[channel];
+}
+
+//! Installs that master for one slot and puts the real callbacks back on the
+//! way out, so a host that does ship libMTS.so sees no change afterwards.
+class FakeMtsMaster
+{
+public:
+	FakeMtsMaster()
+	{
+		for (int note = 0; note < MtsNoteCount; ++note)
+		{
+			s_mtsFrequencies[note] = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+			s_mtsAllChannels[note] = false;
+			for (int channel = 0; channel < MtsChannelCount; ++channel)
+			{
+				s_mtsChannelFiltered[channel][note] = false;
+				s_mtsMultiChannelFiltered[channel][note] = false;
+				s_mtsMultiChannelFrequencies[channel][note] = s_mtsFrequencies[note];
+			}
+		}
+		for (int channel = 0; channel < MtsChannelCount; ++channel)
+		{
+			s_mtsMultiChannelTuning[channel] = false;
+			m_savedMultiChannelEspRetuning[channel] = global.multi_channel_esp_retuning[channel];
+		}
+
+		m_savedHasMaster = global.HasMaster;
+		m_savedShouldFilterNote = global.ShouldFilterNote;
+		m_savedShouldFilterNoteMultiChannel = global.ShouldFilterNoteMultiChannel;
+		m_savedUseMultiChannelTuning = global.UseMultiChannelTuning;
+		m_savedEspRetuning = global.esp_retuning;
+
+		global.HasMaster = &fakeMtsHasMaster;
+		global.ShouldFilterNote = &fakeMtsShouldFilterNote;
+		global.ShouldFilterNoteMultiChannel = &fakeMtsShouldFilterNoteMultiChannel;
+		global.UseMultiChannelTuning = &fakeMtsUseMultiChannelTuning;
+		global.esp_retuning = s_mtsFrequencies;
+		for (int channel = 0; channel < MtsChannelCount; ++channel)
+		{
+			global.multi_channel_esp_retuning[channel] = s_mtsMultiChannelFrequencies[channel];
+		}
+	}
+
+	~FakeMtsMaster()
+	{
+		global.HasMaster = m_savedHasMaster;
+		global.ShouldFilterNote = m_savedShouldFilterNote;
+		global.ShouldFilterNoteMultiChannel = m_savedShouldFilterNoteMultiChannel;
+		global.UseMultiChannelTuning = m_savedUseMultiChannelTuning;
+		global.esp_retuning = m_savedEspRetuning;
+		for (int channel = 0; channel < MtsChannelCount; ++channel)
+		{
+			global.multi_channel_esp_retuning[channel] = m_savedMultiChannelEspRetuning[channel];
+		}
+	}
+
+	FakeMtsMaster(const FakeMtsMaster&) = delete;
+	FakeMtsMaster& operator=(const FakeMtsMaster&) = delete;
+
+	//! MTS_FilterNote(true, note, -1): filtered on every MIDI channel.
+	void filterEveryChannel(int note) { s_mtsAllChannels[note] = true; }
+	void filterChannel(int note, int channel) { s_mtsChannelFiltered[channel][note] = true; }
+	void filterMultiChannel(int note, int channel) { s_mtsMultiChannelFiltered[channel][note] = true; }
+	void enableMultiChannelTuning(int channel) { s_mtsMultiChannelTuning[channel] = true; }
+	double frequency(int note) const { return s_mtsFrequencies[note]; }
+	double multiChannelFrequency(int note, int channel) const
+	{
+		return s_mtsMultiChannelFrequencies[channel][note];
+	}
+
+private:
+	mts_bool__void m_savedHasMaster = nullptr;
+	mts_bool__char_schar m_savedShouldFilterNote = nullptr;
+	mts_bool__char_schar m_savedShouldFilterNoteMultiChannel = nullptr;
+	mts_bool__schar m_savedUseMultiChannelTuning = nullptr;
+	const double* m_savedEspRetuning = nullptr;
+	const double* m_savedMultiChannelEspRetuning[MtsChannelCount] = {};
+};
 
 std::vector<unsigned char> localMtsScaleOctaveDump()
 {
@@ -1435,6 +1616,84 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(directlyConstructed.getOctave(60), 178956975);
 	}
 
+	//! A keymap's persisted base_freq is the reference pitch every keymap-derived
+	//! frequency starts from: Microtuner::keyToFreq() divides it by the base
+	//! degree and multiplies by the interval ratios (Microtuner.cpp). The XML
+	//! attribute went through QString::toDouble(), whose 0.0 answer for a missing
+	//! or malformed value overwrote the constructor's 440 Hz default, so every
+	//! key of such a keymap read 0 Hz. The loader now keeps the default unless
+	//! the attribute is a positive frequency the render path can carry - the rule
+	//! the .kbm loader already applies to its field 6 (SessionTuningScala.cpp).
+	void aKeymapWithAnUnusableBaseFrequencyKeepsTheReferencePitch()
+	{
+		// A QStringList cannot hold "attribute absent", and an absent attribute
+		// and an empty one mean the same "no frequency here": the empty string
+		// stands for the absent case.
+		const QStringList unusableValues{QString(), QStringLiteral("not-a-frequency"),
+			QStringLiteral("0"), QStringLiteral("-440"), QStringLiteral("inf"),
+			QStringLiteral("nan"), QStringLiteral("1e-320")};
+		for (const QString& value : unusableValues)
+		{
+			checkUnusableBaseFrequencyKeepsTheDefault(value);
+		}
+	}
+
+	//! The other half of the contract: a frequency that IS usable is loaded
+	//! exactly as written, and the fallback does not stick to the object.
+	void aUsableBaseFrequencyIsLoadedAsWritten()
+	{
+		QDomDocument document;
+		QDomElement element = twelveDegreeKeymapElement(document);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("432.5"));
+		Keymap loaded;
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), 432.5f);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("not-a-frequency"));
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), DefaultBaseFreq);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("415"));
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), 415.0f);
+	}
+
+	//! \a value is the base_freq attribute text; empty means the attribute is
+	//! absent. Both the stored reference frequency and the pitch it produces
+	//! must stay usable.
+	void checkUnusableBaseFrequencyKeepsTheDefault(const QString& value)
+	{
+		QDomDocument document;
+		QDomElement element = twelveDegreeKeymapElement(document);
+		if (!value.isEmpty()) { element.setAttribute(QStringLiteral("base_freq"), value); }
+
+		Keymap loaded;
+		loaded.loadSettings(element);
+		const QString shown = value.isEmpty() ? QStringLiteral("(absent)") : value;
+		QVERIFY2(loaded.getBaseFreq() == DefaultBaseFreq,
+			qPrintable(QStringLiteral("base_freq %1 loaded as %2 Hz, not the %3 Hz default")
+				.arg(shown).arg(loaded.getBaseFreq()).arg(DefaultBaseFreq)));
+
+		// The consequence on the pitch side: this keymap's own base key, through
+		// the same Microtuner a track reads its frequencies from.
+		Song* song = Engine::getSong();
+		song->clearProject();
+		installNegativeDegreeFixture(song, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+		song->setKeymap(0, std::make_shared<Keymap>(loaded.getDescription(), loaded.getMap(),
+			loaded.getFirstKey(), loaded.getLastKey(), loaded.getMiddleKey(),
+			loaded.getBaseKey(), loaded.getBaseFreq()));
+		float pitch = 0.0f;
+		{
+			Microtuner microtuner;
+			pitch = microtuner.keyToFreq(69, 69);
+		}
+		song->clearProject();
+		QVERIFY2(closeTo(pitch, DefaultBaseFreq),
+			qPrintable(QStringLiteral("base_freq %1 makes the keymap's base key %2 Hz")
+				.arg(shown).arg(pitch)));
+	}
+
 	//! The recorded undo step restores the Scale/Keymap the table was BUILT from,
 	//! not just the frequencies: stateJson() carries the table alone, so without
 	//! this mts.get_state kept reporting the scale an undone load had installed.
@@ -1500,6 +1759,132 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		signed char channel = -1;
 		QCOMPARE(MTS_FrequencyToNoteAndChannel(client.get(), nan, &channel), expected);
 		QCOMPARE(channel, static_cast<signed char>(0));
+	}
+
+	//! cluster new-p14-143: MTS_FilterNote(true, note, -1) means "ignore this
+	//! note on all MIDI channels", so a client asking about channel 0 - a
+	//! channel inside the multi-channel tuning system - is still told to
+	//! filter it. Before the fix the multi-channel filter was the only one
+	//! consulted there and the note was allowed through.
+	void localMtsAllChannelFilterSurvivesMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 59, 0));
+	}
+
+	//! The same hole in its per-channel form: MTS_FilterNote(true, 61, 0).
+	void localMtsChannelFilterSurvivesMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterChannel(61, 0);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 61, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 61, 1));
+	}
+
+	//! The multi-channel filter set keeps working beside the general one.
+	void localMtsMultiChannelFilterStillApplies()
+	{
+		FakeMtsMaster master;
+		master.filterMultiChannel(62, 0);
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 62, 0));
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 62, 1));
+	}
+
+	void localMtsUnfilteredNoteIsAllowed()
+	{
+		FakeMtsMaster master;
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(!localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 60, 1));
+	}
+
+	//! Without multi-channel tuning the general filter was consulted all
+	//! along; that path must not change.
+	void localMtsAllChannelFilterAppliesWithoutMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 15));
+		QVERIFY(!localMtsShouldFilterNote(&client, 61, 0));
+	}
+
+	//! Frequency-to-note: note 60's own frequency must not map back to note 60
+	//! while 60 is filtered on every channel and multi-channel tuning is on.
+	//! Notes 59 and 61 are equidistant, and the search breaks that tie upwards.
+	void localMtsFrequencyToNoteSkipsAllChannelFilteredNote()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.multiChannelFrequency(60, 0), 0)), 61);
+	}
+
+	//! The multi-channel filter keeps excluding notes from that same search.
+	void localMtsFrequencyToNoteSkipsMultiChannelFilteredNote()
+	{
+		FakeMtsMaster master;
+		master.filterMultiChannel(60, 0);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.multiChannelFrequency(60, 0), 0)), 61);
+	}
+
+	//! The channel-reporting overload walks every multi-channel pair, so the
+	//! all-channel filter has to exclude the (channel 0, note 60) pair there.
+	void localMtsFrequencyToNoteAndChannelSkipsAllChannelFilteredNote()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		signed char channel = -1;
+		const char note = localMtsFrequencyToNoteAndChannel(&client,
+			master.multiChannelFrequency(60, 0), &channel);
+		QCOMPARE(static_cast<int>(note), 61);
+		QCOMPARE(static_cast<int>(channel), 0);
+	}
+
+	void localMtsFrequencyToNoteSkipsAllChannelFilteredNoteWithoutMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.frequency(60), 0)), 61);
+	}
+
+	//! A client that supplies no channel (-1) has always taken the general
+	//! filter; the frequency of a filtered note still maps to its neighbour.
+	void localMtsFrequencyToNoteSkipsFilteredNoteWhenChannelIsUnknown()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.frequency(60),
+			static_cast<signed char>(-1))), 61);
 	}
 
 	void localMtsTuningDumpRequestPreservesMapMetadata()

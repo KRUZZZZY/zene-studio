@@ -74,6 +74,10 @@ private:
 	QPointF keyed(const QKeyEvent* event) const;
 	//! The axis a supported key moves, or NoAxis when another key or modifier is used.
 	unsigned keyAxis(const QKeyEvent* event) const;
+	//! Whether the key is one of the pad's own while it has the focus - the arrows and Home / End, and Ctrl+Shift+L for
+	//! the axis list - whether or not it can still move the dot: at an axis end the key is the pad's just the same, so a
+	//! window shortcut bound to it must not run (event(): the ShortcutOverride).
+	bool ownsKey(const QKeyEvent* event) const;
 	//! The axes whose pointer pixel changed from @a from to @a next.
 	unsigned changedAxes(QPointF next, QPointF from) const;
 	QPointF m_point{0.5, 0.5};

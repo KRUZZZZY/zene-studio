@@ -89,6 +89,11 @@ struct RackMacro
 struct RackMacroWrite
 {
 	RackMacroTarget target;
+	//! The target's position in the macro's target list - the index macroJson
+	//! reports for that target and rack.macro_target_remove takes. A skipped
+	//! target leaves a gap, so this is not the write's position in the returned
+	//! vector.
+	int index = 0;
 	float previous = 0.0f;
 	float written = 0.0f;
 };
@@ -178,7 +183,8 @@ public:
 	/**
 	 * Writes the macro @a index's value onto every target's model, through
 	 * that model's own range window, and returns what it wrote - one entry per
-	 * target it could resolve, in target order. A target that no longer
+	 * target it could resolve, in target order, each naming its own position in
+	 * the macro's target list (RackMacroWrite::index). A target that no longer
 	 * resolves (its chain, its effect or its parameter is gone) is SKIPPED
 	 * rather than guessed at, so the returned size is also the applied count.
 	 *

@@ -37,6 +37,7 @@
 #include "Engine.h"
 #include "MidiClient.h"
 #include "MidiPort.h"
+#include "ShellSelection.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackMixModels.h"
@@ -208,6 +209,10 @@ bool McuSurface::applyMix(const mcu::Input& input)
 
 bool McuSurface::applyBank(mcu::Kind kind)
 {
+	// Paging moves from the bank the strips show, not from m_bank: tracks can be deleted under
+	// m_bank, and a step computed from the bank the deleted tracks left behind clamps back onto
+	// itself, so the first press after a deletion visibly does nothing (cluster new-p18-52).
+	const int first = bank();
 	switch (kind)
 	{
 	case mcu::Kind::BankLeft:
@@ -215,11 +220,11 @@ bool McuSurface::applyBank(mcu::Kind kind)
 	{
 		const int lastPage = std::max(0, (static_cast<int>(bankable().size()) - 1) / mcu::Strips) * mcu::Strips;
 		const int offset = kind == mcu::Kind::BankRight ? mcu::Strips : -mcu::Strips;
-		setBank(std::clamp(m_bank + offset, 0, lastPage));
+		setBank(std::clamp(first + offset, 0, lastPage));
 		return true;
 	}
-	case mcu::Kind::ChannelLeft: setBank(m_bank - 1); return true;
-	case mcu::Kind::ChannelRight: setBank(m_bank + 1); return true;
+	case mcu::Kind::ChannelLeft: setBank(first - 1); return true;
+	case mcu::Kind::ChannelRight: setBank(first + 1); return true;
 	default: return false;
 	}
 }
@@ -266,6 +271,7 @@ void McuSurface::send(const MidiEvent& event)
 void McuSurface::sendLed(mcu::Kind kind, int strip, bool lit)
 {
 	const MidiEvent event = mcu::ledEvent(kind, strip, lit);
+	if (event.type() != MidiNoteOn) { return; }  // a kind with no button has no LED to send
 	if (m_sentLeds.contains(event.key()) && m_sentLeds.value(event.key()) == lit) { return; }
 	m_sentLeds.insert(event.key(), lit);
 	send(event);
@@ -286,6 +292,10 @@ void McuSurface::sendStrip(int strip)
 	sendLed(mcu::Kind::Mute, strip, track != nullptr && track->isMuted());
 	sendLed(mcu::Kind::Solo, strip, track != nullptr && track->isSolo());
 	sendLed(mcu::Kind::Rec, strip, track != nullptr && routeArmed(track));
+	// The Select LED shows the selection the Select button itself sets: window.select writes the
+	// Inspector's selection, and a click on a track header writes the same one, so the surface keeps
+	// no idea of its own about what is selected.
+	sendLed(mcu::Kind::Select, strip, track != nullptr && gui::ShellSelection::instance()->track() == track);
 }
 
 void McuSurface::sendFeedback()

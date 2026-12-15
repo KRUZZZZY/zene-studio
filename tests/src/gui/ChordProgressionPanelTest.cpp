@@ -31,7 +31,9 @@
 
 #include <QtTest>
 
+#include <QComboBox>
 #include <QLabel>
+#include <QPixmap>
 #include <QPushButton>
 #include <QString>
 #include <QTableWidget>
@@ -48,6 +50,31 @@
 using namespace lmms;
 using namespace lmms::gui;
 using namespace chordtest;
+
+namespace
+{
+
+//! The panel's own label whose text holds @a part - the preview, which is the
+//! only label that spells a progression. Null when no label says it.
+QLabel* labelSaying(const ChordProgressionPanel& panel, const QString& part)
+{
+	for (QLabel* label : panel.findChildren<QLabel*>())
+	{
+		if (label->text().contains(part)) { return label; }
+	}
+	return nullptr;
+}
+
+//! A review record of the state the failure left, written only when the caller asks
+//! for it (ZENE_PROGRESSION_PROOF_DIR). Nothing about the run depends on it.
+void captureProof(ChordProgressionPanel& panel)
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_PROGRESSION_PROOF_DIR"));
+	if (dir.isEmpty()) { return; }
+	panel.grab().save(dir + QStringLiteral("/progression-failed-refresh.png"), "PNG");
+}
+
+} // namespace
 
 class ChordProgressionPanelTest : public QObject
 {
@@ -87,6 +114,44 @@ private slots:
 		QCOMPARE(panel.rootPitchClass(), 2);
 		QCOMPARE(panel.chordsFor(QStringLiteral("I-V-vi-IV")),
 			QStringLiteral("Major, Major, minor, Major"));
+	}
+
+	/*! A refresh whose chord.progression_list call FAILS takes the rows and the
+	 *  preview down with the data. The rows are a view of the `suggestions` array
+	 *  (progressionAt/chordsAt/fitsAt read the array, never the table's items), so
+	 *  rows left standing on a failure are progressions with nothing behind them:
+	 *  they cannot be selected soundly and they are not what the panel says. */
+	void aFailedSuggestionRefreshClearsTheRowsAndThePreview()
+	{
+		ChordProgressionPanel panel;
+		panel.setScale(QStringLiteral("Major"), 0);
+		QVERIFY2(panel.rowCount() >= 8, qPrintable(QString::number(panel.rowCount())));
+		QVERIFY(panel.selectProgression(QStringLiteral("I-V-vi-IV")));
+		QLabel* preview = labelSaying(panel, QStringLiteral("I-V-vi-IV in Major:"));
+		QVERIFY2(preview != nullptr, "the preview does not spell the selected progression");
+
+		// The panel sends whatever its scale combo shows, and `scale` is an enum of
+		// the engine's own scale names, so this request is one the command refuses.
+		// Same entry point the window uses (setScale), then the panel's own failure
+		// path - no private call and no registry stub.
+		auto* scale = panel.findChild<QComboBox*>(QStringLiteral("progressionScale"));
+		QVERIFY2(scale != nullptr, "the scale combo is not in the panel");
+		scale->addItem(QStringLiteral("Not a scale of this engine"));
+		panel.setScale(QStringLiteral("Not a scale of this engine"), 0);
+
+		QCOMPARE(panel.rowCount(), 0);
+		QVERIFY2(preview->text().isEmpty(), qPrintable(preview->text()));
+		QVERIFY(!panel.selectProgression(QStringLiteral("I-V-vi-IV")));
+		auto* status = panel.findChild<QLabel*>(QStringLiteral("progressionStatus"));
+		QVERIFY2(status != nullptr, "the status line is not in the panel");
+		QVERIFY2(!status->text().isEmpty(), "the refusal is not shown");
+		captureProof(panel);
+
+		// A failed refresh does not leave the panel mute: the next good one refills it.
+		panel.setScale(QStringLiteral("Major"), 0);
+		QVERIFY2(panel.rowCount() >= 8, qPrintable(QString::number(panel.rowCount())));
+		QVERIFY(panel.selectProgression(QStringLiteral("I-V-vi-IV")));
+		QVERIFY(status->text().isEmpty());
 	}
 
 	/*! The Write button IS the registered generator command - one action, one

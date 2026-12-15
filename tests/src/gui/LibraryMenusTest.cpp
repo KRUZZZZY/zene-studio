@@ -281,16 +281,16 @@ private slots:
 			}
 			return on;
 		};
-		QCOMPARE(ticked(), QStringList{ProjectInfo::instance().documentType()});
+		QCOMPARE(ticked(), QStringList{LibraryCommandMenus::documentTypeLabel(ProjectInfo::instance().documentType())});
 
 		const QString other = every.contains(QStringLiteral("mastering")) ? QStringLiteral("mastering") : every.at(1);
-		QAction* chosen = lmms::test::menuAction(&menu, {QObject::tr("Document Type"), other});
+		QAction* chosen = lmms::test::menuAction(&menu, {QObject::tr("Document Type"), LibraryCommandMenus::documentTypeLabel(other)});
 		QVERIFY(chosen != nullptr);
 		chosen->trigger();
-		QCOMPARE(ticked(), QStringList{other});  // choosing a type unticks the one it replaced
+		QCOMPARE(ticked(), QStringList{LibraryCommandMenus::documentTypeLabel(other)});  // choosing a type unticks the one it replaced
 
 		chosen->trigger();  // choosing the type already chosen leaves it ticked
-		QCOMPARE(ticked(), QStringList{other});
+		QCOMPARE(ticked(), QStringList{LibraryCommandMenus::documentTypeLabel(other)});
 	}
 
 	void aSettingsCommandSwitchesToItsDocumentView()

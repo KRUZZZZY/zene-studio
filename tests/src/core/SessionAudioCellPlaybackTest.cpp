@@ -35,6 +35,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 #include <algorithm>
 #include <cstdint>
@@ -281,6 +282,30 @@ private slots:
 			QVERIFY2(peak > 0.45f && peak < 0.55f, qPrintable(QStringLiteral("peak %1").arg(peak)));
 		}
 		QVERIFY(run(QStringLiteral("transport.set_tempo"), {{QStringLiteral("bpm"), 120}}).ok);
+	}
+
+	//! Extreme warp / pitch settings (a huge warp_bpm from the command, a transpose of -12000 from a project)
+	//! make frames / factor leave the range of size_t: the bake must refuse them, not convert the double.
+	void extremeSettingsAreRefusedNotOverflowed()
+	{
+		const std::vector<SampleFrame> tone(1000);
+		ClipSlot slot;
+		slot.setWarp(true);
+		slot.setWarpBpm(1e300);
+		sessionaudio::BakeParams params = sessionaudio::bakeParamsFor(slot, 120.0);
+		QVERIFY(params.warpSpeed > 0.0);
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.warpSpeed = 1e-300;
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.pitchRatio = std::exp2(-1000.0);
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params.pitchRatio = std::numeric_limits<double>::infinity();
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.warpSpeed = 0.5;  // a sane setting still bakes
+		QCOMPARE(sessionaudio::bakeClip(tone.data(), tone.size(), params).size(), std::size_t{2000});
 	}
 
 	//! A cell's settings survive save and load (the attributes are written only when set).

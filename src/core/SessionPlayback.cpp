@@ -13,6 +13,7 @@
 #include "SessionPlayback.h"
 
 #include <algorithm>
+#include <limits>
 
 #include "Engine.h"
 #include "SessionAudioCells.h"
@@ -194,7 +195,10 @@ SessionSlotPlayback SessionScheduler::playbackForColumn( int track ) const noexc
 		{
 			position %= view.loopLengthTicks;
 		}
-		position += start;
+		// A cell's start is model data (any int); checked here so a huge one saturates instead
+		// of wrapping a negative position into the render. position >= 0, so only a positive start can overflow.
+		const tick_t headroom = std::numeric_limits<tick_t>::max() - position;
+		position = start > headroom ? std::numeric_limits<tick_t>::max() : position + start;
 		view.positionTicks = position;
 		return view;   // the column's first active slot is the one playing
 	}

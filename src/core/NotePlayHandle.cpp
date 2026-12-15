@@ -30,6 +30,7 @@
 #include "InstrumentSoundShaping.h"
 #include "InstrumentTrack.h"
 #include "Instrument.h"
+#include "MidiClip.h"
 #include "MpeExpression.h"
 #include "RealtimeMemory.h"
 #include "SessionTuning.h"
@@ -70,6 +71,7 @@ NotePlayHandle::NotePlayHandle( InstrumentTrack* instrumentTrack,
 	m_releaseStarted( false ),
 	m_hasMidiNote( false ),
 	m_baseInstrumentNoteAccepted( true ),
+	m_rackZoneMarks(),
 	m_hasParent( parent != nullptr  ),
 	m_parent( parent ),
 	m_hadChildren( false ),
@@ -162,10 +164,7 @@ NotePlayHandle::~NotePlayHandle()
 		m_instrumentTrack->deleteNotePluginData( this );
 	}
 
-	if( m_instrumentTrack->m_notes[key()] == this )
-	{
-		m_instrumentTrack->m_notes[key()] = nullptr;
-	}
+	m_instrumentTrack->forgetLiveNote( this );
 
 	m_subNotes.clear();
 
@@ -181,6 +180,23 @@ NotePlayHandle::~NotePlayHandle()
 	retireMpeStreamDeferred();
 
 	unlock();
+}
+
+
+
+
+void NotePlayHandle::setClip(const MidiClip* clip)
+{
+	m_clip = clip;
+	m_clipSerial = clip != nullptr ? clip->playbackSerial() : 0;
+}
+
+
+
+
+bool NotePlayHandle::originatesFrom(const MidiClip* clip) const
+{
+	return clip != nullptr && m_clip == clip && m_clipSerial == clip->playbackSerial();
 }
 
 

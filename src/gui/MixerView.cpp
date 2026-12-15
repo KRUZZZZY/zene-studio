@@ -732,6 +732,16 @@ MixerChannelView* MixerView::focusedChannelView() const
 	return m_currentMixerChannel;
 }
 
+//! gui-1211: mirror the current strip into the shell selection. Only the keyboard-selection paths
+//! (Ctrl+Tab in MixerChannelView, Left/Right here) call it; setCurrentMixerChannel itself is also the
+//! construction/rebuild/delete path and must not fire the shell selection there.
+void MixerView::syncShellSelectionWithCurrent()
+{
+	if (m_currentMixerChannel == nullptr) { return; }
+	const QString channel = control::channelIdOf(m_currentMixerChannel->mixerChannel());
+	if (!channel.isEmpty()) { ShellSelection::instance()->setChannel(channel); }
+}
+
 void MixerView::setCurrentMixerChannel(MixerChannelView* channel)
 {
 	// select
@@ -985,8 +995,10 @@ void MixerView::keyPressEvent(QKeyEvent * e)
 			}
 			else
 			{
-				// select channel to the left
+				// select channel to the left; the shell selection follows (gui-1211, the
+				// keyboard-selection siblings of Ctrl+Tab below/in MixerChannelView)
 				setCurrentMixerChannel(m_currentMixerChannel->channelIndex() - 1);
+				syncShellSelectionWithCurrent();
 			}
 			break;
 		case Qt::Key_Right:
@@ -996,8 +1008,9 @@ void MixerView::keyPressEvent(QKeyEvent * e)
 			}
 			else
 			{
-				// select channel to the right
+				// select channel to the right; the shell selection follows (gui-1211)
 				setCurrentMixerChannel(m_currentMixerChannel->channelIndex() + 1);
+				syncShellSelectionWithCurrent();
 			}
 			break;
 		case Qt::Key_Up:

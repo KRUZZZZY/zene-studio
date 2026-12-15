@@ -254,6 +254,13 @@ ControlResult editRange(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("that deletes everything the clip plays (clip.delete removes the clip)"));
 	}
+	// Cluster new-p12-57: both branches below replace the source and keep the old
+	// audio ONLY in the Clip checkpoint, so a source that checkpoint cannot carry is
+	// refused here, before either transform and before any step.
+	if (const QString refusal = sourceCheckpointRefusal(*clip); !refusal.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, refusal);
+	}
 	const int rate = static_cast<int>(clip->sample().sampleRate());
 	if (op == QLatin1String("mono"))
 	{

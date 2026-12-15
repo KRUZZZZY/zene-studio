@@ -29,6 +29,8 @@
 
 #include <QtTest>
 
+#include <limits>
+
 #include <QString>
 #include <QVector>
 
@@ -204,6 +206,71 @@ private slots:
 			ChordDetect::detectChords(notes, exact());
 		QVERIFY2(ungrouped.empty(), "three notes on three ticks were grouped with no window");
 		freeNotes(notes);
+	}
+
+	/*! The window is a difference of POSITIONS, and a position is a signed tick:
+	 *  the two ends of that range are 4294967295 ticks apart, which does not fit
+	 *  the position type. The comparison must still see that distance - a
+	 *  difference that wraps to -1 joins the two ends into one "chord" whose
+	 *  notes sound four billion ticks apart. */
+	void widelySeparatedPositionsAreSeparateSlices()
+	{
+		const int lowest = std::numeric_limits<tick_t>::min();
+		const int highest = std::numeric_limits<tick_t>::max();
+		NoteVector distant = chordtest::notes({{60, lowest, 96}, {64, highest, 96}});
+
+		const std::vector<ChordDetect::ChordMatch> noChord =
+			ChordDetect::detectChords(distant, exact());
+		QVERIFY2(noChord.empty(), "notes 4294967295 ticks apart were grouped into one chord");
+
+		// With the minimum lowered to one tone each end of the range is its own
+		// slice: at its own position, holding one note, as long as that note -
+		// not one slice carrying both ends and its span wrapped below zero.
+		ChordDetect::DetectOptions single;
+		single.minPitchClasses = 1;
+		const std::vector<ChordDetect::ChordMatch> both =
+			ChordDetect::detectChords(distant, single);
+		freeNotes(distant);
+
+		QCOMPARE(static_cast<int>(both.size()), 2);
+		QCOMPARE(both[0].pos, lowest);
+		QCOMPARE(both[0].notes, 1);
+		QCOMPARE(both[0].length, 96);
+		QCOMPARE(both[1].pos, highest);
+		QCOMPARE(both[1].notes, 1);
+		QCOMPARE(both[1].length, 96);
+	}
+
+	/*! The other half of the same comparison: a window that really does cover
+	 *  the notes still groups them, so the fix is not "refuse the extremes".
+	 *  INT32_MAX is the widest window a caller can set and it is still less than
+	 *  the distance between the two ends of the range, so even that window must
+	 *  keep them apart. */
+	void aWindowIsComparedOnTheWholeDistance()
+	{
+		const int lowest = std::numeric_limits<tick_t>::min();
+		const int highest = std::numeric_limits<tick_t>::max();
+
+		NoteVector adjacent = chordtest::notes({{60, lowest, 96}, {64, lowest + 96, 96}});
+		ChordDetect::DetectOptions windowed;
+		windowed.windowTicks = 96;
+		const std::vector<ChordDetect::ChordMatch> grouped =
+			ChordDetect::detectChords(adjacent, windowed);
+		freeNotes(adjacent);
+		QCOMPARE(static_cast<int>(grouped.size()), 1);
+		QCOMPARE(grouped[0].pos, lowest);
+		QCOMPARE(grouped[0].notes, 2);
+
+		ChordDetect::DetectOptions widest;
+		widest.windowTicks = std::numeric_limits<tick_t>::max();
+		widest.minPitchClasses = 1;
+		NoteVector distant = chordtest::notes({{60, lowest, 96}, {64, highest, 96}});
+		const std::vector<ChordDetect::ChordMatch> apart =
+			ChordDetect::detectChords(distant, widest);
+		freeNotes(distant);
+		QCOMPARE(static_cast<int>(apart.size()), 2);
+		QCOMPARE(apart[0].pos, lowest);
+		QCOMPARE(apart[1].pos, highest);
 	}
 
 	/*! The KEY: the root is the first note's pitch class (a stated rule, so the

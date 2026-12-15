@@ -391,6 +391,7 @@ private slots:
 	void aPartialWavWriteFailsAndRemovesTheFile();
 
 	void cancelledDirectExtractionPreservesExistingDestination();
+	void aCancelAfterTheLastFrameCheckStillStopsBeforeTheWavCommits();
 
 	//! 0.5.0 theme 24: with 'background' the decode runs on a worker listed in the task area and the reply comes at once;
 	//! the track lands when it completes, as the same ONE undo step.

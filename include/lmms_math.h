@@ -45,10 +45,23 @@ namespace lmms
 {
 
 
+//! @brief Compares two floats for approximate equality.
+//!
+//! Two values are approximately equal when they are identical, when their difference is below the absolute floor
+//! F_EPSILON (which covers values near zero), or when they differ by only a few ULPs at their larger magnitude.
+//! The absolute floor alone cannot do the last part: the spacing of adjacent floats exceeds F_EPSILON from about
+//! 1e-3 upwards, so an absolute threshold would make this function exact equality at ordinary magnitudes.
 // TODO C++23: Make constexpr since std::abs() will be constexpr
 inline bool approximatelyEqual(float x, float y) noexcept
 {
-	return x == y || std::abs(x - y) < F_EPSILON;
+	if (x == y) { return true; }
+	const float diff = std::abs(x - y);
+	if (diff < F_EPSILON) { return true; }
+	// Headroom for values that took different rounding paths, in ULPs at the larger magnitude.
+	constexpr float ulps = 4.f;
+	const float tolerance = ulps * std::numeric_limits<float>::epsilon() * std::max(std::abs(x), std::abs(y));
+	// An infinite operand makes the tolerance infinite; that is not "near" a finite value.
+	return std::isfinite(diff) && diff <= tolerance;
 }
 
 // TODO C++23: Make constexpr since std::trunc() will be constexpr
@@ -387,12 +400,20 @@ inline float safeDbfsToAmp(float dbfs)
 
 // TODO C++20: use std::formatted_size
 // @brief Calculate number of digits which LcdSpinBox would show for a given number
+//! Magnitudes of 1e9 and above, and infinities, saturate at the widest count the
+//! loop below can reach, which is what values that still fit an int already
+//! report. NaN has no digits, like 0.
 inline int numDigitsAsInt(float f)
 {
 	// use rounding:
 	// LcdSpinBox sometimes uses std::round(), sometimes cast rounding
 	// we use rounding to be on the "safe side"
-	int asInt = static_cast<int>(std::round(f));
+	// Clamp before the conversion: the loop below counts up to 1e9, so |asInt| <= 1e9
+	// is enough, and it keeps the negation below from overflowing on INT_MIN.
+	// NaN is unordered, so it is handled first.
+	constexpr float maxCounted = 1000000000.0f;
+	const float finite = std::isnan(f) ? 0.0f : std::clamp(f, -maxCounted, maxCounted);
+	int asInt = static_cast<int>(std::round(finite));
 	int digits = 1; // always at least 1
 	if(asInt < 0)
 	{

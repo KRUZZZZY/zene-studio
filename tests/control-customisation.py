@@ -197,6 +197,32 @@ def check_floating(session, recorder):
     recorder.check("an unknown panel is not_found", kind(unknown) == "not_found", "reply=%r" % unknown)
 
 
+def check_screen_argument(session, recorder):
+    """window.detach's 'screen' is asked for as an index; -1 is the command's own "no screen" value,
+    the one it answers when the key is left out, so an explicit -1 asks for no screen and the panel
+    simply floats (new-p22-24). An index past the last screen is still refused, and 100000 is past
+    the last one on a machine with any number of screens; so is a value below the sentinel, -2."""
+    sentinel = session.call("window.detach", {"panel": "browser", "screen": -1})
+    floated = floating(session, "browser")
+    session.result("window.attach", {"panel": "browser"})
+    beyond = session.call("window.detach", {"panel": "browser", "screen": 100000})
+    negative = session.call("window.detach", {"panel": "browser", "screen": -2})
+    recorder.check("window.detach takes screen:-1 as \"no screen\" and still refuses -2 and an index past the last",
+                   sentinel.get("ok") is True and (sentinel.get("result") or {}).get("floating") is True
+                   and floated is True and kind(beyond) == "invalid_args" and kind(negative) == "invalid_args",
+                   "screen:-1=%r floating=%r screen:100000=%r screen:-2=%r"
+                   % (sentinel, floated, beyond, negative))
+    too_large = session.call("window.detach", {"panel": "browser", "screen": 2147483648})
+    too_small = session.call("window.detach", {"panel": "browser", "screen": -2147483649})
+    recorder.check("window.detach refuses screen values outside the integer range",
+                   kind(too_large) == "invalid_args" and kind(too_small) == "invalid_args"
+                   and floating(session, "browser") is False,
+                   "screen:2147483648=%r screen:-2147483649=%r" % (too_large, too_small))
+    named = [((reply.get("error") or {}).get("message") or "") for reply in (too_large, too_small)]
+    recorder.check("the refusal names the screen that was asked for, not the -1 a failed conversion gives back",
+                   "2147483648" in named[0] and "-2147483649" in named[1], "messages=%r" % named)
+
+
 def header_button(session, name):
     for entry in session.result("window.header_get").get("buttons") or []:
         if entry.get("name") == name:
@@ -224,6 +250,39 @@ def check_header(session, recorder):
     recorder.check("an added header button is removed again", removed,
                    "buttons=%r" % session.result("window.header_get").get("buttons"))
     session.result("window.header_set", {"extra": []})
+
+
+def check_header_arguments(session, recorder):
+    """BUG 6 (new-p17-2): a header choice that names no button is refused before it is written.
+
+    The header's own menu sends only names (src/gui/shell/ShellChrome.cpp:392-415), so a value that is
+    not a button name reaches window.header_set on the socket alone. Kept, it hides nothing and stays in
+    the config file for good; each case below must be invalid_args and leave the choices as they were."""
+    session.result("window.header_set", {"hidden": ["metronome"], "extra": []})
+    not_name = session.call("window.header_set", {"hidden": ["metronome", False]})
+    kept = session.result("window.header_get").get("hidden")
+    recorded = header_button(session, "metronome").get("visible") is False
+    recorder.check("a hidden entry that is not a button name is refused and the choices are kept",
+                   kind(not_name) == "invalid_args" and kept == ["metronome"] and recorded,
+                   "reply=%r hidden=%r" % (not_name, kept))
+    not_object = session.call("window.header_set", {"extra": [False]})
+    no_command = session.call("window.header_set", {"extra": [{"label": "Halt"}]})
+    recorder.check("an added button that is not an object, or names no command, is refused",
+                   kind(not_object) == "invalid_args" and kind(no_command) == "invalid_args",
+                   "not_object=%r no_command=%r" % (not_object, no_command))
+    bad_label = session.call("window.header_set", {"extra": [{"command": "transport.stop", "label": 5}]})
+    bad_command = session.call("window.header_set", {"extra": [{"command": 5, "label": "Five"}]})
+    recorder.check("an added button whose command or label is not a string is refused and nothing is added",
+                   kind(bad_label) == "invalid_args" and kind(bad_command) == "invalid_args"
+                   and not header_button(session, "extra_transport.stop"),
+                   "label=%r command=%r buttons=%r" % (bad_label, bad_command,
+                                                       session.result("window.header_get").get("buttons")))
+    good = session.call("window.header_set", {"hidden": [], "extra": [{"command": "transport.stop", "label": "Halt"}]})
+    added = header_button(session, "extra_transport.stop").get("command") == "transport.stop"
+    recorder.check("after the refusals a real choice still applies: the button comes back and the hide is undone",
+                   good.get("ok") is True and added and header_button(session, "metronome").get("visible") is True,
+                   "reply=%r buttons=%r" % (good, session.result("window.header_get").get("buttons")))
+    session.result("window.header_set", {"hidden": [], "extra": []})
 
 
 def track_count(session):
@@ -470,7 +529,9 @@ def main(argv):
         check_shortcuts(session, recorder, instance.tmp)
         check_layouts(session, recorder)
         check_floating(session, recorder)
+        check_screen_argument(session, recorder)
         check_header(session, recorder)
+        check_header_arguments(session, recorder)
         check_project_layout(session, recorder, instance.tmp)
         check_workflows(session, recorder)
         check_workflow_recording(session, recorder)

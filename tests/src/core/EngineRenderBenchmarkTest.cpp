@@ -60,6 +60,7 @@
 #include "SampleClip.h"
 #include "SampleTrack.h"
 #include "Song.h"
+#include "Timeline.h"
 
 using namespace lmms;
 
@@ -154,9 +155,17 @@ private slots:
 		curve->putValue(TimePos(0), 0.2f, false);
 		curve->putValue(loopEnd, 1.0f, false);
 		QVERIFY2(curve->sampleAccurate(), "a Linear clip is not sample-accurate by default (R1.2)");
+		// The automated session must be audibly quieter AT the curve's start, so this measurement
+		// has to begin at the loop's start. Stop is not a rewind: since gui-1129 a fresh timeline -
+		// and every project that stores no stopbehaviour - keeps the stopped position, so the
+		// behaviour is pinned here rather than inherited from a default that has already moved,
+		// and the rewind is explicit. Without the rewind the peak is read wherever the plain
+		// measurement halted, part way up the ramp, and this assertion turns on a transport
+		// default instead of on the automation.
+		Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+		timeline.setStopBehaviour(Timeline::StopBehaviour::KeepPosition);
 		song->stop();
-		// Stop can keep the previous position; measure the start of the ramp explicitly.
-		song->setPlayPos(0, Song::PlayMode::Song);
+		timeline.setTicks(0);
 		song->playSong();
 		// The fader starts at 0.2: the automated session must be audibly quieter at its start.
 		const float automatedPeak = periodPeak();

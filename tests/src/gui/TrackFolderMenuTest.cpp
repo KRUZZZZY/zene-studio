@@ -86,6 +86,20 @@ TrackView* viewOf(const Track* track)
 	return nullptr;
 }
 
+/*! new-p12-288: the height the scrolling list gives to the rows it shows - a pinned row sits in the strip
+ *  above it and a hidden row takes no room, so a zero-height placeholder is all that is left of the pinned
+ *  row's slot. It must equal the content widget's own height. */
+int scrollingRowsHeight(TrackContainerView* editor)
+{
+	QWidget* content = editor->contentWidget()->widget();
+	int sum = 0;
+	for (TrackView* view : editor->trackViews())
+	{
+		if (view->parentWidget() == content && view->isVisible()) { sum += view->height(); }
+	}
+	return sum;
+}
+
 //! The collapse arrow in @a view's header column, or nullptr.
 QToolButton* collapseArrowOf(TrackView* view)
 {
@@ -455,6 +469,55 @@ private slots:
 		QApplication::sendEvent(editor, &editorRepeat);
 		QVERIFY2(Engine::getSong()->isPlaying(), "an auto-repeat Space press sent to the song editor toggled playback off");
 		ControlRegistry::instance()->invoke(QStringLiteral("transport.stop"), QJsonObject{});
+	}
+
+	/*! new-p12-288: a pinned folder's row leaves a ZERO-height placeholder at its own index in the scrolling
+	 *  list (include/TrackPinStrip.h), so it takes no room and every row below it stays where it was drawn -
+	 *  which is exactly where trackViewAt() puts it, because it skips the pinned row without advancing y_cnt.
+	 *  If the placeholder ever measured anything, or the hit test counted the pinned row, the rows below would
+	 *  be off by that height and a click would land on the wrong track. */
+	void aPinnedRowsPlaceholderDoesNotShiftHitTesting()
+	{
+		SongEditor* editor = getGUI()->songEditor()->m_editor;
+		Track* folder = Track::create(Track::Type::Folder, Engine::getSong());
+		for (int i = 0; i < 4; ++i) { Track::create(Track::Type::Sample, Engine::getSong()); }
+		QCoreApplication::processEvents();
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("track.set_pinned"),
+			{{QStringLiteral("track"), control::trackIdOf(folder)}, {QStringLiteral("pinned"), true}}).ok);
+		QTRY_VERIFY(editor->pinStrip()->pinnedViews().contains(viewOf(folder)));
+		QWidget* content = editor->contentWidget()->widget();
+		QLayout* rows = content->layout();
+		const int index = editor->trackViews().indexOf(viewOf(folder));
+		QVERIFY(index >= 0);
+		// The pinned row's slot in the scrolling list holds a placeholder, and it measures nothing.
+		QCOMPARE(rows->count(), editor->trackViews().count());
+		QVERIFY(rows->itemAt(index)->widget() != viewOf(folder));
+		QCOMPARE(rows->itemAt(index)->widget()->height(), 0);
+		// The layout has settled: the drawn rows add up to the list's height, with no room for the placeholder.
+		QTRY_COMPARE(scrollingRowsHeight(editor), content->height());
+		// A row's y() is a position in the scrolling list; with the list unscrolled that is also what
+		// trackViewAt() takes (a mouse position in the viewport, plus the scrollbar's value - which is what
+		// SongEditor::mousePressEvent passes it).
+		QScrollBar* scroll = editor->contentWidget()->verticalScrollBar();
+		scroll->setValue(0);
+		QCOMPARE(scroll->value(), 0);
+		// Every drawn row sits exactly where the hit test looks for it, the rows below the folder included.
+		int checked = 0;
+		int belowTheFolder = 0;
+		for (TrackView* view : editor->trackViews())
+		{
+			if (view->parentWidget() != content || !view->isVisible()) { continue; }
+			const int row = editor->trackViews().indexOf(view);
+			const QString where = QStringLiteral("the hit test misses row %1 (y %2, h %3)")
+				.arg(row).arg(view->y()).arg(view->height());
+			QVERIFY2(editor->trackViewAt(view->y()) == view, qPrintable(where + QStringLiteral(" at its first pixel")));
+			QVERIFY2(editor->trackViewAt(view->y() + view->height() - 1) == view,
+				qPrintable(where + QStringLiteral(" at its last pixel")));
+			++checked;
+			belowTheFolder += row > index ? 1 : 0;
+		}
+		QVERIFY2(checked >= 4, "too few rows were drawn to check");
+		QVERIFY2(belowTheFolder >= 1, "no row below the pinned folder's placeholder was checked");
 	}
 
 private:

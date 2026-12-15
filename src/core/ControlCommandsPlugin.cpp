@@ -473,7 +473,8 @@ void registerPluginBypass(ControlRegistry& registry)
 		if (effect == nullptr) { return error; }
 
 		const bool previouslyEnabled = effect->isEnabled();
-		effect->setEnabled(!args.value(QStringLiteral("bypass")).toBool());
+		const bool wanted = !args.value(QStringLiteral("bypass")).toBool();
+		effect->setEnabled(wanted);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("target"), target.id);
@@ -481,24 +482,37 @@ void registerPluginBypass(ControlRegistry& registry)
 		result.insert(QStringLiteral("enabled"), effect->isEnabled());
 		result.insert(QStringLiteral("processing"), effect->isProcessingAudio());
 
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("enabled"), previouslyEnabled}});
-		// `bypass` and `enabled` are OPPOSITE flags - the handler above applies
-		// setEnabled(!bypass) - so the inverse restores the state the command found
-		// by asking for !previouslyEnabled. Storing previouslyEnabled here re-applied
-		// the change instead of undoing it: bypassing an enabled effect recorded an
-		// inverse that bypassed it again.
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("plugin.bypass")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("target"), target.id},
-						{QStringLiteral("plugin"), pluginId},
-						{QStringLiteral("bypass"), !previouslyEnabled}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("ProjectJournal (Effect enabled-model checkpoint)"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		// new-p23-15: the enabled MODEL refuses an equal value before it writes
+		// (AutomatableModel::setValue returns ahead of addJournalCheckPoint), so a
+		// call that asks for the state the effect already has pushes no journal
+		// step. Recording a transaction for it anyway put a record that describes
+		// no step - downgraded to reversible:false - on top of the last real edit,
+		// and control.undo reads the newest record first: it refused
+		// 'irreversible' while the edit the caller meant to take back stayed in
+		// place. Nothing changed, so nothing is recorded; the registry's own no-op
+		// rule (ControlRegistry::changedNothing) then reports changed:false and
+		// leaves the journal, the record list and any coalescing run alone.
+		if (wanted != previouslyEnabled)
+		{
+			QJsonObject transaction;
+			transaction.insert(QStringLiteral("before"),
+				QJsonObject{{QStringLiteral("enabled"), previouslyEnabled}});
+			// `bypass` and `enabled` are OPPOSITE flags - the handler above applies
+			// setEnabled(!bypass) - so the inverse restores the state the command found
+			// by asking for !previouslyEnabled. Storing previouslyEnabled here re-applied
+			// the change instead of undoing it: bypassing an enabled effect recorded an
+			// inverse that bypassed it again.
+			transaction.insert(QStringLiteral("inverse"),
+				QJsonObject{{QStringLiteral("op"), QStringLiteral("plugin.bypass")},
+					{QStringLiteral("args"),
+						QJsonObject{{QStringLiteral("target"), target.id},
+							{QStringLiteral("plugin"), pluginId},
+							{QStringLiteral("bypass"), !previouslyEnabled}}}});
+			transaction.insert(QStringLiteral("reversible"), true);
+			transaction.insert(QStringLiteral("mechanism"),
+				QStringLiteral("ProjectJournal (Effect enabled-model checkpoint)"));
+			result.insert(QStringLiteral("__transaction"), transaction);
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

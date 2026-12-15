@@ -176,6 +176,14 @@ protected:
 		return std::clamp(freq, minFreq, maxFreq);
 	}
 
+	/// True when the sample rate can be divided by: finite and strictly positive.
+	/// Every calcCoefficents() that divides by m_sampleRate must bail out to the
+	/// pass-through coefficients when this is false, or it produces NaN.
+	bool hasValidSampleRate() const
+	{
+		return m_sampleRate > 0.0f && std::isfinite(m_sampleRate);
+	}
+
 	///
 	/// \\brief calcCoefficents
 	///  Override this in child classes to provide the coefficents, based on
@@ -217,6 +225,11 @@ class EqHp12Filter : public EqFilter
 public :
 	void calcCoefficents() override
 	{
+		if (!hasValidSampleRate())
+		{
+			setCoeffs(0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+			return;
+		}
 
 		// calc intermediate
 		float w0 = 2 * std::numbers::pi_v<float> * m_freq / m_sampleRate;
@@ -260,6 +273,11 @@ class EqLp12Filter : public EqFilter
 public :
 	void calcCoefficents() override
 	{
+		if (!hasValidSampleRate())
+		{
+			setCoeffs(0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+			return;
+		}
 
 		// calc intermediate
 		float w0 = 2 * std::numbers::pi_v<float> * m_freq / m_sampleRate;
@@ -393,6 +411,11 @@ class EqLowShelfFilter : public EqFilter
 public :
 	void calcCoefficents() override
 	{
+		if (!hasValidSampleRate())
+		{
+			setCoeffs(0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+			return;
+		}
 
 		// calc intermediate
 		float w0 = 2 * std::numbers::pi_v<float> * m_freq / m_sampleRate;
@@ -430,6 +453,11 @@ class EqHighShelfFilter : public EqFilter
 public :
 	void calcCoefficents() override
 	{
+		if (!hasValidSampleRate())
+		{
+			setCoeffs(0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+			return;
+		}
 
 		// calc intermediate
 		float w0 = 2 * std::numbers::pi_v<float> * m_freq / m_sampleRate;

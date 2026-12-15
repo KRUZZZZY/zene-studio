@@ -110,6 +110,10 @@ private:
 	void stopWorker();
 	//! Control thread: the owning chain's latency cache refreshed (PDC).
 	void refreshChainLatency();
+	//! Control thread: copy every parameter model into the worker. Called
+	//! before the worker is started, so no block can be processed with the
+	//! zero the worker's atomics are initialised to.
+	void seedWorkerParamsFromModels();
 	static bool failLoad(QString* error, const QString& why);
 	//! The module's declared latency, bounded to what the dry path compensates.
 	int compensatedModuleLatency() const;

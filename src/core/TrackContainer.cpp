@@ -550,7 +550,7 @@ void TrackContainer::gatherAutomationClips(AutomationRenderScratch& level, Track
 
 
 void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, AutomationRenderScratch* inner,
-	TimePos time, const AutomationLatency::ReadSnapshot& snapshot)
+	TimePos time, const AutomationLatency::ReadSnapshot& snapshot, const AutomationRampSplice* splice)
 {
 	const std::vector<Clip*>& clips = level.clips();
 
@@ -587,6 +587,8 @@ void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, Auto
 			// lock it already took, so this pass adds no mutex acquisition.
 			bool beforeFirst = false;
 			const float value = p->valueAt(relTime, &beforeFirst);
+			// new-p11-66: a transport jump's destination ramp, spliced under the lock this read holds anyway.
+			Song::spliceAutomationRampLocked(p, time, splice, snapshot);
 
 			for (AutomatableModel* model : p->objects())
 			{
@@ -600,14 +602,18 @@ void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, Auto
 			// The pattern store holds no pattern clips of its own, so its read gets no scratch to nest in.
 			if (inner == nullptr) { continue; }
 
-			auto patIndex = dynamic_cast<class PatternTrack*>(pattern->getTrack())->patternIndex();
+			// A pattern track with no registry entry has no pattern to read; 0 would read
+			// pattern zero's automation (cluster 5212). Realtime: a map read, nothing else.
+			auto* patternTrack = dynamic_cast<class PatternTrack*>(pattern->getTrack());
+			const auto patIndex = patternTrack != nullptr ? patternTrack->patternNumber() : std::nullopt;
+			if (!patIndex) { continue; }
 			auto patStore = Engine::patternStore();
 
 			TimePos patTime = time - clip->startPosition();
 			patTime = std::min(patTime, clip->length());
-			patTime = patTime % (patStore->lengthOfPattern(patIndex) * TimePos::ticksPerBar());
+			patTime = patTime % (patStore->lengthOfPattern(*patIndex) * TimePos::ticksPerBar());
 
-			patStore->fillAutomatedValues(*inner, nullptr, patTime, patIndex, snapshot);
+			patStore->fillAutomatedValues(*inner, nullptr, patTime, *patIndex, snapshot);
 			for (const AutomationRenderScratch::Entry& entry : inner->entries())
 			{
 				// override old values, pattern track with the highest index takes precedence

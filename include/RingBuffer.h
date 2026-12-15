@@ -27,6 +27,7 @@
 #define LMMS_RING_BUFFER_H
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <QObject>
@@ -236,7 +237,7 @@ private:
 	sample_rate_t m_samplerate;
 	size_t m_size;
 	SampleFrame* m_buffer;
-	volatile unsigned int m_position;
+	volatile std::size_t m_position; // invariant: m_position < m_size
 
 };
 
