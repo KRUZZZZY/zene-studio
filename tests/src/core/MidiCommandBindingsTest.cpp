@@ -174,11 +174,14 @@ private slots:
 	void cleanup()
 	{
 		LaunchBindings::disconnect();
+		// Undo FIRST, then empty: a step's undo writes its stored lists back, so emptying before undoing
+		// would let a case's bindings reappear after the reset - and a case that failed early leaves its
+		// step behind, so the next one would start on a dirty store.
+		while (run(QStringLiteral("control.undo")).result.value(QStringLiteral("undone")).toBool()) {}
 		LaunchBindings::setBindings({});
 		LaunchBindings::setCommandBindings({});
 		Counter::reset();
 		// Nothing this test bound is left on the undo stack for the next one to trip over.
-		while (run(QStringLiteral("control.undo")).result.value(QStringLiteral("undone")).toBool()) {}
 	}
 
 	//! Criterion 1, note half: one dispatch per press, none on the release, and the dispatch is a
@@ -375,6 +378,97 @@ private slots:
 		QCOMPARE(run(QStringLiteral("session.unbind_command"),
 			QJsonObject{{QStringLiteral("trigger"), QStringLiteral("note")}, {QStringLiteral("key"), 99}, {QStringLiteral("channel"), 0}}).errorKind,
 			ControlErrorKind::NotFound);
+	}
+
+	//! The engine's own undo depth, read through the product (control.undo_depth); -1 when it will
+	//! not answer. A depth, not a clock: the check below has no sleep and no race in it.
+	static int undoDepth()
+	{
+		const ControlResult depth = run(QStringLiteral("control.undo_depth"));
+		return depth.ok ? depth.result.value(QStringLiteral("depth")).toInt() : -1;
+	}
+
+	/*! BUG 9 (cluster new-p23-6): binding the same note to the same launcher action twice is ONE
+	 *  edit. The second bind changes nothing, so it records no second, empty step: with one it would
+	 *  put back exactly what is already there, so the Ctrl+Z that should take the binding away would
+	 *  look like it did nothing and the same binding would need another. */
+	void aRepeatedIdenticalLauncherBindRecordsOneStep()
+	{
+		const QJsonObject bind{{QStringLiteral("key"), 60}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("action"), QStringLiteral("scene")}, {QStringLiteral("scene"), 1}};
+		const int before = undoDepth();
+		QVERIFY2(before >= 0, "control.undo_depth did not answer");
+
+		QVERIFY2(run(QStringLiteral("session.bind"), bind).ok, "the first bind failed");
+		QCOMPARE(LaunchBindings::bindings().size(), 1);
+		QCOMPARE(undoDepth(), before + 1);
+
+		QVERIFY2(run(QStringLiteral("session.bind"), bind).ok, "the repeated, identical bind failed");
+		QCOMPARE(LaunchBindings::bindings().size(), 1);
+		QCOMPARE(undoDepth(), before + 1);  // the identical bind took no second step
+
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "the bind had no undo step");
+		QVERIFY2(LaunchBindings::bindings().isEmpty(),
+			"one undo left the binding in place: it undid an empty step instead of the bind");
+	}
+
+	/*! BUG 9, the sibling path: session.bind_command writes the same two stores (a note binding takes
+	 *  the launcher's binding for that note with it), so a repeated identical bind there records no
+	 *  step either - one Ctrl+Z takes the binding away rather than an empty step off the top. */
+	void aRepeatedIdenticalCommandBindRecordsOneStep()
+	{
+		const QJsonObject bind = noteBinding(61, 0, QStringLiteral("miditest.count"));
+		const int before = undoDepth();
+		QVERIFY2(before >= 0, "control.undo_depth did not answer");
+
+		QVERIFY2(run(QStringLiteral("session.bind_command"), bind).ok, "the first command bind failed");
+		QVERIFY(!storedNote(61, 0).isEmpty());
+		QCOMPARE(undoDepth(), before + 1);
+
+		QVERIFY2(run(QStringLiteral("session.bind_command"), bind).ok, "the repeated, identical command bind failed");
+		QCOMPARE(undoDepth(), before + 1);  // no second, empty step
+
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "the command bind had no undo step");
+		QVERIFY2(storedNote(61, 0).isEmpty(),
+			"one undo left the command binding in place: it undid an empty step instead of the bind");
+	}
+
+	void identicalEarlierLauncherBindingDoesNotReorderOrAddUndo()
+	{
+		const QJsonObject first{{QStringLiteral("key"), 60}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("action"), QStringLiteral("scene")}, {QStringLiteral("scene"), 1}};
+		const QJsonObject second{{QStringLiteral("key"), 61}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("action"), QStringLiteral("scene")}, {QStringLiteral("scene"), 2}};
+		QVERIFY(run(QStringLiteral("session.bind"), first).ok);
+		QVERIFY(run(QStringLiteral("session.bind"), second).ok);
+		const QJsonArray before = LaunchBindings::bindings();
+		const int depth = undoDepth();
+		const ControlResult repeated = run(QStringLiteral("session.bind"), first);
+		QVERIFY(repeated.ok);
+		QCOMPARE(repeated.result.value(QStringLiteral("bindings")).toArray(), before);
+		QCOMPARE(undoDepth(), depth);
+		QCOMPARE(LaunchBindings::bindings(), before);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(LaunchBindings::bindings().size(), 1);
+		QCOMPARE(LaunchBindings::bindings().first().toObject(), before.first().toObject());
+	}
+
+	void identicalEarlierCommandBindingDoesNotReorderOrAddUndo()
+	{
+		const QJsonObject first = noteBinding(60, 0, QStringLiteral("miditest.count"));
+		const QJsonObject second = noteBinding(61, 0, QStringLiteral("miditest.count"));
+		QVERIFY(run(QStringLiteral("session.bind_command"), first).ok);
+		QVERIFY(run(QStringLiteral("session.bind_command"), second).ok);
+		const QJsonArray before = LaunchBindings::commandBindings();
+		const int depth = undoDepth();
+		const ControlResult repeated = run(QStringLiteral("session.bind_command"), first);
+		QVERIFY(repeated.ok);
+		QCOMPARE(repeated.result.value(QStringLiteral("bindings")).toArray(), before);
+		QCOMPARE(undoDepth(), depth);
+		QCOMPARE(LaunchBindings::commandBindings(), before);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(LaunchBindings::commandBindings().size(), 1);
+		QCOMPARE(LaunchBindings::commandBindings().first().toObject(), before.first().toObject());
 	}
 
 	//! Criterion 2: the launcher's bindings still work, unchanged - written, read, dispatched and
