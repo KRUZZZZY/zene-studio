@@ -138,6 +138,49 @@ itself.
   `*Transport*`, `Take*` or `AudioEngine*` was changed
   (`src/core/ControlCommandsModulator.cpp` only), so none applies.
 - Complexity/file-length: gates pass with no new item (gates-1.log).
+- RED/GREEN exit codes (submit-check ASK): without the product change the
+  new test fails - build-3.log EXIT=0, test-3.log EXIT=8 (same failure as
+  test-1.log:17); with it, build-4.log EXIT=0 and test-4.log EXIT=0.
+  `fix.patch` is the `git diff` of the product file only, applied with
+  `git apply -R` / `git apply` exactly as recorded above.
+- Determinism (ASK): the tests drive everything through synchronous
+  `ControlRegistry::invoke` calls and replay the recorded transaction
+  inverse (`lastTransaction()`), then read the layer and
+  `ModulationLayer::outputAt(source, 0.75)` at a fixed time. No wall clock,
+  sleeps, threads or races are involved.
+- Sibling commands (ASK), one by one. Only `modulator.rate_set` builds an
+  inverse through `rateSetInverse`, and it is the one fixed here.
+  `modulator.create` (inverse: remove by id, no shape),
+  `modulator.remove` (inverse: create plus target_sets per its mechanism
+  note, no `rate_set` shape), `modulator.depth_set`,
+  `modulator.per_sample_set`, `modulator.target_set`,
+  `modulator.target_remove` and `modulator.instrument_target_set` (route
+  commands in `ControlCommandsModulatorRoutes.cpp` /
+  `ControlCommandsModulatorVoices.cpp` - neither file emits a `shape`
+  argument; searching them for `shape` finds only a comment in Routes and
+  `per_sample` in Voices, so no inverse there can name a shape),
+  `modulator.formula_set` and `modulator.trigger_set`
+  (`ControlCommandsModulatorTools.cpp` - formula_set sets
+  `source.shape = Formula` internally at `:140` by design, and its undo
+  captures the whole `Modulator` at `:125`, formula text and program
+  included; trigger_set touches only `triggerTrack`/`perVoice`),
+  `modulator.get_state` (read-only; it reports the shape through
+  `modulationSourceJson`, `ControlModulationSupport.cpp:194`, which is
+  reporting, not an inverse), and `modulator.voice_set` (Voices file; sets
+  `perVoice`/trigger only, no shape) are all unaffected and stay consistent
+  with the fix.
+- ALREADY-FIXED/FALSE-POSITIVE (ASK): not applicable - the verdict is
+  FIXED. The stale facet (the live schema already accepts `formula`,
+  `src/core/ModulationLayer.cpp:316-322`,
+  `src/core/ControlCommandsModulator.cpp:343`) is recorded under
+  "Decision and evidence" so the omission fix is not oversold as repairing
+  a live in-session rejection.
+- Collateral damage (ASK): no limit or check was added anywhere, so no
+  caller can be newly refused; the only behavioural change is one omitted
+  key in the rate_set transaction inverse when the shape did not change,
+  and the handler's omitted-argument rule (`:337-338`) makes the replay
+  restore the same source. Save/load behaviour is untouched
+  (`ModulationLayerProjectRoundTripTest` green, test-6.log).
 
 ## Other findings
 
