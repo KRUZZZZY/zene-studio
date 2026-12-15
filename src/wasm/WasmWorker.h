@@ -137,6 +137,14 @@ public:
 	using ModuleLoadTestHook = void (*)(void*);
 	static void setModuleLoadTestHook(ModuleLoadTestHook hook, void* context);
 	static void notifyModuleLoadForTest();
+	//! Test seam: called on the pool lane when the module has been
+	//! instantiated, immediately before the worker publishes State::Ready.
+	//! The parameters the first block after the load is handed are readable
+	//! there, without racing anything: the loading thread waits for exactly
+	//! that state store, so it cannot have written a parameter yet.
+	using ModuleReadyTestHook = void (*)(void*);
+	static void setModuleReadyTestHook(ModuleReadyTestHook hook, void* context);
+	static void notifyModuleReadyForTest();
 	//! Test seam: called on the pool lane for every queued block, right
 	//! before the module processes it. A test can hold one block - imitating
 	//! a module that takes longer than one audio period, deterministically,
