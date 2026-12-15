@@ -366,6 +366,17 @@ private slots:
 
 	//! The wiring, at the depth where the quantiser lives: 24-bit output goes
 	//! through the float path, and 32-bit float must be left alone.
+	//!
+	//! The 24-bit half must be read back at 24-bit precision. This signal
+	//! peaks at 0.4 of a 16-bit count (~102 counts at 24-bit) and the TPDF
+	//! offset is at most 1 count at 24-bit, so converting the files to
+	//! 16-bit samples first (`sf_read_short`) discards the offset almost
+	//! entirely: measured on this signal, only 1 of 2048 samples differs as
+	//! shorts - against 688 of 2048 as 24-bit ints (`sf_read_int` keeps all
+	//! 24 bits, left-justified, so 256 in that domain is 1 LSB at 24-bit).
+	//! The old shorts comparison therefore passed or failed on a single
+	//! borderline sample, and read as all zeros on a converter that
+	//! truncates toward zero, even when the 24-bit bytes were dithered.
 	void theDitherReachesThe24BitPathAndNotTheFloatPath()
 	{
 		const std::vector<float> signal = lowLevelSine(1024, 3.0, 0.4);
@@ -373,8 +384,26 @@ private slots:
 			"24off.wav");
 		const QString on = writeWav(signal, true, OutputSettings::BitDepth::Depth24Bit,
 			"24on.wav");
-		QVERIFY2(readWavS16(off) != readWavS16(on),
-			"the 24-bit WAV path ignored the dither");
+		const std::vector<std::int32_t> off24 = readWavS32(off);
+		const std::vector<std::int32_t> on24 = readWavS32(on);
+		QCOMPARE(off24.size(), signal.size() * 2);
+		QCOMPARE(on24.size(), off24.size());
+		std::size_t differing = 0;
+		int maxDelta = 0;
+		for (std::size_t i = 0; i < off24.size(); ++i)
+		{
+			if (off24[i] != on24[i]) { ++differing; }
+			maxDelta = std::max(maxDelta,
+				std::abs(static_cast<int>(on24[i]) - static_cast<int>(off24[i])));
+		}
+		evidence("24-bit samples differing from undithered (sf_read_int)",
+			static_cast<double>(differing));
+		evidence("24-bit max |delta| (1 LSB24 = 256 here)", static_cast<double>(maxDelta));
+		QVERIFY2(differing > 0, "the 24-bit WAV path ignored the dither");
+		// The TPDF offset is bounded by 1 LSB at 24-bit, so the quantised
+		// value can move by at most a couple of counts at that depth.
+		QVERIFY2(maxDelta <= 512, qPrintable(QStringLiteral(
+			"24-bit dither moved a sample by %1 (more than 2 LSB24)").arg(maxDelta)));
 
 		const std::vector<float> fOff = readWavFloat(writeWav(signal, false,
 			OutputSettings::BitDepth::Depth32Bit, "32off.wav"));
@@ -444,6 +473,12 @@ private slots:
 		QVERIFY2(maxDelta <= 6, qPrintable(QStringLiteral("noise-shaped deviates %1 counts").arg(maxDelta)));
 		const QByteArray tpdf24 = readBytes(writeWavMode(signal, DitherMode::Tpdf, depth24, "ns-tpdf24.wav"));
 		const QByteArray shaped24 = readBytes(writeWavMode(signal, DitherMode::NoiseShaped, depth24, "ns-24.wav"));
+		// Compared as raw bytes (24-bit precision), and held against the
+		// undithered render so the fallback equality below cannot pass
+		// vacuously on two undithered files.
+		const QByteArray off24 = readBytes(writeWavMode(signal, DitherMode::Off, depth24, "ns-off24.wav"));
+		QVERIFY2(!tpdf24.isEmpty() && tpdf24 != off24,
+			"the 24-bit TPDF render is the undithered render; the dither never reached the bytes");
 		QVERIFY2(tpdf24 == shaped24, "a 24-bit noise-shaped render is not the 24-bit TPDF render");
 		ExportRenderSettings::reset();
 	}
@@ -667,6 +702,14 @@ private:
 		return readInterleaved<std::int16_t>(path, channelCount,
 			[](SNDFILE* file, std::int16_t* data, sf_count_t items) {
 				return sf_read_short(file, data, items);
+			});
+	}
+
+	std::vector<std::int32_t> readWavS32(const QString& path, int* channelCount = nullptr)
+	{
+		return readInterleaved<std::int32_t>(path, channelCount,
+			[](SNDFILE* file, std::int32_t* data, sf_count_t items) {
+				return sf_read_int(file, data, items);
 			});
 	}
 
