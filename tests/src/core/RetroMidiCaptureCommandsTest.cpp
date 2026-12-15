@@ -77,7 +77,6 @@ RetroMidiEvent element(std::uint8_t type, std::uint32_t tick, std::uint8_t param
 {
 	RetroMidiEvent event{};
 	event.tick = tick;
-	event.source = 0;
 	event.type = type;
 	event.channel = channel;
 	event.param1 = param1;
@@ -93,6 +92,32 @@ MidiEvent noteOn(int channel, int key, int velocity)
 MidiEvent noteOff(int channel, int key)
 {
 	return MidiEvent(MidiNoteOff, channel, key, 0);
+}
+
+//! Tag an element with the ALSA client and port it was received from.
+/*!
+ * Written against the identity the snapshot carries: an ALSA source is a
+ * (client, port) address (`snd_seq_addr_t`, /usr/include/alsa/seq_event.h), and
+ * ports are numbered per client, so two clients both use port 0. A snapshot that
+ * has only a port (cluster new-p14-243) keeps the port and loses the client -
+ * which is exactly the defect, and is what lets this same test source be rebuilt
+ * against the reverted product to show that the test fails on it.
+ *
+ * A file-scope helper rather than a member: moc rejects a template function
+ * inside a QObject.
+ */
+template <typename Event>
+void tagSource(Event& event, std::uint16_t client, std::uint16_t port)
+{
+	if constexpr (requires { event.source.client; })
+	{
+		event.source.client = client;
+		event.source.port = port;
+	}
+	else
+	{
+		event.source = port;
+	}
 }
 
 } // namespace
@@ -238,13 +263,21 @@ private slots:
 		QCOMPARE(notes[2].length, 15);
 	}
 
+	//! element() with the ALSA client AND port set, for the tests that need two
+	//! distinct input sources.
+	RetroMidiEvent fromSource(std::uint16_t client, std::uint16_t port, std::uint8_t type,
+		std::uint32_t tick, std::uint8_t param1, std::uint8_t param2, std::uint8_t channel = 0)
+	{
+		RetroMidiEvent event = element(type, tick, param1, param2, channel);
+		tagSource(event, client, port);
+		return event;
+	}
+
 	//! element() with the ALSA source port set, for the tests that need two ports.
 	RetroMidiEvent fromPort(std::uint16_t source, std::uint8_t type, std::uint32_t tick,
 		std::uint8_t param1, std::uint8_t param2, std::uint8_t channel = 0)
 	{
-		RetroMidiEvent event = element(type, tick, param1, param2, channel);
-		event.source = source;
-		return event;
+		return fromSource(0, source, type, tick, param1, param2, channel);
 	}
 
 	//! TWO PORTS playing the SAME channel and key do not cross-match: the
@@ -278,6 +311,58 @@ private slots:
 		QCOMPARE(notes[0].length, 30);
 		QCOMPARE(notes[1].position, 10);
 		QCOMPARE(notes[1].length, 10);
+	}
+
+	//! The three notes the two-client window must produce, by position and
+	//! length. Split out of the test so each function stays well inside the
+	//! complexity gate's limit.
+	void verifyTwoClientsNotes(const std::vector<WrittenNote>& notes)
+	{
+		QCOMPARE(static_cast<int>(notes.size()), 3);
+		QCOMPARE(notes[0].position, 0);
+		QCOMPARE(notes[0].length, 40);
+		QCOMPARE(notes[1].position, 10);
+		QCOMPARE(notes[1].length, 10);
+		QCOMPARE(notes[2].position, 25);
+		QCOMPARE(notes[2].length, 5);
+	}
+
+	//! cluster new-p14-243: TWO ALSA CLIENTS WHOSE PORTS CARRY THE SAME NUMBER
+	//! are two input sources, not one. An ALSA address is a (client, port) pair
+	//! and ports are numbered per client (`snd_seq_addr_t`, alsa/seq_event.h), so
+	//! client 20 port 0 and client 24 port 0 are as different as ports 0 and 1.
+	//! The snapshot stored the port alone, so a release from one client closed
+	//! the other client's older note and every note came out the wrong length.
+	//!
+	//! Measured with a port-only identity: 20, 20 and 15 ticks. Measured with the
+	//! (client, port) identity: 40, 10 and 5, and no note lost in either world -
+	//! one merged port still pairs each release with some open note, so the loss
+	//! is in the lengths, not in the counts.
+	void twoClientsOnTheSamePortDoNotCrossMatch()
+	{
+		QString trackId;
+		QString clipId;
+		makeInstrumentClip(&trackId, &clipId);
+		MidiClip* clip = resolvedClip(clipId);
+		QVERIFY(clip != nullptr);
+
+		const RetroMidiEvent window[] = {
+			fromSource(20, 0, MidiNoteOn, 0, 60, 100),    // client 20: 0..40
+			fromSource(24, 0, MidiNoteOn, 10, 60, 100),   // client 24: 10..20
+			fromSource(24, 0, MidiNoteOff, 20, 60, 0),    // closes client 24's note
+			fromSource(24, 0, MidiNoteOn, 25, 60, 90),    // client 24 again: 25..30
+			fromSource(24, 0, MidiNoteOff, 30, 60, 0),    // closes it
+			fromSource(20, 0, MidiNoteOff, 40, 60, 0),    // closes client 20's note
+		};
+		const RetroMidiClipWrite written = writeWindowToClip(clip, window, 6, 0);
+
+		QCOMPARE(written.notes, 3);
+		// Every strike is still matched with a release in both worlds; these pin
+		// that the fix costs no pair, it only stops the pairs from crossing.
+		QCOMPARE(written.unmatchedOns, 0);
+		QCOMPARE(written.unmatchedOffs, 0);
+		QCOMPARE(written.windowEnd, 40);
+		verifyTwoClientsNotes(notesOf(clip));
 	}
 
 	//! An unmatched note-on is closed at the window's end (one tick minimum)
