@@ -52,6 +52,8 @@ struct MediaStream
 	AVCodecContext* codec = nullptr;
 	int index = -1;
 	bool draining = false;  //!< the file is read to its end and the decoder is being flushed
+	int readError = 0;  //!< the demuxer's read error (an AVERROR code) that stopped the reading, 0 when none: clean
+		//!< end of file is not an error, and an error is not an end of file (cluster new-p14-360-port)
 
 	MediaStream() = default;
 	MediaStream(const MediaStream&) = delete;
@@ -70,13 +72,16 @@ struct MediaStream
 	//! @a pts in seconds from the stream's start.
 	double secondsOf(int64_t pts) const { return static_cast<double>(pts - startPts()) * timeBase(); }
 
-	//! The next decoded frame into @a frame, reading packets through @a packet as needed; false at the end or on an error.
+	//! The next decoded frame into @a frame, reading packets through @a packet as needed; false at the end or on an
+	//! error - check @a readError to tell them apart, and @a draining for the clean end.
 	bool receive(AVFrame* frame, AVPacket* packet);
 	//! Seek to the key frame at or before @a seconds and empty the decoder; false when the demuxer refuses the seek.
+	//! A seek that works also clears a read error: the demuxer is repositioned and may be read again.
 	bool seek(double seconds);
 
 private:
-	//! Send the stream's next packet to the decoder, or start flushing it at the end; false when nothing is left.
+	//! Send the stream's next packet to the decoder, or start flushing it at a clean end of file; false when nothing
+	//! is left, or when av_read_frame reports an error other than the end (recorded in @a readError).
 	bool feed(AVPacket* packet);
 };
 

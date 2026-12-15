@@ -63,6 +63,7 @@ bool MediaStream::open(const QString& path, AVMediaType type, QString* error)
 		return false;
 	}
 	draining = false;
+	readError = 0;
 	return true;
 }
 
@@ -72,6 +73,7 @@ void MediaStream::close()
 	avformat_close_input(&format);
 	index = -1;
 	draining = false;
+	readError = 0;
 }
 
 int64_t MediaStream::startPts() const
@@ -92,9 +94,20 @@ bool MediaStream::receive(AVFrame* frame, AVPacket* packet)
 
 bool MediaStream::feed(AVPacket* packet)
 {
-	if (draining) { return false; }
-	while (av_read_frame(format, packet) >= 0)
+	if (draining || readError != 0) { return false; }
+	for (;;)
 	{
+		const int got = av_read_frame(format, packet);
+		if (got < 0 && got != AVERROR_EOF)
+		{
+			// A read error is not the end of the file: do not flush the decoder as though the
+			// stream had ended cleanly, and do not read again until a seek repositions the
+			// demuxer (cluster new-p14-360-port). The caller sees receive() fail with
+			// readError set, where a clean end fails it with draining set instead.
+			readError = got;
+			return false;
+		}
+		if (got < 0) { break; }  // AVERROR_EOF: the file is read to its end
 		const bool ours = packet->stream_index == index;
 		if (ours) { avcodec_send_packet(codec, packet); }
 		av_packet_unref(packet);
@@ -118,6 +131,7 @@ bool MediaStream::seek(double seconds)
 	if (av_seek_frame(format, index, target, AVSEEK_FLAG_BACKWARD) < 0) { return false; }  // the demuxer stayed where it was
 	avcodec_flush_buffers(codec);
 	draining = false;
+	readError = 0;  // the demuxer is repositioned: a read error before the seek no longer stops the reading
 	return true;
 }
 
