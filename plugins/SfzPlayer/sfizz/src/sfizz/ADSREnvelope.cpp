@@ -215,8 +215,7 @@ void ADSREnvelope::getBlockInternal(absl::Span<Float> output) noexcept
 
 void ADSREnvelope::startRelease(int releaseDelay) noexcept
 {
-    // A release registered after a still-pending cancel supersedes that cancel.
-    cancelReleaseDelay = -1;
+    // Keep any pending cancel timer: getBlock() executes whichever event falls earlier.
     shouldRelease = true;
     this->releaseDelay = releaseDelay;
 }

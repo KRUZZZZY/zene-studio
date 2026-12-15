@@ -117,8 +117,7 @@ void FlexEnvelope::setFreeRunning(bool freeRunning)
 void FlexEnvelope::release(unsigned releaseDelay)
 {
     Impl& impl = *impl_;
-    // A release registered after a still-pending cancel supersedes that cancel.
-    impl.currentFramesUntilCancel_ = absl::nullopt;
+    // Keep any pending cancel timer: process() executes whichever event falls earlier.
     impl.currentFramesUntilRelease_ = releaseDelay;
 }
 
@@ -126,13 +125,16 @@ void FlexEnvelope::cancelRelease(unsigned delay)
 {
     Impl& impl = *impl_;
 
-    if (!impl.currentFramesUntilRelease_ && !impl.isReleased_)
-        return;
-
     if (delay == 0) {
-        impl.applyCancelRelease();
+        // An immediate cancel discards any earlier scheduled cancel.
+        impl.currentFramesUntilCancel_ = absl::nullopt;
+        if (impl.currentFramesUntilRelease_ || impl.isReleased_)
+            impl.applyCancelRelease();
         return;
     }
+
+    if (!impl.currentFramesUntilRelease_ && !impl.isReleased_)
+        return;
 
     // Take effect at the requested frame inside process(), mirroring releaseDelay.
     impl.currentFramesUntilCancel_ = delay;
@@ -140,11 +142,8 @@ void FlexEnvelope::cancelRelease(unsigned delay)
 
 void FlexEnvelope::Impl::applyCancelRelease()
 {
-    if (currentFramesUntilRelease_) {
-        // Cancel the future release
-        currentFramesUntilRelease_ = absl::nullopt;
-        return;
-    }
+    // Cancel any future release; if already released also return to sustain.
+    currentFramesUntilRelease_ = absl::nullopt;
 
     if (!isReleased_)
         return;

@@ -254,6 +254,57 @@ private slots:
 		QVERIFY(!rig.envelope.isReleased());
 	}
 
+	// A release registered after a cancel keeps the pending cancel timer, so the earlier
+	// cancel frame still cancels the later release.
+	void flexLaterReleaseDoesNotDiscardPendingCancel()
+	{
+		const auto desc = makeReleaseDescription(0.5f);
+		FlexRig rig(desc);
+		QVERIFY(allNear(rig.block(), 0, numFrames, 0.5f));
+
+		rig.envelope.release(16);
+		rig.envelope.cancelRelease(32);
+		rig.envelope.release(48);
+		const std::vector<float> out = rig.block();
+		QVERIFY(allNear(out, 0, numFrames, 0.5f));
+		QVERIFY(!rig.envelope.isReleased());
+	}
+
+	// Cancelling while released and then registering a later release: the earlier cancel
+	// frame returns the envelope to sustain and discards the later release.
+	void flexCancelWhileReleasedThenLaterRelease()
+	{
+		const auto desc = makeReleaseDescription(0.5f);
+		FlexRig rig(desc);
+		QVERIFY(allNear(rig.block(), 0, numFrames, 0.5f));
+		rig.envelope.release(0);
+		QVERIFY(strictlyDecreasing(rig.block(), 0, numFrames));
+
+		rig.envelope.cancelRelease(32);
+		rig.envelope.release(48);
+		const std::vector<float> out = rig.block();
+		QVERIFY(strictlyDecreasing(out, 0, 32));
+		QVERIFY(out[31] < out[0] - 0.01f);
+		QVERIFY(allNear(out, 32, numFrames, out[31]));
+		QVERIFY(!rig.envelope.isReleased());
+	}
+
+	// A zero-delay cancel also clears an earlier pending cancel timer.
+	void flexZeroDelayCancelClearsPendingCancel()
+	{
+		const auto desc = makeReleaseDescription(0.5f);
+		FlexRig rig(desc);
+		QVERIFY(allNear(rig.block(), 0, numFrames, 0.5f));
+
+		rig.envelope.release(48);
+		rig.envelope.cancelRelease(32);
+		rig.envelope.cancelRelease(0);
+		rig.envelope.release(16);
+		const std::vector<float> out = rig.block();
+		QVERIFY(allNear(out, 0, 16, 0.5f));
+		QVERIFY(strictlyDecreasing(out, 16, numFrames));
+	}
+
 	// A scheduled cancel must not survive a retrigger: start() begins a fresh note.
 	void flexStartClearsScheduledCancel()
 	{
@@ -327,6 +378,40 @@ private slots:
 
 		rig.envelope.cancelRelease(0);
 		QVERIFY(allNear(rig.block(), 0, numFrames, releasing.back()));
+		QVERIFY(!rig.envelope.isReleased());
+	}
+
+	// A release registered after a cancel keeps the pending cancel timer.
+	void adsrLaterReleaseDoesNotDiscardPendingCancel()
+	{
+		AdsrRig rig;
+		(void)rig.block(); // attack/decay transient; the next block sits at sustain
+		QVERIFY(allNear(rig.block(), 0, numFrames, 0.5f));
+
+		rig.envelope.startRelease(16);
+		rig.envelope.cancelRelease(32);
+		rig.envelope.startRelease(48);
+		const std::vector<float> out = rig.block();
+		QVERIFY(allNear(out, 0, numFrames, 0.5f));
+		QVERIFY(!rig.envelope.isReleased());
+	}
+
+	// Cancelling while released and then registering a later release: the earlier cancel
+	// frame returns the envelope to sustain and discards the later release.
+	void adsrCancelWhileReleasedThenLaterRelease()
+	{
+		AdsrRig rig;
+		(void)rig.block(); // attack/decay transient; the next block sits at sustain
+		QVERIFY(allNear(rig.block(), 0, numFrames, 0.5f));
+		rig.envelope.startRelease(0);
+		QVERIFY(strictlyDecreasing(rig.block(), 0, numFrames));
+
+		rig.envelope.cancelRelease(32);
+		rig.envelope.startRelease(48);
+		const std::vector<float> out = rig.block();
+		QVERIFY(strictlyDecreasing(out, 0, 32));
+		QVERIFY(out[31] < out[0] - 0.005f);
+		QVERIFY(allNear(out, 32, numFrames, out[31]));
 		QVERIFY(!rig.envelope.isReleased());
 	}
 };
