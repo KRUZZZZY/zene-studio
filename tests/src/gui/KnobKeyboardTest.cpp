@@ -1009,6 +1009,46 @@ private slots:
 		QVERIFY(face->state().checked);
 	}
 
+	//! new-p14-388: an LCD spin box's accessible value is the number it shows, display offset included, on
+	//! read and on write; a box with no offset keeps reporting the model's own numbers.
+	void lcdSpinBoxValueInterfaceMatchesTheDisplayedNumber()
+	{
+		IntModel steps(60, 0, 99, nullptr, QStringLiteral("Steps"));
+		LcdSpinBox lcd(3, nullptr);
+		lcd.setModel(&steps);
+		lcd.setDisplayOffset(1);
+		QAccessibleInterface* face = QAccessible::queryAccessibleInterface(&lcd);
+		QVERIFY(face != nullptr);
+		QCOMPARE(face->text(QAccessible::Value), QStringLiteral("61"));  // as shown, offset included
+		QAccessibleValueInterface* value = face->valueInterface();
+		QVERIFY(value != nullptr);
+		QCOMPARE(value->currentValue().toFloat(), 61.f);
+		QCOMPARE(value->minimumValue().toFloat(), 1.f);
+		QCOMPARE(value->maximumValue().toFloat(), 100.f);
+		QCOMPARE(value->minimumStepSize().toFloat(), 1.f);
+		value->setCurrentValue(61.f);  // setting the shown 61 leaves the model at its 60
+		QCOMPARE(steps.value(), 60);
+		value->setCurrentValue(62.f);  // the shown 62 is the model's 61
+		QCOMPARE(steps.value(), 61);
+		QCOMPARE(face->text(QAccessible::Value), QStringLiteral("62"));
+		value->setCurrentValue(QVariant(QStringLiteral("not numeric")));
+		QCOMPARE(steps.value(), 61);
+		value->setCurrentValue(200.f);  // clamps through the model, as before
+		QCOMPARE(steps.value(), 99);
+		QCOMPARE(value->currentValue().toFloat(), 100.f);
+
+		IntModel plain(5, 0, 100, nullptr, QStringLiteral("Plain"));
+		LcdSpinBox plainLcd(3, nullptr);
+		plainLcd.setModel(&plain);
+		QAccessibleValueInterface* plainValue = QAccessible::queryAccessibleInterface(&plainLcd)->valueInterface();
+		QVERIFY(plainValue != nullptr);
+		QCOMPARE(plainValue->currentValue().toFloat(), 5.f);
+		QCOMPARE(plainValue->minimumValue().toFloat(), 0.f);
+		QCOMPARE(plainValue->maximumValue().toFloat(), 100.f);
+		plainValue->setCurrentValue(7.f);
+		QCOMPARE(plain.value(), 7);
+	}
+
 	//! The focus ring follows the keyboard onto a custom control that draws none itself (CSS's :focus-visible):
 	//! Tab shows it over the control, a click does not, and a screen reader never sees it as a child.
 	void keyboardFocusShowsTheRing()
