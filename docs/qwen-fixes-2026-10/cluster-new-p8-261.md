@@ -16,12 +16,12 @@ new-p8-261: ALREADY-FIXED — the pre-Qt-6.8 Alert fallback already raises the a
 - `tests/src/gui/MixerMeteringTest.cpp:1056` `theAnnouncementIsEmittedToTheAccessibilityLayer()` — installs `recordAccessibilityEvent` (lines 191-204), sets `QAccessible` active, uses `Repeat::Allow` (line 1066) to bypass the debounce without sleeps, then `QCOMPAREs s_emitted` to `{message}` (line 1069).
 
 ## Commands run (EXIT codes)
-All build/test logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-261.r1/logs/`.
-- `cmake --build build --target MixerMeteringTest -j4 > logs/build-1.log 2>&1; echo EXIT=$?` -> EXIT=0 (local Qt is 6.12.0 via `qmake6 -v`, so the >=6.8 branch compiles here; the fallback is exercised through `announcementSource()` directly).
+Round 2 (proof-manifest commit corrected to this branch's HEAD; verdict and code unchanged). All build/test logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-261.r2/logs/`.
+- `cmake --build build --target MixerMeteringTest -j4 > logs/build-1.log 2>&1; echo EXIT=$?` -> EXIT=0 (local Qt is 6.12.0, so the >=6.8 branch compiles here; the fallback is exercised through `announcementSource()` directly).
 - `QT_QPA_PLATFORM=offscreen ./tests/MixerMeteringTest theAlertSourceCarriesTheMessage theAnnouncementIsEmittedToTheAccessibilityLayer` (from `build/`) -> EXIT=0, both PASS (`logs/test-1.log`, "Totals: 4 passed, 0 failed").
-- RED proof: temporarily replaced the live-region branch in `announcementSource()` with `return source;` (the original bug), rebuilt (`logs/build-red2.log`, EXIT=0), reran `theAlertSourceCarriesTheMessage` -> EXIT=1, FAIL at `MixerMeteringTest.cpp(934)` `'source != QCoreApplication::instance()' returned FALSE` (`logs/test-red.log`). First RED build attempt (`logs/build-red.log`) failed to compile with -Werror unused-function; fixed by referencing the helpers, not by changing the test.
+- RED proof: temporarily replaced the live-region branch in `announcementSource()` with `return source;` (the original bug), rebuilt (`logs/build-red.log`, EXIT=0), reran `theAlertSourceCarriesTheMessage` -> EXIT=1, FAIL at `MixerMeteringTest.cpp(934)` `'source != QCoreApplication::instance()' returned FALSE` (`logs/test-red.log`).
 - Restored the file with `git checkout -- src/gui/AccessibleMode.cpp` (clean tree, EXIT=0), rebuilt (`logs/build-green.log`, EXIT=0), reran both tests -> EXIT=0, both PASS (`logs/test-green.log`).
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p8-261` -> EXIT=0, RESULT: PASS (`logs/feature-check.log`); 0 changed files, so no new complexity/file-length items.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p8-261` -> EXIT=0, RESULT: PASS (`logs/feature-check.log`).
 - `git log --oneline -8 -- src/gui/AccessibleMode.cpp` -> EXIT=0, top commit `1e12a726b7`.
 
 ## Self-check
