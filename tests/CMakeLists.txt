@@ -1599,6 +1599,10 @@ src/core/ControlPathRulesTest.cpp
 	# capture harness for that entry point (the Search view's own Project Media button, then Enter),
 	# rendered by the product's window.screenshot command.
 	src/gui/BrowserMissingMediaCaptureTest.cpp
+	# cluster new-p8-289: the Search view's results sorted by clicking the Size and Modified header
+	# sections - by exact byte/millisecond metadata, not the rounded display text - rendered by the
+	# product's window.screenshot command.
+	src/gui/BrowserResultSortCaptureTest.cpp
 	# gui-1129: the Search view's rows in the Browser panel's own 280 px column (and at the
 	# shell's 220 px floor) - every search control whole inside the view, the metadata toggle
 	# on a row of its own, a click on it, and a wide view still one row.
@@ -4987,6 +4991,7 @@ set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLAT
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserMissingMediaCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(BrowserResultSortCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserSearchRowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteFocusTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

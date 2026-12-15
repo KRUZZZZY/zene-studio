@@ -103,6 +103,13 @@ QTreeWidgetItem* audioRow(const QString& path)
 		{QStringLiteral("path"), path}});
 }
 
+//! A result row with the exact metadata @a sizeBytes / @a modifiedMs, as the producers send it.
+QTreeWidgetItem* exactRow(const QString& name, qint64 sizeBytes, qint64 modifiedMs)
+{
+	return browserresults::rowOf({{QStringLiteral("name"), name}, {QStringLiteral("kind"), QStringLiteral("audio")},
+		{QStringLiteral("path"), name}, {QStringLiteral("size_bytes"), sizeBytes}, {QStringLiteral("modified_ms"), modifiedMs}});
+}
+
 QJsonArray historyEntries()
 {
 	return run(QStringLiteral("browser.history")).result.value(QStringLiteral("entries")).toArray();
@@ -570,6 +577,29 @@ private slots:
 		QCOMPARE(row->text(browserresults::Size), QStringLiteral("-"));       // not "0" for an unknown size
 		QCOMPARE(row->text(browserresults::Modified), QStringLiteral("-"));  // not 1970-01-01
 		QVERIFY(!row->text(browserresults::Name).isEmpty());                  // the rest of the row is untouched
+	}
+
+	//! cluster new-p8-289: both rows display "1" KB and the same modified second, but their exact
+	//! metadata differs (1025 < 2047 bytes; 500 ms apart), so sorting by Size or by Modified must
+	//! order them by the exact values, not by the rounded display text.
+	void resultRowsSortByExactSizeAndModifiedTimeNotDisplayValues()
+	{
+		constexpr qint64 secondMs = 1700000000000LL;  // an exact second boundary
+		QTreeWidgetItem* larger = exactRow(QStringLiteral("larger.wav"), 2047, secondMs + 500);
+		QTreeWidgetItem* smaller = exactRow(QStringLiteral("smaller.wav"), 1025, secondMs);
+		QCOMPARE(larger->text(browserresults::Size), smaller->text(browserresults::Size));           // both "1" KB
+		QCOMPARE(larger->text(browserresults::Modified), smaller->text(browserresults::Modified));  // same displayed second
+		BrowserSearchView view(nullptr);
+		view.results()->setSortingEnabled(false);  // as showItems populates: no Name reordering on insertion
+		view.results()->addTopLevelItems({larger, smaller});  // reversed: the larger/later row first
+		view.results()->sortByColumn(browserresults::Size, Qt::AscendingOrder);
+		QCOMPARE(view.results()->topLevelItem(0), smaller);
+		QCOMPARE(view.results()->topLevelItem(1), larger);
+		view.results()->sortByColumn(browserresults::Modified, Qt::AscendingOrder);
+		QCOMPARE(view.results()->topLevelItem(0), smaller);
+		QCOMPARE(view.results()->topLevelItem(1), larger);
+		view.results()->setSortingEnabled(true);  // the production state: sorted by the current (Modified) column
+		QCOMPARE(view.results()->topLevelItem(0), smaller);
 	}
 
 	//! R-workflow-4: the Search file metadata toggle sends browser.query's 'probe'

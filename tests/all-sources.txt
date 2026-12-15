@@ -3579,6 +3579,7 @@ tests/src/gui/BrowserDragUrlTest.cpp
 tests/src/gui/BrowserIndexErrorViewTest.cpp
 tests/src/gui/BrowserMissingMediaCaptureTest.cpp
 tests/src/gui/BrowserProjectMediaTest.cpp
+tests/src/gui/BrowserResultSortCaptureTest.cpp
 tests/src/gui/BrowserSearchRowsTest.cpp
 tests/src/gui/BrowserTagMenuTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
