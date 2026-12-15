@@ -112,6 +112,8 @@ newline (verified). No new product file, so `tests/fork-sources.txt` is unchange
 - Collateral: only behaviour changed is that the pin strip is synced after a clear;
   project load/save data paths untouched (`TrackContainer::clearAllTracks` unchanged).
 - Realtime/undo/commands: none touched (see Fix above).
+- ALREADY-FIXED / FALSE-POSITIVE ask: not applicable — the verdict is FIXED/REAL,
+  with the file:line evidence in the Decision section above.
 - No test, gate or ratchet weakened; no skip added anywhere.
 - Gates: feature_check EXIT=0, all PASS (`gates-1.log`).
 - GUI change screenshot: captured and inspected this session (see above), hashes recorded.
