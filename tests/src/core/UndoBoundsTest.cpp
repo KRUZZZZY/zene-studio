@@ -66,6 +66,7 @@
 #include "AudioEngine.h"
 #include "Clip.h"
 #include "ControlRegistry.h"
+#include "ControlProjectTransplant.h"
 #include "ControlReversibility.h"
 #include "ControlUndoCoalescing.h"
 #include "ControlVocabulary.h"
@@ -730,6 +731,18 @@ private slots:
 		restored.loadSettings(saved);
 		QCOMPARE(restored.isReadable(), true);
 		QCOMPARE(restored.isWritable(), true);
+		QCOMPARE(depth(), before);
+	}
+
+	//! Building an empty transplant plan is not an undo step: it makes no track and no channel, so
+	//! transplant::buildAsOneStep must not record a step for its undo to remove nothing.
+	void anEmptyTransplantPlanIsNotAnUndoStep()
+	{
+		shipCaps();
+		journal()->setJournalling(true);
+		const int before = depth();
+		const control::transplant::Built made = control::transplant::buildAsOneStep(control::transplant::TrackPlan{});
+		QVERIFY(made.tracks.empty() && made.channels.empty());
 		QCOMPARE(depth(), before);
 	}
 

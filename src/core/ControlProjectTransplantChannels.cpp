@@ -299,6 +299,9 @@ void describeLiveChannel(QDomElement parent, int num)
 
 Built buildAsOneStep(const TrackPlan& plan)
 {
+	// An empty plan makes nothing, so it records no step: an undo step that removes nothing would
+	// only sit on the stack between the user and the edit below it (and clear the redo stack).
+	if (plan.documents.isEmpty()) { return {}; }
 	auto made = std::make_shared<Built>();
 	addUndoStep([made]() {
 		for (auto it = made->tracks.rbegin(); it != made->tracks.rend(); ++it) { if (Track* live = trackWithId(*it)) { removeTrack(live); } }
