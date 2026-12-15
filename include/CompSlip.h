@@ -91,7 +91,8 @@ private:
  *  One READER per distinct slip of the clip's lane (at most MaxReaders; a further slip plays unslipped), each a
  *  Sample::PlaybackState that starts the slip's frames after the handle's own and is played every period with the
  *  handle's own ratio - LOCKSTEP, so it stays exactly the slip ahead wherever the handle is. A read past the
- *  take's window is silence: the take does not reach there.
+ *  take's window is silence: the take does not reach there. Every slipped span of the clip's lane is kept (the
+ *  span storage is sized from the composite in create(); there is no fixed span cap to silently cut a comp at).
  *
  *  Scope, stated: built only for a take that renders linearly at its own pitch (no warp markers, no source tempo,
  *  not through the pitch-keeping stretcher) - the lockstep needs one ratio for both reads, which a warp's
@@ -105,7 +106,6 @@ class LMMS_EXPORT CompSlipReaders
 {
 public:
 	static constexpr int MaxReaders = 4;
-	static constexpr int MaxSpans = 32;
 
 	/*! The readers for @a clip's slipped spans in @a comp, or nullptr when the clip has none (the handle then pays
 	 *  nothing). @a sourceIn is the source frame the handle starts on; @a outputFramesPerTick converts the spans
@@ -122,7 +122,7 @@ public:
 	void discardPreparedConverterMode() noexcept;
 
 	int readerCount() const { return m_readerCount; }
-	int spanCount() const { return m_spanCount; }
+	int spanCount() const { return static_cast<int>(m_spans.size()); }
 
 private:
 	struct Span
@@ -144,8 +144,8 @@ private:
 	std::array<int, MaxReaders> m_slips{};
 	std::array<std::optional<Sample::PlaybackState>, MaxReaders> m_readers;
 	int m_readerCount = 0;
-	std::array<Span, MaxSpans> m_spans{};
-	int m_spanCount = 0;
+	// Sized once in create() from the composite (see above); render() only reads it.
+	std::vector<Span> m_spans{};
 };
 
 } // namespace lmms

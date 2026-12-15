@@ -500,6 +500,43 @@ private slots:
 		QVERIFY(std::fabs(meanLevel(plain, at(quarter) + guard, at(2 * quarter) - guard) - 0.5) < 1e-4);
 	}
 
+	//! Cluster new-p8-297-port: CompSlipReaders kept at most 32 slipped spans, so a comp with more
+	//! slipped spans rendered the later ones at their own place. 40 slipped spans (every other part,
+	//! slipped by half the take into its 0.25 half) separated by unslipped parts (0.5): the 32nd,
+	//! 33rd and 40th slipped spans must all read slipped (0.25), the unslipped part beside them 0.5.
+	void everySlippedSpanReadsSlippedPastTheFirstThirtyTwo()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeStepTake(track, m_rate);
+		TakeLaneModel& comp = track.takeLanes();
+		comp.addLane();
+		const int length = take->length().getTicks();
+		const int part = length / 160;
+		const int quarter = length / 4;
+		QVERIFY(part > 0 && quarter > 0);
+		for (int i = 0; i < 80; ++i)
+		{
+			const int slip = i % 2 == 0 ? 2 * quarter : 0;
+			QVERIFY(comp.selectSegment(i * part, (i + 1) * part, 0, slip));
+		}
+		QCOMPARE(comp.segments().size(), std::size_t{80});
+
+		const std::vector<SampleFrame> out = render(take);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 96;  // clear of the resampler's edges at the part boundaries
+		QVERIFY(at(part) > 2 * guard + 16);
+		const auto levelIn = [&](int k)
+		{ return meanLevel(out, at(k * part) + guard, at((k + 1) * part) - guard); };
+		std::printf("SLIPPED_SPAN_EVIDENCE span32(part62)=%.4f span33(part64)=%.4f span40(part78)=%.4f unslipped(part65)=%.4f\n",
+			levelIn(62), levelIn(64), levelIn(78), levelIn(65));
+		QVERIFY2(std::fabs(levelIn(62) - 0.25) < 1e-4, "the 32nd slipped span must read slipped");
+		QVERIFY2(std::fabs(levelIn(64) - 0.25) < 1e-4,
+			"the 33rd slipped span played unslipped: spans after the first 32 were ignored");
+		QVERIFY2(std::fabs(levelIn(78) - 0.25) < 1e-4,
+			"the 40th slipped span played unslipped: spans after the first 32 were ignored");
+		QVERIFY2(std::fabs(levelIn(65) - 0.5) < 1e-4, "the unslipped part beside them must read at its own place");
+	}
+
 	//! Luna cluster 3511: the composite may select more spans of one lane than
 	//! SamplePlayHandle::MaxCompSpans could store, and the surplus was dropped SILENTLY -
 	//! the tail of a heavily comped take just went missing. 40 lane-0 selections

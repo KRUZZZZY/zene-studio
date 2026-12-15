@@ -123,6 +123,9 @@ std::unique_ptr<CompSlipReaders> CompSlipReaders::create(const TakeLaneModel& co
 	// An auditioned lane sounds whole and unslipped; the comp is set aside (R3.1).
 	if (comp.auditionLane() >= 0 || !(outputFramesPerTick > 0.0) || !std::isfinite(outputFramesPerTick)) { return nullptr; }
 	std::unique_ptr<CompSlipReaders> readers(new CompSlipReaders());
+	// One allocation for every span the composite could give this clip: create() is where the readers
+	// themselves are allocated, and render() (the audio thread) only reads the finished vector.
+	readers->m_spans.reserve(comp.segments().size());
 	const int start = clip.startPosition().getTicks();
 	const int end = clip.endPosition().getTicks();
 	for (const TakeLaneSegment& segment : comp.segments())
@@ -132,7 +135,7 @@ std::unique_ptr<CompSlipReaders> CompSlipReaders::create(const TakeLaneModel& co
 		const int to = std::min(segment.endTick, end);
 		if (to > from) { readers->addSpan(from - start, to - start, segment.sourceOffset, outputFramesPerTick); }
 	}
-	if (readers->m_spanCount == 0) { return nullptr; }
+	if (readers->m_spans.empty()) { return nullptr; }
 	readers->openReaders(sourceIn, clip.clipFramesPerTick());
 	return readers;
 }
@@ -150,14 +153,13 @@ int CompSlipReaders::readerFor(int slipTicks)
 
 void CompSlipReaders::addSpan(int fromTick, int toTick, int slipTicks, double outputFramesPerTick)
 {
-	if (m_spanCount >= MaxSpans) { return; }
 	f_cnt_t fromFrame = 0;
 	f_cnt_t toFrame = 0;
 	// A span whose bounds are not finite frame counts is dropped (before it claims a reader), not stored garbled.
 	if (!framesFromTicks(fromTick, outputFramesPerTick, fromFrame) || !framesFromTicks(toTick, outputFramesPerTick, toFrame)) { return; }
 	const int reader = readerFor(slipTicks);
 	if (reader < 0) { return; }  // a fifth distinct slip plays unslipped (the header's bound)
-	m_spans[static_cast<std::size_t>(m_spanCount++)] = {fromFrame, toFrame, reader};
+	m_spans.push_back({fromFrame, toFrame, reader});
 }
 
 void CompSlipReaders::openReaders(f_cnt_t sourceIn, float sourceFramesPerTick)
@@ -223,7 +225,7 @@ void CompSlipReaders::render(const Sample& sample, SampleFrame* dst, f_cnt_t fra
 
 void CompSlipReaders::copySpans(int reader, const SampleFrame* src, SampleFrame* dst, f_cnt_t frames, f_cnt_t at) const
 {
-	for (int i = 0; i < m_spanCount; ++i)
+	for (int i = 0; i < spanCount(); ++i)
 	{
 		const Span& span = m_spans[static_cast<std::size_t>(i)];
 		if (span.reader != reader) { continue; }
