@@ -88,6 +88,14 @@ runs from `build/tests`.
 | 4b rebuild (restored) | `timeout 2700 cmake --build build --target McuSurfaceFeedbackTest -j4 > .../logs/build-4-4b-restored.log 2>&1; echo EXIT=$? >> .../logs/build-4-4b-restored.log` | 0 | `build-4-4b-restored.log` |
 | 4b GREEN | `./McuSurfaceFeedbackTest aQueuedTouchPressDoesNotOverwriteADroppedRelease > .../logs/test-6-4b-green.log 2>&1; echo EXIT=$? >> .../logs/test-6-4b-green.log` | 0 | `test-6-4b-green.log` - PASS |
 | Gates | `timeout 2700 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1; echo EXIT=$? >> .../logs/gates-1.log` | 0 | `gates-1.log` - RESULT: PASS (all 8 gates) |
+| Re-verify build (round-4 session, tree at `d060eb01ea`) | `timeout 2700 cmake --build build --target McuSurfaceFeedbackTest McuSurfaceTest zene -j4 > .../logs/build-5-verify.log 2>&1; echo EXIT=$? >> .../logs/build-5-verify.log` | 0 | `build-5-verify.log` |
+| Re-verify slots | `./McuSurfaceFeedbackTest aQueuedTouchPressDoesNotOverwriteADroppedRelease aDroppedFaderTouchReleaseDoesNotLatchMotorFeedback theFeedbackSendsChangesAndNeverAFaderBeingTouched > .../logs/test-7-verify-slots.log 2>&1; echo EXIT=$? >> .../logs/test-7-verify-slots.log` | 0 | `test-7-verify-slots.log` - all 3 PASS |
+| Re-verify family | `ctest -R '^McuSurfaceFeedbackTest$' --output-on-failure > .../logs/test-8-verify-family.log 2>&1; echo EXIT=$? >> .../logs/test-8-verify-family.log` | 8 | `test-8-verify-family.log` - both touch slots PASS; only pre-existing `recArmsTheTracksRecordRoute` FAIL |
+| Re-verify `McuSurfaceTest` | `ctest -R '^McuSurfaceTest$' --output-on-failure > .../logs/test-9-verify-mcutest.log 2>&1; echo EXIT=$? >> .../logs/test-9-verify-mcutest.log` | 0 | `test-9-verify-mcutest.log` - 100% passed |
+| Re-verify 4b reverse | `git diff 33527e0ec4..d060eb01ea -- include/McuSurface.h src/core/McuSurface.cpp > .../logs/fix-verify.patch && git apply -R .../logs/fix-verify.patch` | 0 | `fix-verify.patch` (49 lines) |
+| Re-verify 4b RED | `./McuSurfaceFeedbackTest aQueuedTouchPressDoesNotOverwriteADroppedRelease > .../logs/test-10-verify-4b-red.log 2>&1; echo EXIT=$? >> .../logs/test-10-verify-4b-red.log` | 1 | `test-10-verify-4b-red.log` - FAIL 44 vs 45 on round-2 code |
+| Re-verify 4b GREEN | `git apply .../logs/fix-verify.patch` then rebuild (`build-7-verify-restored.log` EXIT=0) and `./McuSurfaceFeedbackTest aQueuedTouchPressDoesNotOverwriteADroppedRelease > .../logs/test-11-verify-4b-green.log 2>&1; echo EXIT=$? >> .../logs/test-11-verify-4b-green.log` | 0 | `test-11-verify-4b-green.log` - PASS |
+| Re-verify gates | `timeout 2700 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-2.log 2>&1; echo EXIT=$? >> .../logs/gates-2.log` | 0 | `gates-2.log` - RESULT: PASS |
 
 ## Self-check
 
