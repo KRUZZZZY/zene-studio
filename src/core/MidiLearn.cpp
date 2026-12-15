@@ -48,6 +48,8 @@ static_assert(std::atomic<Qt::HANDLE>::is_always_lock_free,
 	"the binding-thread seam is read from the GUI thread only, but stays a plain pointer atomic");
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
 	"the learn state is one lock-free word, read by the MIDI input thread per event");
+static_assert(std::atomic<MidiLearn::ProbeFunction>::is_always_lock_free,
+	"the test probe pointer is read on the MIDI input thread's armed path");
 
 namespace
 {
@@ -191,6 +193,25 @@ Qt::HANDLE MidiLearn::lastBindingThreadId() const
 
 
 
+void MidiLearn::setProbeForTesting(ProbeFunction probe)
+{
+	m_probe.store(probe, std::memory_order_release);
+}
+
+
+
+void MidiLearn::invokeProbe(ProbeStage stage) const
+{
+	// Null in production, where this is one atomic load on a path that only an
+	// armed learn's control-change reaches.
+	if (const auto probe = m_probe.load(std::memory_order_acquire))
+	{
+		probe(stage);
+	}
+}
+
+
+
 void MidiLearn::requestBinding(int channel, int controllerNum, std::uint64_t seen)
 {
 	// MIDI input thread. Nothing here allocates or locks: one compare-and-swap on the learn word.
@@ -209,6 +230,7 @@ void MidiLearn::requestBinding(int channel, int controllerNum, std::uint64_t see
 	const std::uint64_t payload = (static_cast<std::uint64_t>(channel) << kChannelShift)
 		| (static_cast<std::uint64_t>(controllerNum) << kControllerShift);
 	const std::uint64_t next = ((seen & ~(kArmed | kPayloadMask)) | kPending | payload);
+	invokeProbe(ProbeStage::BeforeRequestPublish);
 	m_slot.compare_exchange_strong(seen, next, std::memory_order_acq_rel, std::memory_order_acquire);
 }
 
@@ -254,6 +276,7 @@ bool MidiLearn::handleMidiEvent(const MidiEvent& event)
 		// Already where the model lives - build the binding now. Nothing is
 		// deferred, so a caller on the GUI thread keeps the immediate semantics
 		// it has always had.
+		invokeProbe(ProbeStage::BeforeImmediateBind);
 		return bindFocusedControl(channel, controllerNum);
 	}
 
@@ -286,6 +309,7 @@ bool MidiLearn::applyPendingBinding()
 		std::memory_order_acquire));
 	const int channel = static_cast<int>((state & kChannelMask) >> kChannelShift);
 	const int controllerNum = static_cast<int>((state & kControllerMask) >> kControllerShift);
+	invokeProbe(ProbeStage::BeforeApplyBind);
 	return bindFocusedControl(channel, controllerNum);
 }
 
