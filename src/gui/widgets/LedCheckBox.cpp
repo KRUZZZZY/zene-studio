@@ -113,7 +113,13 @@ void LedCheckBox::onTextUpdated()
 		: fm.horizontalAdvance(text());
 
 	int const width = m_ledOffPixmap.width() + 5 + advance;
-	int const height = m_legacyMode ? m_ledOffPixmap.height() : qMax(m_ledOffPixmap.height(), fm.height());
+	// Legacy mode paints the caption in the box the LED artwork occupies, so that box has to hold the
+	// caption's line too: the theme directory is the user's (SetupDialog), and its led_off may be shorter
+	// than the caption font, which would otherwise cut the label to the artwork's height. paintLegacy()
+	// draws in this same height.
+	int const height = m_legacyMode
+		? std::max(m_ledOffPixmap.height(), QFontMetrics(tokens::font(tokens::TextRole::Caption)).height())
+		: qMax(m_ledOffPixmap.height(), fm.height());
 
 	setFixedSize(width, height);
 }
@@ -143,10 +149,14 @@ void LedCheckBox::paintIndicator(QPainter& p, const QRect& box) const
 void LedCheckBox::paintLegacy(QPaintEvent*)
 {
 	QPainter p(this);
-	paintIndicator(p, QRect(QPoint(0, 0), m_ledOffPixmap.size()));
+	// The artwork may be shorter than the widget (a theme's LED): the indicator keeps its own size and
+	// sits centred in the box, the way paintNonLegacy() centres it. With the shipped 16 x 14 artwork the
+	// box is the artwork's height, so this is the same top-left rect as before.
+	const int indicatorY = (height() - m_ledOffPixmap.height()) / 2;
+	paintIndicator(p, QRect(0, indicatorY, m_ledOffPixmap.width(), m_ledOffPixmap.height()));
 	p.setFont(tokens::font(tokens::TextRole::Caption));
 	p.setPen(isEnabled() ? tokens::palette().text : tokens::palette().textDisabled);
-	p.drawText(QRect(m_ledOffPixmap.width() + 3, 0, width(), m_ledOffPixmap.height()), Qt::AlignVCenter | Qt::AlignLeft, text());
+	p.drawText(QRect(m_ledOffPixmap.width() + 3, 0, width(), height()), Qt::AlignVCenter | Qt::AlignLeft, text());
 }
 
 void LedCheckBox::paintNonLegacy(QPaintEvent*)
