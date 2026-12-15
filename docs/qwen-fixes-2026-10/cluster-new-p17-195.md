@@ -133,3 +133,98 @@ from `build/tests`, EXIT=0 (`LOG/test-7-gui-shot.log`).
   track). Measured twice this session (`LOG/test-1-red.log`, `LOG/test-2-red.log`, both
   SIGSEGV in `Track::createClipsForPattern`). Not fixed here — outside this finding; the
   regression test avoids the factory path for the pattern folder for this reason.
+
+## Round 2 (reviewer send-back): the listed pattern folder was not joinable
+
+The reviewer was right. Round 1 corrected the LIST, but the menu item invokes
+`track.set_folder` (`src/gui/TrackFolderMenu.cpp:81-82`), whose child resolution
+(`src/core/ControlCommandsTrackFolder.cpp:107` → `control::resolveTrack`) and destination
+resolution (`:69`, and `:97` in the undo `reparent`) both searched only `song->tracks()`
+(`src/core/ControlEditSupport.cpp:158`). Reproduction before any round-2 product change:
+`track folder menu: track.set_folder refused: no track trk-15 (the song has 15)`, and the
+pattern track stayed at the root (LOG2/test-1-red.log:30-34).
+
+### The fix (at the cause)
+
+`src/core/ControlEditSupport.cpp` `resolveTrack()`: search the song first, then the pattern
+store, by stable id. Track ids are globally unique across both containers (one counter,
+`ProjectIds`), so an id names at most one live track; a song-first search preserves every
+existing resolution bit-for-bit, and a pattern-store id now resolves instead of being
+refused NotFound. This one change completes all three resolution points of the reported
+workflow: the child (`setFolder:107`), the destination (`destinationFolder:69`), and the
+undo steps (`reparent:94,97` via `resolveTrack`/`resolveFolder`). One include added
+(`PatternStore.h` — `PatternStore` is only forward-declared in `include/Engine.h:42`, so
+`findTrackById` on it needed the complete type). No new command, no schema change, no
+save-format change. GUI/control-thread only; nothing on the audio thread.
+
+Callers/siblings checked: `resolveTrack` is the shared resolver for the whole track command
+family (flags, routing, pin, collapse, state reads in `ControlCommandsTrackFolder.cpp`,
+plus `control::trackWithId` in `src/core/ControlTrackCreation.cpp:154-158` and the drag
+path in `src/gui/tracks/TrackView.cpp:709-711`). Widening it makes pattern-store folders
+reachable by those verbs too, consistently — the same-container gate (`canHold`) still
+refuses any cross-container join, so no new mis-resolution is possible. The local
+song-only `trackWithId(int)` in `src/core/ControlCommandsTrackLooks.cpp:70-73` is a
+file-local helper for the looks commands and is unchanged (outside this finding).
+
+### Test (extended, same function)
+
+`moveToFolderListsOnlyTheTracksOwnContainerFolders` now also triggers the pattern track's
+real "PatternFolderHere" menu item and asserts membership, then `control.undo` (back to
+root) and `control.redo` (into the folder again) — one honest journal step each way — and
+finally takes it back out through a freshly built menu's "No folder" item. The original
+list assertions and the song-track trigger are retained.
+
+| Path | Case | Test |
+| --- | --- | --- |
+| normal | song track joins song folder via its menu item | existing test, retained |
+| cross-container / resolution | pattern track joins pattern folder via its menu item; undo/redo move membership both ways; "No folder" exits | extended test (new) |
+| failure | unknown id still NotFound; cross-container destination still refused by `canHold` | unchanged code; `TrackFolderTest` family |
+| audio thread | none: control-thread resolver only | n/a |
+
+### Commands and EXIT codes (LOG2 = `.../new-p17-195.r2/logs`)
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| RED build (extended test) | `cmake --build build --target TrackFolderMenuTest -j4 > LOG2/build-1-red.log 2>&1` | 0 |
+| RED run | `cd build/tests && ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG2/test-1-red.log 2>&1` | 8 — `refused: no track trk-15`, `parentFolder(): <null>` vs expected folder (line 387) |
+| GREEN build | `cmake --build build --target TrackFolderMenuTest zene -j4 > LOG2/build-3-green.log 2>&1` | 0 |
+| GREEN run | `cd build/tests && ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG2/test-2-green.log 2>&1` | 0 |
+| Family build | `cmake --build build --target TrackFolderTest DrumRackPanelTest FolderSummaryLaneTest ControlEditCommandsTest -j4 > LOG2/build-6-family.log 2>&1` | 0 |
+| Family run | `cd build/tests && ctest -R '^(TrackFolderMenuTest\|TrackFolderTest\|DrumRackPanelTest\|FolderSummaryLaneTest\|ControlEditCommandsTest)$' --output-on-failure > LOG2/test-3-family.log 2>&1` | 0 (5/5) |
+| GUI harness + screenshot | `cd build/tests && ZENE_MOVE_TO_FOLDER_SHOT=LOG2/move-to-folder-pattern-track.png ./TrackFolderMenuTest moveToFolderListsOnlyTheTracksOwnContainerFolders > LOG2/test-4-gui-shot.log 2>&1` | 0 |
+| 4b: save round-2 product patch | `git diff -- src/gui/TrackFolderMenu.cpp src/core/ControlEditSupport.cpp > LOG2/fix.patch` | 0 |
+| 4b: reverse | `git apply -R LOG2/fix.patch` | 0 |
+| 4b: rebuild reverted | `cmake --build build --target TrackFolderMenuTest -j4 > LOG2/build-7-proof-red.log 2>&1` | 0 |
+| **4b: RED again** | `cd build/tests && ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG2/test-5-proof-red.log 2>&1` | **8** — same refusal at line 387 |
+| 4b: restore | `git apply LOG2/fix.patch` | 0 |
+| 4b: rebuild restored | `cmake --build build --target TrackFolderMenuTest zene TrackFolderTest ControlEditCommandsTest -j4 > LOG2/build-8-proof-green.log 2>&1` | 0 |
+| **4b: GREEN again** | `cd build/tests && ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG2/test-6-proof-green.log 2>&1` | **0** |
+| Family (final binary) | `ctest -R '^(...)$' > LOG2/test-7-family-final.log 2>&1` | 0 (5/5) |
+| Gates | `python3 .../qwen/feature_check.py <worktree> > LOG2/gates-1.log 2>&1` (unpiped) | 0 — 8/8 PASS, `RESULT: PASS` |
+
+Screenshot (round 2): `LOG2/move-to-folder-pattern-track.png`, sha256
+`12f9b9a5e4abc865868a2761328dd06dcff02ad987c9ebd415dc900930dd7052` — I opened it: the pattern
+track's "Move to folder" popup lists "No folder" and "PatternFolderHere" (both shown checked
+at capture: the popup was built after the test's join/undo/redo/"No folder" sequence, and the
+captured actions carry their checked state). No "SongFolderHere". The membership itself is
+asserted in-process by the test (join, undo to root, redo into folder, exit via "No folder").
+
+### Round-2 self-check
+
+1. **Fails without the fix, passes with it.** RED EXIT=8 with the refusal quoted above, both
+   before the round-2 fix and again with the product patch reversed (4b); GREEN EXIT=0
+   restored. The list assertions alone would pass with only the round-1 fix — the new
+   trigger assertions are what pin the resolution.
+2. **Deterministic.** No sleeps/timers/wall clock; synchronous menu triggers and journal
+   `control.undo`/`control.redo` calls, model state asserted after `processEvents()`.
+3. **Complete.** Child, destination and undo re-resolution all go through the one widened
+   resolver; the sibling folder verbs share it; `canHold` still gates cross-container
+   joins. Song-first order keeps every previous resolution identical.
+4. **No collateral damage.** No command/schema/save change; the NotFound message text is
+   unchanged for unknown ids. Five-test family passes (`LOG2/test-7-family-final.log`).
+   `src/core/ControlEditSupport.cpp` is fork-NEW (`tests/fork-sources.txt:2071`), so no
+   upstream-modifications entry is owed — gates PASS (8/8).
+5. **Not claimed:** ALREADY-FIXED / FALSE-POSITIVE.
+6. **Unverified:** no TSan on this box; the change is control-thread only, holding no new
+   shared state. The pattern-store folder factory crash from round 1 remains (Other
+   findings, unchanged).

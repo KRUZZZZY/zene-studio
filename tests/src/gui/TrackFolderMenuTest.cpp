@@ -379,6 +379,23 @@ private slots:
 		into->trigger();
 		QCOMPARE(songTrack->parentFolder(), songFolder);
 
+		// new-p17-195 round 2: the pattern track's listed folder must be joinable through
+		// the same command path (child AND destination resolution), as one undo step.
+		QAction* patternInto = actionIn(&patternMenu, QStringLiteral("PatternFolderHere"));
+		QVERIFY(patternInto != nullptr);
+		patternInto->trigger();
+		QCOMPARE(patternTrack->parentFolder(), storeFolder);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), QJsonObject{}).ok);
+		QVERIFY(patternTrack->parentFolder() == nullptr);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.redo"), QJsonObject{}).ok);
+		QCOMPARE(patternTrack->parentFolder(), storeFolder);
+
+		// "No folder" takes the pattern track back out through the same path.
+		QMenu patternOut;
+		addTrackFolderMenu(&patternOut, patternTrack);
+		actionIn(&patternOut, QObject::tr("No folder"))->trigger();
+		QVERIFY(patternTrack->parentFolder() == nullptr);
+
 		QMenu* moveTo = moveToSubmenuOf(&patternMenu);
 		QVERIFY(moveTo != nullptr);
 		moveTo->popup(QPoint(10, 10));
