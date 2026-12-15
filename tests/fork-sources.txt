@@ -4599,3 +4599,8 @@ docs/qwen-fixes-2026-10/cluster-new-p10-557.md
 # with a gain fixture and injected budgets, so its verdict never depends on the measured cost of the machine.
 tests/src/plugins/NeuralAmpHarnessCpuGate.cpp
 docs/qwen-fixes-2026-10/cluster-new-p18-62.md
+# cluster new-p18-49: Project Tools > Document Type names each type as the interface names it
+# ("Mastering"), not by the identifier project.settings takes. Its own executable because
+# LibraryMenusTest is at the file-length ratchet.
+tests/src/gui/DocumentTypeMenuLabelsTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p18-49.md
