@@ -104,7 +104,8 @@ feature-check kads-new-p17-253 (base c0482f9ec, 2 changed files; logs in .../bui
 RESULT: PASS
 ```
 
-(`logs/feature-check-1.log`, run before this report existed; re-run after the report lands — see Self-check.)
+(`logs/feature-check-1.log`, run before this report existed). Re-run over the committed tree including
+this report: `logs/feature-check-2.log` (3 changed files), EXIT=0, all 8 gates PASS again.
 No new product file was created, and no header changed. `src/core/CollabClient.cpp` and
 `tests/src/core/CollabTransportTest.cpp` were already registered (`tests/fork-sources.txt` /
 `tests/upstream-modifications.txt`); the fork-sources and all-sources gates passing is the evidence, so no
