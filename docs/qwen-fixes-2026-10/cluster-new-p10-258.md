@@ -126,7 +126,11 @@ All builds `cmake --build build --target ... -j4` from the worktree root; all te
 | 15 | `git apply logs/fix.patch` | - | 0 |
 | 16 | build `zene MixerModesTest` (fix restored) | `build-green-proof.log` | 0 |
 | 17 | ctest (fix restored) | `test-green-proof.log` | 0 - `100% tests passed out of 1` |
-| 18 | `python3 .../feature_check.py <worktree>` | `feature-check-1.log` | 0 - `RESULT: PASS`, all eight rows PASS |
+| 18 | `python3 .../feature_check.py <worktree>` (pre-commit, 3 changed files) | `feature-check-1.log` | 0 - `RESULT: PASS`, all eight rows PASS |
+| 19 | `python3 .../feature_check.py <worktree>` (post-commit, 5 changed files) | `feature-check-2.log` | 1 - `no-upstream-regression` FAIL: the two proof PNGs were undeclared (`docs/` allows only `.md`) |
+| 20 | declared both PNGs in `tests/upstream-modifications.txt` (same convention as `docs/ui-logs/050-ui-shell/shell-mix.png`, lines 1211-1213 there), then `feature_check.py` again | `feature-check-3.log` | 0 - `RESULT: PASS` |
+| 21 | `python3 .../submit_check.py <worktree> new-p10-258` | `submit-check-1.log` | 1 - `gates` FAIL (the #19 finding); fixed by #20 |
+| 22 | `python3 .../submit_check.py <worktree> new-p10-258` (after #20) | `submit-check-2.log` | 0 - `RESULT: PASS - submit`, all rows PASS |
 
 Intermediate iteration builds `build-2.log`/`build-3.log` (EXIT 2) were test-authoring compile
 errors (missing namespace qualification, `QScopeGuard` misuse) on the way to #3; they touched no
