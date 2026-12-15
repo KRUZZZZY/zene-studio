@@ -191,7 +191,7 @@ void DevicePicker::applyFilter()
 		if (first == nullptr && !item->isHidden() && (item->flags() & Qt::ItemIsEnabled)) { first = item; }
 	}
 	QTreeWidgetItem* current = m_rows->currentItem();
-	if (current == nullptr || current->isHidden()) { m_rows->setCurrentItem(first); }
+	if (current == nullptr || current->isHidden() || !(current->flags() & Qt::ItemIsEnabled)) { m_rows->setCurrentItem(first); }
 	const int shown = shownRows();
 	m_count->setText(shown == 0 ? tr("No device matches \"%1\"").arg(m_search->text()) : tr("%n device(s)", "", shown));
 	m_count->setAccessibleName(m_count->text());
@@ -229,7 +229,10 @@ void DevicePicker::moveCurrent(int key)
 	QList<QTreeWidgetItem*> shown;
 	for (int i = 0; i < m_rows->topLevelItemCount(); ++i)
 	{
-		if (!m_rows->topLevelItem(i)->isHidden()) { shown << m_rows->topLevelItem(i); }
+		// Only a row this build can load may take the highlight: a disabled row stays listed and
+		// readable, but landing on it would leave Enter picking nothing (selectedDevice rejects it).
+		QTreeWidgetItem* item = m_rows->topLevelItem(i);
+		if (!item->isHidden() && (item->flags() & Qt::ItemIsEnabled)) { shown << item; }
 	}
 	if (shown.isEmpty()) { return; }
 	const int step = key == Qt::Key_Up ? -1 : key == Qt::Key_Down ? 1 : key == Qt::Key_PageUp ? -PageRows : PageRows;

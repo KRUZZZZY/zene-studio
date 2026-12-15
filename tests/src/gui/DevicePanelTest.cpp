@@ -65,6 +65,7 @@
 #include <QTimer>
 #include <QToolTip>
 #include <QToolButton>
+#include <QTreeWidget>
 
 #include <sndfile.h>
 
@@ -431,6 +432,55 @@ private:
 const Plugin::Descriptor NoViewEffect::s_descriptor{
 	"zene-no-view-test-effect", "No view test effect", "", "Zene", 0x0100,
 	Plugin::Type::Effect, nullptr, nullptr, nullptr};
+
+//! The rows of @a rows the filter shows now that a person may pick: shown and enabled, top to bottom.
+QList<QTreeWidgetItem*> loadablePickerRows(const QTreeWidget* rows)
+{
+	QList<QTreeWidgetItem*> loadable;
+	for (int i = 0; i < rows->topLevelItemCount(); ++i)
+	{
+		QTreeWidgetItem* item = rows->topLevelItem(i);
+		if (!item->isHidden() && (item->flags() & Qt::ItemIsEnabled)) { loadable << item; }
+	}
+	return loadable;
+}
+
+//! A row staged at the top of the picker, in the exact state itemFor builds for a device: its
+//! dev-<n> at DeviceRole (Qt::UserRole + 1), and for a non-loadable one ItemIsEnabled cleared and
+//! the State column saying so. @a loadable false for the blocked row.
+QTreeWidgetItem* stagedPickerRow(const QString& name, const QString& state, const QString& id, bool loadable)
+{
+	auto* item = new QTreeWidgetItem(QStringList{name, DevicePicker::tr("Effect"), QStringLiteral("Built-in"),
+		QStringLiteral("Zene Studio"), state});
+	item->setData(0, Qt::UserRole + 1, id);
+	if (!loadable) { item->setFlags(item->flags() & ~Qt::ItemIsEnabled); }
+	return item;
+}
+
+//! One key press on the picker's search field, as typing it there sends: the picker answers the
+//! arrows there so the focus never has to leave the search (DevicePicker::eventFilter).
+void pressPickerKey(QWidget* widget, Qt::Key key)
+{
+	QTest::keyPress(widget, key);
+	QCoreApplication::processEvents();
+}
+
+//! @a picker rendered into the PNG at @a path by the product's own window.screenshot when it can
+//! name @a picker the active window, else by the dialog's own grab().
+bool capturePicker(DevicePicker& picker, const QString& path)
+{
+	picker.activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == &picker)
+	{
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		const QSize shot(taken.result.value(QStringLiteral("width")).toInt(),
+			taken.result.value(QStringLiteral("height")).toInt());
+		if (taken.ok && shot == picker.size()) { return true; }
+	}
+	return picker.grab().save(path, "PNG");
+}
 
 } // namespace
 
@@ -1818,6 +1868,86 @@ private slots:
 		QVERIFY(picker.selectedDevice().isEmpty());
 		picker.setQuery(QString());
 		QVERIFY(picker.selectedDevice().startsWith(QStringLiteral("dev-")) || picker.shownRows() > 0);
+	}
+
+	//! new-p23-84: Down / Up / Page keys from the search field must never land on a row this build
+	//! cannot load (ItemIsEnabled cleared, as itemFor does for a non-loadable device), or Enter picks
+	//! nothing there. A blocked row is staged between loadable ones at the top of the real picker -
+	//! the deterministic way to get that layout on a host whose catalogue may list no non-loadable
+	//! device between two loadable ones (this build's test catalogue lists exactly one loadable
+	//! device per kind). The catalogue's own rows stay below the staged ones.
+	void devicePickerKeyboardSkipsDisabledRows()
+	{
+		DevicePicker picker(DevicePicker::Kind::Effect, QStringLiteral("Add"));
+		picker.show();
+		auto* rows = picker.findChild<QTreeWidget*>(QStringLiteral("devicePickerRows"));
+		auto* search = picker.findChild<QLineEdit*>(QStringLiteral("devicePickerSearch"));
+		QVERIFY(rows != nullptr);
+		QVERIFY(search != nullptr);
+		search->setFocus();
+		QCoreApplication::processEvents();
+		auto* first = stagedPickerRow(QStringLiteral("Staged Device A"), QString(), QStringLiteral("dev-9001"), true);
+		auto* blocked = stagedPickerRow(QStringLiteral("Staged Device B"), tr("Cannot be loaded in this build"),
+			QStringLiteral("dev-9002"), false);
+		QList<QTreeWidgetItem*> staged{first, blocked};
+		for (int n = 3; n <= 13; ++n)
+		{
+			staged << stagedPickerRow(QStringLiteral("Staged Device %1").arg(n), QString(),
+				QStringLiteral("dev-%1").arg(9000 + n), true);
+		}
+		for (int i = staged.size() - 1; i >= 0; --i) { rows->insertTopLevelItem(0, staged.at(i)); }
+		rows->setCurrentItem(first);
+		search->setText(QStringLiteral(" "));  // the filter pass that recounts the staged rows
+		QCOMPARE(rows->currentItem(), first);
+		const QList<QTreeWidgetItem*> loadable = loadablePickerRows(rows);
+		QVERIFY(loadable.size() >= 12);
+
+		pressPickerKey(search, Qt::Key_Down);
+		qInfo() << "picker after Down: current=" << (rows->currentItem() ? rows->currentItem()->text(0) : QStringLiteral("<none>"))
+			<< "selected=" << picker.selectedDevice();
+		QCOMPARE(rows->currentItem(), staged.at(2));
+		QCOMPARE(picker.selectedDevice(), QStringLiteral("dev-9003"));
+		const QString captureDir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (!captureDir.isEmpty())
+		{
+			const QString shot = QDir(captureDir).filePath(QStringLiteral("device-picker-skips-disabled-row.png"));
+			QVERIFY2(capturePicker(picker, shot), qPrintable(shot));
+		}
+		pressPickerKey(search, Qt::Key_Up);
+		QCOMPARE(rows->currentItem(), first);
+		QVERIFY(!picker.selectedDevice().isEmpty());
+		pressPickerKey(search, Qt::Key_PageDown);
+		QCOMPARE(rows->currentItem(), loadable.at(std::min(10, static_cast<int>(loadable.size()) - 1)));
+		pressPickerKey(search, Qt::Key_PageUp);
+		QCOMPARE(rows->currentItem(), first);
+		// The same skip when the focus is on the rows themselves and the tree answers the key.
+		rows->setFocus();
+		QCoreApplication::processEvents();
+		pressPickerKey(rows, Qt::Key_Down);
+		QCOMPARE(rows->currentItem(), staged.at(2));
+		search->setFocus();
+		QCoreApplication::processEvents();
+		for (int i = 0; i < loadable.size(); ++i) { pressPickerKey(search, Qt::Key_Down); }
+		QCOMPARE(rows->currentItem(), loadable.last());
+		QVERIFY(!picker.selectedDevice().isEmpty());
+
+		// A highlight left on a row that stops being loadable is put back on a loadable row by the
+		// next filter pass, instead of staying where Enter picks nothing.
+		rows->setCurrentItem(first);
+		first->setFlags(first->flags() & ~Qt::ItemIsEnabled);
+		QCOMPARE(rows->currentItem(), first);
+		search->setText(QStringLiteral("  "));  // a changed, still wordless query: the next filter pass
+		QCOMPARE(rows->currentItem(), staged.at(2));
+
+		// With nothing loadable left, the arrow keys move nothing.
+		for (int i = 0; i < rows->topLevelItemCount(); ++i)
+		{
+			QTreeWidgetItem* item = rows->topLevelItem(i);
+			item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
+		}
+		pressPickerKey(search, Qt::Key_Down);
+		QCOMPARE(rows->currentItem(), staged.at(2));
+		QVERIFY(picker.selectedDevice().isEmpty());
 	}
 
 	//! Theme 13: selecting another clip of the same track keeps the track section - the same widget, with the focus
