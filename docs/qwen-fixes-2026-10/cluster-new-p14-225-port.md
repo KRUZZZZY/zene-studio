@@ -122,6 +122,12 @@ its exit code echoed; `EXIT` is that code.
 | --- | --- | --- | --- |
 | 1 | 1 | `gates-1.log` | FAIL `fork-sources` / `all-sources-reproduce`: the manifest recipe derives its list from `git ls-files`, so the still-untracked new test file was listed but not derived. Fixed by staging the five changed paths explicitly (`git add include/PluginHostChunking.h include/PluginHostNotes.h tests/CMakeLists.txt tests/all-sources.txt tests/src/core/PluginHostChunkingLockFreeTest.cpp`, EXIT 0) - no manifest entry was removed or hand-edited beyond adding the test's own line |
 | 2 | 0 | `gates-2.log` | full PASS table (quoted below) |
+| 3 | 0 | `gates-3.log` | re-run after committing the fix + test + this report (`6 changed files`): same full PASS table, RESULT: PASS |
+
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-225-port`
+returned EXIT 0 (`submit-1.log`): PASS on commits, clean tree, report, tests
+added/changed, test registration and gates; RESULT: PASS - submit, with the
+five ASK items answered in the Self-check section below.
 
 ```
 feature-check kads-new-p14-225-port (base 98c29e1e2, 5 changed files)
