@@ -3383,6 +3383,7 @@ tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
 tests/src/core/RingBufferCursorTest.cpp
+tests/src/core/RoutingGraphLiveReferenceGuardTest.cpp
 tests/src/core/RoutingGraphLiveTest.cpp
 tests/src/core/RoutingGraphScheduleTest.cpp
 tests/src/core/RoutingGraphTest.cpp
