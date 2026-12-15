@@ -826,6 +826,9 @@ private slots:
 		QVERIFY(!horizontal.isAccepted());
 	}
 
+	//! Inverted pixel-only events accumulate in the direction the inversion gives them: the
+	//! carry is compared against that adjusted direction, so two small events of the same
+	//! raw sign still add up instead of discarding each other (cluster new-p17-75).
 	void invertedPixelWheelAccumulatesInBothLcds()
 	{
 		IntModel integerModel(50, 0, 100);
@@ -834,17 +837,27 @@ private slots:
 		FloatModel floatModel(50.f, 0.f, 100.f, 0.5f);
 		LcdFloatSpinBox floatLcd(3, 2);
 		floatLcd.setModel(&floatModel);
-		for (auto* widget : {static_cast<QWidget*>(&integerLcd), static_cast<QWidget*>(&floatLcd)})
-		{
-			for (int pixels : {4, 6})
-			{
-				QWheelEvent event(QPointF(1, 1), QPointF(1, 1), QPoint(0, pixels), QPoint(),
-					Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, true);
-				QCoreApplication::sendEvent(widget, &event);
-			}
-		}
+		const auto pixelWheel = [](QWidget* widget, int pixels) {
+			QWheelEvent event(QPointF(1, 1), QPointF(1, 1), QPoint(0, pixels), QPoint(),
+				Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, true);
+			QCoreApplication::sendEvent(widget, &event);
+		};
+		pixelWheel(&integerLcd, 4);
+		QCOMPARE(integerModel.value(), 50);  // 4px is below the 10px step
+		pixelWheel(&integerLcd, 6);
+		QCOMPARE(integerModel.value(), 49);  // 4px + 6px inverted is one step down
+		pixelWheel(&integerLcd, 3);
 		QCOMPARE(integerModel.value(), 49);
+		pixelWheel(&integerLcd, 8);
+		QCOMPARE(integerModel.value(), 48);  // 3px + 8px: one more step, 1px left over
+
+		pixelWheel(&floatLcd, 4);
+		QCOMPARE(floatModel.value(), 50.f);
+		pixelWheel(&floatLcd, 6);
 		QCOMPARE(floatModel.value(), 49.5f);
+		pixelWheel(&floatLcd, 3);
+		pixelWheel(&floatLcd, 8);
+		QCOMPARE(floatModel.value(), 49.f);
 	}
 
 	void floatPixelWheelKeepsThePositionStepChoice()
