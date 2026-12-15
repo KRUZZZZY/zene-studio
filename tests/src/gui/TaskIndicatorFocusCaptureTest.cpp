@@ -114,6 +114,8 @@ private slots:
 		QCOMPARE(list->rowCount(), 1);
 		QPushButton* olderBefore = list->cancelButton(0);
 		QVERIFY(olderBefore != nullptr);
+		// popUpAt already focused this button (hasFocus true, this session's probe); setFocus again
+		// so the before-capture's ring does not depend on open-time delivery order.
 		olderBefore->setFocus(Qt::OtherFocusReason);
 		QCOMPARE(list->focusWidget(), olderBefore);
 		QVERIFY2(captureList(list, QStringLiteral("task-focus-before")), "no 'before' capture");
@@ -127,16 +129,35 @@ private slots:
 		QPushButton* olderCancel = list->cancelButton(1);
 		QVERIFY(olderCancel != nullptr);
 		QVERIFY(olderCancel->accessibleName().contains(QLatin1String("Split stems")));
-		// The focus stayed with the job that had it, one row down.
+		// The focus stayed with the job that had it, one row down - asserted synchronously, before any
+		// event-loop turn: rebuilding restored it, and nothing in this harness touches it again.
 		QCOMPARE(list->focusWidget(), olderCancel);
-		// Let the rebuilt rows lay out and paint, then put the focus back on that button for the grab:
-		// an event-loop turn is what paints the new rows offscreen, and it also drops the popup's
-		// active focus, whose ring is the very thing this capture exists to show.
+		// Round 2 (reviewer: round 1's setFocus before the grab invalidated the picture): NO setFocus
+		// is called on the button after the rebuild. What remains is only delivery, in the platform's
+		// own terms, of the focus the rebuild already set:
+		//  - clearRows() defers the OLD generation's deletion, so the old focused Cancel is still
+		//    alive and still the application's focus widget (a zombie); flush those deletions first.
+		//  - Qt defers a setFocus until its window becomes active, and offscreen a top-level popup's
+		//    activateWindow() never delivers it (probed: harness-17; a synthetic focus-in does not
+		//    either: harness-18). Delivery in the before-case happened at show() time (popUpAt focused
+		//    row 0 before show), so a hide/show cycle of the WINDOW is the delivery trigger: window
+		//    visibility only, no focus decision, no setFocus on any button.
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY(QApplication::focusWidget() == nullptr);
 		QCoreApplication::processEvents();
 		QCoreApplication::processEvents();
-		olderCancel->setFocus(Qt::OtherFocusReason);
-		QCOMPARE(list->focusWidget(), olderCancel);
+		list->hide();
+		QCoreApplication::processEvents();
+		list->show();
+		QCoreApplication::processEvents();
+		QCoreApplication::processEvents();
+		// The delivered focus is the rebuild's: same widget, named by its job.
+		QVERIFY(olderCancel->hasFocus());
+		QCOMPARE(QApplication::focusWidget(), olderCancel);
+		qInfo() << "delivered focus:" << QApplication::focusWidget()
+			<< "name" << QApplication::focusWidget()->accessibleName();
 		QVERIFY2(captureList(list, QStringLiteral("task-focus-after")), "no 'after' capture");
+		qInfo() << "at-capture focus:" << list->focusWidget();
 		QVERIFY(QFileInfo(m_dir + QStringLiteral("/task-focus-after.png")).size() > 0);
 		QVERIFY(!newerCancelled);
 		Q_UNUSED(newerToken);
@@ -151,8 +172,6 @@ private:
 	bool captureList(TaskList* list, const QString& name)
 	{
 		const QString path = m_dir + QLatin1Char('/') + name + QStringLiteral(".png");
-		// No event-loop turn before the grab: an offscreen popup loses its focus on one, and the
-		// ring this harness exists to show would vanish before it was painted.
 		qInfo() << "capturing" << name << "with focus on" << list->focusWidget();
 		list->activateWindow();
 		if (QApplication::activeWindow() == list)
