@@ -171,6 +171,10 @@ struct HostedPlugin::Impl
 	int maxBlockSize = 0;
 	bool prepared = false;
 	std::int64_t continuousSamples = 0;
+	//! The project position (frames) the host reported for the request being processed, and
+	//! whether it reported one since prepare() (HostedPlugin::setTransportPosition).
+	std::int64_t projectTimeSamples = 0;
+	bool projectTimeValid = false;
 };
 
 } // namespace lmms::vst3

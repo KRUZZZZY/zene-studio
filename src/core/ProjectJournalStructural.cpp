@@ -120,16 +120,34 @@ bool ProjectJournal::rollBackTopStep()
 
 int ProjectJournal::discardLoadedSteps()
 {
+	return detachLoadedSteps().steps.size();
+}
+
+ProjectJournal::LoadedSteps ProjectJournal::detachLoadedSteps()
+{
 	const StackChangeNotice stackNotice( this );
-	int dropped = 0;
+	LoadedSteps detached;
+	// Newest first off the stack, prepended back: the detached run keeps push order, so reattaching it
+	// below the newer steps leaves the stack exactly as the load left it.
 	for( int i = m_undoCheckPoints.size() - 1; i >= 0; --i )
 	{
 		if( !m_undoCheckPoints.at( i ).loaded ) { continue; }
 		m_retainedBytes -= m_undoCheckPoints.at( i ).bytes;
+		detached.steps.prepend( m_undoCheckPoints.at( i ) );
 		m_undoCheckPoints.remove( i );
-		++dropped;
 	}
-	return dropped;
+	return detached;
+}
+
+void ProjectJournal::reattachLoadedSteps( LoadedSteps && loaded )
+{
+	const StackChangeNotice stackNotice( this );
+	for( int i = 0; i < loaded.steps.size(); ++i )
+	{
+		m_undoCheckPoints.insert( i, loaded.steps.at( i ) );
+		m_retainedBytes += loaded.steps.at( i ).bytes;
+	}
+	loaded.steps.clear();
 }
 
 } // namespace lmms

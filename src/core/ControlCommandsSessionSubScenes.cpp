@@ -162,11 +162,20 @@ ControlResult launchSubScene(const QJsonObject& args)
 	}
 	Song& song = *Engine::getSong();
 	const int launchable = launchableColumnCount(*model, song);
-	if (!launchFitsQueue(*model, song, launchRequestCount(*model, subScene.scene, subScene.tracks, launchable), &error)) { return error; }
+	const std::size_t presses = launchRequestCount(*model, subScene.scene, subScene.tracks, launchable);
+	if (!launchFitsQueue(*model, song, presses, &error)) { return error; }
 	int syncTick = 0;
 	bool inSync = true;
+	bool allQueued = true;
 	LaunchQuantisation quantisation = LaunchQuantisation::None;
-	const QJsonArray launched = launchCells(*model, song, subScene.scene, subScene.tracks, launchable, args, &syncTick, &inSync, &quantisation);
+	const QJsonArray launched = launchCells(*model, song, subScene.scene, subScene.tracks, launchable, args, &syncTick, &inSync, &quantisation, &allQueued);
+	if (!allQueued)
+	{
+		return ControlResult::failure(ControlErrorKind::Busy,
+			QStringLiteral("the launch queue filled partway through sub-scene %1: %2 of %3 clips were queued, so it "
+				"was not launched as a whole and is not reported as launched; retry once the engine has drained the queue")
+				.arg(index).arg(launched.size()).arg(presses));
+	}
 	return ControlResult::success({{QStringLiteral("subscene"), index}, {QStringLiteral("name"), subScene.name},
 		{QStringLiteral("scene"), subScene.scene}, {QStringLiteral("clips"), launched.size()}, {QStringLiteral("launched"), launched},
 		{QStringLiteral("in_sync"), !launched.isEmpty() && inSync}, {QStringLiteral("sync_tick"), launched.isEmpty() ? 0 : syncTick},

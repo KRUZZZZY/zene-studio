@@ -421,6 +421,11 @@ auto Vst3Instrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 		m_plugin.setTempo(song->getTempo());
 		m_plugin.setTransportPlaying(song->isPlaying());
 	}
+	// Song resolves the first sample before the engine dispatches the render jobs.
+	if (auto* engine = Engine::audioEngine())
+	{
+		m_plugin.setTransportPosition(engine->periodStartProjectFrame());
+	}
 
 	// An instrument with no audio input has nothing to mix with a dry signal,
 	// so the plug-in's output is the output - unlike the effect host, there is

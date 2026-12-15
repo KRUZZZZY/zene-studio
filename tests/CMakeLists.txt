@@ -825,6 +825,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ProjectVersionTest.cpp
 	src/core/RackMacrosTest.cpp
 	src/core/RackTest.cpp
+	# cluster new-p21-53: rack.add_chain's undo removes the chain that call created, not the rack's newest.
+	src/core/RackAddChainUndoTest.cpp
 	src/core/RackZonesTest.cpp
 	# 0.5.0 E20/E38: rack zones route notes to their chain; a zone's sample plays.
 	src/core/RackZoneRoutingTest.cpp
@@ -957,6 +959,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/SessionCheckpointTest.cpp
 	# Q050-044 round 2: both retained checkpoint snapshots count toward the byte cap.
 	src/core/SessionCheckpointBudgetTest.cpp
+	# new-p14-297: the REDO half of the same step - undoing a project.open takes the opened
+	# project's loaded history off the journal, and its redo puts that history back with the
+	# project. Its own file because SessionCheckpointTest.cpp is at the 500-code-line ratchet.
+	src/core/SessionCheckpointRedoTest.cpp
 	src/core/TakeLaneCompTest.cpp
 	# The take lanes' own half of the comping tests (the composite half stays
 	# in TakeLaneCompTest.cpp); the fixtures both halves use are in
@@ -1024,6 +1030,14 @@ src/core/ControlPathRulesTest.cpp
 	src/core/HardwareOutputBusTest.cpp
 	# 0.5.0 theme 24: the task area's reporting API and task.* commands
 	src/core/TaskCenterTest.cpp
+	# cluster new-p9-464: an owner destroyed on its own worker forgets its jobs there, and the callbacks those jobs
+	# handed in capture the owner - they must be uncallable before forget() returns. Split out of TaskCenterTest.cpp
+	# to keep that file under the file-length ratchet.
+	src/core/TaskCenterOwnerLifetimeTest.cpp
+	# cluster new-p9-464: a callback that ends its own task is still behind a gate forget() waits on, read through
+	# TaskCenter::callbacksKeptForTesting(). A separate file: it needs that seam, which the reversal of the fix
+	# removes, and the behavioural half above must stay buildable without the fix.
+	src/core/TaskCenterCallbackGateTest.cpp
 	# Destroying a pool drains tasks already queued behind a running task.
 	src/core/ThreadPoolTest.cpp
 	# 0.5.0 F7: surround channels, the surround panner, the downmix
@@ -1345,6 +1359,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ModulatorToolsTest.cpp
 	# 0.5.0 W3 engine: latency-compensated automation, post-fader inserts, receives, pre-fades.
 	src/core/W3EngineTest.cpp
+	# cluster new-p17-228: a clip that arrives - created with its target, or cloned - is read compensated
+	# from its first block instead of from the next latency poll. A separate target because W3EngineTest.cpp
+	# sits at the file-length ratchet's 500-code-line limit.
+	src/core/AutomationLatencyRefreshTest.cpp
 	# 0.5.0 ED-029 / ED-028: an audio clip's content looped and rotated inside the clip, on rendered PCM.
 	src/core/AudioClipLoopTest.cpp
 	# 0.5.0 L05: fade shapes and handles, automatic and range fades, splits, slices, beat mapping.
@@ -4770,6 +4788,8 @@ set_tests_properties(ScriptDawBindingTest ScriptDawRemovalUndoTest ScriptDawMode
 set_tests_properties(RackMacrosTest RackZonesTest RackZoneRoutingTest InstrumentRoutingTest InstrumentLayersCommandsTest
 	InstrumentLayerZonePublishTest InstrumentLatencyPdcTest LayerRoutedBusMixTest InstrumentLowLatencyMonitorTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p21-53: the add-chain undo test builds the same full Engine and Mixer.
+set_tests_properties(RackAddChainUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The #602 modulation layer's two tests build a full Engine, a real Mixer and a
 # rack chain, and drive the layer's own save/load, so they need the headless Qt
@@ -4820,6 +4840,11 @@ set_tests_properties(SessionCheckpointTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 set_tests_properties(SessionCheckpointBudgetTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 300)
+# SessionCheckpointRedoTest (Q050-044, new-p14-297) builds the same full Engine and drives
+# project.save / project.open / control.undo / control.redo around a SAVED undo history.
+set_tests_properties(SessionCheckpointRedoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 # TakeLaneCompTest (comping: the composite and the comp.* command surface, task
@@ -7394,8 +7419,13 @@ if(TARGET lmms_vst3_sdk)
 		PLUGIN_STATIC_DEFINE
 		PLUGIN_NAME=vst3effect
 		VST3_TEST_PLUGIN_PATH="${LMMS_VST3_TEST_EFFECT_BUNDLE_DIR}"
+		# Cluster 5458: the transport-position case needs a plug-in that reports the
+		# ProcessContext the host handed it, which the SDK's sample effect cannot - the
+		# in-tree chunk-probe fixture can (its transport witness, state blob version 2).
+		VST3_CHUNK_PROBE_PATH="${LMMS_VST3_CHUNK_PROBE_BUNDLE_DIR}"
 	)
 	add_dependencies(Vst3EffectIntegrationTest vst3-test-effect)
+	add_dependencies(Vst3EffectIntegrationTest vst3-chunk-probe)
 endif()
 
 # Q050-267.1: the Zene Rack product VST3 bundle, opened by the SDK's own

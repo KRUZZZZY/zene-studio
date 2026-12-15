@@ -168,6 +168,10 @@ AutomationClip::AutomationClip( const AutomationClip & _clip_to_copy ) :
 	// The copy carries the original's targets. Told with no clip mutex held: growing the audio thread's
 	// scratch takes the engine change lock, which the render holds while it takes this mutex.
 	if( Song* song = Engine::getSong() ) { song->noteAutomationGrowth( 0, m_objects.size() ); }
+	// The copy's upstream latency is its source's, and the copy is already in its track (Clip's copy
+	// constructor added it there): publish it now, so a clone is read compensated from its first block
+	// instead of reading uncompensated until the next latency poll.
+	AutomationLatency::instance().refreshAfterClipEdit();
 }
 
 bool AutomationClip::addObject( AutomatableModel * _obj, bool _search_dup )
@@ -196,7 +200,15 @@ bool AutomationClip::addObject( AutomatableModel * _obj, bool _search_dup )
 	struct TellSong
 	{
 		const bool& added;
-		~TellSong() { if( added ) { if( Song* song = Engine::getSong() ) { song->noteAutomationGrowth( 0, 1 ); } } }
+		~TellSong()
+		{
+			if( !added ) { return; }
+			if( Song* song = Engine::getSong() ) { song->noteAutomationGrowth( 0, 1 ); }
+			// How far upstream the clip's target is read changed with its target list: publish it now, so a
+			// clip that is created and then given its target is compensated from its first block instead of
+			// reading uncompensated until the next latency poll.
+			AutomationLatency::instance().refreshAfterClipEdit();
+		}
 	} tellSong{ added };
 	QMutexLocker m(&m_clipMutex);
 
