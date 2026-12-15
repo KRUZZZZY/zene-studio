@@ -178,6 +178,11 @@ Files committed: `include/CollabLink.h`, `src/core/CollabLink.cpp`,
   socket I/O on the link's own thread); no new allocation/lock/wait/log in
   any render path, no undo step, no new control command (no command files
   edited).
+- **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-337-port`
+  EXIT=0 with `RESULT: PASS - submit` (`logs/submit-check-1.log`): commits on
+  the branch PASS, working tree clean PASS, report PASS, tests added or
+  changed PASS, gates PASS. Gates re-run on the committed tree EXIT=0, all
+  eight PASS (`logs/gates-3.log`).
 
 ## Other findings
 
