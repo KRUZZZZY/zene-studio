@@ -2,6 +2,27 @@ FIXED
 
 # Cluster new-p8-214-port: long sample lengths overflow the waveform view's frame count
 
+## Round 5: close zoom at a wide source's end painted nothing
+
+The round-4 review found the ported fix incomplete: at close zoom near the end of a
+>INT_MAX-frame source, `SampleSelectionView::paintEvent` built the whole-source pixel
+rectangle by clamping origin and width independently to ±1e9 (`pixelOf`), placing the
+visible window entirely off screen; `SampleThumbnail::visualize` intersected it away and
+returned, so the waveform disappeared. Round 5 (`755f0f4977`) fixes that at the cause,
+following the checkpoint design: when the whole-source rectangle would exceed
+±`kOffCanvas`, `paintEvent` passes the visible window (`rect()` at
+`viewFrom..viewFrom+viewFrames()`) with the window's left edge and span as wide offsets
+into the buffer (`VisualizeParameters::frameOffset`/`frameSpan`, `qint64`, additive,
+default disengaged so every other caller is unchanged), and `visualize()` indexes the
+flat thumbnail buffer with those offsets in `qint64` arithmetic (scaled by
+`DEFAULT_CHANNELS`, since thumbnails are built over interleaved floats). The float
+`sampleStart`/`sampleEnd` are *not* used for the offset (they collapse at 2.1e9 scale),
+`kOffCanvas` is not raised, and the kept whole-rectangle call serves every window that
+fits. Regression: `wideSourceCloseZoomAtEndPaintsItsWaveform` drives the close zoom
+itself (zoom-to-selection over the last width frames of an `INT_MAX+4096` source over a
+position-marked buffer - loud second half, silent first) and asserts waveform ink at the
+end but not at the start; RED/GREEN proven in the table below (logs are round-5's).
+
 ## Verdict and provenance
 
 **FIXED by port.** Luna's finding (historical line: `SampleSelectionView.cpp:53` stored
@@ -98,13 +119,45 @@ to `tests/upstream-modifications.txt` this job):
 
 ## Screenshot (GUI proof)
 
-`logs/wide-frames.png` (sha256 `f6fa1439d3d949d861dd513fc14432ae7603c76533262f18f9cf6344b27936af`),
+Round 4: `logs/wide-frames.png` (sha256 `f6fa1439d3d949d861dd513fc14432ae7603c76533262f18f9cf6344b27936af`),
 saved by `wideSourceFieldsHoldAndTypeWideFrames` itself via `ZENE_SAMPLE_EDITOR_SHOT`
-(command in the table). It shows the dialog after typing `2147487742 smp` (> INT_MAX)
-into the End field: Start `2147483647 smp`, End `2147487742 smp`, Length `4095 smp`,
-waveform and handles drawn. Driver: `ZENE_SAMPLE_EDITOR_SHOT=<logs>/wide-frames.png ctest
--R '^SampleEditorDialogTest$'` from `build/tests`, EXIT=0 (`test-11-shot.log`). The image
-was opened and checked: the End value above INT_MAX is visible in the field.
+(command in the round-4 table in git history). It shows the dialog after typing
+`2147487742 smp` (> INT_MAX) into the End field.
+
+Round 5 close zoom (both opened and verified this session):
+`close-zoom-end-final.png` (sha256 `c50a3666298b5e23706b70eb65dfcb3a45b32a9b32cc5802e9b808c9bcb253c2`)
+shows the loud sine painted at close zoom over the wide source's last frames
+(Start `811:35.848`, End `811:35.867`); `close-zoom-start16.png` (sha256
+`025df644a25896e2f17be52b6e0126cc712512561b79d34705e097f8bb542a19`) shows the same close
+zoom at the start over silence - flat centre line, handles only. Before the round-5 fix
+the end-zoom grab was the flat tint with no waveform (`close-zoom-end.png` in the round-5
+logs, the reviewer's symptom reproduced). Driver: the test slot itself via
+`ZENE_CLOSE_ZOOM_END_SHOT`/`ZENE_CLOSE_ZOOM_START_SHOT` + `grab().save()`, EXIT=0
+(`test-48-shot16.log`, `test-52-shotfinal.log`).
+
+## Round-5 commands and EXIT codes
+
+Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-214-port.r5/logs`.
+Builds ran in the worktree, tests from `build/tests`; nothing producing a reported exit
+code was piped. (Several intermediate RED iterations - wrong-cwd builds, a float-ratio
+collapse, a 2x unit error, handle-ink discrimination - are in `build-7`..`build-32` /
+`test-7`..`test-48`; the decisive runs are:)
+
+| Step | Command | EXIT | Log |
+|---|---|---:|---|
+| RED (new slot, pre-fix) | `cmake --build build --target zene SampleEditorDialogTest -j4 > <logs>/build-1-red.log 2>&1; echo EXIT=$?` then `ctest -R SampleEditorDialogTest --output-on-failure > <logs>/test-5-red5.log 2>&1; echo EXIT=$?` | 0 / 8 | test-5-red5.log: `wideSourceCloseZoomAtEndPaintsItsWaveform` fails, 42 passed |
+| GREEN (fix) | `cmake --build build --target zene SampleEditorDialogTest -j4 > <logs>/build-32-counter2.log 2>&1; echo EXIT=$?` then `ctest -R 'SampleEditor' --output-on-failure > <logs>/test-47-counter2.log 2>&1; echo EXIT=$?` | 0 / 0 | test-47-counter2.log, 3/3 passed |
+| 4b save+reverse | `git diff d4b74a5a13 755f0f4977 -- include/SampleThumbnail.h src/gui/SampleThumbnail.cpp src/gui/SampleSelectionView.cpp > <logs>/fix.patch; echo DIFF_EXIT=$?` then `git apply -R <logs>/fix.patch; echo REVERT_EXIT=$?` | 0 / 0 | 154-line patch |
+| 4b RED build | `cmake --build build --target zene SampleEditorDialogTest -j4 > <logs>/build-34-red4b.log 2>&1; echo EXIT=$?` | 0 | build-34-red4b.log |
+| 4b RED test | `ctest -R SampleEditorDialogTest --output-on-failure > <logs>/test-50-red4b.log 2>&1; echo EXIT=$?` | 8 | test-50-red4b.log: `waveformInkColumns(atEnd) > 10` FALSE |
+| 4b restore | `git apply <logs>/fix.patch; echo APPLY_EXIT=$?` | 0 | worktree clean afterwards |
+| 4b GREEN build | `cmake --build build --target zene SampleEditorDialogTest SampleEditorDocsTest SampleEditorUndoKeyTest -j4 > <logs>/build-35-green4b.log 2>&1; echo EXIT=$?` | 0 | build-35-green4b.log |
+| 4b GREEN test | `ctest -R 'SampleEditor' --output-on-failure > <logs>/test-51-green4b.log 2>&1; echo EXIT=$?` | 0 | test-51-green4b.log, 3/3 passed |
+| Screenshots | `ZENE_CLOSE_ZOOM_END_SHOT=<logs>/close-zoom-end-final.png ./SampleEditorDialogTest wideSourceCloseZoomAtEndPaintsItsWaveform > <logs>/test-52-shotfinal.log 2>&1; echo EXIT=$?` | 0 | test-52-shotfinal.log |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates-1.log 2>&1; echo EXIT=$?` | 0 | gates-1.log: all PASS |
+
+Round-4 commands remain in git history (`d4b74a5a13`); its logs are under
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-214-port.r4/logs`.
 
 ## Commands and EXIT codes
 
@@ -159,9 +212,11 @@ snapshot (unchanged).
 
 ## Self-check
 
-- **Test fails without the fix, passes with it.** Seam RED EXIT=8 (`test-2-red.log`,
-  4 failures) and 4b RED EXIT=8 after `git apply -R` (REVERT_EXIT=0, `test-9-red4b.log`),
-  GREEN EXIT=0 after `git apply` (APPLY_EXIT=0, `test-10-green4b.log`, 3/3 family).
+- **Test fails without the fix, passes with it.** Round 4: seam RED EXIT=8 (`test-2-red.log`,
+  4 failures), 4b RED EXIT=8 (`test-9-red4b.log`), GREEN EXIT=0 (`test-10-green4b.log`).
+  Round 5: RED EXIT=8 (`test-5-red5.log`, new slot only) and 4b RED EXIT=8 after
+  `git apply -R` (REVERT_EXIT=0, `test-50-red4b.log`, `waveformInkColumns(atEnd) > 10`
+  FALSE), GREEN EXIT=0 after `git apply` (APPLY_EXIT=0, `test-51-green4b.log`, 3/3 family).
 - **Deterministic.** Stated counts and widget driving only; no timing/sleeps/races.
 - **Fix at the cause, complete.** Every caller checked: `setClip` (dialog ctor,
   `sampleChanged`, `apply`/`applyMono`), all three field handlers, `zoomBy` callers
@@ -172,9 +227,10 @@ snapshot (unchanged).
   `describe()` integer fields were already unbounded and now carry 64-bit frames.
   Ordinary counts behave identically (existing slots pass unchanged). No new limit: the
   `INT_MAX` refusal is *removed*, others' legitimate wide values are no longer rejected.
-- **Screenshot.** `wide-frames.png` shows the End field holding `2147487742 smp` after
-  the field itself was typed into, with the waveform painted; hash above, opened and
-  verified this session.
+- **Screenshot.** Round 4 `wide-frames.png` shows the End field holding `2147487742 smp`.
+  Round 5 `close-zoom-end-final.png` shows the loud sine at close zoom over the wide
+  source's end and `close-zoom-start16.png` shows silence at the same zoom at its start;
+  both opened and verified this session, hashes above.
 - **Manifest commit.** `proof.json` names the final report commit (written after it);
   product code does not change after that commit.
 
