@@ -51,6 +51,10 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-12-port.r2/logs/`.
 | 11 | `cmake --build build --target ScriptClockTest LivecodePanelTest -j4` | `build-4-family-targets.log` | 0 |
 | 12 | `cd build/tests && ctest -R '^(ControlLivecodeCommands\|ScriptClockTest\|LivecodePanelTest)$' --output-on-failure` | `test-6-family.log` | 0, `3/3 Passed` |
 | 13 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1-feature-check.log` | 0, all eight rows PASS |
+| 14 | `cd build/tests && ctest -R '^ControlLivecodeCommands$' --output-on-failure` after compacting the new case to the file-length gate (same three assertions; see Registration) | `test-7-compact-green.log` | 0, `1/1 Passed` |
+| 15 | mutant again (guard removed, `cmake --build build --target zene -j4` = `build-5-mutant-compact.log`, EXIT 0), then same ctest | `test-8-compact-on-mutant.log` | **8, three new checks FAILED (lines 45-49)** |
+| 16 | guard restored (`git apply -R mutant-guard-removed.patch`, EXIT 0; product diff empty), rebuilt (`build-6-restored-compact.log`, EXIT 0), same ctest | `test-9-compact-restored.log` | 0, `1/1 Passed` |
+| 17 | `cd build/tests && ctest -R '^(ControlLivecodeCommands\|ScriptClockTest\|LivecodePanelTest)$' --output-on-failure` | `test-10-family-compact.log` | 0, `3/3 Passed` |
 
 ## Reproduction: the request and its reply (run 4)
 
@@ -98,7 +102,7 @@ after run 8 carries only `tests/control-livecode-commands.py`.
 | Path | Covered by | State on this tree |
 | --- | --- | --- |
 | normal path (schedule, replace in place, unschedule, get_source, get_state, undo/redo of both inverses) | `ControlLivecodeCommands` checks 2-9 (`test-6-family.log`), `LivecodePanelTest::thePanelSchedulesAndCancelsThroughTheCommands` | PASS |
-| failure path (typed refusals, nothing scheduled or changed by a refusal) | `check_refusals_are_typed` plus the new `check_an_empty_id_cannot_become_a_schedule` (`tests/control-livecode-commands.py:388-413`, called at `:607`) | PASS (`test-3`, `test-5`) |
+| failure path (typed refusals, nothing scheduled or changed by a refusal) | `check_refusals_are_typed` plus the new `check_an_empty_id_cannot_become_a_schedule` (`tests/control-livecode-commands.py:393-399`, called at `:593`) | PASS (`test-3`, `test-9-compact-restored.log`) |
 | exhaustion (the `MaxScheduleCount` cap) | `ScriptClockTest::registryCountIsBounded`, cap at `ScriptClock.cpp:313-318` | PASS (`test-6-family.log`) |
 | reconfiguration (live edit replaces one slot, undo rearms, the timer starts/stops with the registry) | `ControlLivecodeCommands::check_live_edit_replaces_in_place`, `check_undo_rearms_an_unschedule`, `ScriptClockTest` | PASS |
 | audio-thread constraints | no product code changed; the schedule registry is written from the control thread only (`include/ScriptClock.h:150-160`), and the poll never runs Lua | unchanged |
@@ -109,7 +113,12 @@ after run 8 carries only `tests/control-livecode-commands.py`.
 No product file, header or new file is added: `tests/control-livecode-commands.py` already
 exists and is registered (`tests/fork-sources.txt:2689`, ctest `ControlLivecodeCommands` at
 `tests/CMakeLists.txt:10785`), so neither list file needs a new entry and no header rebuild is
-owed. `feature_check.py` (run 13):
+owed. The first version of the new case pushed the transcript to 517 code lines and the
+post-commit gates row failed file-length (`submit-check-2-postcommit.log`, EXIT 1); the
+case was compacted - same three assertions, explanation moved to comments, one existing
+two-line `recorder.check` joined - to exactly 500 code lines, and re-proved red/green
+(runs 14-17). No gate, baseline or limit was edited. `feature_check.py` (run 13, and
+re-run after the compaction commit as `gates-3-feature-check-postcommit.log`):
 
 ```
   PASS  fork-sources            exit 0
@@ -131,7 +140,9 @@ RESULT: PASS
    three new checks red. Restored with `git apply -R` and rebuilt: `test-5-guard-restored.log`,
    EXIT **0** (restore: session output run 8, EXIT 0; `build-3-restored.log` EXIT 0). The
    pre-existing suite run against the same mutant (`test-4a-old-suite-on-mutant.log`, EXIT 0)
-   is the control: without the new case the hole is invisible.
+   is the control: without the new case the hole is invisible. The compacted case was put
+   through the same cycle: mutant EXIT **8** (`test-8-compact-on-mutant.log`), restored
+   EXIT **0** (`test-9-compact-restored.log`).
 2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The case issues
    socket requests and reads `livecode.get_state` between them; it does not play the
    transport and does not wait. Every value it compares is a reply field (`schedule_shape`

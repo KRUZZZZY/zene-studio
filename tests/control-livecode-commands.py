@@ -378,39 +378,25 @@ def check_refusals_are_typed(session, recorder):
     ]
     for label, command, args, kind in cases:
         error = session.typed_error(command, args)
-        recorder.check(label, error.get("kind") == kind,
-                       "kind=%r message=%r" % (error.get("kind"), error.get("message")))
+        recorder.check(label, error.get("kind") == kind, "kind=%r message=%r" % (error.get("kind"), error.get("message")))
     after = schedule_shape(clock_state(session))
     recorder.check("no refused call changed a single schedule", after == before,
                    "before=%r after=%r" % (before, after))
 
 
+# An explicit empty id must never reach the clock (cluster new-p16-12-port):
+# livecode.unschedule refuses an empty id, so an entry SCHEDULED under one
+# could never be taken off - it would stay armed with nothing able to address
+# it. ScriptClock::setSchedule's empty-id refusal keeps the two consistent,
+# and this fails if that guard ever goes away (the schedule call would answer
+# ok and the clock would hold an id-less entry unschedule still refuses).
 def check_an_empty_id_cannot_become_a_schedule(session, recorder):
-    """An explicit empty id must never reach the clock (cluster new-p16-12-port).
-
-    `livecode.unschedule` refuses an empty id, so an entry SCHEDULED under one
-    could never be taken off by the surface - it would stay armed with nothing
-    able to address it. ScriptClock::setSchedule's empty-id refusal is what
-    keeps the two consistent; this is its transcript, and it fails if that
-    guard ever goes away: the schedule call would answer ok, the clock would
-    hold an id-less entry, and unschedule would still refuse to remove it.
-    """
     before = schedule_shape(clock_state(session))
     refused = session.typed_error("livecode.schedule", {"id": "", "source": "return 1"})
-    message = str(refused.get("message") or "")
-    recorder.check("livecode.schedule refuses an explicit empty id as invalid_args",
-                   refused.get("kind") == "invalid_args" and "empty" in message,
-                   "kind=%r message=%r" % (refused.get("kind"), message))
-    after = schedule_shape(clock_state(session))
-    recorder.check("the refused empty id left no schedule on the clock", after == before,
-                   "before=%r after=%r" % (before, after))
-    # The other half of the finding: the surface cannot address an empty id, so
-    # an entry carrying one would be unremovable. Nothing here carries one.
+    recorder.check("livecode.schedule refuses an explicit empty id as invalid_args", refused.get("kind") == "invalid_args" and "empty" in str(refused.get("message") or ""), "kind=%r message=%r" % (refused.get("kind"), refused.get("message")))
+    recorder.check("the refused empty id left no schedule on the clock", schedule_shape(clock_state(session)) == before, "before=%r" % (before,))
     unaddressable = session.typed_error("livecode.unschedule", {"id": ""})
-    empty_ids = [one.get("id") for one in schedule_shape(clock_state(session)) if one.get("id") == ""]
-    recorder.check("unschedule's empty-id refusal has no schedule to strand",
-                   unaddressable.get("kind") == "invalid_args" and not empty_ids,
-                   "kind=%r empty ids on the clock=%r" % (unaddressable.get("kind"), empty_ids))
+    recorder.check("unschedule's empty-id refusal has no schedule to strand", unaddressable.get("kind") == "invalid_args" and not [one.get("id") for one in schedule_shape(clock_state(session)) if one.get("id") == ""], "kind=%r" % (unaddressable.get("kind"),))
 
 
 def livecode_records(session):
