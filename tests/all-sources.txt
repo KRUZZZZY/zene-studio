@@ -3209,6 +3209,7 @@ tests/src/core/MidiClockExpiryTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiCommandBindingsTest.cpp
+tests/src/core/MidiCommandBindingsTestParts.h
 tests/src/core/MidiEventToByteSeqTest.cpp
 tests/src/core/MidiExportTest.cpp
 tests/src/core/MidiExportTimeSignatureTest.cpp

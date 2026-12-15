@@ -387,7 +387,7 @@ ControlResult bind(const QJsonObject& args)
 	return storeBindings(withBindingInPlace(LaunchBindings::bindings(), binding,
 		[key, channel](const QJsonObject& old)
 		{
-			return old.value(QStringLiteral("key")).toInt() == key && old.value(QStringLiteral("channel")).toInt(-1) == channel;
+			return old.value(QStringLiteral("key")).toInt(-1) == key && old.value(QStringLiteral("channel")).toInt(-1) == channel;
 		}));
 }
 

@@ -3083,6 +3083,7 @@ tests/src/core/MidiOssTest.cpp
 # terminated; the file guards each case with its backend macro.
 tests/src/core/MidiWorkerShutdownTest.cpp
 tests/src/core/MidiCommandBindingsTest.cpp
+tests/src/core/MidiCommandBindingsTestParts.h
 tests/src/core/MidiBindingUndoTest.cpp
 tests/src/core/MidiLearnTest.cpp
 tests/src/core/MidiLearnThreadTest.cpp
