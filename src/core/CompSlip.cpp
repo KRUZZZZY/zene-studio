@@ -49,6 +49,50 @@ bool framesFromTicks(int ticks, double framesPerTick, f_cnt_t& frames) noexcept
 	return true;
 }
 
+//! The settled slips of one create(): the first MaxReaders distinct slips (in composite order) and the count
+//! of every qualifying span - a span on the clip's lane, slipped, inside the clip, whose bounds convert to
+//! finite frames and whose slip has a reader. Settled on the stack before anything is allocated, so a
+//! composite with no qualifying span allocates nothing at all.
+struct SettledSlips
+{
+	std::array<int, CompSlipReaders::MaxReaders> slips{};
+	int count = 0;
+	int total = 0;
+};
+
+//! The index of @a slipTicks in the settled slips, claiming the next slot for a new one; -1 when all are taken.
+int claimSettledSlip(SettledSlips& settled, int slipTicks) noexcept
+{
+	for (int reader = 0; reader < settled.count; ++reader)
+	{
+		if (settled.slips[static_cast<std::size_t>(reader)] == slipTicks) { return reader; }
+	}
+	if (settled.count >= CompSlipReaders::MaxReaders) { return -1; }
+	settled.slips[static_cast<std::size_t>(settled.count)] = slipTicks;
+	return settled.count++;
+}
+
+SettledSlips settleSlips(const std::vector<TakeLaneSegment>& segments, int lane, int startTick, int endTick,
+	double framesPerTick) noexcept
+{
+	SettledSlips settled;
+	for (const TakeLaneSegment& segment : segments)
+	{
+		if (segment.laneIndex != lane || segment.sourceOffset == 0) { continue; }
+		const int from = std::max(segment.beginTick, startTick);
+		const int to = std::min(segment.endTick, endTick);
+		if (to <= from) { continue; }
+		f_cnt_t frameFrom = 0;
+		f_cnt_t frameTo = 0;
+		// Bounds that do not convert are dropped before the span claims a reader (the non-finite guard).
+		if (!framesFromTicks(from - startTick, framesPerTick, frameFrom)
+			|| !framesFromTicks(to - startTick, framesPerTick, frameTo)) { continue; }
+		if (claimSettledSlip(settled, segment.sourceOffset) < 0) { continue; }
+		++settled.total;
+	}
+	return settled;
+}
+
 } // namespace
 
 void CompSpanWindow::configure(int lane, int clipStartTick, int clipEndTick, double framesPerTick) noexcept
@@ -122,44 +166,70 @@ std::unique_ptr<CompSlipReaders> CompSlipReaders::create(const TakeLaneModel& co
 {
 	// An auditioned lane sounds whole and unslipped; the comp is set aside (R3.1).
 	if (comp.auditionLane() >= 0 || !(outputFramesPerTick > 0.0) || !std::isfinite(outputFramesPerTick)) { return nullptr; }
-	std::unique_ptr<CompSlipReaders> readers(new CompSlipReaders());
-	// One allocation for every span the composite could give this clip: create() is where the readers
-	// themselves are allocated, and render() (the audio thread) only reads the finished vector.
-	readers->m_spans.reserve(comp.segments().size());
 	const int start = clip.startPosition().getTicks();
 	const int end = clip.endPosition().getTicks();
-	for (const TakeLaneSegment& segment : comp.segments())
-	{
-		if (segment.laneIndex != clip.laneIndex() || segment.sourceOffset == 0) { continue; }
-		const int from = std::max(segment.beginTick, start);
-		const int to = std::min(segment.endTick, end);
-		if (to > from) { readers->addSpan(from - start, to - start, segment.sourceOffset, outputFramesPerTick); }
-	}
-	if (readers->m_spans.empty()) { return nullptr; }
+	// Settle first, allocating nothing: only a composite with a qualifying slipped span goes on to
+	// allocate the readers object below, so scheduling a comped clip without one stays allocation-free.
+	const SettledSlips settled = settleSlips(comp.segments(), clip.laneIndex(), start, end, outputFramesPerTick);
+	if (settled.total == 0) { return nullptr; }
+	std::unique_ptr<CompSlipReaders> readers(new CompSlipReaders());
+	readers->m_slips = settled.slips;
+	readers->m_readerCount = settled.count;
+	readers->m_totalSpans = settled.total;
+	readers->m_model = &comp;
+	readers->m_lane = clip.laneIndex();
+	readers->m_startTick = start;
+	readers->m_endTick = end;
+	readers->m_framesPerTick = outputFramesPerTick;
 	readers->openReaders(sourceIn, clip.clipFramesPerTick());
+	readers->fill(0);
 	return readers;
 }
 
-int CompSlipReaders::readerFor(int slipTicks)
+bool CompSlipReaders::spanFrames(const TakeLaneSegment& segment, f_cnt_t& frameFrom, f_cnt_t& frameTo) const noexcept
+{
+	if (segment.laneIndex != m_lane) { return false; }
+	const int from = std::max(segment.beginTick, m_startTick);
+	const int to = std::min(segment.endTick, m_endTick);
+	if (to <= from) { return false; }
+	return framesFromTicks(from - m_startTick, m_framesPerTick, frameFrom)
+		&& framesFromTicks(to - m_startTick, m_framesPerTick, frameTo);
+}
+
+int CompSlipReaders::readerOf(int slipTicks) const noexcept
 {
 	for (int reader = 0; reader < m_readerCount; ++reader)
 	{
 		if (m_slips[static_cast<std::size_t>(reader)] == slipTicks) { return reader; }
 	}
-	if (m_readerCount >= MaxReaders) { return -1; }
-	m_slips[static_cast<std::size_t>(m_readerCount)] = slipTicks;
-	return m_readerCount++;
+	return -1;
 }
 
-void CompSlipReaders::addSpan(int fromTick, int toTick, int slipTicks, double outputFramesPerTick)
+void CompSlipReaders::fill(f_cnt_t fromFrame) noexcept
 {
-	f_cnt_t fromFrame = 0;
-	f_cnt_t toFrame = 0;
-	// A span whose bounds are not finite frame counts is dropped (before it claims a reader), not stored garbled.
-	if (!framesFromTicks(fromTick, outputFramesPerTick, fromFrame) || !framesFromTicks(toTick, outputFramesPerTick, toFrame)) { return; }
-	const int reader = readerFor(slipTicks);
-	if (reader < 0) { return; }  // a fifth distinct slip plays unslipped (the header's bound)
-	m_spans.push_back({fromFrame, toFrame, reader});
+	m_windowCount = 0;
+	m_hasMore = false;
+	if (m_model == nullptr) { return; }
+	for (const TakeLaneSegment& segment : m_model->segments())
+	{
+		f_cnt_t frameFrom = 0;
+		f_cnt_t frameTo = 0;
+		if (!spanFrames(segment, frameFrom, frameTo) || segment.sourceOffset == 0) { continue; }
+		const int reader = readerOf(segment.sourceOffset);
+		if (reader < 0 || frameTo <= fromFrame) { continue; }
+		if (m_windowCount >= MaxSpans)
+		{
+			m_hasMore = true;
+			return;
+		}
+		m_spans[static_cast<std::size_t>(m_windowCount++)] = {frameFrom, frameTo, reader};
+	}
+}
+
+void CompSlipReaders::refillIfShort(f_cnt_t at, f_cnt_t frames) noexcept
+{
+	if (m_model == nullptr || !m_hasMore) { return; }
+	if (m_windowCount == 0 || at + frames > m_spans[static_cast<std::size_t>(m_windowCount - 1)].to) { fill(at); }
 }
 
 void CompSlipReaders::openReaders(f_cnt_t sourceIn, float sourceFramesPerTick)
@@ -209,23 +279,26 @@ void CompSlipReaders::discardPreparedConverterMode() noexcept
 void CompSlipReaders::render(const Sample& sample, SampleFrame* dst, f_cnt_t frames, f_cnt_t clipFrame, double ratio)
 {
 	std::array<SampleFrame, DEFAULT_BUFFER_SIZE> chunk;
-	for (int reader = 0; reader < m_readerCount; ++reader)
+	// Chunk-outer, reader-inner: the window refills once per chunk (keeping the spans that overlap it),
+	// then every reader plays this chunk - each reader still sees its own chunks in the same order and
+	// keeps step with the handle's own read, spans or not.
+	for (f_cnt_t done = 0; done < frames;)
 	{
-		Sample::PlaybackState& state = *m_readers[static_cast<std::size_t>(reader)];
-		// Every period, spans or not: the reader keeps step with the handle's own read.
-		for (f_cnt_t done = 0; done < frames;)
+		const f_cnt_t count = std::min<f_cnt_t>(frames - done, DEFAULT_BUFFER_SIZE);
+		refillIfShort(clipFrame + done, count);
+		for (int reader = 0; reader < m_readerCount; ++reader)
 		{
-			const f_cnt_t count = std::min<f_cnt_t>(frames - done, DEFAULT_BUFFER_SIZE);
+			Sample::PlaybackState& state = *m_readers[static_cast<std::size_t>(reader)];
 			if (!sample.play(chunk.data(), &state, count, Sample::Loop::Off, ratio)) { std::fill_n(chunk.data(), count, SampleFrame{}); }
 			copySpans(reader, chunk.data(), dst + done, count, clipFrame + done);
-			done += count;
 		}
+		done += count;
 	}
 }
 
 void CompSlipReaders::copySpans(int reader, const SampleFrame* src, SampleFrame* dst, f_cnt_t frames, f_cnt_t at) const
 {
-	for (int i = 0; i < spanCount(); ++i)
+	for (int i = 0; i < m_windowCount; ++i)
 	{
 		const Span& span = m_spans[static_cast<std::size_t>(i)];
 		if (span.reader != reader) { continue; }
