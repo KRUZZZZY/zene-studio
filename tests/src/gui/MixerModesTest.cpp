@@ -996,6 +996,53 @@ private slots:
 		QCOMPARE(Engine::mixer()->mixerChannel(m_sender)->m_name, QStringLiteral("Lead"));
 	}
 
+	//! cluster new-p14-193-port: double-clicking the channel name starts renaming. The name is
+	//! shown by a read-only QLineEdit child of the strip; Qt delivers the double-click to that
+	//! child, so the strip's mouseDoubleClickEvent never runs unless the child forwards it.
+	//! The events are sent, not timed: a press, then Qt's second-press DblClick event, then a
+	//! release - the same sequence PluginBrowserRowTest drives, with no sleeps or wall clock.
+	void doubleClickingTheChannelNameStartsRenaming()
+	{
+		MixerChannelView* view = strip(m_sender);
+		QVERIFY(view != nullptr);
+		QLineEdit* name = view->nameEdit();
+		QVERIFY(name != nullptr);
+		QVERIFY(name->isReadOnly());  // the resting name field: rename has not started
+		const QPointF at{name->rect().center()};
+		QMouseEvent press{QEvent::MouseButtonPress, at, name->mapToGlobal(at.toPoint()),
+			Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+		QApplication::sendEvent(name, &press);
+		QCoreApplication::processEvents();
+		QMouseEvent dblClick{QEvent::MouseButtonDblClick, at, name->mapToGlobal(at.toPoint()),
+			Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+		QApplication::sendEvent(name, &dblClick);
+		QCoreApplication::processEvents();
+		QMouseEvent release{QEvent::MouseButtonRelease, at, name->mapToGlobal(at.toPoint()),
+			Qt::LeftButton, Qt::NoButton, Qt::NoModifier};
+		QApplication::sendEvent(name, &release);
+		QVERIFY2(!name->isReadOnly(), "a double-click on the channel name did not start renaming");
+		//! With MIXER_TAGS_PROOF_DIR set, the main window through the product's own
+		//! window.screenshot command, cropped to the strip at 4x, so the open rename field can be
+		//! read. Off by default, like the other proof pictures in this suite.
+		const QString proofDir = qEnvironmentVariable("MIXER_TAGS_PROOF_DIR");
+		if (!proofDir.isEmpty())
+		{
+			const QString path = proofDir + QStringLiteral("/channel-name-rename-window.png");
+			QVERIFY(run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}}).ok);
+			QWidget* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+			QVERIFY(window != nullptr);
+			const QRect box(name->mapTo(window, QPoint(0, 0)), name->size());
+			const QImage shot(path);
+			QVERIFY(!shot.isNull() && shot.rect().contains(box));
+			QVERIFY(shot.copy(box).scaled(box.size() * 4, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+				.save(proofDir + QStringLiteral("/channel-name-rename-closeup.png")));
+		}
+		// Finishing with the same text changes nothing and puts the field back to read-only.
+		emit name->editingFinished();
+		QCOMPARE(Engine::mixer()->mixerChannel(m_sender)->m_name, QStringLiteral("Lead"));
+		QVERIFY(name->isReadOnly());
+	}
+
 	void theRoutingMatrixKeepsOnlyTheSendsThatExist()
 	{
 		// A thousand channels and three sends: three cells kept, not a million (the research's 8 MB).
