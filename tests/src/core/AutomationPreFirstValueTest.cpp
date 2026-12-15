@@ -493,6 +493,15 @@ private slots:
 	//! registry entry (patternNumber() is nullopt) publishes nothing for its occurrences -
 	//! a missing number is not pattern zero.
 	void aSongNestedPatternClipWithNoPatternNumberPublishesNothing();
+	//! Cluster 4483 (port, round 3): a loop wrap inside a block must splice the destination
+	//! curve into a song-nested PatternClip's ramp too. The nested PatternStore read used to
+	//! drop the jump's splice request, so the target held its pre-wrap value for the rest of
+	//! the block instead of following the destination pattern curve.
+	void aSongNestedPatternClipFollowsALoopWrapAtSamplePrecision();
+	//! Cluster 4483 (port, round 3): a pattern block that wraps before its first automation
+	//! point is back in the pre-first region after the wrap. Each target must keep its OWN
+	//! authored initial value there, not share the first target's pre-first value.
+	void aPatternWrapKeepsEachTargetsOwnPreFirstValue();
 
 	//! Acceptance 2: start before the first node, stop, seek and return to the
 	//! start - playback reports the same value each time.
@@ -625,6 +634,7 @@ private:
 };
 
 #include "AutomationPreFirstValueTestParts1.h"
+#include "AutomationPreFirstValueTestParts2.h"
 
 QTEST_GUILESS_MAIN(AutomationPreFirstValueTest)
 #include "AutomationPreFirstValueTest.moc"

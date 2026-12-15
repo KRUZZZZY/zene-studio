@@ -223,8 +223,108 @@ numbering restarted for this round):
 | `ctest -R 'Automation'` — 25/25 pass (family targets built first, build-5) | 0 | test-6-automation-family.log |
 | `python3 …/feature_check.py <worktree>` — RESULT: PASS, all 8 rows | 0 | feature-check-1.log |
 
+## Round 3 — review checkpoint (nested transport-jump splice, wrapped pre-first)
+
+Round 2 was sent back for two concrete gaps; round 3 closes them on top of
+the verified global and Pattern-mode walks.
+
+- **(A) Song-nested transport-jump splice** (`src/core/TrackContainer.cpp:616-635`):
+  `collectAutomatedValues` now forwards an active `AutomationRampSplice` to the
+  nested PatternStore read of a song `PatternClip` occurrence, using the same
+  nested addressing the normal read uses (`patTime` already clamped/modulo the
+  pattern length, then `patIndex` bars in). The specialized path gathers into
+  the existing `inner` scratch (no allocation) and calls
+  `collectAutomatedValues(..., splice)`, so `Song::spliceAutomationRampLocked`
+  runs under each nested clip's existing lock and rebases its targets to the
+  destination pattern curve from the jump frame on. With no splice request the
+  old `PatternStore::fillAutomatedValues` path is unchanged. The obsolete
+  "nested read carries no splice request" comment in
+  `Song::spliceAutomationRampLocked` was corrected and the documented limit in
+  `docs/SAMPLE-ACCURATE-AUTOMATION.md` item 2 was closed.
+- **(B) Wrapped pre-first values per target**
+  (`include/AutomationRamp.h:95-116`, `src/core/AutomationRamp.cpp`,
+  `src/core/AutomationClip.cpp:1079-1085`, `src/core/Song.cpp:1805-1839`):
+  `addRampKnot` marks every knot whose (pattern-wrapped) curve tick is before
+  the first node as pre-first in the ramp (a fixed 32-bit mask, cleared on
+  `reset`/`holdFrom`, copied through `spliceFrom`). `deliverToTargets` now
+  overrides all marked knots with `AutomationRamp::setPreFirstValue()` for a
+  target whose authored initial value differs, instead of the single unwrapped
+  `firstNodeFrame` prefix that was zero for a block starting past the first
+  node. A pattern wrap that lands in the pre-first region mid-block therefore
+  holds each target's own initial value; the existing unwrapped-prefix
+  behaviour is unchanged and `writeBlockRamp`'s `firstNodeFrame` output stays
+  intact for its callers/tests. Docs update: `AutomationRamp.h`/`SAMPLE-ACCURATE-AUTOMATION.md`
+  ramp size 536 bytes, `AutomationClip.h` comment on per-knot pre-first marks.
+
+New regression slots (`tests/src/core/AutomationPreFirstValueTestParts2.h`,
+declarations in `AutomationPreFirstValueTest.cpp`, registered in
+`tests/fork-sources.txt` and `tests/all-sources.txt`):
+
+- `aSongNestedPatternClipFollowsALoopWrapAtSamplePrecision`: real
+  `processNextBuffer` with a 900 BPM song loop 100-500, a song-nested
+  `PatternClip` occurrence of a PatternStore Linear clip; asserts the ramp
+  before the wrap follows the pre-jump nested curve and every frame from the
+  wrap follows the destination pattern curve at ticks 100+ (RED frame 62 read
+  0.72497451, expected 0.625).
+- `aPatternWrapKeepsEachTargetsOwnPreFirstValue`: two targets with initial
+  values 0.72 and 0.35 on one pattern clip whose first node is at tick 50;
+  block starts at pattern tick 190 and wraps at frame 123; asserts before-wrap
+  both hold the curve's last value and after-wrap each target holds its own
+  initial value (RED frame 123: second target read 0.72, expected 0.35).
+
+Test matrix (round 3): normal path (nested loop splice destination curve;
+two-target wrapped pre-first); failure (RED below and 4b revert); exhaustion /
+bounds (ramp capacity/refusal and allocation probe slots in
+`SampleAccurateAutomationTest` remain green; mask bounded to 32 knots by
+static_assert); reconfiguration (loop wrap mid-block and pattern wrap
+mid-block, Pattern playback set/release; song↔pattern container modes);
+audio-thread (mask and `setPreFirstValue` are fixed-size in-place loops, no
+allocation/lock/log; nested splice uses existing scratch and existing clip
+lock); platform (C++20 + Qt5/6-common only, no new OS API, built here with
+-j4; not built on Windows/macOS this session).
+
+Round-3 commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/4483-port.r3/logs/`):
+
+| command | EXIT | log |
+|---|---|---|
+| `cmake --build build --target AutomationPreFirstValueTest -j4` (tests first) | 0 | build-1-red.log |
+| `cd build/tests && ctest -R '^AutomationPreFirstValueTest$' --output-on-failure` — **RED**: 19 passed, 2 failed (nested tail 0.72497451 vs 0.625; wrapped second target 0.72 vs 0.35) | 8 | test-1-red.log |
+| `cmake --build build --target zene AutomationPreFirstValueTest -j4` (with fix) | 0 | build-2-green.log |
+| same ctest — **GREEN** | 0 | test-2-green.log |
+| `cmake --build build --target zene AutomationPreFirstValueTest SampleAccurateAutomationTest AutomationRampJumpTest AutomationRampSeekTest AutomationRenderLockTest AutomationRenderAllocationTest AutomationTrackTest AutomatableModelTest PhaseDSidechainTest -j4` (header dependents rebuilt) | 0 | build-3-family.log |
+| `ctest -R '^(AutomationPreFirstValueTest\|SampleAccurateAutomationTest\|AutomationRampJumpTest\|AutomationRampSeekTest\|AutomationRenderLockTest\|AutomationRenderAllocationTest\|AutomationTrackTest\|AutomatableModelTest\|PhaseDSidechainTest\|AutomationDocsAgree)$'` — 10/10 pass | 0 | test-3-family.log |
+| 4b: `git diff -- include/AutomationRamp.h src/core/AutomationRamp.cpp include/AutomationClip.h src/core/AutomationClip.cpp src/core/Song.cpp src/core/TrackContainer.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` | 0 | fix.patch |
+| 4b revert rebuild: `cmake --build build --target zene AutomationPreFirstValueTest -j4` | 0 | build-4-reverted.log |
+| 4b revert ctest — **FAILS**: same two assertions, 19 passed / 2 failed | 8 | test-4-reverted.log |
+| 4b restore: `git apply .../logs/fix.patch` | 0 | fix.patch |
+| 4b restore rebuild: `cmake --build build --target zene AutomationPreFirstValueTest -j4` | 0 | build-5-restored.log |
+| 4b restore ctest — **GREEN** | 0 | test-5-restored.log |
+| final family ctest (same 10) — 10/10 pass | 0 | test-6-family-restored.log |
+| `python3 .../feature_check.py <worktree>` — FAIL only because the new Parts2 header was untracked (`all-sources-reproduce` header recipe derives it from git ls-files) | 1 | feature-check-1.log |
+| `git add <explicit 12 paths>` then feature_check — **RESULT: PASS**, all 8 rows | 0 | feature-check-2.log |
+
 ## Self-check
 
+- **Round 3 ASK evidence (fails without / passes with, deterministic, cause).**
+  RED test-1-red.log EXIT=8 and 4b reverted test-4-reverted.log EXIT=8 both
+  fail the two new round-3 slots at
+  `AutomationPreFirstValueTestParts2.h(102)` and `(168)`; restored
+  test-5-restored.log EXIT=0; final family test-6-family-restored.log EXIT=0.
+  Deterministic: direct `buildAutomationRamps` / real `processNextBuffer`
+  seams with explicit 900 BPM tempo, fixed loop geometry, injected Linear
+  curve nodes and `incrementPeriodCounter()`, no sleeps, wall clock or threads.
+  At the cause and complete: nested splice forwarding is in the one nested
+  read (`TrackContainer.cpp:616-635`) and reuses the same store addressing as
+  `Song::fillAutomatedValuesSpliced`; `spliceAutomationRampLocked` is the only
+  destination-ramp producer. Pre-first marking is in the one knot writer
+  (`AutomationClip::addRampKnot`), delivered by the one multi-target publisher
+  (`Song::deliverToTargets`), with `reset`/`holdFrom`/`spliceFrom` in
+  `AutomationRamp.cpp` updated so the mask cannot go stale; `writeBlockRamp`'s
+  `firstNodeFrame` API and unwrapped-prefix tests still pass. No allocation in
+  the new nested gather path or mask override; the allocation probe remains
+  green. No serialization, command, undo-step or reversibility-table change in
+  round 3; old projects load/render as before; full 10-test automation family
+  and feature_check-2.log (all 8 rows PASS) are green.
 - **Fails without the fix, passes with it.** RED (tests before product):
   test-1-red.log EXIT=8. 4b: reverted test-7-reverted.log EXIT=8 (4 failed,
   12 passed — the failing assertions are the four new slots quoted above);
@@ -341,12 +441,13 @@ numbering restarted for this round):
 - (Closed in round 2) the former findings here — the stale pattern-precision
   docs sentence and the unpublished song-nested `PatternClip` ramp — are
   fixed above; the docs and the gate's pinned phrases moved together.
-- Known remaining limit, documented in `docs/SAMPLE-ACCURATE-AUTOMATION.md`
-  item 2: a mid-block transport jump (seek or song loop wrap landing inside
-  the block) holds a song-nested pattern clip's ramp for the rest of that
-  block, because the jump splice does not reach the nested PatternStore read
-  under an occurrence. The block itself (including a crossing of the nested
-  pattern wrap with no transport jump) is exact.
+- (Closed in round 3) the former known remaining limit in
+  `docs/SAMPLE-ACCURATE-AUTOMATION.md` item 2 — a mid-block transport jump
+  holding a song-nested pattern clip's ramp — is fixed by forwarding the splice
+  to the nested PatternStore read, with regression
+  `aSongNestedPatternClipFollowsALoopWrapAtSamplePrecision`. The wrapped
+  pre-first value sharing is fixed by the per-knot pre-first mask, with
+  regression `aPatternWrapKeepsEachTargetsOwnPreFirstValue`.
 - `ControlReversibilityTranscript` fails in this environment for an
   unrelated reason, seen twice (test-7-control.log, test-8-rerun):
   "section E could not run: plugin.list offered no 'amplifier' device" —

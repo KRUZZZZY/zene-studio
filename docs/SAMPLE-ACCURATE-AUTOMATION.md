@@ -24,7 +24,7 @@ smaller periods to timely handle per-buffer updates like **non-sample-accurate a
 ## The mechanism
 
 * **`include/AutomationRamp.h`** — one block's worth of per-sample automation as a **fixed-capacity**
-  array of `(frame, value)` knots (`MaxKnots` = 32 → 528 bytes, a member of the model, allocated once
+  array of `(frame, value)` knots (`MaxKnots` = 32 → 536 bytes, a member of the model, allocated once
   with it). `valueAt(frame)` is linear between two knots and holds outside them; two knots on one
   frame make a step (the later one wins). No allocation, no lock and no growth by construction, and a
   knot that does not fit is **refused and counted** (`refusals()`).
@@ -100,9 +100,10 @@ Stated here rather than left to be discovered, and carried in the A16 row's own 
    `sampleAccurate()` alone: `automation.ramp_get` reports a pattern clip's flag-resolved mode,
    and `automation.ramp_set` takes both modes there through the same changed/journal path as
    any clip — a `block` request on a sample-accurate pattern clip is a real change (one
-   checkpoint) that `control.undo` takes back, not a refusal. A mid-block transport jump still
-   holds a song-nested pattern clip for the rest of that block (the jump splice reaches the
-   song, global and Pattern-playback containers, not the nested store read).
+   checkpoint) that `control.undo` takes back, not a refusal. A mid-block transport jump
+   (loop wrap or seek) splices the destination curve into a song-nested pattern clip too:
+   the nested PatternStore read forwards the splice request with the same store addressing,
+   and each target's own pre-first value is preserved across a pattern wrap inside a block.
 3. **`CubicHermite` (tangent-edited) curves are approximated.** The stored shape inside one tick is a
    cubic and a ramp is piecewise linear, so a tangent-edited curve is interpolated as one straight
    segment per tick. `Linear` and `Discrete` are exact; the surface reports the progression type beside

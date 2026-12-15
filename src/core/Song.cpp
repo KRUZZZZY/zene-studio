@@ -1802,23 +1802,24 @@ void deliverRamp(AutomatableModel* model, const AutomationRamp& ramp, const Ramp
 	if (delivery.targets != nullptr) { model->linkRampTarget(delivery.targets->head, delivery.targets->generation); }
 }
 
-//! Q050-037: the shared ramp to every target, except that a target whose authored initial value differs
-//! gets a COPY with only the pre-first knots overridden, never a second rebuild.
+//! Q050-037 / cluster 4483 (port, round 3): the shared ramp to every target, except that a target
+//! whose authored initial value differs gets a COPY with every knot marked pre-first overridden -
+//! a prefix before the first node OR a wrapped pre-first span in the middle of the block - never
+//! a second rebuild.
 void deliverToTargets(const AutomationClip::objectVector& targets, const AutomationRamp& ramp,
-	f_cnt_t firstNodeFrame, float basePreFirst, const RampDelivery& delivery)
+	float basePreFirst, const RampDelivery& delivery)
 {
 	for (const QPointer<AutomatableModel>& model : targets)
 	{
 		if (!targetTakesRamp(model)) { continue; }
 		const float targetPreFirst = model->inverseScaledValue(model->initValue<float>());
-		// The first node at or before the block puts every frame on the curve: all targets share it.
-		if (firstNodeFrame == 0 || targetPreFirst == basePreFirst)
+		if (targetPreFirst == basePreFirst)
 		{
 			deliverRamp(model, ramp, delivery);
 			continue;
 		}
 		AutomationRamp own = ramp;
-		own.setValueBefore(firstNodeFrame, targetPreFirst);
+		own.setPreFirstValue(targetPreFirst);
 		deliverRamp(model, own, delivery);
 	}
 }
@@ -1834,9 +1835,8 @@ void deliverClipRampLocked(AutomationClip* clip, const TimePos& readStart, f_cnt
 	const float basePreFirst = baseTarget == nullptr ? 0.0f
 		: baseTarget->inverseScaledValue(baseTarget->initValue<float>());
 	AutomationRamp ramp;
-	f_cnt_t firstNodeFrame = 0;
-	clip->writeBlockRamp(ramp, readStart, frames, framesPerTick, readOffsetInTick, baseTarget, &firstNodeFrame);
-	deliverToTargets(targets, ramp, firstNodeFrame, basePreFirst, delivery);
+	clip->writeBlockRamp(ramp, readStart, frames, framesPerTick, readOffsetInTick, baseTarget);
+	deliverToTargets(targets, ramp, basePreFirst, delivery);
 }
 
 /*! Builds @a clip's ramp for @a frames frames from @a blockStart and hands it to the clip's targets.
@@ -2093,12 +2093,10 @@ void Song::spliceAutomationRampLocked(AutomationClip* clip, TimePos time, const 
 	const AutomationLatency::ReadSnapshot& snapshot)
 {
 	if (splice == nullptr || !splice->active || !clipPublishesRamp(clip, snapshot)) { return; }
-	// Only the containers the block build walks reach here with a splice request at all
-	// (fillAutomatedValuesSpliced gates on the container; the nested PatternStore read under a
-	// song occurrence carries no splice request, so a song-nested pattern clip gets its block
-	// ramp from the build alone and a mid-block transport jump holds it, as before). Cluster
-	// 4483 walks the global track in song playback and the active pattern's store clips in
-	// pattern playback, so neither needs the exclusion the global track used to carry.
+	// Cluster 4483 (port): the block build walks the song container, the global track and the
+	// PatternStore reads; a jump's splice rides all of them, including the nested PatternStore
+	// read under a song PatternClip occurrence (TrackContainer::collectAutomatedValues), so a
+	// mid-block loop wrap or seek follows the destination pattern curve for the frames left.
 	TimePos readStart = time;
 	int readOffsetInTick = splice->frameOffsetInTick;
 	AutomationLatency::instance().shiftBlock(clip, splice->framesPerTick, &readStart, &readOffsetInTick, snapshot);

@@ -1076,7 +1076,13 @@ void AutomationClip::addRampKnot( AutomationRamp & ramp, const TimePos & relClip
 	{
 		rel = std::min( static_cast<int>( rel ), length() - startTimeOffset() );
 	}
-	ramp.addKnot( static_cast<f_cnt_t>( frame ), rampValueAt( rel, fraction, preFirstValue ) );
+	// Cluster 4483 (port, round 3): pre-first is a property of THIS knot's
+	// (wrapped) curve time, not only of a prefix before the block's first node.
+	// A pattern wrap can return to the pre-first region in the middle of the
+	// block, so mark every such knot for the per-target initial-value override.
+	const bool preFirst = !isRelative() && m_timeMap.constBegin().key() > rel.getTicks();
+	ramp.addKnot( static_cast<f_cnt_t>( frame ),
+		rampValueAt( rel, fraction, preFirstValue ), preFirst );
 }
 
 
