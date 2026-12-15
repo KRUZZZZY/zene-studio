@@ -96,6 +96,8 @@ disabled entries are visible (this is the state the fix changes from permanently
 - GUI harness evidence: the regression test itself drives the changed widget (popup of the
   real menu on the main window, then `aboutToShow` repopulation), and the PNG above is the
   captured resulting state; `test-6-green.log` / `test-9-restored.log` record the run.
+- ALREADY-FIXED/FALSE-POSITIVE proof: not applicable — verdict is FIXED; the defect is
+  shown in the pre-fix code at `src/gui/GrooveMenu.cpp:79-84` (see Evidence).
 
 ## Other findings
 - None.
