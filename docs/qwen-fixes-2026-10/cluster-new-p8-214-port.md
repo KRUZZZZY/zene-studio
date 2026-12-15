@@ -2,6 +2,49 @@ FIXED
 
 # Cluster new-p8-214-port: long sample lengths overflow the waveform view's frame count
 
+## Round 6: close-zoom window path kept off the float ratios
+
+Round 5's windowed paint existed on this branch, but its `visualize()` still read the
+float `sampleStart`/`sampleEnd` for the early `sampleRange` check, target thumbnail width
+and column bounds; at a small widget width or a source far beyond 2.1e9 frames those floats
+round to an equal pair and the early return disables the very windowed path that now holds
+the wide offset. `include/SampleThumbnail.h:75-84` now has plain additive `qint64
+frameOffset = 0` and `frameSpan = 0` fields (`frameSpan > 0` engages the windowed path), and
+`src/gui/SampleSelectionView.cpp:197-212` sets only those wide fields on the window (no float
+ratio). `src/gui/SampleThumbnail.cpp:150-263` computes the windowed path's target thumbnail
+width, column bounds and `qint64` flat-buffer index from `frameSpan`/`frameOffset` alone,
+skipping the float `sampleRange` check; the non-windowed call at
+`src/gui/SampleSelectionView.cpp:214-218` still uses the whole-source rectangle whenever it
+fits, and every other caller of `VisualizeParameters` keeps the default 0 fields.
+
+RED/GREEN re-proven in this session (r6 logs): reversing the product patch
+(`fix.patch`, 3 product files vs `4a39f38b15`) and rebuilding makes
+`wideSourceCloseZoomAtEndPaintsItsWaveform` fail with
+`'waveformInkColumns(atEnd) > 10' returned FALSE` (EXIT=8, `test-7-red.log`);
+restoring it rebuilds cleanly and the three-target `^SampleEditor` family passes
+(EXIT=0, `test-9-green.log`). The screenshots `close-zoom-end.png` and
+`close-zoom-start.png` were regenerated and opened this session: the end close zoom
+shows the loud sine across the selection band, the start close zoom shows only the flat
+silence line; hashes match round 5's (`c50a3666…`, `025df644…`).
+
+### Round-6 commands and EXIT codes
+
+Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-214-port.r6/logs`.
+Builds ran in the worktree, tests from `build/tests`; nothing was piped.
+
+| Step | Command | EXIT | Log |
+|---|---|---:|---|
+| Baseline build | `cmake --build build --target zene SampleEditorDialogTest SampleEditorDocsTest SampleEditorUndoKeyTest -j4 > <logs>/build-1-baseline.log 2>&1` | 0 | build-1-baseline.log |
+| Baseline family | `ctest -R '^SampleEditor' --output-on-failure > <logs>/test-1-baseline.log 2>&1` | 0 | test-1-baseline.log, 3/3 passed |
+| Round-6 patch save+reverse | `git diff 4a39f38b15 -- include/SampleThumbnail.h src/gui/SampleThumbnail.cpp src/gui/SampleSelectionView.cpp > <logs>/fix.patch; echo DIFF_EXIT=$?` then `git apply -R <logs>/fix.patch; echo REVERT_EXIT=$?` | 0 / 0 | fix.patch (sha256 `342bdceb…`) |
+| 4b RED build | `cmake --build build --target zene SampleEditorDialogTest SampleEditorDocsTest SampleEditorUndoKeyTest -j4 > <logs>/build-6-red.log 2>&1` | 0 | build-6-red.log |
+| 4b RED test | `ctest -R '^SampleEditor' --output-on-failure > <logs>/test-7-red.log 2>&1` | 8 | test-7-red.log: `waveformInkColumns(atEnd) > 10` FALSE |
+| 4b restore | `git apply <logs>/fix.patch; echo APPLY_EXIT=$?` | 0 | working tree restored |
+| 4b GREEN build | `cmake --build build --target zene SampleEditorDialogTest SampleEditorDocsTest SampleEditorUndoKeyTest -j4 > <logs>/build-8-green.log 2>&1` | 0 | build-8-green.log |
+| 4b GREEN test | `ctest -R '^SampleEditor' --output-on-failure > <logs>/test-9-green.log 2>&1` | 0 | test-9-green.log, 3/3 passed |
+| Screenshots | `ZENE_CLOSE_ZOOM_END_SHOT=<logs>/close-zoom-end.png ZENE_CLOSE_ZOOM_START_SHOT=<logs>/close-zoom-start.png ./SampleEditorDialogTest wideSourceCloseZoomAtEndPaintsItsWaveform > <logs>/test-10-shot.log 2>&1` | 0 | test-10-shot.log, images opened |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates-2.log 2>&1` | 0 | gates-2.log: all PASS |
+
 ## Round 5: close zoom at a wide source's end painted nothing
 
 The round-4 review found the ported fix incomplete: at close zoom near the end of a
@@ -231,8 +274,10 @@ snapshot (unchanged).
   Round 5 `close-zoom-end-final.png` shows the loud sine at close zoom over the wide
   source's end and `close-zoom-start16.png` shows silence at the same zoom at its start;
   both opened and verified this session, hashes above.
-- **Manifest commit.** `proof.json` names the final report commit (written after it);
-  product code does not change after that commit.
+- **Manifest commit.** `proof.json` names the final report/product commit; product code
+  does not change after that commit. Its `red_command` records the actual `git diff
+  4a39f38b15 -- <three product files>` patch reversal and build/test commands from r6
+  (not a `HEAD~1..HEAD` range over a report-only commit).
 
 ## Other findings
 
@@ -255,4 +300,8 @@ snapshot (unchanged).
   `src/gui/SampleEditorDialog.cpp`, `tests/src/gui/SampleEditorUndoKeyTest.cpp`.
 - Registration: two reason lines appended to `tests/upstream-modifications.txt`
   (test files only; all six product files were already fork-registered).
+- Round 6: `include/SampleThumbnail.h`, `src/gui/SampleThumbnail.cpp`,
+  `src/gui/SampleSelectionView.cpp` (plain qint64 frameOffset/frameSpan default 0; windowed
+  path never reads float sampleStart/sampleEnd), `tests/upstream-modifications.txt` reason
+  lines, and this report.
 - This report: `docs/qwen-fixes-2026-10/cluster-new-p8-214-port.md`.

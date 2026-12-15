@@ -197,8 +197,6 @@ void SampleSelectionView::paintEvent(QPaintEvent*)
 		SampleThumbnail::VisualizeParameters param;
 		param.sampleRect = rect();
 		param.viewportRect = rect();
-		param.sampleStart = static_cast<float>(static_cast<double>(m_viewFrom) / static_cast<double>(std::max<FrameCount>(1, m_frames)));
-		param.sampleEnd = static_cast<float>(static_cast<double>(m_viewFrom + viewFrames()) / static_cast<double>(std::max<FrameCount>(1, m_frames)));
 		const qint64 bufferFrames = m_clip.isNull() ? 0 : static_cast<qint64>(m_clip->sample().sampleSize());
 		const double ratio = bufferFrames > 0 && m_frames > 0
 			? static_cast<double>(bufferFrames) / static_cast<double>(m_frames) : 1.0;

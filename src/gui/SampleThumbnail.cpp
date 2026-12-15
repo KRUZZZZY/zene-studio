@@ -25,6 +25,8 @@
 
 #include "SampleThumbnail.h"
 
+#include <limits>
+
 #include <QFileInfo>
 #include <QPainter>
 
@@ -155,17 +157,27 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 	const auto renderRect = sampleRect.intersected(viewportRect);
 	if (renderRect.isNull()) { return; }
 
-	const auto sampleRange = parameters.sampleEnd - parameters.sampleStart;
-	if (sampleRange <= 0.0f || sampleRange > 1.0f) { return; }
-
-	const auto targetThumbnailWidth = static_cast<int>(sampleRect.width() / sampleRange);
-	// cluster new-p8-214-port (round 5): with a frameOffset the caller passed the visible window as
+	// cluster new-p8-214-port (round 5): with a frameSpan the caller passed the visible window as
 	// sampleRect, so one column stands for the window's frames over its width, and the window's
 	// frames are offset by frameOffset. Without it the columns are of the whole rect. The window
-	// span arrives wide (frameSpan, in buffer frames): deriving it from the float sampleRange
-	// collapses at 2.1e9 scale, where sampleEnd - sampleStart rounds to ~0.
-	const double framesPerColumn = parameters.frameOffset.has_value()
-		? static_cast<double>(std::max<qint64>(1, parameters.frameSpan)) / std::max(1, sampleRect.width())
+	// span arrives wide (frameSpan, in buffer frames): the float sampleStart/sampleEnd collapse at
+	// 2.1e9 scale, where sampleEnd - sampleStart rounds to ~0, so the windowed path never reads
+	// them - not for the target width, not for the column bounds.
+	const bool windowed = parameters.frameSpan > 0;
+	float sampleRange = 1.0f;
+	if (!windowed)
+	{
+		sampleRange = parameters.sampleEnd - parameters.sampleStart;
+		if (sampleRange <= 0.0f || sampleRange > 1.0f) { return; }
+	}
+	const int targetThumbnailWidth = windowed
+		? static_cast<int>(std::clamp<double>(
+			std::ceil(static_cast<double>(sampleRect.width()) * static_cast<double>(std::max<size_t>(1, m_buffer->size()))
+				/ static_cast<double>(parameters.frameSpan)),
+			1.0, static_cast<double>(std::numeric_limits<int>::max())))
+		: static_cast<int>(sampleRect.width() / sampleRange);
+	const double framesPerColumn = windowed
+		? static_cast<double>(parameters.frameSpan) / std::max(1, sampleRect.width())
 		: static_cast<double>(m_buffer->size()) / std::max(1, targetThumbnailWidth);
 	const auto finerThumbnail = std::find_if(m_thumbnailCache->rbegin(), m_thumbnailCache->rend(),
 		[&](const auto& thumbnail) { return thumbnail.width() >= targetThumbnailWidth; });
@@ -178,12 +190,14 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 
 	const auto thumbnailBeginForward = std::max<int>(renderRect.x() - sampleRect.x(), parameters.sampleStart * targetThumbnailWidth);
 	const auto thumbnailEndForward = std::max<int>(renderRect.x() + renderRect.width() - sampleRect.x(), parameters.sampleEnd * targetThumbnailWidth);
-	const auto thumbnailBegin = parameters.reversed ? targetThumbnailWidth - thumbnailBeginForward - 1 : thumbnailBeginForward;
-	const auto thumbnailEnd = parameters.reversed ? targetThumbnailWidth - thumbnailEndForward : thumbnailEndForward;
+	const int thumbnailBegin = windowed ? 0
+		: (parameters.reversed ? targetThumbnailWidth - thumbnailBeginForward - 1 : thumbnailBeginForward);
+	const int thumbnailEnd = windowed ? renderRect.width()
+		: (parameters.reversed ? targetThumbnailWidth - thumbnailEndForward : thumbnailEndForward);
 	const auto advanceThumbnailBy = parameters.reversed ? -1 : 1;
 
 	const auto finerThumbnailWidth = useOriginalBuffer ? m_buffer->size() : finerThumbnail->width();
-	const auto finerThumbnailScaleFactor = parameters.frameOffset.has_value()
+	const auto finerThumbnailScaleFactor = windowed
 		? 0.0  // unused on the windowed path below; the frame index is computed from framesPerColumn
 		: static_cast<double>(finerThumbnailWidth) / targetThumbnailWidth;
 	const auto yScale = renderRect.height() / 2 * parameters.amplification;
@@ -204,7 +218,7 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 		++x, i += advanceThumbnailBy)
 	{
 		const float columnGain = gainAtX(x);
-		if (parameters.frameOffset.has_value())
+		if (windowed)
 		{
 			// cluster new-p8-214-port (round 5): the windowed path. The pixel column's frame is
 			// frameOffset + (column offset from the window's left) * framesPerColumn, in wide
@@ -212,7 +226,7 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 			// constructor: size() * DEFAULT_CHANNELS), so a frame index scales by that factor
 			// into the finer thumbnail or the flat buffer, clamped in between so a wide offset
 			// never narrows into an int index.
-			const qint64 columnFrame = parameters.frameOffset.value()
+			const qint64 columnFrame = parameters.frameOffset
 				+ static_cast<qint64>(std::llround(static_cast<double>(x - sampleRect.x()) * framesPerColumn));
 			const qint64 flatSize = static_cast<qint64>(m_buffer->size()) * DEFAULT_CHANNELS;
 			const qint64 flatBegin = std::clamp<qint64>(columnFrame * DEFAULT_CHANNELS, 0, flatSize - 1);

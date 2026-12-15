@@ -30,7 +30,6 @@
 #include <QRect>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <vector>
 
 #include "lmms_export.h"
@@ -76,10 +75,11 @@ public:
 		 *  held in an int passes the visible window as @a sampleRect instead, with the window's
 		 *  left edge and span as offsets into the buffer at wide precision. visualize() adds the
 		 *  offset to the thumbnail index in qint64; the float ratios above collapse at 2.1e9 scale
-		 *  (sampleEnd - sampleStart rounds to ~0 there). Engaged (even at 0) selects the windowed
-		 *  path; disengaged keeps the whole-rectangle path every other caller uses, untouched. */
-		std::optional<qint64> frameOffset;
-		qint64 frameSpan = 0; //!< The windowed path's span in buffer frames; unused without frameOffset.
+		 *  (sampleEnd - sampleStart rounds to ~0 there), so the windowed path never reads them.
+		 *  frameSpan > 0 selects the windowed path; the defaults (0) keep the whole-rectangle path
+		 *  every other caller uses, untouched. */
+		qint64 frameOffset = 0; //!< The windowed path's left edge in buffer frames.
+		qint64 frameSpan = 0; //!< The windowed path's span in buffer frames; 0 means unused.
 
 		bool reversed = false; //!< Determines if the waveform is drawn in reverse or not.
 
