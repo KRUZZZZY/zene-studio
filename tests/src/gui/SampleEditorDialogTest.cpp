@@ -184,6 +184,71 @@ void selectTheEndOfTheLargestSource(SampleSelectionView* view, SampleClip* clip)
 	view->setRange(frames - frames / 10, frames);
 }
 
+//! How many columns of @a image carry waveform ink away from the centre line. Silence draws a
+//! flat centre line in the text colour, so counting the middle row cannot tell silence from a
+//! tone; a tone's peaks reach the rows above and below centre, where neither the flat tint, the
+//! background nor the silence line appear. The waveform ink is the brightest colour in the image
+//! that is not confined to the image's own edges: the selection handles sit on the border columns
+//! in every row, so a colour seen only in the first/last few columns is handle ink, never tone.
+//! Tone columns are those holding such a colour away from the centre. An empty paint (the
+//! waveform clipped entirely away) leaves the off-centre rows in background/tint only.
+int waveformInkColumns(const QImage& image)
+{
+	const int edge = std::min(6, image.width() / 20);
+	QColor waveform;
+	for (int y = 0; y < image.height(); ++y)
+	{
+		for (int x = edge; x < image.width() - edge; ++x)
+		{
+			const QColor ink = image.pixelColor(x, y);
+			if (ink.lightness() > waveform.lightness()) { waveform = ink; }
+		}
+	}
+	if (waveform.lightness() <= 140) { return 0; }
+	const int centre = image.height() / 2;
+	const int reach = std::max(2, image.height() / 8);
+	int columns = 0;
+	for (int x = edge; x < image.width() - edge; ++x)
+	{
+		bool inkedOffCentre = false;
+		for (int y = 0; y < image.height() && !inkedOffCentre; ++y)
+		{
+			if (std::abs(y - centre) >= reach && image.pixelColor(x, y) == waveform) { inkedOffCentre = true; }
+		}
+		if (inkedOffCentre) { ++columns; }
+	}
+	return columns;
+}
+
+//! Zoom @a view over the last @a span frames ending at @a end: the close zoom a person reaches with
+//! Ctrl+wheel / zoom-to-selection at the source's end. Zoom-to-selection pads the span by a twentieth
+//! either side, so the shown window is a little wider than @a span (and clamped to the source).
+void zoomToSourceEnd(SampleSelectionView* view, qint64 end, qint64 span)
+{
+	view->setRange(end - span, end);
+	view->zoomToSelection();
+	QVERIFY(view->viewFrames() > span);
+	QVERIFY(view->viewFrom() + view->viewFrames() >= end);
+}
+
+//! A clip whose buffer marks position: silent for its first half, a loud tone for its second. A
+//! close zoom at the source's end must paint the tone; at its start, only the centre silence line.
+//! (The wide-source fixture states the length without the buffer; this buffer is the audio that
+//! length stands for, scaled to what a test can hold, so position is honestly distinguishable.)
+SampleClip* markedClip(Track* track)
+{
+	std::vector<SampleFrame> frames;
+	frames.reserve(Rate);
+	for (int i = 0; i < Rate; ++i)
+	{
+		const float v = i >= Rate / 2 ? static_cast<float>(0.9 * std::sin(2.0 * M_PI * 220.0 * i / Rate)) : 0.0f;
+		frames.emplace_back(v, v);
+	}
+	auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+	clip->setSampleBuffer(std::make_shared<SampleBuffer>(frames.data(), frames.size(), Rate));
+	return clip;
+}
+
 } // namespace
 
 class SampleEditorDialogTest : public QObject
@@ -655,6 +720,41 @@ private slots:
 		QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);  // the keyboard selects the whole wide source
 		QCOMPARE(view->from(), qint64{0});
 		QCOMPARE(view->to(), kWideFrames);
+	}
+
+	//! cluster new-p8-214-port (round 5): close zoom near the end of a source longer than INT_MAX
+	//! frames must still paint the waveform - the right part of it. The whole-source pixel
+	//! rectangle is far wider than an int can hold; clamping its origin and width independently
+	//! puts the visible window entirely off screen, and visualize() then intersects it away to
+	//! nothing. The fixture buffer is position-marked (silent first half, loud second), so the
+	//! end close zoom paints loud columns and the start close zoom paints (near-)none, and the
+	//! two pictures differ: position is verified, not just presence.
+	void wideSourceCloseZoomAtEndPaintsItsWaveform()
+	{
+		SampleClip* marked = markedClip(m_track);
+		QVERIFY(marked != nullptr);
+		SampleSelectionView* view = m_dialog->view();
+		view->setClip(marked, kWideFrames);
+		zoomToSourceEnd(view, kWideFrames, view->width());
+		const QImage atEnd = view->grab().toImage();
+		QVERIFY(!atEnd.isNull());
+		QVERIFY2(waveformInkColumns(atEnd) > 10, "close zoom at the wide source's end painted no waveform");
+		if (!qEnvironmentVariable("ZENE_CLOSE_ZOOM_END_SHOT").isEmpty())
+		{
+			QVERIFY(m_dialog->grab().save(qEnvironmentVariable("ZENE_CLOSE_ZOOM_END_SHOT")));
+		}
+
+		// The same close zoom at the source's start: the silent half paints (near-)no waveform
+		// columns there, which is what proves the end picture came from the end of the source.
+		zoomToSourceEnd(view, view->width(), view->width());
+		const QImage atStart = view->grab().toImage();
+		QVERIFY(waveformInkColumns(atStart) <= 10);
+		QVERIFY(atEnd != atStart);
+		if (!qEnvironmentVariable("ZENE_CLOSE_ZOOM_START_SHOT").isEmpty())
+		{
+			QVERIFY(m_dialog->grab().save(qEnvironmentVariable("ZENE_CLOSE_ZOOM_START_SHOT")));
+		}
+		delete marked;
 	}
 
 	void typedValuesSetTheRange()

@@ -159,6 +159,14 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 	if (sampleRange <= 0.0f || sampleRange > 1.0f) { return; }
 
 	const auto targetThumbnailWidth = static_cast<int>(sampleRect.width() / sampleRange);
+	// cluster new-p8-214-port (round 5): with a frameOffset the caller passed the visible window as
+	// sampleRect, so one column stands for the window's frames over its width, and the window's
+	// frames are offset by frameOffset. Without it the columns are of the whole rect. The window
+	// span arrives wide (frameSpan, in buffer frames): deriving it from the float sampleRange
+	// collapses at 2.1e9 scale, where sampleEnd - sampleStart rounds to ~0.
+	const double framesPerColumn = parameters.frameOffset.has_value()
+		? static_cast<double>(std::max<qint64>(1, parameters.frameSpan)) / std::max(1, sampleRect.width())
+		: static_cast<double>(m_buffer->size()) / std::max(1, targetThumbnailWidth);
 	const auto finerThumbnail = std::find_if(m_thumbnailCache->rbegin(), m_thumbnailCache->rend(),
 		[&](const auto& thumbnail) { return thumbnail.width() >= targetThumbnailWidth; });
 
@@ -175,7 +183,9 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 	const auto advanceThumbnailBy = parameters.reversed ? -1 : 1;
 
 	const auto finerThumbnailWidth = useOriginalBuffer ? m_buffer->size() : finerThumbnail->width();
-	const auto finerThumbnailScaleFactor = static_cast<double>(finerThumbnailWidth) / targetThumbnailWidth;
+	const auto finerThumbnailScaleFactor = parameters.frameOffset.has_value()
+		? 0.0  // unused on the windowed path below; the frame index is computed from framesPerColumn
+		: static_cast<double>(finerThumbnailWidth) / targetThumbnailWidth;
 	const auto yScale = renderRect.height() / 2 * parameters.amplification;
 	const auto ink = columnInk(painter.pen(), parameters.envelopeOutline);
 
@@ -194,7 +204,45 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 		++x, i += advanceThumbnailBy)
 	{
 		const float columnGain = gainAtX(x);
-		if (useOriginalBuffer && drawOriginalBuffer)
+		if (parameters.frameOffset.has_value())
+		{
+			// cluster new-p8-214-port (round 5): the windowed path. The pixel column's frame is
+			// frameOffset + (column offset from the window's left) * framesPerColumn, in wide
+			// arithmetic. Thumbnails are built over the flat interleaved float buffer (see the
+			// constructor: size() * DEFAULT_CHANNELS), so a frame index scales by that factor
+			// into the finer thumbnail or the flat buffer, clamped in between so a wide offset
+			// never narrows into an int index.
+			const qint64 columnFrame = parameters.frameOffset.value()
+				+ static_cast<qint64>(std::llround(static_cast<double>(x - sampleRect.x()) * framesPerColumn));
+			const qint64 flatSize = static_cast<qint64>(m_buffer->size()) * DEFAULT_CHANNELS;
+			const qint64 flatBegin = std::clamp<qint64>(columnFrame * DEFAULT_CHANNELS, 0, flatSize - 1);
+			const qint64 flatEnd = std::clamp<qint64>(flatBegin + std::max<qint64>(1, static_cast<qint64>(std::llround(framesPerColumn)) * DEFAULT_CHANNELS), 0, flatSize - 1);
+			auto minPeak = 0.f;
+			auto maxPeak = 0.f;
+			if (useOriginalBuffer)
+			{
+				const auto flatBuffer = m_buffer->data()->data();
+				const auto [min, max] = std::minmax_element(flatBuffer + static_cast<size_t>(flatBegin), flatBuffer + static_cast<size_t>(flatEnd + 1));
+				minPeak = *min;
+				maxPeak = *max;
+			}
+			else
+			{
+				const double scale = static_cast<double>(finerThumbnailWidth) / std::max<qint64>(1, flatSize);
+				const auto winBegin = std::clamp<size_t>(std::floor(static_cast<double>(flatBegin) * scale), 0, finerThumbnailWidth - 1);
+				const auto winEnd = std::clamp<size_t>(std::ceil(static_cast<double>(flatEnd) * scale), 0, finerThumbnailWidth - 1);
+				const auto beginAggregationAt = finerThumbnail->data() + winBegin;
+				const auto endAggregationAt = finerThumbnail->data() + winEnd;
+				const auto peak = std::accumulate(beginAggregationAt, endAggregationAt, Thumbnail::Peak{});
+				minPeak = peak.min;
+				maxPeak = peak.max;
+			}
+			const auto yMin = renderRect.center().y() - minPeak * yScale * columnGain;
+			const auto yMax = renderRect.center().y() - maxPeak * yScale * columnGain;
+			drawPeakColumn(painter, ink, parameters.envelopeOutline, x, yMin, yMax);
+			continue;
+		}
+		else if (useOriginalBuffer && drawOriginalBuffer)
 		{
 			const auto value = m_buffer->data()->data()[i];
 			painter.drawPoint(x, renderRect.center().y() - value * yScale * columnGain);

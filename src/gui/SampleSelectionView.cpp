@@ -183,9 +183,41 @@ void SampleSelectionView::paintEvent(QPaintEvent*)
 	p.fillRect(QRect(left, 0, std::max(1, xOf(to()) - left), height()), selection);
 	p.setPen(pal.text);
 	const double scale = static_cast<double>(width()) / static_cast<double>(std::max<FrameCount>(1, viewFrames()));
-	const QRect whole(pixelOf(-static_cast<double>(m_viewFrom) * scale), 0,
-		pixelOf(static_cast<double>(m_frames) * scale), height());
-	m_thumbnail.visualize({.sampleRect = whole, .viewportRect = rect()}, p);
+	const double wholeX = -static_cast<double>(m_viewFrom) * scale;
+	const double wholeW = static_cast<double>(m_frames) * scale;
+	if (wholeX < -kOffCanvas || wholeX + wholeW > kOffCanvas)
+	{
+		// cluster new-p8-214-port (round 5): the whole-source pixel rectangle cannot be held in an
+		// int, and clamping its origin and width independently puts the visible window entirely
+		// off screen - the waveform would disappear at close zoom near a wide source's end.
+		// Pass the visible window itself (rect() at viewFrom..viewFrom+viewFrames()) and carry
+		// the true frame offset at wide precision; the kept call below is for every window whose
+		// whole rectangle fits, which is every ordinary source. kOffCanvas is not raised: a
+		// qint64 source still exceeds it, and the mapping would still break.
+		SampleThumbnail::VisualizeParameters param;
+		param.sampleRect = rect();
+		param.viewportRect = rect();
+		param.sampleStart = static_cast<float>(static_cast<double>(m_viewFrom) / static_cast<double>(std::max<FrameCount>(1, m_frames)));
+		param.sampleEnd = static_cast<float>(static_cast<double>(m_viewFrom + viewFrames()) / static_cast<double>(std::max<FrameCount>(1, m_frames)));
+		const qint64 bufferFrames = m_clip.isNull() ? 0 : static_cast<qint64>(m_clip->sample().sampleSize());
+		const double ratio = bufferFrames > 0 && m_frames > 0
+			? static_cast<double>(bufferFrames) / static_cast<double>(m_frames) : 1.0;
+		param.frameSpan = std::max<qint64>(std::max(1, width()),
+			static_cast<qint64>(std::llround(static_cast<double>(viewFrames()) * ratio)));
+		// At least a buffer frame per pixel column (above): a close zoom over a stated-longer
+		// source would otherwise round the window's buffer span below the width and draw one
+		// flat frame. The offset clamps inside the buffer for the same reason: a window at the
+		// stated source's end rounds to the buffer's end, past its last frame.
+		const qint64 latestOffset = std::max<qint64>(0, bufferFrames - param.frameSpan);
+		param.frameOffset = std::clamp<qint64>(
+			static_cast<qint64>(std::llround(static_cast<double>(m_viewFrom) * ratio)), 0, latestOffset);
+		m_thumbnail.visualize(param, p);
+	}
+	else
+	{
+		const QRect whole(pixelOf(wholeX), 0, pixelOf(wholeW), height());
+		m_thumbnail.visualize({.sampleRect = whole, .viewportRect = rect()}, p);
+	}
 	if (to() > from())
 	{
 		paintHandle(p, from(), Edge::Start);
