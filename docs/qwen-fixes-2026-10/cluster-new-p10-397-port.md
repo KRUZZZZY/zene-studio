@@ -122,6 +122,31 @@ A second gate run after this report was registered in `tests/fork-sources.txt`
 (5 changed files) is `feature-check-2.log`, **EXIT=0**, with the same all-PASS
 table.
 
+### Re-verification on the merged branch (this session)
+
+After the branch merged `050/m0-train-81` as `e3f42ea031`, the proof was rerun
+with fresh logs:
+
+| Step | Command | EXIT | Log / result |
+|---|---|---:|---|
+| Build regression target | `cmake --build build --target Sf2PlayerNoteOffTest -j4 > .../logs/build-6-green.log 2>&1; echo EXIT=$?` | 0 | `build-6-green.log` |
+| GREEN on the branch player | `ctest -R '^Sf2PlayerNoteOffTest$' --output-on-failure > .../logs/test-6-green.log 2>&1; echo EXIT=$?` | 0 | `test-6-green.log`, 1/1 passed |
+| Save guard-removal patch | `git diff -- plugins/Sf2Player/Sf2Player.cpp > .../logs/fix.patch; echo EXIT=$?` | 0 | `fix.patch`, same guard removal |
+| Build with guard removed | `cmake --build build --target Sf2PlayerNoteOffTest -j4 > .../logs/build-7-red.log 2>&1; echo EXIT=$?` | 0 | `build-7-red.log`, rebuilt `libsf2player.so` |
+| RED | `ctest -R '^Sf2PlayerNoteOffTest$' --output-on-failure > .../logs/test-7-red.log 2>&1; echo EXIT=$?` | **8** | `test-7-red.log`: `Actual (fixture.runningNotes()): -3 / Expected (1) : 1 / Loc: [...Sf2PlayerNoteOffTest.cpp(112)]`, 0% passed |
+| Restore guard | `git apply -R .../logs/fix.patch; echo EXIT=$?` | 0 | product file clean again |
+| Build restored | `cmake --build build --target Sf2PlayerNoteOffTest -j4 > .../logs/build-8-green.log 2>&1; echo EXIT=$?` | 0 | `build-8-green.log`, rebuilt `libsf2player.so` |
+| GREEN after restore | `ctest -R '^Sf2PlayerNoteOffTest$' --output-on-failure > .../logs/test-8-green.log 2>&1; echo EXIT=$?` | **0** | `test-8-green.log`, 100% passed |
+| Rebuild sibling family | `cmake --build build --target Sf2PlayerRealtimeTest Sf2PlayerNoteVoiceTest MidiHandoffQueueTest -j4 > .../logs/build-9-family.log 2>&1; echo EXIT=$?` | 0 | `build-9-family.log` |
+| Sibling family | `ctest -R '^(Sf2PlayerRealtimeTest\|Sf2PlayerNoteVoiceTest\|Sf2PlayerNoteOffTest\|MidiHandoffQueueTest)$' --output-on-failure > .../logs/test-11-family.log 2>&1; echo EXIT=$?` | 0 | `test-11-family.log`, 4/4 passed |
+| Gates | `python3 .../feature_check.py <worktree> > .../logs/feature-check-4.log 2>&1; echo EXIT=$?` | 0 | `feature-check-4.log`, all PASS |
+
+The first sibling run this session (`test-9-family.log`, `test-10-realtime.log`,
+EXIT=8) hit a segfault in the stale pre-merge `Sf2PlayerRealtimeTest` binary;
+rebuilding the three sibling targets (`build-9-family.log`) and rerunning
+(`test-11-family.log`) passed all 4 tests. The regression target itself had
+already been rebuilt before that run.
+
 ## Self-check
 
 - **Regression test fails with the product change reverted and passes with
