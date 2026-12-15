@@ -64,6 +64,11 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolTip>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QToolButton>
 
 #include <sndfile.h>
@@ -71,6 +76,7 @@
 #include "AudioBusHandle.h"
 #include "AutomatableModel.h"
 #include "CommandForm.h"
+#include "ConfigManager.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -446,8 +452,79 @@ private slots:
 #ifdef LMMS_TEST_PLUGIN_DIR
 		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);
 #endif
+		if (qEnvironmentVariableIsSet("ZENE_TEST_ACCESSIBLE"))
+		{
+			ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("density"), QStringLiteral("accessible"));
+		}
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+	}
+
+	//! cluster new-p11-84: in accessible mode the header buttons grow to 44 px (targetSize) but the
+	//! card's own layout gaps and margins stayed at the raw space constants, so 44 px targets sat
+	//! 4 px apart. The scaled values must follow targetFactor(), with the 8 px targetSpacing floor.
+	//! Accessible mode is read once at start, so this runs in a fresh accessible process.
+	void cardSpacingScalesInAccessibleMode()
+	{
+		if (!qEnvironmentVariableIsSet("ZENE_TEST_ACCESSIBLE"))
+		{
+			QProcess child;
+			QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+			environment.insert(QStringLiteral("ZENE_TEST_ACCESSIBLE"), QStringLiteral("1"));
+			child.setProcessEnvironment(environment);
+			child.setProcessChannelMode(QProcess::MergedChannels);
+			child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("cardSpacingScalesInAccessibleMode")});
+			QVERIFY2(child.waitForStarted(), qPrintable(child.errorString()));
+			QVERIFY2(child.waitForFinished(120000), "the accessible-mode child did not finish");
+			QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
+				qPrintable(QString::fromLocal8Bit(child.readAll())));
+			return;
+		}
+		QVERIFY(tokens::accessibleMode());
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* mixerChannel = Engine::mixer()->mixerChannel(index);
+		const QString channel = control::channelIdOf(mixerChannel);
+		const QString effect = loadAnEffect(channel);
+		QVERIFY2(!effect.isEmpty(), "DevicePanelTest must load the amplifier module built for this test");
+		DevicePanel panel;
+		panel.resize(1200, 400);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		DeviceCard* card = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(card != nullptr);
+		const auto expected = [](int space) {
+			return static_cast<int>(std::lround(space * tokens::targetFactor()));
+		};
+		QWidget* header = card->findChild<QWidget*>(QStringLiteral("deviceCardHeader"));
+		QVERIFY(header != nullptr);
+		auto* row = qobject_cast<QHBoxLayout*>(header->layout());
+		QVERIFY(row != nullptr);
+		QVERIFY2(row->spacing() >= tokens::targetSpacing(tokens::space::xs),
+			qPrintable(QStringLiteral("header spacing %1 < %2").arg(row->spacing())
+				.arg(tokens::targetSpacing(tokens::space::xs))));
+		QCOMPARE(row->contentsMargins().left(), expected(tokens::space::sm));
+		QCOMPARE(row->contentsMargins().top(), expected(tokens::space::xs));
+		auto* column = qobject_cast<QVBoxLayout*>(card->layout());
+		QVERIFY(column != nullptr);
+		QCOMPARE(column->contentsMargins().bottom(), expected(tokens::space::md));
+		QCOMPARE(column->spacing(), expected(tokens::space::sm));
+		QVBoxLayout* bodyLayout = nullptr;
+		for (QVBoxLayout* candidate : card->findChildren<QVBoxLayout*>())
+		{
+			const QMargins m = candidate->contentsMargins();
+			if (m.top() == 0 && m.bottom() == 0 && m.left() != 0) { bodyLayout = candidate; }
+		}
+		QVERIFY(bodyLayout != nullptr);
+		QCOMPARE(bodyLayout->contentsMargins().left(), expected(tokens::space::md));
+		QCOMPARE(bodyLayout->spacing(), expected(tokens::space::md));
+		for (QGridLayout* grid : card->findChildren<QGridLayout*>())
+		{
+			QCOMPARE(grid->horizontalSpacing(), expected(tokens::space::lg));
+			QCOMPARE(grid->verticalSpacing(), expected(tokens::space::md));
+		}
+		ShellSelection::instance()->setTrack(nullptr);
 	}
 
 	void cleanupTestCase()

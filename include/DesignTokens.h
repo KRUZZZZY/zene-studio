@@ -172,6 +172,9 @@ LMMS_EXPORT int tapTargetSize();
 //! The gap between adjacent targets: @a standard, or at least Appearance's accessibleTargetSpacing (8 logical
 //! pixels) in accessible mode, so a finger cannot hit the neighbour of the target it aimed at.
 LMMS_EXPORT int targetSpacing(int standard);
+//! @a space scaled by targetFactor(): the value a custom layout (not the stylesheet) must use in
+//! accessible mode, so its margins and gaps grow with the targets they frame.
+LMMS_EXPORT int scaledSpace(int space);
 //! @a css with every length of its padding, min-height and min-width declarations scaled by @a factor
 //! (accessible mode's stylesheet; exposed for the test).
 LMMS_EXPORT QString scaleMetrics(const QString& css, double factor);

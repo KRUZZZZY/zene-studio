@@ -81,8 +81,9 @@ ModulatorCard::ModulatorCard(const QJsonObject& modulator, QWidget* parent)
 	setAccessibleName(tr("Modulator %1").arg(name));
 	const QJsonObject source = modulator.value(QStringLiteral("source")).toObject();
 	auto* column = new QVBoxLayout(this);
-	column->setContentsMargins(tokens::space::md, tokens::space::sm, tokens::space::md, tokens::space::md);
-	column->setSpacing(tokens::space::sm);
+	column->setContentsMargins(tokens::scaledSpace(tokens::space::md), tokens::scaledSpace(tokens::space::sm),
+		tokens::scaledSpace(tokens::space::md), tokens::scaledSpace(tokens::space::md));
+	column->setSpacing(tokens::scaledSpace(tokens::space::sm));
 	auto* title = new QLabel(name.isEmpty() ? m_id : name, this);
 	title->setObjectName(QStringLiteral("deviceCardTitle"));
 	auto* shape = new QLabel(sourceCaption(source), this);
