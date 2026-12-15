@@ -4613,3 +4613,5 @@ docs/qwen-fixes-2026-10/cluster-new-p18-49.md
 # LedCheckBox used to look alike (fork-NEW regression, renders the widget and reads its pixels back).
 tests/src/gui/LedCheckBoxColorTest.cpp
 tests/src/gui/LedCheckBoxColorCaptureTest.cpp
+# cluster new-p16-52 (2026-12): a DAWproject mixer channel's submix role is restored on import.
+tests/src/core/DawProjectMixerRoleImportTest.cpp
