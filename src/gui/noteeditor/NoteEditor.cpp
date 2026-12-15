@@ -205,6 +205,7 @@ QString NoteEditor::clipId() const { return control::clipIdOf(m_state.clip.data(
 
 void NoteEditor::setClip(MidiClip* clip)
 {
+	MidiClip* const previousClip = m_state.clip.data();
 	if (clip != m_state.clip) { cancelGestures(); }
 	// A take belongs to the clip it is writing into: opening another one ends it, keeping what was played.
 	if (clip != m_state.clip) { finishRecordTake(); }
@@ -218,6 +219,15 @@ void NoteEditor::setClip(MidiClip* clip)
 		connect(clip, &QObject::destroyed, this, &NoteEditor::onClipDestroyed);
 		// The clip being edited is the clip the Inspector and the Device panel follow.
 		ShellSelection::instance()->setClip(clip);
+	}
+	else if (previousClip != nullptr && ShellSelection::instance()->clip() == previousClip)
+	{
+		// Clearing the editor drops the shell clip this editor set, or the Inspector and
+		// the Device panel keep following the clip that is no longer open. Only when the
+		// shell still follows that clip: another owner (an arranger click, window.select)
+		// may have moved it, and a fresh editor (previousClip == nullptr, e.g. from the
+		// constructor) never owned a shell clip at all.
+		ShellSelection::instance()->setClip(nullptr);
 	}
 	readScale();
 	refresh();
