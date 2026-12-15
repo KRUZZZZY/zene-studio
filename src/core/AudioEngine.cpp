@@ -1172,6 +1172,18 @@ void AudioEngine::renderStageNoteSetup()
 
 
 
+void AudioEngine::publishPeriodStartProjectFrame(Song& song) noexcept
+{
+	static_assert(std::atomic<std::int64_t>::is_always_lock_free);
+	const auto& timeline = song.getTimeline(Song::PlayMode::Song);
+	const TempoMap map = song.tempoMap().snapshot();
+	const double elapsed = map.framesAtTick(timeline.ticks(), outputSampleRate(), song.getTempo());
+	// Nearest sample also absorbs the floating-point error in the fractional tick offset.
+	m_periodStartProjectFrame.store(std::llround(elapsed + timeline.frameOffset()), std::memory_order_relaxed);
+}
+
+
+
 void AudioEngine::renderStageInstruments()
 {
 	AudioEngineProfiler::Probe profilerProbe(m_profiler, AudioEngineProfiler::DetailType::Instruments);

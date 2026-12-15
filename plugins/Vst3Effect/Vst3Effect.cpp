@@ -235,6 +235,11 @@ auto Vst3Effect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 		m_plugin.setTempo(song->getTempo());
 		m_plugin.setTransportPlaying(song->isPlaying());
 	}
+	// Song resolves the first sample before the engine dispatches the render jobs.
+	if (auto* engine = Engine::audioEngine())
+	{
+		m_plugin.setTransportPosition(engine->periodStartProjectFrame());
+	}
 
 	const auto frames = static_cast<int>(std::min(in.frames(), out.frames()));
 	// E9: the plug-in's sidechain bus hears the mixer's sidechain send, when this channel has one.

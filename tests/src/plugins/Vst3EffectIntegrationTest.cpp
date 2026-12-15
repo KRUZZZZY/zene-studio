@@ -35,6 +35,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -42,13 +43,24 @@
 #include "BufferManager.h"
 #include "EffectChain.h"
 #include "Engine.h"
+#include "Mixer.h"
 #include "Plugin.h"
+#include "Song.h"
 #include "Vst3Effect.h"
 #include "Vst3EffectControls.h"
 #include "plugin_export.h" // PLUGIN_EXPORT of the vst3effect plug-in
 
+#include "Vst3ChunkProbeState.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+
 #ifndef VST3_TEST_PLUGIN_PATH
 #define VST3_TEST_PLUGIN_PATH ""
+#endif
+
+//! The in-tree witness fixture (tests/data/vst3-chunk-probe), the subject of the
+//! transport-position case: the SDK's sample effect cannot report what the host told it.
+#ifndef VST3_CHUNK_PROBE_PATH
+#define VST3_CHUNK_PROBE_PATH ""
 #endif
 
 namespace lmms
@@ -70,12 +82,23 @@ private slots:
 	void testLatencyChangeFromThePlugInThreadIsDeferredToTheControlThread();
 	void testRendersBeforeAfterWav();
 
+	// Cluster 5458: the transport a transport-synced plug-in reads is the project's,
+	// not a host-local counter (the subject is the in-tree chunk-probe fixture).
+	void testTheFirstBlockReportsTheProjectPosition();
+	void testEachBlockOfPlaybackReportsItsStartPosition();
+	void testATempoChangeIsIntegralToTheProjectPosition();
+	void testALoopWrapMovesThePositionBackAndLeavesContinuousInvalid();
+
 private:
 	auto makeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key;
+	auto makeProbeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key;
 };
 
 namespace
 {
+
+//! The fixture's state mirror (tests/src/plugins/Vst3ChunkProbeState.h).
+namespace chunkprobe = vst3::chunkprobe;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -88,6 +111,102 @@ auto rms(const std::vector<float>& samples) -> double
 	}
 	return std::sqrt(sum / static_cast<double>(samples.size()));
 }
+
+constexpr int TransportTempo = 125;
+
+auto framesPerTickAt(int tempo) -> double
+{
+	return Engine::audioEngine()->outputSampleRate() * 60.0 * 4 / DefaultTicksPerBar / tempo;
+}
+
+void seekProjectTo(tick_t tick, float frameOffset = 0)
+{
+	auto* song = Engine::getSong();
+	song->setPlayPos(tick, Song::PlayMode::Song);
+	song->getTimeline(Song::PlayMode::Song).setFrameOffset(frameOffset);
+}
+
+/*! The fixture's own account of the blocks it was given, read from the plug-in's saved state. */
+auto readProbeState(Vst3Effect* effect, chunkprobe::ProbeState* state) -> bool
+{
+	QByteArray component;
+	QByteArray controller;
+	if (effect == nullptr || effect->plugin() == nullptr
+		|| !effect->plugin()->saveState(&component, &controller))
+	{
+		return false;
+	}
+	if (component.size() != static_cast<int>(sizeof(*state))) { return false; }
+	std::memcpy(state, component.constData(), sizeof(*state));
+	return state->magic == chunkprobe::ProbeStateMagic
+		&& state->version == chunkprobe::ProbeStateVersion;
+}
+
+// The master mixer renders this insert. Keep it awake so stopped silence also
+// reaches the plug-in's process callback.
+class TransportEffectProbe : public Vst3Effect
+{
+public:
+	explicit TransportEffectProbe(const Descriptor::SubPluginFeatures::Key& key) :
+		Vst3Effect(&Engine::mixer()->mixerChannel(0)->m_fxChain, &key),
+		m_chain(Engine::mixer()->mixerChannel(0)->m_fxChain)
+	{
+		deviceOptions().keepRunning = true;
+		wakeUp();
+		m_chain.appendEffect(this);
+	}
+
+	~TransportEffectProbe() override { m_chain.removeEffect(this); }
+
+	void verifyPeriod(const char* stage, std::int64_t expected, bool playing)
+	{
+		using Context = Steinberg::Vst::ProcessContext;
+		Engine::audioEngine()->renderNextPeriod();
+		chunkprobe::ProbeState state{};
+		QVERIFY(readProbeState(this, &state));
+		++m_blocks;
+		QCOMPARE(state.blocks, m_blocks);
+		QVERIFY2(state.projectTimeLast == expected,
+			qPrintable(QStringLiteral("%1: plug-in position %2, expected %3")
+				.arg(QString::fromLatin1(stage)).arg(state.projectTimeLast).arg(expected)));
+		if (m_blocks == 1) { QCOMPARE(state.projectTimeFirst, expected); }
+		QCOMPARE((state.contextStateLast & Context::kPlaying) != 0, playing);
+		QCOMPARE(state.contextStateLast & Context::kContTimeValid, 0);
+		const auto period = static_cast<std::int64_t>(Engine::audioEngine()->framesPerPeriod());
+		QCOMPARE(state.continousTimeLast, (m_blocks - 1) * period);
+		qInfo("5458 effect %s block=%d sample=%lld playing=%d continuous_valid=0",
+			stage, static_cast<int>(state.blocks), static_cast<long long>(state.projectTimeLast), playing);
+	}
+
+private:
+	EffectChain& m_chain;
+	std::int32_t m_blocks = 0;
+};
+
+// Each transport case restores the singleton even if a QtTest assertion returns early.
+class TransportTestSong
+{
+public:
+	TransportTestSong()
+	{
+		song.stop();
+		song.setTempo(TransportTempo);
+		Engine::updateFramesPerTick();
+	}
+
+	~TransportTestSong()
+	{
+		song.stop();
+		song.getTimeline(Song::PlayMode::Song).setLoopEnabled(false);
+		song.tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+		song.setTempo(m_originalTempo);
+	}
+
+	Song& song = *Engine::getSong();
+
+private:
+	const bpm_t m_originalTempo = song.getTempo();
+};
 
 //! Where a rendered WAV for inspection goes, on THIS platform.
 //!
@@ -148,6 +267,16 @@ auto Vst3EffectIntegrationTest::makeKey() const -> Plugin::Descriptor::SubPlugin
 	key.name = QStringLiteral("AGain Sample Accurate");
 	key.attributes["file"] = QStringLiteral(VST3_TEST_PLUGIN_PATH);
 	key.attributes["class"] = QStringLiteral("AGain Sample Accurate");
+	return key;
+}
+
+auto Vst3EffectIntegrationTest::makeProbeKey() const -> Plugin::Descriptor::SubPluginFeatures::Key
+{
+	Plugin::Descriptor::SubPluginFeatures::Key key;
+	key.desc = &vst3effect_plugin_descriptor;
+	key.name = QStringLiteral("Zene VST3 Chunk Probe");
+	key.attributes["file"] = QStringLiteral(VST3_CHUNK_PROBE_PATH);
+	key.attributes["class"] = QStringLiteral("Zene VST3 Chunk Probe");
 	return key;
 }
 
@@ -620,6 +749,102 @@ void Vst3EffectIntegrationTest::testLatencyChangeFromThePlugInThreadIsDeferredTo
 	QVERIFY(QMetaObject::invokeMethod(controls, "poll", Qt::DirectConnection));
 	QCOMPARE(effect->latencyFrames(), static_cast<int>(reported));
 	QCOMPARE(chain.latencyFrames(), static_cast<int>(reported));
+}
+
+void Vst3EffectIntegrationTest::testTheFirstBlockReportsTheProjectPosition()
+{
+	TransportTestSong transport;
+	seekProjectTo(3840);
+	TransportEffectProbe probe{makeProbeKey()};
+	QVERIFY(!probe.isCorrupted());
+	probe.verifyPeriod("stopped seek", std::llround(3840 * framesPerTickAt(TransportTempo)), false);
+	seekProjectTo(192);
+	probe.verifyPeriod("second stopped seek", std::llround(192 * framesPerTickAt(TransportTempo)), false);
+}
+
+void Vst3EffectIntegrationTest::testEachBlockOfPlaybackReportsItsStartPosition()
+{
+	TransportTestSong transport;
+	TransportEffectProbe probe{makeProbeKey()};
+	QVERIFY(!probe.isCorrupted());
+
+	transport.song.playSong();
+	seekProjectTo(96);
+	const auto start = std::llround(96 * framesPerTickAt(TransportTempo));
+	const auto period = Engine::audioEngine()->framesPerPeriod();
+	for (int block = 0; block < 4; ++block)
+	{
+		probe.verifyPeriod("rolling", start + block * period, true);
+	}
+}
+
+void Vst3EffectIntegrationTest::testATempoChangeIsIntegralToTheProjectPosition()
+{
+	TransportTestSong transport;
+	constexpr int fastTempo = 250;
+	TempoMapEvent change;
+	change.tick = 1;
+	change.hasTempo = true;
+	change.tempo = fastTempo;
+	QVERIFY(transport.song.tempoMap().edit([&change](TempoMap& map) {
+		map.setActive(true);
+		return map.addEvent(change);
+	}));
+
+	TransportEffectProbe probe{makeProbeKey()};
+	QVERIFY(!probe.isCorrupted());
+	const auto period = Engine::audioEngine()->framesPerPeriod();
+	const auto changeFrame = framesPerTickAt(TransportTempo);
+	QVERIFY(changeFrame >= period);
+
+	// Put the tempo event exactly at the second block's first sample.
+	transport.song.playSong();
+	seekProjectTo(0, static_cast<float>(changeFrame - period));
+	probe.verifyPeriod("before tempo event", std::llround(changeFrame - period), true);
+	probe.verifyPeriod("at tempo event", std::llround(changeFrame), true);
+	probe.verifyPeriod("after tempo event", std::llround(changeFrame + period), true);
+	QCOMPARE(Engine::framesPerTick(), static_cast<float>(framesPerTickAt(fastTempo)));
+	probe.verifyPeriod("rolling at mapped tempo", std::llround(changeFrame + 2 * period), true);
+
+	seekProjectTo(384);
+	const auto afterSeek = changeFrame + 383 * framesPerTickAt(fastTempo);
+	probe.verifyPeriod("rolling seek past tempo event", std::llround(afterSeek), true);
+
+	transport.song.stop();
+	seekProjectTo(384);
+	probe.verifyPeriod("stopped seek past tempo event", std::llround(afterSeek), false);
+}
+
+void Vst3EffectIntegrationTest::testALoopWrapMovesThePositionBackAndLeavesContinuousInvalid()
+{
+	TransportTestSong transport;
+	auto& timeline = transport.song.getTimeline(Song::PlayMode::Song);
+	timeline.setLoopPoints(TimePos(2), TimePos(6));
+	timeline.setLoopEnabled(true);
+
+	TransportEffectProbe probe{makeProbeKey()};
+	QVERIFY(!probe.isCorrupted());
+	const auto period = Engine::audioEngine()->framesPerPeriod();
+	const auto tickFrames = framesPerTickAt(TransportTempo);
+	QVERIFY(tickFrames >= period);
+	const auto loopStart = std::llround(2 * tickFrames);
+	const auto loopEnd = std::llround(6 * tickFrames);
+
+	transport.song.playSong();
+	const auto initialWraps = transport.song.loopWraps();
+	seekProjectTo(8);
+	probe.verifyPeriod("seek corrected to loop entry", loopStart, true);
+	QCOMPARE(transport.song.loopWraps(), initialWraps);
+	seekProjectTo(5, static_cast<float>(tickFrames - period));
+	probe.verifyPeriod("before boundary wrap", loopEnd - period, true);
+	probe.verifyPeriod("boundary wrap", loopStart, true);
+	QCOMPARE(transport.song.loopWraps(), initialWraps + 1);
+
+	const auto tail = period / 2;
+	seekProjectTo(5, static_cast<float>(tickFrames - tail));
+	probe.verifyPeriod("wrap inside block", loopEnd - tail, true);
+	QCOMPARE(transport.song.loopWraps(), initialWraps + 2);
+	probe.verifyPeriod("after interior wrap", loopStart + period - tail, true);
 }
 
 } // namespace lmms

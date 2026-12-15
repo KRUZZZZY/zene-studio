@@ -42,6 +42,10 @@
 # to the base - the regression for the control selection store keeping the selected notes' ids
 # - so it belongs in this manifest. Its entry is emitted in the sorted source list below; no
 # other entry changed.
+# cluster new-p9-464: tests/src/core/TaskCenterOwnerLifetimeTest.cpp is fork-NEW - the regression for an owner
+# destroyed on its own worker (TaskCenter::forget off the main thread) whose job callbacks still captured it. It
+# sits in sorted place before tests/src/core/TaskCenterTest.cpp, split out of it to keep that file under the
+# file-length ratchet, and it is also registered in tests/all-sources.txt.
 # 2026-10-29 (Q050-217.2, cluster MIDI workflow bindings): tests/src/core/MidiWorkflowBindingsTest.cpp and
 # tests/src/gui/MidiWorkflowBindingsGuiTest.cpp are fork-NEW test sources for the stage - a note and a CC bound
 # to a saved workflow run it through workflow.run, read back, survive a config reload and follow the library in
@@ -866,6 +870,9 @@ tests/src/core/ProjectContainerSaveTestParts1.h
 tests/src/core/ProjectContainerSaveTestParts2.h
 tests/src/core/RackMacrosTestParts1.h
 tests/src/core/RackMacrosTestParts2.h
+# cluster new-p21-53: rack.add_chain's undo removes the chain that call created, not the rack's newest.
+tests/src/core/RackAddChainUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p21-53.md
 # RecordToolsTest fixtures use an existing recovery directory and a live mixer channel.
 tests/src/core/RecordToolsTestParts1.h
 tests/src/core/RecordToolsTestParts2.h
@@ -3267,6 +3274,8 @@ tests/src/core/SurroundTest.cpp
 tests/src/core/TakeGroupIdReservationTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TapTempoTest.cpp
+tests/src/core/TaskCenterCallbackGateTest.cpp
+tests/src/core/TaskCenterOwnerLifetimeTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp
 tests/src/core/ThreadPoolTest.cpp
@@ -3602,6 +3611,7 @@ tests/src/core/MissingDevicesRound2Test.cpp
 tests/src/plugins/MissingDevicesNoEntryModule.cpp
 tests/src/core/SessionCheckpointTest.cpp
 tests/src/core/SessionCheckpointBudgetTest.cpp
+tests/src/core/SessionCheckpointRedoTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-101.md
 tests/src/gui/LfoGraphTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-344.md
@@ -4641,3 +4651,7 @@ tests/src/core/DawProjectMixerRoleImportTest.cpp
 # captured with the edited clip instead of in a second step.
 tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p20-71.md
+# cluster new-p17-228: a new or cloned automation clip publishes its upstream latency on arrival, so it is read
+# compensated from its first block instead of from the next poll. Separate target: W3EngineTest.cpp is at the
+# file-length ratchet limit.
+tests/src/core/AutomationLatencyRefreshTest.cpp
