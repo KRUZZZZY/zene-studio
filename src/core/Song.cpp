@@ -1731,6 +1731,7 @@ bool rampsReadable(double framesPerTick)
 
 bool isPlayingAutomationTrack(const Track* track)
 {
+	if (track == nullptr) { return false; }
 	const auto type = track->type();
 	return (type == Track::Type::Automation || type == Track::Type::HiddenAutomation) && !track->isMuted();
 }
@@ -1745,21 +1746,36 @@ bool clipPublishesRamp(const AutomationClip* clip, const AutomationLatency::Read
 	return (clip->sampleAccurate() || latencyNeedsRamp) && clip->hasAutomation() && !clip->isMuted();
 }
 
-//! Calls @a visit for every clip of @a trackList that publishes a ramp. A template, not a
+//! Calls @a visit for every clip of @a track that publishes a ramp. A template, not a
 //! std::function: the render thread builds nothing to walk the tracks.
+template<class Visit>
+void forEachRampClipInTrack(Track* track, const AutomationLatency::ReadSnapshot& latencySnapshot,
+	Visit&& visit)
+{
+	if (!isPlayingAutomationTrack(track)) { return; }
+	for (Clip* clip : track->getClips())
+	{
+		auto* automationClip = dynamic_cast<AutomationClip*>(clip);
+		if (clipPublishesRamp(automationClip, latencySnapshot)) { visit(automationClip); }
+	}
+}
+
+//! Calls @a visit for every clip of @a trackList that publishes a ramp.
 template<class Visit>
 void forEachRampClip(const TrackContainer::TrackList& trackList, const AutomationLatency::ReadSnapshot& latencySnapshot,
 	Visit&& visit)
 {
+	for (Track* track : trackList) { forEachRampClipInTrack(track, latencySnapshot, visit); }
+}
+
+//! Whether @a wanted is already in @a trackList (the global track pre-walk must not publish it twice).
+bool trackListContains(const TrackContainer::TrackList& trackList, const Track* wanted)
+{
 	for (Track* track : trackList)
 	{
-		if (!isPlayingAutomationTrack(track)) { continue; }
-		for (Clip* clip : track->getClips())
-		{
-			auto* automationClip = dynamic_cast<AutomationClip*>(clip);
-			if (clipPublishesRamp(automationClip, latencySnapshot)) { visit(automationClip); }
-		}
+		if (track == wanted) { return true; }
 	}
+	return false;
 }
 
 //! A control in Off IGNORES its written automation - the manual value stands - and a publish is a
@@ -1839,6 +1855,61 @@ void deliverClipRamp(AutomationClip* clip, const TimePos& blockStart, f_cnt_t fr
 	deliverClipRampLocked(clip, readStart, frames, framesPerTick, readOffsetInTick, delivery);
 }
 
+/*! Cluster 4483 (port from 4483): the PatternStore's own addressing of a block start - the
+ *  pattern-relative time clamped to the pattern's length, then clipNum bars in, exactly as
+ *  PatternStore::fillAutomatedValues() reads it (src/core/PatternStore.cpp). One helper so the
+ *  block build and the jump splice below cannot drift apart on the offset or the clamp. */
+TimePos patternStoreReadTime(const PatternStore* patternStore, int clipNum, const TimePos& time)
+{
+	const tick_t patternLengthTicks = static_cast<tick_t>(patternStore->lengthOfPattern(clipNum))
+		* TimePos::ticksPerBar();
+	const TimePos patternTime = time.getTicks() > patternLengthTicks ? TimePos(patternLengthTicks) : time;
+	return patternTime + (TimePos::ticksPerBar() * clipNum);
+}
+
+//! The pattern number Pattern playback reads (Song::processAutomations): the playback list's
+//! PatternTrack, asked through patternNumber() so an unregistered track reads no pattern at all
+//! (cluster 5212 - a missing number is not pattern zero). A direct caller with no PatternTrack
+//! falls back to the store's current pattern, as the original 4483 fix did.
+int patternClipNumFor(const TrackContainer::TrackList& trackList, const PatternStore* patternStore)
+{
+	if (!trackList.empty())
+	{
+		if (auto* patternTrack = dynamic_cast<PatternTrack*>(trackList.front()))
+		{
+			const auto pattern = patternTrack->patternNumber();
+			return pattern.has_value() ? *pattern : -1;
+		}
+	}
+	return patternStore->currentPattern();
+}
+
+/*! Cluster 4483 (port): Pattern playback's ramp walk. The per-tick read resolves the ACTIVE
+ *  pattern's automation from the PatternStore (Song::processAutomations switches the container),
+ *  so the block build walks that container too - the one clip per automation track at clipNum,
+ *  at the pattern-relative block start. A song-nested PatternClip gets no walk here: it has no
+ *  single block timeline, which stays the documented limitation behind ramp_set's refusal. */
+void publishPatternStoreRamps(const TrackContainer::TrackList& trackList, const TimePos& blockStart,
+	f_cnt_t frames, double framesPerTick, int frameOffsetInTick, const RampDelivery& delivery,
+	const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	PatternStore* patternStore = Engine::patternStore();
+	if (patternStore == nullptr) { return; }
+	const int clipNum = patternClipNumFor(trackList, patternStore);
+	if (clipNum < 0) { return; }
+	const TimePos effectiveStart = patternStoreReadTime(patternStore, clipNum, blockStart);
+	for (Track* track : patternStore->tracks())
+	{
+		if (!isPlayingAutomationTrack(track) || clipNum >= track->numOfClips()) { continue; }
+		auto* automationClip = dynamic_cast<AutomationClip*>(track->getClip(static_cast<std::size_t>(clipNum)));
+		if (clipPublishesRamp(automationClip, latencySnapshot))
+		{
+			deliverClipRamp(automationClip, effectiveStart, frames, framesPerTick,
+				frameOffsetInTick, delivery, latencySnapshot);
+		}
+	}
+}
+
 //! new-p11-66: every model given a ramp this period stops following the old position's curve at @a atFrame
 //! (a model the jump took the transport out of a clip for holds, which is what the per-tick path does for a
 //! control no clip covers). Walks the list the deliveries kept: no clip is touched, no lock taken.
@@ -1870,7 +1941,10 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	 *     allocation anywhere on this path;
 	 *   * the traversal iterates the track list, each track's own clip vector
 	 *     and each clip's own object vector by reference - no container is built
-	 *     on the audio thread;
+	 *     on the audio thread (cluster 4483 adds the global automation track
+	 *     ahead of the list in song playback, and the active pattern's store
+	 *     clips in pattern playback, the containers the per-tick read
+	 *     resolves - still by reference, still nothing built);
 	 *   * the clip's mutex is taken ONCE per clip per block (already the case on
 	 *     the per-tick path this replaces, and the only lock here);
 	 *   * a block whose curve needs more knots than the capacity holds refuses
@@ -1883,10 +1957,33 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	m_pendingRampSplice.active = false;
 	const double framesPerTick = Engine::framesPerTick();
 	if( frames == 0 || !rampsReadable( framesPerTick ) ) { return; }
+	const RampDelivery delivery{false, 0, &m_rampTargets};
+	// Cluster 4483 (port): the containers the per-tick read resolves, in its order
+	// (Song::fillAutomatedValues, Song::processAutomations). In song playback the hidden
+	// global automation track FIRST - it is not in tracks(), which is why this publish
+	// missed it - then the caller's playback list, so a song clip overwrites a global one
+	// on the same model exactly as the per-tick map does. Pattern playback resolves no
+	// global automation and MidiClip playback none at all, so neither adds it; a direct
+	// caller at PlayMode::None (the tests) passes the song's list and gets the song
+	// container. The pattern walk below is Pattern playback only.
+	const bool inPatternMode = m_playMode == PlayMode::Pattern;
+	if( !inPatternMode && m_playMode != PlayMode::MidiClip && m_globalAutomationTrack != nullptr
+		&& !trackListContains(trackList, m_globalAutomationTrack) )
+	{
+		forEachRampClipInTrack(m_globalAutomationTrack, latencySnapshot, [&](AutomationClip* clip) {
+			deliverClipRamp(clip, blockStart, frames, framesPerTick, frameOffsetInTick,
+				delivery, latencySnapshot);
+		});
+	}
 	forEachRampClip(trackList, latencySnapshot, [&](AutomationClip* clip) {
 		deliverClipRamp(clip, blockStart, frames, framesPerTick, frameOffsetInTick,
-			RampDelivery{false, 0, &m_rampTargets}, latencySnapshot);
+			delivery, latencySnapshot);
 	});
+	if( inPatternMode )
+	{
+		publishPatternStoreRamps(trackList, blockStart, frames, framesPerTick,
+			frameOffsetInTick, delivery, latencySnapshot);
+	}
 }
 
 void Song::rebaseAutomationRampsAfterJump(tick_t expectedTicks, f_cnt_t atFrame, f_cnt_t framesPerPeriod,
@@ -1904,7 +2001,7 @@ void Song::rebaseAutomationRampsAfterJump(tick_t expectedTicks, f_cnt_t atFrame,
 	if (!rampsReadable(framesPerTick)) { return; }
 	holdRampTargets(m_rampTargets, atFrame);
 	m_pendingRampSplice = AutomationRampSplice{atFrame, framesPerPeriod - atFrame, framesPerTick,
-		frameOffsetInTick, true, &m_rampTargets, m_globalAutomationTrack};
+		frameOffsetInTick, true, &m_rampTargets};
 }
 
 
@@ -1912,8 +2009,11 @@ void Song::spliceAutomationRampLocked(AutomationClip* clip, TimePos time, const 
 	const AutomationLatency::ReadSnapshot& snapshot)
 {
 	if (splice == nullptr || !splice->active || !clipPublishesRamp(clip, snapshot)) { return; }
-	// Only the tracks the block build walks: a clip the block's own ramps never covered gets no tail either.
-	if (clip->getTrack() == splice->skipTrack) { return; }
+	// Only the containers the block build walks reach here with a splice request at all
+	// (fillAutomatedValuesSpliced gates on the container; a clip the block's own ramps never
+	// covered - a song-nested pattern - gets no tail either). Cluster 4483 walks the global
+	// track in song playback and the active pattern's store clips in pattern playback, so
+	// neither needs the exclusion the global track used to carry.
 	TimePos readStart = time;
 	int readOffsetInTick = splice->frameOffsetInTick;
 	AutomationLatency::instance().shiftBlock(clip, splice->framesPerTick, &readStart, &readOffsetInTick, snapshot);
@@ -1927,7 +2027,30 @@ void Song::fillAutomatedValuesSpliced(TrackContainer* container, AutomationRende
 	AutomationRenderScratch* inner, TimePos time, int clipNum, const AutomationLatency::ReadSnapshot& snapshot,
 	const AutomationRampSplice* splice) const
 {
-	if (container != this || splice == nullptr || !splice->active)
+	if (splice == nullptr || !splice->active)
+	{
+		container->fillAutomatedValues(level, inner, time, clipNum, snapshot);
+		return;
+	}
+	// Cluster 4483 (port): Pattern playback's read resolves the PatternStore container, and
+	// the block build now publishes its ramps too (publishPatternStoreRamps), so a jump there
+	// - a pattern loop wrap is the routine case - splices the destination the same way.
+	// PatternStore::fillAutomatedValues(), with the clipNum-bars addressing the ramp helpers
+	// share (patternStoreReadTime) and the splice request passed on to the clip read.
+	if (const auto* patternStore = dynamic_cast<const PatternStore*>(container))
+	{
+		if (clipNum < 0)
+		{
+			container->fillAutomatedValues(level, inner, time, clipNum, snapshot);
+			return;
+		}
+		const TimePos readTime = patternStoreReadTime(patternStore, clipNum, time);
+		level.clear();
+		for (Track* track : container->tracks()) { gatherAutomationClips(level, track, readTime, clipNum); }
+		collectAutomatedValues(level, inner, readTime, snapshot, splice);
+		return;
+	}
+	if (container != this)
 	{
 		container->fillAutomatedValues(level, inner, time, clipNum, snapshot);
 		return;

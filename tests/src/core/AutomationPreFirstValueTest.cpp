@@ -51,12 +51,15 @@
 
 #include "AutomationClip.h"
 #include "AutomationLatency.h"
+#include "AutomationRampJumpSupport.h"
 #include "AutomationRamp.h"
 #include "AutomationTrack.h"
 #include "AutomatableModel.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "PatternStore.h"
+#include "PatternTrack.h"
 #include "PhaseDMixerTestSupport.h"
 #include "Song.h"
 #include "TimePos.h"
@@ -117,6 +120,17 @@ float storedInitialValue(const AutomatableModel& model)
 {
 	return model.inverseScaledValue(model.initValue<float>());
 }
+
+//! Sets a tempo for one slot and restores it (and the stopped transport) on every exit path.
+struct TempoRestore
+{
+	TempoRestore(Song* song, int tempo) : song(song), tempo(song->getTempo()) { song->setTempo(tempo); }
+	~TempoRestore() { song->stop(); song->setTempo(tempo); }
+	TempoRestore(const TempoRestore&) = delete;
+	TempoRestore& operator=(const TempoRestore&) = delete;
+	Song* song;
+	int tempo;
+};
 
 } // namespace
 
@@ -433,6 +447,38 @@ private slots:
 		}
 	}
 
+	//! Cluster 4483 (port): the ramp publish must traverse the same containers the
+	//! per-tick read resolves (`Song::fillAutomatedValues`: the hidden global
+	//! automation track FIRST, then the song's tracks, so a song clip
+	//! overwrites a global one on the same model). A clip on the global track
+	//! asked for sample precision and the per-tick pass applied it, but
+	//! `buildAutomationRamps(song->tracks(), ...)` never saw that track - it
+	//! is not in `tracks()` - so no per-sample ramp was ever published.
+	void aGlobalAutomationClipPublishesASampleAccurateRamp();
+	//! Cluster 4483 (port), jump sibling of the global half: a loop wrap inside a
+	//! block holds every published ramp target at the wrap frame, and the per-tick
+	//! read then splices the destination curve in. The global track used to be
+	//! excluded from that splice because the block build never walked it; now that
+	//! it does, a global target must follow the loop start from the wrap on, not
+	//! hold its pre-wrap value for the rest of the block.
+	void aGlobalClipFollowsALoopWrapAtSamplePrecision();
+	//! Cluster 4483 (port), pattern half: in Pattern playback the per-tick read
+	//! resolves automation from the PatternStore's ACTIVE pattern clip
+	//! (`Song::processAutomations` picks that container and clipNum), so the
+	//! ramp publish must too - at the pattern-relative block start, which the
+	//! store addresses as clipNum bars in. A Linear pattern clip resolves to
+	//! sample-accurate by default, yet the publish scanned only the playback
+	//! list (the song-side PatternTrack, whose clips are not automation), so
+	//! no ramp was ever published during pattern playback. Inactive patterns
+	//! and (per-tick parity) the global track must publish nothing here.
+	void aPatternStoreClipPublishesARampOnlyInPatternMode();
+	//! Cluster 4483 (port), jump sibling of the pattern half: Pattern playback wraps
+	//! at the pattern's own length inside a block, the routine jump of that mode.
+	//! The published pattern ramp is held at the wrap frame (new-p11-66), so the
+	//! frames from the wrap on must follow the pattern curve from its start - the
+	//! per-tick PatternStore read carries the splice request for exactly this.
+	void aPatternClipFollowsThePatternWrapAtSamplePrecision();
+
 	//! Acceptance 2: start before the first node, stop, seek and return to the
 	//! start - playback reports the same value each time.
 	void playbackReportsTheSameValueAtEveryReturnToStart()
@@ -562,6 +608,8 @@ private:
 	QString m_project;
 	QTemporaryDir m_dir;
 };
+
+#include "AutomationPreFirstValueTestParts1.h"
 
 QTEST_GUILESS_MAIN(AutomationPreFirstValueTest)
 #include "AutomationPreFirstValueTest.moc"
