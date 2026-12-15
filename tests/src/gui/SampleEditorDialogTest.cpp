@@ -28,6 +28,7 @@
 
 #include <QtTest>
 
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QDir>
 #include <QFileInfo>
@@ -100,8 +101,9 @@ SampleClip* toneClip(Track* track)
 
 SampleFrameField* field(QWidget* dialog, const QString& name)
 {
-	// SampleFrameField has no Q_OBJECT, so findChildren<SampleFrameField*> matched any QSpinBox (and Qt 6.12 refuses it).
-	for (auto* spinBox : dialog->findChildren<QSpinBox*>())
+	// SampleFrameField has no Q_OBJECT of its own, so it is found through its base class and the accessible name.
+	// The base is a QDoubleSpinBox since frames became 64-bit (a QSpinBox's value cannot pass INT_MAX).
+	for (auto* spinBox : dialog->findChildren<QDoubleSpinBox*>())
 	{
 		auto* candidate = dynamic_cast<SampleFrameField*>(spinBox);
 		if (candidate != nullptr && candidate->accessibleName() == name) { return candidate; }
@@ -162,11 +164,23 @@ bool saveEditorShot(QWidget* dialog, const QString& name)
 	return dialog->grab().save(QDir::current().filePath(name));
 }
 
-//! The whole source as the selection's end: ten percent of it, so the band is easy to see at a glance.
-void selectTheEndOfTheLargestSource(SampleSelectionView* view)
+//! A source longer than an int can count: what the waveform and the range fields have to show whole.
+constexpr qint64 kWideFrames = static_cast<qint64>(std::numeric_limits<int>::max()) + 4096;
+
+//! Optional: the run that produced a review's screenshot names the file (ZENE_SAMPLE_EDITOR_SHOT).
+void saveShot(QWidget* dialog)
 {
-	const int frames = std::numeric_limits<int>::max();
-	view->setSourceFrames(frames);
+	const QString path = qEnvironmentVariable("ZENE_SAMPLE_EDITOR_SHOT");
+	if (!path.isEmpty()) { dialog->grab().save(path); }
+}
+
+//! The whole source as the selection's end: ten percent of it, so the band is easy to see at a glance.
+//! The clip's own (small) buffer stands in for the length: the stated count is what the zoom arithmetic
+//! reads, and the thumbnail it paints is that buffer's, which is what an empty thumbnail cannot do.
+void selectTheEndOfTheLargestSource(SampleSelectionView* view, SampleClip* clip)
+{
+	const qint64 frames = std::numeric_limits<int>::max();
+	view->setClip(clip, frames);
 	view->setRange(frames - frames / 10, frames);
 }
 
@@ -566,13 +580,81 @@ private slots:
 		QCOMPARE(state.value(QStringLiteral("unit")).toString(), QStringLiteral("samples"));
 	}
 
-	void sampleFrameCountsBeyondIntAreRejected()
+	void wideSourceFramesSurviveTheView()
 	{
-		const auto maxFrames = static_cast<std::size_t>(std::numeric_limits<int>::max());
-		const auto representable = sampleeditor::detail::representableFrameCount(maxFrames);
-		QVERIFY(representable.has_value());
-		QCOMPARE(*representable, std::numeric_limits<int>::max());
-		QVERIFY(!sampleeditor::detail::representableFrameCount(maxFrames + 1).has_value());
+		SampleSelectionView* view = m_dialog->view();
+		view->setClip(m_clip, kWideFrames);
+		QCOMPARE(view->frames(), kWideFrames);
+		view->setRange(kWideFrames - 1000, kWideFrames);
+		QCOMPARE(view->from(), kWideFrames - 1000);
+		QCOMPARE(view->to(), kWideFrames);
+		const QJsonObject state = m_dialog->describe();
+		QCOMPARE(state.value(QStringLiteral("frames")).toVariant().toLongLong(), kWideFrames);
+		QCOMPARE(state.value(QStringLiteral("from")).toVariant().toLongLong(), kWideFrames - 1000);
+		QCOMPARE(state.value(QStringLiteral("to")).toVariant().toLongLong(), kWideFrames);
+		// The clamp is the wide source, not an int: a range past the end stops at the source's end.
+		view->setRange(kWideFrames - 10, kWideFrames + 999999);
+		QCOMPARE(view->to(), kWideFrames);
+	}
+
+	void intMaxFramesStillWork()
+	{
+		const qint64 maxFrames = std::numeric_limits<int>::max();
+		m_dialog->view()->setClip(m_clip, maxFrames);
+		m_dialog->setUnit(samplerange::Unit::Samples);
+		m_dialog->view()->setRange(maxFrames - 1, maxFrames);
+		QCOMPARE(m_dialog->view()->to(), maxFrames);
+		SampleFrameField* end = field(m_dialog, QStringLiteral("Range end"));
+		QVERIFY(end != nullptr);
+		QCOMPARE(end->frame(), maxFrames);
+	}
+
+	void wideSourceFieldsHoldAndTypeWideFrames()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		view->setClip(m_clip, kWideFrames);
+		m_dialog->setUnit(samplerange::Unit::Samples);
+		view->setRange(kWideFrames - 4096, kWideFrames);
+		SampleFrameField* start = field(m_dialog, QStringLiteral("Range start"));
+		SampleFrameField* end = field(m_dialog, QStringLiteral("Range end"));
+		QVERIFY(start != nullptr);
+		QVERIFY(end != nullptr);
+		QCOMPARE(start->frame(), kWideFrames - 4096);
+		QCOMPARE(end->frame(), kWideFrames);
+		QVERIFY(end->text().contains(QString::number(kWideFrames)));
+		// The field itself is driven, not the view: typing a frame above INT_MAX moves that edge.
+		type(end, QStringLiteral("%1 smp").arg(kWideFrames - 1));
+		QCOMPARE(view->to(), kWideFrames - 1);
+		QCOMPARE(view->from(), kWideFrames - 4096);
+		saveShot(m_dialog);
+	}
+
+	void wideSourceWaveformPaintsItsSelection()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		view->setClip(m_clip, kWideFrames);
+		view->setRange(kWideFrames / 2, kWideFrames);
+		const QImage selected = view->grab().toImage();
+		QVERIFY(!selected.isNull());
+		view->setRange(kWideFrames, kWideFrames);  // no selection: the cursor alone
+		const QImage bare = view->grab().toImage();
+		QVERIFY(selected != bare);
+	}
+
+	void wideSourceZoomStaysInsideTheSource()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		view->setClip(m_clip, kWideFrames);
+		view->setRange(kWideFrames - 20000, kWideFrames);
+		view->zoomToSelection();
+		QVERIFY(view->viewFrames() <= kWideFrames);
+		QVERIFY(view->viewFrom() + view->viewFrames() >= kWideFrames);
+		view->showAll();
+		QCOMPARE(view->viewFrom(), qint64{0});
+		QCOMPARE(view->viewFrames(), kWideFrames);
+		QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);  // the keyboard selects the whole wide source
+		QCOMPARE(view->from(), qint64{0});
+		QCOMPARE(view->to(), kWideFrames);
 	}
 
 	void typedValuesSetTheRange()
@@ -604,8 +686,8 @@ private slots:
 		QVERIFY(length != nullptr);
 		// A source past INT_MAX / 2 frames hands the field that maximum; the test widens it instead of
 		// allocating billions of frames, so the same in-contract state is reached without the memory.
-		length->setMaximum(std::numeric_limits<int>::max());
-		length->setValue(std::numeric_limits<int>::max());
+		length->setMaximum(static_cast<double>(std::numeric_limits<int>::max()));
+		length->setValue(static_cast<double>(std::numeric_limits<int>::max()));
 		// What the edit left on screen, for a human to see: <ZENE_EVIDENCE_DIR>/sample-editor-length-overflow.png
 		// (the TouchLayoutTest convention). Taken BEFORE the assertions, so the product-reverted build renders the
 		// wrapped range too - the pair of images is the bug itself. Reads state only; no effect on the assertions.
@@ -619,7 +701,7 @@ private slots:
 		QCOMPARE(m_dialog->view()->from(), 4410);  // 4410 + INT_MAX wrapped: the range started at 0
 		QCOMPARE(m_dialog->view()->to(), Rate);    // clamped to the source's end, not wrapped negative
 		// A length that fits still moves the end, exactly as before.
-		length->setValue(1000);
+		length->setValue(1000.0);
 		QCOMPARE(m_dialog->view()->from(), 4410);
 		QCOMPARE(m_dialog->view()->to(), 4410 + 1000);
 	}
@@ -647,13 +729,13 @@ private slots:
 	//! hold must show the whole source, not narrow to a negative span and jump to a frame a pixel.
 	void zoomSpansOfTheLargestSourceStayInsideIt()
 	{
-		const int frames = std::numeric_limits<int>::max();
-		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 0.8), static_cast<qint64>(frames));  // a notch out of all of it
-		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 1e-9), static_cast<qint64>(frames));  // far past all of it
-		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 2.0), qint64{1073741824});  // half, rounded up
-		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.5), qint64{88200});  // an ordinary zoom out: not clamped here
-		QCOMPARE(sampleeditor::detail::zoomedSpan(0, 0.5), qint64{0});
-		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.0), qint64{0});
+		const qint64 frames = std::numeric_limits<int>::max();
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 0.8, frames), frames);  // a notch out of all of it
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 1e-9, frames), frames);  // far past all of it
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 2.0, frames), qint64{1073741824});  // half, rounded up
+		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.5, frames), qint64{88200});  // an ordinary zoom out: not clamped here
+		QCOMPARE(sampleeditor::detail::zoomedSpan(0, 0.5, frames), qint64{0});
+		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.0, frames), qint64{0});
 	}
 
 	//! The same through the waveform's own zoom entry point (Ctrl+wheel, Ctrl+Minus and Zoom Out all call
@@ -677,11 +759,11 @@ private slots:
 	//! summed in a wider type; on an ordinary source the pad is still a twentieth either side.
 	void zoomToSelectionPadsInAWiderType()
 	{
-		const int frames = std::numeric_limits<int>::max();
+		const qint64 frames = std::numeric_limits<int>::max();
 		const qint64 pad = sampleeditor::detail::selectionPad(0, frames);
-		QCOMPARE(pad, static_cast<qint64>(frames) / 20);
+		QCOMPARE(pad, frames / 20);
 		const qint64 span = sampleeditor::detail::selectionViewSpan(0, frames);
-		QCOMPARE(span, static_cast<qint64>(frames) + 2 * pad);
+		QCOMPARE(span, frames + 2 * pad);
 		QVERIFY(span > std::numeric_limits<int>::max());  // the int sum this replaced wrapped negative
 		QCOMPARE(sampleeditor::detail::selectionViewSpan(100, 300), qint64{220});
 		QCOMPARE(sampleeditor::detail::selectionPad(100, 300), qint64{10});
@@ -695,7 +777,7 @@ private slots:
 	void zoomingOutTheLargestSourceWithTheKeyboardKeepsAllOfItVisible()
 	{
 		SampleSelectionView* view = m_dialog->view();
-		selectTheEndOfTheLargestSource(view);
+		selectTheEndOfTheLargestSource(view, m_clip);
 		view->setFocus();
 		QVERIFY(view->hasFocus());
 		QTest::keyClick(view, Qt::Key_Minus, Qt::ControlModifier);
@@ -711,7 +793,7 @@ private slots:
 	void zoomingOutTheLargestSourceWithTheButtonKeepsAllOfItVisible()
 	{
 		SampleSelectionView* view = m_dialog->view();
-		selectTheEndOfTheLargestSource(view);
+		selectTheEndOfTheLargestSource(view, m_clip);
 		QPushButton* zoomOut = button(m_dialog, QStringLiteral("Zoom &Out"));
 		QVERIFY(zoomOut != nullptr);
 		zoomOut->click();
@@ -725,7 +807,7 @@ private slots:
 	void zoomingToTheWholeLargestSelectionKeepsAllOfItVisible()
 	{
 		SampleSelectionView* view = m_dialog->view();
-		view->setSourceFrames(std::numeric_limits<int>::max());
+		view->setClip(m_clip, std::numeric_limits<int>::max());
 		view->setFocus();
 		QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);
 		QCOMPARE(view->to(), std::numeric_limits<int>::max());
@@ -749,7 +831,7 @@ private slots:
 		QVERIFY(view->hasFocus());
 
 		QTest::keyClick(view, Qt::Key_Right);
-		const int step = std::max(1, view->viewFrames() / 100);
+		const qint64 step = std::max<qint64>(1, view->viewFrames() / 100);
 		QCOMPARE(view->from(), step);
 		QCOMPARE(view->to(), step);
 		QTest::keyClick(view, Qt::Key_Right, Qt::ShiftModifier);

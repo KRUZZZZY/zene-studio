@@ -72,8 +72,13 @@ ControlResult sampleEditor(const QJsonObject& args)
 	if (unit >= 0) { dialog->setUnit(static_cast<gui::samplerange::Unit>(unit)); }
 	if (args.contains(QStringLiteral("from")) || args.contains(QStringLiteral("to")))
 	{
-		dialog->setRange(args.value(QStringLiteral("from")).toInt(dialog->view()->from()),
-			args.value(QStringLiteral("to")).toInt(dialog->view()->to()));
+		// The view counts frames in 64 bits. The wire's from/to stay bounded to INT_MAX (the registry validates
+		// that), and an argument that is absent keeps the range the editor already shows, unnarrowed.
+		const auto frameArg = [&args](const QString& key, gui::FrameCount fallback) {
+			return args.contains(key) ? static_cast<gui::FrameCount>(args.value(key).toVariant().toLongLong()) : fallback;
+		};
+		dialog->setRange(frameArg(QStringLiteral("from"), dialog->view()->from()),
+			frameArg(QStringLiteral("to"), dialog->view()->to()));
 	}
 	applyZoom(dialog->view(), args.value(QStringLiteral("zoom")).toString());
 	return ControlResult::success(dialog->describe());
