@@ -141,7 +141,7 @@ change the fix below, but the record must not claim them:
 1. The "no overflow-branch bad width" sweep skipped widths above
    INT64_MAX, i.e. it sampled **zero** true overflow widths. Re-swept over
    the actual overflow range (widths in (2^63, 2^64)): **1558 bad widths**,
-   first at 18446744073709371393 = 2^64−188223, off by exactly 1
+   first at 18446744073709371393 = 2^64−180223, off by exactly 1
    (`logs/probeovf3-run.log`).
 2. Behavioural proof on the true overflow branch
    (`fastRandRangeOverflows(INT64_MIN, INT64_MIN+W) == 1`): max draw
@@ -156,15 +156,18 @@ multiply form rather than the claimed 32766 cap. Verdict is therefore
 FIXED, not FALSE-POSITIVE.
 
 Fix (`include/lmms_math.h`, overflow branch of `fastRandInc`): draw once
-into `draw`; when `draw == 32767` use `offset = high - low` exactly,
-otherwise the unchanged `trunc(draw * width * (1/32767))`. The clamp then
-fires only at the type limits as before. One draw per call is preserved,
-so per-thread sequences are unchanged for all non-max draws; result
-distribution changes only for the max draw on previously-broken widths
-(now equals the endpoint instead of endpoint−1).
+into `draw`; when `draw == 32767` return `ReturnType(std::max(from, to))`
+directly as the original integer (round 3, per QA), otherwise the unchanged
+`trunc(draw * width * (1/32767))` path with its clamp. Returning the integer
+directly matters on platforms where `long double` is binary64 (MSVC):
+there the endpoint 9223372036854595585 converts to ...584 in `long
+double`, so any `high - low` offset (±0) form still misses by one
+(`logs/probebin64-run.log`: binary64 forms cast to 9223372036854595584,
+current code returns the exact endpoint at draw 58508). One draw per call
+is preserved, so per-thread sequences are unchanged for all non-max draws.
 
 Regression test `FastRandIncWideInt64OverflowRangeReachesHighEndpointTest`
-(fresh `std::thread`, width 2^64−188223 from INT64_MIN):
+(fresh `std::thread`, width 2^64−180223 from INT64_MIN):
 
 - RED: build `build-6-red2.log` EXIT=0, ctest `test-6-red2.log`
   CTEST_EXIT=8 (`sawHighEnd` FALSE)
@@ -177,6 +180,25 @@ Regression test `FastRandIncWideInt64OverflowRangeReachesHighEndpointTest`
   `test-9-restored2.log` CTEST_EXIT=0
 - `zene` rebuilt: `build-10-zene.log` EXIT=0; gates `gates-2.log`
   GATES_EXIT=0, RESULT: PASS
+
+Round 3 (r3 logs): QA's direct‑return fix is on the branch
+(`109b2e9bb8`). Verified here: binary64 probe (`probebin64-run.log`
+RUN_EXIT=0) shows the pre‑QA offset form casts to ...584 while current
+code returns the exact endpoint. Width labels corrected
+`2^64-188223` → `2^64-180223` (verified: 2^64 − 18446744073709371393 =
+180223). New binary64‑faithful test
+`FastRandIncInt64EndpointExactUnderBinary64Test` forces double arithmetic
+in its replication (misses the endpoint) and asserts the real call
+returns 9223372036854595585 exactly. Sensitivity: pre‑fix form (no
+special case) → both INT64 tests FAIL, CTEST_EXIT=8
+(`test-3-prerevert.log`); restored → CTEST_EXIT=0 (`test-4-green.log`).
+Note: reverting only the QA hunk (direct‑return → offset form) leaves
+the tests green on this 80‑bit host (`test-2-reverted.log` CTEST_EXIT=0)
+because `long double` is exact enough here — the binary64 half is
+proven by the probe and the forced‑double replication, not by a host
+failure. `zene` rebuilt (`build-5-zene.log` ZENE_EXIT=0); gates
+(`gates-1.log` GATES_EXIT=0, RESULT: PASS). Windows/macOS builds were
+not run on this Linux host.
 
 Commands (worktree root unless noted):
 
@@ -204,14 +226,16 @@ Commands (worktree root unless noted):
   58509 (measured, `logs/probe-run.log`). Thread is joined before asserts;
   the 1,000,000 loop cap never binds.
 - The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.
-  The only changed product line is the `fastRand()` doc; all
-  `fastRandInc`/`fastRand` siblings listed above were read and are already
-  consistent with a 32767 max draw. Callers (e.g. `Sfxr`, `InstrumentFunctions`)
-  are unaffected — no executable change.
+  Overflow branch of `fastRandInc` only: max draw returns the integer
+  `std::max(from,to)` directly (one draw, other draws unchanged). The
+  exclusive sibling (`fastRand`, `/32768`) must stay exclusive and is
+  untouched; single‑argument overloads keep their float design (see
+  Other findings). Callers are unaffected except max draws on broken
+  64‑bit overflow widths now return the endpoint.
 - No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.
-  No executable code, limits, or checks changed; nothing is
-  serialised from `lmms_math.h`. `zene` rebuilt EXIT=0
-  (`logs/build-6-zene.log`); the full `MathTest` family passes.
+  No limits or checks added; nothing is serialised from `lmms_math.h`.
+  `zene` rebuilt EXIT=0 (`build-5-zene.log`, r3); full `MathTest` family
+  passes (CTEST_EXIT=0, `test-4-green.log`).
 - If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.
   N/A — verdict is FIXED. (The 32-bit half of the original claim was
   indeed false: `include/lmms_math.h:106` gives a 32767 max draw and the

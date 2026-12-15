@@ -98,7 +98,7 @@ private slots:
 
 	// cluster new-p14-154 (round 2): for 64-bit overflow widths the multiply
 	// form (draw * width * 1/32767) can round one ULP below the width
-	// (width 18446744073709371393 = 2^64-188223 truncates to width-1), so the
+	// (width 18446744073709371393 = 2^64-180223 truncates to width-1), so the
 	// max draw never reaches the inclusive high endpoint. Range starts at
 	// INT64_MIN so it takes the overflow branch. Fresh thread: max draw at
 	// iteration 58508; the 1,000,000 cap is a safety bound.
@@ -120,7 +120,39 @@ private slots:
 		});
 		worker.join();
 		QVERIFY2(inBounds, "fastRandInc(INT64_MIN, INT64_MIN+width) escaped its range");
-		QVERIFY2(sawHighEnd, "fastRandInc(INT64_MIN, ...) never returned its high endpoint for overflow width 2^64-188223");
+		QVERIFY2(sawHighEnd, "fastRandInc(INT64_MIN, ...) never returned its high endpoint for overflow width 2^64-180223");
+	}
+
+	// cluster new-p14-154 (round 3): binary64-faithful regression. On
+	// platforms where long double is double (MSVC), converting the high
+	// endpoint through long double loses the low bit (9223372036854595585
+	// becomes ...584), so the endpoint must be returned as the original
+	// integer. This forces double arithmetic on every platform: it
+	// replicates the overflow branch in double, asserts the converted
+	// result misses the endpoint, and asserts the real call returns the
+	// exact integer endpoint on the max draw.
+	void FastRandIncInt64EndpointExactUnderBinary64Test()
+	{
+		using namespace lmms;
+		using Int64 = std::int64_t;
+		constexpr Int64 kMin = std::numeric_limits<Int64>::min();
+		constexpr auto kHigh = static_cast<Int64>(static_cast<std::uint64_t>(kMin) + 18446744073709371393ULL);
+		QCOMPARE(kHigh, Int64{9223372036854595585LL});
+		const double lowD = static_cast<double>(kMin);
+		const double highD = static_cast<double>(kHigh);
+		const double widthD = highD - lowD;
+		const double offsetD = std::trunc(32767.0 * widthD * (1.0 / 32767));
+		const auto viaDouble = static_cast<Int64>(lowD + offsetD);
+		QVERIFY2(viaDouble != kHigh, "binary64 conversion unexpectedly preserved the endpoint");
+		bool sawExact = false;
+		std::thread worker([&] {
+			for (int i = 0; i < 1000000 && !sawExact; ++i)
+			{
+				sawExact = fastRandInc(kMin, kHigh) == kHigh;
+			}
+		});
+		worker.join();
+		QVERIFY2(sawExact, "fastRandInc did not return the exact integer high endpoint 9223372036854595585");
 	}
 
 	void FastRandNarrowRangeReturnTypeTest()
