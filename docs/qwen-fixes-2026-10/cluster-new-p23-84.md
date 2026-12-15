@@ -119,6 +119,9 @@ highlighted "Staged Device 3", the real LADSPA rows below greyed the same way, c
    (`tests/fork-sources.txt`); the changed test file got its `tests/upstream-modifications.txt`
    reason in this commit. `feature_check.py` exits 0 with every item PASS (`feature-check-1.log`);
    new functions are within the complexity limit (gate: PASS, no new item flagged).
+7. **ALREADY-FIXED / FALSE-POSITIVE evidence ask:** not applicable - the verdict is FIXED (REAL),
+   proven by the red/green exits in item 1 rather than by a code citation alone; the defect code
+   (pre-fix `moveCurrent()` enabled-blind list) is cited under "Verdict evidence" above.
 
 ## Other findings
 
