@@ -4592,3 +4592,9 @@ docs/qwen-fixes-2026-10/cluster-new-p20-65.md
 # cluster new-p10-557: a CLAP port channel count above INT_MAX is refused, not narrowed to a negative int.
 tests/src/plugins/ClapHostPortCountTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p10-557.md
+# cluster new-p18-62: the NAM harness printed its CPU spec gate as a required check ("(b) cpu spec gate ... PASS|FAIL")
+# and returns 1 for it now, as its own header already documented ("exit 0 = all checks passed, 1 = a check failed"). The
+# gate's budget comes from --cpu-gate (default 5 %, spec section 7 T2). The fork regression drives the real harness binary
+# with a gain fixture and injected budgets, so its verdict never depends on the measured cost of the machine.
+tests/src/plugins/NeuralAmpHarnessCpuGate.cpp
+docs/qwen-fixes-2026-10/cluster-new-p18-62.md
