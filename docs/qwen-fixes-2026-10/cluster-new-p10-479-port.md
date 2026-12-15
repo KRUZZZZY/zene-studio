@@ -122,7 +122,7 @@ Every command below was run from `$W` unless marked `build/tests`.
 | 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` (before staging the new test: `git ls-files` did not derive the untracked file) | 1 | `14-feature-check.log` (fork-sources and all-sources-reproduce FAIL: untracked new path) |
 | 16 | `git add tests/src/core/AafImportRationalTest.cpp tests/CMakeLists.txt tests/fork-sources.txt tests/all-sources.txt` | 0 | staged for the recipe's `git ls-files` |
 | 17 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W` | 0 | `15-feature-check-2.log` (`RESULT: PASS`, 8/8 rows PASS) |
-| 18 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p10-479-port` | see below | run after committing this report; log `16-submit_check.log` |
+| 18 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W new-p10-479-port` | 0 | `16-submit_check.log` (`RESULT: PASS - submit`, all six mechanical checks PASS) |
 
 Run 15 is not a product failure: `tests/all-sources.txt` is derived from `git ls-files` in its own
 header recipe, so an untracked new test file is not yet derivable. Staging the explicit paths made
