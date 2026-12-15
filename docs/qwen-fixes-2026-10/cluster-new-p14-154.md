@@ -86,6 +86,53 @@ behaviour. Both halves of the proof were run and recorded:
 So the test is sensitive to the claimed defect mechanism and green on the
 shipped code; the claim fails on the current branch in both precisions.
 
+### Round 2 (r2 logs)
+
+The round‑1 manifest was bounced for lacking a `regression-test` artifact
+with a non‑zero `red_exit`. A doc‑only product change cannot produce one,
+so this round first hunted for a genuine behavioural instance of the
+reported defect class at 64‑bit widths. Findings (r2 folder):
+
+- Width sweeps in `long double` **do** find widths where the max draw's
+  product truncates below the width (e.g. width 2^50−1,
+  `logs/probeform-run.log`, `logs/probeform2-run.log`).
+- But `fastRandRangeOverflows(INT64_MAX-(2^50-1), INT64_MAX) == 0`
+  (`logs/probefix2-run.log`): such same‑sign ranges never take the overflow
+  branch, so the arithmetic loss there is irrelevant to the reported
+  branch.
+- For ranges that **do** take the overflow branch, a sweep found **no**
+  bad width (`logs/probefix4-run.log`: "no overflow-branch bad width in
+  sweep"), and `fastRandInc(INT64_MIN, INT64_MAX)` returns INT64_MAX at
+  draw 58508 (`logs/probefix4-run.log` line 3).
+- The remaining top‑value loss is in the single‑argument overload: it
+  computes in `float` (24‑bit mantissa, `include/lmms_math.h:126-127` and
+  the signed sibling at lines 211/221), so for widths above 2^24 the float
+  conversion itself discards low bits and the top values are unreachable
+  by construction (`logs/probefix4-run.log` line 4). That is a
+  pre‑existing float‑precision design shared with the exclusive sibling,
+  not the reported overflow‑branch mechanism; widening it would change
+  the distribution of every caller and is out of scope here. Recorded
+  under Other findings.
+
+An experimental max‑draw special case in the overflow branch was tried
+and reverted this round: it changed nothing (no bad width exists on that
+branch; behavioural probe identical before/after), so shipping it would
+be dead code. The tree is back to the round‑1 state (`git status` clean
+before the verification runs below).
+
+Verification rerun in the r2 log folder:
+
+- `cmake --build build --target MathTest -j4` → `build-3-final.log` BUILD_EXIT=0; ctest → `test-3-final.log` CTEST_EXIT=0
+- 4b: `git diff 46fb993843 HEAD -- include/lmms_math.h > fix.patch`, `git apply -R fix.patch` REVERT_EXIT=0, rebuild `build-4-reverted.log` BUILD_EXIT=0, ctest `test-4-reverted.log` CTEST_EXIT=0 (doc revert does not change behaviour — the same FALSE‑POSITIVE substance as round 1); `git apply fix.patch` APPLY_EXIT=0, rebuild `build-5-restored.log` BUILD_EXIT=0, ctest `test-5-restored.log` CTEST_EXIT=0
+- The behaviour‑sensitivity proof remains the round‑2 negative control on
+  the r1 logs (`test-4-negative-control.log` CTEST_EXIT=8 with the
+  `/32768` mapping the finding describes) plus this round's RED run of a
+  same‑sign 64‑bit range, which failed on the float path and passed the
+  overflow‑path checks (`test-1-red.log` CTEST_EXIT=8, `test-2-green.log`
+  CTEST_EXIT=8 before the path was understood) — all retained in the r2
+  log folder.
+- `feature_check.py` → `gates-1.log` GATES_EXIT=0, RESULT: PASS
+
 Commands (worktree root unless noted):
 
 - `cmake --build build --target MathTest -j4` → `logs/build-1.log` EXIT=0 (first revision of the test deadlocked on a same-affinity `BlockingQueuedConnection`; test-1.log CTEST_EXIT=8 is that harness bug, fixed by switching to `std::thread`)
@@ -129,7 +176,13 @@ Commands (worktree root unless noted):
 
 ## Other findings
 
-- None in scope. (Pre-existing, out of scope: the first revision of the new
-  test deadlocked for 300 s in QtTest's watchdog — a test-harness bug in
-  this cluster's own first draft, `logs/test-2.log` initial run, fixed by
-  using `std::thread`. Not a product defect.)
+- Pre-existing, out of scope: the single‑argument `fastRandInc`/`fastRand`
+  overloads compute in `float` (`include/lmms_math.h:126-127`, `:211,221`),
+  so for widths above 2^24 the top values are unreachable (measured:
+  width 2^50−1 tops out at 1125865547104256, `logs/probefix4-run.log` in
+  the r2 folder). Widening to `double`/`long double` would change every
+  caller's distribution; needs its own unit with caller audit.
+- (Historical, out of scope: the first revision of the new test deadlocked
+  for 300 s in QtTest's watchdog — a test-harness bug in this cluster's
+  own first draft, `logs/test-2.log` initial run, fixed by using
+  `std::thread`. Not a product defect.)
