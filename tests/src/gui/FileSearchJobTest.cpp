@@ -174,11 +174,68 @@ private:
 	QList<QPair<int, int>> m_snapshots;
 };
 
+class CancelAtFinished final : public QObject
+{
+public:
+	CancelAtFinished(FileBrowser* browser, QLineEdit* search, bool excludeDirectories)
+		: m_browser(browser), m_search(search), m_excludeDirectories(excludeDirectories) {}
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (watched != m_browser || event->type() != QEvent::MetaCall) { return false; }
+		if (++m_count == 2)
+		{
+			if (m_excludeDirectories)
+			{
+				for (auto* box : m_browser->findChildren<QCheckBox*>()) { box->setChecked(false); }
+			}
+			const QString query = m_excludeDirectories ? QStringLiteral("next") : QString{};
+			m_search->setText(query);
+			QMetaObject::invokeMethod(m_search, "textEdited", Qt::DirectConnection, Q_ARG(QString, query));
+		}
+		return false;
+	}
+	int count() const { return m_count; }
+private:
+	FileBrowser* m_browser;
+	QLineEdit* m_search;
+	bool m_excludeDirectories;
+	int m_count = 0;
+};
+
 class FileSearchJobTest : public QObject
 {
 	Q_OBJECT
 
 private slots:
+	void cancelWhileBusyStopsIndicator_data()
+	{
+		QTest::addColumn<bool>("excludeDirectories");
+		QTest::newRow("cleared query") << false;
+		QTest::newRow("no included directories") << true;
+	}
+
+	void cancelWhileBusyStopsIndicator()
+	{
+		QFETCH(bool, excludeDirectories);
+		QTemporaryDir userContent;
+		QTemporaryDir factoryContent;
+		QVERIFY(userContent.isValid());
+		QVERIFY(factoryContent.isValid());
+		FileBrowser browser{FileBrowser::Type::Normal,
+			userContent.path() + "*" + factoryContent.path(), FileItem::defaultFilters(),
+			QStringLiteral("Search regression"), QPixmap{}, nullptr, false, userContent.path(),
+			factoryContent.path()};
+		auto* search = searchField(browser);
+		QVERIFY(search != nullptr);
+		QVERIFY(indicatorIsIdle(browser));
+		CancelAtFinished transition{&browser, search, excludeDirectories};
+		browser.installEventFilter(&transition);
+		QVERIFY(QMetaObject::invokeMethod(search, "textEdited", Qt::DirectConnection,
+			Q_ARG(QString, QStringLiteral("no-such-probe"))));
+		QTRY_VERIFY(transition.count() >= 2);
+		QVERIFY(indicatorIsIdle(browser));
+	}
+
 	//! BUG new-p15-66: clearing the query must cancel the scan the query started, so the abandoned
 	//! scan stops using the thread pool and the next query does not join it on the GUI thread.
 	//! The seam (FileBrowser::hasActiveSearchForTesting) reports a committed, not yet collected task.
