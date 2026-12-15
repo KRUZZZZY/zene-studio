@@ -80,19 +80,11 @@ SampleSelectionView::SampleSelectionView(QWidget* parent) :
 
 void SampleSelectionView::setClip(SampleClip* clip, FrameCount frames)
 {
-	bool unsupported = false;
 	if (frames < 0)
 	{
 		// A SampleBuffer cannot hold INT64_MAX frames: 2^63 frames would be 73 exabytes, so this conversion is
 		// exact for every source that can exist.
-		const std::size_t sampleSize = clip != nullptr ? clip->sample().sampleSize() : 0;
-		unsupported = sampleSize > static_cast<std::size_t>(std::numeric_limits<int>::max());
-		frames = unsupported ? 0 : static_cast<FrameCount>(sampleSize);
-	}
-	else
-	{
-		unsupported = frames > std::numeric_limits<int>::max();
-		if (unsupported) { frames = 0; }
+		frames = clip != nullptr ? static_cast<FrameCount>(clip->sample().sampleSize()) : 0;
 	}
 	// The same clip at the same length (after a gain, silence, reverse or fade) keeps its selection and its
 	// zoom, so the next action applies to it too; a new clip or length starts afresh (review L17 #5).
@@ -103,8 +95,7 @@ void SampleSelectionView::setClip(SampleClip* clip, FrameCount frames)
 	}
 	m_clip = clip;
 	m_frames = frames;
-	m_unsupportedFrameCount = clip != nullptr && unsupported;
-	m_thumbnail = clip != nullptr && !m_unsupportedFrameCount ? SampleThumbnail(clip->sample()) : SampleThumbnail();
+	m_thumbnail = clip != nullptr ? SampleThumbnail(clip->sample()) : SampleThumbnail();
 	update();
 	emit selectionChanged();
 }
@@ -163,7 +154,7 @@ void SampleSelectionView::zoomBy(double factor, int anchorX)
 {
 	if (m_frames <= 0 || factor <= 0.0) { return; }
 	const FrameCount anchor = frameAt(anchorX);
-	const FrameCount span = sampleeditor::detail::zoomedSpan(viewFrames(), factor, std::min(m_frames, static_cast<FrameCount>(std::numeric_limits<int>::max())));
+	const FrameCount span = sampleeditor::detail::zoomedSpan(viewFrames(), factor, m_frames);
 	setView(anchor - framesOf(static_cast<double>(anchorX) / std::max(1, width()) * static_cast<double>(span), span), span);
 }
 
@@ -228,7 +219,6 @@ FrameCount SampleSelectionView::keyboardStep() const
 
 QString SampleSelectionView::readout() const
 {
-	if (m_unsupportedFrameCount) { return tr("This sample is too long to select"); }
 	if (m_frames <= 0) { return tr("No audio"); }
 	return tr("Frames %1 to %2 of %3; showing %4 frames from %5")
 		.arg(from()).arg(to()).arg(m_frames).arg(viewFrames()).arg(m_viewFrom);
@@ -266,7 +256,7 @@ bool cursorKey(int key, FrameCount current, FrameCount step, FrameCount frames, 
 
 void SampleSelectionView::keyPressEvent(QKeyEvent* event)
 {
-	if (m_frames <= 0 || m_unsupportedFrameCount) { QWidget::keyPressEvent(event); return; }
+	if (m_frames <= 0) { QWidget::keyPressEvent(event); return; }
 	const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
 	if (ctrl && event->key() == Qt::Key_A)
 	{

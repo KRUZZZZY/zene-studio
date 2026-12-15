@@ -143,10 +143,6 @@ SampleEditorDialog::SampleEditorDialog(SampleClip* clip, QWidget* parent) :
 	}
 	// The whole-source buttons follow the source layout, not the selection.
 	syncFields();
-	if (m_view->hasUnsupportedFrameCount())
-	{
-		report(tr("This sample is too long for the sample editor; its range cannot be selected or edited."), true);
-	}
 }
 
 SampleClip* SampleEditorDialog::clip() const
@@ -326,7 +322,6 @@ void SampleEditorDialog::syncFields()
 
 QString SampleEditorDialog::rangeText() const
 {
-	if (m_view->hasUnsupportedFrameCount()) { return tr("This sample is too long for the sample editor."); }
 	const FrameCount from = m_view->from();
 	const FrameCount to = m_view->to();
 	if (to <= from) { return tr("Nothing selected"); }

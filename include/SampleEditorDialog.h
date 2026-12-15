@@ -26,7 +26,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <vector>
 
 #include <QDialog>
@@ -66,7 +65,7 @@ namespace sampleeditor::detail
 {
 
 //! The span a zoom by @a factor asks for, of a view of @a viewFrames frames, clamped to @a limit: a zoom
-//! that asks for more than @a limit holds is clamped there in the wide type, never narrowed
+//! that asks for more than the source holds is clamped there in the wide type, never narrowed
 //! (SampleSelectionView::zoomBy). The wide-source port passes the source length as the limit; until it
 //! lands the caller clamps to INT_MAX, which is the same clamp for every source the refusal still admits.
 inline auto zoomedSpan(FrameCount viewFrames, double factor, FrameCount limit) -> FrameCount
@@ -102,8 +101,10 @@ class LMMS_EXPORT SampleSelectionView : public QWidget
 	Q_OBJECT
 public:
 	explicit SampleSelectionView(QWidget* parent = nullptr);
+	/*! Show @a clip's source, whose length is @a frames - the clip's sample size when it is negative. A
+	 *  source longer than INT_MAX frames is shown whole; a caller that knows a source's length without its
+	 *  buffer (a proxy source, a test over a sparse length) passes its own. */
 	void setClip(SampleClip* clip, FrameCount frames = -1);
-	bool hasUnsupportedFrameCount() const { return m_unsupportedFrameCount; }
 	FrameCount from() const { return std::min(m_anchor, m_end); }
 	FrameCount to() const { return std::max(m_anchor, m_end); }
 	FrameCount frames() const { return m_frames; }
@@ -148,7 +149,6 @@ private:
 	void paintHandle(QPainter& p, FrameCount frame, Edge edge) const;
 	QPointer<SampleClip> m_clip;
 	SampleThumbnail m_thumbnail;
-	bool m_unsupportedFrameCount = false;
 	FrameCount m_frames = 0;
 	FrameCount m_anchor = 0;
 	FrameCount m_end = 0;
