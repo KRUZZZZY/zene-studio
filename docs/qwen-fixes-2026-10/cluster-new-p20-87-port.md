@@ -42,7 +42,7 @@ was needed. `src/core/ModulationLayer.cpp` is already registered in
 ## Regression test
 
 Added `ModulationLayerTest::emptyStepTokensKeepTheirSlots()` in
-`tests/src/core/ModulationLayerTest.cpp:870-930`. It covers:
+`tests/src/core/ModulationLayerTest.cpp:869-934`. It covers:
 
 - normal values (`0.25,0.5`);
 - middle, leading and trailing empty tokens (`0.25,,0.5`, `,0.5`, `0.5,`);
