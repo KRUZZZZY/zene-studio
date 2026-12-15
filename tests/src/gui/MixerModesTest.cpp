@@ -353,6 +353,43 @@ private slots:
 		QCOMPARE(strip(m_sender)->nameEdit()->width(), 56);
 	}
 
+	//! new-p10-258: the routing view names each send's amount when it is not full (MixerStripInfo.h,
+	//! routingDetail), in the compact density too - compact only collapses the routes onto one line
+	//! each way (arrowLine), it must not drop the amount. routingSummary (the mix view) deliberately
+	//! has no amounts and is unchanged. Every channel auto-sends to Master first (Mixer.cpp
+	//! clearChannel), so at the strip the collapsed line names the FIRST send: Lead's Master send is
+	//! driven partial so its amount is what the compact line must carry. Asserted on the tooltip,
+	//! which carries the full unelided text (MixerStripTags.cpp setLines); a wide strip keeps the
+	//! amount visible for the proof picture.
+	void theCompactRoutingViewKeepsTheSendAmount()
+	{
+		// The pure contract, both densities: a partial send carries its amount, a full one does not.
+		mixerstripinfo::StripInfo info;
+		info.outputs.append({QStringLiteral("Verb"), 0.5, false, true});
+		info.outputs.append({QStringLiteral("Master"), 1.0, false, true});
+		QCOMPARE(mixerstripinfo::routingDetail(info, true), QStringLiteral("\u2192 Verb 50% +1"));  // compact collapses, amount kept
+		QCOMPARE(mixerstripinfo::routingDetail(info, false), QStringLiteral("\u2192 Verb 50%\n\u2192 Master"));  // expanded: one line each
+		QCOMPARE(mixerstripinfo::routingSummary(info, true), QStringLiteral("\u2192 Verb +1"));  // the mix view: no amounts, unchanged
+		QCOMPARE(mixerstripinfo::routingSummary(info, false), QStringLiteral("\u2192 Verb\n\u2192 Master"));
+
+		// The driven strip, through window.mixer_view (the entry point MixerStripTags dispatches on).
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), ch(m_sender)},
+			{QStringLiteral("to"), ch(0)}, {QStringLiteral("amount"), 0.25}}).ok);
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("view"), QStringLiteral("routing")},
+			{QStringLiteral("density"), QStringLiteral("compact")}, {QStringLiteral("strip_width"), QStringLiteral("wide")}}).ok);
+		syncMixer();
+		QCoreApplication::processEvents();  // the strips take the sizes the layout gives them (as the markup proof does)
+		const QString route = strip(m_sender)->routingLine()->toolTip();
+		QVERIFY2(route.contains(QStringLiteral("Master 25%")), qPrintable(route));  // the collapsed line keeps the amount
+		saveProof(strip(m_sender)->routingLine(), QStringLiteral("compact-routing"));
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("view"), QStringLiteral("mix")},
+			{QStringLiteral("density"), QStringLiteral("expanded")}, {QStringLiteral("strip_width"), QStringLiteral("normal")}}).ok);
+		syncMixer();
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), ch(m_sender)},
+			{QStringLiteral("to"), ch(0)}, {QStringLiteral("amount"), 1.0}}).ok);
+		syncMixer();
+	}
+
 	void theModeBarSetsTheViewThroughTheCommand()
 	{
 		bar()->densityButton(QStringLiteral("expanded"))->click();

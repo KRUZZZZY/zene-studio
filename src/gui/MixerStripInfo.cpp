@@ -208,7 +208,7 @@ QString routingSummary(const StripInfo& info, bool compact)
 
 QString routingDetail(const StripInfo& info, bool compact)
 {
-	const QStringList labels = routeLabels(info, !compact);
+	const QStringList labels = routeLabels(info, true);
 	if (compact)
 	{
 		QStringList lines;
