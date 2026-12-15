@@ -341,6 +341,58 @@ private slots:
 		QVERIFY(first().source.perVoice);
 		QCOMPARE(first().source.triggerTrack, track->id());
 	}
+
+	//! Cluster new-p14-26 (BUG 8): a rate-only edit of a formula modulator records
+	//! an inverse that does not re-assert 'shape' - the edit did not change it, and
+	//! a replayed rate_set must not need the formula shape at all to put the rate
+	//! back. The replay restores the rate and the formula still drives saw(t).
+	void rateOnlyInverseOmitsUnchangedFormulaShape()
+	{
+		const QString id = created();
+		QVERIFY(run(QStringLiteral("modulator.formula_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("formula"), QStringLiteral("saw(t)")}}).ok);
+		QCOMPARE(first().source.shape, ModulationShape::Formula);
+		QVERIFY(run(QStringLiteral("modulator.rate_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("rate"), 2.0}}).ok);
+		QCOMPARE(first().source.rateHz, 2.0f);
+		const ControlRegistry::Transaction* tx = ControlRegistry::instance()->lastTransaction();
+		QVERIFY(tx != nullptr);
+		QCOMPARE(tx->command, QStringLiteral("modulator.rate_set"));
+		const QString op = tx->inverse.value(QStringLiteral("op")).toString();
+		const QJsonObject inverseArgs = tx->inverse.value(QStringLiteral("args")).toObject();
+		QCOMPARE(op, QStringLiteral("modulator.rate_set"));
+		QVERIFY2(!inverseArgs.contains(QStringLiteral("shape")),
+			"a rate-only inverse re-asserts the unchanged formula shape");
+		const ControlResult replayed = run(op, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(first().source.rateHz, 1.0f);
+		QCOMPARE(first().source.shape, ModulationShape::Formula);
+		QVERIFY(std::abs(ModulationLayer::outputAt(first().source, 0.75) - 0.5f) < 1e-5f);
+	}
+
+	//! Cluster new-p14-26 (BUG 8), sibling: an edit that DID change the shape away
+	//! from formula records the formula shape in its inverse, and replaying that
+	//! inverse restores the formula shape, the rate and the formula's own output.
+	void shapeChangeInverseRestoresFormulaShape()
+	{
+		const QString id = created();
+		QVERIFY(run(QStringLiteral("modulator.formula_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("formula"), QStringLiteral("saw(t)")}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.rate_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("shape"), QStringLiteral("sine")}, {QStringLiteral("rate"), 3.0}}).ok);
+		QCOMPARE(first().source.shape, ModulationShape::Sine);
+		const ControlRegistry::Transaction* tx = ControlRegistry::instance()->lastTransaction();
+		QVERIFY(tx != nullptr);
+		const QString op = tx->inverse.value(QStringLiteral("op")).toString();
+		const QJsonObject inverseArgs = tx->inverse.value(QStringLiteral("args")).toObject();
+		QCOMPARE(inverseArgs.value(QStringLiteral("shape")).toString(), QStringLiteral("formula"));
+		const ControlResult replayed = run(op, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(first().source.shape, ModulationShape::Formula);
+		QCOMPARE(first().source.rateHz, 1.0f);
+		QCOMPARE(first().formula, QStringLiteral("saw(t)"));
+		QVERIFY(std::abs(ModulationLayer::outputAt(first().source, 0.75) - 0.5f) < 1e-5f);
+	}
 };
 
 QTEST_MAIN(ModulatorToolsTest)
