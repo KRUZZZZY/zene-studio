@@ -98,7 +98,7 @@ code is reported was piped.
 | final-tree `git apply -R .../mutation.patch` (`revert-2.log` EXIT=0) + rebuild + ctest | 0 / 0 | `build-6.log` / `test-6.log` (2/2 passed) |
 | `cmake --build build --target zene -- -j4` | 0 | `build-7.log` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-3.log` (all eight gates PASS; `gate-2.log` was the same run before staging the new header, so `git ls-files` did not yet derive it) |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-141` | pending this round | update below after the commit |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-141` | 0 | `submit-1.log` on commit `177249432` (all rows PASS, `RESULT: PASS - submit`); `submit-2.log` is the same command rerun on the final tree after this report-only commit |
 
 There is no `git apply -R fix.patch` round trip: the verdict is FALSE-POSITIVE, there is no
 product hunk to reverse, and no RED/GREEN result for a product change is claimed. The mutation
@@ -140,8 +140,10 @@ run above is the sensitivity proof for the pin tests.
   the session release/stop siblings above were checked and are consistent.
 - **Realtime/undo/commands:** no audio-thread, undo or command-surface change; no control
   command added.
-- **Completion check:** pending this round until after the commit; result will be recorded in
-  the follow-up docs commit if it requires a report update.
+- **Completion check:** `submit_check.py ... new-p8-141` exited 0 with `RESULT: PASS - submit`
+  (`submit-1.log` on commit `177249432`; `submit-2.log` is the same command rerun on the final
+  tree after this report-only commit). Its five `?` items are answered by the five bullets
+  above, in order.
 
 ## Other findings
 
