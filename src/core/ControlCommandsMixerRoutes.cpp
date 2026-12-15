@@ -276,11 +276,28 @@ ControlResult removeSidechainSend(Mixer* mixer, const RoutingEnds& ends)
 	const float amount = static_cast<float>(route->amount()->value());
 	const SidechainTapPoint mode = route->mode();
 	const bool deferred = route->deferred();
+	// The step keeps the endpoints' PERSISTENT ids and resolves them when it
+	// runs: a reorder between this call and its undo would otherwise make it
+	// recreate or delete a route between different channels (cluster 5710).
+	const QString fromId = channelIdOf(ends.from);
+	const QString toId = channelIdOf(ends.to);
 	control::addUndoStep(
-		[mixer, fromIndex, toIndex, amount, mode]() {
-			mixer->createSidechainSend(fromIndex, toIndex, amount, mode);
+		[mixer, fromId, toId, amount, mode]() {
+			ControlResult ignored;
+			MixerChannel* from = resolveMixerChannel(fromId, &ignored);
+			MixerChannel* to = from != nullptr ? resolveMixerChannel(toId, &ignored) : nullptr;
+			if (to == nullptr) { return; }
+			mixer->createSidechainSend(static_cast<mix_ch_t>(from->index()),
+				static_cast<mix_ch_t>(to->index()), amount, mode);
 		},
-		[mixer, fromIndex, toIndex]() { mixer->deleteSidechainSend(fromIndex, toIndex); });
+		[mixer, fromId, toId]() {
+			ControlResult ignored;
+			MixerChannel* from = resolveMixerChannel(fromId, &ignored);
+			MixerChannel* to = from != nullptr ? resolveMixerChannel(toId, &ignored) : nullptr;
+			if (to == nullptr) { return; }
+			mixer->deleteSidechainSend(static_cast<mix_ch_t>(from->index()),
+				static_cast<mix_ch_t>(to->index()));
+		});
 	mixer->deleteSidechainSend(route);
 	Engine::getSong()->setModified();
 
@@ -331,9 +348,18 @@ ControlResult removeRegularSend(Mixer* mixer, const RoutingEnds& ends)
 	before.insert(QStringLiteral("enabled"), enabled);
 	const auto panAutomation = automationClipsFor(route->pan());
 	const auto panAutomationMode = route->pan()->automationMode();
+	// The step keeps the endpoints' PERSISTENT ids and resolves them when it
+	// runs, like the create-or-adjust steps (cluster 5710).
+	const QString fromId = channelIdOf(ends.from);
+	const QString toId = channelIdOf(ends.to);
 	control::addUndoStep(
-		[mixer, fromIndex, toIndex, amount, preFader, pan, enabled, panAutomation, panAutomationMode]() {
-			if (MixerRoute* restored = mixer->createChannelSend(fromIndex, toIndex, amount, preFader))
+		[mixer, fromId, toId, amount, preFader, pan, enabled, panAutomation, panAutomationMode]() {
+			ControlResult ignored;
+			MixerChannel* from = resolveMixerChannel(fromId, &ignored);
+			MixerChannel* to = from != nullptr ? resolveMixerChannel(toId, &ignored) : nullptr;
+			if (to == nullptr) { return; }
+			if (MixerRoute* restored = mixer->createChannelSend(static_cast<mix_ch_t>(from->index()),
+				static_cast<mix_ch_t>(to->index()), amount, preFader))
 			{
 				restored->pan()->setValue(pan);
 				restored->pan()->setAutomationMode(panAutomationMode);
@@ -344,7 +370,14 @@ ControlResult removeRegularSend(Mixer* mixer, const RoutingEnds& ends)
 				}
 			}
 		},
-		[mixer, fromIndex, toIndex]() { mixer->deleteChannelSend(fromIndex, toIndex); });
+		[mixer, fromId, toId]() {
+			ControlResult ignored;
+			MixerChannel* from = resolveMixerChannel(fromId, &ignored);
+			MixerChannel* to = from != nullptr ? resolveMixerChannel(toId, &ignored) : nullptr;
+			if (to == nullptr) { return; }
+			mixer->deleteChannelSend(static_cast<mix_ch_t>(from->index()),
+				static_cast<mix_ch_t>(to->index()));
+		});
 	mixer->deleteChannelSend(route);
 	Engine::getSong()->setModified();
 
