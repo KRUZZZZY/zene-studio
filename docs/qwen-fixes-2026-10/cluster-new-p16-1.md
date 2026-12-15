@@ -80,7 +80,16 @@ output was overwritten in `logs/test-1.log` by the successful rerun.
    no-op). Behaviour today: `logs/test-1.log` (time_scale mirroring passes for
    a real group), `logs/test-2.log` (link persistence passes).
 
-Submit check on this branch: see the appended outcome below after the run.
+Submit check on this branch (`logs/submit-1.log`, exit 0):
+
+    PRE-SUBMIT CHECK for new-p16-1
+      PASS  commits on the branch
+      PASS  working tree clean
+      PASS  report docs/qwen-fixes-2026-10/cluster-new-p16-1.md
+      PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+      PASS  gates (feature_check.py)
+    ASK (answer each in the report's 'Self-check' section, with the evidence): all five answered above (items 1-5)
+    RESULT: PASS - submit
 
 ## Other findings
 
