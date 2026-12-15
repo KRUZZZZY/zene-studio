@@ -52,9 +52,11 @@ Evidence, read this session:
 - `remember()` dedups on the content (one watcher per content, wherever it currently filters) and is
   null-safe (the old code dereferenced `content` before the key check could return).
 
-`src/gui/SubWindow.cpp` — `detach()` now calls `toolwindows::remember(widget())` after its placement
-move, the same order `floatOut()` uses (restore/place first, remember second, so the restored spot is
-not recorded as a user move). `attach()` needed no change: with float-outside on it early-returns
+`src/gui/SubWindow.cpp` — `detach()` now restores the saved place via `placeRemembered()`, falling
+back to the MDI-derived position when none is saved, then calls `toolwindows::remember(widget())` —
+the same order `floatOut()` uses (restore/place first, remember second, so the restored spot is not
+recorded as a user move). Round 1 saved on detach but never restored there (reviewer: not-fixed);
+round 2 adds the restore. `attach()` needed no change: with float-outside on it early-returns
 (`SubWindow.cpp:403`); with it off, a re-attached tool is no longer a window, so the watcher stores
 nothing (`isWindow()` gate on `window()` — now the MDI area frame — plus the visible-window check;
 the stored place simply stops updating, exactly as before for the float path).
@@ -71,7 +73,7 @@ the stored place simply stops updating, exactly as before for the float path).
 | Caller / sibling | Path | Effect |
 | --- | --- | --- |
 | `SubWindow.cpp:398` `floatOut()` → `remember()` | the four `window.toggle` tools | unchanged behaviour (content is its own window); `placeRemembered()` before `remember()` order kept. Covered by `ShellSecondScreenTest::aToolWindowOnARemovedMonitorOpensOnTheNearestScreen` and `MainWindowTest::hidingAFloatingEditorTakesItsWindowFrameWithIt`, both passing. |
-| `SubWindow.cpp:373` `detach()` → `remember()` (new) | detach button, `window.detach_all`, `detachbehavior=detached`, `setDetached(true)` | a detached tool's moves/resizes are now remembered, like a floated one. Placement move runs before `remember()`. |
+| `SubWindow.cpp` `detach()` → `placeRemembered()` + `remember()` (new) | detach button, `window.detach_all`, `detachbehavior=detached`, `setDetached(true)` | a detached tool's moves/resizes are remembered and its saved place restored on a later detach, like a floated one; no saved place falls back to the MDI-derived position. Restore runs before `remember()`. |
 | `SubWindow::attach()` (`:401`) | float-outside off | watcher stays installed on the content but stores nothing while attached (window is the MDI frame, not a tool window the user moves; the `isVisible()`/normal gate and `window()` resolution leave the saved place untouched). No change needed; behaviour identical to before for the float path's own attach guard. |
 | `ShellFloating::detachPanel` (`ShellFloating.cpp:268-278`) | shell panels (not tools) | untouched; already installs its `FloatWatcher` on the wrapper `own`. The parallel correct pattern the fix now matches. |
 | `placeRemembered()` (`ToolWindowMemory.cpp:148`) | restore on float-out | unchanged: sets the content's geometry with global coordinates, correct because float-out promotes the content first. A wrapper-hosted tool would need the wrapper placed instead, but no production path hosts a listed tool in a wrapper (see Other findings). |
@@ -88,7 +90,7 @@ after the move). No sleeps: moves/resizes deliver synchronous Move/Resize events
 
 | Path | Test | What it proves |
 | --- | --- | --- |
-| Failure (live): detached tool never remembered | `aDetachedToolWindowIsRemembered` (`ShellSecondScreenTest.cpp`) | Real rack frame detached via `SubWindow::detach()` with float-outside off, moved/resized: remembered `controller_rack` place equals the window's geometry. Hiding then moving must not overwrite. Without the fix: `!place.isEmpty()` FALSE. |
+| Failure (live): detached tool never remembered/restored | `aDetachedToolWindowIsRemembered` (`ShellSecondScreenTest.cpp`) | Real rack frame detached via `SubWindow::detach()` with float-outside off, moved/resized: remembered `controller_rack` place equals the window's geometry; hiding then moving must not overwrite; reattach, move elsewhere in the frame, detach again: window restored at the saved geometry (`fitted` to its screen). Without the full fix: `!place.isEmpty()` FALSE. With save-but-no-restore (round 1): restoration QCOMPARE fails (landed at the MDI spot). |
 | Failure (finding's case): wrapper-hosted tool | `aToolInAWindowWrapperIsRemembered` | Real rack remembered, reparented into a fresh `Qt::Window` wrapper (frame link dropped via `setWidget(nullptr)` so `floatOut()` cannot re-promote it — measured this session), wrapper moved: remembered place equals the wrapper's geometry. Without the fix: `!place.isEmpty()` FALSE. |
 | Normal path (unchanged) | existing `hidingAFloatingEditorTakesItsWindowFrameWithIt`, `aToolWindowOnARemovedMonitorOpensOnTheNearestScreen`, `aWindowThatIsNoToolFloatsAsBefore` | toggle/float/restore behaviour byte-identical; still pass. |
 | Exhaustion | — | no counter/queue/budget added; one watcher per content by dedup (asserted in the wrapper test: watcher is a direct child of the content). |
@@ -96,17 +98,32 @@ after the move). No sleeps: moves/resizes deliver synchronous Move/Resize events
 | Audio thread | not involved | GUI-thread event filter only; no allocation/lock/wait/log in any realtime path. |
 | Platforms | product change | `QPointer`, `QWidget::window()`, `QEvent::ParentChange` are Qt 5.15 + MSVC safe; no Qt-6-only API. The test fixture needs the offscreen two-screen config, same prerequisite as the existing target. |
 
-Screenshot proof (src/gui change): both tests capture through the product's own
-`window.screenshot` (`window=active`) when `ZENE_GUI_PROOF_DIR` is set, the window activated first so
-the shot shows the driven tool window: `detached-rack.png` and `wrapped-rack.png` in the log folder
-(shown: the Controller Rack window — scroll area over the Add button — as its own top-level window).
-Command: `cd build/tests && QT_QPA_PLATFORM="offscreen:configfile=<shots>/screens.json"
-ZENE_GUI_PROOF_DIR=<shots> ./ShellSecondScreenTest aDetachedToolWindowIsRemembered
-aToolInAWindowWrapperIsRemembered` EXIT=0 (`test-25-shots.log`); sha256 in `proof.json`.
+Screenshot proof (src/gui change), revised per round-2 review (window-only crops proved nothing):
+when `ZENE_GUI_PROOF_DIR` is set, each test captures the whole two-screen desktop (`desktopImage`,
+the grab the float-out evidence already uses) right after its geometry assertions, plus the product's
+own `window.screenshot` (`window=active`) of the driven window. Opened and checked this session:
+`detached-rack.png` shows the rack at its saved place on the left screen; `redetached-rack.png` shows
+it restored at the same saved place after reattach+detach-again; `wrapped-rack.png` shows it inside
+the moved wrapper. Command: `cd build/tests &&
+QT_QPA_PLATFORM="offscreen:configfile=<shots>/screens.json" ZENE_GUI_PROOF_DIR=<shots>
+./ShellSecondScreenTest aDetachedToolWindowIsRemembered aToolInAWindowWrapperIsRemembered` EXIT=0
+(`test-5-shots.log`, r2 logs); sha256 in `proof.json`.
+
+## Round 2 (reviewer send-back)
+
+- **[not-fixed] restore on detach**: `detach()` derived its position from the current frame
+  (`SubWindow.cpp:359`) and moved there (`:372`) without `placeRemembered()`. Fixed: restore via
+  `placeRemembered()` first, MDI fallback when no place is saved, then `remember()` — the
+  `floatOut()` order. Round-1-only RED (save, no restore): restoration assertion landed at
+  `QRect(32,32 …)` vs saved `QRect(900,122 …)`, EXIT=1 (`test-3-norestore-red.log`, r2 logs).
+- **[test-proves-nothing] screenshots**: replaced window-only crops with whole-desktop grabs taken
+  beside the geometry assertions (saved place, restored place, wrapper move), each paired with the
+  product's `window.screenshot` of the driven window. Opened and checked (see above).
 
 ## Commands (EXIT codes from this session's logs)
 
-`<L>` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-430.r1/logs`.
+`<L>` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-430.r1/logs` (round 1);
+`<L2>` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-430.r2/logs` (round 2).
 
 | Step | Command | EXIT |
 | --- | --- | --- |
@@ -132,6 +149,14 @@ aToolInAWindowWrapperIsRemembered` EXIT=0 (`test-25-shots.log`); sha256 in `proo
 | Gates (first, MainWindowTest home) | `feature_check.py <wt> > <L>/gates-1.log` | **1** (file-length NEW: MainWindowTest.cpp 598) |
 | Gates (after move) | `feature_check.py <wt> > <L>/gates-2.log` | 0 (8/8 PASS) |
 | Gates (final, after upstream entry) | `feature_check.py <wt> > <L>/gates-3.log` | 0 (8/8 PASS) |
+| **Round 2** GREEN (restore added) | build + two tests `> <L2>/test-1-green.log` | 0 |
+| Round 2 4b: full product patch saved/reverse-applied | `git diff c0482f9ec4 -- <3 product files> > <L2>/fix.patch` / `git apply -R` / rebuild | 0 / 0 / 0 |
+| Round 2 RED without fix | two tests `> <L2>/test-2-reverted-red.log` | **2** |
+| Round 2 RED with save-but-no-restore (round-1 detach) | restore line removed, rebuild, detach test `> <L2>/test-3-norestore-red.log` | **1** (restoration QCOMPARE) |
+| Round 2 GREEN restored | reapply + rebuild `zene`/tests + two tests `> <L2>/test-4-green2.log` | 0 |
+| Round 2 screenshot run (desktop grabs) | `<L2>/test-5-shots.log` | 0 |
+| Round 2 families | `ctest -R "MainWindowTest|ShellHomesTest|ShellSecondScreenTest" > <L2>/test-6-families.log` | 0 (3/3 Passed) |
+| Round 2 gates | `feature_check.py <wt> > <L2>/gates-1.log` | 0 (8/8 PASS) |
 
 ## Self-check
 
@@ -144,12 +169,14 @@ aToolInAWindowWrapperIsRemembered` EXIT=0 (`test-25-shots.log`); sha256 in `proo
   for two of the three ways a tool becomes a window.
 - **Deterministic regression, fails without / passes with**: both tests RED EXIT=2 without the product
   patch, GREEN EXIT=0 with it, proven twice (first home `test-18/19`, final home `test-22/23`) via
-  `git apply -R` / `git apply` of `<L>/fix.patch`. No sleeps, no wall clock: synchronous
+  `git apply -R` / `git apply` of `<L>/fix.patch`; round 2 repeats it (`<L2>/test-2` EXIT=2,
+  `<L2>/test-4` EXIT=0) plus the save-but-no-restore RED (`<L2>/test-3` EXIT=1) proving the new
+  restoration assertion catches the round-1 gap. No sleeps, no wall clock: synchronous
   `move()`/`resize()` events, `processEvents()` only.
 - **Fix at the cause, siblings consistent**: watcher follows `window()` (`ToolWindowMemory.cpp`),
-  `detach()` remembers (same order as `floatOut()`); checked `floatOut`, `attach`, `ShellFloating`,
-  `placeRemembered`, `store` format — table above. No new public function, no new file, no control
-  command.
+  `detach()` restores then remembers (same order as `floatOut()`, MDI fallback preserved); checked
+  `floatOut`, `attach`, `ShellFloating`, `placeRemembered`, `store` format — table above. No new
+  public function, no new file, no control command.
 - **No collateral damage**: saved `ui/tools.geometry` format unchanged; old places load and fit as
   before (`aToolWindowOnARemovedMonitorOpensOnTheNearestScreen` passes); non-tool windows still get
   no watcher (`aWindowThatIsNoToolFloatsAsBefore` passes); hidden/maximised windows still not stored
@@ -172,6 +199,6 @@ aToolInAWindowWrapperIsRemembered` EXIT=0 (`test-25-shots.log`); sha256 in `proo
   wrapper-hosting of a tool lands (the `ShellFloating` pattern applied to tools), restore should
   place the wrapper (`content->window()`) instead. Noted, not fixed here — out of this finding's
   scope, and changing restore without a caller would alter behaviour for no live path.
-- `SubWindow::detach()` restores no remembered place (it reopens at the MDI position) while
-  `floatOut()` does. With `remember()` now installed there, the *next* float-out restores the
-  detached place; making `detach()` itself restore would be a behaviour change beyond this bug.
+- (Round 1 note, resolved in round 2: `detach()` restoring its saved place was deferred as beyond
+  scope; the reviewer sent it back as not-fixed, and `detach()` now restores via `placeRemembered()`
+  with the MDI-derived fallback, covered by the re-detach assertion.)

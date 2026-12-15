@@ -421,7 +421,8 @@ private slots:
 		QCOMPARE(place.value(QStringLiteral("y")).toInt(), taken.y());
 		QCOMPARE(place.value(QStringLiteral("width")).toInt(), taken.width());
 		QCOMPARE(place.value(QStringLiteral("height")).toInt(), taken.height());
-		shootTool(QStringLiteral("detached-rack.png"), rack);
+		// Evidence beside the assertions: the whole desktop, so the rack's saved position is visible.
+		shootDesktop(QStringLiteral("detached-rack.png"));
 
 		// Hiding must not store: a hidden window's geometry is not a place to come back to.
 		rack->hide();
@@ -431,7 +432,28 @@ private slots:
 		QCOMPARE(afterHide.value(QStringLiteral("x")).toInt(), taken.x());
 		QCOMPARE(afterHide.value(QStringLiteral("y")).toInt(), taken.y());
 
-		// Reattach and leave the rack hidden: the next test starts from a clean frame.
+		// Re-detaching must restore the saved place (new-p10-430 round 2): reattach, move the rack
+		// somewhere else inside the frame so the MDI-derived spot differs, detach again, and the
+		// window must come back at the saved geometry - fitted, exactly as floatOut restores it.
+		frame->attach();
+		QCoreApplication::processEvents();
+		QVERIFY(!rack->isWindow());
+		rack->move(QPoint(30, 30));
+		QCoreApplication::processEvents();
+		frame->detach();
+		QCoreApplication::processEvents();
+		QVERIFY2(rack->isWindow(), "the second detach() did not promote the rack again");
+		rack->show();
+		QCoreApplication::processEvents();
+		QTRY_VERIFY(rack->isWindow() && rack->isVisible());
+		const QRect savedRect(place.value(QStringLiteral("x")).toInt(), place.value(QStringLiteral("y")).toInt(),
+			place.value(QStringLiteral("width")).toInt(), place.value(QStringLiteral("height")).toInt());
+		const QScreen* savedScreen = m_oneScreen->name() == place.value(QStringLiteral("screen")).toString()
+			? m_oneScreen : m_twoScreen;
+		QCOMPARE(rack->geometry(), toolwindows::fitted(savedRect, roomOn(savedScreen)));
+		shootDesktop(QStringLiteral("redetached-rack.png"));
+
+		// Leave the rack hidden: the next test starts from a clean frame.
 		frame->attach();
 		rack->hide();
 		frame->hide();
@@ -503,7 +525,7 @@ private slots:
 		QCOMPARE(place.value(QStringLiteral("y")).toInt(), taken.y());
 		QCOMPARE(place.value(QStringLiteral("width")).toInt(), taken.width());
 		QCOMPARE(place.value(QStringLiteral("height")).toInt(), taken.height());
-		shootTool(QStringLiteral("wrapped-rack.png"), wrapper);
+		shootDesktop(QStringLiteral("wrapped-rack.png"));
 
 		// Clean up: hide and destroy the wrapper, put the rack back in its frame, and hide it.
 		wrapper->hide();
@@ -528,20 +550,25 @@ private:
 		QVERIFY2(desktopImage(m_twoScreen, desktop).save(path, "PNG"), qPrintable(path));
 	}
 
-	//! The tool window @a win as drawn, through the product's own window.screenshot, only when
-	//! $ZENE_GUI_PROOF_DIR names a folder (the GUI proof harness); a no-op otherwise. The window is
-	//! activated first so the shot shows the driven window, not the shell behind it.
-	void shootTool(const QString& name, QWidget* win)
+	//! The whole desktop (both screens as one picture, the same grab `desktopImage` makes), only when
+	//! $ZENE_GUI_PROOF_DIR names a folder; a no-op otherwise. A window-only crop cannot show where on
+	//! the desktop the tool window sits, which is the behaviour under test (new-p10-430 round 2), so the
+	//! capture keeps the desktop coordinates: taken right after the geometry assertions, it shows the
+	//! window at the saved place. The product's window.screenshot renders the main window only, so the
+	//! harness keeps the desktop grab the float-out evidence already uses.
+	void shootDesktop(const QString& name)
 	{
 		const QString dir = qEnvironmentVariable("ZENE_GUI_PROOF_DIR");
-		if (dir.isEmpty() || win == nullptr) { return; }
+		if (dir.isEmpty()) { return; }
 		QDir().mkpath(dir);
-		win->activateWindow();
-		QCoreApplication::processEvents();
 		const QString path = QDir(dir).filePath(name);
+		const QRect desktop = m_oneScreen->geometry().united(m_twoScreen->geometry());
+		QVERIFY2(desktopImage(m_twoScreen, desktop).save(path, "PNG"), qPrintable(path));
+		// Pair the picture with the product's own screenshot of the same driven window.
 		const lmms::ControlResult shot = lmms::ControlRegistry::instance()->invoke(
 			QStringLiteral("window.screenshot"),
-			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+			{{QStringLiteral("path"), QDir(dir).filePath(name.section(QLatin1Char('.'), 0, -2) + QStringLiteral("-window.png"))},
+			 {QStringLiteral("window"), QStringLiteral("active")}});
 		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
 	}
 
