@@ -482,3 +482,52 @@ void ArrangerTimelineTest::theChordLaneIsInTheAccessibleDescription() {
 	QCOMPARE(face->text(QAccessible::Description), description);
 	QVERIFY(run(QStringLiteral("arrangement.ruler_lanes"), {{QStringLiteral("chords"), true}}).ok);
 }
+void ArrangerTimelineTest::theDragPreviewLeavesNoStalePaintWhenItsAreaClears() {
+	QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("overlap"), QStringLiteral("trim")}}).ok);
+	clipAt(m_track, 0, 2 * Bar);
+	Clip* moved = clipAt(m_track, 4 * Bar, 2 * Bar);
+	QCoreApplication::processEvents();
+	moved->movePosition(TimePos(Bar));  // over 'under': the preview has an effect and a ghost
+	m_editor->realignTracks();
+	QCoreApplication::processEvents();
+	ClipView* view = viewOf(moved);
+	QVERIFY(view != nullptr);
+	auto* preview = m_editor->findChild<ArrangerEditPreview*>();
+	QVERIFY(preview != nullptr);
+
+	arrangement::SnapHit snap;
+	snap.start = Bar;
+	snap.line = 2 * Bar;
+	snap.kind = arrangement::SnapHit::Kind::ClipEdge;
+	ArrangerEditPreview::showDrag(view, 4 * Bar, snap);
+	QCOMPARE(preview->effectRects().size(), 1);
+	QVERIFY(!preview->ghostRect().isEmpty());
+
+	// The state with nothing to show, as layout() leaves it in empty time with the drag still on
+	// the clip it started on: no effects, no ghost (the clip is back where it began), no snap
+	// line, not refused. The overlay is a transparent child, so rendering that state onto the
+	// arranger's pixels may not change a single one of them - any fill or clear would repaint the
+	// arranger black (cluster new-p16-285), and any leftover wash would be a stale effect.
+	moved->movePosition(TimePos(8 * Bar));
+	m_editor->realignTracks();
+	QCoreApplication::processEvents();
+	ArrangerEditPreview::showDrag(view, 8 * Bar, arrangement::SnapHit{});
+	QVERIFY2(preview->effectRects().isEmpty(), "the preview kept an effect in empty time");
+	QVERIFY2(preview->ghostRect().isEmpty(), "the drag is back on its start clip, so no ghost may show");
+	QCOMPARE(preview->snapLineX(), -1);
+	QVERIFY(!preview->refused());
+
+	QImage underThePreview(preview->size(), QImage::Format_ARGB32_Premultiplied);
+	underThePreview.fill(QColor(0x12, 0x34, 0x56));
+	{
+		QPainter p(&underThePreview);
+		preview->render(&p);
+	}
+	int painted = 0;
+	for (int y = 0; y < underThePreview.height(); ++y)
+	{
+		for (int x = 0; x < underThePreview.width(); ++x) { painted += underThePreview.pixelColor(x, y) == QColor(0x12, 0x34, 0x56) ? 0 : 1; }
+	}
+	QVERIFY2(painted == 0, qPrintable(QStringLiteral("the empty drag preview painted over %1 pixels of the arranger").arg(painted)));
+	ArrangerEditPreview::endDrag(view);
+}

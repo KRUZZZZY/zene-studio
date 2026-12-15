@@ -341,6 +341,15 @@ private slots:
 
 	void theDragPreviewShowsWhatTheDropWillDo();
 
+	//! Cluster new-p16-286: the drag preview is a transparent child of the scroll viewport
+	//! (ArrangerEditPreview.cpp: WA_NoSystemBackground, WA_TransparentForMouseEvents, never
+	//! WA_OpaquePaintEvent), repainting it repaints the viewport under it - so when the drag leaves
+	//! an overlap, the old trim/crossfade wash and ghost are gone without any clear in paintEvent.
+	//! Measured backing-store frames: logs/probe-1-frames.log (mode=none clean, the finding's clear
+	//! paints black, WA_OpaquePaintEvent leaves the stale wash). This guard renders the real
+	//! overlay synchronously, so it needs no pointer, event loop or clock.
+	void theDragPreviewLeavesNoStalePaintWhenItsAreaClears();
+
 	void theDragPreviewDoesNotWrapAnEndNearTheTickLimit();
 
 	void aLockedClipWearsAPadlockAndStillSelects();
