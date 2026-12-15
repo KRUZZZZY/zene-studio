@@ -86,26 +86,21 @@ public:
 		m_eventCount = 0;
 		m_orderFloor = 0;
 		m_floorTime = 0;
-		m_pushFloor = 0;
-		// Positions, not frames: the drain takes events in push order, so at this drain's start the queue head
-		// is consumed(). Positions below m_lateFrom were queued before the previous period opened (anything the
-		// emitted cap left behind belongs to the previous period and keeps its offset); positions in
-		// [m_lateFrom, m_freshFrom) were pushed while that period was open, after its drain, so they missed it
-		// and are retimed to this period's first frame; positions at or above m_freshFrom were pushed after it
-		// closed and keep their offset. The carry-over count comes first in push order, so the late window is
-		// offset by it.
-		const std::uint64_t drainedAtOpen = m_queue.enqueued();
-		const std::uint64_t consumedAtOpen = m_queue.consumed();
-		const std::uint64_t carryOver = m_lateFrom > consumedAtOpen ? m_lateFrom - consumedAtOpen : 0;
-		const std::uint64_t lateFrom = std::max(m_lateFrom, consumedAtOpen);
-		const std::uint64_t lateCount = m_freshFrom > lateFrom ? m_freshFrom - lateFrom : 0;
+		// The drain takes events in push order, so the positions below m_periodStart are exactly the events that
+		// were queued before the previous period's callback returned: they missed their own period's drain -
+		// pushed while that period was open, or left behind by its emitted cap - and they are retimed to this
+		// period's first frame. Every event an earlier drain missed, by either route, stages at frame 0, so the
+		// staged times never decrease: the late events lead the list in push order and the events queued for
+		// this period keep the offset the caller gave, sorted after them. The events queued for this period keep
+		// the offset the caller gave.
+		const std::uint64_t periodStart = m_periodStart;
+		const std::uint64_t nextPosition = m_queue.consumed();
+		const std::uint64_t lateCount = periodStart > nextPosition ? periodStart - nextPosition : 0;
 		std::uint64_t popped = 0;
 		drainMidi(m_queue, m_overflow, Capacity,
-			[this, &popped, carryOver, lateCount](const HandoffMidiEvent& queued) -> bool
+			[this, &popped, lateCount](const HandoffMidiEvent& queued) -> bool
 			{
-				const std::uint64_t index = popped++;
-				const bool late = index >= carryOver && index < carryOver + lateCount;
-				m_pushFloor = m_eventCount;
+				const bool late = popped++ < lateCount;
 				stageInTimeOrder(queued, late);
 				return true;
 			},
@@ -118,11 +113,10 @@ public:
 
 		process(m_events.data(), static_cast<std::uint32_t>(m_eventCount));
 		m_eventCount = 0;
-		// Record this period's window for the next drain: everything queued before it opened is its own
-		// (m_lateFrom, sampled before the drain), and everything pushed while it was open missed it
-		// (m_freshFrom, sampled after the callback returns, so a push from inside the callback counts).
-		m_lateFrom = drainedAtOpen;
-		m_freshFrom = m_queue.enqueued();
+		// Every push from here on belongs to the period whose drain comes next, so it keeps its offset for that
+		// drain. Sampling after the callback returns is what makes a push from inside the open period - and an
+		// event the emitted cap carries over - count as missed in the next drain.
+		m_periodStart = m_queue.enqueued();
 	}
 
 private:
@@ -151,27 +145,19 @@ private:
 	}
 
 	//! Inserts one queued event so the staged times never decrease; equal times keep their drain order.
-	/*! cluster new-p14-428: Carla's plug-in hosts walk the array in order and play an event whose time is before
-	 *  the previous one late, at the previous one's time. Events from concurrent callers arrive in enqueue order,
-	 *  so they are ordered here (insertion sort: bounded by Capacity, in place, nothing allocated). An event never
-	 *  moves ahead of the latest cut: it was queued after that cut's refusal, so the cut must not end its note;
-	 *  an earlier offset is raised to the cut's time instead.
-	 *  cluster new-p14-429: a late event (queued before the previous period's callback returned) is retimed to
-	 *  frame 0 by stageMidiEvent(), but it is still queued ahead of this period's events, so it must not move
-	 *  behind them: retimed to 0 it would otherwise sort to the front, ahead of a fresh offset-0 event queued
-	 *  after it. The insertion therefore stops at the position the drain has reached, which keeps the late
-	 *  events at the head of the list in push order. */
+	/*! Carla's plug-in hosts walk the array in order and play an event whose time is before the previous one
+	 *  late, at the previous one's time. Events from concurrent callers arrive in enqueue order, so they are
+	 *  ordered here (insertion sort: bounded by Capacity, in place, nothing allocated). An event never moves
+	 *  ahead of the latest cut: it was queued after that cut's refusal, so the cut must not end its note; an
+	 *  earlier offset is raised to the cut's time instead. A late event (one that missed its period's drain)
+	 *  stages at frame 0. */
 	void stageInTimeOrder(const HandoffMidiEvent& queued, bool late = false) noexcept
 	{
 		NativeMidiEvent native;
 		if (!stageMidiEvent(queued, native, late)) { return; }
 		native.time = std::max(native.time, m_floorTime);
-		// An event never moves ahead of the latest cut, and a late event never moves ahead of an event that was
-		// queued (and staged) before it: m_pushFloor is the staged count this drain had reached when the event
-		// was popped, which is exactly the boundary the late events occupy.
-		const std::size_t floor = std::max(m_orderFloor, late ? m_pushFloor : std::size_t{0});
 		std::size_t position = m_eventCount;
-		while (position > floor && m_events[position - 1].time > native.time)
+		while (position > m_orderFloor && m_events[position - 1].time > native.time)
 		{
 			m_events[position] = m_events[position - 1];
 			--position;
@@ -194,9 +180,6 @@ private:
 		if (!stageMidiEvent(allNotesOff, m_events[m_eventCount])) { return; }
 		++m_eventCount;
 		m_orderFloor = m_eventCount;
-		// A cut advances the staged count for everyone, late events included: it already follows every event
-		// staged so far, and those events were queued before the refusal the cut stands in for.
-		m_pushFloor = m_eventCount;
 		m_floorTime = allNotesOff.offset;
 	}
 
@@ -208,14 +191,8 @@ private:
 	std::size_t m_orderFloor = 0;
 	//! Time of the latest cut of this period; later events are not staged before it.
 	std::uint32_t m_floorTime = 0;
-	//! Queue positions queued before the previous period opened (render thread only): at or above m_lateFrom
-	//! and below m_freshFrom a pushed event missed that period's drain.
-	std::uint64_t m_lateFrom = 0;
-	//! Queue position first pushed after the previous period closed (render thread only).
-	std::uint64_t m_freshFrom = 0;
-	//! Staged count at the moment the drain popped the current event. A late event is inserted no higher than
-	//! this, so retiming it to frame 0 cannot move it ahead of an event queued and staged before it.
-	std::size_t m_pushFloor = 0;
+	//! First queue position of the period whose drain has not run yet (render thread only).
+	std::uint64_t m_periodStart = 0;
 };
 
 } // namespace lmms

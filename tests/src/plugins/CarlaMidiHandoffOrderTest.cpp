@@ -186,6 +186,71 @@ private slots:
 		QCOMPARE(lmms::test::tlFreeCount, std::uint64_t{0});
 	}
 
+	//! cluster new-p14-429 (round 2): a capacity carry-over (the emitted cap leaves a positive-offset event
+	//! queued) followed by an event enqueued while the next period is open. The carried-over event missed its
+	//! own period's drain like any other, so it is retimed to frame 0; the late event joins it at frame 0 in
+	//! push order, ahead of a fresh event - the plug-in must never see decreasing times.
+	void carriedOverEventAndLateEventKeepTimeOrder()
+	{
+		lmms::CarlaMidiHandoff<4> handoff;
+		std::array<NativeMidiEvent, 8> seen{};
+
+		// Period 1: the queue fills and channel 0 is refused; its cut stays pending behind the emitted cap.
+		for (int i = 0; i < 4; ++i) { QVERIFY(handoff.enqueue(noteOn(0, 40 + i), 1 + i)); }
+		QVERIFY(!handoff.enqueue(noteOff(0, 40), 5));
+		QCOMPARE(runPeriodWithLateEnqueue(handoff, seen.data(), lmms::MidiEvent(lmms::MidiMetaEvent), 0), std::uint32_t{4});
+
+		// Period 2: the channel 0 cut leads and three events follow; H (offset 20) is carried over by the cap.
+		// A late event is enqueued from inside this period's process callback.
+		QVERIFY(handoff.enqueue(noteOn(1, 50), 9));
+		QVERIFY(handoff.enqueue(noteOn(1, 51), 8));
+		QVERIFY(handoff.enqueue(noteOn(1, 52), 7));
+		QVERIFY(handoff.enqueue(noteOn(1, 60), 20));
+		const std::uint32_t secondCount = runPeriodWithLateEnqueue(handoff, seen.data(), noteOn(1, 62), 3);
+		QCOMPARE(secondCount, std::uint32_t{4});
+		QVERIFY(handoff.enqueue(noteOn(1, 63), 6));
+
+		// Period 3: H (carried over) and the late event both missed period 2, so both sit at frame 0 in push
+		// order, ahead of the fresh event.
+		const std::uint32_t thirdCount = runPeriodWithLateEnqueue(handoff, seen.data(), lmms::MidiEvent(lmms::MidiMetaEvent), 0);
+		QCOMPARE(thirdCount, std::uint32_t{3});
+		verifyNonDecreasingTimes(Events(seen.begin(), seen.begin() + thirdCount));
+		verifyEvent(seen[0], lmms::MidiNoteOn, 60, 0);
+		verifyEvent(seen[1], lmms::MidiNoteOn, 62, 0);
+		verifyEvent(seen[2], lmms::MidiNoteOn, 63, 6);
+	}
+
+	//! Variant with a second channel's cut pending in the carry-over period: H, then the cut, then the late
+	//! event - all at frame 0, in that order (the cut follows the events queued before its refusal).
+	void carriedOverEventCutAndLateEventKeepTimeOrder()
+	{
+		lmms::CarlaMidiHandoff<4> handoff;
+		std::array<NativeMidiEvent, 8> seen{};
+
+		// Period 1 fills and refuses channel 0; its cut is pending.
+		for (int i = 0; i < 4; ++i) { QVERIFY(handoff.enqueue(noteOn(0, 40 + i), 1 + i)); }
+		QVERIFY(!handoff.enqueue(noteOff(0, 40), 5));
+		QCOMPARE(runPeriodWithLateEnqueue(handoff, seen.data(), lmms::MidiEvent(lmms::MidiMetaEvent), 0), std::uint32_t{4});
+
+		// Period 2: cut 0 leads, three events follow, H is carried over; channel 1 is then refused (its cut
+		// pending). A late event is enqueued from inside the callback.
+		QVERIFY(handoff.enqueue(noteOn(1, 50), 9));
+		QVERIFY(handoff.enqueue(noteOn(1, 51), 8));
+		QVERIFY(handoff.enqueue(noteOn(1, 52), 7));
+		QVERIFY(handoff.enqueue(noteOn(1, 60), 20));
+		QVERIFY(!handoff.enqueue(noteOff(1, 60), 25));
+		const std::uint32_t secondCount = runPeriodWithLateEnqueue(handoff, seen.data(), noteOn(1, 62), 3);
+		QCOMPARE(secondCount, std::uint32_t{4});
+
+		// Period 3: H@0, the channel 1 cut@0, then the late event@0.
+		const std::uint32_t thirdCount = runPeriodWithLateEnqueue(handoff, seen.data(), lmms::MidiEvent(lmms::MidiMetaEvent), 0);
+		QCOMPARE(thirdCount, std::uint32_t{3});
+		verifyNonDecreasingTimes(Events(seen.begin(), seen.begin() + thirdCount));
+		verifyEvent(seen[0], lmms::MidiNoteOn, 60, 0);
+		verifyCut(seen[1], 1, 0);
+		verifyEvent(seen[2], lmms::MidiNoteOn, 62, 0);
+	}
+
 	void cutStaysBetweenEventsQueuedAroundTheRefusal()
 	{
 		lmms::CarlaMidiHandoff<4> handoff;
@@ -209,15 +274,18 @@ private slots:
 		verifyEvent(second[3], lmms::MidiNoteOn, 50, 9);
 
 		// Period 3: event H (offset 20) was queued before the channel 1 refusal, I and J after it with lower offsets.
+		// H missed period 2's drain (the emitted cap carried it over), so its frame 20 names a buffer that was
+		// already rendered: it is retimed to frame 0 of this period, the cut follows it at frame 0, and I (2) and
+		// J (1) keep their offsets, sorted. The old H@20/cut@20/I,J@20 pin encoded that stale offset.
 		QVERIFY(handoff.enqueue(noteOn(1, 64), 2));
 		QVERIFY(handoff.enqueue(noteOn(1, 65), 1));
 		const Events third = runPeriod(handoff);
 		QCOMPARE(third.size(), std::size_t{4});
 		verifyNonDecreasingTimes(third);
-		verifyEvent(third[0], lmms::MidiNoteOn, 60, 20);
-		verifyCut(third[1], 1, 20);
-		verifyEvent(third[2], lmms::MidiNoteOn, 64, 20);
-		verifyEvent(third[3], lmms::MidiNoteOn, 65, 20);
+		verifyEvent(third[0], lmms::MidiNoteOn, 60, 0);
+		verifyCut(third[1], 1, 0);
+		verifyEvent(third[2], lmms::MidiNoteOn, 65, 1);
+		verifyEvent(third[3], lmms::MidiNoteOn, 64, 2);
 	}
 };
 
