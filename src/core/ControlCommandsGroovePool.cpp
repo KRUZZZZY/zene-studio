@@ -37,6 +37,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -58,17 +59,29 @@ namespace
 
 /*! A step field as an int for GrooveTemplate::setStep to judge, clamped first: casting
  *  a double outside int's range is undefined, and anything this far out is refused by
- *  setStep either way (a timing offset is at most half a slot, a velocity 0..MaxVolume). */
-int clampedStepField(const QJsonObject& entry, const QString& key, double fallback)
+ *  setStep either way (a timing offset is at most half a slot, a velocity 0..MaxVolume).
+ *  Returns false WITHOUT touching \a out when the field is present but not whole:
+ *  the steps schema declares these fields integers, so the registry refuses a
+ *  fraction before this runs - this is the defense-in-depth half of the same rule,
+ *  so a direct/inverse call that bypasses validation cannot truncate 1.8 into slot 1. */
+bool clampedStepField(const QJsonObject& entry, const QString& key, double fallback, int* out)
 {
-	return static_cast<int>(std::clamp(entry.value(key).toDouble(fallback), -1.0e6, 1.0e6));
+	const double value = entry.value(key).toDouble(fallback);
+	if (std::floor(value) != value)
+	{
+		*out = 0;
+		return false;
+	}
+	*out = static_cast<int>(std::clamp(value, -1.0e6, 1.0e6));
+	return true;
 }
 
 /*! The steps of a groove.set as the engine's own value type sees them.
  *
  *  A slot that is out of range, or a timing offset past half the slot width, is
  *  refused - and the whole call is refused with it, before anything is written,
- *  so a malformed step list cannot leave a half-written groove behind.
+ *  so a malformed step list cannot leave a half-written groove behind. A present
+ *  but fractional slot/timing/velocity is refused the same way (never truncated).
  */
 bool readStepList(const QJsonArray& steps, GrooveTemplate* out, ControlResult* error)
 {
@@ -84,10 +97,21 @@ bool readStepList(const QJsonArray& steps, GrooveTemplate* out, ControlResult* e
 		}
 		const QJsonObject entry = value.toObject();
 		GrooveStep step;
-		step.timing = clampedStepField(entry, QStringLiteral("timing"), 0.0);
-		step.velocity = clampedStepField(entry, QStringLiteral("velocity"), 0.0);
+		int slotInt = -1;
+		const bool whole = clampedStepField(entry, QStringLiteral("timing"), 0.0, &step.timing)
+			&& clampedStepField(entry, QStringLiteral("velocity"), 0.0, &step.velocity)
+			&& clampedStepField(entry, QStringLiteral("slot"), -1.0, &slotInt);
+		if (!whole)
+		{
+			*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("every entry of 'steps' is an object of the form "
+					"{\"slot\": <integer>, \"timing\": <integer ticks>, "
+					"\"velocity\": <integer offset>}: a fractional slot, timing or "
+					"velocity is refused, not truncated"));
+			return false;
+		}
 		const double slot = entry.value(QStringLiteral("slot")).toDouble(-1.0);
-		if (!out->setStep(clampedStepField(entry, QStringLiteral("slot"), -1.0), step))
+		if (!out->setStep(slotInt, step))
 		{
 			*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("slot %1 of '%2' is out of range or out of bounds: a slot is "

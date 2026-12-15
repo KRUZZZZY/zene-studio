@@ -30,6 +30,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -199,8 +200,20 @@ QJsonObject grooveStateSchema(QJsonObject extra)
 
 QJsonObject grooveStepsProperty()
 {
+	// slot/timing/velocity are declared integers (unbounded: the slot range,
+	// the half-slot timing bound and the -1 "no velocity opinion" sentinel are
+	// groove-specific and stay with GrooveTemplate::setStep) so the registry's
+	// pre-handler validation refuses a fractional value instead of the handler
+	// truncating it toward zero. The same schema is grooveDetailSchema()'s
+	// RESULT schema; grooveJson emits whole ints there, so it stays valid.
+	QJsonObject item{
+		{QStringLiteral("type"), QStringLiteral("object")},
+		{QStringLiteral("properties"),
+			QJsonObject{{QStringLiteral("slot"), integerProperty()},
+				{QStringLiteral("timing"), integerProperty()},
+				{QStringLiteral("velocity"), integerProperty()}}}};
 	return QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
-		{QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}}};
+		{QStringLiteral("items"), item}};
 }
 
 
@@ -246,7 +259,8 @@ bool readTicks(const QJsonObject& args, const QString& key, tick_t minimum, tick
 {
 	const QJsonValue value = args.value(key);
 	const double number = value.toDouble(-1.0);
-	if (!value.isDouble() || number < static_cast<double>(minimum)
+	if (!value.isDouble() || std::floor(number) != number
+		|| number < static_cast<double>(minimum)
 		|| number > static_cast<double>(maximum))
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
