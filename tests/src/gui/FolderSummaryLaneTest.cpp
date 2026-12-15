@@ -499,6 +499,39 @@ private slots:
 		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
 	}
 
+	//! new-p17-57 (round 3): a later selected summary span dragged past zero while an EARLIER
+	//! ordinary arranger-selected clip sits above zero clamps the whole selection by that ordinary
+	//! clip. The outside clip is at 192 and the selected second span starts at 768; dragging six
+	//! bars left clamps at -192, landing the outside clip at 0 and the span at 576 in ONE undo step.
+	void aSelectedSpanDragClampsByAnEarlierOrdinarySelectedClip()
+	{
+		const Spans b = layoutOf(m_b);
+		Track* outside = Track::create(Track::Type::Sample, Engine::getSong());
+		clipAt(outside, 192, 192);
+		QCoreApplication::processEvents();
+		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
+		QTest::mouseClick(m_lane, Qt::LeftButton, Qt::NoModifier, m_lane->spanRect(m_lane->spans()[1]).center());
+		QCOMPARE(selectedCount(), 1);
+		SongEditor* editor = getGUI()->songEditor()->m_editor;
+		editor->selectAllClips(false);
+		for (ClipView* view : editor->findChildren<ClipView*>())
+		{
+			if (view->getClip()->getTrack() == outside) { view->setSelected(true); }
+		}
+		dragLaneSpan(1, -6);
+		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {576, 768}}));
+		QCOMPARE(layoutOf(m_b), b);
+		QCOMPARE(layoutOf(outside), (Spans{{0, 192}}));
+		saveLaneShot();
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(layoutOf(m_a), (Spans{{0, 192}, {768, 960}}));
+		QCOMPARE(layoutOf(m_b), b);
+		QCOMPARE(layoutOf(outside), (Spans{{192, 384}}));
+		editor->selectAllClips(false);
+		QVERIFY(run(QStringLiteral("track.remove"), {{QStringLiteral("track"), control::trackIdOf(outside)}}).ok);
+		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
+	}
+
 private:
 	static tick_t bar() { return TimePos::ticksPerBar(); }
 
