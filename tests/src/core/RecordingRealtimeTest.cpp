@@ -327,6 +327,60 @@ private slots:
 		QCOMPARE(asNumber(ring.read(nullptr, 1)), asNumber(0));
 	}
 
+	//! Cluster 5310 (port): available() sampled the write position before the
+	//! read position, so a producer+consumer step landing between the loads
+	//! (replayed here by the availableObserving seam) made the unsigned
+	//! subtraction wrap to a near-maximum count. After the step the ring is
+	//! empty, so the observed count must be 0, never a huge wrapped value.
+	void ringBufferAvailableDoesNotUnderflowBetweenItsLoads()
+	{
+		SampleFrameRingBuffer ring{64};
+		std::vector<SampleFrame> first;
+		std::vector<SampleFrame> more;
+		for (std::size_t i = 0; i < 10; ++i) { first.push_back(frameAt(i)); }
+		for (std::size_t i = 0; i < 10; ++i) { more.push_back(frameAt(10 + i)); }
+		QCOMPARE(asNumber(ring.writeBlock(first.data(), first.size())), asNumber(10));
+
+		std::vector<SampleFrame> scratch(20);
+		const auto observed = ring.availableObserving([&ring, &more, &scratch] {
+			ring.writeBlock(more.data(), more.size());
+			ring.read(scratch.data(), scratch.size());
+		});
+		QCOMPARE(asNumber(observed), asNumber(0));
+		QCOMPARE(asNumber(ring.available()), asNumber(0));
+
+		// Quiescent counts stay exact.
+		QCOMPARE(asNumber(ring.writeBlock(first.data(), 7)), asNumber(7));
+		QCOMPARE(asNumber(ring.available()), asNumber(7));
+		QCOMPARE(asNumber(ring.read(scratch.data(), 7)), asNumber(7));
+		QCOMPARE(asNumber(ring.available()), asNumber(0));
+	}
+
+	//! Cluster 5310 (port), several producer/consumer cycles between the loads:
+	//! the observed count must stay within the ring's capacity (and here the
+	//! hook leaves the ring drained, so it is exactly 0).
+	void ringBufferAvailableStaysWithinCapacityBetweenItsLoads()
+	{
+		SampleFrameRingBuffer ring{64};
+		std::vector<SampleFrame> first;
+		std::vector<SampleFrame> more;
+		for (std::size_t i = 0; i < 10; ++i) { first.push_back(frameAt(i)); }
+		for (std::size_t i = 0; i < 8; ++i) { more.push_back(frameAt(100 + i)); }
+		QCOMPARE(asNumber(ring.writeBlock(first.data(), first.size())), asNumber(10));
+
+		std::vector<SampleFrame> scratch(64);
+		const auto observed = ring.availableObserving([&ring, &more, &scratch] {
+			for (int cycle = 0; cycle < 5; ++cycle)
+			{
+				ring.writeBlock(more.data(), more.size());
+				ring.read(scratch.data(), scratch.size());
+			}
+		});
+		QVERIFY(observed <= ring.capacity());
+		QCOMPARE(asNumber(observed), asNumber(0));
+		QCOMPARE(asNumber(ring.available()), asNumber(0));
+	}
+
 	//! The producer/consumer contract pushInputFrames()/drainInputStage() rely on.
 	void ringBufferIsSpscUnderConcurrency()
 	{
