@@ -1,5 +1,6 @@
 /*
- * CarlaMidiHandoffOrderTest.cpp - cluster new-p14-428: Carla receives each period's MIDI in time order
+ * CarlaMidiHandoffOrderTest.cpp - cluster new-p14-428: Carla receives each period's MIDI in time order;
+ *                                   cluster new-p14-429: an event that misses its period's drain is retimed
  *
  * This file is part of LMMS - https://lmms.io
  *
@@ -25,6 +26,7 @@
 #include <vector>
 
 #include "CarlaMidiHandoff.h"
+#include "../core/AllocationProbe.h"
 
 namespace
 {
@@ -44,6 +46,23 @@ Events runPeriod(lmms::CarlaMidiHandoff<Capacity>& handoff)
 		seen.assign(events, events + count);
 	});
 	return seen;
+}
+
+//! Runs one period whose process callback enqueues @a late (at @a lateOffset) while the period is open:
+//! after the drain, before the callback returns. That is the missed-drain window the finding names.
+//! The capture is a fixed array, so no allocation of this test's own is counted while the probe is armed.
+template<std::size_t Capacity>
+std::uint32_t runPeriodWithLateEnqueue(lmms::CarlaMidiHandoff<Capacity>& handoff, NativeMidiEvent* seen,
+	const lmms::MidiEvent& late, std::uint32_t lateOffset)
+{
+	std::uint32_t count = 0;
+	handoff.processPeriod([&](const NativeMidiEvent* events, std::uint32_t n)
+	{
+		count = n;
+		for (std::uint32_t i = 0; i < n; ++i) { seen[i] = events[i]; }
+		if (late.type() != lmms::MidiMetaEvent) { QVERIFY(handoff.enqueue(late, lateOffset)); }
+	});
+	return count;
 }
 
 //! The plug-in must never see an event earlier than one before it.
@@ -104,6 +123,67 @@ private slots:
 		verifyEvent(seen[0], lmms::MidiNoteOn, 62, 3);
 		verifyEvent(seen[1], lmms::MidiNoteOn, 60, 8);
 		verifyEvent(seen[2], lmms::MidiNoteOff, 60, 8);
+	}
+
+	//! cluster new-p14-429: an event produced while the period is open (after drainMidi() returned) misses
+	//! its period's drain. Its offset names a frame of a buffer that is already rendered, so it must be
+	//! delivered at frame 0 of the period it does reach - while an event queued before the drain keeps
+	//! its own frame. The late producer is injected from inside the process callback (the exact window):
+	//! deterministic, one thread, no clock, no sleep, no race.
+	void lateMidiEventLandsAtTheStartOfThePeriodItReaches()
+	{
+		lmms::CarlaMidiHandoff<8> handoff;
+		std::array<NativeMidiEvent, 8> seen{};
+		// The probe stays armed across the handoff calls only; every QVERIFY/QCOMPARE below also allocates
+		// in its reporting, so each one runs disarmed and the recorded values are compared afterwards.
+		lmms::test::resetAllocationCount();
+		lmms::test::tlCountAllocations = true;
+
+		// An empty period first: the period whose drain comes next starts empty.
+		const std::uint32_t emptyCount = runPeriodWithLateEnqueue(handoff, seen.data(), lmms::MidiEvent(lmms::MidiMetaEvent), 0);
+		lmms::test::tlCountAllocations = false;
+		QCOMPARE(emptyCount, std::uint32_t{0});
+		lmms::test::tlCountAllocations = true;
+
+		// The note-on is queued before the drain, so frame 7 of this period is its frame. The note-off is
+		// queued while the period is open: after the drain, before the callback returns.
+		const bool onQueued = handoff.enqueue(noteOn(1, 60), 7);
+		const std::uint32_t firstCount = runPeriodWithLateEnqueue(handoff, seen.data(), noteOff(1, 60), 9);
+		const NativeMidiEvent firstEvent = seen[0];
+		lmms::test::tlCountAllocations = false;
+		QVERIFY(onQueued);
+		QCOMPARE(firstCount, std::uint32_t{1});
+		verifyEvent(firstEvent, lmms::MidiNoteOn, 60, 7);
+		lmms::test::tlCountAllocations = true;
+
+		// The note-off missed its own period, so it plays at the first frame of this one. Frame 9 belongs
+		// to a buffer that is already rendered: keeping it would be a period of latency at the wrong time.
+		const std::uint32_t secondCount = runPeriodWithLateEnqueue(handoff, seen.data(), lmms::MidiEvent(lmms::MidiMetaEvent), 0);
+		const NativeMidiEvent secondEvent = seen[0];
+		lmms::test::tlCountAllocations = false;
+		QCOMPARE(secondCount, std::uint32_t{1});
+		verifyEvent(secondEvent, lmms::MidiNoteOff, 60, 0);
+		lmms::test::tlCountAllocations = true;
+
+		// A late controller (11, from inside the open period) and, once the period has closed, a
+		// controller of the next period (5): only the missed-drain event is retimed.
+		const lmms::MidiEvent lateCc(lmms::MidiControlChange, 2, 7, 64);
+		const std::uint32_t thirdCount = runPeriodWithLateEnqueue(handoff, seen.data(), lateCc, 11);
+		const bool freshQueued = handoff.enqueue(lmms::MidiEvent(lmms::MidiControlChange, 2, 10, 20), 5);
+		const std::uint32_t fourthCount = runPeriodWithLateEnqueue(handoff, seen.data(), lmms::MidiEvent(lmms::MidiMetaEvent), 0);
+		const NativeMidiEvent lateEvent = seen[0];
+		const NativeMidiEvent freshEvent = seen[1];
+		lmms::test::tlCountAllocations = false;
+		QCOMPARE(thirdCount, std::uint32_t{0});
+		QVERIFY(freshQueued);
+		QCOMPARE(fourthCount, std::uint32_t{2});
+		QVERIFY(lateEvent.time <= freshEvent.time);
+		verifyEvent(lateEvent, lmms::MidiControlChange, 7, 0);
+		verifyEvent(freshEvent, lmms::MidiControlChange, 10, 5);
+
+		QCOMPARE(lmms::test::tlAllocationCount, std::uint64_t{0});
+		// The render path must not free either (cluster new-p10-389's probe covers both directions).
+		QCOMPARE(lmms::test::tlFreeCount, std::uint64_t{0});
 	}
 
 	void cutStaysBetweenEventsQueuedAroundTheRefusal()
