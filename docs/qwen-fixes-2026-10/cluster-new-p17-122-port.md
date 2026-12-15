@@ -86,7 +86,11 @@ The test itself drives the real `PeakIndicator`. `savePeakClickProof` (in the sa
 
 ## Self-check
 
-To be completed with the `submit_check.py` output (see below).
+- **Regression test fails without / passes with (ASK 1):** RED before the fix: `test-1-red.log` EXIT=8, `Actual "-inf" Expected "6.0"` at `MixerMeteringTest.cpp:1214`. GREEN with the fix: `test-2-green.log` EXIT=0, `Totals: 44 passed, 0 failed`. The 4b proof on the final test version, using the exact procedure (`git diff -- src/gui/widgets/PeakIndicator.cpp > logs/fix.patch`, `git apply -R`, rebuild, test → FAIL exit 8 in `test-7-4b-red.log`; `git apply`, rebuild, test → PASS exit 0 in `test-8-4b-green.log`) confirms the test catches the bug whichever way the product line goes. `submit_check.py` first run: `RESULT: PASS - submit` (commits on branch, clean tree, report present, tests changed, gates PASS).
+- **Deterministic (ASK 2):** the test injects `QMouseEvent`s with explicit `button()`/`buttons()` values (`RightButton` with `LeftButton|RightButton`, `MiddleButton` with `LeftButton|MiddleButton`, `LeftButton`, `RightButton` alone) and delivers them synchronously via `QApplication::sendEvent`. No timers, sleeps, wall-clock reads or threads are involved.
+- **At the cause, complete, siblings consistent (ASK 3):** the one-line change is in the handler the finding names. Checked with fff: the only press caller of `resetPeakToMinusInf()` is this handler; the only construction/connection site is `MixerChannelView.cpp:182-183`; the sibling label widget `src/gui/SendButtonIndicator.cpp:27` uses the same causal `button() == LeftButton` predicate and is now consistent. A search for `buttons()`-gated presses under `src/gui/widgets/` found no other instance; remaining `buttons()` uses are drag-state predicates in editors (correct as-is, unchanged).
+- **No collateral damage (ASK 4):** the change is GUI-event handling only — no saved format, project loading, undo or control-command surface is touched, and no limit/check was added, so no caller can be rejected by it. The plain left-click reset is asserted unchanged in the test; finite peaks read as before (existing cases in the same file, 44/44 pass). Nothing new allocates, locks, waits or logs on the audio thread (the handler is on the GUI thread and the diff adds no audio code).
+- **ALREADY-FIXED / FALSE-POSITIVE (ASK 5):** does not apply. Verdict is FIXED: the red runs above show the bug live on this branch before the change (`"-inf"` where `"6.0"` was expected).
 
 ## Other findings
 
