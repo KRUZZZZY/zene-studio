@@ -3420,6 +3420,13 @@ tests/src/plugins/Sf2PlayerFixture.h
 # of them has to follow the note's pitch; its own file because the realtime test is at the
 # file-length ratchet's limit.
 tests/src/plugins/Sf2PlayerNoteVoiceTest.cpp
+# cluster new-p10-397: the released-note note-off regression (BUG 17) - a note
+# that was released hands its note-off to the render stage once, so an
+# overlapping note of the same pitch keeps its voice.
+tests/src/plugins/Sf2PlayerNoteOffTest.cpp
+# cluster new-p10-397-port: the port report (ALREADY-FIXED) with the guard
+# evidence and red/green attestation for the regression above.
+docs/qwen-fixes-2026-10/cluster-new-p10-397-port.md
 tests/src/plugins/SlicerTWaveformTest.cpp
 # Q050-016 round 2: the MPE test consumer fixture and its probe interface are fork-NEW test
 # code (the playback test's readback surface). Named in both recipe copies above because
