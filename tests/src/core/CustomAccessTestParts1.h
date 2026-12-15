@@ -91,6 +91,21 @@ void CustomAccessTest::anIconIsSavedOnlyWhenSet() {
 	QVERIFY(TrackLooks::instance().icon(Engine::getSong()->tracks().back()->id()).isEmpty());
 	m_track = Engine::getSong()->tracks().back();
 }
+void CustomAccessTest::anEmptyIconRemovesTheChosenOne() {
+	const QString id = control::trackIdOf(m_track);
+	QVERIFY(run(QStringLiteral("track.set_icon"), {{QStringLiteral("track"), id},
+		{QStringLiteral("icon"), QStringLiteral("drums")}}).ok);
+	const ControlResult cleared = run(QStringLiteral("track.set_icon"),
+		{{QStringLiteral("track"), id}, {QStringLiteral("icon"), QString()}});
+	QVERIFY2(cleared.ok, qPrintable(cleared.errorMessage));
+	QCOMPARE(cleared.result.value(QStringLiteral("icon")).toString(), QString());
+	QVERIFY2(TrackLooks::instance().icon(m_track->id()).isEmpty(), "the empty icon did not remove the chosen one");
+	QVERIFY(overviewOf(m_track).value(QStringLiteral("icon")).toString().isEmpty());
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // one step back: the chosen icon returns
+	QCOMPARE(TrackLooks::instance().icon(m_track->id()), QStringLiteral("drums"));
+	QVERIFY(run(QStringLiteral("control.redo")).ok);
+	QVERIFY(TrackLooks::instance().icon(m_track->id()).isEmpty());
+}
 void CustomAccessTest::everyChannelReportsItsLoad() {
 	const ControlResult load = run(QStringLiteral("mixer.cpu_load"));
 	QVERIFY2(load.ok, qPrintable(load.errorMessage));
