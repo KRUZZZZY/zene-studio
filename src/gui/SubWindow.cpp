@@ -370,6 +370,11 @@ void SubWindow::detach()
 	if (shown) { widget()->show(); }
 
 	widget()->move(pos);
+	// A detached tool window opens where it was left, like a floated one (new-p10-430): detach()
+	// made the content its own top-level window without ever remembering it, so its moves were
+	// lost. The placement move above runs before remember(), so the restored spot is not stored
+	// as a user move (the same order floatOut uses).
+	toolwindows::remember(widget());
 }
 
 void SubWindow::floatOut()

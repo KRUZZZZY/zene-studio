@@ -61,8 +61,10 @@ LMMS_EXPORT QString keyOf(const QWidget* content);
 //! has no remembered place (the caller centres it then).
 LMMS_EXPORT bool placeRemembered(QWidget* content);
 
-//! From now on keep where tool window @a content is: each move or resize of the shown window is remembered. Once
-//! per window; nothing for a window that is no tool.
+//! From now on keep where tool window @a content is: each move or resize of the shown window is remembered. The
+//! watcher lives on the actual top-level window (@a content's window(), normally the content itself), so a tool
+//! hosted inside a window wrapper is remembered by its wrapper's geometry. Once per window; nothing for a window
+//! that is no tool.
 LMMS_EXPORT void remember(QWidget* content);
 
 //! Every remembered place: {editor: {screen, x, y, width, height}}.
