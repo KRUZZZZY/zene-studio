@@ -104,8 +104,21 @@ struct ProjectAssetScan
 	//! "mmp" (plain XML) or "mmpz" (the same XML, qCompress'd).
 	QString format;
 	QVector<ProjectAssetReference> references;
+	//! sha256 over the project's INLINE media, in document order, one line per
+	//! element ("<tag>\t<src>\t<sha256 of the inline text>\n"). Empty when the
+	//! project carries none, so a project without inline media digests exactly as
+	//! it did before that content entered the digest.
+	//!
+	//! It exists because inline media is in NO file: `<sampleclip src="">` names
+	//! no path (SampleClip::saveSettings writes `data` only then), so it is not a
+	//! reference and its bytes reached neither `references` nor digestOf(). Two
+	//! projects whose embedded samples differ - and whose embeddedCount is the
+	//! same 1 - therefore digested identically.
+	QString embeddedMediaSha256;
 	//! sha256 over the reference set in document order, one line per reference
-	//! ("<tag>\t<raw>\t<sha256|embedded|unhashed|missing>\n"). Two projects whose
+	//! ("<tag>\t<raw>\t<sha256|embedded|unhashed|missing>\n"), followed - only when
+	//! the project carries inline media - by one `embedded` line holding
+	//! `embeddedMediaSha256`. Two projects whose
 	//! media is byte-identical have the same digest whatever the projects are named.
 	//! "unhashed" is a reference that is on disk but not hashed (this verb hashes
 	//! nothing, and project.hash_assets leaves an over-cap file unhashed); it is
@@ -228,9 +241,11 @@ LMMS_EXPORT bool controlHashProjectAssets(const QString& projectPath, ProjectAss
  *  \a dryRun reports what would change and writes nothing.
  *
  *  The document is re-serialised with the product's own serialiser
- *  (QDomDocument::save(stream, 2)) and the `<!DOCTYPE ...>` line is dropped at
- *  the output boundary, exactly as DataFile::write drops it
- *  (src/core/DataFile.cpp:330-350). Unlike a project.save this does NOT rename
+ *  (QDomDocument::save(stream, 2)) after the document type declaration, if the
+ *  file has one, is left out by NODE (the other top-level nodes are copied into
+ *  a fresh document), so text that merely looks like `<!DOCTYPE` - inside a CDATA
+ *  section or comment - is never touched. (DataFile::write still drops it by
+ *  line, src/core/DataFile.cpp:842-860.) Unlike a project.save this does NOT rename
  *  the root element to `zene-project` and does NOT touch the creator
  *  attributes: a relink is not a save, and a legacy root that is renamed here
  *  would be a change the caller did not ask for.

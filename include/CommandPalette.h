@@ -37,6 +37,7 @@ class QLabel;
 class QLineEdit;
 class QMenuBar;
 class QPushButton;
+class QShowEvent;
 class QTreeWidget;
 
 namespace lmms::gui
@@ -67,8 +68,10 @@ struct PaletteEntry
 	bool irreversible = false;
 };
 /*! Every enabled, visible, non-separator action under @a bar, recursively, with its menu
- *  path. Menus that rebuild on show (View) are asked to rebuild first. */
-LMMS_EXPORT QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar);
+ *  path. Menus that rebuild on show (View) are asked to rebuild first. With @a includeDisabled the
+ *  greyed-out actions are listed too (the shortcut map: a key belongs to Redo while nothing can be
+ *  redone); the palette leaves them out, because it runs what it lists. */
+LMMS_EXPORT QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar, bool includeDisabled = false);
 
 /*! The registry's commands that take no required argument, declare no `requires`, and are
  *  not already one of @a menuEntries' declared commands. One with optional arguments is a form
@@ -91,13 +94,14 @@ LMMS_EXPORT QList<PaletteEntry> paletteMatches(const QList<PaletteEntry>& entrie
  *  shows (empty for an action, which shows its own result). */
 LMMS_EXPORT QString paletteActivate(const PaletteEntry& entry, QWidget* formParent = nullptr);
 
-//! Whether @a entry offers "Run with defaults": a form entry whose required arguments (if any)
-//! the shell selection fills.
+//! Whether @a entry offers "Run with defaults": a form entry whose required arguments (if any) the shell
+//! selection or the property's own declared default fills.
 LMMS_EXPORT bool paletteCanRunWithDefaults(const PaletteEntry& entry);
 
-/*! The SECONDARY action of a form entry: dispatch it with no argument but the required ones the
- *  selection fills, asking first when it cannot be undone. Refused, with what is missing, when the
- *  selection does not fill a required argument. Any other entry runs as paletteActivate does. */
+/*! The SECONDARY action of a form entry: dispatch it with no argument the person typed - the required ones the
+ *  selection fills and each property's declared default, the pair CommandForm::applyDefaults() starts the form
+ *  from - asking first when it cannot be undone. Refused, with what is missing, when neither fills a required
+ *  argument. Any other entry runs as paletteActivate does. */
 LMMS_EXPORT QString paletteRunWithDefaults(const PaletteEntry& entry, QWidget* parent = nullptr);
 
 /*! The palette window: a filter line over the list (name, where it lives, shortcut, and the
@@ -124,6 +128,10 @@ public:
 	QString detailText() const;
 
 protected:
+	//! The filter is the palette's one input, so it takes the keyboard as the palette opens: without this
+	//! the window has no focus widget and the keys typed at it reach the dialog, which ignores them, until
+	//! the person clicks the field (gui-1203 B19).
+	void showEvent(QShowEvent* event) override;
 	bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:

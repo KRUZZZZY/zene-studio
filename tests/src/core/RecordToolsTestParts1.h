@@ -102,6 +102,8 @@ void RecordToolsTest::aSlippedTakeKeepsItsSlipAcrossAnEdgeMove() {
 void RecordToolsTest::oneCompChoiceOnSeveralTracks() {
 	SampleTrack* kick = twoTakeTrack();
 	SampleTrack* snare = twoTakeTrack();
+	addTake(kick, 1, 0, 192);  // lane 1 must cover the whole range the group chooses it for
+	addTake(snare, 1, 0, 192);
 	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
 	QVERIFY(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
 		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 1}}).ok);
@@ -268,6 +270,8 @@ void RecordToolsTest::aMovedEdgeRecordsItsBeforeStateAndInverse() {
 void RecordToolsTest::aGroupedChoiceRecordsEveryTrackItWrote() {
 	SampleTrack* kick = twoTakeTrack();
 	SampleTrack* snare = twoTakeTrack();
+	addTake(kick, 1, 0, 192);  // lane 1 must cover the whole range the group chooses it for
+	addTake(snare, 1, 0, 192);
 	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
 	QVERIFY(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
 		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 1}}).ok);

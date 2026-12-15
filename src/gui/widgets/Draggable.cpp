@@ -56,6 +56,13 @@ QSize Draggable::sizeHint() const
 void Draggable::setPixmap(const QPixmap& pixmap)
 {
 	m_pixmap = pixmap;
+	// paintEvent draws the pixmap into rect(), so the rect follows it: a replacement of another size
+	// would otherwise be stretched into the old one and its centre would no longer be the value.
+	resize(m_pixmap.size());
+	// sizeHint() is the pixmap's size: a layout that owns the handle has to lay it out again.
+	updateGeometry();
+	// the handle is centred on the model value by its size, so the new one re-centres at once.
+	handleMovement();
 	update();
 }
 

@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <new>
@@ -56,6 +57,30 @@
 #include "Song.h"
 
 using namespace modtest;
+
+namespace
+{
+
+//! The project block a track route loads from (cluster new-p23-178): one named
+//! route whose 'track' is \a track, everything else well formed.
+QDomElement aTrackRouteDocument(QDomDocument& doc, const QString& track)
+{
+	QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+	doc.appendChild(root);
+	QDomElement block = doc.createElement(QStringLiteral("modulator"));
+	block.setAttribute(QStringLiteral("name"), QStringLiteral("Bound"));
+	block.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+	block.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+	QDomElement route = doc.createElement(QStringLiteral("route"));
+	route.setAttribute(QStringLiteral("parameter"), QStringLiteral("Gain"));
+	route.setAttribute(QStringLiteral("depth"), QStringLiteral("0.5"));
+	route.setAttribute(QStringLiteral("track"), track);
+	block.appendChild(route);
+	root.appendChild(block);
+	return root;
+}
+
+} // namespace
 
 
 class ModulationLayerTest : public QObject
@@ -675,6 +700,30 @@ private slots:
 		QCOMPARE(layer.modulatorCount(), 0);
 	}
 
+	//! Cluster new-p23-178: a named route whose 'track' is present and is not a
+	//! number is a corrupt block, not track 0. The checked intAttribute in
+	//! readRoute is what refuses it: an unchecked toInt() read "bad" as 0,
+	//! std::max(-1, 0) kept it, and the route silently followed track 0.
+	void aMalformedTrackAttributeIsRefused()
+	{
+		QDomDocument doc;
+		ModulationLayer layer;
+		QCOMPARE(layer.loadSettings(aTrackRouteDocument(doc, QStringLiteral("bad"))), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! The other side of that check: a numeric 'track' is kept exactly as
+	//! authored, so the checked parse never refuses a legitimate track route.
+	void aNumericTrackAttributeKeepsItsTrack()
+	{
+		QDomDocument doc;
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(aTrackRouteDocument(doc, QStringLiteral("3"))));
+		QCOMPARE(layer.modulatorCount(), 1);
+		QCOMPARE(layer.modulator(0)->routeCount(), 1);
+		QCOMPARE(layer.modulator(0)->routes.front().track, 3);
+	}
+
 	//! An absent route address keeps its documented default (channel, chain and
 	//! effect 0, track -1). A nameless route is ignored whatever its address says,
 	//! so the otherwise valid modulator still loads.
@@ -704,6 +753,70 @@ private slots:
 		QCOMPARE(layer.modulator(0)->routes.front().chain, 0);
 		QCOMPARE(layer.modulator(0)->routes.front().effect, 0);
 		QCOMPARE(layer.modulator(0)->routes.front().track, -1);
+	}
+
+	//! Cluster 5183: a trigger track that is present and is not a number is a
+	//! corrupt block. toInt() returned 0 for the text, and 0 is a REAL track id,
+	//! so a project carrying trigger="bad" loaded as a modulator that restarts on
+	//! track 0's notes (the publisher stamps every modulator whose trigger track
+	//! equals the track the note started on). Nobody authored that.
+	void aMalformedTriggerTrackIsRefused_data()
+	{
+		QTest::addColumn<QString>("text");
+		QTest::newRow("word") << QStringLiteral("bad");
+		QTest::newRow("fraction") << QStringLiteral("3.5");
+		QTest::newRow("overflow") << QStringLiteral("2147483648");
+	}
+
+	void aMalformedTriggerTrackIsRefused()
+	{
+		QFETCH(QString, text);
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement bad = doc.createElement(QStringLiteral("modulator"));
+		bad.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		bad.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+		bad.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		bad.setAttribute(QStringLiteral("trigger"), text);
+		root.appendChild(bad);
+		ModulationLayer layer;
+		QCOMPARE(layer.loadSettings(root), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! What the writer emits still loads: the track it names, track 0 when the
+	//! user picked track 0 (a real trigger, not a missing one), -1 when the
+	//! attribute is absent, and a negative value still meaning "no track".
+	void aTriggerTrackLoadsAsWritten()
+	{
+		struct Case
+		{
+			const char* name;
+			const char* trigger;  //!< nullptr: the attribute is absent
+			int expected;
+		};
+		const Case cases[] = {{"Follows", "7", 7}, {"TrackZero", "0", 0},
+			{"Free", nullptr, -1}, {"Negative", "-5", -1}};
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		for (const Case& one : cases)
+		{
+			QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), QString::fromLatin1(one.name));
+			modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			if (one.trigger != nullptr) { modulator.setAttribute(QStringLiteral("trigger"), QString::fromLatin1(one.trigger)); }
+			root.appendChild(modulator);
+		}
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(root));
+		QCOMPARE(layer.modulatorCount(), static_cast<int>(std::size(cases)));
+		for (std::size_t i = 0; i < std::size(cases); ++i)
+		{
+			QCOMPARE(layer.modulator(static_cast<int>(i))->source.triggerTrack, cases[i].expected);
+		}
 	}
 
 

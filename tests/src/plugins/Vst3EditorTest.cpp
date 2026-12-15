@@ -38,6 +38,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 
 #include "PluginWindowSystem.h"
 #include "Vst3Host.h"
@@ -69,6 +70,7 @@ private slots:
 	void testTheEditorEmbedsOnEveryWindowSystem();
 	void testAnEditorThatCannotEmbedIsRefusedByName();
 	void testTheDeviceScaleOnEveryWindowSystem();
+	void testAnUnusableScaleKeepsTheEditorsOwnSize();
 
 private:
 	HostedPlugin m_plugin;
@@ -300,6 +302,52 @@ void Vst3EditorTest::testTheDeviceScaleOnEveryWindowSystem()
 	}
 	m_plugin.setEditorScale(1.0);
 	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
+}
+
+/*! new-p10-444: a zoom the host cannot turn into a valid window size is no zoom at all. The view
+ *  here withholds IPlugViewContentScaleSupport, so the host computes the size itself (400 x the
+ *  zoom). An infinite zoom, a product past int's range and a product that rounds away must leave
+ *  the editor at its own 400 x 300; the host used to hand std::lround() an overflow and ask the view
+ *  for whatever it returned, which the fixture raised to its 100 x 80 minimum. The largest zoom the
+ *  device options allow (DeviceOptions::MaxEditorScale, 3) must still scale. */
+void Vst3EditorTest::testAnUnusableScaleKeepsTheEditorsOwnSize()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	qputenv("VST3_TEST_EDITOR_NO_CONTENT_SCALE", "1");
+	const double unusableScales[] = {
+		std::numeric_limits<double>::infinity(),
+		std::numeric_limits<double>::quiet_NaN(),
+		1e300,   // 400 x 1e300 is past int's range
+		1e-300,  // 400 x 1e-300 rounds to no pixel at all
+	};
+	for (const double scale : unusableScales)
+	{
+		m_plugin.setEditorScale(scale);
+		QString error;
+		QVERIFY2(m_plugin.openEditor(standInWindow, &error), qPrintable(error));
+		int width = 0;
+		int height = 0;
+		m_plugin.editorSize(&width, &height);
+		QVERIFY2(m_plugin.editorScaling() == EditorScaling::Unscaled,
+			qPrintable(QStringLiteral("zoom %1: the view was resized to %2x%3").arg(scale).arg(width).arg(height)));
+		QCOMPARE(width, 400);
+		QCOMPARE(height, 300);
+		m_plugin.closeEditor();
+	}
+
+	m_plugin.setEditorScale(3.0);
+	QString error;
+	QVERIFY2(m_plugin.openEditor(standInWindow, &error), qPrintable(error));
+	int width = 0;
+	int height = 0;
+	m_plugin.editorSize(&width, &height);
+	QCOMPARE(width, 1200);
+	QCOMPARE(height, 900);
+	QVERIFY(m_plugin.editorScaling() == EditorScaling::ByWindow);
+	m_plugin.closeEditor();
+	qunsetenv("VST3_TEST_EDITOR_NO_CONTENT_SCALE");
+	m_plugin.setEditorScale(1.0);
+	std::printf("VST3_EDITOR_SCALE_GUARD_EVIDENCE infinity, NaN, 1e300 and 1e-300 keep 400x300, zoom 3 -> 1200x900\n");
 }
 
 } // namespace lmms::vst3

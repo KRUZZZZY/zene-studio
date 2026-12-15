@@ -69,6 +69,7 @@ class StepRecorder : public QObject
 
 	private slots:
 	void removeNotesReleasedForTooLong();
+	void onMidiClipDestroyed(MidiClip* clip);
 
 	private:
 	void stepForwards();

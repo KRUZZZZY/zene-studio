@@ -63,6 +63,7 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "AudioPlugin.h"
+#include "AutomatableModel.h"
 #include "BasicFilters.h"
 #include "Engine.h"
 #include "LOMMControlDialog.h"
@@ -173,6 +174,21 @@ struct RestoreEngineRate
 	~RestoreEngineRate() { setEngineRate(engine, rate); }
 };
 
+//! Every control model the class owns, in the order it constructed them. This
+//! is what a caller of controlCount() enumerates: it visits the first
+//! controlCount() entries of this list and nothing beyond them.
+QList<lmms::AutomatableModel*> controlModelsOf(const lmms::LOMMControls& controls)
+{
+	return controls.findChildren<lmms::AutomatableModel*>(QString(), Qt::FindDirectChildrenOnly);
+}
+
+//! The name of the control LOMM declares last (the finding's
+//! `m_lowSideUpwardSuppressModel`), the one a short count drops.
+QString lastDeclaredControlName()
+{
+	return lmms::LOMMControls::tr("Suppress upward compression for side band");
+}
+
 } // namespace
 
 class LommSampleRateTest : public QObject
@@ -186,6 +202,8 @@ private slots:
 	void theRingsCarryNoOldRateAudioAcrossTheChange();
 	void theCursorStaysInsideTheGrownRingsWhenTheRateRises();
 	void processingDoesNotResizeTheRings();
+	void theReportedCountCoversEveryControlModel();
+	void theLastControlModelIsInsideTheReportedCount();
 };
 
 void LommSampleRateTest::initTestCase()
@@ -323,6 +341,36 @@ void LommSampleRateTest::processingDoesNotResizeTheRings()
 			++entry;
 		}
 	}
+}
+
+//! Cluster new-p10-228: LOMM declares 50 control models (39 FloatModel, 11
+//! BoolModel). `controlCount()` is the count a caller trusts when it walks the
+//! controls; it reported 49, so the last declared control was left out.
+void LommSampleRateTest::theReportedCountCoversEveryControlModel()
+{
+	lmms::LOMMControls controls(nullptr);
+	const QList<lmms::AutomatableModel*> models = controlModelsOf(controls);
+
+	QCOMPARE(static_cast<int>(models.size()), 50);
+	QCOMPARE(controls.controlCount(), static_cast<int>(models.size()));
+}
+
+//! The consequence of a short count: enumerating `controlCount()` controls
+//! stops before the last one the class declares.
+void LommSampleRateTest::theLastControlModelIsInsideTheReportedCount()
+{
+	lmms::LOMMControls controls(nullptr);
+	const QList<lmms::AutomatableModel*> models = controlModelsOf(controls);
+
+	int lastControl = -1;
+	for (int i = 0; i < static_cast<int>(models.size()); ++i)
+	{
+		if (models.at(i)->displayName() == lastDeclaredControlName()) { lastControl = i; }
+	}
+	QVERIFY2(lastControl >= 0, "the low-side upward-suppress control is not a model of LOMMControls");
+	QVERIFY2(lastControl < controls.controlCount(),
+		qPrintable(QStringLiteral("enumerating %1 controls stops before control %2 (%3)")
+			.arg(controls.controlCount()).arg(lastControl).arg(lastDeclaredControlName())));
 }
 
 QTEST_MAIN( LommSampleRateTest )

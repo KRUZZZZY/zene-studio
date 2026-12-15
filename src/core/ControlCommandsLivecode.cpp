@@ -150,7 +150,19 @@ bool loadScheduledSource(const QJsonObject& args, QString* source, ControlResult
 	// of the scheduler's SourceByteCap (plus a byte-order mark and one) a file decodes
 	// over the cap whatever it holds: setSchedule() refuses it as it would the whole
 	// file, and the whole file is never read into memory.
-	*source = QString::fromUtf8(file.read(3 * static_cast<qint64>(ScriptClock::SourceByteCap) + 4));
+	constexpr qint64 readWindow = 3 * static_cast<qint64>(ScriptClock::SourceByteCap) + 4;
+	const qint64 fileBytes = file.size();
+	if (fileBytes > readWindow)
+	{
+		// The read below would stop inside this file, so the size setSchedule() would
+		// refuse is the WINDOW's, not the source's: refusing here reports the file's
+		// own size instead of a truncated one, and still never reads it whole.
+		*failure = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("the Lua script at '%1' is %2 bytes; a scheduled script is capped at %3")
+				.arg(path).arg(fileBytes).arg(ScriptClock::SourceByteCap));
+		return false;
+	}
+	*source = QString::fromUtf8(file.read(readWindow));
 	return true;
 }
 
@@ -377,6 +389,8 @@ void registerLivecodeCommands(ControlRegistry& registry)
 			{QStringLiteral("next_beat_ticks"),
 				QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 			{QStringLiteral("count"), control::integerProperty(0, 0x7fffffff)},
+			{QStringLiteral("in_flight"), control::booleanProperty()},
+			{QStringLiteral("in_flight_id"), control::stringProperty()},
 			{QStringLiteral("schedules"), QJsonObject{{QStringLiteral("type"),
 				QStringLiteral("array")}}},
 			{QStringLiteral("counters"), QJsonObject{{QStringLiteral("type"),

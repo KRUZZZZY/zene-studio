@@ -127,6 +127,24 @@ void UpnpMapperFakeRouterTest::aDeviceThatIsNotAGatewayAndAnUnreadableDescriptio
 	}
 	QCOMPARE(m_router.count("AddPortMapping"), 0);
 }
+void UpnpMapperFakeRouterTest::aWanServiceWithoutControlUrlIsRefusedAndNeverTalkedTo() {
+	// cluster new-p9-362: with no <controlURL> the empty relative URL resolved to rootDesc.xml, so the mapper
+	// posted AddPortMapping to the description and reported a mapping that the router never made.
+	m_router.mode = Mode::NoControlUrl;
+	UpnpMapper mapper;
+	const MappingResult result = map(mapper, 41745, 3600);
+	QVERIFY(!result.ok);
+	QVERIFY2(result.message.contains(QStringLiteral("not an internet gateway")), qPrintable(result.message));
+	QCOMPARE(m_router.count("GET /rootDesc.xml"), 1);
+	QCOMPARE(m_router.count("POST"), 0);
+}
+void UpnpMapperFakeRouterTest::aServiceWithoutControlUrlDoesNotShadowTheOtherWanService() {
+	m_router.mode = Mode::IpWithoutControlUrl;
+	UpnpMapper mapper;
+	const MappingResult result = map(mapper, 41746, 3600);
+	QVERIFY2(result.ok, qPrintable(result.message));
+	QCOMPARE(m_router.last("AddPortMapping").requestLine, QByteArray("POST /ctl/PPPConn HTTP/1.1"));
+}
 void UpnpMapperFakeRouterTest::aRedirectedDescriptionIsRefusedNotFollowed() {
 	// Following the 302 would parse the description against the redirect target, not the router that answered.
 	m_router.mode = Mode::Redirect;

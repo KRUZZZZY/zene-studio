@@ -25,6 +25,7 @@
 #define LMMS_GUI_SAMPLE_EDITOR_DIALOG_H
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <optional>
@@ -68,6 +69,34 @@ inline auto representableFrameCount(std::size_t sampleSize) -> std::optional<int
 	return static_cast<int>(sampleSize);
 }
 
+//! The span a zoom by @a factor asks for, of a view of @a viewFrames frames, in a wider type than the
+//! int it is clamped to: the sample editor's waveform draws a source of up to representableFrameCount()
+//! frames, so a zoom that asks for more is clamped to that count, never narrowed
+//! (SampleSelectionView::zoomBy).
+inline auto zoomedSpan(int viewFrames, double factor) -> qint64
+{
+	if (viewFrames <= 0 || factor <= 0.0) { return 0; }
+	const double raw = static_cast<double>(viewFrames) / factor;
+	// Written so a NaN or an infinity lands here too, rather than in the conversion below.
+	if (!(raw < static_cast<double>(std::numeric_limits<int>::max()))) { return std::numeric_limits<int>::max(); }
+	return std::max<qint64>(1, static_cast<qint64>(std::lround(raw)));
+}
+
+//! Room either side of the selection [@a from, @a to): a twentieth of its span, in a wider type.
+inline auto selectionPad(int from, int to) -> qint64
+{
+	if (to <= from) { return 0; }
+	return (static_cast<qint64>(to) - from) / 20;
+}
+
+//! The span SampleSelectionView::zoomToSelection() shows: the selection plus that pad either side, in a
+//! wider type than the int an int-arithmetic sum overflows past near INT_MAX frames.
+inline auto selectionViewSpan(int from, int to) -> qint64
+{
+	if (to <= from) { return 0; }
+	return static_cast<qint64>(to) - from + 2 * selectionPad(from, to);
+}
+
 } // namespace sampleeditor::detail
 
 /*! The waveform of a sample clip's whole source, with a selection dragged across it (source frames, End
@@ -85,6 +114,11 @@ public:
 	int frames() const { return m_frames; }
 	//! Select [@a from, @a to) - clamped to the source, the ends swapped if reversed.
 	void setRange(int from, int to);
+	/*! Draw a source of @a frames frames, clamped to representableFrameCount()'s limit - the fixture for the
+	 *  largest sources, which cannot be held as a buffer (INT_MAX stereo frames is 16 GB), so the zoom
+	 *  arithmetic at that boundary is driven from a stated count. The waveform's thumbnail stays whatever
+	 *  setClip() last gave it, and a later setClip() of another length starts afresh as usual. */
+	void setSourceFrames(int frames);
 	//! The frames the view shows: from viewFrom(), viewFrames() of them.
 	int viewFrom() const { return m_viewFrom; }
 	int viewFrames() const;
@@ -119,8 +153,9 @@ private:
 	QString readout() const;
 	//! The selection edge whose handle is under @a x (a target no narrower than the design system's).
 	Edge edgeAt(int x) const;
-	//! Show @a span frames from @a first, clamped to the source and to a frame a pixel at the most.
-	void setView(int first, int span);
+	//! Show @a span frames from @a first, clamped to the source and to a frame a pixel at the most. Both
+	//! arrive in a wider type: a zoom past the whole source is clamped here, never narrowed.
+	void setView(qint64 first, qint64 span);
 	void paintHandle(QPainter& p, int frame, Edge edge) const;
 	QPointer<SampleClip> m_clip;
 	SampleThumbnail m_thumbnail;

@@ -159,6 +159,10 @@ private slots:
 	//! written (gate 2, hosted run 36747963198: these lines entered uncovered).
 	void theRestOfTheReportsSurface();
 
+	//! A true peak below the -70 LUFS absolute gate is a level, not the sentinel: only
+	//! digital silence may read "-inf" in the peak field, or on the summary line.
+	void aQuietTruePeakReadsItsOwnLevel();
+
 	void cleanupTestCase();
 };
 
@@ -391,6 +395,37 @@ void LoudnessReportTest::theRestOfTheReportsSurface()
 	QVERIFY(!stereo.writeSidecar(unwritable, &error));
 	QVERIFY(error.startsWith(QStringLiteral("cannot write ")));
 	QVERIFY(!stereo.writeSidecar(unwritable, nullptr));
+}
+
+void LoudnessReportTest::aQuietTruePeakReadsItsOwnLevel()
+{
+	// -85 dBFS is quiet material, not silence: its true peak is a measured level
+	// of about -85 dBTP, while its loudness sits below BS.1770's -70 LUFS
+	// absolute gate, where no loudness measurement exists at all.
+	LoudnessReport report(SampleRate, lmms::DEFAULT_CHANNELS);
+	feedInBlocks(report, makeSine(-85.0, 5.0));
+
+	const float peak = report.truePeakDbtp();
+	qInfo("quiet render: true peak %.4f dBTP, integrated %.4f LUFS",
+		static_cast<double>(peak), static_cast<double>(report.integratedLufs()));
+
+	// The fixture is quiet enough to sit below the loudness gate, and it did
+	// produce a measurable peak.
+	QVERIFY(std::isfinite(peak));
+	QVERIFY(peak <= -70.0f);
+	QVERIFY(std::fabs(peak - -85.0f) <= 0.3f);
+
+	// The peak field and the summary line both carry that number, exactly as the
+	// meter measured it: the -70 LUFS gate is a loudness gate, not a peak floor.
+	const QString expected = QString::number(static_cast<double>(peak), 'f', 2);
+	const QString text = report.reportText(QStringLiteral("quiet.wav"));
+	QCOMPARE(reportField(text, "true_peak_dbtp"), expected);
+	QVERIFY(report.summary().contains(QStringLiteral("true peak ") + expected + QStringLiteral(" dBTP")));
+
+	// The loudness fields keep the gate: unmeasurable loudness still reads the
+	// sentinel, so the fix does not remove the floor it corrects.
+	QCOMPARE(reportField(text, "integrated_lufs"), QStringLiteral("-inf"));
+	QCOMPARE(reportField(text, "short_term_max_lufs"), QStringLiteral("-inf"));
 }
 
 QTEST_GUILESS_MAIN(LoudnessReportTest)

@@ -30,7 +30,10 @@
  *
  *  gui-1201-menu-navigate-zoom-back: the same refusal must reach the screen in an agent instance that has a
  *  visible window (--control-socket next to a display): a notice is read, not answered. Where no window can
- *  show it (offscreen, a tool embedding the registry) the refusal stays in the log, as before. */
+ *  show it (offscreen, a tool embedding the registry) the refusal stays in the log, as before.
+ *
+ *  gui-1202-menu-navigate-fit-selection: the family's Fit Selection entry asks for the same thing when the
+ *  selection is empty ("nothing to fit: the selection is empty"), so the visible-agent-run case pins it too. */
 
 #include <QtTest>
 
@@ -99,6 +102,16 @@ void requireFreshZoomWalk()
 {
 	QCOMPARE(arrangerzoom::historySize(), 0);
 	QCOMPARE(arrangerzoom::forwardSize(), 0);
+}
+
+//! Nothing is selected, so Fit Selection has nothing to fit. Read through the same seam the command reads
+//! (ArrangerZoom.h), so a case that starts after a range or clip was selected fails loudly instead of
+//! testing a different state.
+void requireNothingSelected(SongEditor* editor)
+{
+	tick_t begin = 0;
+	tick_t end = 0;
+	QVERIFY2(!arrangerzoom::selectionSpan(editor, &begin, &end), "something is already selected: Fit Selection would fit it");
 }
 
 /*! The finding's session: an agent drove this instance (--control-socket), so nobody can answer a dialog,
@@ -206,6 +219,21 @@ private slots:
 		QVERIFY2(shown.isEmpty(), qPrintable(QStringLiteral("with no display it floated '%1'").arg(shown)));
 	}
 
+	//! The finding's repro (gui-1202): nothing is selected, so Navigate > Fit Selection refuses - and an agent
+	//! instance with a visible window (--control-socket next to a display) must say so, as Zoom Back does. A
+	//! refusal writes nothing: the zoom stays where it was.
+	void fitSelectionWithNothingSelectedFloatsItsRefusalInAVisibleAgentRun()
+	{
+		requireNothingSelected(m_editor);
+		AgentOnADisplay agentRun;
+		IntModel* model = m_editor->zoomingModel();
+		const int before = model->value();
+		const QString shown = triggerNavigate(QObject::tr("Fit Selection"));
+		QCOMPARE(model->value(), before);
+		QVERIFY2(shown.contains(QStringLiteral("nothing to fit")),
+			qPrintable(QStringLiteral("a visible agent run floated '%1'").arg(shown)));
+	}
+
 	//! The finding's repro: the arranger at 400 px per bar, then Navigate > Zoom In.
 	void zoomInAtTheMaximumIsRefusedAndSaysSo()
 	{
@@ -255,6 +283,44 @@ private slots:
 		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("step"), 0}}).ok);
 		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 400}}).ok);
 		QCOMPARE(model->value(), model->maxValue());
+	}
+
+	/*! new-p14-396: a wheel burst that comes back to the zoom it started at leaves nothing to go back to. One notch
+	 *  in and one back out are one gesture, so the walk must not keep the extent the burst started from - a Zoom Back
+	 *  onto it would answer the zoom the view is already at. Turns are driven with the seam's idle times, so which
+	 *  turns are one gesture is fixed by the test and not by the wall clock. */
+	void aWheelBurstThatComesBackLeavesNothingToGoBackTo()
+	{
+		const tick_t anchor = 0;
+		IntModel* model = m_editor->zoomingModel();
+		// The finding's starting zoom, 300 px a bar, which leaves the extent before it in the walk.
+		const int earlier = model->value();
+		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 300}}).ok);
+		const int start = model->value();
+		QVERIFY2(start != earlier, "the setup zoom did not move the view");
+		QVERIFY2(start + arrangerzoom::WheelNotchSteps <= model->maxValue(),
+			"the setup zoom leaves no room for a notch in");
+		const int history = arrangerzoom::historySize();
+		QVERIFY2(history >= 1, "the setup zoom left no earlier extent to walk back to");
+
+		// The finding's burst: one notch in and one back out, both turns of one gesture (idle 0 between them).
+		arrangerzoom::wheelZoomAfterIdle(m_editor, 120, false, anchor, arrangerzoom::WheelBurstMs + 1);
+		QCOMPARE(model->value(), start + arrangerzoom::WheelNotchSteps);
+		arrangerzoom::wheelZoomAfterIdle(m_editor, -120, false, anchor, 0);
+		QCOMPARE(model->value(), start);
+		QCOMPARE(arrangerzoom::historySize(), history);
+
+		// Zoom Back steps over the extent the burst started from instead of staying where the view already is.
+		QVERIFY(run(QStringLiteral("arrangement.zoom_back")).ok);
+		QCOMPARE(model->value(), earlier);
+
+		// The sibling: a gesture that ends away from where it started still leaves its one extent to go back to.
+		const int walkedBack = arrangerzoom::historySize();
+		arrangerzoom::wheelZoomAfterIdle(m_editor, -120, false, anchor, arrangerzoom::WheelBurstMs + 1);
+		QCOMPARE(model->value(), earlier - arrangerzoom::WheelNotchSteps);
+		QCOMPARE(arrangerzoom::historySize(), walkedBack + 1);
+		QVERIFY(run(QStringLiteral("arrangement.zoom_back")).ok);
+		QCOMPARE(model->value(), earlier);
 	}
 
 private:

@@ -132,7 +132,10 @@ MidiEvent ledEvent(Kind kind, int strip, bool lit)
 	{
 		if (button.kind == kind) { note = button.note; }
 	}
-	return MidiEvent(MidiNoteOn, 0, static_cast<int16_t>(std::max(note, 0)), static_cast<int16_t>(lit ? 127 : 0));
+	// A kind that is no button (None, Fader, FaderTouch, VPot, Jog) has no LED: no event at all,
+	// not note 0, which is strip 0's record LED.
+	if (note < 0) { return MidiEvent(MidiActiveSensing, 0, -1, 0); }
+	return MidiEvent(MidiNoteOn, 0, static_cast<int16_t>(note), static_cast<int16_t>(lit ? 127 : 0));
 }
 
 } // namespace lmms::mcu

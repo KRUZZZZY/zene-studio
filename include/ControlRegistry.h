@@ -258,6 +258,19 @@ public:
 	//! Record a journal edit whose asynchronous command completed after invoke() returned.
 	void recordCompletedEdit(const QString& commandId, const QJsonObject& args, const QJsonObject& before,
 		const QJsonObject& report, quint64 step);
+	/*! An ASYNCHRONOUS command's journal step arrived after its record was written
+	 *  (`mastering.run` answers with an ACK and pushes the run's ACTION checkpoint when the
+	 *  render child finishes). The record that declared `applies: "journal_later"` and had no
+	 *  step takes \a step, and becomes the NEWEST record: the step it describes is the
+	 *  journal's top, and control.undo reads the newest record to decide which step it is
+	 *  unwinding - a record left below a command that ran in the meantime makes control.undo
+	 *  report the run's own step as an "unrecorded edit" (cluster 3052).
+	 *
+	 *  False when no such deferred record for \a commandId is retained (nothing to adopt), or
+	 *  \a step is 0 (the command left no step after all): a record whose step never arrived
+	 *  keeps the honest shape the ACK gave it.
+	 */
+	bool adoptDeferredStep(const QString& commandId, quint64 step);
 	QJsonArray transactions() const;
 
 	//! The coalescing window in force, milliseconds (0 = grouping disabled),
@@ -267,7 +280,8 @@ public:
 	//! the caller reports as a typed refusal.
 	bool setCoalesceWindowMs(int ms) { return m_coalescer.setWindowMs(ms); }
 	//! control.transactions' payload: the records plus the bounds they live
-	//! within (count/bytes caps, retained bytes, evicted count, `capped`).
+	//! within (count/bytes caps, retained bytes, evicted count, `capped`, and
+	//! `refused` - records that could not be made to fit and were not retained).
 	QJsonObject transactionsReport() const;
 	/*! The most recent transaction, or nullptr when there is none.
 	 *
@@ -376,7 +390,14 @@ private:
 	void recordTransactionOf(const QString& commandId, ControlResult* result,
 		bool coalesced, quint64 step);
 	//! Drops the oldest records until both record caps hold. One definition,
-	//! called by the append path and by a coalesced run's re-measurement.
+	//! called by the append path, by a coalesced run's re-measurement and by a
+	//! merged step's extension. Every record is BOUNDED before it is retained
+	//! (boundRecord, ControlTransactions.cpp): its prose is counted in the budget,
+	//! its inverse is kept whole when it fits and marked otherwise, and its
+	//! before-state is truncated to what remains. The newest record is never
+	//! dropped, so this function only has to hold the invariant it asserts - and a
+	//! record that cannot be made to fit at all is refused, never retained over the
+	//! cap (cluster 5020).
 	void trimTransactions();
 	/*! Applies the coalescing rule to the command that just ran (SPEC A16's
 	 *  "undo depth and drag coalescing", task #623): merges its step into the
@@ -409,6 +430,9 @@ private:
 	control::UndoCoalescer m_coalescer;
 	int m_recordedBytes = 0;
 	int m_evicted = 0;
+	//! Records that could not be made to fit the byte cap at all and were therefore not
+	//! retained (cluster 5020): the cap is a cap, not a target.
+	int m_refused = 0;
 	bool m_headless;
 	bool m_displayAvailable = true;
 };
@@ -477,8 +501,11 @@ LMMS_EXPORT void registerTelemetryCommands(ControlRegistry& registry);
  *  telemetry.consent via the dynamic property "controlCommand") and that
  *  command's registry handler. SPEC A11: one action, one implementation.
  *
- *  Refuses, typed, in an unattended run (include/UnattendedRun.h): the screen
- *  is modal, and a dialog nobody can answer is a hang, not a consent.
+ *  Refuses, typed, only where no person can answer it: a platform with no
+ *  display ("requires: display", include/UnattendedRun.h). An agent instance
+ *  (--control-socket) on a visible display must open it from the menu - the
+ *  person clicked - while socket callers are refused in the registry
+ *  (`requires: human`) before this handler runs, so consent stays a human act.
  */
 LMMS_EXPORT ControlResult openTelemetryConsentScreen();
 

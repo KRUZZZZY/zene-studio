@@ -203,6 +203,17 @@ int inputNodeId(const RoutingGraph& graph)
 	return -1;
 }
 
+//! The reference render the equivalence claim is measured against: the asset the
+//! build names, unless a run points the comparison at another file through
+//! LMMS_ROUTING_GRAPH_REFERENCE_FILE. That seam exists so
+//! RoutingGraphLiveReferenceGuardTest can drive this slot with a reference that
+//! is not there and require the run to fail; it never turns the comparison off.
+QString referencePath()
+{
+	const QString override = qEnvironmentVariable("LMMS_ROUTING_GRAPH_REFERENCE_FILE");
+	return override.isEmpty() ? QString::fromUtf8(ROUTING_GRAPH_LIVE_REFERENCE_FILE) : override;
+}
+
 //! Set by loadSettingsProbe() from inside EffectChain::loadSettings().
 bool s_guardHeldDuringLoad = false;
 
@@ -271,19 +282,17 @@ private slots:
 			out.close();
 		}
 
-		const QString refPath = QString::fromUtf8(ROUTING_GRAPH_LIVE_REFERENCE_FILE);
-		if (!QFile::exists(refPath))
-		{
-			// Bootstrap mode: the reference is captured and committed before the
-			// chain is routed through the graph. Never reached once it is in the
-			// tree.
-			std::fprintf(stdout,
-				"ROUTING_GRAPH_EVIDENCE reference MISSING at %s (bootstrap capture)\n",
-				refPath.toUtf8().constData());
-			std::fflush(stdout);
-			QWARN("reference render missing - bootstrap capture mode");
-			return;
-		}
+		const QString refPath = referencePath();
+		// A missing reference is a FAILED comparison, not a note. This slot used
+		// to warn ("bootstrap capture mode") and return here, before the byte
+		// comparison, so a reference left out of the tree - or a wrong path in
+		// the build configuration - made the equivalence proof pass without
+		// checking anything. Capturing a new reference stays explicit: write the
+		// render with LMMS_ROUTING_GRAPH_RENDER_OUT=<path> and commit that file.
+		QVERIFY2(QFile::exists(refPath),
+			qPrintable(QStringLiteral("the committed reference render is missing: %1 - the "
+				"equivalence claim cannot be checked without it; capture it with "
+				"LMMS_ROUTING_GRAPH_RENDER_OUT=<path> and commit the file").arg(refPath)));
 
 		QFile ref{refPath};
 		QVERIFY(ref.open(QIODevice::ReadOnly));

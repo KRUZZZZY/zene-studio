@@ -116,6 +116,9 @@ void ControlRegistry::extendForMergedStep(const NestedRecord& child, const Contr
 	top.bytes = control::serialisedRecordBytes(top);
 	m_recordedBytes += top.bytes - previousBytes;
 	provenance::extendTopChange(wrapper.result, nestedIds);
+	// The bytes the merge just added are bounded like any other growth: `top` is
+	// not used past this line, because the trim may evict other records.
+	trimTransactions();
 }
 
 void ControlRegistry::recordAggregate(const QString& wrapperId, const ControlResult& wrapper, quint64 step,

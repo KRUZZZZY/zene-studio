@@ -12,14 +12,15 @@
  * WHERE IT SITS, AND WHAT IT DELIBERATELY DOES NOT TOUCH. Every access to the
  * audio thread goes through none of this: the transport is OBSERVED from the
  * control thread (the same Song accessors transport.get_state already reads),
- * on a QTimer, and each fire runs through ScriptEngine::runString - the exact
- * explicit-trigger path script.run uses, on the worker thread, with the engine
- * apply side pumped on the calling (control) thread. The audio thread's rule
- * (spec section 4: no Lua on the audio thread, no allocation, no locks) is
- * therefore kept by construction: this file adds no call to any audio path and
- * rewrites none. A runaway script is bounded by the per-fire instruction budget
- * the same way script.run bounds it, so the worst it can do is block the
- * control thread for that budget - never the audio thread.
+ * on a QTimer. The poll only observes and queues: it never runs Lua. Owed fires
+ * are started ONE at a time through ScriptEngine::startRun, which hands the
+ * script to the worker thread and returns at once, with the per-fire
+ * instruction budget passed as an argument (no global budget is touched). The
+ * audio thread's rule (spec section 4: no Lua on the audio thread, no
+ * allocation, no locks) is therefore kept by construction: this file adds no
+ * call to any audio path and rewrites none. A runaway script is bounded by the
+ * per-fire instruction budget the same way script.run bounds it, and it runs on
+ * the worker, so it blocks neither the control thread nor the audio thread.
  *
  * THE GRID IS PURE. ScriptClockGrid is arithmetic over (playing, position,
  * meter) observations: no Engine, no Song, no lua_State. tests/src/core/
@@ -53,6 +54,8 @@
 #include <QString>
 
 #include <vector>
+
+#include "ScriptEngine.h"
 
 class QTimer;
 
@@ -137,6 +140,8 @@ struct ScriptSchedule
 	quint64 fires = 0;          //!< dispatches that completed (Ok or an error)
 	quint64 errors = 0;         //!< dispatches that failed
 	quint64 budgetExceeded = 0; //!< failures whose message is the typed budget bound
+	quint64 pollBudgetSkips = 0; //!< crossings dropped because the schedule already owed MaxPendingFires
+	int pending = 0;            //!< fires owed: crossed but not yet run (at most MaxPendingFires)
 	qint64 lastFirePos = -1;    //!< play-head ticks when the slot fired last
 	QString lastError;          //!< the last failure, logs folded in
 	QString lastErrorKind;      //!< "budget" | "script" | ""
@@ -147,10 +152,12 @@ struct ScriptSchedule
  *
  *  Thread: everything here runs on the control thread - the command handlers
  *  that call setSchedule/removeSchedule/stateJson (the registry guarantees
- *  handlers run on the UI thread) and the QTimer that calls pollOnce. Nothing
- *  is shared with the audio thread, so no lock exists to take; the only other
- *  thread reached is the ScriptEngine's own worker, through the same
- *  runString()/pump path script.run uses.
+ *  handlers run on the UI thread), the QTimer that calls pollOnce and the
+ *  completion callback of a fire (ScriptEngine delivers it on its own thread,
+ *  which is that thread). Nothing is shared with the audio thread, so no lock
+ *  exists to take; the only other thread reached is the ScriptEngine's own
+ *  worker, through ScriptEngine::startRun. At most one hook fire is in progress
+ *  at a time; the fires owed to the schedules are started in rotation.
  */
 class ScriptClock
 {
@@ -164,6 +171,11 @@ public:
 	static constexpr int SourceByteCap = 65536;
 	//! Bound retained sources and the registry scan performed on each poll.
 	static constexpr int MaxScheduleCount = 64;
+	//! The most fires one schedule may owe at once (crossings beyond that are
+	//! counted as poll_budget_skips). Owed fires run one at a time on the script
+	//! worker, in rotation: the cursor moves after every start, so a heavy
+	//! schedule takes one turn and cannot starve the ones after it.
+	static constexpr int MaxPendingFires = ScriptClockGrid::CrossCap;
 
 	//! Never destroyed (the MidiClock singleton's argument): command handlers,
 	//! the timer and tests reach it for the process's life.
@@ -186,9 +198,15 @@ public:
 	QString newScheduleId();
 	int scheduleCount() const { return static_cast<int>(m_schedules.size()); }
 
-	//! One observation: read the transport, advance the grid, fire the hooks
-	//! whose boundaries it crossed. The QTimer calls this; tests call it direct.
+	//! One observation: read the transport, advance the grid, queue the fires the
+	//! crossed boundaries owe and start the next one if none is in progress. It
+	//! never runs Lua. The QTimer calls this; tests call it direct.
 	void pollOnce();
+
+	//! Called by Engine::destroy() before the project is torn down: stops the
+	//! timer, drops every owed fire and cancels and waits for a fire in progress.
+	//! The engine is not touched when nothing is in flight.
+	void shutdown();
 
 	//! The whole surface as one JSON object (livecode.get_state's payload).
 	QJsonObject stateJson() const;
@@ -204,8 +222,21 @@ private:
 	//! Anchor the grid to the live transport without emitting an edge, so the
 	//! first poll after polling starts or resumes fires nothing stale.
 	void primeGrid();
-	void fireHook(const QString& hook, int count, qint64 pos);
-	void runEntry(ScriptSchedule& entry, int count, qint64 pos);
+	//! Add \a count crossed boundaries to every schedule on \a hook, up to
+	//! MaxPendingFires owed each; the excess is counted as poll_budget_skips.
+	void queueHook(const QString& hook, int count);
+	//! Indices of m_schedules in dispatch order: transport, then bar, then beat,
+	//! registry order within each.
+	std::vector<std::size_t> dispatchOrder() const;
+	//! Start the next owed fire in rotation from m_cursor, unless one is already
+	//! in progress. The cursor moves past the schedule after every start.
+	void startNextFire(qint64 pos);
+	//! Hand one fire of \a entry to the script worker. False (the fire stays
+	//! owed, busy_skips counts it) when the engine was busy with another run.
+	bool startFire(ScriptSchedule& entry, qint64 pos);
+	//! A fire ended: record it on the schedule \a id if that still exists, then
+	//! start the next owed fire.
+	void onFireDone(const QString& id, qint64 pos, const ScriptEngine::AsyncRunResult& result);
 	//! Parse-only check on a scratch state; no code runs and no engine is touched.
 	static bool parses(const QString& source, QString* error);
 
@@ -216,6 +247,9 @@ private:
 	quint64 m_busySkips = 0;
 	quint64 m_regrids = 0;
 	quint64 m_coalesced = 0;
+	std::size_t m_cursor = 0; //!< position in the dispatch order the next start resumes from
+	bool m_inFlight = false;  //!< a hook fire is running on the script worker
+	QString m_inFlightId;     //!< the schedule that fire belongs to
 
 	// The last observation, for stateJson (the grid holds the grid side).
 	bool m_playing = false;

@@ -261,6 +261,63 @@ private slots:
 		evidence("note-expression-stream",
 			QStringLiteral("points at known offsets round trip; malformed refused; one undo step"));
 	}
+
+	/*! Luna cluster new-p22-40: a boolean is not a number. QJsonValue::toDouble()
+	 *  returns its DEFAULT for a value that is not a Double ("If type() is not
+	 *  Double, the defaultValue will be returned"), so what keeps
+	 *  {"tick": true, "value": false} out of the stream is readStreamPoint's own
+	 *  out-of-range defaults (-1.0 and 1e9), not a conversion to 1/0. Pin both
+	 *  halves of that: the boolean point is a typed refusal, and the numeric
+	 *  tick 0 / value 0 point beside it is accepted - toDouble()'s own default
+	 *  (0) IS a legal tick and a legal value, which is why the guard is the
+	 *  sentinel and not the range check alone. */
+	void expressionStreamRefusesBooleanTickAndValue()
+	{
+		QString clip;
+		QString note;
+		QVERIFY(buildClipWithNote(&clip, &note));
+		auto setAxis = [&](const QString& axis, const QJsonArray& points) {
+			return run(QStringLiteral("note.expression_stream_set"),
+				{{QStringLiteral("clip"), clip}, {QStringLiteral("note"), note}, {axis, points}});
+		};
+		auto point = [](const QJsonValue& tick, const QJsonValue& value) {
+			return QJsonObject{{QStringLiteral("tick"), tick}, {QStringLiteral("value"), value}};
+		};
+
+		// The finding's exact point: tick true, value false.
+		ControlResult bad = setAxis(QStringLiteral("pitch"), QJsonArray{ point(true, false) });
+		QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+		// Either half alone, each on a different axis, is refused the same way.
+		bad = setAxis(QStringLiteral("pressure"), QJsonArray{ point(false, 64) });
+		QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+		bad = setAxis(QStringLiteral("timbre"), QJsonArray{ point(96, true) });
+		QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+		// A point that is not an object carries neither key, so it is refused too.
+		bad = setAxis(QStringLiteral("pitch"), QJsonArray{ QJsonValue(7) });
+		QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+		// A boolean where the AXIS is expected never reaches the point reader:
+		// 'pitch' is declared arrayProperty(), so the schema layer refuses it
+		// (ControlSchema.cpp, the "array" branch of typeMatches) rather than
+		// reading it as the empty array QJsonValue::toArray() would give.
+		bad = run(QStringLiteral("note.expression_stream_set"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("note"), note},
+				{QStringLiteral("pitch"), true}});
+		QCOMPARE(bad.errorKind, ControlErrorKind::InvalidArgs);
+
+		// A refused write stores nothing: the note still carries no stream.
+		QCOMPARE(run(QStringLiteral("note.expression_stream_get"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("note"), note}})
+			.result.value(QStringLiteral("has_stream")).toBool(), false);
+
+		// The numbers 0 and 0 are not refused: they are a real point.
+		QVERIFY2(setAxis(QStringLiteral("pitch"), QJsonArray{ point(0, 0) }).ok,
+			"a numeric tick 0 / value 0 point is data, not a malformed point");
+		QCOMPARE(run(QStringLiteral("note.expression_stream_get"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("note"), note}})
+			.result.value(QStringLiteral("pitch")).toArray(), QJsonArray{ point(0, 0) });
+		evidence("note-expression-stream-booleans",
+			QStringLiteral("boolean tick/value is a typed refusal, never tick 1/value 0; numeric 0/0 is data"));
+	}
 };
 
 QTEST_GUILESS_MAIN(ControlNoteExpressionCommandsTest)

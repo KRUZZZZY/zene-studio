@@ -95,6 +95,18 @@ public:
 		return false;
 	}
 
+	//! Whether this client can carry output to a DEVICE at all (cluster new-p10-241).
+	/*! True for every client that writes somewhere: a sequencer, a raw device, JACK.
+	 *  MidiDummy - the engine's fallback when no MIDI backend can be opened - overrides
+	 *  it to false, because its sendByte() discards what it is handed and it has no
+	 *  device behind it. A consumer that reports whether output is possible
+	 *  (MidiClock::masterPortReady) has to ask this rather than isRaw(), which the dummy
+	 *  shares with the device-backed raw clients. */
+	virtual bool hasOutputDevice() const
+	{
+		return true;
+	}
+
 	// if not raw-client, return all readable/writable ports
 	virtual QStringList readablePorts() const
 	{
@@ -202,7 +214,7 @@ protected:
 	/*! The client half of sendFromNonAudioThread(), called with its mutex held (one caller at a time, never the audio
 	 *  thread). The base hands the event to processOutEvent(): right for a client whose processOutEvent() is safe beside
 	 *  the audio thread's own calls because it ends in a thread-safe system call and only READS its port maps - Core MIDI
-	 *  (MIDISend) and WinMM (midiOutShortMsg). A client that feeds a single-producer queue from the audio thread
+	 *  (MIDISend) and WinMM (midiOutShortMsg). A client that queues the off-audio event beside the audio path
 	 *  (MidiAlsaSeq) overrides it with a second queue its one consumer also drains; MidiClientRaw narrows it to the
 	 *  one-byte System Real-Time messages, the only ones a raw byte stream can carry from a second thread. */
 	virtual bool processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port );

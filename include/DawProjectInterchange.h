@@ -64,6 +64,10 @@
  *      contentType), so a typeName spelled another way comes back canonical.
  *  11. AN UNUSABLE OR REPEATED ID is replaced by a generated `id<n>` (xs:ID must
  *      be unique and an NCName); ids a model does carry round-trip (LOSSY #11).
+ *  12. A NOTE'S MIDI CHANNEL is not applied to the session: the format carries
+ *      one per note, LMMS' Note has none (a note plays on its TRACK's channel),
+ *      so a note on a channel other than 0 is imported on the track's channel
+ *      and counted in `note_channels_not_applied`.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -371,6 +375,11 @@ struct DawProjectLossReport
 	//! <Channel>s (mixer strips and tracks' own) declaring an audioChannels other
 	//! than 2: LMMS' mixer strips are stereo, so the count is read but not applied.
 	int audioChannelsNotApplied = 0;
+	//! <Note>s whose channel is not 0: the format carries a per-note MIDI
+	//! channel and LMMS' Note has none - a note plays on its track's channel
+	//! (NotePlayHandle.cpp's m_midiChannel) - so the value stays in the model
+	//! and is not applied to the session. Counted, not dropped in silence.
+	int noteChannelsNotApplied = 0;
 
 	//! Every count above, as JSON, for the wire.
 	QJsonObject toJson() const;
@@ -462,7 +471,7 @@ LMMS_EXPORT QJsonArray dawProjectDeviationsJson(const std::vector<DawProjectDevi
 //! \a deviations as one sentence-per-deviation text, for a refusal message or a dialog.
 LMMS_EXPORT QString dawProjectDeviationText(const std::vector<DawProjectDeviation>& deviations);
 
-//! What one successful read produced.
+//! What one read produced: the document it carried, or the refusal it left.
 struct DawProjectReadReport
 {
 	bool ok = false;
@@ -535,7 +544,8 @@ LMMS_EXPORT bool dawProjectXmlFromModel(const DawProjectModel& model, QByteArray
 /*! The model the container's project.xml bytes describe. False - with \\a error
  *  set and \\a model untouched - when the document is not a DAWproject
  *  document, declares another MAJOR version, or holds a value the engine will
- *  not accept. */
+ *  not accept; \\a report then describes THAT refusal (`ok` false, `error` set,
+ *  the deviations collected so far), never a read before it. */
 LMMS_EXPORT bool dawProjectModelFromXml(const QByteArray& xml, DawProjectModel* model,
 	DawProjectReadReport* report, QString* error);
 
@@ -549,7 +559,8 @@ LMMS_EXPORT bool writeDawProject(const QString& path, const DawProjectModel& mod
 
 /*! Read the container at \\a path. False - with \\a error set - when the file
  *  is not a ZIP, has no project.xml entry, or holds a document this module
- *  refuses. */
+ *  refuses; \\a report then describes THAT refusal (`ok` false, `error` set,
+ *  the deviations collected so far), never a read before it. */
 LMMS_EXPORT bool readDawProject(const QString& path, DawProjectModel* model,
 	DawProjectReadReport* report, QString* error);
 

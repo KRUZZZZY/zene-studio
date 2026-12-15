@@ -367,6 +367,61 @@ private slots:
 		QCOMPARE(eventCount(), 1);
 	}
 
+	/*! Luna cluster new-p11-55: `ramp` names how the TEMPO half moves
+	 *  (TempoMap.h, TempoMapEvent::ramp) and the handler reads it inside the
+	 *  `bpm` branch, so an event naming only a time signature took the flag and
+	 *  stored a holding event without a word. The schema cannot express "ramp
+	 *  needs bpm", so the handler refuses it: typed, and nothing written.
+	 */
+	void rampWithoutTempoIsRefused()
+	{
+		// The reported case: a metre event carrying `ramp` and no `bpm` was
+		// accepted, and the ramp went nowhere.
+		const ControlResult metre = run(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 0}, {QStringLiteral("numerator"), 3},
+				{QStringLiteral("denominator"), 4}, {QStringLiteral("ramp"), true}});
+		QVERIFY2(!metre.ok, "a ramp on a time-signature-only event was accepted and dropped");
+		QCOMPARE(metre.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(metre.errorMessage.contains(QStringLiteral("ramp")),
+			qPrintable(metre.errorMessage));
+		QVERIFY2(metre.errorMessage.contains(QStringLiteral("bpm")),
+			qPrintable(metre.errorMessage));
+		// A refusal writes nothing and records no transaction.
+		QCOMPARE(eventCount(), 0);
+		QCOMPARE(mapActive(), false);
+		QVERIFY(ControlRegistry::instance()->lastTransaction() == nullptr);
+
+		// The merge path as well: the tick already carries a tempo, and the two
+		// halves merge per property, so the flag could be read as applying to
+		// the stored tempo. It is dropped there too - nothing is written.
+		QVERIFY(run(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 0}, {QStringLiteral("bpm"), 120}}).ok);
+		const ControlResult merged = run(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 0}, {QStringLiteral("numerator"), 5},
+				{QStringLiteral("denominator"), 4}, {QStringLiteral("ramp"), true}});
+		QCOMPARE(merged.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(eventCount(), 1);
+		QCOMPARE(eventAt(0).value(QStringLiteral("has_time_signature")).toBool(), false);
+		QCOMPARE(eventAt(0).value(QStringLiteral("ramp")).toBool(), false);
+		QCOMPARE(eventAt(0).value(QStringLiteral("bpm")).toInt(), 120);
+
+		// The control that makes the refusal non-vacuous: the same flag WITH
+		// `bpm` is the supported path and still stores the ramp.
+		QVERIFY2(run(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 384}, {QStringLiteral("bpm"), 90},
+				{QStringLiteral("ramp"), true}}).ok, "a ramp with a bpm was refused");
+		QCOMPARE(eventAt(384).value(QStringLiteral("ramp")).toBool(), true);
+		QCOMPARE(eventCount(), 2);
+
+		// And `ramp:false` is the same tempo property, so it needs the same
+		// `bpm`: the flag is refused by the key, not by its value.
+		const ControlResult holding = run(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 768}, {QStringLiteral("numerator"), 7},
+				{QStringLiteral("denominator"), 8}, {QStringLiteral("ramp"), false}});
+		QCOMPARE(holding.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(eventCount(), 2);
+	}
+
 	//! The contract table classifies the group, the registry stamps the class the
 	//! handlers claim, and the mechanism names the action checkpoint.
 	void contractRowsClassifyTheGroup()

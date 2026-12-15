@@ -210,6 +210,53 @@ private slots:
 		QCOMPARE(instrument.sliceControl(3, QStringLiteral("gain")), -3.0);
 	}
 
+	// new-p14-318: dragging an interior marker onto an endpoint must not leave a zero-width slice.
+	void draggingOntoAnEndpointKeepsSlicesNonEmpty()
+	{
+		for (const bool towardsEnd : {true, false})
+		{
+			SlicerT instrument(nullptr);
+			setThreeSlices(instrument);
+			SlicerTWaveform waveform(248, 128, &instrument, nullptr);
+			waveform.resize(248, 128);
+			waveform.show();
+			QCoreApplication::processEvents();
+
+			const QPoint start(waveform.width() / 2, 60);
+			const QPoint end(towardsEnd ? waveform.width() + 20 : -20, 60);
+			sendMouse(waveform, QEvent::MouseMove, start, Qt::NoButton, Qt::NoButton);
+			sendMouse(waveform, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+			sendMouse(waveform, QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
+			sendMouse(waveform, QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
+
+			const QDomElement saved = savedSettings(instrument);
+			QCOMPARE(saved.attribute(QStringLiteral("totalSlices")).toInt(), 3);
+			const float s0 = saved.attribute(QStringLiteral("slice_0")).toFloat();
+			const float s1 = saved.attribute(QStringLiteral("slice_1")).toFloat();
+			const float s2 = saved.attribute(QStringLiteral("slice_2")).toFloat();
+			QVERIFY(s0 < s1);
+			QVERIFY(s1 < s2);
+		}
+	}
+
+	// new-p14-318: a double click directly on an existing marker must not insert a duplicate boundary.
+	void doubleClickingOnAMarkerDoesNotDuplicateIt()
+	{
+		SlicerT instrument(nullptr);
+		setThreeSlices(instrument);
+		SlicerTWaveform waveform(248, 128, &instrument, nullptr);
+		waveform.resize(248, 128);
+		waveform.show();
+		QCoreApplication::processEvents();
+
+		const QPoint point(waveform.width() / 2, 60);  // exactly on slice_1 (0.5)
+		QMouseEvent event(QEvent::MouseButtonDblClick, QPointF(point), QPointF(waveform.mapToGlobal(point)),
+			Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(&waveform, &event);
+
+		QCOMPARE(instrument.sliceCount(), 2);
+	}
+
 	void interiorSliceRemainsMovable()
 	{
 		SlicerT instrument(nullptr);

@@ -24,6 +24,8 @@
 
 #include "ControlNoteShared.h"
 
+#include <QStringList>
+
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -67,6 +69,21 @@ NoteVector scopeNotes(const MidiClip& clip, NoteScope scope, const QString& clip
 QString scopeName(NoteScope scope)
 {
 	return scope == NoteScope::Clip ? QStringLiteral("clip") : QStringLiteral("selection");
+}
+
+bool readNoteEntryKeys(const QJsonObject& entry, int index, ControlResult* error)
+{
+	static const QStringList recognized{QStringLiteral("key"), QStringLiteral("position"),
+		QStringLiteral("length"), QStringLiteral("velocity")};
+	for (auto it = entry.constBegin(); it != entry.constEnd(); ++it)
+	{
+		if (recognized.contains(it.key())) { continue; }
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("notes[%1] has an unknown field '%2' (key, position, length, velocity)")
+				.arg(index).arg(it.key()));
+		return false;
+	}
+	return true;
 }
 
 void checkpointNoteEdit(MidiClip* clip, bool changes)

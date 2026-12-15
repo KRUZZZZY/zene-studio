@@ -25,6 +25,7 @@
 #include "ClipView.h"
 
 #include "ArrangementEdits.h"
+#include "ArrangerClipKeys.h"
 #include "ArrangerEditPreview.h"
 #include "ArrangerOverlays.h"
 
@@ -33,6 +34,7 @@
 #include <set>
 #include <cassert>
 
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -639,6 +641,28 @@ void ClipView::paintTextLabel(QString const & text, QPainter & painter)
 	painter.drawText( textLeft + 1, finalTextTop + 1, elidedClipName );
 	painter.setPen( textColor() );
 	painter.drawText( textLeft, finalTextTop, elidedClipName );
+}
+
+/*! \brief Tab / Shift+Tab on a focused clip are the arranger's keys, not focus traversal.
+ *
+ *  A click on a clip focuses it (setFocusPolicy(Qt::StrongFocus) above) and QWidget::event takes Tab/Backtab for
+ *  focusNextPrevChild before keyPressEvent, so the key is offered to the arranger here first (ArrangerClipKeys.h):
+ *  with a clip focused, Tab moves the play position through the transients instead of leaving the arranger.
+ *
+ * \param event The event to handle.
+ */
+bool ClipView::event( QEvent * event )
+{
+	if( event->type() == QEvent::KeyPress )
+	{
+		auto songEditor = dynamic_cast<SongEditor *>( m_trackView->trackContainerView() );
+		if( songEditor != nullptr && arrangerkeys::handleTransientKey( songEditor, static_cast<QKeyEvent *>( event ) ) )
+		{
+			event->accept();
+			return true;
+		}
+	}
+	return QWidget::event( event );
 }
 
 /*! \brief Handle a mouse press on this ClipView.

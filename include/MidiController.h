@@ -95,14 +95,17 @@ public:
 	void setFeedbackEnabled(bool enabled);
 
 	/*! Write the value the model holds back to the hardware as a control-change
-	 *  on the channel this control transmits on. Returns true when the event was
-	 *  handed to the port's output path - which is NOT the same claim as "the
-	 *  bytes left the machine": the port's own counters
-	 *  (MidiPort::outputEventsWritten()) are the measurement of what reached the
-	 *  MIDI client, and with no hardware attached nothing consumes the bytes.
-	 *  Called by setFeedbackEnabled() and after every control-change that moves
-	 *  the model while feedback is on; public so a caller (and the proof) can
-	 *  force one write. */
+	 *  on the channel this control transmits on. Returns true when the port took
+	 *  the write - it is output-enabled - and handed the event to the MIDI
+	 *  client, and false when nothing could be sent: no controller number is
+	 *  bound, or the port is not output-enabled (Mode::Input or
+	 *  Mode::Disabled), where MidiPort::processOutEvent() drops the event.
+	 *  True is NOT the claim that "the bytes left the machine": the port's own
+	 *  counter (MidiPort::outputEventsWritten()) is the measurement of what
+	 *  reached the MIDI client, and with no hardware attached nothing consumes
+	 *  the bytes. Called by setFeedbackEnabled() and after every control-change
+	 *  that moves the model while feedback is on; public so a caller (and the
+	 *  proof) can force one write. */
 	bool sendFeedback();
 
 	//! The model's value as the control-change byte a feedback write sends:

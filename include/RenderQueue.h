@@ -67,7 +67,11 @@ struct LMMS_EXPORT RenderJob
 	//! it waits is the next job's, not this one's.
 	ControlExportPreset settings;
 	State state = State::Queued;
+	//! The status the job's child process reported (QProcess::exitCode); 0 until one ends.
 	int exitCode = 0;
+	//! What a job that ends without a process of its own records: one cancelled before it started, and a
+	//! conversion, whose work is a worker of this process. Not 0, which is a process's code for success.
+	static constexpr int NoProcessExitCode = -1;
 	QString error;
 	QString operation;
 	QJsonObject commandArgs;
@@ -141,6 +145,13 @@ public:
 	//! the control thread from a worker without a sleep or a schedule race.
 	using ReportProbe = void (*)();
 	static void setReportProbeForTesting(ReportProbe probe);
+
+	//! The clock (milliseconds since the epoch) that names a session snapshot taken for a queued render.
+	//! Test-only seam: a test installs a fixed clock so two snapshots are taken "in the same millisecond"
+	//! without any timing; nullptr (the default) is the real clock.
+	using SnapshotClock = qint64 (*)();
+	static void setSnapshotClockForTesting(SnapshotClock clock);
+	static qint64 snapshotClockMs();
 
 private:
 	RenderQueue() = default;

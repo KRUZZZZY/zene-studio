@@ -67,6 +67,10 @@ void MidiWinMM::processOutEvent( const MidiEvent& event, const TimePos& time, co
 	// Cluster new-p9-276: one atomic load, a scan of the published POD routing and a bounded
 	// push. The driver call - which Microsoft documents can wait for the device - happens on
 	// MidiWinMMOutput's worker, never here on the audio thread.
+	// Cluster new-p15-126: a SysEx event has no short-message form (WinMM carries it with
+	// midiOutLongMsg() and a MIDIHDR, which this output does not provide), so the word packed
+	// above is refused and counted there instead of reaching midiOutShortMsg() as a truncated
+	// 0xF0 start. Nothing about an event that does have a short form changes.
 	m_output.processOutEvent( port, static_cast<std::uint32_t>( shortMsg ) );
 	(void) time;
 }

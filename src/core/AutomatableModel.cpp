@@ -25,6 +25,7 @@
 #include "AutomatableModel.h"
 #include "ConnectionRestoreScope.h"
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <new>
@@ -945,27 +946,71 @@ void AutomatableModel::prepareValueBufferForRender(bool skipLinkedControllerLook
 	// model's own range - so the per-sample path and the per-tick path agree.
 	if( m_automationRampPeriod == s_periodCounter && m_automationRamp.knotCount() > 0 )
 	{
-		float* nvalues = m_valueBuffer.values();
-		const int length = m_valueBuffer.length();
-		for( int i = 0; i < length; ++i )
-		{
-			nvalues[i] = fittedValue(effectiveAutomationValue(
-				scaledValue(m_automationRamp.valueAt(static_cast<f_cnt_t>(i)))));
-		}
-		m_oldValue = m_renderValue;
-		m_lastUpdatedPeriod = s_periodCounter;
-		m_hasSampleExactData = true;
-#ifdef LMMS_TESTING
-		// Test seam: the ramp has just been read. A regression asks the legacy
-		// value-buffer mutex here; a read that holds it across the ramp is the
-		// render-thread wait cluster 2647 is about.
-		if (s_valueBufferRampReadProbeForTest != nullptr) { s_valueBufferRampReadProbeForTest(this); }
-#endif
+		writeAutomationRampBuffer(skipLinkedControllerLookup);
 		return;
 	}
 
-	const float val = m_renderValue;
+	fillValueBufferOrdinary(skipLinkedControllerLookup);
+}
 
+
+void AutomatableModel::writeAutomationRampBuffer(bool skipLinkedControllerLookup)
+{
+	float* nvalues = m_valueBuffer.values();
+	const int length = m_valueBuffer.length();
+	const int from = std::clamp(static_cast<int>(m_automationRampFrom), 0, length);
+	if (from > 0)
+	{
+		// A ramp that began at a jump inside the block: the frames before it are what the model's
+		// ordinary path produces, a constant fill of its value when that path has no per-sample data.
+		fillValueBufferOrdinary(skipLinkedControllerLookup);
+		if (!m_hasSampleExactData) { std::fill_n(nvalues, from, m_renderValue); }
+	}
+	for( int i = from; i < length; ++i )
+	{
+		nvalues[i] = fittedValue(effectiveAutomationValue(
+			scaledValue(m_automationRamp.valueAt(static_cast<f_cnt_t>(i)))));
+	}
+	m_oldValue = m_renderValue;
+	m_lastUpdatedPeriod = s_periodCounter;
+	m_hasSampleExactData = true;
+#ifdef LMMS_TESTING
+	// Test seam: the ramp has just been read. A regression asks the legacy
+	// value-buffer mutex here; a read that holds it across the ramp is the
+	// render-thread wait cluster 2647 is about.
+	if (s_valueBufferRampReadProbeForTest != nullptr) { s_valueBufferRampReadProbeForTest(this); }
+#endif
+}
+
+
+void AutomatableModel::fillFromControllerBuffer(const ValueBuffer& source)
+{
+	const float* values = source.values();
+	float* nvalues = m_valueBuffer.values();
+	switch( m_scaleType )
+	{
+	case ScaleType::Linear:
+		for( int i = 0; i < m_valueBuffer.length(); i++ )
+		{
+			nvalues[i] = minValue<float>() + ( range() * values[i] );
+		}
+		break;
+	case ScaleType::Logarithmic:
+		for( int i = 0; i < m_valueBuffer.length(); i++ )
+		{
+			nvalues[i] = logToLinearScale( values[i] );
+		}
+		break;
+	default:
+		qFatal("AutomatableModel::valueBuffer() "
+			"lacks implementation for a scale type");
+		break;
+	}
+}
+
+
+bool AutomatableModel::fillFromOwnController()
+{
 	// TODO
 	// Let the Controller set the value of connected Models,
 	// instead of each Model checking the Controller value every time.
@@ -980,33 +1025,18 @@ void AutomatableModel::prepareValueBufferForRender(bool skipLinkedControllerLook
 		auto vb = m_controllerConnection->valueBuffer();
 		if( vb )
 		{
-			float * values = vb->values();
-			float * nvalues = m_valueBuffer.values();
-			switch( m_scaleType )
-			{
-			case ScaleType::Linear:
-				for( int i = 0; i < m_valueBuffer.length(); i++ )
-				{
-					nvalues[i] = minValue<float>() + ( range() * values[i] );
-				}
-				break;
-			case ScaleType::Logarithmic:
-				for( int i = 0; i < m_valueBuffer.length(); i++ )
-				{
-					nvalues[i] = logToLinearScale( values[i] );
-				}
-				break;
-			default:
-				qFatal("AutomatableModel::valueBuffer() "
-					"lacks implementation for a scale type");
-				break;
-			}
+			fillFromControllerBuffer(*vb);
 			m_lastUpdatedPeriod = s_periodCounter;
 			m_hasSampleExactData = true;
-			return;
+			return true;
 		}
 	}
+	return false;
+}
 
+
+bool AutomatableModel::fillFromLinkedController(bool skipLinkedControllerLookup)
+{
 	// Get value buffer from one of the linked models' controller
 	if (m_useControllerValue && !skipLinkedControllerLookup)
 	{
@@ -1026,10 +1056,20 @@ void AutomatableModel::prepareValueBufferForRender(bool skipLinkedControllerLook
 					}
 					m_lastUpdatedPeriod = s_periodCounter;
 					m_hasSampleExactData = true;
-					return;
+					return true;
 				}
 		}
 	}
+	return false;
+}
+
+
+void AutomatableModel::fillValueBufferOrdinary(bool skipLinkedControllerLookup)
+{
+	const float val = m_renderValue;
+
+	if (fillFromOwnController()) { return; }
+	if (fillFromLinkedController(skipLinkedControllerLookup)) { return; }
 
 	// Note: if there are linked models but no controller, `setValue()` will have
 	// published the same old/new pair to all linked models, so the `valueBuffer()`
@@ -1061,7 +1101,48 @@ void AutomatableModel::publishAutomationRamp(const AutomationRamp& ramp) noexcep
 	// byte-identical.
 	m_automationRamp = ramp;
 	m_automationRampPeriod = s_periodCounter;
+	m_automationRampFrom = 0;
 	invalidateValueBufferCache();
+}
+
+
+void AutomatableModel::rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept
+{
+	if (m_automationRampPeriod != s_periodCounter || m_automationRamp.knotCount() == 0)
+	{
+		if (tail != nullptr && tail->knotCount() > 0) { beginAutomationRampAt(frame, *tail); }
+		return;
+	}
+	if (tail != nullptr) { m_automationRamp.spliceFrom(frame, *tail); }
+	else { m_automationRamp.holdFrom(frame); }
+	invalidateValueBufferCache();
+}
+
+
+void AutomatableModel::beginAutomationRampAt(f_cnt_t frame, const AutomationRamp& tail) noexcept
+{
+	if (frame <= 0)
+	{
+		publishAutomationRamp(tail);
+		return;
+	}
+	// Only the ramp is recorded: the frames before the jump are the model's ordinary per-sample output,
+	// which prepareValueBufferForRender fills when it reads m_automationRampFrom.
+	m_automationRamp.reset(0);
+	m_automationRamp.spliceFrom(frame, tail);
+	m_automationRampPeriod = s_periodCounter;
+	m_automationRampFrom = frame;
+	invalidateValueBufferCache();
+}
+
+
+bool AutomatableModel::linkRampTarget(AutomatableModel*& head, std::uint64_t generation) noexcept
+{
+	if (m_rampTargetGeneration == generation) { return false; }
+	m_rampTargetGeneration = generation;
+	m_nextRampTarget = head;
+	head = this;
+	return true;
 }
 
 

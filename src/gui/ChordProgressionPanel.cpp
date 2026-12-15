@@ -231,7 +231,18 @@ void ChordProgressionPanel::showSuggestions()
 		{{QStringLiteral("scale"), m_scale->currentText()},
 			{QStringLiteral("root"), m_root->currentIndex()},
 			{QStringLiteral("octave"), m_octave->value()}});
-	if (!listed.ok) { m_suggestions = QJsonArray(); say(listed.errorMessage); return; }
+	if (!listed.ok)
+	{
+		// The rows are a view of `m_suggestions` - progressionAt/chordsAt/fitsAt
+		// read the array, never the table's items - so dropping only the array
+		// left rows a person could still click with no data behind them. The
+		// refusal replaces the rows and the preview that described them.
+		m_suggestions = QJsonArray();
+		m_table->setRowCount(0);
+		m_preview->clear();
+		say(listed.errorMessage);
+		return;
+	}
 	m_suggestions = listed.result.value(QStringLiteral("suggestions")).toArray();
 	m_table->setRowCount(static_cast<int>(m_suggestions.size()));
 	int firstPlayable = -1;

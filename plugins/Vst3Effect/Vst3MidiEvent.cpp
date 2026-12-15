@@ -26,6 +26,7 @@
 #include "Vst3MidiMapping.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "Midi.h"
 
@@ -137,6 +138,11 @@ auto midiToVst3Event(const MidiEventIn& midi, int32 busIndex, int32 noteId, Even
 		case kNoteExpressionMidiType:
 			// An expression names its voice: with no note id there is no voice to address.
 			if (noteId < 0) { return false; }
+			// std::clamp orders the value, and nothing orders a NaN: both of its comparisons are
+			// false, so a NaN would pass through it unchanged and reach the plug-in outside the
+			// [0,1] an expression value is defined on (ivstnoteexpression.h). A NaN names no
+			// value, so it is not carried - the same refusal as an expression with no note id.
+			if (std::isnan(midi.expressionValue)) { return false; }
 			event->type = Event::kNoteExpressionValueEvent;
 			event->noteExpressionValue.typeId = midi.expressionType;
 			event->noteExpressionValue.noteId = noteId;

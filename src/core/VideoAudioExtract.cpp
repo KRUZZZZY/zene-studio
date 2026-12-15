@@ -245,12 +245,27 @@ bool decodeAll(video::MediaStream& media, WavSink& sink, AVFrame* frame, AVPacke
 	return whole;
 }
 
+//! The error text of a cancelled extraction.
+QString cancelledText() { return QObject::tr("the extraction was cancelled"); }
+
 //! Why a decode stopped early: the sink's own failure flag, or a cancellation.
 QString decodeFailureText(const WavSink& sink, const QString& wav)
 {
 	if (sink.convertFailed) { return QObject::tr("the video's audio could not be converted (%1)").arg(sink.error); }
 	if (sink.writeFailed) { return QObject::tr("cannot write '%1': %2").arg(wav, sink.error); }
-	return QObject::tr("the extraction was cancelled");
+	return cancelledText();
+}
+
+//! The commit point (cluster new-p15-235): a cancel that arrived after the last per-frame check, or during the final
+//! flush, still stops the extraction here - the uncommitted WAV is dropped with the sink and the destination is left as
+//! it was. Once sink.commit() has published the WAV a cancel cannot be honoured: the file is already in place.
+QString publish(WavSink& sink, const QString& wav, VideoExtractControl* control)
+{
+	if (control != nullptr && control->afterDecode) { control->afterDecode(); }
+	if (control != nullptr && control->cancel.load()) { return cancelledText(); }
+	if (sink.frames <= 0) { return QObject::tr("no audio decoded from the video"); }
+	if (!sink.commit()) { return QObject::tr("cannot write '%1': %2").arg(wav, sink.error); }
+	return QString();
 }
 
 //! Write @a video's audio to @a wav; the error text, or empty on success.
@@ -273,13 +288,9 @@ QString extract(const QString& video, const QString& wav, VideoAudio* out, Video
 	{
 		return decodeFailureText(sink, wav);
 	}
-	if (sink.frames <= 0)
-	{
-		return QObject::tr("no audio decoded from the video");
-	}
-	if (!sink.commit()) { return QObject::tr("cannot write '%1': %2").arg(wav, sink.error); }
-	*out = VideoAudio{wav, media.codec->sample_rate, sink.frames};
-	return QString();
+	const QString problem = publish(sink, wav, control);
+	if (problem.isEmpty()) { *out = VideoAudio{wav, media.codec->sample_rate, sink.frames}; }
+	return problem;
 }
 
 } // namespace

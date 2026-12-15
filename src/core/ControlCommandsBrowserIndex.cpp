@@ -55,21 +55,34 @@ namespace
 //! Files a caller who waits may have measured; a background scan measures up to BrowserIndex::MaxAnalysed.
 constexpr int WaitAnalysed = 500;
 
+//! The one folder a 'path' names, validated: an existing absolute directory.
+bool folderAt(const QString& path, QStringList* dirs, ControlResult* error)
+{
+	if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isDir())
+	{
+		*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("'path' must be an existing absolute folder"));
+		return false;
+	}
+	*dirs << QDir(path).absolutePath();
+	return true;
+}
+
 //! The folders @a args names: 'path', a root's id ('root'), or every library root that exists.
 bool foldersOf(const QJsonObject& args, QStringList* dirs, ControlResult* error)
 {
 	const QString path = args.value(QStringLiteral("path")).toString();
-	if (!path.isEmpty())
-	{
-		if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isDir())
-		{
-			*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("'path' must be an existing absolute folder"));
-			return false;
-		}
-		*dirs << QDir(path).absolutePath();
-		return true;
-	}
 	const QString root = args.value(QStringLiteral("root")).toString();
+	// One folder or one root, never both: the command's description offers them
+	// as alternatives ("every root that exists, one root ('root'), or one folder
+	// ('path')"), and a caller who names both must not be answered from the
+	// 'path' alone - the root it also named would be discarded without a word.
+	if (!path.isEmpty() && !root.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'path' and 'root' both name a folder: give one selector, or neither to scan every root that exists"));
+		return false;
+	}
+	if (!path.isEmpty()) { return folderAt(path, dirs, error); }
 	for (const BrowserRoot& each : browserRoots())
 	{
 		if (each.exists && (root.isEmpty() || each.id == root)) { *dirs << each.path; }

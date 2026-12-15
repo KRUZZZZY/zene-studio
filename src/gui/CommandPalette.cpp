@@ -72,7 +72,14 @@ QString clean(QString text)
 	return out.trimmed();
 }
 
-void walk(QMenu* menu, const QString& path, QList<PaletteEntry>& out, QSet<QMenu*>& seen)
+//! A leaf action the walk leaves out: no label, or disabled when the caller wants what can run now. A shortcut
+//! map wants every action: a key belongs to Redo while the redo stack is empty and Redo is greyed out.
+bool leftOut(const QString& label, const QAction* action, bool includeDisabled)
+{
+	return label.isEmpty() || (!includeDisabled && !action->isEnabled());
+}
+
+void walk(QMenu* menu, const QString& path, QList<PaletteEntry>& out, QSet<QMenu*>& seen, bool includeDisabled)
 {
 	if (menu == nullptr || seen.contains(menu)) { return; }
 	seen.insert(menu);
@@ -85,10 +92,10 @@ void walk(QMenu* menu, const QString& path, QList<PaletteEntry>& out, QSet<QMenu
 		const QString label = clean(action->text());
 		if (QMenu* sub = action->menu())
 		{
-			walk(sub, path.isEmpty() ? label : path + QStringLiteral(" ▸ ") + label, out, seen);
+			walk(sub, path.isEmpty() ? label : path + QStringLiteral(" ▸ ") + label, out, seen, includeDisabled);
 			continue;
 		}
-		if (label.isEmpty() || !action->isEnabled()) { continue; }
+		if (leftOut(label, action, includeDisabled)) { continue; }
 		PaletteEntry entry;
 		entry.label = label;
 		entry.path = path;
@@ -122,14 +129,14 @@ int score(const QString& text, const QString& query)
 
 } // namespace
 
-QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar)
+QList<PaletteEntry> paletteMenuEntries(QMenuBar* bar, bool includeDisabled)
 {
 	QList<PaletteEntry> out;
 	if (bar == nullptr) { return out; }
 	QSet<QMenu*> seen;
 	for (QAction* top : bar->actions())
 	{
-		if (top->menu() != nullptr) { walk(top->menu(), clean(top->text()), out, seen); }
+		if (top->menu() != nullptr) { walk(top->menu(), clean(top->text()), out, seen, includeDisabled); }
 	}
 	return out;
 }
@@ -228,16 +235,24 @@ QString runNow(const PaletteEntry& entry, const QJsonObject& args, QWidget* pare
 	return outcomeOf(entry.label, ControlRegistry::instance()->invoke(entry.command, args), ran);
 }
 
-//! The required arguments of @a id the selection fills, and in @a missing the labels of those it does not.
-QJsonObject requiredFromSelection(const QString& id, QStringList* missing)
+/*! The arguments @a id runs with when nothing is typed: the selection's value for a required argument, and every
+ *  property's DECLARED default beside it - the pair CommandForm::applyDefaults() starts the form from (the call's
+ *  defaults, i.e. the selection, then the schema's own default), so Run with Defaults runs what Configure would.
+ *  In @a missing the labels of the required arguments neither fills, a declared default counting as filled. */
+QJsonObject defaultArguments(const QString& id, QStringList* missing)
 {
 	const QJsonObject selection = selectionContext(id);
 	const QJsonObject properties = commandProperties(id);
 	QJsonObject args;
+	for (auto it = properties.begin(); it != properties.end(); ++it)
+	{
+		const QJsonValue declared = it.value().toObject().value(QStringLiteral("default"));
+		if (!declared.isUndefined()) { args.insert(it.key(), declared); }
+	}
 	for (const QString& key : commandRequired(id))
 	{
 		if (selection.contains(key)) { args.insert(key, selection.value(key)); }
-		else { missing->append(fieldLabel(key, properties.value(key).toObject())); }
+		else if (!args.contains(key)) { missing->append(fieldLabel(key, properties.value(key).toObject())); }
 	}
 	return args;
 }
@@ -277,7 +292,7 @@ QString activate(const PaletteEntry& entry, bool withDefaults, QWidget* parent, 
 	if (!entry.form) { return runNow(entry, {}, parent, ran); }
 	if (!withDefaults) { return openForm(entry, parent, ran); }
 	QStringList missing;
-	const QJsonObject args = requiredFromSelection(entry.command, &missing);
+	const QJsonObject args = defaultArguments(entry.command, &missing);
 	if (!missing.isEmpty())
 	{
 		return QObject::tr("%1 needs %2: use Configure").arg(entry.label, missing.join(QStringLiteral(", ")));
@@ -297,7 +312,7 @@ bool paletteCanRunWithDefaults(const PaletteEntry& entry)
 {
 	if (!entry.form || !entry.action.isNull() || entry.command.isEmpty()) { return false; }
 	QStringList missing;
-	requiredFromSelection(entry.command, &missing);
+	defaultArguments(entry.command, &missing);
 	return missing.isEmpty();
 }
 
@@ -466,6 +481,16 @@ bool CommandPalette::runRow(int row, bool withDefaults)
 	// it open, because this line is the only place that reason is written.
 	if (hides || ran) { close(); }
 	return true;
+}
+
+//! The field the palette exists for takes the keyboard the moment the palette opens. `setFocus()` records
+//! it as the window's focus widget even while the window is still inactive, and Qt hands it the keys when
+//! the platform activates the window; without it a window nobody focused has no focus widget, so the key
+//! typed at the freshly opened palette reached the dialog itself and the query was lost (gui-1203 B19).
+void CommandPalette::showEvent(QShowEvent* event)
+{
+	QDialog::showEvent(event);
+	m_filter->setFocus();
 }
 
 bool CommandPalette::eventFilter(QObject* watched, QEvent* event)

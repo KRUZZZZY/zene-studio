@@ -75,6 +75,7 @@ QLabel* makeBadge(QWidget* parent, const QString& text)
 	badge->setAlignment(Qt::AlignCenter);
 	badge->setFont(tokens::font(tokens::TextRole::Caption));
 	badge->setStyleSheet(badgeSheet(false));
+	badge->setTextFormat(Qt::PlainText);  // a strip's words are text, never markup (see setLines)
 	if (!text.isEmpty())
 	{
 		badge->setText(text);
@@ -90,12 +91,16 @@ QLabel* makeLine(QWidget* parent, const QString& objectName)
 	line->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
 	line->setFont(tokens::font(tokens::TextRole::Caption));
 	line->setStyleSheet(QStringLiteral("color: %1;").arg(tokens::palette().textMuted.name()));
+	line->setTextFormat(Qt::PlainText);  // a strip's words are text, never markup (see setLines)
 	line->hide();
 	return line;
 }
 
 void setLines(QLabel* label, const QString& text, int width)
 {
+	// The text names channels and routes, which the user types: "<b>Bus</b>" is a name, and QLabel's
+	// Qt::AutoText default would read it as rich text and draw a bold "Bus" instead. Plain text shows it.
+	label->setTextFormat(Qt::PlainText);
 	label->setVisible(!text.isEmpty());
 	const QFontMetrics metrics(label->font());
 	QStringList lines = text.split(QLatin1Char('\n'));

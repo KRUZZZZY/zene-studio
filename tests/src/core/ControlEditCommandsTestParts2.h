@@ -163,33 +163,90 @@ void ControlEditCommandsTest::trackSetArmManyRejectsNonStringIdsBeforeArming() {
 	QVERIFY2(cleanup.ok, qPrintable(cleanup.errorMessage));
 	QVERIFY(!cleanup.result.value(QStringLiteral("armed_before")).toBool());
 }
-void ControlEditCommandsTest::trackSetSoloNoOpRequestInvertsToTheStateItFound() {
+void ControlEditCommandsTest::trackSetSoloNoOpRequestKeepsTheChangeBeforeIt() {
 	ControlRegistry* registry = ControlRegistry::instance();
 	const QString track = revtest::addTrack();
 	QVERIFY(!track.isEmpty());
-	QVERIFY(registry->invoke(QStringLiteral("track.set_solo"),
-		{{QStringLiteral("track"), track}, {QStringLiteral("solo"), true}}).ok);
+	const ControlResult soloed = registry->invoke(QStringLiteral("track.set_solo"),
+		{{QStringLiteral("track"), track}, {QStringLiteral("solo"), true}});
+	QVERIFY2(soloed.ok, qPrintable(soloed.errorMessage));
+	QCOMPARE(recordedSoloInverse(), false);
 
+	// The same request again changes nothing, so it records nothing at all - no
+	// step (trackSetSoloNoOpRequestLeavesNoUndoStep proves that half) and no
+	// transaction either. A transaction with no step above it made control.undo
+	// answer "there is no fallback: the change cannot be reversed" and leave the
+	// journal untouched, so the newest record must stay the real change's.
+	const int afterSolo = transactionRecords();
 	const ControlResult repeat = registry->invoke(QStringLiteral("track.set_solo"),
 		{{QStringLiteral("track"), track}, {QStringLiteral("solo"), true}});
 	QVERIFY2(repeat.ok, qPrintable(repeat.errorMessage));
 	// The reply itself never carries the transaction (finishResult strips
 	// __transaction), so the recorded one is what a client reads back.
-	QCOMPARE(revtest::stateOf(QStringLiteral("track.set_solo"))
-		.value(QStringLiteral("inverse")).toObject()
-		.value(QStringLiteral("args")).toObject()
-		.value(QStringLiteral("solo")).toBool(), true);
+	QCOMPARE(transactionRecords(), afterSolo);
+	QCOMPARE(recordedSoloInverse(), false);
 
+	// The other direction: unsoloing records the flag it found (soloed), and a
+	// repeated unsolo records nothing.
 	const ControlResult unsoloed = registry->invoke(QStringLiteral("track.set_solo"),
 		{{QStringLiteral("track"), track}, {QStringLiteral("solo"), false}});
 	QVERIFY(unsoloed.ok);
+	QCOMPARE(recordedSoloInverse(), true);
+	const int afterUnsolo = transactionRecords();
 	const ControlResult repeatUnsolo = registry->invoke(QStringLiteral("track.set_solo"),
 		{{QStringLiteral("track"), track}, {QStringLiteral("solo"), false}});
 	QVERIFY2(repeatUnsolo.ok, qPrintable(repeatUnsolo.errorMessage));
-	QCOMPARE(revtest::stateOf(QStringLiteral("track.set_solo"))
-		.value(QStringLiteral("inverse")).toObject()
-		.value(QStringLiteral("args")).toObject()
-		.value(QStringLiteral("solo")).toBool(), false);
+	QCOMPARE(transactionRecords(), afterUnsolo);
+	QCOMPARE(recordedSoloInverse(), true);
+}
+void ControlEditCommandsTest::trackSetSoloNoOpRequestLeavesNoUndoStep() {
+	ControlRegistry* registry = ControlRegistry::instance();
+	const QString lead = revtest::addTrack();
+	const QString other = revtest::addTrack();
+	QVERIFY2(!lead.isEmpty() && !other.isEmpty(), "the fixture could not add its two tracks");
+
+	const ControlResult first = registry->invoke(QStringLiteral("track.set_solo"),
+		{{QStringLiteral("track"), lead}, {QStringLiteral("solo"), true}});
+	QVERIFY2(first.ok, qPrintable(first.errorMessage));
+	const int depth = undoDepth();
+	QVERIFY2(depth > 0, "soloing a track recorded no undo step at all");
+
+	// The track already holds this value, so the request changes nothing - and a
+	// request that changes nothing has nothing to undo.
+	const ControlResult again = registry->invoke(QStringLiteral("track.set_solo"),
+		{{QStringLiteral("track"), lead}, {QStringLiteral("solo"), true}});
+	QVERIFY2(again.ok, qPrintable(again.errorMessage));
+	QVERIFY2(again.result.value(QStringLiteral("soloed")).toBool(),
+		"the idempotent request stopped reporting the state it found");
+	QCOMPARE(undoDepth(), depth);
+
+	// The undo the user asks for next is the solo they made, not a step that
+	// restores the state it found.
+	REV_UNDO_OR_FAIL();
+	QVERIFY2(!soloed(lead), "one undo after an idempotent track.set_solo left the track soloed");
+}
+void ControlEditCommandsTest::trackSetSoloNoOpUnderAOneStepCapKeepsTheRealSolo() {
+	ControlRegistry* registry = ControlRegistry::instance();
+	ProjectJournal* journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	const auto restoreCap = qScopeGuard([journal] { journal->setMaxUndoStates(ProjectJournal::MAX_UNDO_STATES); });
+	QVERIFY(journal->setMaxUndoStates(1));
+
+	const QString lead = revtest::addTrack();
+	QVERIFY(!lead.isEmpty());
+	const ControlResult first = registry->invoke(QStringLiteral("track.set_solo"),
+		{{QStringLiteral("track"), lead}, {QStringLiteral("solo"), true}});
+	QVERIFY2(first.ok, qPrintable(first.errorMessage));
+	const ControlResult again = registry->invoke(QStringLiteral("track.set_solo"),
+		{{QStringLiteral("track"), lead}, {QStringLiteral("solo"), true}});
+	QVERIFY2(again.ok, qPrintable(again.errorMessage));
+
+	// The one-step cap keeps the solo's step. A checkpoint pushed for the no-op
+	// would EVICT it, so the edit the user made could no longer be taken back at
+	// all - the empty step did not just sit on top, it replaced the real one.
+	QCOMPARE(undoDepth(), 1);
+	REV_UNDO_OR_FAIL();
+	QVERIFY2(!soloed(lead), "under a one-step cap, the idempotent request left the solo un-undoable");
 }
 void ControlEditCommandsTest::clipAddOnAFolderTrackIsRefusedWithoutAnUndoStep() {
 	ControlRegistry* registry = ControlRegistry::instance();
@@ -214,4 +271,65 @@ void ControlEditCommandsTest::clipAddOnAFolderTrackIsRefusedWithoutAnUndoStep() 
 	QVERIFY2(depthAfter.ok, qPrintable(depthAfter.errorMessage));
 	QCOMPARE(depthAfter.result.value(QStringLiteral("depth")).toInt(),
 		depthBefore.result.value(QStringLiteral("depth")).toInt());
+}
+void ControlEditCommandsTest::clipDeleteDeclaresItsNoteCountNullable() {
+	ControlRegistry* registry = ControlRegistry::instance();
+
+	// An audio clip, made by the product's own generator on a fresh sample track.
+	const QString track = revtest::addTrack(QStringLiteral("sample"));
+	QVERIFY2(!track.isEmpty(), "the sample track was not created");
+	const ControlResult generated = registry->invoke(QStringLiteral("sample.generate"),
+		QJsonObject{{QStringLiteral("track"), track}, {QStringLiteral("position"), 0},
+			{QStringLiteral("length"), 192}, {QStringLiteral("kind"), QStringLiteral("white")}});
+	QVERIFY2(generated.ok, qPrintable(generated.errorMessage));
+	const QString clip = generated.result.value(QStringLiteral("clip")).toString();
+	QVERIFY(!clip.isEmpty());
+
+	// dry_run is the reply that carries the whole clip state back - so it carries
+	// note_count too, and control::clipState() reports null for a clip with no note
+	// list. Every LMMS_TESTS entry runs with ZENE_CONTROL_CHECK_RESULTS (tests/
+	// CMakeLists.txt), so a reply that breaks its own resultSchema comes back as a
+	// typed refusal: this success assertion is the bug's own symptom.
+	const ControlResult preview = registry->invoke(QStringLiteral("clip.delete"),
+		QJsonObject{{QStringLiteral("clip"), clip}, {QStringLiteral("dry_run"), true}});
+	QVERIFY2(preview.ok, qPrintable(preview.errorMessage));
+	QVERIFY2(preview.result.value(QStringLiteral("note_count")).isNull(),
+		"a clip with no note list reports note_count null, not 0");
+
+	// The declaration has to admit that state: number|null, the pair clip.add
+	// publishes (src/core/ControlCommandsClip.cpp:117), or the surface advertises a
+	// reply its own command cannot produce for an audio clip.
+	const ControlCommand* command = registry->command(QStringLiteral("clip.delete"));
+	QVERIFY(command != nullptr);
+	const QString previewViolation = control::resultSchemaViolation(command->resultSchema,
+		preview.result);
+	QVERIFY2(previewViolation.isEmpty(), qPrintable(QStringLiteral(
+		"clip.delete's dry-run reply breaks its own resultSchema: %1").arg(previewViolation)));
+	const QJsonValue declaredType = command->resultSchema.value(QStringLiteral("properties"))
+		.toObject().value(QStringLiteral("note_count")).toObject().value(QStringLiteral("type"));
+	QVERIFY2(declaredType.isArray()
+			&& declaredType.toArray().contains(QJsonValue(QStringLiteral("number")))
+			&& declaredType.toArray().contains(QJsonValue(QStringLiteral("null"))),
+		"clip.delete's note_count must declare number|null, the pair clip.add publishes");
+
+	// The real delete answers without the clip state and stays ONE undo step back.
+	const ControlResult deleted = registry->invoke(QStringLiteral("clip.delete"),
+		QJsonObject{{QStringLiteral("clip"), clip}});
+	QVERIFY2(deleted.ok, qPrintable(deleted.errorMessage));
+	const QString deletedViolation = control::resultSchemaViolation(command->resultSchema,
+		deleted.result);
+	QVERIFY2(deletedViolation.isEmpty(), qPrintable(QStringLiteral(
+		"clip.delete's reply breaks its own resultSchema: %1").arg(deletedViolation)));
+	const ControlResult undone = registry->invoke(QStringLiteral("control.undo"));
+	QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+	QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(),
+		"the delete left no undo step");
+	const ControlResult state = registry->invoke(QStringLiteral("arrangement.get_state"));
+	QVERIFY2(state.ok, qPrintable(state.errorMessage));
+	bool restored = false;
+	for (const QJsonValue& value : state.result.value(QStringLiteral("clips")).toArray())
+	{
+		if (value.toObject().value(QStringLiteral("id")).toString() == clip) { restored = true; }
+	}
+	QVERIFY2(restored, "one control.undo did not bring the audio clip back");
 }

@@ -53,7 +53,6 @@ Plugin::Descriptor PLUGIN_EXPORT bassbooster_plugin_descriptor =
 
 BassBoosterEffect::BassBoosterEffect( Model* parent, const Descriptor::SubPluginFeatures::Key* key ) :
 	AudioPlugin(&bassbooster_plugin_descriptor, parent, key),
-	m_frequencyChangeNeeded( false ),
 	m_bbFX( DspEffectLibrary::FastBassBoost( 70.0f, 1.0f, 2.8f ) ),
 	m_bbControls( this )
 {
@@ -72,10 +71,13 @@ BassBoosterEffect::BassBoosterEffect( Model* parent, const Descriptor::SubPlugin
 ProcessStatus BassBoosterEffect::processImpl(InterleavedBufferView<float, 2> inOut)
 {
 	// check out changed controls
-	if( m_frequencyChangeNeeded || m_bbControls.m_freqModel.isValueChanged() )
+	// BUG new-p10-524: one exchange consumes the sample-rate request the controls' slot
+	// published, so this period and that write are ordered by the flag itself. Reading the
+	// flag and clearing it in a second access loses a request that arrives between the two.
+	if( m_frequencyChangeNeeded.exchange( false, std::memory_order_acq_rel )
+		|| m_bbControls.m_freqModel.isValueChanged() )
 	{
 		changeFrequency();
-		m_frequencyChangeNeeded = false;
 	}
 	if( m_bbControls.m_gainModel.isValueChanged() ) { changeGain(); }
 	if( m_bbControls.m_ratioModel.isValueChanged() ) { changeRatio(); }

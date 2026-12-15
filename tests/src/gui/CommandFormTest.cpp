@@ -38,6 +38,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequenceEdit>
@@ -65,6 +66,8 @@
 #include "RenameDialog.h"
 #include "SessionGridMenus.h"
 #include "ShortcutMap.h"
+#include "Song.h"
+#include "Track.h"
 #include "WorkspaceMenus.h"
 
 using namespace lmms;
@@ -177,6 +180,18 @@ bool underAdvanced(const QWidget* widget)
 	return false;
 }
 
+//! Keep a picture of @a widget when ZENE_FORM_SHOT names a folder: the GUI proof of what a test drove.
+//! Without the variable there is no picture to keep, and nothing to check.
+bool saveFormShot(QWidget& widget, const QString& name)
+{
+	const QString folder = qEnvironmentVariable("ZENE_FORM_SHOT");
+	if (folder.isEmpty()) { return true; }
+	if (!QDir().mkpath(folder)) { return false; }
+	widget.resize(560, 480);
+	widget.show();
+	return widget.grab().save(QDir(folder).filePath(name));
+}
+
 CommandCall echo(QJsonObject fixed = {}, bool ask = true)
 {
 	return CommandCall{QStringLiteral("formtest.echo"), std::move(fixed), {}, QString(), ask};
@@ -266,6 +281,26 @@ QStringList wireTermsOf(const CommandForm* form)
 	return found;
 }
 
+//! The control-API terms a MIDI clock form still shows (cluster gui-1201-session-c, UX T03): the id at its foot or
+//! in a label, and in its instructions a dotted command id, a documentation path, a wire error kind, a code span
+//! or a snake_case word. Empty for a form that reads as prose.
+QStringList clockWireTermsOf(const CommandForm* form, const QString& id)
+{
+	QStringList found;
+	if (!footnoteOf(form).isEmpty()) { found.append(QStringLiteral("the foot shows '%1'").arg(footnoteOf(form))); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(id)) { found.append(label->text()); }
+	}
+	const QString about = aboutOf(form);
+	for (const char* term : {"clock.", "midi.", "control.", "docs/", ".md", "invalid_args", "audio thread", "`"})
+	{
+		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
+	}
+	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
+	return found;
+}
+
 //! The product's Window menu, installed the way the shell installs it (WorkspaceMenus.cpp installWorkspaceMenus, run
 //! over a bar that already holds the Help menu it goes before), or nullptr when it did not appear.
 QMenu* workspaceWindowMenu(QMenuBar* bar)
@@ -322,6 +357,17 @@ QString rawIdLeak(QAction* action, const QString& id)
 	}
 	form->close();
 	return problems.join(QStringLiteral(" | "));
+}
+
+//! A sample track called `<b>Muted</b>` in a project of its own: a name the project's data holds and the fixed row
+//! of a form for that track shows back (cluster new-p15-298). Null only when the track could not be made.
+Track* trackNamedForTheFixedRow()
+{
+	if (Engine::getSong() == nullptr) { Engine::init(true); }
+	Engine::getSong()->clearProject();
+	Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+	if (track != nullptr) { track->setName(QStringLiteral("<b>Muted</b>")); }
+	return track;
 }
 
 } // namespace
@@ -432,6 +478,34 @@ private slots:
 		QVERIFY2(form.collect(&args, &error), qPrintable(error));
 		QCOMPARE(args.value(QStringLiteral("count")).toInt(), 3);
 		QVERIFY(!args.contains(QStringLiteral("ratio")));
+	}
+
+	//! An integer field reads its text back with toLongLong(), so a fractional number could be written
+	//! into it but never read back: setField() refuses it before the field holds it. A whole number is
+	//! an integer however JSON spells it, and a number field beside it still takes a fraction.
+	void anIntegerFieldRefusesAFractionalValue()
+	{
+		CommandForm form(echo());
+		auto* count = form.findChild<QLineEdit*>(QStringLiteral("field:count"));
+		QVERIFY(count != nullptr);
+		QVERIFY2(!form.setField(QStringLiteral("count"), 1.5), "an integer field took a fractional value");
+		QVERIFY2(!form.setField(QStringLiteral("count"), -3.25), "an integer field took a negative fraction");
+		QCOMPARE(count->text(), QString());  // refused means untouched: the field still holds nothing
+		QVERIFY2(form.setField(QStringLiteral("count"), 3), "an integer field refused a whole number");
+		QCOMPARE(count->text(), QStringLiteral("3"));
+		QVERIFY2(form.setField(QStringLiteral("count"), 4.0), "an integer field refused a whole number written 4.0");
+		QCOMPARE(count->text(), QStringLiteral("4"));
+		QJsonObject args;
+		QString error;
+		QVERIFY(form.setField(QStringLiteral("name"), QStringLiteral("x")));
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("count")).toInt(), 4);
+		// The number field beside it still takes a fraction: only integer fields changed.
+		QVERIFY2(form.setField(QStringLiteral("ratio"), 1.25), "a number field refused a fraction");
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("ratio")).toDouble(), 1.25);
+		QVERIFY2(saveFormShot(form, QStringLiteral("command-form-integer-count.png")),
+			"the form's state could not be kept for the GUI proof");
 	}
 
 	void stringFieldsPreserveEdgeWhitespace()
@@ -620,6 +694,31 @@ private slots:
 		b.id = QStringLiteral("B");
 		QCOMPARE(ShortcutMap::conflicts({a, b}, QStringLiteral("Ctrl+K"), QStringLiteral("B")), QStringList{QStringLiteral("A")});
 		QVERIFY(ShortcutMap::conflicts({a, b}, QStringLiteral("Ctrl+K"), QStringLiteral("A")).isEmpty());
+	}
+
+	//! cluster new-p15-296: shortcut text that names no key sequence is refused. Qt keeps a null key
+	//! for a token it cannot read, so the text became one empty key (or a half-parsed sequence) and
+	//! the field read back blank while setField() answered true - the binding it held was gone and
+	//! the caller was never told. The same "empty reads as a blank / an unbind" trap clusters 4959
+	//! and 4960 closed for shortcuts.import and shortcuts.set.
+	void aShortcutFieldRefusesTextThatIsNoKeySequence()
+	{
+		CommandForm form(CommandCall{QStringLiteral("formtest.editors"), {}, {}, QString(), true});
+		QVERIFY2(form.setField(QStringLiteral("keys"), QStringLiteral("Ctrl+K")), "the shortcut field refused a key sequence");
+		for (const char* text : {"not a key", "Ctrl+K, Bogus"})
+		{
+			QVERIFY2(!form.setField(QStringLiteral("keys"), QLatin1String(text)),
+				qPrintable(QStringLiteral("the shortcut field took '%1', which names no key sequence").arg(QLatin1String(text))));
+		}
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QVERIFY2(args.value(QStringLiteral("keys")).toString() == QStringLiteral("Ctrl+K"),
+			qPrintable(QStringLiteral("the refused text emptied the field: '%1'").arg(args.value(QStringLiteral("keys")).toString())));
+		// A blank is still an optional argument left out, exactly as for every other field kind.
+		QVERIFY2(form.setField(QStringLiteral("keys"), QString()), "a blank shortcut was refused");
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QVERIFY2(!args.contains(QStringLiteral("keys")), "a blank shortcut was sent as an empty argument");
 	}
 
 	//! 0.5.0 theme 5: a label in words with its unit, the bounds, what a blank means; required fields first.
@@ -1042,6 +1141,17 @@ private slots:
 		{
 			QVERIFY2(!label->text().contains(QStringLiteral("arrangement.modifier_tools")), qPrintable(label->text()));
 		}
+		// cluster gui-1201 (UX T04, round 2): the internal preference key stays in the registry text - what List
+		// Commands, the socket and MCP read - and out of the dialog a person opened from the menu.
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("arrangement.modifier_tools"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("ui/modifiertools")), qPrintable(command->description));
+		const QString about = aboutOf(form);
+		QVERIFY2(!about.contains(QStringLiteral("ui/modifiertools")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("config ")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("preference")), qPrintable(about));
+		// The palette's detail line says a description in the same words, so a search there cannot show it either.
+		QCOMPARE(commandDescriptionInWords(QStringLiteral("arrangement.modifier_tools")), about);
 		QCOMPARE(form->fields().size(), 3);
 		for (const QString& key : {QStringLiteral("alt"), QStringLiteral("ctrl"), QStringLiteral("shift")})
 		{
@@ -1168,6 +1278,47 @@ private slots:
 		form->close();
 	}
 
+	//! cluster gui-1201-session-c (UX T03): Project tools > Sync > Follow MIDI Clock... (and its sibling Send MIDI
+	//! Clock...) are a person's dialogs. The entry names the command in words, so the form leaves the raw id off its
+	//! foot (gui-1129's contract), and its instructions carry no command id, documentation path or wire term. The
+	//! registry keeps its own text for control.commands_list and MCP, where those terms are the point.
+	void theSyncClockFormsReadInWordsWithoutTheWireTerms()
+	{
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		const QList<QStringList> entries{{QStringLiteral("Follow MIDI Clock..."), QStringLiteral("clock.slave_set")},
+			{QStringLiteral("Send MIDI Clock..."), QStringLiteral("clock.master_set")}};
+		QStringList problems;
+		for (const QStringList& entry : entries)
+		{
+			QAction* action = menuAction(&menu, {QStringLiteral("Sync"), entry.at(0)});
+			QVERIFY2(action != nullptr, qPrintable(entry.at(0)));
+			QCOMPARE(action->property("controlCommand").toString(), entry.at(1));
+			QVERIFY2(action->isEnabled(), "the command the entry runs is not registered");
+			// The command's own documentation still names the route it takes.
+			const ControlCommand* command = ControlRegistry::instance()->command(entry.at(1));
+			QVERIFY(command != nullptr);
+			QVERIFY2(command->description.contains(QStringLiteral("midi.device_list")) ||
+				command->description.contains(QStringLiteral("clock.get_state")), qPrintable(command->description));
+			CommandForm* form = formOpenedBy(action);
+			QVERIFY2(form != nullptr, qPrintable(entry.at(0)));
+			for (const QString& term : clockWireTermsOf(form, entry.at(1)))
+			{
+				problems.append(QStringLiteral("%1: %2").arg(entry.at(0), term));
+			}
+			QVERIFY2(aboutOf(form).contains(QStringLiteral("clock"), Qt::CaseInsensitive), qPrintable(aboutOf(form)));
+			// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+			const QString shot = qEnvironmentVariable("ZENE_SYNC_CLOCK_FORM_SHOT");
+			if (!shot.isEmpty())
+			{
+				form->resize(560, 560);
+				QVERIFY2(form->grab().save(QStringLiteral("%1-%2.png").arg(shot, entry.at(1))), qPrintable(shot));
+			}
+			form->close();
+		}
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" | "))));
+	}
+
 	//! cluster gui-1129 (UX T04), the class rather than the three strings: every command the launcher's
 	//! scene, cell and grid menus can open says its description without Markdown backticks and without a
 	//! snake_case word. The registry's own text (control.commands_list, MCP) is not touched.
@@ -1213,6 +1364,26 @@ private slots:
 		QVERIFY(close->isVisible());
 		QTest::mouseClick(close, Qt::LeftButton);
 		QVERIFY2(!dialog.isVisible(), "Close left the customizable Keyboard Shortcuts list open");
+	}
+
+	//! cluster new-p15-298: a fixed row names its target from the project, so the name is the person's data, not
+	//! markup. A track called `<b>Muted</b>` must read literally in the row the entry's form fixes.
+	void aFixedTargetNameIsShownAsPlainText()
+	{
+		Track* track = trackNamedForTheFixedRow();
+		QVERIFY(track != nullptr);
+		QMenu menu;
+		LibraryCommandMenus::populateTrack(&menu, track);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Add Spacer Below...")});
+		QVERIFY2(entry != nullptr, "the track menu offered no Add Spacer Below...");
+		CommandForm* form = formOpenedBy(entry);
+		QVERIFY2(form != nullptr, "Add Spacer Below... opened no command form");
+		QLabel* value = form->findChild<QLabel*>(QStringLiteral("fixed:track"));
+		QVERIFY2(value != nullptr, "the form has no fixed row for the track it acts on");
+		QVERIFY2(value->text().contains(QStringLiteral("<b>Muted</b>")), qPrintable(value->text()));
+		QVERIFY2(value->textFormat() == Qt::PlainText,
+			qPrintable(QStringLiteral("the fixed row renders the project's own name '%1' as rich text").arg(value->text())));
+		form->close();
 	}
 };
 

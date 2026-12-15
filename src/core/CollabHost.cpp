@@ -282,6 +282,11 @@ void CollabHost::admit(CollabLink* link, CollabRole role, const QByteArray& snap
 
 void CollabHost::rename(Peer& peer, const QJsonObject& hello)
 {
+	// A connection introduces itself once, as the client's link comes up; a name belongs to the connection, so a
+	// second hello cannot change it. Honouring a repeat would re-serialize the peer list and send it to every
+	// project peer per message, outside the request backlog and its caps.
+	if (peer.helloSeen) { return; }
+	peer.helloSeen = true;
 	peer.name = cleanName(hello.value(QStringLiteral("name")).toString(), peer.id);
 	broadcastPeers();
 }

@@ -141,6 +141,31 @@ static QString getNoteString(int key)
 	return s_noteStrings[key % 12] + QString::number(static_cast<int>(FirstOctave + key / KeysPerOctave));
 }
 
+//! The pixel offsets the roll computes stay inside this range: far outside any
+//! real viewport, and small enough that the coordinates drawn around them stay in int.
+constexpr qint64 MaxTickPixelOffset = qint64{ 1 } << 24;
+
+/*! The horizontal offset, in pixels, of @a tick from @a currentPosition at @a ppb
+ *  pixels per bar - the product taken in 64 bits, the result clipped. With @a
+ *  currentPosition 0 this is the pixels a span of @a tick ticks covers (a note's
+ *  length), which is how the note widths below use it.
+ *
+ *  A note, a clip end or a detuning node can sit far outside the viewport, and its
+ *  tick delta then overflows int when it is scaled by the zoom, as does the length
+ *  of a note that spans the song. That is undefined behaviour, and the wrapped
+ *  product puts the shape in the wrong place: a note 2^23 + 12 ticks out at the
+ *  widest zoom (1536 pixels per bar) landed at x = 96, inside the frame, while the
+ *  longest note a project can hold (1919808 ticks) came out NEGATIVE and vanished.
+ *  Multiplying in 64 bits keeps the sign, so the visibility checks in paintEvent
+ *  still reject a shape that is out of view, and clipping keeps the int range.
+ */
+static int xOffsetOfTick( int tick, int currentPosition, int ppb )
+{
+	const qint64 offset = ( static_cast<qint64>( tick ) - currentPosition )
+			* ppb / TimePos::ticksPerBar();
+	return static_cast<int>( std::clamp<qint64>( offset, -MaxTickPixelOffset, MaxTickPixelOffset ) );
+}
+
 // used for drawing of piano
 std::array<PianoRoll::KeyType, 12> PianoRoll::prKeyOrder
 {
@@ -258,7 +283,9 @@ PianoRoll::PianoRoll() :
 	connect( markChordAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::MarkCurrentChord); });
 	connect( unmarkAllAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::UnmarkAll); });
 	connect( copyAllNotesAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::CopyAllNotesOnKey); });
-	connect(ConfigManager::inst(), &ConfigManager::valueChanged,
+	// Cluster 1563: `this` is the context object, so the connection ends with the roll (a roll destroyed before
+	// the next valueChanged left a lambda writing to freed memory - the crash a second record test hit).
+	connect(ConfigManager::inst(), &ConfigManager::valueChanged, this,
 		[this](QString const& cls, QString const& attribute, QString const& value)
 		{
 			if (!(cls == "midi" && attribute == "autoquantize"))
@@ -1126,7 +1153,7 @@ void PianoRoll::drawDetuningInfo( QPainter & _p, const Note * _n, int _x,
 	{
 		// Current node values
 		int cur_ticks = POS(it);
-		int cur_x = _x + cur_ticks * m_ppb / TimePos::ticksPerBar();
+		int cur_x = _x + xOffsetOfTick( cur_ticks, 0, m_ppb );
 		const float cur_level = INVAL(it);
 		int cur_y = middle_y - cur_level * m_keyLineHeight;
 
@@ -1191,7 +1218,7 @@ void PianoRoll::drawDetuningInfo( QPainter & _p, const Note * _n, int _x,
 		for (timeMap::const_iterator it = map.begin(); it != map.end(); ++it)
 		{
 			int curTicks = POS(it);
-			int curX = _x + curTicks * m_ppb / TimePos::ticksPerBar();
+			int curX = _x + xOffsetOfTick( curTicks, 0, m_ppb );
 			const float curLevel = INVAL(it);
 			int curY = middle_y - curLevel * m_keyLineHeight;
 			_p.drawEllipse(
@@ -3341,6 +3368,35 @@ bool PianoRoll::editorWindowHasFocus() const
 
 
 
+/*! The key whose row names itself when no row on screen names itself (cluster gui-1202, D-PR1).
+ *
+ *  Every C row is named, and the other white rows only while ui/printnotelabels ("Enable note labels
+ *  in piano roll") is on, so a visible range that holds no C row carried no pitch name at all - and
+ *  such a range is reachable: the narrowest strip the roll draws is ten rows (KEY_AREA_MIN_HEIGHT),
+ *  and ten consecutive keys can skip every C. The highest white row of the range then carries the
+ *  name, as the note editor's key column does for its own fold (NoteKeyboardView::referenceRow,
+ *  docs/NOTE-EDITOR.md section 4).
+ *
+ *  \param topKey the highest key the strip draws
+ *  \param bottomKey the lowest key the strip draws
+ *  \param drawNoteNames whether ui/printnotelabels names every white row already
+ *  \return the key whose row carries the name, or -1 when a row on screen names itself
+ */
+static int nameReferenceKey(const int topKey, const int bottomKey, const bool drawNoteNames)
+{
+	if (drawNoteNames) { return -1; }  // every white row names itself
+	for (int key = topKey; key >= bottomKey; --key)
+	{
+		if (key % KeysPerOctave == 0) { return -1; }  // a C row names itself
+	}
+	for (int key = topKey; key >= bottomKey; --key)
+	{
+		if (Piano::isWhiteKey(key)) { return key; }
+	}
+	return -1;
+}
+
+
 void PianoRoll::paintEvent(QPaintEvent * pe )
 {
 	bool drawNoteNames = ConfigManager::inst()->value( "ui", "printnotelabels").toInt();
@@ -3378,9 +3434,7 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 	QRect const boundingRect = fontMetrics.boundingRect(QString("G-1")) + QMargins(0, 0, 1, 0);
 
 	auto xCoordOfTick = [this](int tick) {
-		return m_whiteKeyWidth + (
-			(tick - m_currentPosition) * m_ppb / TimePos::ticksPerBar()
-		);
+		return m_whiteKeyWidth + xOffsetOfTick( tick, m_currentPosition, m_ppb );
 	};
 
 	// Order of drawing
@@ -3523,6 +3577,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			}
 			return 0; // should never happen
 		};
+		// The row that names itself where nothing else does; set below, once the drawn range is known.
+		int referenceKey = -1;
 		// lambda function to draw a key
 		auto drawKey = [&](
 			const int key,
@@ -3564,7 +3620,7 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			// draw key
 			p.drawRect(PIANO_X, yt, kw, kh);
 			// draw note name
-			if (static_cast<Key>(keyCode) == Key::C || (drawNoteNames && Piano::isWhiteKey(key)))
+			if (static_cast<Key>(keyCode) == Key::C || (drawNoteNames && Piano::isWhiteKey(key)) || key == referenceKey)
 			{
 				// small font sizes have 1 pixel offset instead of 2
 				auto zoomOffset = m_zoomYLevels[m_zoomingYModel.value()] > 1.0f ? 2 : 1;
@@ -3605,6 +3661,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 		}
 		// loop through visible keys
 		const int lastKey = qMax(0, topKey - m_pianoKeysVisible);
+		// A range of rows with no C row on screen would carry no pitch name at all (D-PR1).
+		referenceKey = nameReferenceKey(topKey, lastKey + 1, drawNoteNames);
 		for (int key = topKey; key > lastKey; --key)
 		{
 			bool whiteKey = Piano::isWhiteKey(key);
@@ -3771,9 +3829,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 
 				int pos_ticks = note->pos();
 
-				int note_width = len_ticks * m_ppb / TimePos::ticksPerBar();
-				const int x = ( pos_ticks - m_currentPosition ) *
-						m_ppb / TimePos::ticksPerBar();
+				const int note_width = xOffsetOfTick( len_ticks, 0, m_ppb );
+				const int x = xOffsetOfTick( pos_ticks, m_currentPosition, m_ppb );
 				// skip this note if not in visible area at all
 				if (!(x + note_width >= 0 && x <= width() - m_whiteKeyWidth))
 				{
@@ -3817,14 +3874,13 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			}
 
 			int pos_ticks = note->pos();
-			int note_width = len_ticks * m_ppb / TimePos::ticksPerBar();
+			const int note_width = xOffsetOfTick( len_ticks, 0, m_ppb );
 
-			int detuningLength = note->detuning() != nullptr && !note->detuning()->automationClip()->getTimeMap().isEmpty()
-				? note->detuning()->automationClip()->getTimeMap().lastKey() * m_ppb / TimePos::ticksPerBar()
+			const int detuningLength = note->detuning() != nullptr && !note->detuning()->automationClip()->getTimeMap().isEmpty()
+				? xOffsetOfTick( note->detuning()->automationClip()->getTimeMap().lastKey(), 0, m_ppb )
 				: note_width;
 
-			const int x = ( pos_ticks - m_currentPosition ) *
-					m_ppb / TimePos::ticksPerBar();
+			const int x = xOffsetOfTick( pos_ticks, m_currentPosition, m_ppb );
 			// Skip this note if not in visible area at all
 			// But still draw the note if the detuning curve extends past the end of it.
 			if (!(x + std::max(note_width, detuningLength) >= 0 && x <= width() - m_whiteKeyWidth))
@@ -3850,7 +3906,7 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 			// end to this note's head (SPEC-slide-notes D-4)
 			if( note->slide() && slideSource != nullptr )
 			{
-				const int fromX = ( slideSource->endPos() - m_currentPosition ) * m_ppb / TimePos::ticksPerBar() + m_whiteKeyWidth;
+				const int fromX = xOffsetOfTick( slideSource->endPos(), m_currentPosition, m_ppb ) + m_whiteKeyWidth;
 				const int fromY = noteYPos( slideSource->key() ) + m_keyLineHeight / 2;
 				const int toX = x + m_whiteKeyWidth;
 				const int toY = noteYPos( note->key() ) + m_keyLineHeight / 2;
@@ -3953,9 +4009,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 
 			int pos_ticks = note->pos();
 
-			int note_width = len_ticks * m_ppb / TimePos::ticksPerBar();
-			const int x = ( pos_ticks - m_currentPosition ) *
-					m_ppb / TimePos::ticksPerBar();
+			const int note_width = xOffsetOfTick( len_ticks, 0, m_ppb );
+			const int x = xOffsetOfTick( pos_ticks, m_currentPosition, m_ppb );
 			// skip this note if not in visible area at all
 			if (!(x + note_width >= 0 && x <= width() - m_whiteKeyWidth))
 			{
@@ -3986,10 +4041,8 @@ void PianoRoll::paintEvent(QPaintEvent * pe )
 		height() - PR_TOP_MARGIN - m_notesEditHeight - PR_BOTTOM_MARGIN);
 
 	// now draw selection-frame
-	int x = ( ( sel_pos_start - m_currentPosition ) * m_ppb ) /
-						TimePos::ticksPerBar();
-	int w = ( ( ( sel_pos_end - m_currentPosition ) * m_ppb ) /
-						TimePos::ticksPerBar() ) - x;
+	const int x = xOffsetOfTick( sel_pos_start, m_currentPosition, m_ppb );
+	const int w = xOffsetOfTick( sel_pos_end, m_currentPosition, m_ppb ) - x;
 	int y = (int) y_base - sel_key_start * m_keyLineHeight;
 	int h = (int) y_base - sel_key_end * m_keyLineHeight - y;
 	p.setPen(m_selectedNoteColor);
@@ -4513,6 +4566,37 @@ void PianoRoll::stop()
 
 
 
+namespace
+{
+
+//! Cluster 1563: a note-on inside an armed punch region [begin, end) (clip-relative ticks) stays inside it:
+//! quantization may round the start onto \a end (or below \a begin), where even the one-tick minimum length
+//! lies outside the region, so the start falls back to where the key actually went down.
+void keepStartInsidePunch(Note& note, const TimePos& originalPos, tick_t begin, tick_t end)
+{
+	const auto inside = [&](tick_t t) { return t >= begin && t < end; };
+	if (!inside(note.pos().getTicks()) && inside(originalPos.getTicks())) { note.setPos(originalPos); }
+}
+
+//! Cluster 1563: startRecordNote gates a note on its note-on tick only, so a note held past punch-out would be
+//! recorded (and, in Replace mode, erase earlier notes) beyond the region. Clips \a note's end to the armed
+//! punch region's end. The note's position is clip-relative in Song mode, as startRecordNote stored it.
+void clipNoteToPunch(Note& note, const TimePos& originalPos, const Song* song, const MidiClip* clip)
+{
+	const Timeline& punch = song->getTimeline(song->playMode());
+	if (!punch.punchArmed()) { return; }
+	const tick_t offset = song->playMode() == Song::PlayMode::Song ? clip->startPosition().getTicks() : 0;
+	const tick_t end = punch.punchEnd() - offset;
+	keepStartInsidePunch(note, originalPos, punch.punchBegin() - offset, end);
+	const tick_t room = end - note.pos().getTicks();
+	if (room < note.length().getTicks()) { note.setLength(TimePos(std::max<tick_t>(room, 1))); }
+}
+
+} // namespace
+
+
+
+
 void PianoRoll::startRecordNote(const Note & n )
 {
 	if(hasValidMidiClip())
@@ -4608,6 +4692,7 @@ void PianoRoll::finishRecordNote(const Note & n )
 					n1.quantizePos(quantization());
 				}
 				n1.setLength(std::max(n1.length(), TimePos(1)));
+				clipNoteToPunch(n1, pending.pos(), Engine::getSong(), m_midiClip);  // cluster 1563
 				replaceOverlapped(n1);  // 0.5.0 L03: replace mode
 				m_midiClip->addNote(n1, false);
 				update();

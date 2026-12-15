@@ -51,6 +51,7 @@
 
 #include "BrowserCatalog.h"
 #include "BrowserResults.h"
+#include "BrowserFilterScroll.h"
 #include "BrowserSearchRow.h"
 #include "BrowserTagMenu.h"
 #include "ControlRegistry.h"
@@ -144,12 +145,15 @@ BrowserSearchView::BrowserSearchView(QWidget* parent) :
 	// their labels. The field takes a line of its own and the filters below it wrap, so every
 	// control keeps its whole size on whichever row the panel's width gives it.
 	addContentWidget(m_search);
+	auto* filters = new BrowserFilterScroll(contentParent());  // gui-1201: the rows below scroll in a short pane
+	addContentWidget(filters);
+	m_filterRows = filters->rows();
 	top->addUnit({m_kind});
 	top->addUnit({m_root});
 	top->addUnit({m_category});
 	top->addUnit({m_indexed});
 	top->addUnit({m_probe});
-	addContentLayout(top);
+	m_filterRows->addLayout(top);
 
 	buildTempoKeyRow();
 	buildActionRow();
@@ -158,6 +162,9 @@ BrowserSearchView::BrowserSearchView(QWidget* parent) :
 
 	m_scanStatus = new QLabel(contentParent());
 	m_scanStatus->setAccessibleName(tr("Library scan"));
+	// The index's own state is a sentence, not a figure: wrapped, so a damaged store's reason is read
+	// whole in the panel instead of being cut off at its edge.
+	m_scanStatus->setWordWrap(true);
 	addContentWidget(m_scanStatus);
 
 	m_collections = new QListWidget(contentParent());
@@ -261,7 +268,7 @@ void BrowserSearchView::buildTempoKeyRow()
 	row->addUnit({label, m_tempoMin});
 	row->addUnit({to, m_tempoMax});
 	row->addUnit({m_key});
-	addContentLayout(row);
+	m_filterRows->addLayout(row);
 }
 
 void BrowserSearchView::buildActionRow()
@@ -282,7 +289,7 @@ void BrowserSearchView::buildActionRow()
 	auto* gallery = button(contentParent(), tr("Gallery"), "browser.thumbnail");  // WF-018
 	gallery->setCheckable(true);
 	for (QPushButton* each : {back, forward, save, media, m_unused, m_cleanup, rescan, gallery}) { actions->addUnit({each}); }
-	addContentLayout(actions);
+	m_filterRows->addLayout(actions);
 	connect(back, &QPushButton::clicked, this, [this] { goHistory(-1); });
 	connect(forward, &QPushButton::clicked, this, [this] { goHistory(1); });
 	connect(save, &QPushButton::clicked, this, &BrowserSearchView::saveCollection);
@@ -536,6 +543,16 @@ void BrowserSearchView::refreshIndexStatus()
 		m_scanStatus->setText(tr("Scanning the library: %1 files, %2 measured").arg(status.value(QStringLiteral("scanned")).toInt())
 			.arg(status.value(QStringLiteral("analysed")).toInt()));
 		QTimer::singleShot(1000, this, &BrowserSearchView::refreshIndexStatus);
+		return;
+	}
+	// cluster new-p8-288: an index the store could not give us (a damaged browser-index.json, or a
+	// write that failed) is said here, on the index's own line beside Rescan Library, instead of
+	// being passed off as an index that was never built - which is what a whole-library search
+	// silently answering nothing used to look like.
+	const QString error = status.value(QStringLiteral("error")).toString();
+	if (!error.isEmpty())
+	{
+		m_scanStatus->setText(tr("Library index: %1").arg(error));
 		return;
 	}
 	const QDateTime built = QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(status.value(QStringLiteral("built_ms")).toDouble()));
