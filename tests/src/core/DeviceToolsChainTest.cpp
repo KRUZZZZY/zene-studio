@@ -1,6 +1,6 @@
 /*
  * DeviceToolsChainTest.cpp - post-fader inserts, the device delta, clip printing, plugin.replace and folding and options,
- *                              and the randomise and blend 'amount' (a non-finite one is refused)
+ *                              and the randomise and blend 'amount' (one outside 0..1 or not finite is refused)
  *                              (split out of DeviceToolsTest to keep both under the file-length ratchet)
  *
  * Copyright (c) 2026 Zene Studio contributors
@@ -51,6 +51,7 @@
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
 #include "Mixer.h"
 #include "ParameterAliases.h"
 #include "Plugin.h"
@@ -116,10 +117,35 @@ QList<QString> idsOf(const QJsonObject& entry)
 	return ids;
 }
 
+//! The chains the project-wide dsp.get_state (no 'target') reports; *ok is false when it refused.
+QJsonArray projectWideChains(bool* ok)
+{
+	const ControlResult all = run(QStringLiteral("dsp.get_state"));
+	*ok = all.ok;
+	return all.result.value(QStringLiteral("chains")).toArray();
+}
+
+//! The chain @a id is listed as, or an empty object when it is not listed at all.
+QJsonObject chainOf(const QJsonArray& chains, const QString& id)
+{
+	for (const QJsonValue& chain : chains)
+	{
+		if (chain.toObject().value(QStringLiteral("id")).toString() == id) { return chain.toObject(); }
+	}
+	return QJsonObject();
+}
+
 bool setParameter(const QString& target, const QString& plugin, const QString& name, double value)
 {
 	return run(QStringLiteral("plugin.param_set"), {{QStringLiteral("target"), target}, {QStringLiteral("plugin"), plugin},
 		{QStringLiteral("name"), name}, {QStringLiteral("value"), value}}).ok;
+}
+
+//! Put the device's current settings in plugin.ab's slot @a slot ('a' or 'b'), the pair plugin.blend mixes.
+bool storeSetting(const QString& target, const QString& plugin, const QString& slot)
+{
+	return run(QStringLiteral("plugin.ab"), {{QStringLiteral("target"), target}, {QStringLiteral("plugin"), plugin},
+		{QStringLiteral("action"), QStringLiteral("store")}, {QStringLiteral("slot"), slot}}).ok;
 }
 
 //! @a blocks periods of a steady (@a level, @a level) signal through channel @a index's chain; the
@@ -223,6 +249,41 @@ private slots:
 		QVERIFY2(found == 1,
 			"the post-fader insert's device was omitted from the project-wide dsp.get_state");
 		QCOMPARE(all.result.value(QStringLiteral("device_count")).toInt(), devices);
+	}
+
+	//! Cluster new-p12-17: a chain is listed only when it carries a device. An instrument track whose
+	//! instrument was never loaded (or was removed) has an empty effect chain and a null instrument, so
+	//! the project-wide dsp.get_state listed it as a chain carrying nothing at all: no fx-<n>, no 'inst'.
+	void anEmptyInstrumentTrackIsNotADeviceChain()
+	{
+		auto* empty = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(empty != nullptr);
+		QVERIFY2(empty->instrument() == nullptr, "the fixture needs an instrument track with no instrument");
+		QVERIFY2(empty->audioBusHandle()->effects()->effects().empty(), "the fixture needs an empty effect chain");
+		const QString id = control::trackIdOf(empty);
+
+		bool ok = false;
+		const QJsonArray chains = projectWideChains(&ok);
+		QVERIFY2(ok, "the project-wide dsp.get_state refused");
+		QVERIFY2(chainOf(chains, id).isEmpty(),
+			qPrintable(QStringLiteral("%1 carries no device (no effect, no instrument) and must not be a chain")
+				.arg(id)));
+
+		// The track still owns its (empty) chain: an explicit target reads it, as it does any empty chain.
+		const ControlResult one = run(QStringLiteral("dsp.get_state"), {{QStringLiteral("target"), id}});
+		QVERIFY2(one.ok, qPrintable(one.errorMessage));
+		const QJsonObject entry = one.result.value(QStringLiteral("chains")).toArray().first().toObject();
+		QCOMPARE(entry.value(QStringLiteral("count")).toInt(), 0);
+		QVERIFY(!entry.contains(QStringLiteral("instrument")));
+
+		// And a track that does carry a device is still a chain: its loaded instrument is the one it carries.
+		QVERIFY(empty->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr);
+		const QJsonArray withInstrument = projectWideChains(&ok);
+		QVERIFY2(ok, "the project-wide dsp.get_state refused");
+		const QJsonObject listed = chainOf(withInstrument, id);
+		QVERIFY2(!listed.isEmpty(), qPrintable(QStringLiteral(
+			"%1 carries a loaded instrument, so it is a device chain and must be listed").arg(id)));
+		QVERIFY(listed.contains(QStringLiteral("instrument")));
 	}
 
 	//! MX-080: the delta of a device that changes nothing is silence; of one that doubles the level,
@@ -434,7 +495,7 @@ private slots:
 
 	//! A non-finite number is refused before anything is written: a NaN compares false against both bounds of a range,
 	//! so a NaN 'amount' of plugin.randomise / plugin.blend (std::clamp hands it back) or 'editor_scale' of plugin.options
-	//! used to be written. A finite amount past 1 still clamps.
+	//! used to be written. (The range itself, a finite amount past 1, is anAmountOutsideTheRangeIsRefusedNotClamped.)
 	void aNonFiniteNumberIsRefusedNotWritten()
 	{
 		Effect* effect = effectOn(1);
@@ -468,12 +529,60 @@ private slots:
 		blended.insert(QStringLiteral("amount"), nan);
 		QCOMPARE(run(QStringLiteral("plugin.blend"), blended).errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 50.0);
+	}
+
+	//! The 'amount' of plugin.randomise and plugin.blend is documented as 0..1 (0.5 when left out) and the args schema
+	//! takes any number, so the handler used to clamp it: `amount: 2` answered ok as if it were 1, writing values the
+	//! caller never asked for, and `amount: -0.5` answered ok as a no-op. Both are refused with InvalidArgs now - the
+	//! way note.flam's 'velocity' refuses its own documented range in the handler - and both ends of the range are
+	//! still taken.
+	void anAmountOutsideTheRangeIsRefusedNotClamped()
+	{
+		Effect* effect = effectOn(1);
+		// No QSKIP: tests/CMakeLists.txt adds the amplifier module to this target (add_dependencies), so it is built.
+		QVERIFY2(effect != nullptr, "this binary needs the amplifier module that tests/CMakeLists.txt builds with it");
+		const QString amp = control::effectIdOf(effect);
+		const QJsonObject device{{QStringLiteral("target"), ch(1)}, {QStringLiteral("plugin"), amp}};
+		// Whatever an earlier case left Volume at, write a different value: that write is the one undo step the
+		// refusals below must not add to.
+		const double before = parameterValue(ch(1), amp, QStringLiteral("Volume"));
+		const double written = before == 150.0 ? 120.0 : 150.0;
+		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), written));
+		for (const double amount : {2.0, 1.5, -0.5})
+		{
+			QJsonObject random = device;
+			random.insert(QStringLiteral("amount"), amount);
+			random.insert(QStringLiteral("seed"), 7);
+			const ControlResult refused = run(QStringLiteral("plugin.randomise"), random);
+			QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+			QVERIFY2(refused.errorMessage.contains(QStringLiteral("amount")), qPrintable(refused.errorMessage));
+			QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), written);
+		}
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the refusals took no step: this takes the write above back
+		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), before);
+
+		// plugin.blend refuses it too, and the pair it would mix stays as it was.
 		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 100.0));
-		QJsonObject past = device;
-		past.insert(QStringLiteral("amount"), 2.0);
-		// Clamped to 1: the value lands on B (50). Unclamped it would overshoot to 100 + 2 * (50 - 100) = 0.
-		QVERIFY2(run(QStringLiteral("plugin.blend"), past).ok, "a finite amount above 1 is clamped, not refused");
+		QVERIFY(storeSetting(ch(1), amp, QStringLiteral("a")));
+		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 50.0));
+		QVERIFY(storeSetting(ch(1), amp, QStringLiteral("b")));
+		for (const double amount : {2.0, -0.5})
+		{
+			QJsonObject mixed = device;
+			mixed.insert(QStringLiteral("amount"), amount);
+			QCOMPARE(run(QStringLiteral("plugin.blend"), mixed).errorKind, ControlErrorKind::InvalidArgs);
+			QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 50.0);
+		}
+		// The ends of the range are taken: 1 is B, 0 is A.
+		QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 75.0));
+		QJsonObject toB = device;
+		toB.insert(QStringLiteral("amount"), 1.0);
+		QVERIFY2(run(QStringLiteral("plugin.blend"), toB).ok, "amount 1 is the top of the range and is still taken");
 		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 50.0);
+		QJsonObject toA = device;
+		toA.insert(QStringLiteral("amount"), 0.0);
+		QVERIFY2(run(QStringLiteral("plugin.blend"), toA).ok, "amount 0 is the bottom of the range and is still taken");
+		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 100.0);
 	}
 };
 

@@ -86,6 +86,9 @@ bool WaveformPreview::setPath(const QString& path)
 	cancelPending();
 	m_path = path;
 	m_peaks.clear();
+	m_buckets.clear();
+	m_frames = 0;
+	m_bucketFrames = 0;
 	m_message.clear();
 	m_seconds = 0;
 	setAccessibleDescription(QString());  // never the previous sample's name and length (review r4 L20 #5)
@@ -118,9 +121,15 @@ bool WaveformPreview::readPeaks()
 	for (const QJsonValue& value : read.result.value(QStringLiteral("peaks")).toArray())
 	{
 		const QJsonObject peak = value.toObject();
-		m_peaks.append({static_cast<float>(peak.value(QStringLiteral("min")).toDouble()),
-			static_cast<float>(peak.value(QStringLiteral("max")).toDouble())});
+		const BrowserPeak bucket{static_cast<float>(peak.value(QStringLiteral("min")).toDouble()),
+			static_cast<float>(peak.value(QStringLiteral("max")).toDouble())};
+		m_peaks.append({bucket.min, bucket.max});
+		m_buckets.append(bucket);
 	}
+	// The file's own length and the span each bucket covers: the width is mapped to the
+	// file's frames below, so a ceiling-sized span past the last frame draws nothing.
+	m_frames = static_cast<qint64>(read.result.value(QStringLiteral("frames")).toDouble());
+	m_bucketFrames = static_cast<qint64>(read.result.value(QStringLiteral("bucket_frames")).toDouble());
 	m_seconds = read.result.value(QStringLiteral("duration_seconds")).toDouble();
 	setAccessibleDescription(tr("%1, %2 seconds").arg(QFileInfo(m_path).fileName()).arg(m_seconds, 0, 'f', 2));
 	update();
@@ -147,7 +156,7 @@ void WaveformPreview::paintEvent(QPaintEvent*)
 	const tokens::Palette& pal = tokens::palette();
 	QPainter p(this);
 	p.fillRect(rect(), pal.base);
-	if (m_peaks.isEmpty())
+	if (m_buckets.isEmpty() || m_frames <= 0 || m_bucketFrames <= 0)
 	{
 		p.setPen(pal.textMuted);
 		p.drawText(rect().adjusted(tokens::space::sm, 0, -tokens::space::sm, 0), Qt::AlignVCenter | Qt::TextWordWrap, m_message);
@@ -159,9 +168,13 @@ void WaveformPreview::paintEvent(QPaintEvent*)
 	p.setPen(pal.clipSample);
 	for (int x = 0; x < columns; ++x)
 	{
-		const int index = static_cast<int>(static_cast<long long>(x) * m_peaks.size() / columns);
-		const auto& [low, high] = m_peaks.at(std::min(index, static_cast<int>(m_peaks.size()) - 1));
-		p.drawLine(QPointF(x + 0.5, mid - high * scale), QPointF(x + 0.5, mid - low * scale));
+		// The frames this column of the widget stands for, and the buckets under
+		// them: the answer's spans run past the last frame, so one bucket per
+		// column would compress the file into the left of the view.
+		const qint64 first = static_cast<qint64>(x) * m_frames / columns;
+		const qint64 last = std::max(first, static_cast<qint64>(x + 1) * m_frames / columns - 1);
+		const BrowserPeak peak = browserPeakForFrameSpan(m_buckets, m_frames, m_bucketFrames, first, last);
+		p.drawLine(QPointF(x + 0.5, mid - peak.max * scale), QPointF(x + 0.5, mid - peak.min * scale));
 	}
 	p.setPen(pal.textMuted);
 	p.drawText(rect().adjusted(0, 0, -tokens::space::xs, 0), Qt::AlignRight | Qt::AlignBottom,

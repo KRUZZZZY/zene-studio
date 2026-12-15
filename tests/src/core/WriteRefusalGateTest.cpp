@@ -9,8 +9,11 @@
  * This is that test.
  *
  * What it reads: the WRITE PATH - every C/C++ source file (suffixes .cpp,
- * .c, .h, .hpp) under <root>/src except src/3rdparty - as TEXT with comments
- * stripped. It never starts the
+ * .c, .h, .hpp) under <root>/src and <root>/plugins, except src/3rdparty - as
+ * TEXT with comments stripped. Both trees are compiled into the application and
+ * a plug-in runs in the same process, so a setter call in plugins/ writes a
+ * persisted value exactly as one in src/ does; until cluster new-p14-382 the
+ * scan started at src/ alone and such a call was invisible. It never starts the
  * engine (QTEST_GUILESS_MAIN, no Engine::init): a gate over source text needs
  * no binary state, exactly like RtSafetySweep.
  *
@@ -35,6 +38,16 @@
  * Bounds stated, not hidden (the rt-safety declaration style):
  *   - the scope is DECLARED, not discovered: only the rules below are checked;
  *     a new derived value nobody adds here is seen by nothing;
+ *   - the scanned trees are the COMPILED implementation, src/ and plugins/
+ *     (cmake/modules/PluginList.cmake builds the plug-ins into the product).
+ *     include/ is not scanned: it holds the declarations of the owned setters
+ *     (include/SampleClip.h, include/Track.h) and the inline body of
+ *     setLaneIndex (include/Clip.h). A declaration, or a setter's own body, is
+ *     not a caller - and this matcher cannot tell the two apart, so scanning
+ *     include/ would report the declarations of every owned setter as writers;
+ *   - src/3rdparty is excluded: vendored code that knows nothing of these
+ *     values. The vendored trees under plugins/ are NOT excluded - they are
+ *     compiled into the same process, so a call there is a call;
  *   - comment stripping is textual (block comments, then //-to-end-of-line),
  *     so a setter behind a preprocessor branch or a line whose // sits inside
  *     a string literal is outside what this scan can see;
@@ -55,6 +68,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QtTest>
 
 namespace {
@@ -150,34 +164,30 @@ QString stripComments(QString text)
 	return out.replace(line, QStringLiteral(" "));
 }
 
-//! Read one file with comments stripped; an unreadable file is a violation,
-//! never a silent skip.
-QString readStripped(const QString& file, QStringList& violations)
-{
-	QFile handle{file};
-	if (!handle.open(QIODevice::ReadOnly))
-	{
-		violations << QStringLiteral("cannot read %1 - a scan that cannot read "
-			"is not a pass").arg(file);
-		return {};
-	}
-	return stripComments(QString::fromUtf8(handle.readAll()));
-}
+//! The compiled product source trees on the write path, repo-relative. Both are
+//! built into the running application and a plug-in runs in the same process,
+//! so a setter call in either one writes a persisted value; the scan that read
+//! src/ alone missed the plug-in half (cluster new-p14-382).
+const char* const PRODUCT_SOURCE_TREES[] = { "src", "plugins" };
 
-//! Every source file on the write path, repo-relative, sorted.
+//! Every source file on the write path, repo-relative, sorted. Only the
+//! vendored tree under src/3rdparty is left out (see the header bound).
 QStringList writePathFiles(const QString& root)
 {
 	QStringList files;
-	QDirIterator it{root + QStringLiteral("/src"),
-		QStringList{QStringLiteral("*.cpp"), QStringLiteral("*.c"),
-			QStringLiteral("*.h"), QStringLiteral("*.hpp")},
-		QDir::Files, QDirIterator::Subdirectories};
-	while (it.hasNext())
+	for (const char* tree : PRODUCT_SOURCE_TREES)
 	{
-		const QString path = it.next();
-		if (!path.contains(QStringLiteral("/src/3rdparty/")))
+		QDirIterator it{root + QLatin1Char('/') + QString::fromLatin1(tree),
+			QStringList{QStringLiteral("*.cpp"), QStringLiteral("*.c"),
+				QStringLiteral("*.h"), QStringLiteral("*.hpp")},
+			QDir::Files, QDirIterator::Subdirectories};
+		while (it.hasNext())
 		{
-			files.append(path);
+			const QString path = it.next();
+			if (!path.contains(QStringLiteral("/src/3rdparty/")))
+			{
+				files.append(path);
+			}
 		}
 	}
 	std::sort(files.begin(), files.end());
@@ -187,6 +197,62 @@ QStringList writePathFiles(const QString& root)
 QStringList splitList(const char* csv)
 {
 	return QString::fromUtf8(csv).split(QLatin1Char(','), Qt::SkipEmptyParts);
+}
+
+//! Every rule's pattern needs one of these literals, spelled exactly as a hit
+//! spells it, so a file that names none of them cannot produce a hit and its
+//! regex work is skipped. The test is necessary, never sufficient: hits are
+//! still counted on the comment-stripped text. The derived-not-written names
+//! match case-insensitively, yet every such hit also spells `setAttribute(` -
+//! which is on this list - so no spelling of them slips past.
+bool mayHoldHit(const QByteArray& raw)
+{
+	static const QList<QByteArray> terms = [] {
+		QStringList names;
+		for (const SetterRule& rule : SETTER_RULES)
+		{
+			names << splitList(rule.setters);
+		}
+		for (const AttributeRule& rule : ATTRIBUTE_RULES)
+		{
+			names << splitList(rule.attributes);
+		}
+		names << QStringLiteral("setAttribute");
+		QList<QByteArray> bytes;
+		for (const QString& name : names)
+		{
+			bytes << name.toLatin1();
+		}
+		return bytes;
+	}();
+	for (const QByteArray& term : terms)
+	{
+		if (raw.contains(term))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+//! Read one file with comments stripped; an unreadable file is a violation,
+//! never a silent skip. A file that cannot hold a hit comes back empty - it is
+//! still read, so an unreadable one is still reported.
+QString readStripped(const QString& file, QStringList& violations)
+{
+	QFile handle{file};
+	if (!handle.open(QIODevice::ReadOnly))
+	{
+		violations << QStringLiteral("cannot read %1 - a scan that cannot read "
+			"is not a pass").arg(file);
+		return {};
+	}
+	const QByteArray raw = handle.readAll();
+	if (!mayHoldHit(raw))
+	{
+		return {};
+	}
+	return stripComments(QString::fromUtf8(raw));
 }
 
 int lineNumberAt(const QString& text, int offset)
@@ -365,6 +431,65 @@ QStringList manifestViolations()
 	return violations;
 }
 
+//! Write `text` to `path`, creating its directory: the scan reads files, so a
+//! scope test needs two of them on disk.
+bool writeSourceFile(const QString& path, const QString& text)
+{
+	if (!QDir{}.mkpath(QFileInfo{path}.absolutePath()))
+	{
+		return false;
+	}
+	QFile handle{path};
+	if (!handle.open(QIODevice::WriteOnly | QIODevice::Truncate))
+	{
+		return false;
+	}
+	const QByteArray bytes = text.toUtf8();
+	return handle.write(bytes) == bytes.size();
+}
+
+//! Plant, in a throwaway root, an OWNER's own call (legal) and a call from a
+//! plug-in source (a violation): the scope test measures both directions, so a
+//! scan that reports everything proves nothing.
+bool plantScopeFixture(const QString& root)
+{
+	return writeSourceFile(root + QStringLiteral("/src/core/SampleClip.cpp"),
+			QStringLiteral("void SampleClip::setSampleWindow(const SampleWindow& window)\n"
+				"{\n\tm_window = window;\n}\n"))
+		&& writeSourceFile(root + QStringLiteral("/plugins/Example/Example.cpp"),
+			QStringLiteral("void Example::applyWindow()\n"
+				"{\n\tm_clip->setSampleWindow({ 0, 10 });\n}\n"));
+}
+
+//! The first violation recorded against `relative` (its lines start
+//! `relative:line:`), or empty when the scan reported nothing about that file.
+QString violationAgainst(const QStringList& violations, const QString& relative)
+{
+	for (const QString& line : violations)
+	{
+		if (line.startsWith(relative + QLatin1Char(':')))
+		{
+			return line;
+		}
+	}
+	return {};
+}
+
+//! How many of `files` sit under the absolute directory `tree`.
+int filesUnder(const QStringList& files, const QString& tree)
+{
+	return static_cast<int>(std::count_if(files.begin(), files.end(),
+		[&tree](const QString& file) { return file.startsWith(tree + QLatin1Char('/')); }));
+}
+
+//! The real tree's file list must reach BOTH compiled trees: a scope that
+//! narrows back to src/ is the bug this slot exists for.
+bool scansBothCompiledTrees(const QStringList& files, const QString& root)
+{
+	return filesUnder(files, root + QStringLiteral("/src")) > 100
+		&& filesUnder(files, root + QStringLiteral("/plugins")) > 100;
+}
+
 } // namespace
 
 class WriteRefusalGateTest : public QObject
@@ -374,6 +499,7 @@ class WriteRefusalGateTest : public QObject
 private slots:
 	void oneWriterPerPersistedValue();
 	void derivedValuesNeverReachTheFile();
+	void pluginSourcesAreOnTheWritePath();
 };
 
 //! The setter half and the attribute-ownership half of the one-writer rule,
@@ -407,6 +533,38 @@ void WriteRefusalGateTest::derivedValuesNeverReachTheFile()
 	const QStringList violations = attributeViolations(root, files, true);
 	QVERIFY2(violations.isEmpty(),
 		qPrintable(violations.join(QLatin1Char('\n'))));
+}
+
+//! The one-writer rule's SCOPE (cluster new-p14-382): a setter call in a
+//! plug-in source is a writer, so the scan has to report it. Measured on a
+//! throwaway root - nothing is planted in the real tree - and the real tree's
+//! own file list must keep reaching both compiled trees.
+void WriteRefusalGateTest::pluginSourcesAreOnTheWritePath()
+{
+	QTemporaryDir scratch;
+	QVERIFY2(scratch.isValid(), "cannot create the throwaway repository root");
+	QVERIFY2(plantScopeFixture(scratch.path()), "cannot plant the scope fixture");
+
+	const QStringList files = writePathFiles(scratch.path());
+	QVERIFY2(files.contains(scratch.path() + QStringLiteral("/plugins/Example/Example.cpp")),
+		"the write-path file list never reaches plugins/ - a plug-in source is "
+		"outside the scan (cluster new-p14-382)");
+	const SetterScan scan = scanSetters(scratch.path(), files);
+	const QString pluginHit = violationAgainst(scan.violations,
+		QStringLiteral("plugins/Example/Example.cpp"));
+	QVERIFY2(!pluginHit.isEmpty(),
+		qPrintable(QStringLiteral("a setter call in a plug-in source was not reported; "
+			"violations were:\n%1").arg(scan.violations.join(QLatin1Char('\n')))));
+	QVERIFY2(pluginHit.contains(QStringLiteral("setSampleWindow")), qPrintable(pluginHit));
+	const QString ownerHit = violationAgainst(scan.violations,
+		QStringLiteral("src/core/SampleClip.cpp"));
+	QVERIFY2(ownerHit.isEmpty(), qPrintable(ownerHit));
+
+	const QString root = repoRoot();
+	QVERIFY2(!root.isEmpty(), "cannot locate the repository root from __FILE__");
+	QVERIFY2(scansBothCompiledTrees(writePathFiles(root), root),
+		"the real write-path scan does not cover src/ and plugins/ - the gate's "
+		"scope shrank (cluster new-p14-382)");
 }
 
 QTEST_GUILESS_MAIN(WriteRefusalGateTest)

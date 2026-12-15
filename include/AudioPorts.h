@@ -296,8 +296,12 @@ class AudioPorts
 	static_assert(Validate<settings>{}());
 
 public:
+	//! BUG-PORTFIXED: `settings.staticChannelCount()` tells the model that these counts are
+	//! the processor's own compile-time counts, so a project file cannot load others: the
+	//! buffer views, the process signature and the two-channel-only interleaved router are
+	//! all built around them. A processor with dynamic counts declares nothing here.
 	explicit AudioPorts(bool isInstrument, Model* parent = nullptr)
-		: AudioPortsModel{settings.inputs, settings.outputs, isInstrument, parent}
+		: AudioPortsModel{settings.inputs, settings.outputs, isInstrument, parent, settings.staticChannelCount()}
 	{
 	}
 

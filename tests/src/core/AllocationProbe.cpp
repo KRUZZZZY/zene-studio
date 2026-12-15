@@ -40,6 +40,7 @@ namespace lmms::test
 thread_local bool tlCountAllocations = false;
 thread_local std::uint64_t tlAllocationCount = 0;
 thread_local std::uint64_t tlAllocationBytes = 0;
+thread_local std::size_t tlLargestAllocation = 0;
 thread_local std::uint64_t tlFreeCount = 0;
 thread_local bool tlTrackArrayBlocks = false;
 thread_local std::uint64_t tlMismatchedArrayReleases = 0;

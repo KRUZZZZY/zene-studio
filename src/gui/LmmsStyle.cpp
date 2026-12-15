@@ -218,7 +218,9 @@ LmmsStyle::LmmsStyle() :
 /*! Re-reads the custom stylesheet, and puts the file back under the watch if it has gone missing:
  *  Qt drops a deleted file's watch, so without this the reload only ever works until the first
  *  delete. Called for both fileChanged and directoryChanged, so the theme follows the file
- *  whether it is edited, deleted, or recreated. */
+ *  whether it is edited, deleted, or recreated. A file that is gone takes its stylesheet with it:
+ *  the default token theme takes over, the one the constructor applies when no custom theme is
+ *  chosen, so the app cannot keep drawing CSS that no longer exists. */
 void LmmsStyle::reloadCustomStyle()
 {
 	if (QFile::exists(m_customCssPath))
@@ -243,6 +245,10 @@ void LmmsStyle::reloadCustomStyle()
 				6000
 			);
 		}
+	}
+	else
+	{
+		qApp->setStyleSheet(tokens::applicationStyleSheet());
 	}
 	if (!m_styleReloader.files().contains(m_customCssPath))
 	{

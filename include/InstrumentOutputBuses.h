@@ -41,6 +41,7 @@ class QDomElement;
 namespace lmms
 {
 
+class InstrumentTrack;
 class SampleFrame;
 
 /**
@@ -104,12 +105,17 @@ public:
 	// --- audio thread (the worker rendering the instrument) ---
 
 	/*! Copies every routed extra bus out of the plug-in's planar output (@a channels, @a channelCount
-	 *  pointers of @a frames samples) and mixes it into its channel. Nothing routed: one loop of loads. */
-	void deliver(const float* const* channels, int channelCount, f_cnt_t frames, bool muted);
+	 *  pointers of @a frames samples) and mixes it into its channel, scaled by @a gain (the owning track's
+	 *  effective gain, see trackGain(); 0 or less = silent, nothing is mixed). Nothing routed: one loop of loads. */
+	void deliver(const float* const* channels, int channelCount, f_cnt_t frames, float gain);
 	//! The prepared block for routed bus @a bus, or nullptr (not routed, or @a frames is not the block size).
 	auto routedBuffer(int bus, f_cnt_t frames) -> SampleFrame*;
-	//! Mixes routed bus @a bus's block (filled through routedBuffer) into its channel.
-	void send(int bus, f_cnt_t frames, bool muted);
+	//! Mixes routed bus @a bus's block (filled through routedBuffer) into its channel, scaled by @a gain.
+	void send(int bus, f_cnt_t frames, float gain);
+	/*! The gain the extra buses of @a track's instrument play at: 0 when the track is muted, else the track's
+	 *  audio-bus gain, which carries an instrument layer's mute, solo and level (InstrumentLayers::publishMix).
+	 *  1 for no track. Audio thread safe: loads only. */
+	static auto trackGain(InstrumentTrack* track) -> float;
 
 	// --- MX-157 (BUGS 11.34): the instrument's own latency, for delay compensation ---
 	/*! Control thread: the latency the plug-in reports, in frames (Instrument::reportLatency). Every bus

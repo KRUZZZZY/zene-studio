@@ -34,6 +34,7 @@
 
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 
 #include "BasicFilters.h"
 #include "Note.h"
@@ -163,6 +164,34 @@ private slots:
 		QCOMPARE(run(QStringLiteral("note.pitch_curve_set"), {{QStringLiteral("clip"), id}, {QStringLiteral("note"), note},
 			{QStringLiteral("points"), QJsonArray{QJsonObject{{QStringLiteral("tick"), 0}, {QStringLiteral("semitones"), 61.0}}}}}).errorKind,
 			ControlErrorKind::InvalidArgs);
+	}
+
+	//! A saved element restored into the SAME note: what the element does not carry
+	//! must be gone, exactly as a fresh Note loaded from it would be. The element
+	//! saved before the curve has no detuning child, and loadSettings() resets every
+	//! other optional field on absence - the curve was the one that stayed attached.
+	void restoringACurveFreeElementDropsTheCurve()
+	{
+		MidiClip* clip = clipWith(0, {60});
+		Note* note = clip->notes().front();
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("notes"));
+		const QDomElement saved = note->saveState(doc, root);
+		QVERIFY2(!saved.hasChildNodes(), "a note with no curve saves no child element");
+
+		const ControlResult set = run(QStringLiteral("note.pitch_curve_set"), {{QStringLiteral("clip"), control::clipIdOf(clip)},
+			{QStringLiteral("note"), control::noteIdOf(note)}, {QStringLiteral("points"), QJsonArray{
+				QJsonObject{{QStringLiteral("tick"), 0}, {QStringLiteral("semitones"), 0.0}},
+				QJsonObject{{QStringLiteral("tick"), 12}, {QStringLiteral("semitones"), 2.0}}}}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QVERIFY(note->hasDetuningInfo());
+
+		Note fresh;  // what the saved element means
+		fresh.restoreState(saved);
+		note->restoreState(saved);
+		QVERIFY2(!note->hasDetuningInfo(), "the restored note still carries the pitch curve");
+		QVERIFY2(note->detuning() == nullptr, "the curve helper the saved element never had is still attached");
+		QCOMPARE(note->detuning() == nullptr, fresh.detuning() == nullptr);
 	}
 
 	void aCopiedNoteDoesNotShareTheNewCurve()
@@ -303,6 +332,42 @@ private slots:
 		const ControlResult set = run(QStringLiteral("note.pitch_curve_set"), {{QStringLiteral("clip"), id},
 			{QStringLiteral("note"), note}, {QStringLiteral("points"), bend}});
 		QVERIFY2(set.errorKind == ControlErrorKind::InvalidArgs, qPrintable(set.ok ? "accepted a NaN tick" : set.errorMessage));
+	}
+
+	//! The finding's input (cluster new-p22-41): a point whose tick or semitones is not a JSON number.
+	//! QJsonValue::toDouble(default) answers its default for a type that is not Double, so the two reads in
+	//! readCurve (ControlCommandsNoteCurves.cpp:88-89) land on -1.0 / 1e9 and the range check refuses them;
+	//! a bare true, a null element and a point missing either key do the same. Nothing is written and no
+	//! journal checkpoint is taken.
+	void aNonNumericCurvePointIsRefused()
+	{
+		MidiClip* clip = clipWith(0, {60});
+		const QString clipId = control::clipIdOf(clip);
+		const QString noteId = control::noteIdOf(clip->notes().front());
+		const QList<QJsonValue> points{
+			QJsonObject{{QStringLiteral("tick"), true}, {QStringLiteral("semitones"), false}},  // the finding's input
+			QJsonObject{{QStringLiteral("tick"), true}, {QStringLiteral("semitones"), 0.0}},
+			QJsonObject{{QStringLiteral("tick"), 0.0}, {QStringLiteral("semitones"), false}},
+			QJsonObject{{QStringLiteral("tick"), QStringLiteral("12")}, {QStringLiteral("semitones"), 1.0}},
+			QJsonObject{{QStringLiteral("tick"), 0.0}, {QStringLiteral("semitones"), QStringLiteral("1")}},
+			QJsonObject{{QStringLiteral("tick"), QJsonValue(QJsonValue::Null)}, {QStringLiteral("semitones"), 1.0}},
+			QJsonObject{{QStringLiteral("semitones"), 1.0}},  // no tick
+			QJsonObject{{QStringLiteral("tick"), 0.0}},       // no semitones
+			QJsonValue(true), QJsonValue(QJsonValue::Null)};
+		const int recorded = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size();
+		const int undoDepth = Engine::projectJournal()->undoDepth();
+		for (const QJsonValue& point : points)
+		{
+			const ControlResult set = run(QStringLiteral("note.pitch_curve_set"), {{QStringLiteral("clip"), clipId},
+				{QStringLiteral("note"), noteId}, {QStringLiteral("points"), QJsonArray{point}}});
+			QVERIFY2(!set.ok, qPrintable(QStringLiteral("accepted a non-numeric point: ")
+				+ QJsonDocument(QJsonArray{point}).toJson(QJsonDocument::Compact)));
+			QCOMPARE(set.errorKind, ControlErrorKind::InvalidArgs);
+		}
+		const Note* note = clip->notes().front();
+		QVERIFY(note->detuning() == nullptr || !note->detuning()->hasAutomation());
+		QCOMPARE(Engine::projectJournal()->undoDepth(), undoDepth);
+		QCOMPARE(run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size(), recorded);
 	}
 
 	void aBadCallChangesNothing()

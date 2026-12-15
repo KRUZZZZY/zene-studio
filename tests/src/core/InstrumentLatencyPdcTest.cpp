@@ -513,7 +513,7 @@ private slots:
 		test::tlCountAllocations = true;
 		mixer->prepareMasterMix();
 		m_latent->audioBusHandle()->doProcessing();
-		buses->send(1, fpp, false);
+		buses->send(1, fpp, 1.0f);  // unity gain: the old `muted = false`
 		test::tlCountAllocations = false;
 		QCOMPARE(static_cast<qulonglong>(test::tlAllocationCount), static_cast<qulonglong>(0));
 		QCOMPARE(mixer->totalLatencyFrames(), Latency);

@@ -343,6 +343,65 @@ bad = report("export.set_src_quality(bogus)",
 if bad.get("error", {}).get("kind") != "invalid_args":
     failures.append("a bad src_quality did not answer invalid_args: %r" % bad)
 
+
+# 6. A SET TO THE VALUE ALREADY IN FORCE IS A TRUE NO-OP (cluster new-p9-36): the
+#    dither, SRC-quality and loudness setters recorded an undo step and a
+#    reversible transaction even when the request matched the value they held, so
+#    re-sending a setting advanced the stack - and, because
+#    ProjectJournal::addJournalAction clears the redo stack on every step it
+#    pushes, it also threw away a redo the user had not used yet.
+def journal_state():
+    """(undo depth, redo depth, recorded transactions) - the engine's own view."""
+    depths = call("control.undo_depth").get("result") or {}
+    records = call("control.transactions").get("result") or {}
+    return (depths.get("depth"), depths.get("redo_depth"), records.get("count"))
+
+
+def no_op_records_nothing(label, command, args):
+    """Send `command` the value it already holds; the journal must not move."""
+    before = journal_state()
+    report(label, call(command, args))
+    after = journal_state()
+    if after != before:
+        failures.append("%s moved the journal for a value it already held: "
+                        "(depth, redo_depth, transactions) %r -> %r"
+                        % (command, before, after))
+    return after
+
+
+# 6a. each of the three setters, once with the value the run above left in force:
+#     src_quality is sinc_best (step 5), the dither mode is off (step 4b's last
+#     undo), and the loudness report is off (the default nothing changed).
+no_op_records_nothing("export.set_src_quality(sinc_best) again",
+                      "export.set_src_quality", {"src_quality": "sinc_best"})
+no_op_records_nothing("export.set_dither(mode=off) again",
+                      "export.set_dither", {"mode": "off"})
+no_op_records_nothing("export.set_loudness_report(false) again",
+                      "export.set_loudness_report", {"enabled": False})
+
+# 6b. a real change is still exactly ONE recorded step, and the no-op sent after
+#     its undo must leave that redo reachable.
+before_change = journal_state()
+loudness = report("export.set_loudness_report(true)",
+                  call("export.set_loudness_report", {"enabled": True})).get("result") or {}
+if loudness.get("loudness_report") is not True or loudness.get("previous") is not False:
+    failures.append("export.set_loudness_report(true) did not report the change: %r" % loudness)
+after_change = journal_state()
+if after_change[0] != (before_change[0] or 0) + 1:
+    failures.append("a real export.set_loudness_report change is not ONE undo step: depth %r -> %r"
+                    % (before_change[0], after_change[0]))
+if after_change[2] != (before_change[2] or 0) + 1:
+    failures.append("a real export.set_loudness_report change recorded no transaction: %r -> %r"
+                    % (before_change[2], after_change[2]))
+undone_loudness = report("control.undo", call("control.undo")).get("result") or {}
+if undone_loudness.get("undone") is not True:
+    failures.append("control.undo did not undo export.set_loudness_report: %r" % undone_loudness)
+no_op_records_nothing("export.set_loudness_report(false) again after the undo",
+                      "export.set_loudness_report", {"enabled": False})
+redone = report("control.redo", call("control.redo")).get("result") or {}
+if redone.get("redone") is not True:
+    failures.append("the redo a no-op must not drop is gone: %r" % redone)
+
 report("ai.accept(unknown command)", call("export.no_such_verb"))
 report("control.quit", call("control.quit"))
 

@@ -83,9 +83,11 @@ class Controller:
         self.port_name = port_name
         self.ready_file = os.path.join(tmp, "probe-%s.ready" % tag)
         self.burst_file = os.path.join(tmp, "probe-%s.burst" % tag)
+        self.rename_file = os.path.join(tmp, "probe-%s.rename" % tag)
         self.log_path = os.path.join(tmp, "probe-%s.log" % tag)
         self.argv = [sys.executable, PROBE, "--name", name, "--port", port_name,
-                     "--ready-file", self.ready_file, "--burst-file", self.burst_file]
+                     "--ready-file", self.ready_file, "--burst-file", self.burst_file,
+                     "--rename-file", self.rename_file]
         self.process = None
         self.client = None
         self.port = None
@@ -145,6 +147,21 @@ class Controller:
         """
         self.process.kill()
         return self.process.wait()
+
+    def rename(self, name):
+        pending = self.rename_file + ".pending"
+        write_text(pending, name)
+        os.replace(pending, self.rename_file)
+        deadline = time.time() + 20.0
+        while time.time() < deadline:
+            if read_text(self.rename_file) == "done":
+                self.name = name
+                self.full_name = "%s %s:%s" % (self.address, name, self.port_name)
+                return True
+            if self.process.poll() is not None:
+                return False
+            time.sleep(0.05)
+        return False
 
     def close(self):
         if self.process is not None and self.process.poll() is None:
@@ -266,6 +283,52 @@ def start_controller(instance, controllers, tag):
     return controller, None
 
 
+def start_distinct_replug(old_address, start_candidate):
+    """Keep an old-address candidate as a holder; promote a different one."""
+    old_client = old_address.split(":", 1)[0]
+    for index in range(2):
+        candidate = start_candidate(index)
+        if candidate is None:
+            return None
+        if candidate.address.split(":", 1)[0] != old_client:
+            return candidate if candidate.rename(flows.CONTROLLER) else None
+    return None
+
+
+def make_restart(instance, controllers, context, make_candidate=None):
+    """Build the replug closure `main()` installs as context["restart"].
+
+    One more client under the SAME name (a replug), promoted only on a
+    DIFFERENT address - see start_distinct_replug. `make_candidate`
+    defaults to starting a real external probe client; the flows unit
+    test injects a fake one so the whole orchestration (tag numbering,
+    candidate naming, holder retention, context replacement) runs
+    deterministically with no sequencer and no clock.
+    """
+    restarts = {"tag": 0}
+
+    def candidate(index):
+        if make_candidate is not None:
+            return make_candidate(instance, controllers, restarts["tag"], index)
+        probe = Controller(instance.tmp, "Zene Replug Candidate %d" % index,
+                           flows.CONTROLLER_PORT,
+                           "again%d-%d" % (restarts["tag"], index))
+        controllers.append(probe)
+        probe.start()
+        return probe if probe.wait_ready(Problems()) else None
+
+    def restart():
+        restarts["tag"] += 1
+        started = start_distinct_replug(context["controller"].address, candidate)
+        if started is None:
+            print("      could not start a different-address controller")
+        else:
+            context["controller"] = started
+        return started
+
+    return restart
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -294,25 +357,11 @@ def main():
         bystander.start()
         if not bystander.wait_ready(Problems()):
             skipped("the negative-control client did not start", instance)
-        # A client that only ever holds an ADDRESS. ALSA hands a freed client
-        # number straight back to the next client that opens, so without this the
-        # re-created controller comes back on the SAME address and the run cannot
-        # show what the feature is for (a re-attachment to a NEW one). The holder
-        # takes the freed number first - which is exactly what other clients on a
-        # real machine do - and it is started only once the loss has been
-        # recorded (check_loss calls hold() at that point, so the holder's
-        # appearance in the engine's port list also witnesses a later poll).
-        # It returns the started holder, or None when it did not start: the
-        # flows read its full_name, which only a successful start sets.
-        holder = Controller(instance.tmp, "Zene Address Holder", "holder", "holder")
-        controllers.append(holder)
-
         def hold():
-            if holder.process is None:
-                holder.start()
-                if not holder.wait_ready(Problems()):
-                    return None
-            return holder
+            holder = Controller(instance.tmp, "Zene Address Holder", "holder", "holder")
+            controllers.append(holder)
+            holder.start()
+            return holder if holder.wait_ready(Problems()) else None
 
         running = prepare(session, instance, controller)
         print("")
@@ -321,23 +370,10 @@ def main():
               % (controller.full_name, controller.address, bystander.full_name,
                  bystander.address))
 
-        restarts = {"tag": 0}
-
-        def restart():
-            """Start one more client under the SAME name (a replug)."""
-            restarts["tag"] += 1
-            started, why = start_controller(instance, controllers, "again%d"
-                                            % restarts["tag"])
-            if started is None:
-                print("      %s" % why)
-            else:
-                controller_context["controller"] = started
-            return started
-
         context = {"session": session, "instance": instance, "aconnect": aconnect,
                    "controller": controller, "bystander": bystander,
-                   "restart": restart, "hold": hold}
-        controller_context = context
+                   "hold": hold}
+        context["restart"] = make_restart(instance, controllers, context)
         results.append(step("the engine attached to the external client",
                             flows.check_attached, context))
         results.append(step("events played through the binding arrive, and only "

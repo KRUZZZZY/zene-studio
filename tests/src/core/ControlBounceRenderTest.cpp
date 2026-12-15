@@ -624,6 +624,14 @@ private slots:
 		QCOMPARE(trackCount(), tracks);
 		QCOMPARE(run(QStringLiteral("project.subprojects")).result.value(QStringLiteral("count")).toInt(), 0);
 	}
+
+	//! new-p17-36, the save-time self-link regressions. Their bodies live in ControlSubprojectSaveTest.h,
+	//! included at the end of this file: the four cases and their fixtures push this one past the 500-line
+	//! ratchet (tests/file-length-gate.sh), and the assertions are the same either way.
+	void savingAnUnsavedSessionOverItsSubprojectIsRefused();
+	void savingANamedSessionOverItsSubprojectIsRefused();
+	void aSubprojectLinkedSessionStillSavesUnderAnotherName();
+	void aProjectAnOlderBuildSavedWithASelfLinkIsStillSaveable();
 };
 
 int main(int argc, char** argv)
@@ -634,4 +642,7 @@ int main(int argc, char** argv)
 	ControlBounceRenderTest test;
 	return QTest::qExec(&test, argc, argv);
 }
+// The save-time self-link regressions, declared above; included after the class so their definitions see it.
+#include "ControlSubprojectSaveTest.h"
+
 #include "ControlBounceRenderTest.moc"

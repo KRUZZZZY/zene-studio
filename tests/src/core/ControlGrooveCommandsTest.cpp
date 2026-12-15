@@ -41,6 +41,7 @@
 #include <QtTest>
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -53,10 +54,70 @@
 #include "GroovePool.h"
 #include "GrooveTemplate.h"
 #include "GrooveTestSupport.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
 using namespace groovetest;
+
+namespace
+{
+
+/*! Re-issues the inverse the registry recorded for the LAST command and checks
+ *  that a client can really drive it.
+ *
+ *  `control.undo` is registered with an EMPTY argument schema
+ *  (ControlCommandsControl.cpp), so the record has to carry an empty argument
+ *  object: the operation's own fields ('clip', 'name' / 'grid', 'seed') belong
+ *  to the command that ran, and passed as the inverse's arguments they make the
+ *  recorded command one the registry REFUSES ('unexpected property ...') - a
+ *  record a client reads back from control.transactions and cannot replay. True
+ *  when the record replayed and took its step back; \a why names what did not
+ *  hold. */
+bool replayRecordedInverse(const QString& command, QString* why)
+{
+	const ControlRegistry::Transaction* tx = ControlRegistry::instance()->lastTransaction();
+	if (tx == nullptr)
+	{
+		*why = QStringLiteral("no transaction was recorded for '%1'").arg(command);
+		return false;
+	}
+	const QString op = tx->inverse.value(QStringLiteral("op")).toString();
+	const QJsonObject args = tx->inverse.value(QStringLiteral("args")).toObject();
+	if (tx->command != command || op != QStringLiteral("control.undo"))
+	{
+		*why = QStringLiteral("the last record is '%1' with inverse '%2', not '%3' -> control.undo")
+			.arg(tx->command, op, command);
+		return false;
+	}
+	const QString recorded = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
+	// Replayed FIRST: the registry validates the arguments before any handler
+	// runs, so this is where operation fields recorded as the inverse's
+	// arguments show up as a record a client cannot drive.
+	const ControlResult undone = run(op, args);
+	if (!undone.ok)
+	{
+		*why = QStringLiteral("the recorded inverse '%1' could not be replayed with the record's own "
+			"arguments %2: %3").arg(op, recorded, undone.errorMessage);
+		return false;
+	}
+	if (!args.isEmpty())
+	{
+		*why = QStringLiteral("the recorded 'control.undo' for '%1' carries the operation's own fields "
+			"as its arguments (%2); control.undo takes no arguments, so a record read back from "
+			"control.transactions is not a command a client can re-issue").arg(command, recorded);
+		return false;
+	}
+	if (undone.result.value(QStringLiteral("undone_command")).toString() != command)
+	{
+		*why = QStringLiteral("the replay undid '%1', not '%2'")
+			.arg(undone.result.value(QStringLiteral("undone_command")).toString(), command);
+		return false;
+	}
+	return true;
+}
+
+} // namespace
 
 class ControlGrooveCommandsTest : public QObject
 {
@@ -202,6 +263,81 @@ private slots:
 		QVERIFY(takeOf(clip) == after);
 	}
 
+	/*! THE REPLY SAYS WHICH JITTER IT USED. A jittered take is reproducible
+	 *  from its seed, so the reply has to carry the amount and the seed that
+	 *  produced it - the three values the resultSchema declares as
+	 *  random_ticks / random_velocity / seed. Two directions are asserted: the
+	 *  numbers asked for are the numbers reported, and an apply that asked for
+	 *  no jitter reports the zeros it used rather than leaving the keys out.
+	 *  The report is also held to being SUFFICIENT: an apply driven by nothing
+	 *  but the numbers read back out of the reply lands on the same take. */
+	void applyReportsTheJitterItUsed()
+	{
+		QVERIFY2(run(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), QStringLiteral("report")},
+				{QStringLiteral("length_ticks"), 48}, {QStringLiteral("step_ticks"), 12},
+				{QStringLiteral("steps"), feelSteps()}}).ok,
+			"the fixture groove was not written");
+		const auto fourNotesOnGrid = []() {
+			const QString clip = makeClip();
+			if (clip.isEmpty()) { return clip; }
+			if (!addNote(clip, 60, 0, 100) || !addNote(clip, 62, 12, 100)
+				|| !addNote(clip, 64, 24, 100) || !addNote(clip, 65, 36, 100))
+			{
+				return QString();
+			}
+			return clip;
+		};
+
+		const QString jitteredClip = fourNotesOnGrid();
+		QVERIFY2(!jitteredClip.isEmpty(), "the jitter fixture clip was not created");
+		const ControlResult jittered = run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), jitteredClip},
+				{QStringLiteral("name"), QStringLiteral("report")},
+				{QStringLiteral("random_ticks"), 6},
+				{QStringLiteral("random_velocity"), 20},
+				{QStringLiteral("seed"), 12345}});
+		QVERIFY2(jittered.ok, qPrintable(jittered.errorMessage));
+		// A key left out of the reply reads as -1 here, so an absent report
+		// cannot pass as the zero it would otherwise default to.
+		QCOMPARE(jittered.result.value(QStringLiteral("random_ticks")).toInt(-1), 6);
+		QCOMPARE(jittered.result.value(QStringLiteral("random_velocity")).toInt(-1), 20);
+		QCOMPARE(jittered.result.value(QStringLiteral("seed")).toInt(-1), 12345);
+		const QVector<NoteAt> take = takeOf(jitteredClip);
+
+		// The plain landing of the same notes: the jitter has to have done
+		// something for "the reply reproduces the take" to mean anything.
+		const QString plainClip = fourNotesOnGrid();
+		QVERIFY2(!plainClip.isEmpty(), "the plain fixture clip was not created");
+		const ControlResult plain = run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), plainClip},
+				{QStringLiteral("name"), QStringLiteral("report")}});
+		QVERIFY2(plain.ok, qPrintable(plain.errorMessage));
+		QVERIFY2(take != takeOf(plainClip),
+			qPrintable(QStringLiteral("the jitter changed nothing: %1").arg(describe(take))));
+		QCOMPARE(plain.result.value(QStringLiteral("random_ticks")).toInt(-1), 0);
+		QCOMPARE(plain.result.value(QStringLiteral("random_velocity")).toInt(-1), 0);
+		QCOMPARE(plain.result.value(QStringLiteral("seed")).toInt(-1), 0);
+
+		// The report is SUFFICIENT: an apply driven by nothing but the numbers
+		// read back out of the first reply lands on the same take.
+		const QString replayClip = fourNotesOnGrid();
+		QVERIFY2(!replayClip.isEmpty(), "the replay fixture clip was not created");
+		const ControlResult replayed = run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), replayClip},
+				{QStringLiteral("name"), QStringLiteral("report")},
+				{QStringLiteral("random_ticks"),
+					jittered.result.value(QStringLiteral("random_ticks")).toInt(-1)},
+				{QStringLiteral("random_velocity"),
+					jittered.result.value(QStringLiteral("random_velocity")).toInt(-1)},
+				{QStringLiteral("seed"),
+					jittered.result.value(QStringLiteral("seed")).toInt(-1)}});
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QVERIFY2(takeOf(replayClip) == take,
+			qPrintable(QStringLiteral("the reported jitter did not reproduce the take: %1 vs %2")
+				.arg(describe(takeOf(replayClip)), describe(take))));
+	}
+
 	/*! THE QUANTISE IS REAL, and its two knobs are two different facts: the
 	 *  strength is how far a note travels (an exact number at each setting) and
 	 *  the humanise is a bounded, SEEDED jitter added afterwards. */
@@ -294,6 +430,64 @@ private slots:
 			{QStringLiteral("strength"), 1.0}, {QStringLiteral("humanise_ticks"), 3},
 			{QStringLiteral("humanise_velocity"), 5}, {QStringLiteral("seed"), 8}}).ok);
 		QVERIFY2(takeOf(third) != humanised, "a second seed produced the same take");
+	}
+
+	/*! THE WINDOW IS HALF-OPEN, SO 'start' MUST COME BEFORE 'end'. Both bounds
+	 *  pass their own schema - `tickProperty()` is 0..INT_MAX - so a reversed
+	 *  pair such as {start: 1000, end: 500} reached the filter, selected no note
+	 *  at all, and the command reported SUCCESS having moved nothing after it had
+	 *  already checkpointed the clip: a silent no-op that still cost an undo step.
+	 *  It is a typed refusal now, taken before anything is journalled, which is
+	 *  the rule the comp.* range check already applies (a reversed or empty range
+	 *  is refused, never silently clamped - `ControlCommandsCompEdits.cpp:91`). */
+	void quantizeRefusesAReversedWindow()
+	{
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 5, 90));
+		QVERIFY(addNote(clip, 62, 17, 130));
+		const QVector<NoteAt> take = takeOf(clip);
+		const int depth = Engine::projectJournal()->undoDepth();
+
+		// Reversed: [1000, 500) holds no tick, and used to succeed as a no-op.
+		const ControlResult reversed = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("start"), 1000}, {QStringLiteral("end"), 500}});
+		QVERIFY2(!reversed.ok, "a reversed quantise window was accepted");
+		QCOMPARE(reversed.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(reversed.errorMessage.contains(QStringLiteral("'start'")),
+			qPrintable(reversed.errorMessage));
+		QVERIFY2(reversed.errorMessage.contains(QStringLiteral("'end'")),
+			qPrintable(reversed.errorMessage));
+		// Refused BEFORE the checkpoint: the take is intact and no undo step was taken.
+		QVERIFY2(takeOf(clip) == take, qPrintable(describe(takeOf(clip))));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);
+
+		// EMPTY windows are the same refusal: [12, 12), and an 'end' at or before
+		// the default 'start' of 0.
+		const ControlResult empty = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("start"), 12}, {QStringLiteral("end"), 12}});
+		QCOMPARE(empty.errorKind, ControlErrorKind::InvalidArgs);
+		const ControlResult oneSided = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("end"), 0}});
+		QCOMPARE(oneSided.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(takeOf(clip) == take, qPrintable(describe(takeOf(clip))));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);
+
+		// A FORWARD window is untouched: it moves the one note inside it, takes
+		// exactly one undo step, and that step is the one control.undo reverses.
+		const ControlResult forward = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("start"), 0}, {QStringLiteral("end"), 12},
+				{QStringLiteral("strength"), 1.0}});
+		QVERIFY2(forward.ok, qPrintable(forward.errorMessage));
+		QVERIFY2((takeOf(clip) == QVector<NoteAt>{{0, 90}, {17, 130}}),
+			qPrintable(describe(takeOf(clip))));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth + 1);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY2(takeOf(clip) == take, qPrintable(describe(takeOf(clip))));
 	}
 
 	/*! THE SWING NEVER CROSSES THE MIDPOINT of its step: full swing delays an
@@ -410,6 +604,51 @@ private slots:
 		QCOMPARE(takeOf(clip)[1].position, 12);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(takeOf(clip)[1].position, 13);
+	}
+
+	/*! THE OPERATION'S FIELDS ARE NOT THE INVERSE'S ARGUMENTS. Both clip-editing
+	 *  verbs record `control.undo`, a command with an EMPTY argument schema, and
+	 *  both handed it the object they build for their own reply ('clip', 'name'
+	 *  / 'grid', 'seed'). The record in control.transactions is what a client
+	 *  reads back and re-issues - that is what a recorded inverse IS - and
+	 *  re-issued with those fields the registry refuses it before any handler
+	 *  runs ('unexpected property'). So the record is replayed here, once for
+	 *  each of the two paths into the recorded inverse, and the take it must put
+	 *  back is read through roll.get_state rather than taken on trust. */
+	void clipEditInversesAreReplayableUndo()
+	{
+		QVERIFY2(run(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), QStringLiteral("pin")},
+				{QStringLiteral("length_ticks"), 48}, {QStringLiteral("step_ticks"), 12},
+				{QStringLiteral("steps"), QJsonArray{QJsonObject{
+					{QStringLiteral("slot"), 1}, {QStringLiteral("timing"), -4},
+					{QStringLiteral("velocity"), 25}}}}}).ok,
+			"groove.set refused the fixture groove");
+
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 12, 100));
+		const QVector<NoteAt> untouched = takeOf(clip);
+		QVERIFY2(run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("name"), QStringLiteral("pin")}}).ok,
+			"groove.apply refused the fixture groove");
+		QVERIFY2((takeOf(clip) == QVector<NoteAt>{{8, 25}}), qPrintable(describe(takeOf(clip))));
+		QString why;
+		QVERIFY2(replayRecordedInverse(QStringLiteral("groove.apply"), &why), qPrintable(why));
+		QVERIFY2(takeOf(clip) == untouched, qPrintable(describe(takeOf(clip))));
+
+		// The SECOND path into the same recorded inverse: an off-grid note a
+		// quantise really moves, so the replay has something to put back.
+		const QString offGrid = makeClip();
+		QVERIFY2(!offGrid.isEmpty(), "the second fixture clip was not created");
+		QVERIFY(addNote(offGrid, 62, 13, 100));
+		const QVector<NoteAt> beforeQuantise = takeOf(offGrid);
+		QVERIFY2(run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), offGrid}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("strength"), 1.0}}).ok, "groove.quantize refused the fixture clip");
+		QCOMPARE(takeOf(offGrid)[0].position, 12);
+		QVERIFY2(replayRecordedInverse(QStringLiteral("groove.quantize"), &why), qPrintable(why));
+		QVERIFY2(takeOf(offGrid) == beforeQuantise, qPrintable(describe(takeOf(offGrid))));
 	}
 
 	/*! THE RENAME REPORTS THE GROOVE AS IT NOW IS: the touched groove's own

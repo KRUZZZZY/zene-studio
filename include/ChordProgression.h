@@ -21,8 +21,12 @@
  *
  *   - the same request with the same seed reproduces the same take, note for
  *     note (busy-ness included), and a test can assert it;
- *   - the same request with a different seed gives a different take, because
- *     every drawn choice has more than one outcome;
+ *   - the same request with a different seed MAY give a different take, and
+ *     usually does, but uniqueness is NOT guaranteed: the draws' space is
+ *     finite (one block chord on a one-tick step at a small `variation` rounds
+ *     both jitters to zero and leaves three voicings), so the 32-bit seed
+ *     cannot inhabit it injectively. What the seed buys is the reproducibility
+ *     above - a caller that liked a take reproduces it by keeping the seed;
  *   - `variation` 0 means NO choice is drawn at all: the take is the
  *     progression itself, exactly on the grid, and the seed decides nothing.
  *     That is deliberate - a generator that silently moved a user's chords

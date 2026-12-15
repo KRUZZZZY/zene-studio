@@ -47,6 +47,10 @@ public:
   {
     using namespace std; // Needed for memset on Solaris.
     FD_ZERO(&fd_set_);
+    // Zene patch (new-p20-100): the maximum is part of what reset() clears, as it is in
+    // win_fd_set_adapter. A descriptor that has left the set must not keep the nfds the
+    // select reactor derives from it high.
+    max_descriptor_ = invalid_socket;
   }
 
   bool set(socket_type descriptor)

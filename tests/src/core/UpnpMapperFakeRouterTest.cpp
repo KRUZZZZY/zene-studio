@@ -69,6 +69,27 @@ const char* const Description = R"(<?xml version="1.0"?>
 
 const char* const NotAGateway = R"(<?xml version="1.0"?><root><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType></device></root>)";
 
+//! A gateway description whose only WAN service omits <controlURL> (cluster new-p9-362).
+const char* const GatewayWithoutControlUrl = R"(<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0"><device><deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>
+<deviceList><device><deviceType>urn:schemas-upnp-org:device:WANDevice:1</deviceType>
+<deviceList><device><deviceType>urn:schemas-upnp-org:device:WANConnectionDevice:1</deviceType>
+<serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
+<serviceId>urn:upnp-org:serviceId:WANIPConn1</serviceId><eventSubURL>/evt/IPConn</eventSubURL>
+<SCPDURL>/WANIPCn.xml</SCPDURL></service></serviceList>
+</device></deviceList></device></deviceList></device></root>)";
+
+//! The preferred WANIPConnection has no <controlURL>; the WANPPPConnection below it is usable (cluster new-p9-362).
+const char* const GatewayWithIpAndPppConnection = R"(<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0"><device><deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>
+<deviceList><device><deviceType>urn:schemas-upnp-org:device:WANDevice:1</deviceType>
+<deviceList><device><deviceType>urn:schemas-upnp-org:device:WANConnectionDevice:1</deviceType>
+<serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
+<serviceId>urn:upnp-org:serviceId:WANIPConn1</serviceId></service>
+<service><serviceType>urn:schemas-upnp-org:service:WANPPPConnection:1</serviceType>
+<controlURL>/ctl/PPPConn</controlURL></service></serviceList>
+</device></deviceList></device></deviceList></device></root>)";
+
 const char* const SoapHead = "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
 	"s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>";
 const char* const SoapTail = "</s:Body></s:Envelope>";
@@ -79,6 +100,8 @@ enum class Mode
 	Refuse718,         //!< AddPortMapping: ConflictInMappingEntry
 	PermanentOnly,     //!< AddPortMapping with a lease: 725 OnlyPermanentLeasesSupported
 	NotAnIgd,          //!< a description without a WAN connection service
+	NoControlUrl,      //!< a WAN connection service with no <controlURL>
+	IpWithoutControlUrl,  //!< WANIPConnection without a <controlURL>, then a usable WANPPPConnection
 	DescriptionError,  //!< the description is an HTTP 500
 	Redirect,          //!< the description is a 302 to another URL on this machine
 	Silent,            //!< never answers the search
@@ -247,6 +270,8 @@ private:
 	QByteArray describe(int* status) const
 	{
 		if (mode == Mode::DescriptionError) { *status = 500; return "oops"; }
+		if (mode == Mode::NoControlUrl) { return GatewayWithoutControlUrl; }
+		if (mode == Mode::IpWithoutControlUrl) { return GatewayWithIpAndPppConnection; }
 		return mode == Mode::NotAnIgd ? QByteArray(NotAGateway) : QByteArray(Description);
 	}
 
@@ -363,6 +388,13 @@ private slots:
 	void aRouterThatOnlyTakesPermanentLeasesIsAskedAgainWithoutOne();
 
 	void aDeviceThatIsNotAGatewayAndAnUnreadableDescriptionAreRefusedPlainly();
+
+	//! A WAN service with no <controlURL> is not addressable: the empty description-relative URL would put the SOAP
+	//! requests on rootDesc.xml, so the description must be refused and never talked to.
+	void aWanServiceWithoutControlUrlIsRefusedAndNeverTalkedTo();
+
+	//! Skipping it must not lose the device's other WAN service: the usable WANPPPConnection takes over.
+	void aServiceWithoutControlUrlDoesNotShadowTheOtherWanService();
 
 	void aRedirectedDescriptionIsRefusedNotFollowed();
 

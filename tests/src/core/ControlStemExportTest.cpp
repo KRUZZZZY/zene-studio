@@ -27,6 +27,9 @@
  *                           the stamp is a value both sides agree on.
  *   ZENE_FAKE_STEM_STDERR   the text the child writes to standard error.
  *   ZENE_FAKE_STEM_EXIT     the code the child exits with.
+ *   ZENE_FAKE_STEM_KEEP_PROJECT  a path the child copies the project file it was
+ *                           given to, so a test can open the snapshot the verb
+ *                           saved (the verb deletes it afterwards).
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -64,6 +67,10 @@
 
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "LoopFixture.h"
+#include "Mixer.h"
+#include "Rack.h"
+#include "RackZones.h"
 #include "Song.h"
 #include "TimePos.h"
 #include "Track.h"
@@ -108,6 +115,17 @@ bool writeStemFiles(const QString& directory, const QStringList& pairs, qint64 s
 	return true;
 }
 
+//! Copies the project file the child was given (argv[2]) to the path the
+//! environment names, when it names one.
+bool keepProjectCopy(int argc, char** argv)
+{
+	const QString target = qEnvironmentVariable("ZENE_FAKE_STEM_KEEP_PROJECT");
+	if (target.isEmpty()) { return true; }
+	if (argc < 3) { return false; }
+	QFile::remove(target);
+	return QFile::copy(QString::fromLocal8Bit(argv[2]), target);
+}
+
 //! The stand-in for `zene exportstems <project> -o <dir> ...`.
 int fakeStemExport(int argc, char** argv)
 {
@@ -119,6 +137,7 @@ int fakeStemExport(int argc, char** argv)
 	const QStringList pairs = qEnvironmentVariable("ZENE_FAKE_STEM_FILES")
 		.split(QLatin1Char(','), Qt::SkipEmptyParts);
 	if (!writeStemFiles(out, pairs, stamp)) { return 3; }
+	if (!keepProjectCopy(argc, argv)) { return 3; }
 
 	// "{out}" is the directory the child was given - the child's own words
 	// name the directory it was asked to write into.
@@ -166,6 +185,59 @@ class ControlStemExportTest : public QObject
 		track->createClip(TimePos(0));
 	}
 
+	//! A project folder holding media/tone.wav, the sample a `local:` reference names.
+	bool writeProjectMedia(const QString& projectDir)
+	{
+		if (!QDir().mkpath(QDir(projectDir).filePath(QStringLiteral("media")))) { return false; }
+		return loopfixture::writeWave(QDir(projectDir).filePath(QStringLiteral("media/tone.wav")),
+			loopfixture::steadyTone(0.1));
+	}
+
+	//! A mixer channel whose rack carries one zone, on chain 0, naming \a sample.
+	//! The sample is read at once, against the project that is open now.
+	void addZoneNaming(const QString& sample)
+	{
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer != nullptr);
+		const int index = mixer->createChannel();
+		QVERIFY(mixer->mixerChannel(index) != nullptr);
+		RackZone zone;
+		zone.sample = sample;
+		mixer->mixerChannel(index)->m_rack.zones().addZone(zone);
+		QCOMPARE(mixer->mixerChannel(index)->m_rack.zones().zoneCount(), 1);
+	}
+
+	//! The first rack zone of the session, nullptr when no channel carries one.
+	const RackZone* sessionZone() const
+	{
+		Mixer* mixer = Engine::mixer();
+		for (int i = 0; i < static_cast<int>(mixer->numChannels()); ++i)
+		{
+			const RackZones& zones = mixer->mixerChannel(i)->m_rack.zones();
+			if (zones.zoneCount() > 0) { return zones.zone(0); }
+		}
+		return nullptr;
+	}
+
+	//! Opens \a path as the project, so its own folder is what a `local:`
+	//! reference resolves against. A refused load leaves the PREVIOUS project
+	//! loaded, so the refusal is checked before anything is read from the session.
+	void openProject(const QString& path)
+	{
+		Engine::getSong()->loadProject(path);
+		QVERIFY2(Engine::getSong()->loadRefusal().isEmpty(),
+			qPrintable(QStringLiteral("refused %1: %2").arg(path, Engine::getSong()->loadRefusal())));
+		QCOMPARE(QFileInfo(Engine::getSong()->projectFileName()).absoluteFilePath(),
+			QFileInfo(path).absoluteFilePath());
+	}
+
+	//! The zone's sample state as a message for a failed check.
+	static QString describeZone(const RackZone* zone)
+	{
+		if (zone == nullptr) { return QStringLiteral("the session has no rack zone"); }
+		return QStringLiteral("zone sample '%1' did not load").arg(zone->sample);
+	}
+
 	ControlResult exportStems(const QString& directory)
 	{
 		return ControlRegistry::instance()->invoke(QStringLiteral("render.stems"),
@@ -203,6 +275,7 @@ private slots:
 		qunsetenv("ZENE_FAKE_STEM_MTIME_MS");
 		qunsetenv("ZENE_FAKE_STEM_STDERR");
 		qunsetenv("ZENE_FAKE_STEM_EXIT");
+		qunsetenv("ZENE_FAKE_STEM_KEEP_PROJECT");
 		Engine::getSong()->clearProject();
 		// A fresh output directory for every test: the verb writes into a
 		// directory the CALLER names, so no test may see another's stems.
@@ -323,6 +396,37 @@ private slots:
 		QCOMPARE(contentOf(earlier), QStringLiteral("OLD"));
 		QVERIFY(QFileInfo(collision).isDir());
 		QCOMPARE(contentOf(marker), QStringLiteral("KEEP"));
+	}
+
+	//! Cluster new-p17-28: the snapshot render.stems saves lives in the temp
+	//! directory, so a `local:` zone sample must not be written as `local:`.
+	void aSnapshotKeepsAProjectRelativeRackZoneSample()
+	{
+		const QString projectDir = out(QStringLiteral("project"));
+		QVERIFY(writeProjectMedia(projectDir));
+		seedSession();
+		// The ORIGINAL project: a file in projectDir, opened, so `local:` names its folder.
+		const QString originalPath = QDir(projectDir).filePath(QStringLiteral("song.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(originalPath));
+		openProject(originalPath);
+		addZoneNaming(QStringLiteral("local:media/tone.wav"));
+		// The precondition: in the ORIGINAL project the sample works.
+		const RackZone* original = sessionZone();
+		QVERIFY2(original != nullptr && original->loaded != nullptr, qPrintable(describeZone(original)));
+
+		// The snapshot is kept in a folder that has NO media/ beside it.
+		const QString kept = out(QStringLiteral("elsewhere/snapshot.mmp"));
+		QVERIFY(QDir().mkpath(out(QStringLiteral("elsewhere"))));
+		qputenv("ZENE_FAKE_STEM_KEEP_PROJECT", kept.toLocal8Bit());
+		qputenv("ZENE_FAKE_STEM_FILES", "01_Lead.wav=STEM");
+		const ControlResult exported = exportStems(out(QStringLiteral("stems")));
+		QVERIFY2(exported.ok, qPrintable(exported.errorMessage));
+		QVERIFY(QFileInfo::exists(kept));
+
+		openProject(kept);
+		const RackZone* snapshot = sessionZone();
+		QVERIFY2(snapshot != nullptr && snapshot->loaded != nullptr,
+			qPrintable(QStringLiteral("in the render.stems snapshot, ") + describeZone(snapshot)));
 	}
 };
 

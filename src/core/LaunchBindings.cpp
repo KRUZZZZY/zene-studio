@@ -190,7 +190,9 @@ void learnNote(const QJsonObject& action, const LaunchNote& note)
 	for (const QJsonValue& value : LaunchBindings::bindings())
 	{
 		const QJsonObject old = value.toObject();
-		const bool same = old.value(QStringLiteral("key")).toInt() == note.key && old.value(QStringLiteral("channel")).toInt(-1) == note.channel;
+		// A binding without a key binds no note: -1 never equals note.key, where toInt()'s default of
+		// 0 would read a hand-edited entry as key 0 and delete it (bindingFor's rule).
+		const bool same = old.value(QStringLiteral("key")).toInt(-1) == note.key && old.value(QStringLiteral("channel")).toInt(-1) == note.channel;
 		if (!same) { list.append(old); }
 	}
 	list.append(binding);
@@ -203,7 +205,7 @@ void learnNote(const QJsonObject& action, const LaunchNote& note)
 		const QJsonObject old = value.toObject();
 		const bool control = old.value(QStringLiteral("trigger")).toString() == QLatin1String("cc");
 		const int channel = old.value(QStringLiteral("channel")).toInt(-1);
-		const bool same = !control && old.value(QStringLiteral("key")).toInt() == note.key && channel == note.channel;
+		const bool same = !control && old.value(QStringLiteral("key")).toInt(-1) == note.key && channel == note.channel;
 		if (!same) { commands.append(old); }
 	}
 	const QJsonArray before = LaunchBindings::bindings();

@@ -40,6 +40,8 @@ std::atomic<int> ExportRenderSettings::s_srcQuality{
 	static_cast<int>(SrcQuality::Linear)};
 std::atomic<int> ExportRenderSettings::s_proposedSrcQuality{
 	static_cast<int>(SrcQuality::Linear)};
+std::atomic<int> ExportRenderSettings::s_stagedSrcQuality{
+	static_cast<int>(SrcQuality::Linear)};
 // OFF by default: the report is opt-in (feature row 24 of
 // docs/FEATURE-LIST-0.3.0.md), and a render that never asks for one is
 // byte-for-byte the render it always was - the loudness report is measure-only,
@@ -172,10 +174,21 @@ void ExportRenderSettings::setSrcQualityPublicationProbeForTest(SrcQualityPublic
 }
 #endif
 
+SrcQuality ExportRenderSettings::stagedSrcQuality() noexcept
+{
+	return static_cast<SrcQuality>(s_stagedSrcQuality.load(std::memory_order_relaxed));
+}
+
+void ExportRenderSettings::setStagedSrcQuality(SrcQuality quality) noexcept
+{
+	s_stagedSrcQuality.store(static_cast<int>(quality), std::memory_order_relaxed);
+}
+
 void ExportRenderSettings::reset() noexcept
 {
 	setDither(false);
 	setSrcQuality(SrcQuality::Linear);
+	setStagedSrcQuality(SrcQuality::Linear);
 	setLoudnessReport(false);
 	// Drop every live publication as well, so a renderer constructed before the
 	// reset cannot restore a selection from before it afterwards.

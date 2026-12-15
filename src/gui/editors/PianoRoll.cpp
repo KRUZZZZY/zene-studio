@@ -283,7 +283,9 @@ PianoRoll::PianoRoll() :
 	connect( markChordAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::MarkCurrentChord); });
 	connect( unmarkAllAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::UnmarkAll); });
 	connect( copyAllNotesAction, &QAction::triggered, [this](){ markSemiTone(SemiToneMarkerAction::CopyAllNotesOnKey); });
-	connect(ConfigManager::inst(), &ConfigManager::valueChanged,
+	// Cluster 1563: `this` is the context object, so the connection ends with the roll (a roll destroyed before
+	// the next valueChanged left a lambda writing to freed memory - the crash a second record test hit).
+	connect(ConfigManager::inst(), &ConfigManager::valueChanged, this,
 		[this](QString const& cls, QString const& attribute, QString const& value)
 		{
 			if (!(cls == "midi" && attribute == "autoquantize"))
@@ -4564,6 +4566,37 @@ void PianoRoll::stop()
 
 
 
+namespace
+{
+
+//! Cluster 1563: a note-on inside an armed punch region [begin, end) (clip-relative ticks) stays inside it:
+//! quantization may round the start onto \a end (or below \a begin), where even the one-tick minimum length
+//! lies outside the region, so the start falls back to where the key actually went down.
+void keepStartInsidePunch(Note& note, const TimePos& originalPos, tick_t begin, tick_t end)
+{
+	const auto inside = [&](tick_t t) { return t >= begin && t < end; };
+	if (!inside(note.pos().getTicks()) && inside(originalPos.getTicks())) { note.setPos(originalPos); }
+}
+
+//! Cluster 1563: startRecordNote gates a note on its note-on tick only, so a note held past punch-out would be
+//! recorded (and, in Replace mode, erase earlier notes) beyond the region. Clips \a note's end to the armed
+//! punch region's end. The note's position is clip-relative in Song mode, as startRecordNote stored it.
+void clipNoteToPunch(Note& note, const TimePos& originalPos, const Song* song, const MidiClip* clip)
+{
+	const Timeline& punch = song->getTimeline(song->playMode());
+	if (!punch.punchArmed()) { return; }
+	const tick_t offset = song->playMode() == Song::PlayMode::Song ? clip->startPosition().getTicks() : 0;
+	const tick_t end = punch.punchEnd() - offset;
+	keepStartInsidePunch(note, originalPos, punch.punchBegin() - offset, end);
+	const tick_t room = end - note.pos().getTicks();
+	if (room < note.length().getTicks()) { note.setLength(TimePos(std::max<tick_t>(room, 1))); }
+}
+
+} // namespace
+
+
+
+
 void PianoRoll::startRecordNote(const Note & n )
 {
 	if(hasValidMidiClip())
@@ -4659,6 +4692,7 @@ void PianoRoll::finishRecordNote(const Note & n )
 					n1.quantizePos(quantization());
 				}
 				n1.setLength(std::max(n1.length(), TimePos(1)));
+				clipNoteToPunch(n1, pending.pos(), Engine::getSong(), m_midiClip);  // cluster 1563
 				replaceOverlapped(n1);  // 0.5.0 L03: replace mode
 				m_midiClip->addNote(n1, false);
 				update();

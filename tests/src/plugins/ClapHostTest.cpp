@@ -199,6 +199,7 @@ private slots:
 	void testInstrumentNotePath();
 	void testInstrumentRejectsNonFiniteParamMods();
 	void testNoteOnRefusesNaNVelocity();
+	void testInvalidNoteIdentitiesAreRefusedNotRetargeted();
 	void testTimerSupportRunsThePluginsTimer();
 	void testTheEditorEmbedsResizesAndCloses();
 	void testEditorScaleRejectsInfinity();
@@ -863,6 +864,54 @@ void ClapHostTest::testNoteOnRefusesNaNVelocity()
 	QCOMPARE(state.noteOnCount, std::uint32_t{0});
 	QCOMPARE(state.activeVoices, std::uint32_t{0});
 	QCOMPARE(rms(outputs[0]), 0.0);
+}
+
+//! An identity outside channel 0..15 / key 0..127 names no note. It used to be clamped (channel 16 became
+//! 15, key -1 became 0, key 128 became 127), which queued a DIFFERENT valid note. Every one of the
+//! note-on, note-off, choke and per-note modulation entries must refuse it and count the refusal, and the
+//! plug-in must receive nothing; the boundary identities (15, 127) must still go through untouched.
+void ClapHostTest::testInvalidNoteIdentitiesAreRefusedNotRetargeted()
+{
+	const QString path = QStringLiteral(CLAP_TEST_INSTRUMENT_PATH);
+	QVERIFY2(!path.isEmpty() && QFileInfo::exists(path), "no CLAP instrument fixture in this build");
+
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(path, QString::fromLatin1(TestInstrumentId), &error), qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QVERIFY(plugin.acceptsNotes());
+
+	const auto before = plugin.noteCounters();
+	plugin.setNoteOn(16, 60, 1.0, 0);
+	plugin.setNoteOn(0, -1, 1.0, 0);
+	plugin.setNoteOn(0, 128, 1.0, 0);
+	plugin.setNoteOff(16, 60, 0);
+	plugin.setNoteOff(0, -1, 0);
+	plugin.setNoteChoke(255, 60, 0);
+	plugin.setNoteChoke(0, 128, 0);
+	plugin.setNoteParamMod(16, 60, InstrumentGainParamId, 0.25);
+	plugin.setNoteExpression(16, 60, 0, 0.5, 0);
+	const auto refused = plugin.noteCounters();
+	QCOMPARE(refused.pushed - before.pushed, std::uint32_t{0});
+	QCOMPARE(refused.dropped - before.dropped, std::uint32_t{9});
+
+	const std::vector<std::vector<float>> noInputs;
+	std::vector<std::vector<float>> outputs(2, std::vector<float>(TestFrames, 0.0f));
+	process(plugin, noInputs, outputs, TestFrames);
+	InstrumentState state{};
+	QVERIFY2(readInstrumentState(plugin, &state), "the fixture saved an unexpected state layout");
+	QCOMPARE(state.eventCount, std::uint32_t{0});
+	QCOMPARE(state.noteOnCount, std::uint32_t{0});
+	QCOMPARE(state.noteOffCount, std::uint32_t{0});
+	QCOMPARE(state.chokeCount, std::uint32_t{0});
+
+	// The boundary identity is valid and is delivered exactly as asked.
+	plugin.setNoteOn(15, 127, 1.0, 0);
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(readInstrumentState(plugin, &state), "the fixture saved an unexpected state layout");
+	QCOMPARE(state.noteOnCount, std::uint32_t{1});
+	QCOMPARE(state.lastChannel, std::int32_t{15});
+	QCOMPARE(state.lastKey, std::int32_t{127});
 }
 
 /*! stress-4 (b): a rescan's read-back must not replace a host value the plug-in has not been handed yet. Surge XT
