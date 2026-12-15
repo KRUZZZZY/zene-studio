@@ -507,6 +507,14 @@ void Vst3Instrument::loadSettings(const QDomElement& element)
 	if (!stateRestored)
 	{
 		qWarning() << "VST3: instrument state chunks could not be restored; applying parameter fallback";
+		// The sibling of Vst3EffectControls::loadSettings: everything the chunks carried outside the
+		// writable parameters is lost with them, so the failure goes into the project's load report,
+		// naming the plug-in (cluster 4533).
+		if (Song* song = Engine::getSong())
+		{
+			song->collectError(tr("VST3 plug-in %1: its saved state could not be restored, so only the "
+				"saved parameter values were applied.").arg(m_plugin.className()));
+		}
 	}
 
 	// The host's saved values of the writable parameters: all of them when the chunks could not be applied

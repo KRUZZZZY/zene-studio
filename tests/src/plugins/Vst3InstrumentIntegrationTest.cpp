@@ -286,6 +286,7 @@ private slots:
 	void testReadOnlyParametersAreNotEffectKnobs();
 	void testReadOnlyParametersAreReportedAndRefusedOverControl();
 	void testAValueTheChunksDoNotCarryIsRestoredFromTheHost();
+	void testARefusedStateIsReportedOnProjectLoad();
 	void testEnginePlaybackReportsProjectPosition();
 
 private:
@@ -1208,6 +1209,57 @@ void Vst3InstrumentIntegrationTest::testAValueTheChunksDoNotCarryIsRestoredFromT
 	const auto rendered = renderNote(track.get(), instrument, note, 0, Blocks * BlockFrames);
 	QVERIFY2(std::all_of(rendered.begin(), rendered.end(), [](float sample) { return sample == WrittenLevel; }),
 		"the instrument does not render the Level the host restored");
+}
+
+/*! cluster 4533, the instrument sibling of Vst3EffectIntegrationTest::testARefusedStateIsReportedOnProjectLoad:
+ *  a plug-in that REFUSES the state the project saved must not load as if it had been restored. The fixture's
+ *  readState() returns kResultFalse for a chunk whose leading float is not its magic (setState ->
+ *  tests/data/vst3-test-instrument/vst3-test-instrument.cpp), so a chunk of other bytes is exactly the
+ *  project-side failure: HostedPlugin::loadState() returns false, the host falls back to the saved parameter
+ *  values, and the project's load report must name the plug-in. A project that saved no chunk loses nothing
+ *  and stays quiet. The chunk is corrupted in the document, never by timing. */
+void Vst3InstrumentIntegrationTest::testARefusedStateIsReportedOnProjectLoad()
+{
+	auto track = makeTrack();
+	auto* instrument = makeInstrument(track.get());
+	QVERIFY(instrument != nullptr);
+	auto* level = instrument->parameterModel(0);
+	QVERIFY(level != nullptr);
+	level->setValue(WrittenLevel);
+
+	QDomDocument doc;
+	QDomElement parent = doc.createElement(QStringLiteral("parent"));
+	QDomElement state = instrument->saveState(doc, parent);
+	const auto componentState = state.firstChildElement(QStringLiteral("componentstate"));
+	QVERIFY2(!componentState.isNull(), "the instrument wrote no component state chunk");
+
+	// The chunk the plug-in refuses: bytes that are not the fixture's state magic.
+	QDomElement refused = doc.createElement(QStringLiteral("componentstate"));
+	refused.appendChild(doc.createTextNode(
+		QString::fromLatin1(QByteArray("not a zene state").toBase64())));
+	state.replaceChild(refused, componentState);
+
+	Song* song = Engine::getSong();
+	QVERIFY2(song != nullptr, "no Song: the load report cannot be read");
+	song->clearErrors();
+
+	level->setValue(0.25f);
+	instrument->restoreState(state);
+
+	// The refusal reaches the project's load report, naming the plug-in.
+	QVERIFY2(song->hasErrors(), "a state the plug-in refused loaded with no report to the user (cluster 4533)");
+	QVERIFY2(song->errorSummary().contains(QStringLiteral("Zene VST3 Test Instrument")),
+		qPrintable(song->errorSummary()));
+	// ...and the parameter fallback this load already applied is unchanged by the report.
+	QCOMPARE(level->value<float>(), WrittenLevel);
+
+	// A project that saved no chunk loses nothing, so it is not reported.
+	QDomElement quiet = instrument->saveState(doc, parent);
+	quiet.removeChild(quiet.firstChildElement(QStringLiteral("componentstate")));
+	quiet.removeChild(quiet.firstChildElement(QStringLiteral("controllerstate")));
+	song->clearErrors();
+	instrument->restoreState(quiet);
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
 }
 
 } // namespace lmms
