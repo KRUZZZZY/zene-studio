@@ -45,6 +45,23 @@
 namespace lmms
 {
 
+namespace
+{
+
+// The largest step count whose product with ticksPerBar still fits in int (tick_t):
+// that product is what beatClipLength and TimePos::stepPosition used to evaluate in
+// int. The loader accepts half of it (leaving room for one cloneSteps doubling, see
+// loadSettings), and the growth slots below stop at this bound instead of crossing
+// it. beatClipLength additionally computes in qint64, so a ticksPerBar change after
+// load cannot overflow the length calculation either.
+qint64 stepsProductLimit()
+{
+	const qint64 ticksPerBar = TimePos::ticksPerBar();
+	return ticksPerBar > 0 ? std::numeric_limits<int>::max() / ticksPerBar : qint64{1};
+}
+
+} // namespace
+
 std::uint64_t MidiClip::nextPlaybackSerial()
 {
 	static std::atomic<std::uint64_t> s_next{1};
@@ -182,9 +199,22 @@ TimePos MidiClip::beatClipLength() const
 		}
 	}
 
-	if (m_steps != TimePos::stepsPerBar())
+	if (m_steps > 0 && m_steps != TimePos::stepsPerBar())
 	{
-		max_length = m_steps * TimePos::ticksPerBar() / TimePos::stepsPerBar();
+		// Checked arithmetic (cluster new-p10-245): the product was evaluated in int,
+		// so a step count past INT_MAX / ticksPerBar - reachable by repeated
+		// cloneSteps growth, or by a ticksPerBar change after load - overflowed into
+		// a wrong or negative length. Compute wide and clamp to the largest length
+		// whose rounding up to a whole bar (nextFullBar below) still fits in tick_t.
+		// A non-positive count keeps the note-derived length above, as the loader's
+		// fallback to the default would give.
+		const qint64 ticksPerBar = TimePos::ticksPerBar();
+		const qint64 computed = static_cast<qint64>(m_steps) * ticksPerBar
+			/ std::max(1, TimePos::stepsPerBar());
+		const qint64 upper = ticksPerBar > 0
+			? std::numeric_limits<int>::max() - (ticksPerBar - 1)
+			: static_cast<qint64>(std::numeric_limits<int>::max());
+		max_length = static_cast<tick_t>(std::clamp(computed, qint64{0}, upper));
 	}
 
 	return TimePos{max_length}.nextFullBar() * TimePos::ticksPerBar();
@@ -682,7 +712,12 @@ void MidiClip::clear()
 
 void MidiClip::addSteps()
 {
-	m_steps += TimePos::stepsPerBar();
+	// Stop at the same bound the loader's arithmetic relies on (see
+	// stepsProductLimit): growing past it in int overflowed m_steps itself.
+	qint64 next = static_cast<qint64>(m_steps) + TimePos::stepsPerBar();
+	if (next < TimePos::stepsPerBar()) { next = TimePos::stepsPerBar(); }
+	next = std::min(next, stepsProductLimit());
+	m_steps = static_cast<int>(next);
 	updateLength();
 	emit dataChanged();
 }
@@ -764,6 +799,11 @@ void repeatControllerCurves(MidiClip* clip, long long offset)
 
 void MidiClip::cloneSteps()
 {
+	// Doubling past stepsProductLimit would cross the int product bound (and a
+	// second doubling past the loader bound already did: cluster new-p10-245).
+	// At or past half the bound there is nothing honest to clone into, so stop
+	// rather than overflow m_steps or the length arithmetic.
+	if (m_steps <= 0 || static_cast<qint64>(m_steps) > stepsProductLimit() / 2) { return; }
 	int oldLength = m_steps;
 	m_steps *= 2; // cloning doubles the track
 	for(int i = 0; i < oldLength; ++i )

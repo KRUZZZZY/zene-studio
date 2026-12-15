@@ -36,6 +36,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <limits>
 
 #include "ClipView.h"
 #include "ConfigManager.h"
@@ -44,11 +45,14 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "InstrumentTrack.h"
 #include "MainWindow.h"
 #include "MidiClip.h"
 #include "MidiClipControllers.h"
 #include "MidiClipView.h"
 #include "Note.h"
+#include "PatternStore.h"
+#include "PatternTrack.h"
 #include "Song.h"
 #include "SongEditor.h"
 #include "Track.h"
@@ -139,6 +143,14 @@ int floatStepAt(int x, int steps, int width)
 	const float tmp = (static_cast<float>(x) - ClipView::BORDER_WIDTH) * static_cast<float>(steps)
 		/ static_cast<float>(width - 2 * ClipView::BORDER_WIDTH);
 	return static_cast<int>(tmp);
+}
+
+//! The `steps` attribute `clip` currently serialises (m_steps is private).
+qint64 savedSteps(MidiClip* clip)
+{
+	QDomDocument doc;
+	QDomElement parent = doc.createElement(QStringLiteral("track"));
+	return clip->saveState(doc, parent).attribute(QStringLiteral("steps")).toLongLong();
 }
 
 //! The first pixel where `float` and 64-bit arithmetic name different steps, or -1 when they agree
@@ -472,6 +484,39 @@ private slots:
 		QVERIFY2(clip->noteAtStep(drifted) == nullptr, "the click created a note on the neighbour step");
 		selectClip(clip);
 		captureWindowShot(QStringLiteral("click-huge-after"));
+	}
+
+	//! Cluster new-p10-245: the loader bound (INT_MAX / (2 * ticksPerBar)) leaves room for exactly
+	//! one cloneSteps doubling in int arithmetic. A second doubling - reachable from the beat
+	//! menu / pattern editor on a clip loaded at the bound - took m_steps past INT_MAX /
+	//! ticksPerBar, and beatClipLength()'s `m_steps * ticksPerBar` overflowed into a wrong
+	//! (wrapped, here zero) clip length. Growth must stop instead of overflowing.
+	void cloneStepsPastTheLoadBoundDoesNotOverflowTheClipLength()
+	{
+		auto* pattern = dynamic_cast<PatternTrack*>(Track::create(Track::Type::Pattern, Engine::getSong()));
+		QVERIFY(pattern != nullptr);
+		auto* store = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::patternStore()));
+		QVERIFY(store != nullptr);
+		auto* clip = dynamic_cast<MidiClip*>(store->getClip(0));
+		QVERIFY(clip != nullptr);
+		const qint64 ticksPerBar = TimePos::ticksPerBar();
+		QVERIFY(ticksPerBar > 0);
+		const qint64 loadBound = std::numeric_limits<int>::max() / (2 * ticksPerBar);
+		QDomDocument doc;
+		QDomElement parent = doc.createElement(QStringLiteral("track"));
+		QDomElement authored = clip->saveState(doc, parent);
+		authored.setAttribute(QStringLiteral("steps"), QString::number(loadBound));
+		clip->restoreState(authored);
+		QCOMPARE(savedSteps(clip), loadBound);
+		clip->cloneSteps(); // the one doubling the loader bound leaves room for
+		QCOMPARE(savedSteps(clip), 2 * loadBound);
+		clip->cloneSteps(); // would exceed INT_MAX / ticksPerBar: must not grow
+		QCOMPARE(savedSteps(clip), 2 * loadBound);
+		clip->addSteps(); // already at that bound: must not grow either
+		QCOMPARE(savedSteps(clip), 2 * loadBound);
+		const qint64 computed = (2 * loadBound) * ticksPerBar / TimePos::stepsPerBar();
+		const qint64 expectedLength = ((computed + ticksPerBar - 1) / ticksPerBar) * ticksPerBar;
+		QCOMPARE(static_cast<qint64>(clip->length()), expectedLength);
 	}
 
 private:
