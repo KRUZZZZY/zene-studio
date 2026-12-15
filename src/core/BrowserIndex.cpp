@@ -203,6 +203,9 @@ std::unique_ptr<QDirIterator> openListing(const QString& dir)
 	return std::make_unique<QDirIterator>(dir, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable);
 }
 
+//! The scan-progress probe (see the header): null in the product.
+std::atomic<BrowserIndex::ScanProgressProbe> s_scanProgressProbe{nullptr};
+
 void reportProgress(const Walk& walk, QMutex* mutex, BrowserIndex::Status* status)
 {
 	if (walk.status.scanned % ProgressEvery != 0) { return; }
@@ -231,11 +234,23 @@ void walkDirectory(const QString& root, Walk* walk, std::atomic<bool>& cancel,
 			if (!info.isSymLink()) { open.push_back(openListing(info.absoluteFilePath())); }
 			continue;
 		}
-		if (admit(info, walk)) { reportProgress(*walk, mutex, status); }
+		if (admit(info, walk))
+		{
+			reportProgress(*walk, mutex, status);
+			if (const BrowserIndex::ScanProgressProbe probe = s_scanProgressProbe.load(std::memory_order_acquire))
+			{
+				probe(walk->status.scanned, walk->status.analysed);
+			}
+		}
 	}
 }
 
 } // namespace
+
+void BrowserIndex::setScanProgressProbeForTesting(ScanProgressProbe probe)
+{
+	s_scanProgressProbe.store(probe, std::memory_order_release);
+}
 
 BrowserIndex& BrowserIndex::instance()
 {
@@ -311,6 +326,11 @@ void BrowserIndex::scan(const QStringList& dirs, bool features, int maxAnalysed)
 	QMutexLocker lock(&m_mutex);
 	if (cancelled)
 	{
+		// Report how far the cancelled scan got: the walk's final counts, not the last
+		// 64-file checkpoint reportProgress() published into m_status (often still zero).
+		m_status.scanned = walk.status.scanned;
+		m_status.analysed = walk.status.analysed;
+		m_status.truncated = walk.status.truncated;
 		m_status.running = false;
 		m_status.error = QStringLiteral("the scan was cancelled; the previous index is kept");
 		return;
@@ -318,6 +338,10 @@ void BrowserIndex::scan(const QStringList& dirs, bool features, int maxAnalysed)
 	if (!saved)
 	{
 		// Not published: the entries were not written, so queries keep the index the store still holds.
+		// As on cancellation, the failed scan's own final counts are the progress to report.
+		m_status.scanned = walk.status.scanned;
+		m_status.analysed = walk.status.analysed;
+		m_status.truncated = walk.status.truncated;
 		m_status.running = false;
 		m_status.error = QStringLiteral("the index could not be written to %1; the previous index is kept").arg(storePath());
 		return;
