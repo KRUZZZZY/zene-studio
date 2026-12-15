@@ -72,6 +72,20 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! The error kind settings.set answers @a key with; InvalidArgs means the key was refused before any write.
+ControlErrorKind setKeyError(const QString& key)
+{
+	return run(QStringLiteral("settings.set"), {{QStringLiteral("key"), key},
+		{QStringLiteral("value"), QStringLiteral("1")}}).errorKind;
+}
+
+//! The error kind settings.get answers @a key with. Both commands split their key with the same function, so
+//! they must agree on what a config key is (Luna new-p14-58, BUG 11).
+ControlErrorKind getKeyError(const QString& key)
+{
+	return run(QStringLiteral("settings.get"), {{QStringLiteral("key"), key}}).errorKind;
+}
+
 //! Whether settings.get reports @a key as set at all (rather than defaulted).
 bool settingThere(const QString& key)
 {
@@ -107,6 +121,29 @@ QString fileText(const QString& path)
 	return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
+//! The keys settings.search answers @a text with, in the answer's own order.
+QStringList settingKeys(const QString& text)
+{
+	QStringList keys;
+	for (const QJsonValue& setting : run(QStringLiteral("settings.search"), {{QStringLiteral("text"), text}})
+		.result.value(QStringLiteral("settings")).toArray())
+	{
+		keys << setting.toObject().value(QStringLiteral("key")).toString();
+	}
+	return keys;
+}
+
+//! @a text with the whitespace a failure message must show spelled out: the Unicode separators are invisible in a
+//! log, which is why a report of this failure once read as "Audio followed by ... and Buffer".
+QString visibleWhitespace(QString text)
+{
+	text.replace(QLatin1Char('\t'), QStringLiteral("\\t"));
+	text.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+	text.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
+	text.replace(QStringLiteral("\u00a0"), QStringLiteral("\\u00a0"));
+	return text.replace(QStringLiteral("\u2003"), QStringLiteral("\\u2003"));
+}
+
 //! The track.overview entry of @a track.
 QJsonObject overviewOf(const Track* track)
 {
@@ -135,6 +172,10 @@ private slots:
 	void hidingIsOneUndoStep();
 
 	void anIconIsSavedOnlyWhenSet();
+
+	//! Luna new-p23-33: an empty icon removes the one the track had - the contract track.set_icon's own
+	//! description states - instead of being refused, and each way is one undo step.
+	void anEmptyIconRemovesTheChosenOne();
 
 	void everyChannelReportsItsLoad();
 
@@ -165,6 +206,11 @@ private slots:
 
 	void theSettingsAreFoundBackedUpAndKept();
 
+	//! Luna cluster new-p11-56: a settings search is by WORDS - a tab, a newline or a run of spaces
+	//! between two words separates them exactly as one space does, instead of making one term that
+	//! matches nothing ("Audio<TAB>Buffer" did not find the buffer size setting).
+	void aSettingsSearchSplitsOnAnyWhitespace();
+
 	//! Luna cluster 4941: audio.device_set on a config with no audioengine/audiodev key records an undo that writes
 	//! the empty previous value back, so undoing leaves a key that was never there - and the inverse it advertises
 	//! sets an empty device name, which the command itself refuses.
@@ -193,6 +239,11 @@ private slots:
 
 	//! Retrying a failed final step that was removed from the saved workflow must not finish an empty run.
 	void retryingADeletedFinalWorkflowStepIsRefused();
+
+	//! Luna new-p14-58 BUG 11: a config key is written into the config file as an XML element name and an
+	//! attribute name, so a class or attribute name the format cannot hold (a space, a second slash, a
+	//! namespace colon) has to be refused instead of producing a file the next start cannot parse.
+	void aMalformedConfigKeyIsRefused();
 
 private:
 	QTemporaryDir m_dir;

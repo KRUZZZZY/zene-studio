@@ -234,6 +234,13 @@ SessionRecord readMarker(const std::string& path)
 {
 	SessionRecord record;
 	if (!pathExists(path)) { return record; }
+	// EXISTENCE is the signal, reading is not (see the file header): a marker
+	// that is there and cannot be opened - permissions, something else in its
+	// place, a descriptor-starved process - still says "the previous run did not
+	// exit cleanly". Only its CONTENT is lost, and that is the diagnostic.
+	// Reporting it absent here would call an unclean exit clean and turn
+	// safe-start off for exactly the launch that needs it.
+	record.present = true;
 	QFile file(QString::fromStdString(path));
 	if (!file.open(QIODevice::ReadOnly)) { return record; }
 	// The cap is a read bound as well as a write bound: a marker grown by
@@ -456,6 +463,16 @@ bool previousRunExitedCleanly()
 	// still describes the run that just ended - and nothing in this session
 	// (clear(), endSession()) rewrites that latch while the session lives.
 	const State& s = state();
+	if (!s.installed)
+	{
+		// No working directory, so no marker location: there is no file whose
+		// absence could mean "the previous run exited cleanly". Reporting one was
+		// an all-clear with nothing behind it (cluster new-p9-397). install()'s
+		// contract is that every predicate below it answers false when it fails
+		// (include/SafeStart.h), and this module's failure rule reads a marker it
+		// cannot check as the SAFE reading: "did not exit cleanly".
+		return false;
+	}
 	if (!s.sessionBegun) { return !markerExists(); }
 	return !s.previousRunMarkerFound;
 }
@@ -527,6 +544,8 @@ void setActivePluginObserverForTests(std::function<void(const ActivePlugin&)> ob
 	s.activePluginObserver = std::move(observer);
 }
 
+bool sessionBegunForTests() { return state().sessionBegun; }
+
 ActivePlugin crashSuspect()
 {
 	const State& s = state();
@@ -552,12 +571,29 @@ bool acknowledge()
 	return writeAcknowledged(acknowledgedPath());
 }
 
-void clear()
+bool clear()
 {
 	State& s = state();
-	if (!s.installed) { return; }
+	if (!s.installed) { return false; }
+	// Best effort, then READ THE DISK BACK: a path that is already absent is the
+	// outcome this call wants, and a removal that failed left its file where it
+	// was. QFile::remove() alone cannot tell those apart - it returns false for
+	// both - and this call is the one that promises the next launch is normal.
 	QFile::remove(QString::fromStdString(markerPath()));
 	QFile::remove(QString::fromStdString(acknowledgedPath()));
+	if (markerExists() || acknowledged())
+	{
+		// The decision on disk did not move, so nothing about this session moves
+		// with it: the marker is still the crash signal the NEXT launch reads,
+		// which means this session is still the safe one and the skip switch
+		// keeps the value the operator gave it. Reporting the failure is the
+		// point - a caller told "cleared" would believe the next launch is a
+		// normal one when it is not (the same reading consumeAcknowledged()
+		// takes for a removal it cannot complete).
+		qWarning("safe-start: the marker or the acknowledgement cannot be removed, so the next "
+			"launch is still a safe one and this session stays in safe-start mode");
+		return false;
+	}
 	// Nothing about THIS session is a crash marker any more, so it is not held
 	// in safe-start mode either: a project loaded after this call loads its
 	// third-party plugins. Instances already skipped stay skipped - they were
@@ -565,6 +601,7 @@ void clear()
 	s.markerWasPresent = false;
 	s.safeStart = false;
 	s.skipEnabled = true;
+	return true;
 }
 
 // ---------------------------------------------------------------------------

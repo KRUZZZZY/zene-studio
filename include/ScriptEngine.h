@@ -82,6 +82,60 @@ constexpr quint64 MaxScriptSourceBytes = 16ull * 1024ull * 1024ull;
 //! Bytes read per chunk while a script file is read (bounds the read buffer).
 constexpr qint64 ScriptSourceChunkBytes = 64 * 1024;
 
+/*! \brief Read an OPEN script file into \a source, refusing anything above \a limit.
+ *
+ * \a path only names the file in the messages. The read is bounded: a file
+ * that grew since the size check, or a stream of unknown size, is cut off at
+ * \a limit, so the conversion into \a source never sees more than \a limit
+ * bytes.
+ *
+ * An empty chunk ends the loop for two different reasons - the end of the file,
+ * and a READ ERROR - so the end of the loop alone does not say the script is
+ * complete. A read that failed is refused rather than returned as a short
+ * script: the bytes delivered so far are only a PREFIX of the script, and
+ * running a prefix reports a successful run while silently skipping the rest.
+ *
+ * \return false when the file is above the limit or the read failed; \a error
+ * then says which.
+ */
+inline bool readScriptSource(QFile& file, const QString& path, quint64 limit, QString& source,
+		QString* error)
+{
+	const qint64 size = file.size();
+	QByteArray bytes;
+	// Bounded by the limit: a device may claim any size, and the reserve only
+	// spares the buffer its regrowth.
+	bytes.reserve(static_cast<int>(qBound<qint64>(0, size, static_cast<qint64>(limit))));
+	while (true)
+	{
+		const QByteArray chunk = file.read(ScriptSourceChunkBytes);
+		if (chunk.isEmpty())
+		{
+			break;
+		}
+		bytes += chunk;
+		if (static_cast<quint64>(bytes.size()) > limit)
+		{
+			if (error != nullptr)
+			{
+				*error = QStringLiteral("script '%1' is too large: the limit is %2 bytes")
+						.arg(path).arg(limit);
+			}
+			return false;
+		}
+	}
+	if (file.error() != QFileDevice::NoError)
+	{
+		if (error != nullptr)
+		{
+			*error = QStringLiteral("cannot read script '%1': %2").arg(path, file.errorString());
+		}
+		return false;
+	}
+	source = QString::fromUtf8(bytes);
+	return true;
+}
+
 /*! \brief Read a script file into \a source, refusing anything above \a limit.
  *
  * The file is refused on its SIZE before it is read, so a huge file never
@@ -104,41 +158,16 @@ inline bool readScriptSource(const QString& path, quint64 limit, QString& source
 		}
 		return false;
 	}
-	const qint64 size = file.size();
-	if (size > static_cast<qint64>(limit))
+	if (file.size() > static_cast<qint64>(limit))
 	{
 		if (error != nullptr)
 		{
 			*error = QStringLiteral("script '%1' is too large: %2 bytes, the limit is %3 bytes")
-					.arg(path).arg(size).arg(limit);
+					.arg(path).arg(file.size()).arg(limit);
 		}
 		return false;
 	}
-	QByteArray bytes;
-	if (size > 0)
-	{
-		bytes.reserve(static_cast<int>(size));
-	}
-	while (true)
-	{
-		const QByteArray chunk = file.read(ScriptSourceChunkBytes);
-		if (chunk.isEmpty())
-		{
-			break;
-		}
-		bytes += chunk;
-		if (static_cast<quint64>(bytes.size()) > limit)
-		{
-			if (error != nullptr)
-			{
-				*error = QStringLiteral("script '%1' is too large: the limit is %2 bytes")
-						.arg(path).arg(limit);
-			}
-			return false;
-		}
-	}
-	source = QString::fromUtf8(bytes);
-	return true;
+	return readScriptSource(file, path, limit, source, error);
 }
 
 //! Capacity of the script -> apply-side command queue, in commands.

@@ -89,7 +89,9 @@ void showState(const CrashItems& items, const QString& refusal = QString())
 	{
 		const QSignalBlocker block(items.arm);
 		items.arm->setEnabled(state.ok);
-		items.arm->setChecked(r.value(QStringLiteral("armed")).toBool());
+		// A failed read has no answer: the empty result is not "not armed". Keep the last state the
+		// reporter itself reported, and let the line below say why it could not be read.
+		if (state.ok) { items.arm->setChecked(r.value(QStringLiteral("armed")).toBool()); }
 	}
 	const bool hasReport = r.value(QStringLiteral("report_count")).toInt() > 0;
 	items.folder->setEnabled(!r.value(QStringLiteral("report_directory")).toString().isEmpty());

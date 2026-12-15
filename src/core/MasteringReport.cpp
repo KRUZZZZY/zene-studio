@@ -186,6 +186,11 @@ bool writeMasteringReport(const MasteringJob& job, const QString& path, QString*
 	{
 		error = &sink;
 	}
+	// The sink answers for THIS call. A caller reuses one QString across calls
+	// (src/core/main.cpp runs the job into it, then writes the report with the
+	// same variable), so a message an earlier failure left must not survive a
+	// write that succeeded - the reader would call a written report a failure.
+	error->clear();
 	QSaveFile file(path);
 	if (!file.open(QIODevice::WriteOnly))
 	{

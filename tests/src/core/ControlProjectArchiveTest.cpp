@@ -310,6 +310,36 @@ QString writeFixture(const QString& dir, const QString& projectName, bool intact
 	return project;
 }
 
+//! cluster new-p12-62: the CDATA a relink must carry through untouched. Its middle
+//! line begins with `<!DOCTYPE`, which is text here, not a document type.
+const char* const kDoctypeLookalike = "first\n<!DOCTYPE fake>\nlast";
+
+/*! Writes the fixture project with a <notes> CDATA holding kDoctypeLookalike and,
+ *  when \a doctype is given, that real document type declaration after the xml
+ *  declaration. Returns the project's path. */
+QString writeCdataProject(const QString& dir, const QString& doctype)
+{
+	const QString project = writeFixture(dir, QStringLiteral("cdata.mmp"), false);
+	QString xml = QString::fromUtf8(readBytes(project));
+	xml.replace(QStringLiteral("<?xml version=\"1.0\"?>\n"),
+		QStringLiteral("<?xml version=\"1.0\"?>\n") + doctype);
+	xml.replace(QStringLiteral("  <song>\n"), QStringLiteral("  <song>\n    <notes><![CDATA[")
+		+ QString::fromLatin1(kDoctypeLookalike) + QStringLiteral("]]></notes>\n"));
+	writeBytes(project, xml.toUtf8());
+	return project;
+}
+
+//! Relinks gone.wav -> sample.wav in \a project and returns the file's new text.
+QString relinkedText(const QString& dir, const QString& project, bool* ok)
+{
+	const ControlResult relinked = run(QStringLiteral("project.relink"), QJsonObject{
+		{QStringLiteral("project"), project},
+		{QStringLiteral("from"), QStringLiteral("gone.wav")},
+		{QStringLiteral("to"), dir + QStringLiteral("/sample.wav")}});
+	*ok = relinked.ok;
+	return QString::fromUtf8(readBytes(project));
+}
+
 //! Pads a valid project with an XML comment without holding the padding in memory.
 bool writeOver64MiBProject(const QString& path, const QByteArray& document)
 {
@@ -549,6 +579,41 @@ private slots:
 		QCOMPARE(unresolved.value(QStringLiteral("resolved_via")).toString(),
 			QStringLiteral("unresolved-prefix"));
 		QCOMPARE(unresolved.value(QStringLiteral("path")).toString(), QString());
+	}
+	//! `local:` with nothing after it carries no path element, so it names no
+	//! file: it stays unresolved with an empty path instead of folding to the
+	//! project directory (which is absolute, so the join marked it resolved and
+	//! reported the directory as the missing file). The non-empty remainder still
+	//! resolves against the project FILE's own directory.
+	void localReferencesWithoutAPathStayUnresolved()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		QVERIFY(writeBytes(dir.filePath(QStringLiteral("clip.wav")), fakeWave(32)));
+		const QString project = dir.filePath(QStringLiteral("emptylocal.mmp"));
+		QVERIFY(writeBytes(project, referenceDocument(QStringList{QStringLiteral("local:"),
+			QStringLiteral("local:clip.wav")})));
+
+		const ControlResult scanned = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), project}});
+		QVERIFY2(scanned.ok, qPrintable(scanned.errorMessage));
+		const QJsonArray references = scanned.result.value(QStringLiteral("references")).toArray();
+		QCOMPARE(references.size(), 2);
+		QCOMPARE(scanned.result.value(QStringLiteral("unresolved_count")).toInt(), 1);
+
+		const QJsonObject empty = referenceWithRaw(references, QStringLiteral("local:"));
+		QVERIFY2(!empty.isEmpty(), "the empty-remainder reference was not reported");
+		QCOMPARE(empty.value(QStringLiteral("resolved")).toBool(), false);
+		QCOMPARE(empty.value(QStringLiteral("resolved_via")).toString(), QStringLiteral("local:"));
+		QCOMPARE(empty.value(QStringLiteral("path")).toString(), QString());
+
+		const QJsonObject clip = referenceWithRaw(references, QStringLiteral("local:clip.wav"));
+		QVERIFY2(!clip.isEmpty(), "the local: reference was not reported");
+		QCOMPARE(clip.value(QStringLiteral("resolved")).toBool(), true);
+		QCOMPARE(clip.value(QStringLiteral("resolved_via")).toString(), QStringLiteral("local:"));
+		QCOMPARE(clip.value(QStringLiteral("path")).toString(),
+			QDir::cleanPath(dir.path() + QStringLiteral("/clip.wav")));
+		QCOMPARE(clip.value(QStringLiteral("exists")).toBool(), true);
 	}
 	//! The positive half: the four files that are gone are named by the value
 	//! the project STORES (so the caller can pass it straight back to relink),
@@ -1070,6 +1135,113 @@ private slots:
 		QCOMPARE(readBytes(project), before);  // the project file is untouched
 	}
 
+	/*! BUG (cluster new-p15-5): a `dir` whose EXISTING part leads out of the project -
+	 *  `alias/new`, where `alias` is a link to a folder elsewhere - was made by
+	 *  `mkpath` BEFORE the containment check refused it, so a call that reported
+	 *  "outside the project" had already created `new` on the far side. The
+	 *  containment proof has to run before anything is created, resolving the
+	 *  components that do exist (the ones the link is in). */
+	void collectMediaRefusesADirectoryUnderALinkedFolderWithoutCreatingIt()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString outside = dir.path() + QStringLiteral("/library");
+		QVERIFY(QDir().mkpath(outside));
+		for (const QString& name : {QStringLiteral("sample.wav"), QStringLiteral("clip.wav"),
+			QStringLiteral("sound.sf2"), QStringLiteral("slot.wav")})
+		{
+			QVERIFY(writeBytes(outside + QLatin1Char('/') + name, fakeWave(32)));
+		}
+		const QString projectDir = dir.path() + QStringLiteral("/song");
+		QVERIFY(QDir().mkpath(projectDir));
+		const QString project = projectDir + QStringLiteral("/song.mmp");
+		QVERIFY(writeBytes(project, fixtureDocument(outside)));
+		const QByteArray before = readBytes(project);
+
+		// The existing component is a link out of the project; `new` is not there yet.
+		QVERIFY(QFile::link(outside, projectDir + QStringLiteral("/alias")));
+
+		const ControlResult collected = run(QStringLiteral("project.collect_media"),
+			QJsonObject{{QStringLiteral("project"), project},
+				{QStringLiteral("dir"), QStringLiteral("alias/new")}});
+		QVERIFY2(!collected.ok, "a media folder under a link out of the project must be refused");
+		QCOMPARE(collected.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(!QFileInfo::exists(outside + QStringLiteral("/new")),
+			"the refused call created 'new' outside the project");
+		QVERIFY2(!QFileInfo::exists(outside + QStringLiteral("/new/clip.wav")),
+			"the refused call copied media outside the project");
+		QCOMPARE(readBytes(project), before);
+	}
+
+	/*! The other half of that proof: a folder that is genuinely NEW and genuinely
+	 *  inside the project is still made and still receives the copies. The
+	 *  containment check must not turn into a refusal of every folder that does not
+	 *  exist yet. */
+	void collectMediaStillMakesANewNestedFolderInsideTheProject()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString outside = dir.path() + QStringLiteral("/library");
+		QVERIFY(QDir().mkpath(outside));
+		for (const QString& name : {QStringLiteral("sample.wav"), QStringLiteral("clip.wav"),
+			QStringLiteral("sound.sf2"), QStringLiteral("slot.wav")})
+		{
+			QVERIFY(writeBytes(outside + QLatin1Char('/') + name, fakeWave(32)));
+		}
+		const QString projectDir = dir.path() + QStringLiteral("/song");
+		QVERIFY(QDir().mkpath(projectDir));
+		const QString project = projectDir + QStringLiteral("/song.mmp");
+		QVERIFY(writeBytes(project, fixtureDocument(outside)));
+
+		const ControlResult collected = run(QStringLiteral("project.collect_media"),
+			QJsonObject{{QStringLiteral("project"), project},
+				{QStringLiteral("dir"), QStringLiteral("assets/media")}});
+		QVERIFY2(collected.ok, qPrintable(collected.errorMessage));
+		QCOMPARE(collected.result.value(QStringLiteral("copied")).toArray().size(), 4);
+		QVERIFY2(QFileInfo::exists(projectDir + QStringLiteral("/assets/media/clip.wav")),
+			"the copies did not land in the new nested folder");
+	}
+
+	/*! The SAME rule on the other way into the copy (project.handoff's
+	 *  `collectProjectMediaInto`): the folder name it is given may not reach out of
+	 *  the project, by a link or by parent components, and a refused call must
+	 *  leave no folder behind. */
+	void collectProjectMediaIntoRefusesAFolderThatLeavesTheProjectWithoutCreatingIt()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString outside = dir.path() + QStringLiteral("/library");
+		QVERIFY(QDir().mkpath(outside));
+		for (const QString& name : {QStringLiteral("sample.wav"), QStringLiteral("clip.wav"),
+			QStringLiteral("sound.sf2"), QStringLiteral("slot.wav")})
+		{
+			QVERIFY(writeBytes(outside + QLatin1Char('/') + name, fakeWave(32)));
+		}
+		const QString projectDir = dir.path() + QStringLiteral("/song");
+		QVERIFY(QDir().mkpath(projectDir));
+		const QString project = projectDir + QStringLiteral("/song.mmp");
+		QVERIFY(writeBytes(project, fixtureDocument(outside)));
+		const QByteArray before = readBytes(project);
+		QVERIFY(QFile::link(outside, projectDir + QStringLiteral("/alias")));
+
+		for (const QString& folderName : {QStringLiteral("alias/new"), QStringLiteral("../escaped")})
+		{
+			QJsonArray copied;
+			QJsonArray failed;
+			int missing = 0;
+			ControlResult error;
+			QVERIFY2(!control::collectProjectMediaInto(project, folderName, &copied, &failed, &missing, &error),
+				qPrintable(QStringLiteral("'%1' was collected").arg(folderName)));
+			QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+			QVERIFY2(copied.isEmpty(), qPrintable(QStringLiteral("'%1' copied files").arg(folderName)));
+		}
+		QVERIFY2(!QFileInfo::exists(outside + QStringLiteral("/new")),
+			"the refused helper call created 'new' outside the project");
+		QVERIFY2(!QFileInfo::exists(dir.path() + QStringLiteral("/escaped")),
+			"the refused helper call created a folder beside the project");
+		QCOMPARE(readBytes(project), before);
+	}
+
 	/*! BUG 13 (cluster new-p11-25): collecting media for the project the session
 	 *  has OPEN rewrote the file to name the copies while the live song kept the
 	 *  external originals, so the next save from the application wrote them back
@@ -1407,6 +1579,40 @@ private slots:
 		QVERIFY(!inflated.isEmpty());
 		QVERIFY(inflated.contains(QStringLiteral("sample.wav")));
 		QVERIFY(!inflated.contains(QStringLiteral("gone.wav")));
+	}
+
+	//! cluster new-p12-62: relink re-serialises the document and used to drop EVERY
+	//! output line starting with `<!DOCTYPE`, so CDATA text with such a line lost it.
+	//! A document without a doctype must come back with its CDATA intact.
+	void relinkKeepsCdataThatLooksLikeADoctype()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = writeCdataProject(dir.path(), QString());
+		bool ok = false;
+		const QString text = relinkedText(dir.path(), project, &ok);
+		QVERIFY(ok);
+		QVERIFY(text.contains(QStringLiteral("<![CDATA[") + QString::fromLatin1(kDoctypeLookalike)
+			+ QStringLiteral("]]>")));
+		QVERIFY(text.contains(QStringLiteral("sample.wav")));
+	}
+
+	//! ... and a real doctype (with an internal subset) is still dropped, while the
+	//! CDATA beside it survives.
+	void relinkDropsTheRealDoctypeButKeepsLookalikeCdata()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = writeCdataProject(dir.path(),
+			QStringLiteral("<!DOCTYPE zene-project [\n<!ELEMENT notes ANY>\n]>\n"));
+		bool ok = false;
+		const QString text = relinkedText(dir.path(), project, &ok);
+		QVERIFY(ok);
+		QVERIFY(!text.contains(QStringLiteral("<!DOCTYPE zene-project")));
+		QVERIFY(!text.contains(QStringLiteral("<!ELEMENT")));
+		QVERIFY(text.contains(QStringLiteral("<![CDATA[") + QString::fromLatin1(kDoctypeLookalike)
+			+ QStringLiteral("]]>")));
+		QVERIFY(text.contains(QStringLiteral("sample.wav")));
 	}
 
 	//! Junk arguments are typed refusals, never a crash: this is the shape the

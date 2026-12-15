@@ -166,8 +166,12 @@ public:
 	void setLegato( bool legato ) { m_legato = legato; }
 
 	//! Loop region in ticks, relative to the clip (SPEC §4.1 per-clip loop).
+	//! A loop start above MaxLoopStartTicks is clamped down to it by the setter and by restoreState():
+	//! playback adds the start to a running position, and a start near INT_MAX would wrap it. Negative
+	//! values are kept as before (this is a ceiling, not a range check).
+	static constexpr int MaxLoopStartTicks = 1 << 30;
 	int loopStart() const { return m_loopStart; }
-	void setLoopStart( int ticks ) { m_loopStart = ticks; }
+	void setLoopStart( int ticks ) { m_loopStart = ticks > MaxLoopStartTicks ? MaxLoopStartTicks : ticks; }
 	int loopLength() const { return m_loopLength; }
 	void setLoopLength( int ticks ) { m_loopLength = ticks; }
 

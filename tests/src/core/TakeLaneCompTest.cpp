@@ -497,6 +497,32 @@ private slots:
 		QVERIFY(revtest::run(QStringLiteral("comp.select"), plain).ok);
 	}
 
+	//! Cluster new-p22-92: the slip rule is about an AUDIO track's read, so a
+	//! request that names no track cannot satisfy it either. The helper used to
+	//! skip its check when the track was null and answer "accepted" for a slip
+	//! nothing could play - a wrong answer to its own question. A zero slip asks
+	//! for no slip and stays accepted, and a real sample track keeps accepting a
+	//! slip (the guard must not reject the caller it exists for).
+	void aSlipWithoutATrackIsRefusedAndASampleTrackStillTakesOne()
+	{
+		ControlResult error;
+		QVERIFY2(!control::slipAccepted(nullptr, 10, &error), "a slip was accepted with no track to play it");
+		QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+		QVERIFY(!error.errorMessage.isEmpty());
+
+		// Nothing asked for, nothing to check: 0 is not a slip.
+		ControlResult noSlip;
+		QVERIFY(control::slipAccepted(nullptr, 0, &noSlip));
+
+		// The caller the rule exists for is unchanged: a slip on an audio track.
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		ControlResult onAudio;
+		QVERIFY(control::slipAccepted(track, 10, &onAudio));
+		QCOMPARE(onAudio.errorKind, ControlErrorKind::None);
+	}
+
 	// ------------------------------------------------------------------ the surface
 
 	//! The command group, driven the way an agent drives it: lanes, assignment,
@@ -774,6 +800,50 @@ private slots:
 		const ControlResult playAllRedo = revtest::run(QStringLiteral("control.redo"));
 		QVERIFY2(playAllRedo.ok, qPrintable(playAllRedo.errorMessage));
 		QVERIFY(model.playAllTakes());
+	}
+
+	//! Take group zero is the first real group, not the "no group" sentinel: comp.take_select
+	//! chooses its lane in one undo step, while an absent lane and an ordinary clip stay refused.
+	//! Regression: a `groupId <= 0` gate answered NotFound for every clip of group zero.
+	void zeroIdTakeGroupIsSelectableByTheCommand()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 3, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		QCOMPARE(model.addLane(), 0);
+		QCOMPARE(model.addLane(), 1);
+		clips[0]->setLaneIndex(0);
+		clips[1]->setLaneIndex(1);
+		clips[0]->setTakeGroupId(0);
+		clips[1]->setTakeGroupId(0);
+		QVERIFY(clips[0]->hasTakeGroup() && clips[1]->hasTakeGroup());   // group zero is a group
+		QVERIFY(!clips[2]->hasTakeGroup());                              // the fixture's ordinary clip
+		QVERIFY(model.recordTake(0, 0, track->getClips()));
+		QVERIFY(model.recordTake(0, 1, track->getClips()));
+		QCOMPARE(model.activeTakeLane(0), 1);   // the newest pass is active until chosen
+
+		// Asked before the undo below: a track checkpoint restores the clips themselves.
+		// A lane the group does not hold is refused ...
+		QCOMPARE(revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[1]->id())}, {QStringLiteral("lane"), 5}}).errorKind,
+			ControlErrorKind::NotFound);
+		// ... and an ordinary clip, which has no group at all, is still refused.
+		QCOMPARE(revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[2]->id())}, {QStringLiteral("lane"), 0}}).errorKind,
+			ControlErrorKind::NotFound);
+
+		const ControlResult selected = revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[0]->id())}, {QStringLiteral("lane"), 0}});
+		QVERIFY2(selected.ok, qPrintable(selected.errorMessage));
+		QCOMPARE(selected.result.value(QStringLiteral("active_lane")).toInt(), 0);
+		QCOMPARE(model.activeTakeLane(0), 0);
+		QVERIFY(model.userChoseTake(0));
+
+		// The choice is one undo step, and the group is back on its newest pass.
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(model.activeTakeLane(0), 1);
+		QVERIFY(!model.userChoseTake(0));
 	}
 
 	//! The A16 contract both directions, for this group only: every comp.* id has

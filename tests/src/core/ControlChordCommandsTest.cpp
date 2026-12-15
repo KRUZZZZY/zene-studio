@@ -65,6 +65,25 @@
 using namespace lmms;
 using namespace chordtest;
 
+namespace
+{
+
+/*! The `maximum` a command PUBLISHES for min_pitch_classes, read off the schema
+ *  the registry would validate and report a caller against - the arguments half
+ *  or the result half. -1 when the command or the property is absent, so a
+ *  removed schema fails the comparison instead of passing it. */
+int publishedPitchClassMaximum(const QString& id, bool arguments)
+{
+	const ControlCommand* cmd = ControlRegistry::instance()->command(id);
+	if (cmd == nullptr) { return -1; }
+	const QJsonObject schema = arguments ? cmd->argsSchema : cmd->resultSchema;
+	return schema.value(QStringLiteral("properties")).toObject()
+		.value(QStringLiteral("min_pitch_classes")).toObject()
+		.value(QStringLiteral("maximum")).toInt(-1);
+}
+
+} // namespace
+
 class ControlChordCommandsTest : public QObject
 {
 	Q_OBJECT
@@ -203,6 +222,71 @@ private slots:
 			{{QStringLiteral("clip"), empty}});
 		QVERIFY(!nothing.ok);
 		QCOMPARE(nothing.errorKind, ControlErrorKind::Refused);
+	}
+
+	/*! BUG 17 (Luna cluster 3780): a minimum above the number of pitch classes
+	 *  is not a detection, it is a request no key can answer - a slice can sound
+	 *  at most 12 distinct classes (ChordVocabulary::pitchClassOf is 0..11), so
+	 *  `min_pitch_classes: 13` was accepted and answered with an empty list.
+	 *  It is refused, typed, on both commands that take the option, and 12 - the
+	 *  last value that CAN be met - is still met by a twelve-note cluster. */
+	void thePitchClassMinimumCannotExceedTheTwelvePitchClasses()
+	{
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 0, 100));
+		QVERIFY(addNote(clip, 64, 0, 100));
+		QVERIFY(addNote(clip, 67, 0, 100));
+
+		const ControlResult tooMany = run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 13}});
+		QVERIFY2(!tooMany.ok, "a minimum no key can meet was accepted");
+		QCOMPARE(tooMany.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(tooMany.errorMessage.contains(QStringLiteral("above the maximum 12")),
+			qPrintable(tooMany.errorMessage));
+
+		// The write half takes the same option; it must refuse it BEFORE writing,
+		// so the track and the undo history are untouched.
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult wroteTooMany = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 13}});
+		QVERIFY2(!wroteTooMany.ok, "a detection with an impossible minimum was written");
+		QCOMPARE(wroteTooMany.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(trackOf().isEmpty(), "a refused detection wrote a chord");
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+
+		// The lower bound is not part of this fix and does not move.
+		QCOMPARE(run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 0}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+
+		// 12 is accepted, and it means what it says: the three-class triad is
+		// below it, and the value is echoed back rather than silently clamped.
+		const ControlResult twelveOnATriad = run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 12}});
+		QVERIFY2(twelveOnATriad.ok, qPrintable(twelveOnATriad.errorMessage));
+		QCOMPARE(twelveOnATriad.result.value(QStringLiteral("count")).toInt(), 0);
+		QCOMPARE(twelveOnATriad.result.value(QStringLiteral("min_pitch_classes")).toInt(), 12);
+
+		// A cluster of all twelve classes is exactly one slice that meets it.
+		const QString cluster = makeClip();
+		QVERIFY2(!cluster.isEmpty(), "the cluster clip was not created");
+		for (int key = 60; key < 72; ++key) { QVERIFY(addNote(cluster, key, 0, 100)); }
+		const ControlResult twelveOnACluster = run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), cluster}, {QStringLiteral("min_pitch_classes"), 12}});
+		QVERIFY2(twelveOnACluster.ok, qPrintable(twelveOnACluster.errorMessage));
+		QCOMPARE(twelveOnACluster.result.value(QStringLiteral("count")).toInt(), 1);
+	}
+
+	/*! The same bound where it is PUBLISHED: the arguments chord.detect and
+	 *  chord.detect_to_track declare, and the option chord.detect echoes back as
+	 *  its result. A reader of `control.commands_list` must see the bound the
+	 *  reader and the schema agree on, or the refusal above is undiscoverable. */
+	void thePitchClassBoundIsPublishedAsTwelve()
+	{
+		QCOMPARE(publishedPitchClassMaximum(QStringLiteral("chord.detect"), true), 12);
+		QCOMPARE(publishedPitchClassMaximum(QStringLiteral("chord.detect"), false), 12);
+		QCOMPARE(publishedPitchClassMaximum(QStringLiteral("chord.detect_to_track"), true), 12);
 	}
 
 	/*! The track half of the group: set / replace / remove / clear, with the

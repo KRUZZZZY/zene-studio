@@ -93,6 +93,14 @@ public:
 	QJsonObject state() const;
 	QString lastNotice() const { return m_notice; }
 
+#ifdef LMMS_TESTING
+	//! Test seam (CollabTransportTest): the instant the session treats as now when it compares the
+	//! snapshot grace and the auto-resync interval, instead of the wall clock. 0 (the default) keeps
+	//! the real clock. Q_INVOKABLE so a test finds it at run time through the meta-object system
+	//! (no friend access); set from the session thread only.
+	Q_INVOKABLE void setNowMsForTesting(qint64 nowMs) { m_nowMsForTesting = nowMs; }
+#endif
+
 signals:
 	void changed();
 
@@ -109,6 +117,7 @@ private:
 	bool applySnapshot(const QByteArray& project, QString* error);
 	bool applyCommand(const QString& command, const QJsonObject& args, QString* error);
 	void startWatch();
+	qint64 nowMs() const;
 	void pollJournal();
 	bool trackUntrackedEdit(const QByteArray& fingerprint);
 	void recordFingerprint();
@@ -129,6 +138,9 @@ private:
 	QByteArray m_fingerprint;
 	qint64 m_graceUntilMs = 0;
 	qint64 m_lastAutoResyncMs = 0;
+#ifdef LMMS_TESTING
+	qint64 m_nowMsForTesting = 0;
+#endif
 	bool m_autoResyncPending = false;
 	std::unique_ptr<CollabHost> m_host;
 	std::unique_ptr<CollabClient> m_client;

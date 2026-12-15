@@ -95,6 +95,18 @@ public:
 		return false;
 	}
 
+	//! Whether this client can carry output to a DEVICE at all (cluster new-p10-241).
+	/*! True for every client that writes somewhere: a sequencer, a raw device, JACK.
+	 *  MidiDummy - the engine's fallback when no MIDI backend can be opened - overrides
+	 *  it to false, because its sendByte() discards what it is handed and it has no
+	 *  device behind it. A consumer that reports whether output is possible
+	 *  (MidiClock::masterPortReady) has to ask this rather than isRaw(), which the dummy
+	 *  shares with the device-backed raw clients. */
+	virtual bool hasOutputDevice() const
+	{
+		return true;
+	}
+
 	// if not raw-client, return all readable/writable ports
 	virtual QStringList readablePorts() const
 	{

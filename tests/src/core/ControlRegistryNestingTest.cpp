@@ -573,6 +573,10 @@ private slots:
 			QStringLiteral("mixer.set_volume"));
 	}
 
+	//! Defined in ControlRegistryWrapperRecordsTest.h (the file-length ratchet): a non-mutating
+	//! wrapper that runs no mutating child holds no record to flush and writes nothing.
+	void aWrapperWithNoMutatingChildRecordsNothing();
+
 	//! destroy() ends the instance the application had told "the model is up". The
 	//! instance that instance() builds next has not been told, so it must not report
 	//! startup as complete, and its readiness report still says "still starting".
@@ -617,6 +621,8 @@ private slots:
 
 
 };
+
+#include "ControlRegistryWrapperRecordsTest.h"
 
 QTEST_GUILESS_MAIN(ControlRegistryNestingTest)
 #include "ControlRegistryNestingTest.moc"

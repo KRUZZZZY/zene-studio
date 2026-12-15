@@ -303,17 +303,21 @@ ControlResult writeValues(const QList<AutomatableModel*>& models, const std::vec
 	return ControlResult::success(result);
 }
 
-//! The 'amount' of a randomise or blend, clamped to [0, 1]. A non-finite one is refused, not clamped: std::clamp hands
-//! NaN straight back (every comparison with NaN is false), so it would reach every value the device is set to.
+//! The 'amount' of a randomise or blend, a number from 0 to 1. One outside that range - or not a finite one - is
+//! refused, not clamped: a clamp answers `amount: 2` with a result the caller never asked for (and a NaN compares false
+//! against both bounds, so it would reach every value the device is set to). The args schema is a bare number (it is in
+//! the ControlCommandsSnapshot canary and may not change), so the range is refused here - the handler-side refusal
+//! note.flam's 'velocity' makes (ControlCommandsNoteTools.cpp:209).
 bool amountOf(const QJsonObject& args, double fallback, double* amount, ControlResult* error)
 {
 	const double number = args.value(QStringLiteral("amount")).toDouble(fallback);
-	if (!std::isfinite(number))
+	if (!std::isfinite(number) || number < 0.0 || number > 1.0)
 	{
-		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'amount' must be a finite number from 0 to 1"));
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'amount' is %1: it must be a number from 0 to 1 (0.5 when left out)").arg(number));
 		return false;
 	}
-	*amount = std::clamp(number, 0.0, 1.0);
+	*amount = number;
 	return true;
 }
 

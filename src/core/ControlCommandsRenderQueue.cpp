@@ -39,6 +39,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QSet>
+#include <QUuid>
 #include <QVector>
 
 #include "BounceInPlace.h"
@@ -97,8 +98,9 @@ bool renderSource(const QJsonObject& args, RenderJob* job, ControlResult* error)
 		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the session is empty: there is nothing to render"));
 		return false;
 	}
-	job->source = QDir::tempPath() + QStringLiteral("/zene-queue-%1-%2.mmp").arg(QCoreApplication::applicationPid())
-		.arg(QDateTime::currentMSecsSinceEpoch());
+	// Process id and clock alone are not unique: two jobs queued in the same millisecond would share one snapshot file.
+	job->source = QDir::tempPath() + QStringLiteral("/zene-queue-%1-%2-%3.mmp").arg(QCoreApplication::applicationPid())
+		.arg(RenderQueue::snapshotClockMs()).arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
 	job->ownsSource = true;
 	if (Engine::getSong()->saveProjectFile(job->source)) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("could not snapshot the session for the queue"));
@@ -185,11 +187,18 @@ bool writableDepth(int bits, const QString& format)
 	return bits == 16 || bits == 24 || (bits == 32 && format == QLatin1String("wav"));
 }
 
-//! Each of @a files with the file it converts to in @a dir - all checked before any is queued: refused for a missing
-//! source, an output that is its own source, or two sources that would write one output.
+//! Each of @a files with the file it converts to in @a dir - all checked before any is queued: refused for an empty
+//! list (a conversion of nothing is not a conversion that succeeded), a missing source, an output that is its own
+//! source, or two sources that would write one output.
 bool convertTargets(const QJsonArray& files, const QString& dir, const QString& format, QVector<QPair<QString, QString>>* out,
 	ControlResult* error)
 {
+	if (files.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'files' is empty: a batch conversion needs at least one file to convert"));
+		return false;
+	}
 	QSet<QString> outputs;
 	for (const QJsonValue& value : files)
 	{

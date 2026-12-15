@@ -25,6 +25,7 @@
 #include "NoteLaneKeys.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <vector>
 
 #include <QCoreApplication>
@@ -293,10 +294,14 @@ private:
 		return shown != nullptr && !shown->points.empty() ? shown->valueAt(m_tick) : (maximum() + 1) / 2;
 	}
 
+	//! One grid step along the clip's time axis, clamped into it. The sum is taken in 64 bits: a
+	//! cursor on a clip's last tick can lie within one step of tick_t's maximum, and adding there in
+	//! `int` wrapped to a negative tick that the clamp then sent to the clip's start.
 	void step(int direction)
 	{
-		const int length = static_cast<int>(m_editor->clip()->length().getTicks());
-		m_tick = std::clamp(m_tick + direction * std::max(1, state().gridTicks), 0, std::max(0, length - 1));
+		const std::int64_t last = std::max<std::int64_t>(0, static_cast<std::int64_t>(m_editor->clip()->length().getTicks()) - 1);
+		const std::int64_t moved = static_cast<std::int64_t>(m_tick) + static_cast<std::int64_t>(direction) * std::max(1, state().gridTicks);
+		m_tick = static_cast<int>(std::clamp<std::int64_t>(moved, 0, last));
 	}
 
 	void toPoint(bool forward)

@@ -94,7 +94,8 @@ LMMS_EXPORT const QVector<ScaleCandidate>& candidateScales();
 //! would not recognise.
 LMMS_EXPORT bool scaleNameIsKnown(const QString& name);
 
-//! One channel of stereo audio for the analysis: 0.5 * (L + R) per frame.
+//! One channel of stereo audio for the analysis: 0.5 * (L + R) per frame. When the block is
+//! (nearly) anti-phase, so that average would cancel the music, 0.5 * (L - R) is used instead.
 LMMS_EXPORT std::vector<float> monoMix(const SampleFrame* frames, std::size_t count);
 
 //! One analysis of one file. `ok` false means `error` says why and nothing else

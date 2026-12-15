@@ -40,11 +40,14 @@ namespace lmms::DspEffectLibrary
 	public:
 		using bypassType = class MonoBypass;
 
-		static void process( sample_t * * _buf, const f_cnt_t _frames )
+		// Cluster new-p12-73: nextSample is an instance member, so the buffer entry
+		// point must reach the effect object instead of calling T::nextSample without
+		// one, which did not compile for any effect in this header.
+		void process( sample_t * * _buf, const f_cnt_t _frames )
 		{
 			for( f_cnt_t f = 0; f < _frames; ++f )
 			{
-				_buf[f][0] = T::nextSample( _buf[f][0] );
+				_buf[f][0] = static_cast<T *>( this )->nextSample( _buf[f][0] );
 			}
 		}
 	} ;
@@ -55,11 +58,11 @@ namespace lmms::DspEffectLibrary
 	public:
 		using bypassType = class StereoBypass;
 
-		static void process( sample_t * * _buf, const f_cnt_t _frames )
+		void process( sample_t * * _buf, const f_cnt_t _frames )
 		{
 			for( f_cnt_t f = 0; f < _frames; ++f )
 			{
-				T::nextSample( _buf[f][0], _buf[f][1] );
+				static_cast<T *>( this )->nextSample( _buf[f][0], _buf[f][1] );
 			}
 		}
 	} ;
@@ -175,7 +178,11 @@ namespace lmms::DspEffectLibrary
 	class Chain : public FX0::bypassType
 	{
 	public:
-		using sample_t = typename FX0::sample_t;
+		// Cluster new-p12-73: the chain works in the library's sample type. It used to
+		// borrow a nested FX0::sample_t, which none of the effects in this header
+		// declares, so Chain<Distortion> and every other provided effect failed to
+		// instantiate.
+		using sample_t = lmms::sample_t;
 		Chain( const FX0& fx0, const FX1& fx1 = FX1() ) :
 			m_FX0( fx0 ),
 			m_FX1( fx1 )

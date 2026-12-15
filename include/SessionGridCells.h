@@ -40,13 +40,15 @@ namespace lmms::gui::sessiongrid
  *  and every scene carries a launch affordance - a play mark - and the mark's SHAPE says the state, so colour is
  *  never the only cue:
  *    ▷ stopped (press to launch)   ▷… queued (launches on the next quantum)   ▶ playing   ■ stopping
- *  A scene's state is its row's: queued while any of its cells waits to launch, else playing while any plays, else
- *  empty when it holds no clip, else stopped. Pure functions of session.get_state's reading, so a test can check
- *  them without a window. UI thread only. */
+ *  A scene's state is its row's: queued while any of its cells waits to launch, else playing while any
+ *  plays, else stopping while any of its slots waits for its quantised stop, else empty when it holds no
+ *  clip, else stopped. Pure functions of session.get_state's reading, so a test can check them without a
+ *  window. UI thread only. */
 enum class SceneState
 {
 	Empty,
 	Stopped,
+	Stopping,
 	Queued,
 	Playing
 };
@@ -57,9 +59,9 @@ enum class SceneState
 LMMS_EXPORT SceneState sceneState(int scene, int scenes, const std::vector<QString>& names,
 	const std::vector<int>& playingScene, const std::vector<QString>& phases);
 
-//! "empty", "stopped", "queued", "playing" - what a screen reader hears after the scene's name.
+//! "empty", "stopped", "stopping", "queued", "playing" - what a screen reader hears after the scene's name.
 LMMS_EXPORT QString stateText(SceneState state);
-//! A scene button's play mark for @a state, with the space after it.
+//! A scene button's play mark for @a state, with the space after it; a stopping scene keeps its cell's stop square.
 LMMS_EXPORT QString sceneMark(SceneState state);
 //! A cell's play mark for its column's @a phase on it (empty when its column is not on it), with the space after
 //! it; nothing for an empty cell.

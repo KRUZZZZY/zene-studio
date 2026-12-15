@@ -91,6 +91,15 @@ QString noteFieldRangeError(const DawProjectNote& note)
 	return {};
 }
 
+//! A note's MIDI channel cannot be applied to the session: LMMS' Note carries
+//! none - a note plays on its TRACK's channel (NotePlayHandle.cpp's
+//! m_midiChannel) - so a value the document gives is COUNTED here rather than
+//! dropped in silence (LOSSY #12). The model keeps the value either way.
+void countUnappliedNoteChannel(ReadState& state, const DawProjectNote& note)
+{
+	if (note.channel != 0) { state.report->loss.noteChannelsNotApplied++; }
+}
+
 //! Refuse clip and note endpoints past tick_t; never wrap them or silently alter the document.
 qint64 durationWithinTickRange(ReadState& state, qint64 startTicks, qint64 durationTicks,
 	const QString& kind)
@@ -150,7 +159,11 @@ void parseNoteElement(QXmlStreamReader& reader, ReadState& state, DawProjectClip
 	{
 		if (state.error.isEmpty()) { state.error = rangeError; }
 	}
-	else { clip->notes.append(note); }
+	else
+	{
+		countUnappliedNoteChannel(state, note);
+		clip->notes.append(note);
+	}
 }
 
 void parseNotes(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip)

@@ -148,6 +148,44 @@ void LinkAudioStreamTest::refusalsChangeNothing() {
 	QVERIFY(!stream.report().running);
 	QCOMPARE(AudioStreamConfig{}.bindAddress, std::string("127.0.0.1"));  // loopback unless the user opts out
 }
+void LinkAudioStreamTest::receiveOnALanBindNeedsAPeer() {
+	LinkAudioStream stream;
+	std::string why;
+	AudioStreamConfig c = receiver();
+	c.bindAddress = "0.0.0.0";                   // reachable from the LAN, nobody named as the sender
+	QVERIFY2(!stream.configure(c, &why), "a LAN bind that receives from anyone must be refused");
+	QVERIFY2(why.find("peer") != std::string::npos, why.c_str());
+	QVERIFY(!stream.report().running);
+	QVERIFY(!stream.config().enabled);
+	c.peerAddress = "0.0.0.0";                   // the socket treats zero as no source filter
+	QVERIFY2(!stream.configure(c, &why), "an unspecified peer must not allow arbitrary LAN senders");
+	QVERIFY(!stream.report().running);
+	c.bindAddress = "192.168.1.20";              // a named LAN address is as reachable as 0.0.0.0
+	QVERIFY2(!stream.configure(c, &why), "an unspecified peer on a LAN address must be refused");
+	QVERIFY(!stream.report().running);
+}
+void LinkAudioStreamTest::loopbackReceiveStaysOpenWithoutAPeer() {
+	LinkAudioStream stream;
+	std::string why;
+	AudioStreamConfig c = receiver();
+	c.bindAddress = "127.0.0.2";                 // any 127/8 address is loopback: still local only
+	QVERIFY2(stream.configure(c, &why), why.c_str());
+	c.peerAddress = "0.0.0.0";
+	QVERIFY2(stream.configure(c, &why), why.c_str());
+	QVERIFY(stream.report().running);
+	QVERIFY(stream.configure(AudioStreamConfig{}, &why));
+}
+void LinkAudioStreamTest::theSocketLayerNeverOpensAReceiveFromAnyLanEndpoint() {
+	LinkAudioStream stream;
+	std::string why;
+	AudioStreamConfig c = receiver();
+	c.bindAddress = "0.0.0.0";                   // openSocket reached without going through configure()'s refusal
+	QVERIFY2(!LinkAudioStreamTestAccess::open(stream, c, &why), "an empty peer on a LAN bind must not open a socket");
+	QVERIFY2(why.find("peer") != std::string::npos, why.c_str());
+	c.peerAddress = "0.0.0.0";
+	QVERIFY2(!LinkAudioStreamTestAccess::open(stream, c, &why), "peer 0.0.0.0 on a LAN bind must not open a socket");
+	QVERIFY(!stream.report().running);
+}
 void LinkAudioStreamTest::largePeriodsKeepTheJitterTargetInsideItsSupportedRange() {
 	constexpr std::size_t Period = 9000;
 	QVERIFY2(LinkAudioStreamTestAccess::jitterBoundsAreOrdered(Period),

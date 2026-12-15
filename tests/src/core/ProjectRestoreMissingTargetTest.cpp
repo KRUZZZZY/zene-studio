@@ -44,6 +44,7 @@
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ProjectRevisions.h"
+#include "Song.h"
 #include "ReversibilityTestSupport.h"
 
 using namespace lmms;
@@ -198,6 +199,171 @@ private slots:
 		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
 		QVERIFY(QFileInfo::exists(project));
 		QCOMPARE(readBytes(project), documentWith(3));
+	}
+
+	//! Luna cluster 1175: a save changes the SESSION (its file name and its modified
+	//! flag) as well as the file, and its recorded inverse restored only the file. Undo
+	//! left the old bytes on disk under a session still marked clean.
+	void undoOfASaveOverAnExistingFileRestoresTheSessionState()
+	{
+		Song* const song = Engine::getSong();
+		const QString project = path(QStringLiteral("session-save.mmp"));
+		QVERIFY(writeBytes(project, documentWith(2)));
+		song->noteProjectSaved(project);
+		song->setModified();  // edits since the file was last written
+		QVERIFY(song->isModified());
+
+		const ControlResult saved = run(QStringLiteral("project.save"),
+			QJsonObject{{QStringLiteral("path"), project}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		QVERIFY(!song->isModified());
+		QVERIFY(readBytes(project) != documentWith(2));
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(readBytes(project), documentWith(2));
+		QVERIFY2(song->isModified(),
+			"undo put the old file revision back but left the session marked clean");
+		QCOMPARE(song->projectFileName(), project);
+	}
+
+	//! A save to ANOTHER existing file points the session at it; the undo points it back.
+	void undoOfASaveAsOverAnExistingFileRestoresTheSessionFileName()
+	{
+		Song* const song = Engine::getSong();
+		const QString original = path(QStringLiteral("session-original.mmp"));
+		const QString target = path(QStringLiteral("session-target.mmp"));
+		QVERIFY(writeBytes(target, documentWith(2)));
+		song->noteProjectSaved(original);  // a clean session on `original`
+
+		const ControlResult saved = run(QStringLiteral("project.save"),
+			QJsonObject{{QStringLiteral("path"), target}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		QCOMPARE(song->projectFileName(), target);
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(readBytes(target), documentWith(2));
+		QCOMPARE(song->projectFileName(), original);
+		QVERIFY2(!song->isModified(), "the session was clean before the save and must be clean after its undo");
+	}
+
+	//! An undo whose file restore FAILS leaves the session as the save left it.
+	void aFailedSaveUndoLeavesTheSessionAlone()
+	{
+		Song* const song = Engine::getSong();
+		const QString project = path(QStringLiteral("session-failed-undo.mmp"));
+		QVERIFY(writeBytes(project, documentWith(2)));
+		song->noteProjectSaved(project);
+		song->setModified();
+		QVERIFY(run(QStringLiteral("project.save"), QJsonObject{{QStringLiteral("path"), project}}).ok);
+		QVERIFY(QFile::remove(projectRevisionPath(project, 0)));
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY(!undone.ok);
+		QVERIFY2(!song->isModified(), "a refused undo must not touch the session");
+	}
+
+	//! Review of cluster 1175: a clean session is saved, a GUI edit follows (it records no command, so the save stays
+	//! the newest transaction), and control.undo then reverses the save. Restoring the "clean" state the save found
+	//! must not wipe the flag the later edit set: closing would discard the edit without a prompt.
+	void undoOfASaveKeepsALaterGuiEditMarkedModified()
+	{
+		Song* const song = Engine::getSong();
+		const QString project = path(QStringLiteral("session-later-edit.mmp"));
+		QVERIFY(writeBytes(project, documentWith(2)));
+		song->noteProjectSaved(project);  // clean when the save finds it
+		QVERIFY(!song->isModified());
+		QVERIFY(run(QStringLiteral("project.save"), QJsonObject{{QStringLiteral("path"), project}}).ok);
+		QVERIFY(!song->isModified());
+
+		song->setModified();  // what a GUI edit does (ProjectNotes and friends): no command, no journal step
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(readBytes(project), documentWith(2));
+		QVERIFY2(song->isModified(), "undoing the save marked the session clean over a surviving GUI edit");
+		QCOMPARE(song->projectFileName(), project);
+	}
+
+	//! The inverse the save ADVERTISES, applied by hand, restores the session as well as the file - and so does the
+	//! undo of that restore, back to the state the save left (its file name and container format).
+	void theAdvertisedInverseRestoresTheSessionAndItsOwnUndoRestoresItBack()
+	{
+		Song* const song = Engine::getSong();
+		const QString original = path(QStringLiteral("inverse-original.mmp"));
+		const QString target = path(QStringLiteral("inverse-target.mmpz"));
+		QVERIFY(writeBytes(target, documentWith(2)));
+		song->noteProjectSaved(original);
+		song->setContainerV2Project(false);
+
+		const ControlResult saved = run(QStringLiteral("project.save"),
+			QJsonObject{{QStringLiteral("path"), target}, {QStringLiteral("format"), QStringLiteral("v2")}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		QCOMPARE(song->projectFileName(), target);
+		QVERIFY(song->isContainerV2Project());
+		const QByteArray savedBytes = readBytes(target);
+
+		const QJsonObject inverse = revtest::stateOf(QStringLiteral("project.save")).value(QStringLiteral("inverse")).toObject();
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("project.restore_revision"));
+		const ControlResult applied = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+		QCOMPARE(readBytes(target), documentWith(2));
+		QCOMPARE(song->projectFileName(), original);
+		QVERIFY(!song->isContainerV2Project());
+		QVERIFY(!song->isModified());
+
+		// Undoing the restore puts the file AND the session back as the save left them.
+		const ControlResult redone = run(QStringLiteral("control.undo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(readBytes(target), savedBytes);
+		QCOMPARE(song->projectFileName(), target);
+		QVERIFY(song->isContainerV2Project());
+		// The flag is not asserted: ProjectJournal::undo() marks the song modified after any step it unwinds, a
+		// conservative rule that is not this fix's to change.
+	}
+
+	//! The same chain through control.undo twice: the second undo reverses the first's restore, session included.
+	void aSecondUndoRestoresTheSessionTheSaveLeft()
+	{
+		Song* const song = Engine::getSong();
+		const QString original = path(QStringLiteral("chain-original.mmp"));
+		const QString target = path(QStringLiteral("chain-target.mmpz"));
+		QVERIFY(writeBytes(target, documentWith(2)));
+		song->noteProjectSaved(original);
+		song->setContainerV2Project(false);
+		QVERIFY(run(QStringLiteral("project.save"),
+			QJsonObject{{QStringLiteral("path"), target}, {QStringLiteral("format"), QStringLiteral("v2")}}).ok);
+		const QByteArray savedBytes = readBytes(target);
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(song->projectFileName(), original);
+		QVERIFY(!song->isContainerV2Project());
+
+		const ControlResult second = run(QStringLiteral("control.undo"));
+		QVERIFY2(second.ok, qPrintable(second.errorMessage));
+		QCOMPARE(readBytes(target), savedBytes);
+		QCOMPARE(song->projectFileName(), target);
+		QVERIFY2(song->isContainerV2Project(), "the second undo restored the file but not the saved container format");
+	}
+
+	//! A restore over a file somebody wrote after the save is no undo of the save: the session stays as it is.
+	void aRestoreOverAFileWrittenSinceTheSaveLeavesTheSessionAlone()
+	{
+		Song* const song = Engine::getSong();
+		const QString project = path(QStringLiteral("session-rewritten.mmp"));
+		QVERIFY(writeBytes(project, documentWith(2)));
+		song->noteProjectSaved(project);
+		song->setModified();
+		QVERIFY(run(QStringLiteral("project.save"), QJsonObject{{QStringLiteral("path"), project}}).ok);
+		QVERIFY(!song->isModified());
+		QVERIFY(writeBytes(project, documentWith(5)));  // another writer replaced the saved bytes
+
+		QVERIFY(run(QStringLiteral("project.restore_revision"),
+			QJsonObject{{QStringLiteral("path"), project}, {QStringLiteral("revision"), 0}}).ok);
+		QVERIFY2(!song->isModified(), "a restore that undoes no save changed the session");
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // leave the stack as found
 	}
 };
 

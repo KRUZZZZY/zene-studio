@@ -88,7 +88,10 @@ InstrumentTrack::InstrumentTrack(TrackContainer* tc) :
 
 	for( int i = 0; i < NumKeys; ++i )
 	{
-		m_notes[i] = nullptr;
+		for( auto& channelNotes : m_notes )
+		{
+			channelNotes[i] = nullptr;
+		}
 		m_runningMidiNotes[i].store(0, std::memory_order_relaxed);
 	}
 
@@ -515,7 +518,7 @@ void InstrumentTrack::releaseLiveNote( const MidiEvent& event, f_cnt_t offset )
 	// here waits on the control threads; a note-on this track dropped - monitoring Off, a key
 	// outside firstKey()..lastKey() - leaves exactly that empty slot. playingNote() bounds-checks
 	// the key, and only this thread ever fills a slot.
-	if( playingNote( event.key() ) == nullptr )
+	if( liveNote( event.channel(), event.key() ) == nullptr )
 	{
 		return;
 	}
@@ -527,7 +530,7 @@ void InstrumentTrack::releaseLiveNote( const MidiEvent& event, f_cnt_t offset )
 	// deliver MIDI from an audio callback.
 	const int releaseVelocity = captureMpeReleaseVelocity( event );
 	Engine::audioEngine()->requestChangeInModel();
-	NotePlayHandle* const note = m_notes[event.key()];
+	NotePlayHandle* const note = liveNote( event.channel(), event.key() );
 	if( note != nullptr )
 	{
 		// do actual note off and remove internal reference to NotePlayHandle (which itself will
@@ -542,7 +545,7 @@ void InstrumentTrack::releaseLiveNote( const MidiEvent& event, f_cnt_t offset )
 		{
 			m_sustainedNotes << note;
 		}
-		m_notes[event.key()] = nullptr;
+		forgetLiveNote( note );
 	}
 	Engine::audioEngine()->doneChangeInModel();
 }
@@ -596,7 +599,7 @@ void InstrumentTrack::processInEvent( const MidiEvent& event, const TimePos& tim
 			if( event.velocity() > 0 )
 			{
 				// play a note only if it is not already playing and if it is within configured bounds
-				if (m_notes[event.key()] == nullptr && event.key() >= firstKey() && event.key() <= lastKey())
+				if (liveNote(event.channel(), event.key()) == nullptr && event.key() >= firstKey() && event.key() <= lastKey())
 				{
 					NotePlayHandle* nph =
 						NotePlayHandleManager::acquire(
@@ -606,7 +609,7 @@ void InstrumentTrack::processInEvent( const MidiEvent& event, const TimePos& tim
 										event.key(), event.volume(midiPort()->baseVelocity())),
 								nullptr, event.channel(),
 								NotePlayHandle::Origin::MidiInput);
-					m_notes[event.key()] = nph;
+					m_notes[liveRow(event.channel())][event.key()] = nph;
 					// MPE (task #601): the note is born with whatever
 					// expression its own channel already holds; later bend /
 					// pressure / CC74 on that channel update it in place.
@@ -619,7 +622,8 @@ void InstrumentTrack::processInEvent( const MidiEvent& event, const TimePos& tim
 					}
 					if( ! Engine::audioEngine()->addPlayHandle( nph ) )
 					{
-						m_notes[event.key()] = nullptr;
+						// the handle may already be gone: clear the slot it was put in, by row
+						m_notes[liveRow(event.channel())][event.key()] = nullptr;
 					}
 				}
 				eventHandled = true;
@@ -632,11 +636,11 @@ void InstrumentTrack::processInEvent( const MidiEvent& event, const TimePos& tim
 			break;
 
 		case MidiKeyPressure:
-			if( m_notes[event.key()] != nullptr )
+			if( NotePlayHandle* const held = liveNote( event.channel(), event.key() ) )
 			{
 				// setVolume() calls processOutEvent() with MidiKeyPressure so the
 				// attached instrument will receive the event as well
-				m_notes[event.key()]->setVolume( event.volume( midiPort()->baseVelocity() ) );
+				held->setVolume( event.volume( midiPort()->baseVelocity() ) );
 			}
 			eventHandled = true;
 			break;
@@ -691,10 +695,10 @@ void InstrumentTrack::processInEvent( const MidiEvent& event, const TimePos& tim
 			switch( event.metaEvent() )
 			{
 				case MidiNotePanning:
-					if( m_notes[event.key()] != nullptr )
+					if( NotePlayHandle* const held = liveNote( event.channel(), event.key() ) )
 					{
 						eventHandled = true;
-						m_notes[event.key()]->setPanning( event.panning() );
+						held->setPanning( event.panning() );
 					}
 					break;
 				default:
@@ -778,7 +782,10 @@ void InstrumentTrack::silenceAllNotes( bool removeIPH )
 	// running counts are atomic and the reset is a store per key.
 	for( int i = 0; i < NumKeys; ++i )
 	{
-		m_notes[i] = nullptr;
+		for( auto& channelNotes : m_notes )
+		{
+			channelNotes[i] = nullptr;
+		}
 		m_runningMidiNotes[i].store(0, std::memory_order_relaxed);
 	}
 

@@ -130,7 +130,14 @@ void followSceneCount(QMenu* menu, const QList<QAction*>& scenes)
 void fillRecord(QMenu* menu)
 {
 	run(menu, QObject::tr("Record"), QStringLiteral("transport.record"));
-	run(menu, QObject::tr("Count-In and Pre-Roll..."), QStringLiteral("transport.record_options"), {}, true);
+	// gui-1201-session-dialog-count-in-t04: the entry names the count-in and the pre-roll in words, so its form
+	// is titled with them and leaves the raw command id off its foot (CommandCall::showCommandId, as the
+	// launcher's Grid Size... and the chain's Add Insert... do); the record mode stays on the submenu below.
+	addCommandAction(menu, QObject::tr("Count-In and Pre-Roll..."), QStringLiteral("transport.record_options"), [] {
+		CommandCall call{QStringLiteral("transport.record_options"), {}, {}, QObject::tr("Count-In and Pre-Roll")};
+		call.showCommandId = false;
+		return call;
+	});
 	run(menu, QObject::tr("Metronome Sound and Level..."), QStringLiteral("transport.metronome_options"), {}, true);  // WF-081
 	addCommandAction(menu, QObject::tr("Input Level"), QStringLiteral("meter.input"),  // MX-134
 		[] { return CommandCall{QStringLiteral("meter.input"), {}, {}, QString(), false, true}; });

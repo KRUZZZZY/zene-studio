@@ -40,6 +40,7 @@
 #include "AudioWorkerWake.h"
 #include "MidiHandoffQueue.h"
 #include "MidiWinMMOutRouting.h"
+#include "MidiWinMMShortMessage.h"
 
 namespace lmms
 {
@@ -67,6 +68,9 @@ public:
  *  Queue-full behaviour: a command that cannot be queued is dropped and counted in
  *  \c overflowCount(); submission never blocks and the remaining destinations of the same
  *  event are still attempted. Commands leave in push order, so per-device order is preserved.
+ *  A word with no WinMM short-message form - the SysEx delimiters, see
+ *  winmmHasShortMessageForm() - is refused the same way and counted in \c overflowCount() too
+ *  (cluster new-p15-126), so the driver is never handed a truncated 0xF0 start.
  *
  *  Teardown: \c clearDevices() first refuses new submissions, waits for an in-flight submit to
  *  finish enqueueing, then advances a generation. Queued commands from the old generation are
@@ -168,6 +172,16 @@ public:
 	//! Audio thread: resolve @a port against the published routing and queue every destination.
 	void processOutEvent( const MidiPort* port, std::uint32_t message ) noexcept
 	{
+		// Cluster new-p15-126: a word WinMM has no short message for (the SysEx delimiters) is
+		// refused before any queue work and counted in overflowCount(), instead of reaching
+		// midiOutShortMsg() as a truncated 0xF0 start. One relaxed add: nothing here allocates,
+		// frees, locks, waits or logs.
+		if( !winmmHasShortMessageForm( message ) )
+		{
+			m_overflow.fetch_add( 1, std::memory_order_relaxed );
+			return;
+		}
+
 		m_submitInFlight.fetch_add( 1, std::memory_order_seq_cst );
 		if( !m_accepting.load( std::memory_order_seq_cst ) )
 		{
@@ -196,6 +210,8 @@ public:
 		}
 	}
 
+	//! Commands this output refused: a full queue, or a word with no WinMM short-message form
+	//! (winmmHasShortMessageForm(), cluster new-p15-126).
 	std::uint64_t overflowCount() const noexcept
 	{
 		return m_overflow.load( std::memory_order_relaxed );

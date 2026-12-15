@@ -72,6 +72,18 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+// The unreadable-marker fixture needs one file handle: the deny-share one that
+// makes a second open of the marker fail on Windows (see UnreadableMarker).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <string>
 #endif
 
 namespace
@@ -83,6 +95,83 @@ using namespace lmms::safestart;
 //! file need not exist: the predicate resolves what a path really is when it
 //! can and falls back to its absolute form.
 const std::string ThirdPartyPath = "/tmp/some-user-drop-in/libtotallythirdparty.so";
+
+//! Plant the marker a crashed run leaves behind, the way the other cases do.
+bool plantCrashedMarker(const QString& path)
+{
+	QFile marker(path);
+	if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
+	return marker.write("Zene Studio safe-start marker v1\npid=4249\ntime_unix=1700000003\n") > 0;
+}
+
+//! True when the object at \a path can be opened for reading. The unreadable
+//! marker cases assert this PRECONDITION instead of assuming the machine can
+//! produce it.
+bool opensForReading(const QString& path)
+{
+	QFile file(path);
+	const bool opened = file.open(QIODevice::ReadOnly);
+	if (opened) { file.close(); }
+	return opened;
+}
+
+//! Put the marker out of reach of a READ for the lifetime of the object, with
+//! the fixture each supported platform can actually produce, and lift it again
+//! on destruction so the clean-exit half of the case has a marker its unlink can
+//! remove. The file itself stays in place the whole time: the case is about a
+//! marker that EXISTS and cannot be read, not about a missing one.
+//!   * POSIX: take every permission bit away from the file (EACCES).
+//!   * Windows: QFile::setPermissions is not a fixture there - Qt's own
+//!     documentation (https://doc.qt.io/qt-6/qfile.html, Qt 6.12) says "On
+//!     Windows, Qt will set only the legacy read-only flag, and that only when
+//!     none of the Write* flags are passed. Qt does not manipulate access
+//!     control lists (ACLs)", so the file would stay readable. The Windows
+//!     fixture is therefore a handle opened with NO sharing: any other open,
+//!     including the read in readMarker(), fails with ERROR_SHARING_VIOLATION.
+class UnreadableMarker
+{
+public:
+	explicit UnreadableMarker(const QString& path) : m_path(path)
+	{
+#ifdef Q_OS_WIN
+		const std::wstring native = m_path.toStdWString();
+		m_handle = ::CreateFileW(native.c_str(), GENERIC_READ, 0, nullptr,
+			OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+#else
+		m_restore = QFile::permissions(m_path);
+		QFile::setPermissions(m_path, QFileDevice::Permissions());
+#endif
+	}
+
+	~UnreadableMarker()
+	{
+#ifdef Q_OS_WIN
+		if (m_handle != INVALID_HANDLE_VALUE) { ::CloseHandle(m_handle); }
+#else
+		QFile::setPermissions(m_path, m_restore);
+#endif
+	}
+
+	UnreadableMarker(const UnreadableMarker&) = delete;
+	UnreadableMarker& operator=(const UnreadableMarker&) = delete;
+
+	//! True when the fixture really took the marker out of reach of a read.
+	bool isUnreadable() const
+	{
+#ifdef Q_OS_WIN
+		if (m_handle == INVALID_HANDLE_VALUE) { return false; }
+#endif
+		return !opensForReading(m_path);
+	}
+
+private:
+	QString m_path;
+#ifdef Q_OS_WIN
+	HANDLE m_handle = INVALID_HANDLE_VALUE;
+#else
+	QFileDevice::Permissions m_restore = QFileDevice::Permissions();
+#endif
+};
 
 #ifndef Q_OS_WIN
 
@@ -862,10 +951,10 @@ private slots:
 
 	// -----------------------------------------------------------------------
 	// 8. THE COMMAND'S REPORT IS CHECKED AGAINST THE DISK, NOT AGAINST THE CALL
-	//    IT MADE. safestart.clear calls an engine operation that returns void
-	//    and ignores both QFile::remove results
-	//    (src/core/SafeStart.cpp:369-370), so a marker that could not be
-	//    unlinked stayed on disk while the reply said `cleared: true`.
+	//    IT MADE. The engine operation used to ignore both QFile::remove results
+	//    and lift safe-start mode regardless, so a marker that could not be
+	//    unlinked stayed on disk while the reply said `cleared: true` (cluster
+	//    4879 for the report, cluster new-p17-156 for the engine half, case 8b).
 	// -----------------------------------------------------------------------
 #ifndef Q_OS_WIN
 	void clearRefusesWhenTheMarkerCannotActuallyBeRemoved()
@@ -924,6 +1013,82 @@ private slots:
 		QVERIFY(!acknowledged());
 	}
 #endif
+
+	// -----------------------------------------------------------------------
+	// 8b. A CLEAR THAT CANNOT REMOVE THE MARKER CHANGES NOTHING. clear() is the
+	//     "the cause is known and fixed" verb, and what it claims is "the next
+	//     launch is a normal one". When the marker cannot be unlinked it must
+	//     leave the decision it could not lift alone: the marker on disk is still
+	//     the crash signal the NEXT launch reads, so THIS session stays the safe
+	//     one instead of loading the third-party instances that killed the last
+	//     one - and the session switch keeps the value the operator gave it
+	//     (cluster new-p17-156).
+	// -----------------------------------------------------------------------
+	void clearThatCannotRemoveTheMarkerChangesNothing()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+
+		// A marker left by a crashed run, planted the way test 4 plants one.
+		{
+			QFile marker(QString::fromStdString(markerPath()));
+			QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			marker.write("Zene Studio safe-start marker v1\npid=4251\ntime_unix=1700000004\n");
+		}
+
+		beginSession();
+		QVERIFY2(safeStartActive(), "the precondition broke: this launch is not the safe one");
+		QVERIFY2(shouldSkipPluginInstance("totallythirdparty", ThirdPartyPath),
+			"the precondition broke: the safe session does not skip third-party instances");
+
+		// The marker cannot be unlinked: a NON-EMPTY DIRECTORY sits at its path,
+		// which unlink() (EISDIR) cannot remove and rmdir() refuses (ENOTEMPTY).
+		// That failure is the same for every uid and on every platform, unlike a
+		// read-only parent directory, whose unlink root may still perform.
+		const QString markerFile = QString::fromStdString(markerPath());
+		QVERIFY(QFile::remove(markerFile));
+		QVERIFY(QDir().mkpath(markerFile + QStringLiteral("/blocker")));
+		QVERIFY2(QFileInfo(markerFile).isDir(),
+			"the precondition broke: the obstruction is not a directory");
+		QVERIFY2(!QFile::remove(markerFile),
+			"the precondition broke: this uid CAN remove a non-empty directory");
+
+		clear();
+
+		// The removal did not happen, so no part of the decision may have moved:
+		// the marker is still the signal, this session is still the safe one, and
+		// third-party instances are still skipped.
+		QVERIFY2(markerExists(), "the marker that could not be removed is still on disk");
+		QVERIFY2(safeStartActive(),
+			"a clear that removed nothing must not leave safe-start mode in this session");
+		QVERIFY2(skipEnabled(), "a clear that removed nothing must not re-arm the session switch");
+		QVERIFY2(shouldSkipPluginInstance("totallythirdparty", ThirdPartyPath),
+			"a clear that removed nothing must not start loading third-party plugin instances");
+
+		// The switch is the operator's, and a failed call has earned no right to
+		// turn it back on: this is state the clear did not change.
+		setSkipEnabled(false);
+		clear();
+		QVERIFY2(safeStartActive(),
+			"a repeated clear that removes nothing must not lift the decision either");
+		QVERIFY2(!skipEnabled(),
+			"a clear that removed nothing must not re-arm a switch the operator turned off");
+
+		// The obstruction goes away and the verb behaves exactly as it did: the
+		// marker goes, and this session leaves safe-start mode.
+		QVERIFY2(QDir(markerFile).removeRecursively(), "the obstruction must be removable");
+		clear();
+		QVERIFY2(!markerExists(), "a clear that can unlink the marker removes it");
+		QVERIFY2(!acknowledged(), "a clear that can unlink the marker leaves no acknowledgement");
+		QVERIFY2(!safeStartActive(), "a clear that removed the marker leaves safe-start mode");
+		QVERIFY2(skipEnabled(), "a clear that succeeded re-arms the session switch");
+
+		endSession();
+		QVERIFY2(QDir(dir.path()).entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(),
+			"the session left a file of its own behind");
+	}
+
 	// 8. THE STATUS QUESTION. previousRunExitedCleanly() is about the session
 	//    BEFORE this one, so beginSession() must not turn THIS session's own
 	//    marker into "the previous run crashed": a clean predecessor stays
@@ -1022,6 +1187,7 @@ private slots:
 		}
 		beginSession();
 		QVERIFY2(!previousRunExitedCleanly(), "the session over the crash reports the crash");
+		QVERIFY2(sessionBegunForTests(), "precondition: this session has begun over the crashed marker");
 
 		// ... then an install that FAILS: the module owns no working directory,
 		// so no session snapshot may survive it - the disk answers again, and
@@ -1029,8 +1195,125 @@ private slots:
 		QVERIFY2(!install(crashedDir.path().toStdString() + "/definitely-not-a-directory"),
 			"install() into a path that does not exist must fail");
 		QVERIFY2(!isInstalled(), "a failed install leaves the module uninstalled");
+		// The session context itself is gone. install() resets it on BOTH of its
+		// outcomes (src/core/SafeStart.cpp:307-321), and this is the assertion
+		// that detects the failed half: a successful install resets the same flag,
+		// and previousRunExitedCleanly() answers false while uninstalled for the
+		// install() contract anyway, so neither can show it. The flag is read
+		// through the module's test seam (sessionBegunForTests) for exactly that
+		// reason. Without this reset the session that no longer exists keeps
+		// answering as the current one (cluster 4398).
+		QVERIFY2(!sessionBegunForTests(),
+			"a failed install must drop the previous session's context, or the session that no longer exists answers");
+		// Not installed is not the same question as "the disk is clean": with no
+		// working directory there is no marker to read, so the module reports the
+		// SAFE reading (include/SafeStart.h: every predicate below install() is
+		// false when it fails).
+		QVERIFY2(!previousRunExitedCleanly(),
+			"with no working directory there is no marker to read, so the previous run is not reported clean");
+		QTemporaryDir cleanDir;
+		QVERIFY2(cleanDir.isValid(), "could not create a temporary working directory");
+		QVERIFY2(install(cleanDir.path().toStdString()), "a fresh install into an existing directory must succeed");
+		QVERIFY2(!markerExists(), "the directory a fresh install points at holds no marker");
 		QVERIFY2(previousRunExitedCleanly(),
-			"the stale snapshot of a session that no longer exists must not answer after a failed install");
+			"a fresh install into an untouched directory answers from THAT directory's disk");
+	}
+
+	// -----------------------------------------------------------------------
+	// 11. NOT INSTALLED AT ALL. There is no marker location, so the module has
+	//     nothing to read; include/SafeStart.h promises that a failed install()
+	//     leaves "every predicate below" false, and the module's failure rule
+	//     reads a marker it cannot check as the SAFE reading ("the previous run
+	//     did not exit cleanly"). Reporting "clean" here was a false all-clear
+	//     with no file behind it (cluster new-p9-397).
+	// -----------------------------------------------------------------------
+	void uninstalledModuleDoesNotReportThePreviousRunClean()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+
+		// The route the finding names: install() with a nonexistent directory.
+		QVERIFY2(!install(dir.path().toStdString() + "/definitely-not-a-directory"),
+			"install() into a path that does not exist must fail");
+		QVERIFY2(!isInstalled(), "a failed install leaves the module uninstalled");
+		QVERIFY2(markerPath().empty(), "an uninstalled module has no marker location to check");
+		QVERIFY2(!markerExists(), "an uninstalled module cannot see a marker");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"an empty marker path is not a clean previous run: the answer must be the safe reading");
+
+		// The other route into the same state: an empty working directory. The
+		// answer must not depend on which failed install produced it.
+		QVERIFY2(!install(std::string()), "install() with an empty directory must fail");
+		QVERIFY2(!isInstalled(), "an empty directory leaves the module uninstalled");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"an uninstalled module must not report the previous run as clean");
+	}
+
+	// -----------------------------------------------------------------------
+	// 11. AN UNREADABLE MARKER IS STILL A MARKER (cluster 5297). The marker's
+	//     PRESENCE is the signal and its content is only the diagnostic, so a
+	//     marker that is on disk and cannot be opened must NOT be read as "the
+	//     previous run exited cleanly": that reading is the one failure mode the
+	//     whole feature exists to prevent (include/SafeStart.h, SessionRecord).
+	//     The unreadable state is produced by UnreadableMarker, which uses the
+	//     fixture each platform can really produce (POSIX permissions, a
+	//     deny-share handle on Windows) and asserts it took effect.
+	// -----------------------------------------------------------------------
+	void anUnreadableMarkerStillMakesTheSessionSafe()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+		const QString path = QString::fromStdString(markerPath());
+		QVERIFY2(plantCrashedMarker(path), "could not plant a crashed run's marker");
+		{
+			const UnreadableMarker unreadable(path);
+			QVERIFY2(unreadable.isUnreadable(),
+				"the fixture could not put the marker out of reach of a read on this platform");
+
+			beginSession();
+
+			QVERIFY2(lastSession().present,
+				"the marker is on disk, so its record is real even when its content cannot be read");
+			QVERIFY2(safeStartActive(),
+				"an unreadable marker must not be read as 'the previous run exited cleanly'");
+			QVERIFY2(!previousRunExitedCleanly(),
+				"the launch after a crash must report the previous run as unclean, readable or not");
+			QCOMPARE(safeStartRunCount(), 1ULL);
+		}
+
+		// The degraded reading is not sticky: a clean exit still clears the
+		// state, so the next launch is a normal one. The fixture is lifted by
+		// now, so the unlink succeeds on every platform.
+		endSession();
+		QVERIFY2(previousRunExitedCleanly(), "a clean exit clears the marker, unreadable or not");
+	}
+
+	// -----------------------------------------------------------------------
+	// 12. The same contract without depending on the uid: with a NON-EMPTY
+	//     DIRECTORY in the marker's place the object exists and cannot be
+	//     opened for reading on every platform this build supports (a
+	//     privileged uid does not bypass EISDIR), so a context that ignores
+	//     permissions still exercises "exists, unopenable".
+	// -----------------------------------------------------------------------
+	void anUnopenableMarkerStillMakesTheSessionSafe()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+		const QString path = QString::fromStdString(markerPath());
+		QVERIFY2(QDir().mkpath(path + QStringLiteral("/occupied")),
+			"could not plant an unopenable object at the marker's path");
+		QVERIFY2(!opensForReading(path),
+			"the precondition broke: a directory at the marker's path opened for reading");
+
+		beginSession();
+
+		QVERIFY2(lastSession().present,
+			"whatever is at the marker's path, its existence is what the module reads as a crash");
+		QVERIFY2(safeStartActive(), "an unopenable marker must still make the session a safe start");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"an unopenable marker must not be reported as a clean previous run");
 	}
 
 };

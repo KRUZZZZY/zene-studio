@@ -207,6 +207,21 @@ public:
 		return true;
 	}
 
+	/*! Model thread, and only where no producer runs - Song::clearProject holds the
+	 *  model-change lock, the same guarantee sessionaudio::retire() relies on: drop
+	 *  every queued event. A project close destroys the grid, the patterns and the
+	 *  audio clips a queued event names (the clips are retired at that close and
+	 *  FREED by the one after it, SessionAudioCells.h "Lifetime"), so a performance
+	 *  that belonged to the closed project must not stay queued for a land pass to
+	 *  read (BUGS new-p15-188). The consumer index moves to the producer's - how an
+	 *  SPSC queue drops its contents, writing no index the producer owns and moving
+	 *  no storage. The counters keep their tally and the tap keeps its armed state:
+	 *  that is mode state, not project state. Never reached from process(). */
+	void discard() noexcept
+	{
+		m_read.store( m_write.load( std::memory_order_acquire ), std::memory_order_release );
+	}
+
 	/*! Model thread: copies up to \a max waiting events into \a out WITHOUT
 	 *  consuming them, oldest first, and returns how many it copied. Safe for
 	 *  the consumer to call: the producer only ever writes at the write index,

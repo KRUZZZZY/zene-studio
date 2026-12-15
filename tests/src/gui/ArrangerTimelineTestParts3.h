@@ -170,6 +170,49 @@ void ArrangerTimelineTest::theLandmarksAreFoundAndNamed() {
 	QCOMPARE(landmarks::at(21 * Bar, 0).kind, Landmark::Kind::Loop);
 	timeline.setLoopEnabled(false);
 }
+void ArrangerTimelineTest::aMarkerNearTheTickLimitKeepsARepresentableSpan() {
+	using landmarks::Landmark;
+	constexpr tick_t MaxTick = std::numeric_limits<tick_t>::max();
+	// A long-position project: a clip one bar short of the limit makes the song long enough that the navigator's
+	// span is the limit itself (ArrangerNavigator.cpp:366-372), so its right end names the last ticks.
+	clipAt(m_track, MaxTick - Bar, Bar);
+	QCOMPARE(Engine::getSong()->length(), MaxTick / Bar);
+	ProjectMarkers::instance().add(MaxTick - 5, QStringLiteral("Edge"), QString());
+
+	// The user path: Alt-click at the navigator's right end names that marker (the pointer's reach is four pixels'
+	// worth of ticks) and zooms to its span. Before the fix the span ended before its start, so the zoom was refused.
+	installArrangerNavigator(getGUI()->songEditor());
+	auto* bar = getGUI()->songEditor()->findChild<QToolBar*>(QStringLiteral("arrangerNavigator"));
+	QVERIFY(bar != nullptr);
+	auto* navigator = bar->findChild<QAbstractSlider*>();
+	QVERIFY2(navigator != nullptr, "the navigator is not a slider");
+	QVERIFY(run(QStringLiteral("arrangement.navigator"), {{QStringLiteral("visible"), true}}).ok);
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 4}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	bar->show();
+	navigator->show();
+	QCoreApplication::processEvents();
+	// A toolbar added after its window was laid out stays unsized here, as the ruler's own height test notes;
+	// the test gives the slider a size to click in (the ticks a pointer reaches are set when it paints).
+	navigator->resize(std::max(200, navigator->width()), std::max(20, navigator->height()));
+	navigator->repaint();
+	const int before = m_editor->zoomingModel()->value();
+	QTest::mouseClick(navigator, Qt::LeftButton, Qt::AltModifier, QPoint(navigator->width() - 1, navigator->height() / 2));
+	QVERIFY2(m_editor->zoomingModel()->value() > before, "the navigator did not zoom to the marker at the tick limit");
+	// The state the gesture left, for the proof manifest's screenshot: only written when a path is asked for.
+	const QString shot = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT");
+	if (!shot.isEmpty()) { getGUI()->songEditor()->grab().save(shot); }
+
+	// The end is the largest representable tick, one bar's reach held back - never a wrapped tick before the start.
+	const Landmark span = landmarks::at(MaxTick - 5, 20);
+	QCOMPARE(span.kind, Landmark::Kind::Marker);
+	QCOMPARE(span.start, MaxTick - 5);
+	QCOMPARE(span.end, MaxTick);
+	// A pointer at the very last tick still names it, and its end stays inside the representable range rather
+	// than wrapping negative.
+	const Landmark last = landmarks::at(MaxTick, 20);
+	QCOMPARE(last.start, MaxTick - 5);
+	QCOMPARE(last.end, MaxTick);
+}
 void ArrangerTimelineTest::theNavigatorIsAReadableSliderOverTheSong() {
 	installArrangerNavigator(getGUI()->songEditor());
 	auto* bar = getGUI()->songEditor()->findChild<QToolBar*>(QStringLiteral("arrangerNavigator"));

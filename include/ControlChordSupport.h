@@ -60,6 +60,13 @@ struct ClipRef;
 //! and a length all travel on it).
 constexpr int MaxSchemaInteger = 2147483647;
 
+/*! How many pitch classes a key can be in (ChordVocabulary::pitchClassOf is
+ *  0..11), and therefore the most distinct classes one slice can sound. A
+ *  detection minimum above it asks for a slice no key can answer: it was
+ *  accepted and answered with an empty list (Luna cluster 3780, BUG 17), so it
+ *  is the bound the reader and the three published schemas state. */
+constexpr int MaxPitchClasses = 12;
+
 // ---------------------------------------------------------------------------
 // The track
 // ---------------------------------------------------------------------------
