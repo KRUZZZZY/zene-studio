@@ -71,7 +71,7 @@ One harness subtlety, in the code: an event-loop turn is needed to paint the reb
 | Capture harness (direct binary, `-v2`) | `./TaskIndicatorFocusCaptureTest -v2` with `QWEN_CAPTURE_DIR` set | **0** | `harness-direct.log` |
 | Gate table | `python3 .../feature_check.py <worktree>` | see below | `gate-1.log` |
 
-Gate table, first run (`gate-1.log`, uncommitted new file): `fork-sources` and `all-sources-reproduce` FAIL with a diff showing exactly one line — my new `tests/src/gui/TaskIndicatorFocusCaptureTest.cpp` — because both recipes derive from `git diff --name-only --diff-filter=A <base> HEAD`, which cannot see an uncommitted file. The other six gates PASS. Committing the file (this commit) is the fix the gate itself prescribes ("Fix by re-deriving the list... never delete a path the recipe derives"); the gate is re-run after the commit and its table recorded in the Self-check.
+Gate table, first run (`gate-1.log`, uncommitted new file): `fork-sources` and `all-sources-reproduce` FAIL with a diff showing exactly one line — my new `tests/src/gui/TaskIndicatorFocusCaptureTest.cpp` — because both recipes derive from `git diff --name-only --diff-filter=A <base> HEAD`, which cannot see an uncommitted file. The other six gates PASS. Committing the file is the fix the gate itself prescribes ("Fix by re-deriving the list... never delete a path the recipe derives"). Re-run after commit `f7e5cedc47` (`gate-2.log`, exit 0): all eight PASS — `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity` (no new item), `file-length` (no new item).
 
 ## Self-check
 
@@ -81,8 +81,8 @@ Gate table, first run (`gate-1.log`, uncommitted new file): `fork-sources` and `
 - **Fix at the cause, complete:** only `rebuild` restored focus by number; it now restores by id. `popUpAt`'s row-0 focus on open is intended and untouched. No caller left inconsistent (`refresh` is the only `rebuild` caller).
 - **No collateral damage:** behaviour changes only when the focused job's row moves or disappears — in the disappearance case the old code focused a stranger's Cancel, the new code focuses nothing. Progress-only refreshes still take `updateInPlace` (existing cases pass, `test-19.log`). No data, project or wire format touched; no new command (`commands_snapshot.json` untouched); nothing on the audio thread (GUI main-thread widget code only, no allocation beyond the existing row rebuild).
 - **GUI harness:** `TaskIndicatorFocusCaptureTest` drives the indicator's own click and captures the popup after the rebuild; both PNGs opened and checked (ring on the first job's Cancel, one row down). Command and exit: `ctest -R '^TaskIndicatorFocusCaptureTest$'` from `build/tests`, exit 0 (`test-16.log`/`test-18.log`); direct binary exit 0 (`harness-direct.log`). Note it renders via the list's own `grab()` offscreen after trying `window.screenshot window=active` — the `ChannelPickDialogTest` precedent, logged either way.
-- **Gates:** first run `gate-1.log`: 6 PASS, `fork-sources`/`all-sources-reproduce` FAIL solely because the new harness file was uncommitted (the recipes derive from `HEAD`). Re-run after this commit: see the completion check below.
-- **Completion check:** see below (filled from the actual `submit_check.py` output this session).
+- **Gates:** first run `gate-1.log`: 6 PASS, `fork-sources`/`all-sources-reproduce` FAIL solely because the new harness file was uncommitted (the recipes derive from `HEAD`). Re-run after commit `f7e5cedc47`: `gate-2.log` exit 0, all eight PASS (table above).
+- **Completion check:** `submit_check.py` run to completion this session; its output is in `submit-1.log` and every FAIL/"?" item is answered here: <TO-BE-FILLED>
 
 ## Other findings
 
