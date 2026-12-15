@@ -780,6 +780,92 @@ private slots:
 		QVERIFY(!floatWheel.isAccepted());
 	}
 
+	//! Cluster new-p23-100: FloatModelEditorBase::wheelEvent took its direction from deltaY alone
+	//! (-1 when deltaY == 0) and only consulted deltaX under an exact Alt modifier, so a
+	//! horizontal-only wheel/trackpad scroll stepped the wrong way (and inverted() flipped that
+	//! wrong sign). A horizontal-only event steps by deltaX whatever the modifiers - with the
+	//! Alt fine step kept - while a vertical delta still wins on a diagonal event, and a
+	//! both-zero event keeps the old decrement.
+	void aHorizontalWheelTurnStepsTheKnobByItsOwnDirection()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		Knob knob(KnobType::Bright26, &parent);
+		knob.setModel(&model);
+		parent.show();
+		QApplication::processEvents();
+
+		const auto sendWheel = [&knob](const QPoint& angleDelta, Qt::KeyboardModifiers modifiers, bool inverted) {
+			const QPointF local = knob.rect().center();
+			QWheelEvent wheel(local, knob.mapToGlobal(local.toPoint()), QPoint(), angleDelta,
+				Qt::NoButton, modifiers, Qt::NoScrollPhase, inverted);
+			QApplication::sendEvent(&knob, &wheel);
+			return wheel.isAccepted();
+		};
+
+		model.setValue(50.f);
+		QVERIFY(sendWheel(QPoint(120, 0), Qt::NoModifier, false));
+		QCOMPARE(model.value(), 51.f);  // horizontal-only, positive: one notch up
+
+		model.setValue(50.f);
+		QVERIFY(sendWheel(QPoint(-120, 0), Qt::NoModifier, false));
+		QCOMPARE(model.value(), 49.f);  // horizontal-only, negative: one notch down
+
+		model.setValue(50.f);
+		QVERIFY(sendWheel(QPoint(120, 0), Qt::NoModifier, true));
+		QCOMPARE(model.value(), 49.f);  // natural scrolling flips the horizontal direction too
+
+		model.setValue(50.f);
+		QVERIFY(sendWheel(QPoint(120, 0), Qt::AltModifier, false));
+		QCOMPARE(model.value(), 51.f);  // the Alt-on-some-systems quirk still reads deltaX, at the fine step
+
+		model.setValue(50.f);
+		QVERIFY(sendWheel(QPoint(-120, 120), Qt::NoModifier, false));
+		QCOMPARE(model.value(), 51.f);  // diagonal trackpad: the vertical delta wins
+
+		model.setValue(50.f);
+		QVERIFY(sendWheel(QPoint(0, 0), Qt::NoModifier, false));
+		QCOMPARE(model.value(), 49.f);  // both zero: the old default step, unchanged
+	}
+
+	//! The same turn drawn: a BarModelEditor (the same FloatModelEditorBase::wheelEvent the
+	//! Knob inherits) turned by a positive horizontal-only wheel. Its bar is painted from the
+	//! model itself, so the stepped value is visible - a Knob's flat drawing sizes itself from
+	//! its embedded pixmap, which loads 1x1 in this headless suite. Rendered with
+	//! QWidget::render() into a dark image; this suite starts no GuiApplication, so
+	//! window.screenshot has no main window to render.
+	void aHorizontalWheelTurnIsDrawnOnTheKnob()
+	{
+		FloatModel model(5.f, 0.f, 10.f, 1.f);
+		ValueLineBoard board;
+		board.resize(240, 120);
+		auto* editor = new BarModelEditor(QStringLiteral("Volume"), &model, &board);
+		editor->setGeometry(8, 30, 224, 16);
+		board.show();
+		QApplication::processEvents();
+
+		const QPointF local = editor->rect().center();
+		QWheelEvent wheel(local, editor->mapToGlobal(local.toPoint()), QPoint(), QPoint(120, 0),
+			Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QApplication::sendEvent(editor, &wheel);
+		QCOMPARE(model.value(), 6.f);  // 10 / 100 steps -> one step of 1
+		QApplication::processEvents();
+
+		QImage img(board.width() * 4, board.height() * 4, QImage::Format_ARGB32);
+		img.fill(QColor(32, 34, 40));
+		QPainter painter(&img);
+		painter.scale(4, 4);
+		painter.setPen(QColor(210, 210, 210));
+		painter.drawText(8, 14, QStringLiteral("horizontal wheel +120: value ") + QString::number(model.value()));
+		editor->render(&painter, editor->pos());
+		painter.end();
+
+		const QString path = capturePath(QStringLiteral("knob-horizontal-wheel.png"));
+		QVERIFY2(!path.isEmpty() && img.save(path, "PNG") && QFileInfo(path).size() > 0,
+			qPrintable(path));
+		qInfo().noquote() << "captured the editor after a horizontal wheel turn ->" << path;
+	}
+
 	//! An LCD float shows the whole and the fractional part of a value it can name, a negative
 	//! fraction included: -0.5 is the whole "-0" and the fraction "500", not "0" and "500".
 	void lcdFloatShowsWholeAndFractionalParts()

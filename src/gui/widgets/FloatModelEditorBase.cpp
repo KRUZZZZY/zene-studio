@@ -392,10 +392,11 @@ void FloatModelEditorBase::wheelEvent(QWheelEvent * we)
 	float direction = deltaY > 0 ? 1 : -1;
 
 	const auto modKeys = we->modifiers();
-	// It seems that on some systems pressing Alt with mess with the directions,
-	// i.e. scrolling the mouse wheel is interpreted as pressing the mouse wheel
-	// left and right. Account for this quirk.
-	if (modKeys == Qt::AltModifier && deltaY == 0)
+	// A horizontal-only turn (a trackpad sideways scroll, or on some systems a wheel turned
+	// while Alt is held, which arrives as a left/right tilt) carries its direction in
+	// deltaX; take it whatever the modifiers. A vertical delta still wins on a diagonal
+	// event, and a both-zero event keeps the old default step above.
+	if (deltaY == 0)
 	{
 		const int deltaX = we->angleDelta().x();
 		if (deltaX != 0)
