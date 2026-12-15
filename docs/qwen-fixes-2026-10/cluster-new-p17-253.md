@@ -42,7 +42,7 @@ Siblings checked — every other mutation of `m_role`/`m_peerId` in `src/core/Co
 
 ## Regression test
 
-`tests/src/core/CollabTransportTest.cpp:378` (declaration) and `:504-525`,
+`tests/src/core/CollabTransportTest.cpp:378` (declaration) and `:504-529`,
 `lifecycleWelcomeNotifiesAssignedPeerAndRole`. It uses the file's existing
 `CollabClientTestAccess` seam (`pretendJoined` + `deliverFrame`, `:98-114`): a joined client is handed
 welcome frames synchronously through `onMessage` → backlog → `dispatch` → `onWelcome`, with a `QSignalSpy`
