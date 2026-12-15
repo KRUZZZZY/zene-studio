@@ -39,9 +39,14 @@
  *   through saveState() and needs no extra host API and no symbol lookup.
  * - The counters reset in setActive(true), like a real plug-in's DSP state:
  *   a test measures one activation.
+ * - It WITNESSES the transport the host reports (cluster 5458): the sample-time
+ *   fields and the state flags of the ProcessContext the host handed it, on the
+ *   first call of the activation and on the most recent one, so a test can say
+ *   what position the plug-in was given rather than what the host meant to give.
  *
  * The state layout is mirrored, with a static_assert on its size, in
- * tests/src/plugins/Vst3ChunkProbeTest.cpp.
+ * tests/src/plugins/Vst3ChunkProbeState.h - the one header both the host-level
+ * and the product-level test read it through.
  */
 
 #include "public.sdk/source/main/pluginfactory.h"
@@ -85,16 +90,25 @@ enum
 
 static const float kDefaultGain = 1.0f;
 
-//! The state blob, mirrored in the test. All members are 4 bytes wide, so the
-//! layout has no padding and both sides can memcpy it.
+//! The state blob, mirrored in tests/src/plugins/Vst3ChunkProbeState.h, which
+//! both test files include. Its members are laid out in the order below; the
+//! last four bytes are the alignment padding the 8-byte members leave, which
+//! snapshot() zeroes, so two saves of one state are byte-identical.
+//!
+//! Version 2 added the transport witness (cluster 5458): the sample-time fields
+//! and the state flags of the ProcessContext the host handed the fixture.
 static const int32 kStateMagic = 0x43484E4B; // 'CHNK'
-static const int32 kStateVersion = 1;
+static const int32 kStateVersion = 2;
 static const int32 kMaxRecordedBlocks = 16;
 
 struct ProbeState
 {
 	int32 magic;
 	int32 version;
+	int64 projectTimeFirst;     //!< context.projectTimeSamples of the first call since setActive
+	int64 projectTimeLast;      //!< ... and of the most recent one
+	int64 continousTimeFirst;   //!< context.continousTimeSamples, same two calls
+	int64 continousTimeLast;
 	float gain;
 	int32 declaredMaxBlock;  //!< what setupProcessing() declared
 	int32 blocks;            //!< process() calls since setActive(true)
@@ -102,6 +116,8 @@ struct ProbeState
 	int32 maxBlock;          //!< largest numSamples seen
 	int32 oversizedCalls;    //!< calls with numSamples > declaredMaxBlock
 	int32 recordedCount;     //!< entries of `recorded` that are valid
+	int32 contextStateFirst; //!< context.state of the first call since setActive
+	int32 contextStateLast;  //!< ... and of the most recent one
 	int32 recorded[kMaxRecordedBlocks];
 };
 
@@ -145,7 +161,9 @@ public:
 private:
 	//! Fold one parameter change from the host's queue into \c mGain.
 	void applyParameterChanges (IParameterChanges& changes);
-	//! The witnesses as the state blob (mirrored in Vst3ChunkProbeTest.cpp).
+	//! Record the transport the host reported with this call (the context witness).
+	void witnessContext (const ProcessContext& context);
+	//! The witnesses as the state blob (mirrored in Vst3ChunkProbeState.h).
 	ProbeState snapshot () const;
 	//! Restore the witnesses from a state blob.
 	void applyState (const ProbeState& state);
@@ -159,6 +177,12 @@ private:
 	int32 mOversizedCalls;
 	int32 mRecordedCount;
 	int32 mRecorded[kMaxRecordedBlocks];
+	int64 mProjectTimeFirst;
+	int64 mProjectTimeLast;
+	int64 mContinousTimeFirst;
+	int64 mContinousTimeLast;
+	int32 mContextStateFirst;
+	int32 mContextStateLast;
 };
 
 //------------------------------------------------------------------------
@@ -171,6 +195,12 @@ ChunkProbe::ChunkProbe ()
 , mMaxBlock (0)
 , mOversizedCalls (0)
 , mRecordedCount (0)
+, mProjectTimeFirst (0)
+, mProjectTimeLast (0)
+, mContinousTimeFirst (0)
+, mContinousTimeLast (0)
+, mContextStateFirst (0)
+, mContextStateLast (0)
 {
 	for (int32 i = 0; i < kMaxRecordedBlocks; ++i)
 	{
@@ -225,6 +255,12 @@ tresult PLUGIN_API ChunkProbe::setActive (TBool state)
 		mMaxBlock = 0;
 		mOversizedCalls = 0;
 		mRecordedCount = 0;
+		mProjectTimeFirst = 0;
+		mProjectTimeLast = 0;
+		mContinousTimeFirst = 0;
+		mContinousTimeLast = 0;
+		mContextStateFirst = 0;
+		mContextStateLast = 0;
 		for (int32 i = 0; i < kMaxRecordedBlocks; ++i)
 		{
 			mRecorded[i] = 0;
@@ -311,6 +347,23 @@ void ChunkProbe::applyParameterChanges (IParameterChanges& changes)
 }
 
 //------------------------------------------------------------------------
+void ChunkProbe::witnessContext (const ProcessContext& context)
+{
+	// The first call of an activation anchors the witness; every call refreshes
+	// the "last" pair, so a test can say both "what the plug-in was told when it
+	// started" and "what it is being told now".
+	if (mBlocks == 1)
+	{
+		mProjectTimeFirst = context.projectTimeSamples;
+		mContinousTimeFirst = context.continousTimeSamples;
+		mContextStateFirst = static_cast<int32> (context.state);
+	}
+	mProjectTimeLast = context.projectTimeSamples;
+	mContinousTimeLast = context.continousTimeSamples;
+	mContextStateLast = static_cast<int32> (context.state);
+}
+
+//------------------------------------------------------------------------
 tresult PLUGIN_API ChunkProbe::process (ProcessData& data)
 {
 	// Witness first: the call happened, whatever the plug-in then does with it.
@@ -330,6 +383,10 @@ tresult PLUGIN_API ChunkProbe::process (ProcessData& data)
 		{
 			mRecorded[mRecordedCount] = data.numSamples;
 			++mRecordedCount;
+		}
+		if (data.processContext != nullptr)
+		{
+			witnessContext (*data.processContext);
 		}
 	}
 
@@ -434,6 +491,12 @@ ProbeState ChunkProbe::snapshot () const
 	state.maxBlock = mMaxBlock;
 	state.oversizedCalls = mOversizedCalls;
 	state.recordedCount = mRecordedCount;
+	state.projectTimeFirst = mProjectTimeFirst;
+	state.projectTimeLast = mProjectTimeLast;
+	state.continousTimeFirst = mContinousTimeFirst;
+	state.continousTimeLast = mContinousTimeLast;
+	state.contextStateFirst = mContextStateFirst;
+	state.contextStateLast = mContextStateLast;
 	for (int32 i = 0; i < kMaxRecordedBlocks; ++i)
 	{
 		state.recorded[i] = mRecorded[i];
@@ -453,6 +516,12 @@ void ChunkProbe::applyState (const ProbeState& state)
 	mOversizedCalls = state.oversizedCalls;
 	mRecordedCount = state.recordedCount <= kMaxRecordedBlocks ? state.recordedCount
 	                                                          : kMaxRecordedBlocks;
+	mProjectTimeFirst = state.projectTimeFirst;
+	mProjectTimeLast = state.projectTimeLast;
+	mContinousTimeFirst = state.continousTimeFirst;
+	mContinousTimeLast = state.continousTimeLast;
+	mContextStateFirst = state.contextStateFirst;
+	mContextStateLast = state.contextStateLast;
 	for (int32 i = 0; i < kMaxRecordedBlocks; ++i)
 	{
 		mRecorded[i] = state.recorded[i];
