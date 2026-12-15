@@ -2056,6 +2056,10 @@ void Song::clearProject()
 									clear();
 	// WF-055: a launcher cell's audio take belongs to the project being closed (no period renders here).
 	m_sessionScheduler.audioRecorder().cancel();
+	// Arrangement Record's queue belongs to the project too (BUGS new-p15-188): the events it holds
+	// name that project's grid cells, its patterns and its audio clips, and retire() below is what
+	// frees those clips - a performance this close destroys must not stay landable with freed pointers.
+	m_sessionScheduler.arrangementRecorder().discard();
 	sessionaudio::retire();  // and the audio cells' clips (freed at the next close: SessionAudioCells.h)
 
 	Engine::audioEngine()->doneChangeInModel();
@@ -2758,6 +2762,18 @@ bool Song::saveProjectFile(const QString & filename, bool withResources, SaveFor
 
 	// Include every queued write in an immediate save made during playback.
 	if (!RealtimeScope::isActive()) { applyPendingAutomationWrites(); }
+
+	// new-p17-36: a registered section can forbid the file this save would write. A subproject link that
+	// names the target turns the saved document into one that contains itself - the shape
+	// project.subproject_add refuses - so the save is refused rather than written. Asked BEFORE the
+	// document is built, so a refused save writes nothing, and asked HERE rather than in one entry point
+	// because the GUI's Save As, the control surface's project.save and the render temporaries all come
+	// through this writer.
+	for (const ProjectSection* section : ProjectSection::sections())
+	{
+		const QString refusal = section->saveTargetRefusal(filename);
+		if (!refusal.isEmpty()) { m_saveRefusal = refusal; return false; }
+	}
 
 	DataFile dataFile( DataFile::Type::SongProject );
 	buildProjectDocument( dataFile );

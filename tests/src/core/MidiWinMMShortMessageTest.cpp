@@ -7,6 +7,10 @@
  *  path uses. A 14-bit pitch-bend value must reach the wire as an LSB then an MSB, 7 bits
  *  each - the split the WinMM input path reverses.
  *
+ *  Refusal (cluster new-p15-126): a SysEx event has no short-message form at all - WinMM needs
+ *  midiOutLongMsg() and a MIDIHDR for it - so the output refuses the word instead of sending a
+ *  truncated 0xF0 start. That case is driven through the same queue the other cases use.
+ *
  *  Delivery (cluster new-p9-276): MidiWinMM is a thin WinMM handle adapter around
  *  MidiWinMMOutput, which owns the device list, the subscriptions, the published routing and
  *  the bounded queue. These tests drive that same class with a controllable sink, so they
@@ -60,6 +64,15 @@ const lmms::MidiPort* portId(unsigned n)
 {
 	return reinterpret_cast<const lmms::MidiPort*>(static_cast<std::uintptr_t>(0x7E000000u)
 		+ static_cast<std::uintptr_t>(n) * 0x100u);
+}
+
+//! The queue takes WinMM short messages only: a word whose status byte is a SysEx delimiter is
+//! refused (cluster new-p15-126). A case that only needs @a id to come back identically therefore
+//! tags it as a note-on - 0x90 | LSB | MSB - instead of leaving it bare, so a generated id cannot
+//! collide with a refused status. An id up to 0x3FFF fits in the two data bytes.
+std::uint32_t shortMessageId(std::uint32_t id)
+{
+	return 0x90u | ((id & 0x7Fu) << 8) | (((id >> 7) & 0x7Fu) << 16);
 }
 
 struct Sent
@@ -204,6 +217,64 @@ private slots:
 		QCOMPARE(byteAt(msg, 2), 0x40u);
 	}
 
+	/*! Cluster new-p15-126: a SysEx event has no WinMM short-message form, so the output path must
+	 *  refuse it instead of handing the driver a malformed short message.
+	 *
+	 *  MidiWinMM::processOutEvent() packs every event with winmmShortMessage() and passes the word
+	 *  to MidiWinMMOutput, whose sink calls midiOutShortMsg(). Microsoft documents that call as
+	 *  sending a short message - a status byte and two optional data bytes in a DWORD
+	 *  (https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-midioutshortmsg) - and
+	 *  midiOutLongMsg() as the call that sends a system-exclusive message, from a MIDIHDR that
+	 *  midiOutPrepareHeader() prepared
+	 *  (https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-midioutlongmsg). This
+	 *  queue carries short messages only, so a SysEx payload cannot travel on it: packed, the event
+	 *  is a 0xF0 start whose two "data" bytes are the payload LENGTH (MidiEvent keeps the length in
+	 *  the union that param(0) and param(1) read), so the payload never leaves the process and a
+	 *  receiver that sees the truncated start waits for an EOX a short message cannot carry. The
+	 *  refusal is counted, so it is not silent, and every family that does have a short form still
+	 *  goes out unchanged.
+	 */
+	void sysExIsRefusedInsteadOfSentAsATruncatedStart()
+	{
+		// The exact expression MidiWinMM::processOutEvent() hands to the output for a SysEx event.
+		const MidiEvent sysEx(lmms::MidiSysEx, "\xF0\x7E\x7F\x06\x01\xF7", 6);
+		const std::uint32_t sysExWord = winmmShortMessage(sysEx);
+
+		RecordingSink sink;
+		lmms::MidiWinMMOutput output(sink, false);
+		output.setDevices({{QStringLiteral("A:out"), 0x11u}});
+		const lmms::MidiPort* port = portId(1);
+		output.subscribeWritablePort(port, QStringLiteral("A:out"), true);
+
+		output.processOutEvent(port, sysExWord);
+		QCOMPARE(output.drainForTesting(), std::size_t{0});
+		QVERIFY2(sink.sent.empty(), "a MidiSysEx event reached a WinMM device as a short message");
+		QCOMPARE(output.overflowCount(), std::uint64_t{1});
+
+		// The SysEx end delimiter has no short form either.
+		output.processOutEvent(port, 0x000000F7u);
+		QCOMPARE(output.drainForTesting(), std::size_t{0});
+		QVERIFY2(sink.sent.empty(), "a MidiEOX byte reached a WinMM device as a short message");
+		QCOMPARE(output.overflowCount(), std::uint64_t{2});
+
+		// Every message that does have a short form still goes out untouched - including the clock
+		// byte 0xF8 - so the refusal is the SysEx family's and cannot reject another caller.
+		for (const std::uint32_t word : {0x00643C90u, 0x000040E2u, 0x000000F8u, 0x7F7F01B5u})
+		{
+			output.processOutEvent(port, word);
+		}
+		QCOMPARE(output.drainForTesting(), std::size_t{4});
+		QVERIFY2(received(sink, {{0x11u, 0x00643C90u}, {0x11u, 0x000040E2u},
+			{0x11u, 0x000000F8u}, {0x11u, 0x7F7F01B5u}}), qPrintable(describe(sink.sent)));
+		QCOMPARE(output.overflowCount(), std::uint64_t{2});
+
+		// What the refused word was: a 0xF0 start with no room for the payload behind it, whatever
+		// the event's channel field says - a SysEx event defines none, and a stale one must not
+		// shift the start byte to an undefined 0xF5 and slip a truncated start past the refusal.
+		QCOMPARE(byteAt(sysExWord, 0), 0xF0u);
+		QCOMPARE(byteAt(winmmShortMessage(eventOf(lmms::MidiSysEx, 5, 6)), 0), 0xF0u);
+	}
+
 	/*! Normal path: the production subscription and playback methods resolve an event to every
 	 *  subscribed device, in device-map order, with the name-search multiplicity. */
 	void publishedRoutingDrivesTheQueueToTheSubscribedDevices()
@@ -314,7 +385,7 @@ private slots:
 		const std::size_t capacity = lmms::MidiWinMMOutput::QueueCapacity;
 		for (std::size_t i = 0; i < capacity + 3; ++i)
 		{
-			output.processOutEvent(port, static_cast<std::uint32_t>(i));
+			output.processOutEvent(port, shortMessageId(static_cast<std::uint32_t>(i)));
 		}
 		QCOMPARE(output.overflowCount(), std::uint64_t{3});
 		QCOMPARE(output.drainForTesting(), capacity);
@@ -322,7 +393,7 @@ private slots:
 		for (std::size_t i = 0; i < capacity; ++i)
 		{
 			QCOMPARE(sink.sent[i].device, std::uintptr_t{0x11u});
-			QCOMPARE(sink.sent[i].message, static_cast<std::uint32_t>(i));
+			QCOMPARE(sink.sent[i].message, shortMessageId(static_cast<std::uint32_t>(i)));
 		}
 
 		output.processOutEvent(port, 0xABCDu);
@@ -373,7 +444,7 @@ private slots:
 		lmms::test::MallocWatch::begin();
 		for (std::uint32_t i = 0; i < 1000; ++i)
 		{
-			output.processOutEvent(port, i);
+			output.processOutEvent(port, shortMessageId(i));
 		}
 		lmms::test::MallocWatch::end();
 		lmms::test::tlCountAllocations = false;

@@ -124,6 +124,9 @@ public:
 	}
 
 	//! Cluster new-p9-276: realtime output is handed to a bounded queue; the worker drains it.
+	//! Cluster new-p15-126: an event WinMM has no short message for (SysEx) is refused and
+	//! counted here too, so the refusal is visible through the MIDI status the client already
+	//! reports instead of only happening.
 	std::uint64_t outputQueueOverflowCount() const noexcept override
 	{
 		return m_output.overflowCount();

@@ -790,6 +790,7 @@ include/RackNodes.h
 include/RackSplit.h
 include/RackZoneFeed.h
 include/RackZoneInputs.h
+include/RackZoneMarks.h
 include/RackZones.h
 include/RaiiHelpers.h
 include/RealtimeExport.h
@@ -3058,6 +3059,7 @@ tests/src/core/ControlShutdownHookTestParts1.h
 tests/src/core/ControlShutdownHookTestParts2.h
 tests/src/core/ControlStemExportTest.cpp
 tests/src/core/ControlStemWavTest.cpp
+tests/src/core/ControlSubprojectSaveTest.h
 tests/src/core/ControlSuccessPathsTest.cpp
 tests/src/core/ControlSurfaceReferenceTest.cpp
 tests/src/core/ControlTempoMapCommandsTest.cpp
@@ -3199,6 +3201,7 @@ tests/src/core/MeterMeasureFileShortReadTest.cpp
 tests/src/core/MeterTapTest.cpp
 tests/src/core/MidiAlsaRawShutdownTest.cpp
 tests/src/core/MidiAlsaSeqShutdownTest.cpp
+tests/src/core/MidiBindingUndoTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
 tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
@@ -3206,6 +3209,7 @@ tests/src/core/MidiClockExpiryTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiCommandBindingsTest.cpp
+tests/src/core/MidiCommandBindingsTestParts.h
 tests/src/core/MidiEventToByteSeqTest.cpp
 tests/src/core/MidiExportTest.cpp
 tests/src/core/MidiExportTimeSignatureTest.cpp
@@ -3227,6 +3231,7 @@ tests/src/core/MidiSurfaceInputTest.cpp
 tests/src/core/MidiTakeRecordTest.cpp
 tests/src/core/MidiTakeReplaceCostTest.cpp
 tests/src/core/MidiWinMMShortMessageTest.cpp
+tests/src/core/MidiWorkerShutdownTest.cpp
 tests/src/core/MidiWorkflowBindingsTest.cpp
 tests/src/core/MissingDevicesPreserveTest.cpp
 tests/src/core/MissingDevicesRound2Test.cpp
@@ -3818,6 +3823,7 @@ tests/src/gui/XyPadPairTest.cpp
 tests/src/gui/XyPadWindowShortcutTest.cpp
 tests/src/plugins/AuParameterHandoffTest.cpp
 tests/src/plugins/AudioPluginTest.cpp
+tests/src/plugins/BassBoosterSampleRateHandoffTest.cpp
 tests/src/plugins/BitInvaderAllocationTest.cpp
 tests/src/plugins/BitInvaderLoadSettingsTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
@@ -3901,6 +3907,7 @@ tests/src/plugins/RnnoiseHarnessOutputTest.cpp
 tests/src/plugins/SampleRateDependentLadspa.cpp
 tests/src/plugins/SamplerStutterContinuationTest.cpp
 tests/src/plugins/Sf2PlayerFixture.h
+tests/src/plugins/Sf2PlayerNoteVoiceTest.cpp
 tests/src/plugins/Sf2PlayerRealtimeTest.cpp
 tests/src/plugins/SfizzLeakDetectorTest.cpp
 tests/src/plugins/SfxrPitchBoundTest.cpp

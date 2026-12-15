@@ -870,6 +870,10 @@ src/core/ControlPathRulesTest.cpp
 	# The SF2 player's note path: the note hand-off from the note stage to the
 	# render stage must not allocate on the audio thread.
 	src/plugins/Sf2PlayerRealtimeTest.cpp
+	# Cluster new-p9-456: a layered SoundFont makes more than four voices for one
+	# note, and the player's per-note pitch update has to reach every one of them.
+	# Its own file because the realtime test is at the file-length gate's limit.
+	src/plugins/Sf2PlayerNoteVoiceTest.cpp
 	# Cluster new-p17-202: the real-time-safe hand-off of Watsyn's oscillator
 	# parameters (plugins/Watsyn/WatsynParamHandoff.h) - the editing thread
 	# publishes a set, the audio thread takes it, and a reader taken while a
@@ -1047,6 +1051,9 @@ src/core/ControlPathRulesTest.cpp
 	# Q050-217.1: a MIDI note or control-change bound to an argument-free built-in command - one
 	# dispatch per activation through the registry, read back, replaced, and undone as one step.
 	src/core/MidiCommandBindingsTest.cpp
+	# cluster new-p23-6: the binding STORE's undo rule - one edit one step, a repeat none, the
+	# list order kept - split out of the dispatch test above to stay under the file-length ratchet.
+	src/core/MidiBindingUndoTest.cpp
 	# Q050-217.2: the same bindings targeting a SAVED WORKFLOW - a note and a CC each run it once
 	# through workflow.run, read back, surviving a config reload and resolving the library in use.
 	src/core/MidiWorkflowBindingsTest.cpp
@@ -2367,6 +2374,13 @@ if(LMMS_HAVE_SNDIO)
 	list(APPEND LMMS_TESTS src/core/MidiSndioTest.cpp)
 endif()
 
+# Cluster new-p9-279: the three raw-MIDI workers are woken and joined on close, never
+# terminated (QThread::terminate()). The file guards each case with its own backend macro;
+# the cases drive POSIX pipes, so a non-UNIX build (WinMM only) does not carry them.
+if(UNIX AND (LMMS_HAVE_OSS OR LMMS_HAVE_SNDIO OR LMMS_HAVE_JACK))
+	list(APPEND LMMS_TESTS src/core/MidiWorkerShutdownTest.cpp)
+endif()
+
 # The crash reporter's `offered` sentinel through the CONTROL COMMAND: a
 # directory where the sentinel belongs must not pass for an acknowledgement
 # (cluster new-p11-19-port). Its own file, and appended LAST, so the case is
@@ -3090,6 +3104,22 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# The loaded module resolves the host's engine classes at load time, so
 		# the test executable has to export them (the granular shifter test does
 		# the same).
+		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
+	if(LMMS_TEST_NAME STREQUAL "Sf2PlayerNoteVoiceTest")
+		# Cluster new-p9-456: the test drives the product's own SF2 player module
+		# with a SoundFont it builds itself, then reads the note's voices back
+		# through FluidSynth's own API - so it loads the module (which exists only
+		# where FluidSynth is) and links FluidSynth itself.
+		if(TARGET sf2player)
+			target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+				SF2PLAYER_MODULE="$<TARGET_FILE:sf2player>")
+			add_dependencies(${LMMS_TEST_NAME} sf2player)
+			target_link_libraries(${LMMS_TEST_NAME} PRIVATE fluidsynth)
+		else()
+			target_compile_definitions(${LMMS_TEST_NAME} PRIVATE SF2PLAYER_MODULE="")
+		endif()
 		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
@@ -6132,6 +6162,46 @@ endif()
 lmms_link_allocation_probe(DynamicsProcessorSampleRateHandoffTest
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/plugins/DynamicsProcessorSampleRateHandoffTest.cpp")
 
+# Cluster new-p10-524: BassBooster's sample-rate request is a flag the control thread writes
+# and the audio path reads and clears, with no synchronisation. The plugin sources are
+# compiled into this test binary (the DynamicsProcessorSampleRateHandoffTest pattern), so the
+# regression drives the real slot through AudioEngine::sampleRateChanged() and checks the
+# handoff the fix declares, without loading a module.
+add_executable(BassBoosterSampleRateHandoffTest
+	src/plugins/BassBoosterSampleRateHandoffTest.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBooster.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBooster.h
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControls.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControls.h
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControlDialog.cpp
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster/BassBoosterControlDialog.h
+)
+add_test(NAME BassBoosterSampleRateHandoffTest COMMAND BassBoosterSampleRateHandoffTest)
+set_tests_properties(BassBoosterSampleRateHandoffTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(BassBoosterSampleRateHandoffTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	${CMAKE_SOURCE_DIR}/plugins/BassBooster
+	# the generated plugin_export.h (PLUGIN_EXPORT) of the bassbooster plugin
+	${CMAKE_BINARY_DIR}/plugins/BassBooster
+)
+target_static_libraries(BassBoosterSampleRateHandoffTest PRIVATE lmmsobjs)
+target_link_libraries(BassBoosterSampleRateHandoffTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(BassBoosterSampleRateHandoffTest PRIVATE cxx_std_20)
+target_compile_definitions(BassBoosterSampleRateHandoffTest PRIVATE
+	LMMS_TESTING
+	PLUGIN_NAME=bassbooster
+	# the test compiles the plugin sources itself, so PLUGIN_EXPORT must not
+	# be the import attribute of the plugin's own export header
+	PLUGIN_STATIC_DEFINE
+)
+if(TARGET bassbooster)
+	add_dependencies(BassBoosterSampleRateHandoffTest bassbooster)
+endif()
+
 # Cluster new-p12-275: TripleOscillator's user-wave buffer and anti-alias table
 # were published straight onto the model from the control thread while
 # playNoteImpl() read them on the audio thread. The plugin sources are compiled
@@ -8308,6 +8378,10 @@ endif()
 # Train 29: rerun the actual failed Gate 4 in non-writing mode alongside the
 # focused metric assertion and note-editor behavior tests.
 # Train 29 file-length splits: exercise the unchanged ratchet without writing its baseline.
+add_custom_target(FileLengthGate
+	COMMAND bash ${CMAKE_SOURCE_DIR}/tests/file-length-gate.sh --check
+	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+	VERBATIM)
 add_test(NAME FileLengthGate
 	COMMAND bash ${CMAKE_SOURCE_DIR}/tests/file-length-gate.sh --check)
 set_tests_properties(FileLengthGate PROPERTIES

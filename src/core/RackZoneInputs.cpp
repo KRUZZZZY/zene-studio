@@ -63,7 +63,16 @@ bool RackZoneVoice::render(const SampleBuffer& sample, SampleFrame* dst, f_cnt_t
 	return !ended;
 }
 
-RackZoneInputs::RackZoneInputs() = default;
+namespace
+{
+
+//! Source of RackZoneInputs::id(): a pool's identity in a note's marks must be unique for the process and
+//! never reused, so a rack rebuilt at the same address cannot inherit another pool's finished samples.
+std::atomic<std::uint64_t> s_nextId{0};
+
+} // namespace
+
+RackZoneInputs::RackZoneInputs() : m_id(++s_nextId) {}
 
 RackZoneInputs::~RackZoneInputs() = default;
 
@@ -142,9 +151,49 @@ auto RackZoneInputs::voiceFor(const RackZoneNote& note) -> RackZoneVoice*
 	return nullptr;
 }
 
+auto RackZoneInputs::playedOut(const RackZoneNote& note) const -> bool
+{
+	if (note.marks == nullptr) { return false; }
+	for (const RackZoneMark& mark : *note.marks)
+	{
+		if (mark.rack.load(std::memory_order_relaxed) != m_id) { continue; }
+		if (mark.generation.load(std::memory_order_relaxed) == note.generation) { return true; }
+	}
+	return false;
+}
+
+void RackZoneInputs::markPlayedOut(const RackZoneNote& note)
+{
+	if (note.marks == nullptr) { return; }
+	for (RackZoneMark& mark : *note.marks)
+	{
+		if (mark.rack.load(std::memory_order_relaxed) != m_id) { continue; }
+		// The mark this pool already owns: a later note instance on the same handle takes it over, so the
+		// generation always names the note that finished the sample here last.
+		mark.generation.store(note.generation, std::memory_order_relaxed);
+		return;
+	}
+	for (RackZoneMark& mark : *note.marks)
+	{
+		std::uint64_t expected = 0;
+		if (!mark.rack.compare_exchange_strong(expected, m_id, std::memory_order_acq_rel)) { continue; }
+		mark.generation.store(note.generation, std::memory_order_relaxed);
+		return;
+	}
+	// The note has played its sample out in all RackZoneMarkCount racks: the first mark makes room, so a note
+	// routed through more racks than the set holds remembers the most recent ones.
+	RackZoneMark& mark = (*note.marks).front();
+	mark.rack.store(m_id, std::memory_order_relaxed);
+	mark.generation.store(note.generation, std::memory_order_relaxed);
+}
+
 auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool
 {
 	if (!active() || note.id == nullptr || sample.empty()) { return false; }
+	// A note whose sample this pool has played to its end sounds nothing here for the rest of its life: it is
+	// not voiced again, so it neither restarts that sample nor takes a voice another note could play. The
+	// mark names this pool - another mixer channel's rack plays its own sample for the same held note.
+	if (playedOut(note)) { return false; }
 	// A voice advances by the note's pitch over the sample's own rate, so only a finite positive step can play:
 	// zero - pitch 0, the frequency of a key an active session tuning table or the microtuner does not map, or
 	// a sample that reports no rate - would hold one source frame for the whole note and never end, and a
@@ -157,7 +206,12 @@ auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sam
 	voice->touched.store(m_period.load(std::memory_order_relaxed), std::memory_order_relaxed);
 	voice->lastFramesPlayed = note.framesPlayed;
 	const f_cnt_t start = std::clamp<f_cnt_t>(note.startOffset, 0, m_frames);
-	voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released);
+	if (voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released)) { return true; }
+	// The sample is spent here: mark this pool on the note (so later periods leave it silent here) and hand the
+	// voice back now, not at the next endPeriod that finds it untouched - a held one-shot keeps asking for a
+	// voice every period, so 32 of them would hold the whole pool while they play nothing.
+	markPlayedOut(note);
+	voice->owner.store(nullptr, std::memory_order_release);
 	return true;
 }
 
