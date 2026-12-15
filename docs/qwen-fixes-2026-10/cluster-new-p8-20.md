@@ -40,14 +40,18 @@ undo, drives the Theme menu itself (`populateCustomiseExtras` -> Theme > Interfa
 which runs `window.appearance`), asserts the recorded transaction's `before` is the previous
 appearance, `inverse.op == "control.undo"`, `reversible == true`, mechanism names the previous
 appearance; replays the advertised inverse and asserts 1.0/dark restored; asserts a no-op read
-records no new transaction. `QWEN_CAPTURE_DIR` capture of the opened Undo History panel shows
-the two Appearance rows (the mechanism is asserted via the row tooltip in the test).
+records no new transaction. The test then opens Edit > Undo History and shows the first row's
+tooltip with `QToolTip::showText` (`HelpAccessTest.cpp:779-790`, QA commit `6186cae88b`); the
+captured tooltip image reads "window.appearance / action checkpoint: the recorded undo step
+writes the previous appearance back", so the screenshot itself displays the changed mechanism
+instead of only asserting it in code.
 
 ## Commands run (EXIT codes)
 - `cmake --build build --target HelpAccessTest -j4 > .../logs/build-1.log` EXIT=0
 - `cd build/tests && ctest -R '^HelpAccessTest$' --output-on-failure > .../logs/test-1-red.log` EXIT=8 (RED: before.scale 0 vs 1.0)
 - `cmake --build build --target HelpAccessTest -j4 > .../logs/build-3.log` EXIT=0; `ctest -R '^HelpAccessTest$' > .../logs/test-3-green.log` EXIT=0
 - 4b proof: `git diff -- src/gui/ControlCommandsHelp.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` EXIT=0; rebuilt (`build-10-nofix.log` EXIT=0); `ctest -R '^HelpAccessTest$' > .../logs/test-10-nofix.log` EXIT=8 (FAIL at HelpAccessTest.cpp:776); `git apply .../logs/fix.patch` EXIT=0; rebuilt (`build-11.log` EXIT=0); `ctest -R '^HelpAccessTest$' > .../logs/test-11-green.log` EXIT=0
+- Round 2 (tooltip capture, QA commit `6186cae88b`): GREEN `QWEN_CAPTURE_DIR=.../new-p8-20.r2/logs/captures ctest -R '^HelpAccessTest$' > .../r2/logs/test-1-green.log` EXIT=0; 4b re-proven: `git diff c0482f9ec4 -- src/gui/ControlCommandsHelp.cpp > .../r2/logs/fix.patch && git apply -R ...` EXIT=0; rebuilt (`build-2-nofix.log` EXIT=0); `ctest -R '^HelpAccessTest$' > .../r2/logs/test-2-red.log` EXIT=8 (FAIL at HelpAccessTest.cpp:777, tooltip shows the fallback mechanism); `git apply ...` EXIT=0; rebuilt (`build-3.log` EXIT=0); `ctest -R '^HelpAccessTest$' > .../r2/logs/test-3-green.log` EXIT=0. Siblings + canary `ctest -R '^(WorkspaceAccessTest|TouchWorkspaceTest|ControlCommandsSnapshot)$' > .../r2/logs/test-4-siblings.log` EXIT=0 (3 passed); gates `feature_check.py > .../r2/logs/feature-check.log` EXIT=0 - RESULT: PASS.
 - Siblings: `cmake --build build --target zene WorkspaceAccessTest TouchWorkspaceTest -j4 > .../logs/build-6.log` EXIT=0; `ctest -R '^(WorkspaceAccessTest|TouchWorkspaceTest)$' > .../logs/test-6-siblings.log` EXIT=0 (2 passed)
 - Canary: `ctest -R '^ControlCommandsSnapshot$' > .../logs/test-7-snapshot.log` EXIT=0 (passed)
 - Gates: `python3 .../feature_check.py <worktree> > .../logs/feature-check.log` EXIT=0 - RESULT: PASS (8/8)
@@ -58,7 +62,7 @@ the two Appearance rows (the mechanism is asserted via the row tooltip in the te
 - Fix at the cause, complete: every `window.appearance` caller (Workspace/Palette/Interface Zoom/Accessible Mode menus in `WorkspaceMenus.cpp:218-231`, HelpCenter "Appearance...", the control socket) goes through this one handler, so all paths gain the record identically.
 - No collateral damage: undo behaviour, schemas, registration unchanged; the payload is four bounded config scalars, stripped from the wire result by `finishResult` (ControlSchema.cpp:247); old projects/configs unaffected.
 - Realtime: GUI-thread only; nothing on the audio path. Undo stays exactly one honest step (same `addUndoStep`). No new control command (snapshot canary passed).
-- GUI harness: the Interface Zoom menu entry was triggered; `window.screenshot`-equivalent capture of the opened Undo History panel is in the proof manifest (sha256 recorded there).
+- GUI harness: the Interface Zoom menu entry was triggered; the proof manifest's screenshot shows the actual Appearance history-row tooltip ("action checkpoint: the recorded undo step writes the previous appearance back"), captured by showing that row's tooltip after driving the menu.
 - Local TSan does not run on this box; the change is GUI-thread-only with no shared state beyond the existing appearance options.
 
 - **Self-check answers (submit_check ASKs).**
