@@ -299,6 +299,46 @@ private slots:
 		settle(m_surface);
 	}
 
+	//! A press still queued when the release is dropped: the stale press on the UI thread must
+	//! not overwrite the newer release the MIDI thread already stored. Touch never queues, so
+	//! draining after the flood applies no touch at all. The press is deliberately left pending
+	//! (no settle) through the 300-event flood and the dropped release, for strip 0 and master.
+	void aQueuedTouchPressDoesNotOverwriteADroppedRelease()
+	{
+		FloatModel* volume = trackVolumeModel(m_tracks.at(0));
+		QVERIFY(volume != nullptr);
+		const int sent = settle(m_surface);
+		QCOMPARE(settle(m_surface), sent);
+
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 104, 127));
+		// No settle: the press sits in the inbox while the release below is lost to the flood.
+		volume->setValue(volume->maxValue());
+		const int dropped0 = m_surface->state().value(QStringLiteral("events_dropped")).toInt();
+		for (int i = 0; i < 300; ++i) { m_surface->processInEvent(MidiEvent(MidiPitchBend, 1, 100 + i, 0)); }
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 104, 0));
+		const int afterFlood = settle(m_surface);
+		QVERIFY2(m_surface->state().value(QStringLiteral("events_dropped")).toInt() > dropped0,
+			"the flood did not overflow the inbox, so the release was never at risk");
+
+		volume->setValue(volume->minValue());
+		QCOMPARE(settle(m_surface), afterFlood + 1);
+
+		IntModel& master = m_song->masterVolumeModel();
+		const int masterSent = settle(m_surface);
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 112, 127));
+		master.setValue(master.maxValue());
+		for (int i = 0; i < 300; ++i) { m_surface->processInEvent(MidiEvent(MidiPitchBend, 2, 100 + i, 0)); }
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 112, 0));
+		const int afterMasterFlood = settle(m_surface);
+		QVERIFY2(afterMasterFlood >= masterSent, "the master flood lost more than the release");
+
+		master.setValue(master.minValue());
+		QCOMPARE(settle(m_surface), afterMasterFlood + 1);
+
+		master.setValue(master.maxValue());  // leave the shared song where the next slot finds it
+		settle(m_surface);
+	}
+
 	void theMasterFaderAndTheLedsFollowTheSong()
 	{
 		QTRY_VERIFY_WITH_TIMEOUT(eventsOut(m_surface) > 0, 2000);

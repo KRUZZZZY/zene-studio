@@ -160,12 +160,19 @@ void McuSurface::processInEvent(const MidiEvent& event, const TimePos&, f_cnt_t)
 	// is a realtime callback on some backends; the UI-thread timer drains it.
 	const mcu::Input input = mcu::decode(event);
 	if (input.kind == mcu::Kind::None) { return; }
-	// Fader touch is level state the feedback timer reads; store it here so a release lost to a
-	// full inbox cannot latch the strip touched forever (cluster new-p9-257-port). The queued copy
-	// is still applied harmlessly on the UI thread.
-	if (input.kind == mcu::Kind::FaderTouch && input.strip >= 0 && input.strip <= mcu::MasterStrip)
+	// Fader touch is level state the feedback timer reads, and the MIDI thread is its sole
+	// writer for queued input: store it here and never queue it. A queued press replayed on the
+	// UI thread would overwrite a newer release stored here (already lost to a full inbox),
+	// latching the strip touched forever; an unqueued release cannot be lost that way
+	// (cluster new-p9-257-port). Counted in, never counted dropped.
+	if (input.kind == mcu::Kind::FaderTouch)
 	{
-		m_touched[static_cast<std::size_t>(input.strip)].store(input.pressed, std::memory_order_relaxed);
+		if (input.strip >= 0 && input.strip <= mcu::MasterStrip)
+		{
+			m_touched[static_cast<std::size_t>(input.strip)].store(input.pressed, std::memory_order_relaxed);
+		}
+		m_eventsIn.fetch_add(1, std::memory_order_relaxed);
+		return;
 	}
 	m_eventsIn.fetch_add(1, std::memory_order_relaxed);
 	// A burst past the queue's 256 entries is lost; it is counted so the state says so.
