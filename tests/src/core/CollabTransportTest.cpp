@@ -35,6 +35,9 @@
 
 #include <array>
 
+#include <algorithm>
+#include <cstring>
+
 #ifdef ZENE_HAVE_COLLAB
 
 #include <QElapsedTimer>
@@ -190,6 +193,34 @@ public:
 
 private:
 	qint64 m_queuedBytes;
+};
+
+//! A socket whose readable bytes the test chooses, so a burst is delivered in one go exactly as written here
+//! and the measurement does not depend on how much the platform's socket buffers happen to hold. Every read
+//! is recorded, so a test can see how far ahead of the dispatched lines the link had read.
+class BurstSslSocket final : public QSslSocket
+{
+public:
+	explicit BurstSslSocket(QByteArray burst) : m_burst(std::move(burst)) { setOpenMode(QIODevice::ReadOnly); }
+
+	qint64 bytesAvailable() const override { return m_burst.size() - m_read; }
+	//! Bytes this socket has handed to its owner so far.
+	qint64 bytesRead() const { return m_read; }
+	bool isSequential() const override { return true; }
+
+protected:
+	qint64 readData(char* data, qint64 maxSize) override
+	{
+		const qint64 count = std::min<qint64>(maxSize, bytesAvailable());
+		if (count <= 0) { return 0; }
+		memcpy(data, m_burst.constData() + m_read, static_cast<size_t>(count));
+		m_read += count;
+		return count;
+	}
+
+private:
+	QByteArray m_burst;
+	qint64 m_read = 0;
 };
 
 QJsonObject snapshotFrame(double sequence)
@@ -421,6 +452,15 @@ private slots:
 	//! A complete line over the configured cap closes the link before it reaches the receiver.
 	void completeOversizedLineIsRejected();
 
+	//! A burst of short lines is read in bounded steps and dispatched as it arrives, not held whole first.
+	void burstOfShortLinesIsReadInBoundedSteps();
+
+	//! A line longer than one read step is still delivered whole: the step bound is not a line limit.
+	void lineLongerThanTheReadStepIsStillDelivered();
+
+	//! The bounded read buffer must not stall a line larger than it over a real socket.
+	void largeLineArrivesOverASocketWithABoundedReadBuffer();
+
 	//! A host that cannot write its project turns the joiner away with the reason instead of a broken copy.
 	void aSnapshotFailureEndsTheJoinWithTheReason();
 
@@ -500,6 +540,7 @@ void CollabTransportTest::lifecycleClosedSessionRejectsLateMessage() {
 
 #include "CollabTransportTestParts1.h"
 #include "CollabTransportTestParts2.h"
+#include "CollabTransportTestParts3.h"
 
 QTEST_GUILESS_MAIN(CollabTransportTest)
 #include "CollabTransportTest.moc"
