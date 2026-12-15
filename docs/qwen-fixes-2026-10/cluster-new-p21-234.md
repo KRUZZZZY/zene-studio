@@ -138,36 +138,51 @@ RESULT: PASS
 
 ## Self-check
 
-- **Verdict backed by evidence.** REAL: pre-fix `m_pools` had no prune path
-  (historical `Mallets.cpp:284-291`, cited above); round-2 code only pruned at
-  rate change or via the queued invoke, and round-3 now uses the instrument's
-  control-thread timer as shown at `Mallets.cpp:330-341`, `375-403`,
-  `777-789`.
-- **Regression fails without the fix and passes with it.** Yes: reversed
-  product patch built EXIT=0 (`16-build-red-final.log`), test EXIT=2 with both
-  named tests failing at timer absence (`17-test-red-final.log`); restored
-  patch built EXIT=0 (`18-build-green-final.log`), targeted tests EXIT=0
-  (`19-test-green-final.log`, 4 passed), ctest EXIT=0 (`20-ctest-final.log`).
-- **Deterministic, no wall-clock timing/sleeps/races.** Yes: the named timer
-  is stopped and each `timeout` is emitted directly with
-  `QMetaObject::invokeMethod(..., Qt::DirectConnection)`; the deferred-reader
-  test uses the LMMS_TESTING seam and RAII release; device is stopped in
-  `initTestCase`; no sleeps or threads.
-- **Fix at cause and complete; callers/siblings checked.** Pool creation is
-  only constructor + `sampleRateChanged`; freeing is only
-  `pruneRetiredPools()`, now reached from `sampleRateChanged` synchronously
-  and from the timer callback via `reclaimRetiredPoolsIfPending()`. The
-  deferred-reader path leaves pending set for retry. The timer dies with the
-  instrument QObject; the destructor still unpublishes first.
-- **No collateral damage.** Save/load format, parameters, the 128-voice
-  budget and the sustained-note handoff are unchanged; existing Mallets tests
-  pass in the same executable. No `src/core/Song*`, `*Record*`, `*Undo*`,
-  `*Transport*`, `*Take*` or `AudioEngine*` file was changed, and no control
-  commands/undo changes were made.
+- **The regression test FAILS with your product change reverted and PASSES
+  with it (exit codes).** Yes: the product patch
+  (`plugins/Stk/Mallets/Mallets.cpp`, `plugins/Stk/Mallets/Mallets.h`) was
+  reversed with `git apply -R logs/fix.patch` EXIT=0; rebuild EXIT=0
+  (`16-build-red-final.log`); the two named tests EXIT=2
+  (`17-test-red-final.log`, `reclaimTimer != nullptr` at lines 478 and 577).
+  Reapplied EXIT=0; rebuild EXIT=0 (`18-build-green-final.log`); targeted
+  tests EXIT=0 (4 passed, `19-test-green-final.log`); ctest EXIT=0
+  (`20-ctest-green-final.log`).
+- **The test is deterministic: no wall-clock timing, sleeps or races (name
+  the seam or injected values it uses).** It finds the instrument-owned named
+  timer `malletsRetiredPoolReclaimTimer`, checks `isActive()`/`interval() > 0`
+  and stops it; each tick is injected with
+  `QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection)`; the
+  rate is injected via `device->setSampleRateForTesting(...)` + direct
+  `emit engine->sampleRateChanged()`; the deferred-reader path holds the
+  render reader guard through the `LMMS_TESTING` `Q_INVOKABLE` seam
+  `holdMalletsVoicePoolReaderForTesting`/`releaseMalletsVoicePoolReaderForTesting`
+  in an RAII guard. The device is stopped in `initTestCase`; there are no
+  sleeps, clocks or worker threads.
+- **The fix is at the cause and complete: every caller and sibling of what
+  you changed was checked and stays consistent.** Pool creation is only the
+  constructor and the `sampleRateChanged` slot; freeing is only
+  `pruneRetiredPools()`, now reached synchronously from `sampleRateChanged`
+  (`Mallets.cpp:327`) and from the control-thread timer callback
+  (`Mallets.cpp:339-340,396-403`). `deleteNotePluginData()` only writes the
+  lock-free pending flag (`Mallets.cpp:777-789`); a deferred reader leaves
+  pending set for the next tick (`Mallets.cpp:377-381`). The timer is a
+  QObject child and dies with the instrument; the destructor still unpublishes
+  the pool first (`Mallets.cpp:354-359`). Verdict evidence: pre-fix
+  `m_pools` had no prune path (historical `Mallets.cpp:284-291`).
+- **No collateral damage: old projects and saved data still load as before,
+  and any limit or check you added does not hit other callers that
+  legitimately exceed it.** No save/load format, parameter, voice limit
+  (`MALLETS_VOICE_LIMIT` 128) or shared voice budget changed; the existing
+  Mallets budget/publication/sustained-note tests pass unchanged in the same
+  executable. No `src/core/Song*`, `*Record*`, `*Undo*`, `*Transport*`,
+  `*Take*` or `AudioEngine*` file was changed; no control commands or undo
+  changes.
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line)
+  or the intended contract that shows it.** Not applicable - verdict is REAL.
 - **Realtime.** `deleteNotePluginData()` now does only atomic stores/fetch_sub
-  and the allocation probe proves zero allocations and zero frees on that
-  call; no queued Qt invoke remains. All pool construction/freeing stays on
-  the control thread.
+  and the allocation probe asserts `tlAllocationCount == 0` and
+  `tlFreeCount == 0` on that call; no queued Qt invoke remains. All pool
+  construction/freeing stays on the control thread.
 - **Registration/gates.** `feature_check.py` EXIT=0 with all rows PASS
   (`13-feature-check.log`); upstream modifications and rt-safety scope updated.
 - **GUI.** No GUI entry point was changed; no screenshot/recording required.
