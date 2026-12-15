@@ -116,10 +116,19 @@ public:
 	}
 
 	//! Frames currently available for the consumer.
-	std::size_t available() const noexcept
+	std::size_t available() const noexcept { return availableObserving([] {}); }
+
+	//! available(), running \a betweenLoads between its two index loads: the
+	//! deterministic test seam that replays a producer/consumer step landing
+	//! there. \a betweenLoads must be realtime-safe when called from the
+	//! audio thread; available() passes an empty one.
+	template<typename BetweenLoads>
+	std::size_t availableObserving(BetweenLoads&& betweenLoads) const noexcept
 	{
-		return static_cast<std::size_t>(m_writePos.load(std::memory_order_acquire)
-			- m_readPos.load(std::memory_order_acquire));
+		const auto writePos = m_writePos.load(std::memory_order_acquire);
+		betweenLoads();
+		const auto readPos = m_readPos.load(std::memory_order_acquire);
+		return static_cast<std::size_t>(writePos - readPos);
 	}
 
 	std::size_t capacity() const noexcept { return m_capacity; }
