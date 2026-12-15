@@ -224,6 +224,10 @@ set(LMMS_TESTS
 	src/core/LinkedClipEditsTest.cpp
 	# Round 2: resize, range split, phase-locked edits, one undo step, refusals.
 	src/core/LinkedClipGroupEditsTest.cpp
+	# Cluster new-p20-71: Reverse Notes / both Split tools / Clear on a linked clip are ONE undo
+	# step over the whole link group (docs/LINKED-CLIPS.md, "the rules" 4), not one for the
+	# edited clip plus one for the peers the mirror rewrites.
+	src/core/MidiClipLinkedNoteToolsUndoTest.cpp
 	src/core/ClipSerialisationTest.cpp
 	src/core/SerializingObjectHookTest.cpp
 	# ARCH-4 slice S4 (SPEC-ARCH-4 1.7 Requirement 6): the write-refusal gate -
@@ -344,6 +348,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ControlRenderOutputPathTest.cpp
 	src/core/RenderChildConfigTest.cpp
 	src/core/ControlRegistryTest.cpp
+	# cluster 4999: the command-count ratchet asserted in the configuration every
+	# lane builds (the OFF-only assertion in ControlRegistryTest cannot see a
+	# measurement go stale) and the measured figure both files read.
+	src/core/ControlRegistryCommandCountTest.cpp
 	# gui-1105: the 'display' requirement follows the platform, not the agent flag.
 	src/core/ControlRegistryDisplayTest.cpp
 	# The rules a caller's sample array has to satisfy before a render or a
@@ -978,6 +986,11 @@ src/core/ControlPathRulesTest.cpp
 	# allocation and mutex are gone, and every period of a repeated wake delivers its jobs.
 	src/core/AudioWorkerWakeTest.cpp
 	src/core/RoutingGraphLiveTest.cpp
+	# cluster new-p17-154 (BUG 13): the equivalence proof above must FAIL when
+	# the committed reference render is absent, instead of warning and passing.
+	# This guard runs that binary with the reference pointed at a path that does
+	# not exist and requires the run to fail (its control run uses the asset).
+	src/core/RoutingGraphLiveReferenceGuardTest.cpp
 	src/core/RoutingGraphScheduleTest.cpp
 	src/core/RoutingGraphTest.cpp
 	src/core/PdcMixerTest.cpp
@@ -1138,6 +1151,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/AutomationLanesTest.cpp
 	# 0.5.0 L06 (Q050-022): automation lanes as track children - ownership, folding, delete-with-owner.
 	src/core/AutomationLaneChildrenTest.cpp
+	# cluster 980: the inverse track.remove reports is a command that restores the track.
+	src/core/TrackRemoveInverseTest.cpp
 	# 0.5.0 L04 (Q050-283.1): the neutral track - track.add, move, undo, save/load, clone, no clips.
 	src/core/HybridTrackRoundTripTest.cpp
 	# 0.5.0 L04 (Q050-283.2): track.set_role - a neutral row given an instrument and back, kept role, save/load.
@@ -1397,6 +1412,8 @@ src/core/ControlPathRulesTest.cpp
 	# (corrupt, CRC-failing, unsupported, oversized entries; missing referenced files); builds a real
 	# Engine and drives dawproject.import / dawproject.read on containers it assembles byte by byte.
 	src/core/DawProjectDeflateImportTest.cpp
+	# new-p16-52: a DAWproject mixer channel's submix role is restored on import (bus flag).
+	src/core/DawProjectMixerRoleImportTest.cpp
 	# 0.5.0 F4 (WF-038): AAF import through LibAAF; the fixture cases skip without the library
 	src/core/AafImportTest.cpp
 	# The AAF builder refuses placement arithmetic that overflows int64 (cluster new-p15-241)
@@ -1554,6 +1571,10 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/Lv2ViewBaseLifetimeTest.cpp
 	# 0.5.0 L11 / L12 (W3): the project menu's new entries, a track's lock, the gallery, the browser's remembered sources.
 	src/gui/LibraryMenusTest.cpp
+	# BUG new-p18-49: Project Tools > Document Type names each type as the interface names it
+	# ("Mastering"), not by the identifier project.settings takes. Its own executable because
+	# LibraryMenusTest is at the file-length ratchet.
+	src/gui/DocumentTypeMenuLabelsTest.cpp
 	# 0.5.0 L11 (Q050-316.1): the Search view's tempo range and key facets, driven as a
 	# musician drives them - they narrow the walking and the whole-library lists to the
 	# same files, and an unknown tempo never matches an active range. Its own executable
@@ -1603,6 +1624,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/KnobKeyboardTest.cpp
 	# LFO info text's backing rectangle follows the font rendered by the graph.
 	src/gui/LfoGraphTest.cpp
+	# cluster new-p10-191: a legacy LED checkbox keeps room for its caption when the theme's led_off is
+	# shorter than the caption font (the theme directory is the user's, SetupDialog's "Theme directory").
+	src/gui/LedCheckBoxLegacyCaptionTest.cpp
 	# Every control's context menu sets its automation mode (automation.mode_set).
 	src/gui/AutomationModeMenuTest.cpp
 	# ED-194: the automation editor's keys and item list move points through automation.move_point.
@@ -1619,6 +1643,12 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/EffectEditorTeardownTest.cpp
 	# BUGS_FOUND 10: removing a linked control frees its detached layout item.
 	src/gui/LinkedModelGroupViewLifetimeTest.cpp
+	# cluster new-p9-13: choosing an entry that rebuilds (deletes) the combo box's panel leaves showMenu()
+	# nothing to touch once the menu returns.
+	src/gui/ComboBoxMenuLifetimeTest.cpp
+	# cluster new-p9-13's GUI capture harness: the real shell, a stage whose panel rebuilds from the value the
+	# combo box's own arrow-menu writes, rendered by the product's window.screenshot command.
+	src/gui/ComboBoxMenuCaptureTest.cpp
 	# 0.5.0 theme 6: sends on faders - the banner names the return, every fader labelled, "No send" faders dimmed in place.
 	src/gui/MixerSendsOnFadersTest.cpp
 	# 0.5.0 theme 16: mixer views, densities, type badges, routing by name, mode bar, sparse routing matrix.
@@ -2075,6 +2105,10 @@ src/core/ControlPathRulesTest.cpp
 	# a call that changed nothing records no transaction, so the journal's top is
 	# still the last REAL edit. Its own target, so the proof is one suite.
 	src/core/ControlNoteNoOpUndoTest.cpp
+	# cluster new-p22-17: controller.soft_takeover and controller.feedback recorded a
+	# transaction and marked the project modified even when the control already held
+	# the requested flag and target - the mixer.cue_send rule they were missing.
+	src/core/ControlControllerNoOpTest.cpp
 	# cluster new-p10-505: the frame total AudioSampleRecorder::createSampleBuffer() sizes its
 	# destination with. The recorder is abstract and holds its blocks privately, so the wide,
 	# checked sum is a public static seam - the INT_MAX and size_t boundaries are reachable
@@ -2615,6 +2649,10 @@ list(APPEND LMMS_TESTS src/gui/InspectorAddInsertCaptureTest.cpp)
 # real Window menu's own "Track Manager..." entry, the shared list it opens, and its CPU (%) column rendered by
 # the product's window.screenshot command (the dialogs the sweep's screenshots show, driven from the product).
 list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
+# cluster new-p23-196: the note editor's lane chooser capture harness - the real box taken to a separator's
+# index inside the main window, and the lane and chooser the handler keeps, rendered by the product's
+# window.screenshot command (the review asked for that interaction itself, not an ordinary lane selection).
+list(APPEND LMMS_TESTS src/gui/NoteEditorLaneChooserCaptureTest.cpp)
 # cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the AudioFileProcessor view's
 # ATTACK / RELEASE / VOICES captions, rendered by the real view and held to WCAG AA between each
 # caption's ink and the backdrop it was drawn on. Registered LAST for the same reason as the tests
@@ -2645,6 +2683,14 @@ list(APPEND LMMS_TESTS src/core/PluginHostChunkingTest.cpp)
 
 # cluster new-p16-193: RingBuffer cursor/span arithmetic must not wrap (32-bit position, summed offsets).
 list(APPEND LMMS_TESTS src/core/RingBufferCursorTest.cpp)
+
+# cluster new-p18-45: the LED colour a caller chooses is painted. A yellow, green and red LedCheckBox
+# looked alike - 0.5.0's flat indicator painted tokens::palette().accent whatever LedColor said - which
+# lost EffectView's red corruption warning. The test renders the widget and reads the dot's pixels back.
+list(APPEND LMMS_TESTS src/gui/LedCheckBoxColorTest.cpp)
+# The same cluster's GUI capture harness: the shell's Inspector, one click on the channel's own Mono LED, the
+# main window rendered by the product's window.screenshot command before and after.
+list(APPEND LMMS_TESTS src/gui/LedCheckBoxColorCaptureTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -3131,6 +3177,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 			target_link_libraries(${LMMS_TEST_NAME} PRIVATE ${CMAKE_DL_LIBS})
 		endif()
+	endif()
+
+	# cluster new-p16-315: the seed-contract regression reads the header, the command
+	# description and the two documents that restate the promise by their compiled-in
+	# source root, the shape MidiWinMMShortMessageTest established.
+	if(LMMS_TEST_NAME STREQUAL "ChordProgressionTest")
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 	endif()
 
 	target_compile_features(${LMMS_TEST_NAME} PRIVATE cxx_std_20)
@@ -4797,6 +4851,25 @@ target_compile_definitions(RoutingGraphLiveTest PRIVATE
 	ROUTING_GRAPH_LIVE_REFERENCE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/reference/routing-graph-live-render.raw"
 )
 
+# ---------------------------------------------------------------------------
+# cluster new-p17-154 (BUG 13): the equivalence proof above is only a proof
+# while the committed reference is there to compare against - it used to warn
+# "bootstrap capture" and pass when the asset was absent. The guard re-runs that
+# binary's comparison slot with the reference pointed at a file that does not
+# exist, through the seam the live test reads (LMMS_ROUTING_GRAPH_REFERENCE_FILE),
+# and requires the run to FAIL; its control run uses the committed asset and
+# requires it to pass. $<TARGET_FILE:> plus the dependency keeps the child from
+# ever being a missing or stale binary.
+# ---------------------------------------------------------------------------
+target_compile_definitions(RoutingGraphLiveReferenceGuardTest PRIVATE
+	ROUTING_GRAPH_LIVE_REFERENCE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/reference/routing-graph-live-render.raw"
+	ROUTING_GRAPH_LIVE_TEST_BINARY="$<TARGET_FILE:RoutingGraphLiveTest>"
+)
+add_dependencies(RoutingGraphLiveReferenceGuardTest RoutingGraphLiveTest)
+set_tests_properties(RoutingGraphLiveReferenceGuardTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 300)
+
 # VcaGroupTest (#622) constructs a full Engine and drives Mixer::masterMix()
 # synchronously, the same shape as the Phase D harnesses.
 set_tests_properties(VcaGroupTest PROPERTIES
@@ -4902,11 +4975,13 @@ set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_
 set_tests_properties(InspectorAddInsertCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteEditorAccessibleSchemaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackManagerCpuColumnCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(NoteEditorLaneChooserCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(Lv2ViewBaseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LibraryMenusTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(DocumentTypeMenuLabelsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserTempoKeyGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -4979,6 +5054,8 @@ set_tests_properties(TrackViewDeferredLifetimeTest PROPERTIES ENVIRONMENT "QT_QP
 set_tests_properties(RackDeferredLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectEditorTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(LinkedModelGroupViewLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ComboBoxMenuLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ComboBoxMenuCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteEditorFlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteEditorStepInputTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerSendsOnFadersTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -10196,7 +10273,7 @@ set_tests_properties(SmfInterchangeTest SmfInterchangeRoundTripTest PROPERTIES
 # The DAWproject round-trip test constructs a full Engine, drives tracks/clips/
 # notes through the registry and writes/reads real files, so it needs a Qt
 # platform plugin even though nothing opens a window.
-set_tests_properties(DawProjectInterchangeRoundTripTest DawProjectDeflateImportTest PROPERTIES
+set_tests_properties(DawProjectInterchangeRoundTripTest DawProjectDeflateImportTest DawProjectMixerRoleImportTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # 0.5.0 wave 2: AAF import, the video track and hardware I/O build a real Engine and drive the
 # registry (the video window and lane are widgets), so they need a Qt platform plugin.
@@ -11071,6 +11148,27 @@ if(TARGET nam_harness)
 	set_tests_properties(NeuralAmpHarnessBlockCount PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 60)
+endif()
+
+# Regression for the NeuralAmp harness's CPU spec gate (cluster new-p18-62). The
+# harness prints the gate as a required check ("(b) cpu spec gate ... PASS|FAIL")
+# and documents exit 0 as "all checks passed", but a run that missed the budget
+# still returned 0 while its own report said the gate failed.
+# cpuSpecGateFailureFailsTheRun drives the spec's default 5 % gate with a fixture
+# that passes (a) and (c); injectedBudgetFailureFailsTheRun and
+# metBudgetKeepsTheExitStatusClean inject the budget with --cpu-gate, so the
+# verdict they assert never depends on the measured cost of the machine.
+if(TARGET nam_harness)
+	add_executable(NeuralAmpHarnessCpuGate src/plugins/NeuralAmpHarnessCpuGate.cpp)
+	add_test(NAME NeuralAmpHarnessCpuGate COMMAND NeuralAmpHarnessCpuGate)
+	target_compile_features(NeuralAmpHarnessCpuGate PRIVATE cxx_std_20)
+	target_link_libraries(NeuralAmpHarnessCpuGate PRIVATE ${QT_LIBRARIES} ${QT_QTTEST_LIBRARY})
+	target_compile_definitions(NeuralAmpHarnessCpuGate PRIVATE
+		"NAM_HARNESS_EXECUTABLE=\"$<TARGET_FILE:nam_harness>\"")
+	add_dependencies(NeuralAmpHarnessCpuGate nam_harness)
+	set_tests_properties(NeuralAmpHarnessCpuGate PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 120)
 endif()
 
 # Q050-054.1: both construct the real Engine (the second the real application) and need a Qt platform plug-in.

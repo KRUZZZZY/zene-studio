@@ -875,6 +875,7 @@ tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
 tests/src/core/RingBufferCursorTest.cpp
 tests/src/core/SamplePlayHandleRetireTest.cpp
+tests/src/core/TrackRemoveInverseTest.cpp
 tests/src/core/UpnpMapperFakeRouterTestParts1.h
 tests/src/core/VideoTrackTestParts1.h
 tests/src/core/VideoTrackTestParts2.h
@@ -2945,6 +2946,10 @@ tests/src/core/ControlProjectTemplateTest.cpp
 tests/src/core/ControlRecordingRoutesTest.cpp
 tests/src/core/ControlRegistryDisplayTest.cpp
 tests/src/core/ControlRoomTest.cpp
+# cluster 4999: the command-count ratchet in the configuration every lane builds,
+# with its measured figure in one header both registry tests share.
+tests/src/core/ControlRegistryCommandCount.h
+tests/src/core/ControlRegistryCommandCountTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlSuccessPathsTest.cpp
 # cluster new-p21-52 (2026-11): the mmpz-git conflict count - 0 for the driver's "none marked"
@@ -3178,6 +3183,7 @@ tests/src/core/ReversibilityUndoDeviceTest.cpp
 tests/src/core/ReversibilityUndoTest.cpp
 tests/src/core/RevisionRestoreCreatedFileUndoTest.cpp
 tests/src/core/RevisionTimelineTest.cpp
+tests/src/core/RoutingGraphLiveReferenceGuardTest.cpp
 tests/src/core/RoutingGraphScheduleTest.cpp
 tests/src/core/SampleBufferNoEngineTest.cpp
 tests/src/core/SampleBufferResampleTest.cpp
@@ -3827,6 +3833,10 @@ tests/src/core/SessionMalformedAttributeTest.cpp
 # note edits skip undo checkpoints and successful mutations dirty the project.
 # This fork-NEW regression source is the proof of both rules.
 tests/src/core/ControlNoteNoOpUndoTest.cpp
+# cluster new-p22-17 (2026-10): controller.soft_takeover and controller.feedback recorded a
+# transaction and marked the project modified even when the control already held the flag and
+# target the call asked for. This fork-NEW regression source is the proof of both rules.
+tests/src/core/ControlControllerNoOpTest.cpp
 # cluster 908 (2026-10): white-box regression test for the Zyn instrument's audio path, plugin lock and MIDI hand-off (fork-NEW).
 tests/src/plugins/ZynAddSubFxInstrumentTest.cpp
 # cluster 908 (2026-10): fix and verification report for the ZynAddSubFx plugin mutex, hand-off and hosting getters.
@@ -4587,3 +4597,26 @@ docs/qwen-fixes-2026-10/cluster-new-p20-65.md
 # cluster new-p10-557: a CLAP port channel count above INT_MAX is refused, not narrowed to a negative int.
 tests/src/plugins/ClapHostPortCountTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p10-557.md
+# cluster new-p18-62: the NAM harness printed its CPU spec gate as a required check ("(b) cpu spec gate ... PASS|FAIL")
+# and returns 1 for it now, as its own header already documented ("exit 0 = all checks passed, 1 = a check failed"). The
+# gate's budget comes from --cpu-gate (default 5 %, spec section 7 T2). The fork regression drives the real harness binary
+# with a gain fixture and injected budgets, so its verdict never depends on the measured cost of the machine.
+tests/src/plugins/NeuralAmpHarnessCpuGate.cpp
+docs/qwen-fixes-2026-10/cluster-new-p18-62.md
+# cluster new-p18-49: Project Tools > Document Type names each type as the interface names it
+# ("Mastering"), not by the identifier project.settings takes. Its own executable because
+# LibraryMenusTest is at the file-length ratchet.
+tests/src/gui/DocumentTypeMenuLabelsTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p18-49.md
+
+# cluster new-p18-45 (2026-12): the LED colour a caller chooses is painted - a yellow, green and red
+# LedCheckBox used to look alike (fork-NEW regression, renders the widget and reads its pixels back).
+tests/src/gui/LedCheckBoxColorTest.cpp
+tests/src/gui/LedCheckBoxColorCaptureTest.cpp
+# cluster new-p16-52 (2026-12): a DAWproject mixer channel's submix role is restored on import.
+tests/src/core/DawProjectMixerRoleImportTest.cpp
+# cluster new-p20-71: Reverse Notes / both Split tools / Clear on a linked clip are ONE undo step over
+# the whole link group (docs/LINKED-CLIPS.md, "the rules" 4); the peer state the mirror writes is
+# captured with the edited clip instead of in a second step.
+tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p20-71.md

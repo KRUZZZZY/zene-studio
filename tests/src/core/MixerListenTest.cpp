@@ -108,6 +108,25 @@ bool constantAt(const std::vector<SampleFrame>& out, float level)
 	return true;
 }
 
+bool hasSignal(const std::vector<SampleFrame>& out)
+{
+	for (const SampleFrame& frame : out)
+	{
+		if (frame[0] != 0.f || frame[1] != 0.f) { return true; }
+	}
+	return false;
+}
+
+//! A cleared project and a mixer with channels 0..lastIndex: the removal tests need a known layout,
+//! and clearProject() itself drops every channel above the master through Mixer::deleteChannel.
+Mixer* mixerWithChannels(int lastIndex)
+{
+	Engine::getSong()->clearProject();
+	Mixer* mixer = Engine::mixer();
+	while (static_cast<int>(mixer->numChannels()) <= lastIndex) { mixer->createChannel(); }
+	return mixer;
+}
+
 void publishMasterFaderValue(MixerChannel& master, float value)
 {
 	master.m_volumeModel.setValue(value);
@@ -191,6 +210,46 @@ private slots:
 		QVERIFY(mixerlisten::anyListening());
 		mixer->deleteChannel(added);
 		QVERIFY(!mixerlisten::anyListening());
+	}
+
+	//! Cluster new-p8-21: the listen flags are kept per index, so removing a channel BELOW a listening
+	//! one must clear them - a flag left behind names the channel that shifted into the slot. Removal
+	//! happens through the command the report names (mixer.remove_channel), with a channel still above
+	//! the removed one so the stored index stays in range and would address the wrong channel.
+	void removingBelowAListenedChannelLeavesNoListenState()
+	{
+		Mixer* mixer = mixerWithChannels(3);
+		const QString listenedId = control::channelIdOf(mixer->mixerChannel(2));
+		const QString removedId = control::channelIdOf(mixer->mixerChannel(1));
+		QVERIFY(run(QStringLiteral("mixer.listen"), {{QStringLiteral("channel"), listenedId}}).ok);
+		QVERIFY(mixerlisten::listening(2));
+
+		const ControlResult removed = run(QStringLiteral("mixer.remove_channel"), {{QStringLiteral("channel"), removedId}});
+		QVERIFY(removed.ok);
+		QCOMPARE(static_cast<int>(mixer->numChannels()), 3);  // index 2 is still a live channel
+		QVERIFY2(!mixerlisten::listening(2), "the channel that moved into the listened slot is heard as listened");
+		QVERIFY2(!mixerlisten::anyListening(), "a listen flag survived a removal below its channel");
+
+		const ControlResult state = run(QStringLiteral("mixer.listen_mode"));
+		QVERIFY(state.ok);
+		QVERIFY2(state.result.value(QStringLiteral("listening")).toArray().isEmpty(), "the bus still reports a channel");
+		QVERIFY(!state.result.value(QStringLiteral("active")).toBool());
+	}
+
+	//! The same removal when the listened channel is the last one: its index falls off the end, and a
+	//! flag left behind would replace the master with an empty bus (silence) instead of the mix.
+	void removingBelowTheLastListenedChannelKeepsTheMixOnTheMaster()
+	{
+		Mixer* mixer = mixerWithChannels(3);
+		const QString listenedId = control::channelIdOf(mixer->mixerChannel(3));
+		const QString removedId = control::channelIdOf(mixer->mixerChannel(1));
+		QVERIFY(run(QStringLiteral("mixer.listen"), {{QStringLiteral("channel"), listenedId}}).ok);
+		QVERIFY(mixerlisten::listening(3));
+
+		QVERIFY(run(QStringLiteral("mixer.remove_channel"), {{QStringLiteral("channel"), removedId}}).ok);
+		QCOMPARE(static_cast<int>(mixer->numChannels()), 3);  // index 3 is past the end
+		QVERIFY2(!mixerlisten::anyListening(), "an out-of-range listen flag survived the removal");
+		QVERIFY2(hasSignal(period(mixer, 31)), "the master carries the empty listen bus instead of the mix");
 	}
 
 	void listeningToMasterAppliesItsFaderOnceOrBypassesIt()

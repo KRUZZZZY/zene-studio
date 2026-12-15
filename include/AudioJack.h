@@ -83,6 +83,16 @@ public:
 	void removeMidiClient() { m_midiClient = nullptr; }
 	jack_client_t* jackClient() { return m_client; };
 
+#ifdef LMMS_TESTING
+	/*! cluster new-p9-275: addMidiClient() publishes only into an open client, which a test with
+	 *  no JACK server does not have. Opening that gate lets the test observe the real publication
+	 *  store; nothing reaches libjack, because the client published there registers no ports
+	 *  (MidiJack::useStandInForNextConstruction). */
+	void acceptMidiClientForTesting( bool accept ) { m_acceptMidiClientForTesting = accept; }
+	//! cluster new-p9-275: the client published to this device, or null.
+	MidiJack* midiClientForTesting() const { return m_midiClient.load(); }
+#endif
+
 	inline static QString name()
 	{
 		return QT_TRANSLATE_NOOP("AudioDeviceSetupWidget", "JACK (JACK Audio Connection Kit)");
@@ -148,6 +158,19 @@ private:
 	bool m_active;
 
 	std::atomic<MidiJack*> m_midiClient;
+	//! cluster new-p9-275: the gate addMidiClient() publishes behind. LMMS_TESTING opens it for a
+	//! test that has no open client, so the publication store itself is observable.
+	bool publishesMidiClients() const
+	{
+#ifdef LMMS_TESTING
+		return m_client != nullptr || m_acceptMidiClientForTesting;
+#else
+		return m_client != nullptr;
+#endif
+	}
+#ifdef LMMS_TESTING
+	bool m_acceptMidiClientForTesting = false;
+#endif
 	std::vector<jack_port_t*> m_outputPorts;
 	std::vector<jack_port_t*> m_inputPorts;
 	//! One pointer per output port, sized when the ports are registered (0.5.0 F1: N outputs).

@@ -89,8 +89,9 @@ private:
 	};
 
 	QToolButton* makeButton(const QString& command, const QString& text);
-	ControlResult run(const QString& command, const QJsonObject& args);
-	void setMix(int layer, const char* key, const QJsonValue& value);
+	//! Runs @a command, its outcome in the status line under @a label - the words on the control a person used.
+	ControlResult run(const QString& label, const QString& command, const QJsonObject& args);
+	void setMix(int layer, const QString& label, const char* key, const QJsonValue& value);
 	//! The rows again when the layers changed (their ids and instruments): @a signature is that list.
 	void rebuild(const QJsonArray& layers, const QStringList& signature);
 	void addRow(int layer);
