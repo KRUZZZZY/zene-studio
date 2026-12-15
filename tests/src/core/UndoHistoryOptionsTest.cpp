@@ -50,6 +50,8 @@
 #include <QTextStream>
 
 #include "ConfigManager.h"
+#include "ControlRegistry.h"
+#include "UndoHistory.h"
 #include "UndoHistoryTestSupport.h"
 
 using namespace lmms;
@@ -182,6 +184,39 @@ private slots:
 		const ControlResult undo = run(QStringLiteral("control.undo"));
 		QCOMPARE(undo.errorKind, ControlErrorKind::Irreversible);
 		QCOMPARE(run(QStringLiteral("project.undo_history")).result.value(QStringLiteral("setting")).toString(), QStringLiteral("off"));
+	}
+
+	//! The read command declares only the state it reports; `previous_setting` is the setter's
+	//! answer (like `device.mpe_set`'s `previous_enabled`), not a field of the readable state.
+	void previousSettingBelongsOnlyToTheSetter()
+	{
+		const Baseline base = buildBaseline();
+		QVERIFY(!base.track.isEmpty());
+		QCOMPARE(UndoHistory::settingName(UndoHistory::instance().projectSetting()),
+			QStringLiteral("default"));
+
+		const ControlRegistry* registry = ControlRegistry::instance();
+		const ControlCommand* getter = registry->command(QStringLiteral("project.undo_history"));
+		QVERIFY(getter != nullptr);
+		QVERIFY2(!getter->resultSchema.value(QStringLiteral("properties")).toObject()
+			.contains(QStringLiteral("previous_setting")),
+			"project.undo_history declares previous_setting but has no previous value to report");
+
+		const ControlCommand* setter = registry->command(QStringLiteral("project.set_undo_history"));
+		QVERIFY(setter != nullptr);
+		QVERIFY(setter->resultSchema.value(QStringLiteral("properties")).toObject()
+			.contains(QStringLiteral("previous_setting")));
+
+		const ControlResult read = run(QStringLiteral("project.undo_history"));
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		QVERIFY(!read.result.contains(QStringLiteral("previous_setting")));
+		QCOMPARE(read.result.value(QStringLiteral("setting")).toString(), QStringLiteral("default"));
+
+		const ControlResult set = run(QStringLiteral("project.set_undo_history"),
+			{{QStringLiteral("setting"), QStringLiteral("on")}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QCOMPARE(set.result.value(QStringLiteral("previous_setting")).toString(), QStringLiteral("default"));
+		QCOMPARE(set.result.value(QStringLiteral("setting")).toString(), QStringLiteral("on"));
 	}
 
 	/*! A command that pushes SEVERAL object checkpoints in one edit (each target checkpointed in
