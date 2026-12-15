@@ -64,11 +64,25 @@ GUI capture: `ZENE_GUI_CAPTURE_DIR=.../logs/capture ctest -R MixerChannelColorUn
 after Pick random + redo repaint, showing the channel bar painted from the recorded colour.
 
 Gates: `feature_check.py` EXIT=0 — fork-sources, all-sources-reproduce, no-upstream-regression,
-check-namespace, no-tautology, doc-figures, complexity, file-length all PASS (feature-check.log).
+check-namespace, no-tautology, doc-figures, complexity, file-length all PASS (feature-check-2.log).
+Note: the first gate run (feature-check.log) passed before the test file was committed; once committed,
+`tests/all-sources.txt` needed the derived entry for the new test (its recipe derives it from
+`git ls-files`), which was added in sorted position and re-verified PASS.
 
 ## Self-check
 
-- Registration: new test in `tests/fork-sources.txt` and `tests/CMakeLists.txt`; changed inherited
+- RED/GREEN: with the product patch reverted (`git apply -R fix.patch`, rebuild EXIT=0) the test FAILS
+  (ctest EXIT=8, depth 0 vs expected 1, test-6.log); re-applied it PASSES (ctest EXIT=0, test-7.log).
+- Deterministic: no wall-clock, sleeps or races. Undo coalescing is set to 0
+  (`control.set_undo_coalescing window_ms 0`) so depth arithmetic is exact; colours are read back from the
+  model and the painted pixel, never from the random draw.
+- Cause and completeness: root cause was the three strip actions writing `m_color` directly while the
+  track/clip siblings checkpoint. All three now share `paintColour`; `selectColor`'s dialog verdict goes
+  through the same writer. Creation-time colour assignment (`InstrumentTrackView`) and load paths untouched.
+- Collateral: saved format unchanged (colour attribute already saved/loaded); no new limit or check; a
+  no-change colour action no longer marks the song modified (clip-writer rule). No audio-thread code.
+- Registration: new test in `tests/fork-sources.txt`, `tests/all-sources.txt` (derived) and
+  `tests/CMakeLists.txt`; changed inherited
   `src/gui/MixerChannelView.cpp` + `include/MixerChannelView.h` recorded in
   `tests/upstream-modifications.txt`. Both list files end with a newline. Gate `fork-sources` PASS.
 - Header changed: declaration + definition together (`paintColour`), every includer rebuilt via `zene` +

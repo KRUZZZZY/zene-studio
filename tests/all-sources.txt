@@ -3686,6 +3686,7 @@ tests/src/gui/MidiReconnectActionTest.cpp
 tests/src/gui/MidiTakeMenuTest.cpp
 tests/src/gui/MidiWorkflowBindingsGuiTest.cpp
 tests/src/gui/MixerBusFreezeMenuTest.cpp
+tests/src/gui/MixerChannelColorUndoTest.cpp
 tests/src/gui/MixerInsertLatencyTest.cpp
 tests/src/gui/MixerLatencyTextTest.cpp
 tests/src/gui/MixerMaskingReportWindowTest.cpp
