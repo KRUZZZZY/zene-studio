@@ -3343,6 +3343,7 @@ tests/src/core/ProvenanceTargetTest.h
 tests/src/core/ProvenanceValueShapeTest.cpp
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/PunchWindowTest.cpp
+tests/src/core/RackAddChainUndoTest.cpp
 tests/src/core/RackMacrosTest.cpp
 tests/src/core/RackMacrosTestParts1.h
 tests/src/core/RackMacrosTestParts2.h
