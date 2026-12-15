@@ -25,6 +25,7 @@
 #include <QObject>
 #include <QProcess>
 #include <limits>
+#include <thread>
 #include <type_traits>
 #include <QtTest>
 
@@ -67,6 +68,31 @@ private slots:
 		using namespace lmms;
 		const auto value = fastRandInc(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
 		QVERIFY(value > std::numeric_limits<int>::min());
+	}
+
+	// cluster new-p14-154: the overflow branch divides by 32767 while fastRand()
+	// tops out at 32767 (% 32768), so the max draw maps onto the full width and
+	// the inclusive high endpoint is reachable. The line-101 doc claimed a
+	// 32766 max, under which the endpoint could never be produced. Runs on a
+	// fresh thread, whose thread_local seed starts at 1, so the endpoint is
+	// hit at draw 58509 (0-indexed 58508). The 1,000,000 cap is far past that.
+	void FastRandIncWideRangeReachesHighEndpointTest()
+	{
+		using namespace lmms;
+		constexpr int kMin = std::numeric_limits<int>::min();
+		bool sawHighEnd = false;
+		bool inBounds = true;
+		std::thread worker([&] {
+			for (int i = 0; i < 1000000 && !sawHighEnd; ++i)
+			{
+				const int value = fastRandInc(kMin, 0);
+				inBounds = inBounds && value >= kMin && value <= 0;
+				sawHighEnd = value == 0;
+			}
+		});
+		worker.join();
+		QVERIFY2(inBounds, "fastRandInc(INT_MIN, 0) escaped its range");
+		QVERIFY2(sawHighEnd, "fastRandInc(INT_MIN, 0) never returned its high endpoint 0");
 	}
 
 	void FastRandNarrowRangeReturnTypeTest()

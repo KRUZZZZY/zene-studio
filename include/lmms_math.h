@@ -98,7 +98,7 @@ inline auto absFraction(std::floating_point auto x) noexcept
 
 
 //! @brief Returns a pseudorandom integer within [0, 32768).
-//! @returns A pseudorandom integer greater than or equal to 0 and less than 32767.
+//! @returns A pseudorandom integer greater than or equal to 0 and less than or equal to 32767.
 inline int fastRand() noexcept
 {
 	thread_local unsigned long s_next = 1;
