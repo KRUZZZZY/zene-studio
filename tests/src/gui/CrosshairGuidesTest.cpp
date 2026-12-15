@@ -25,11 +25,12 @@
 
 /*! Q050-476 (WF-109): the cross-hair guide was the arranger's alone. With
  *  view.crosshair on (Window > Cross-Hair Cursor), the guide now renders in
- *  the note editor (classic piano roll) and the automation editor too, follows
- *  the pointer, and toggles off again. The test walks the real user path -
- *  the Window menu's Cross-Hair Cursor submenu - and checks the rendered
- *  guides in both canvases, through the same view.crosshair command the GUI
- *  runs (one undo step). The arranger's own guide slot below is the control. */
+ *  both note canvases - the default Note Editor (NoteCanvas) and the classic
+ *  piano roll - and the automation editor too, follows the pointer, and
+ *  toggles off again. The tests walk the real user paths - the Window menu's
+ *  Cross-Hair Cursor submenu and, for the Note Editor, setClip + revealPanel
+ *  as MidiClipView::openInPianoRoll does - and check the rendered guides,
+ *  through the same view.crosshair command the GUI runs (one undo step). */
 
 #include <QtTest>
 
@@ -50,6 +51,8 @@
 #include "InstrumentTrack.h"
 #include "MainWindow.h"
 #include "MidiClip.h"
+#include "NoteCanvas.h"
+#include "NoteEditor.h"
 #include "PianoRoll.h"
 #include "Song.h"
 #include "SubWindow.h"
@@ -288,6 +291,79 @@ private slots:
 		QVERIFY(!guidesOn());
 		QVERIFY(!noteGuide->isVisible());
 		QVERIFY(!autoGuide->isVisible());
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(guidesOn());
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(!guidesOn());
+	}
+
+	//! The default Note Editor path: open a clip the way MidiClipView does, turn the
+	//! crosshair on through the Window menu, and check the NoteCanvas guide renders
+	//! through the pointer, follows it, and toggles off.
+	void guidesFollowThePointerInTheNoteEditor()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->addNote(Note(TimePos(48), TimePos(0), 60, 100), false);
+		clip->addNote(Note(TimePos(48), TimePos(96), 64, 100), false);
+
+		getGUI()->noteEditor()->setClip(clip);  // MidiClipView::openInPianoRoll's call
+		QVERIFY2(run(QStringLiteral("window.set_view"), {{QStringLiteral("view"), QStringLiteral("edit")}}).ok,
+			"switching to the Edit view");
+		getGUI()->mainWindow()->revealPanel(QStringLiteral("detail"));
+		getGUI()->mainWindow()->resize(std::max(getGUI()->mainWindow()->width(), 1400),
+			std::max(getGUI()->mainWindow()->height(), 900));
+		QCoreApplication::processEvents();
+		QTest::qWait(60);  // the shell's reflow after the reveal
+
+		NoteCanvas* canvas = getGUI()->noteEditor()->canvas();
+		QVERIFY(canvas != nullptr);
+		QVERIFY2(canvas->width() > 200 && canvas->height() > 150,
+			qPrintable(QStringLiteral("the note editor canvas is %1x%2 after revealPanel(detail)")
+				.arg(canvas->width()).arg(canvas->height())));
+		QWidget* guide = guideOn(canvas, QStringLiteral("noteEditorCrosshair"));
+		QVERIFY2(guide != nullptr, "the note editor canvas has no crosshair guide");
+		QCOMPARE(guide->geometry(), canvas->rect());
+
+		const QPoint first(canvas->width() / 2, canvas->height() / 2);
+		QCursor::setPos(canvas->mapToGlobal(first));
+		QCoreApplication::processEvents();
+		QTest::qWait(120);  // the guide polls the pointer about 30 times a second
+
+		QAction* on = crosshairChoice(canvas, true);
+		QVERIFY2(on != nullptr, "Window > Cross-Hair Cursor has no On entry");
+		on->trigger();
+		QVERIFY2(guidesOn(), "the menu entry did not turn the guides on (view.crosshair)");
+		QVERIFY(guide->isVisible());
+		QCOMPARE(guide->geometry(), canvas->rect());
+
+		QTest::qWait(120);
+		const QImage frameOne = canvas->grab().toImage();
+		QVERIFY2(lineInk(frameOne, first.x(), 0, frameOne.height() - 1) > 20,
+			qPrintable(QStringLiteral("no vertical guide through x=%1 in the note editor canvas").arg(first.x())));
+		QVERIFY2(rowInk(frameOne, first.y(), 0, frameOne.width() - 1) > 20,
+			qPrintable(QStringLiteral("no horizontal guide through y=%1 in the note editor canvas").arg(first.y())));
+
+		const QPoint second(first.x() + 90, first.y() + 60);
+		QCursor::setPos(canvas->mapToGlobal(second));
+		QCoreApplication::processEvents();
+		QTest::qWait(120);
+		const QImage frameTwo = canvas->grab().toImage();
+		QVERIFY2(lineInk(frameTwo, second.x(), 0, frameTwo.height() - 1) > 20,
+			qPrintable(QStringLiteral("the guide did not follow to x=%1 in the note editor canvas").arg(second.x())));
+		QVERIFY2(rowInk(frameTwo, second.y(), 0, frameTwo.width() - 1) > 20,
+			qPrintable(QStringLiteral("the guide did not follow to y=%1 in the note editor canvas").arg(second.y())));
+
+		if (const char* shot = qgetenv("ZENE_CROSSHAIR_SHOT_DIR"); shot != nullptr && shot[0] != '\0')
+		{
+			QVERIFY(frameTwo.save(QString::fromLocal8Bit(shot) + QStringLiteral("/crosshair-on-notecanvas.png"), "PNG"));
+		}
+
+		QVERIFY2(run(QStringLiteral("view.crosshair"), {{QStringLiteral("enabled"), false}}).ok, "turning the guides off");
+		QVERIFY(!guidesOn());
+		QVERIFY(!guide->isVisible());
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(guidesOn());
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
