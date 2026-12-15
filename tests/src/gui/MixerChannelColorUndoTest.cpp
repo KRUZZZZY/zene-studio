@@ -21,15 +21,21 @@
  *  changing a colour and pressing Ctrl+Z took back an older edit instead (the track and clip colour actions
  *  already checkpoint). Each action here must be exactly one honest undo step whose undo and redo put the
  *  colour back, a no-change must record no step, and the painted bar must follow the undo and the redo.
+ *  One case drives the slots; the other drives the strip's real Color submenu through its context menu.
  *  Needs the real application. */
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QColor>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QImage>
+#include <QMenu>
 #include <QTemporaryDir>
+#include <QTimer>
 
+#include <memory>
 #include <optional>
 
 #include "AudioDevice.h"
@@ -39,6 +45,7 @@
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "MainWindow.h"
+#include "MenuTestSupport.h"
 #include "Mixer.h"
 #include "MixerChannelView.h"
 #include "MixerView.h"
@@ -79,6 +86,60 @@ void captureWidget(QWidget* widget, const QString& name)
 	QDir().mkpath(folder);
 	const QString path = folder + QLatin1Char('/') + name + QStringLiteral(".png");
 	if (widget->grab().save(path)) { qInfo("gui capture: %s", qPrintable(path)); }
+}
+
+//! What one strip-menu pick saw; shared with the polling timers so a late timer never touches a dead frame.
+struct Pick
+{
+	QString entry;
+	bool offered = false;
+	bool done = false;
+};
+
+void pollForColourMenu(const std::shared_ptr<Pick>& pick, int triesLeft);
+
+//! Finds the strip menu's Color > @a entry action once the popup is up, captures the open menu, triggers
+//! the action, then closes the menu. @a captureOnFind names the evidence image of the open menu.
+void pollForColourMenu(const std::shared_ptr<Pick>& pick, int triesLeft)
+{
+	QTimer::singleShot(10, [pick, triesLeft] {
+		if (pick->done) { return; }
+		auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		if (menu == nullptr)
+		{
+			if (triesLeft > 0) { pollForColourMenu(pick, triesLeft - 1); }
+			return;
+		}
+		if (QAction* action = lmms::test::menuAction(menu, {QStringLiteral("Color"), pick->entry}))
+		{
+			pick->offered = true;
+			// Open the Color submenu itself for the capture: Change / Reset / Pick random, as right-clicking shows them.
+			if (QAction* colour = lmms::test::menuAction(menu, {QStringLiteral("Color")}))
+			{
+				if (QMenu* sub = colour->menu())
+				{
+					sub->popup(menu->mapToGlobal(menu->actionGeometry(colour).bottomRight()));
+					QApplication::processEvents();
+					captureWidget(sub, QStringLiteral("mixer-channel-colour-menu"));
+				}
+			}
+			action->trigger();
+		}
+		menu->close();
+	});
+}
+
+//! Opens @a view's context menu the way a right-click does and, once it is up, triggers Color > @a entry
+//! (when it is there) and closes the menu. Returns whether the entry was offered.
+bool pickColourFromStripMenu(MixerChannelView* view, const QString& entry)
+{
+	auto pick = std::make_shared<Pick>();
+	pick->entry = entry;
+	pollForColourMenu(pick, 300);
+	QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(5, 5), view->mapToGlobal(QPoint(5, 5)));
+	QApplication::sendEvent(view, &event);
+	pick->done = true;
+	return pick->offered;
 }
 
 } // namespace
@@ -150,6 +211,48 @@ private slots:
 		const int depthClean = undoDepth();
 		view->resetColor();
 		QCOMPARE(undoDepth(), depthClean);
+	}
+
+	//! The real Color submenu, driven by right-click on the strip: Pick random colours the channel in one
+	//! undo step, undo takes the colour (and the painted bar) back, redo puts both again. The captures name
+	//! the states: before, the open menu, coloured, undone, redone.
+	void theColourMenuDrivesUndoAndRedo()
+	{
+		MixerChannelView* view = strip(1);
+		MixerChannel* ch = channel(1);
+		ch->setColor(std::nullopt);  // arrangement: no recorded step, the case starts uncoloured
+		const int depth0 = undoDepth();
+
+		QCoreApplication::processEvents();
+		QVERIFY(!ch->color().has_value());
+		captureWidget(view, QStringLiteral("mixer-channel-colour-before"));
+
+		QVERIFY2(pickColourFromStripMenu(view, QStringLiteral("Pick random")),
+			"the strip menu offers no Color > Pick random entry");
+		QVERIFY2(ch->color().has_value(), "the menu recoloured nothing");
+		QCOMPARE(undoDepth(), depth0 + 1);
+		const auto picked = ch->color();
+		QCoreApplication::processEvents();
+		QCOMPARE(barColour(view), picked->rgb());
+		captureWidget(view, QStringLiteral("mixer-channel-colour-coloured"));
+
+		QVERIFY(invoke(QStringLiteral("control.undo")));
+		QVERIFY(!ch->color().has_value());
+		QCoreApplication::processEvents();
+		captureWidget(view, QStringLiteral("mixer-channel-colour-undone"));
+
+		QVERIFY(invoke(QStringLiteral("control.redo")));
+		QCOMPARE(ch->color(), picked);
+		QCoreApplication::processEvents();
+		QCOMPARE(barColour(view), picked->rgb());
+		captureWidget(view, QStringLiteral("mixer-channel-colour-redone"));
+
+		QVERIFY2(pickColourFromStripMenu(view, QStringLiteral("Reset")),
+			"the strip menu offers no Color > Reset entry");
+		QVERIFY(!ch->color().has_value());
+		QCOMPARE(undoDepth(), depth0 + 2);
+		QVERIFY(invoke(QStringLiteral("control.undo")));
+		QCOMPARE(ch->color(), picked);
 	}
 
 	//! Each channel's colour undo is its own: recolour strip 2 and undo, and strip 1's colour is untouched.

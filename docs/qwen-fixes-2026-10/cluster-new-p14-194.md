@@ -40,39 +40,41 @@ touched (GUI/control thread only); saved format unchanged (colour was already sa
 ## Regression test
 
 `tests/src/gui/MixerChannelColorUndoTest.cpp` (registered in `tests/CMakeLists.txt` LMMS_TESTS + offscreen
-property, `tests/fork-sources.txt`, and `tests/upstream-modifications.txt`). It drives the real strip slots:
-Pick random is one undo step whose undo/redo restore the colour and the painted top bar (sampled from the
-widget render); Reset over a colour is one step; Reset over no colour records nothing; a second channel's
-undo leaves the first untouched. Undo coalescing is set to 0 in `initTestCase` for exact depth arithmetic.
+property, `tests/fork-sources.txt`, and `tests/upstream-modifications.txt`). Two cases drive the slots
+directly (Pick random / Reset undoable, no-change records nothing, per-channel isolation); a third,
+`theColourMenuDrivesUndoAndRedo`, drives the strip's real Color submenu: a `QContextMenuEvent` on the strip,
+the popup's `Color > Pick random` action triggered, then undo and redo — asserting the model colour and the
+painted top bar at each state. Undo coalescing is set to 0 in `initTestCase` for exact depth arithmetic.
 
-RED (before fix, `git apply -R` of the product patch): `ctest -R MixerChannelColorUndoTest` EXIT=8 — both
-cases fail with `Actual (undoDepth()): 0 / Expected (depth0 + 1): 1`.
+RED (round 2, `git apply -R` of the product patch): `ctest -R MixerChannelColorUndoTest` EXIT=8 — all three
+cases fail with `Actual (undoDepth()): 0 / Expected (depth0 + 1): 1` (test-4.log), including the menu-driven one.
 
-GREEN (with fix): same command EXIT=0, 2 passed / 0 failed.
+GREEN (with fix): same command EXIT=0 (test-5.log).
 
 Patch-reversal proof (procedure 4b), patch at
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-194.r1/logs/fix.patch`:
-- `git diff -- src/gui/MixerChannelView.cpp include/MixerChannelView.h > .../logs/fix.patch` EXIT=0
-- `git apply -R .../logs/fix.patch` EXIT=0; rebuild EXIT=0; `ctest -R MixerChannelColorUndoTest` EXIT=8 (FAIL, log test-6.log)
-- `git apply .../logs/fix.patch` EXIT=0; rebuild `zene MixerChannelColorUndoTest` EXIT=0; `ctest` EXIT=0 (log test-7.log)
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-194.r2/logs/fix.patch`
+(`git diff c0482f9ec4 HEAD -- src/gui/MixerChannelView.cpp include/MixerChannelView.h`, EXIT=0):
+- `git apply -R .../logs/fix.patch` EXIT=0; rebuild EXIT=0; `ctest -R MixerChannelColorUndoTest` EXIT=8 (test-4.log)
+- `git apply .../logs/fix.patch` EXIT=0; rebuild `zene MixerChannelColorUndoTest` EXIT=0; `ctest` EXIT=0 (test-5.log)
 
-Family run (build-8.log EXIT=0; test-4.log EXIT=0): MixerModesTest, MixerMeteringTest,
-MixerStripFeaturesTest, MixerSelectionIdentityTest, MixerBusFreezeMenuTest, MixerChannelColorUndoTest — 6/6 passed.
+Family run (test-6.log EXIT=0): MixerModesTest, MixerMeteringTest, MixerStripFeaturesTest,
+MixerSelectionIdentityTest, MixerBusFreezeMenuTest, MixerChannelColorUndoTest — 6/6 passed.
 
-GUI capture: `ZENE_GUI_CAPTURE_DIR=.../logs/capture ctest -R MixerChannelColorUndoTest` EXIT=0 (test-5.log);
-`mixer-channel-colour.png` sha256 `ead3af6aa40e8baee89eaaed431c9f8263aa1cb60dca5af03207ba3fb4e8ab3e` — the strip
-after Pick random + redo repaint, showing the channel bar painted from the recorded colour.
+GUI captures (`ZENE_GUI_CAPTURE_DIR=.../logs/capture ctest -R MixerChannelColorUndoTest` EXIT=0, test-3.log;
+each opened and checked): `mixer-channel-colour-before.png` (uncoloured strip, no bar),
+`mixer-channel-colour-menu.png` (the open Color submenu: Change / Reset / Pick random),
+`mixer-channel-colour-coloured.png` (bar painted after the menu pick), `mixer-channel-colour-undone.png`
+(bar gone after undo), `mixer-channel-colour-redone.png` (bar back after redo). Uncoloured/coloured pairs
+differ only in the top bar (sha256 e43d2081… vs aaab5c58…).
 
-Gates: `feature_check.py` EXIT=0 — fork-sources, all-sources-reproduce, no-upstream-regression,
-check-namespace, no-tautology, doc-figures, complexity, file-length all PASS (feature-check-2.log).
-Note: the first gate run (feature-check.log) passed before the test file was committed; once committed,
-`tests/all-sources.txt` needed the derived entry for the new test (its recipe derives it from
-`git ls-files`), which was added in sorted position and re-verified PASS.
+Gates (round 2): `feature_check.py` EXIT=0 — fork-sources, all-sources-reproduce, no-upstream-regression,
+check-namespace, no-tautology, doc-figures, complexity, file-length all PASS
+(new-p14-194.r2/logs/feature-check.log). Prior gate notes stand (all-sources derived entry added in round 1).
 
 ## Self-check
 
 - RED/GREEN: with the product patch reverted (`git apply -R fix.patch`, rebuild EXIT=0) the test FAILS
-  (ctest EXIT=8, depth 0 vs expected 1, test-6.log); re-applied it PASSES (ctest EXIT=0, test-7.log).
+  (ctest EXIT=8, depth 0 vs expected 1, r2 test-4.log); re-applied it PASSES (ctest EXIT=0, r2 test-5.log).
 - Deterministic: no wall-clock, sleeps or races. Undo coalescing is set to 0
   (`control.set_undo_coalescing window_ms 0`) so depth arithmetic is exact; colours are read back from the
   model and the painted pixel, never from the random draw.
@@ -91,9 +93,11 @@ Note: the first gate run (feature-check.log) passed before the test file was com
   modified (previously they did even when nothing changed — the clip writer's stated rule). No load-path or
   allocation change; no audio-thread code; one honest undo step per action; no control command added.
 - Tests: no skips added (`QSKIP`/`QEXPECT_FAIL` absent); new functions CCN ≤ 10 (feature-check complexity PASS).
-- `selectColor`'s modal dialog is exercised only through the shared writer in the test (the dialog itself
-  cannot be driven headlessly); `resetColor`/`randomizeColor` are driven directly. The dialog verdict path
-  (`paintColour(newColor)`) is the same one line the other two actions use.
+- Round-2 GUI proof: `theColourMenuDrivesUndoAndRedo` sends a real `QContextMenuEvent` to the strip, opens
+  the Color submenu and triggers its `Pick random` / `Reset` actions (the changed entry points), then drives
+  undo/redo; captures show before / open submenu / coloured / undone / redone (see Regression test above).
+  `selectColor`'s modal dialog is not driven headlessly (it needs a human dialog); its verdict goes through
+  the same one-line `paintColour(newColor)` call the driven actions use.
 - TSan: not run on this box (per brief). The undo closures run on the control thread and resolve channels
   afresh by persistent id; no channel pointer is retained across an undo, so a deleted/renumbered channel
   makes the apply a no-op rather than a dangling write.
