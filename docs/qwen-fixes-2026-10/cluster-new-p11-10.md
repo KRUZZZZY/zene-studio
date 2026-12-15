@@ -109,6 +109,35 @@ Completion check:
 
 ## Self-check
 
+**? The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+Yes, proven twice. First RED/GREEN cycle: `test-red-1.log` EXIT=8
+(`scopeId "" != "eth0"`), `test-green-1.log` EXIT=0. Procedure 4b reversal:
+with `git apply -R logs/fix.patch`, `test-4b-red.log` EXIT=8 with the same
+failure; after `git apply logs/fix.patch`, `test-4b-green.log` EXIT=0.
+
+**? The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.**
+Fix is in the codec that dropped the scope (`CollabInvite.cpp` encode at
+:180-191, decode at :94-99/:118), with the wire contract updated
+(`CollabInvite.h:44-50`). Callers/siblings checked: the only production
+`encode()` caller `CollabSession::invite` (`CollabSession.cpp:238`), the
+`decode()` caller `CollabSession::join` (`CollabSession.cpp:248`), the join
+socket (`CollabClient.cpp:139`, scope asserted in the test's `toString`
+check), and the lane's IPv4-only discovery (`PortMapping.cpp:54`). Details
+under "Siblings checked" above.
+
+**? No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.**
+No project/saved format is touched. Unscoped invites are byte-identical to
+the original v1 form and still decode (existing `inviteRoundTrip` passes in
+every run above). The only new check is the flag-aware length rule in
+`readBody`: scoped requires IPv6 + non-empty trailing scope, unscoped
+requires the exact original length. No length cap was added on the scope
+(trailing field, no length byte), so no legitimate caller can exceed a new
+limit; pre-change decoders reject scoped invites on length before
+connecting, which is a refusal, not silent damage.
+
+**? If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.**
+Not applicable: the verdict is FIXED, proven by the RED failure above.
+
 **? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
 Deterministic. `inviteRoundTripPreservesIPv6Scope` injects a literal address
 (`fe80::1%eth0`), a fixed port (41740) and a fixed key (`QByteArray(16, 'k')`),
