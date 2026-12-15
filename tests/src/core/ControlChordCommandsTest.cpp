@@ -53,13 +53,36 @@
 #include <QVector>
 
 #include "ChordTestSupport.h"
+#include "ControlChordSupport.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "MidiClip.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
 using namespace chordtest;
+
+namespace
+{
+
+/*! The `maximum` a command PUBLISHES for min_pitch_classes, read off the schema
+ *  the registry would validate and report a caller against - the arguments half
+ *  or the result half. -1 when the command or the property is absent, so a
+ *  removed schema fails the comparison instead of passing it. */
+int publishedPitchClassMaximum(const QString& id, bool arguments)
+{
+	const ControlCommand* cmd = ControlRegistry::instance()->command(id);
+	if (cmd == nullptr) { return -1; }
+	const QJsonObject schema = arguments ? cmd->argsSchema : cmd->resultSchema;
+	return schema.value(QStringLiteral("properties")).toObject()
+		.value(QStringLiteral("min_pitch_classes")).toObject()
+		.value(QStringLiteral("maximum")).toInt(-1);
+}
+
+} // namespace
 
 class ControlChordCommandsTest : public QObject
 {
@@ -199,6 +222,71 @@ private slots:
 			{{QStringLiteral("clip"), empty}});
 		QVERIFY(!nothing.ok);
 		QCOMPARE(nothing.errorKind, ControlErrorKind::Refused);
+	}
+
+	/*! BUG 17 (Luna cluster 3780): a minimum above the number of pitch classes
+	 *  is not a detection, it is a request no key can answer - a slice can sound
+	 *  at most 12 distinct classes (ChordVocabulary::pitchClassOf is 0..11), so
+	 *  `min_pitch_classes: 13` was accepted and answered with an empty list.
+	 *  It is refused, typed, on both commands that take the option, and 12 - the
+	 *  last value that CAN be met - is still met by a twelve-note cluster. */
+	void thePitchClassMinimumCannotExceedTheTwelvePitchClasses()
+	{
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 0, 100));
+		QVERIFY(addNote(clip, 64, 0, 100));
+		QVERIFY(addNote(clip, 67, 0, 100));
+
+		const ControlResult tooMany = run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 13}});
+		QVERIFY2(!tooMany.ok, "a minimum no key can meet was accepted");
+		QCOMPARE(tooMany.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(tooMany.errorMessage.contains(QStringLiteral("above the maximum 12")),
+			qPrintable(tooMany.errorMessage));
+
+		// The write half takes the same option; it must refuse it BEFORE writing,
+		// so the track and the undo history are untouched.
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult wroteTooMany = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 13}});
+		QVERIFY2(!wroteTooMany.ok, "a detection with an impossible minimum was written");
+		QCOMPARE(wroteTooMany.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(trackOf().isEmpty(), "a refused detection wrote a chord");
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+
+		// The lower bound is not part of this fix and does not move.
+		QCOMPARE(run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 0}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+
+		// 12 is accepted, and it means what it says: the three-class triad is
+		// below it, and the value is echoed back rather than silently clamped.
+		const ControlResult twelveOnATriad = run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("min_pitch_classes"), 12}});
+		QVERIFY2(twelveOnATriad.ok, qPrintable(twelveOnATriad.errorMessage));
+		QCOMPARE(twelveOnATriad.result.value(QStringLiteral("count")).toInt(), 0);
+		QCOMPARE(twelveOnATriad.result.value(QStringLiteral("min_pitch_classes")).toInt(), 12);
+
+		// A cluster of all twelve classes is exactly one slice that meets it.
+		const QString cluster = makeClip();
+		QVERIFY2(!cluster.isEmpty(), "the cluster clip was not created");
+		for (int key = 60; key < 72; ++key) { QVERIFY(addNote(cluster, key, 0, 100)); }
+		const ControlResult twelveOnACluster = run(QStringLiteral("chord.detect"),
+			{{QStringLiteral("clip"), cluster}, {QStringLiteral("min_pitch_classes"), 12}});
+		QVERIFY2(twelveOnACluster.ok, qPrintable(twelveOnACluster.errorMessage));
+		QCOMPARE(twelveOnACluster.result.value(QStringLiteral("count")).toInt(), 1);
+	}
+
+	/*! The same bound where it is PUBLISHED: the arguments chord.detect and
+	 *  chord.detect_to_track declare, and the option chord.detect echoes back as
+	 *  its result. A reader of `control.commands_list` must see the bound the
+	 *  reader and the schema agree on, or the refusal above is undiscoverable. */
+	void thePitchClassBoundIsPublishedAsTwelve()
+	{
+		QCOMPARE(publishedPitchClassMaximum(QStringLiteral("chord.detect"), true), 12);
+		QCOMPARE(publishedPitchClassMaximum(QStringLiteral("chord.detect"), false), 12);
+		QCOMPARE(publishedPitchClassMaximum(QStringLiteral("chord.detect_to_track"), true), 12);
 	}
 
 	/*! The track half of the group: set / replace / remove / clear, with the
@@ -440,6 +528,69 @@ private slots:
 		QCOMPARE(events.size(), 2);
 		QCOMPARE(events[0].pos, 384);
 		QCOMPARE(events[1].pos, 576);
+	}
+
+	/*! A clip near the END of the tick range (Luna cluster new-p14-12): the
+	 *  clip's effective origin and a slice's own position are each a legal
+	 *  tick_t, so their sum is where the signed 32-bit range can be left. The
+	 *  write must refuse, typed, BEFORE the track is touched - never store a
+	 *  chord on a wrapped tick and never half-write - and a clip whose slices
+	 *  all fit must still be written at the ticks the sum says.
+	 *
+	 *  The clip is placed through the same seam the loaders use: MidiClip's
+	 *  `pos` is read from the project file with no song-length bound
+	 *  (src/tracks/MidiClip.cpp:518-520) and Clip::movePosition only clamps at
+	 *  zero (src/core/Clip.cpp:284-288), so a long-position project holds a clip
+	 *  here. The last tick a chord-track event can hold is chord.set's own
+	 *  bound, control::MaxSchemaInteger (src/core/ControlChordSupport.cpp:261). */
+	void aDetectionPastTheTickRangeIsRefusedAndWritesNothing()
+	{
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 0, 100));
+		QVERIFY(addNote(clip, 64, 0, 100));
+		QVERIFY(addNote(clip, 67, 0, 100));
+		QVERIFY(addNote(clip, 65, 192, 100));
+		QVERIFY(addNote(clip, 69, 192, 100));
+		QVERIFY(addNote(clip, 72, 192, 100));
+
+		control::ClipRef ref;
+		ControlResult error;
+		MidiClip* midi = control::resolveMidiClip(clip, &ref, &error);
+		QVERIFY2(midi != nullptr, qPrintable(error.errorMessage));
+
+		// BOTH slices still fit: 2147483147 and 2147483339, both below the
+		// 2147483647 a chord-track position takes. Written, at those ticks.
+		midi->movePosition(TimePos(control::MaxSchemaInteger - 500));
+		const ControlResult fits = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY2(fits.ok, qPrintable(fits.errorMessage));
+		QCOMPARE(fits.result.value(QStringLiteral("written")).toInt(), 2);
+		QCOMPARE(fits.result.value(QStringLiteral("skipped")).toInt(), 0);
+		const QVector<EventAt> near = trackOf();
+		QCOMPARE(near.size(), 2);
+		QCOMPARE(near[0].pos, control::MaxSchemaInteger - 500);
+		QCOMPARE(near[1].pos, control::MaxSchemaInteger - 308);
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "the write recorded no undo step");
+
+		// Now the origin is 96 ticks from the top: the first slice lands on
+		// 2147483551 (still fits) and the second one at +192 leaves tick_t.
+		QVERIFY(run(QStringLiteral("chord.set"), {{QStringLiteral("pos"), 0},
+			{QStringLiteral("chord"), QStringLiteral("Maj7")}}).ok);
+		midi->movePosition(TimePos(control::MaxSchemaInteger - 96));
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult past = run(QStringLiteral("chord.detect_to_track"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY2(!past.ok, "a detection whose slice leaves the tick range was written");
+		QCOMPARE(past.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(past.errorMessage.contains(QStringLiteral("nothing was written")),
+			qPrintable(past.errorMessage));
+		// A refusal records nothing, and the chord that was there is untouched.
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+		const QVector<EventAt> after = trackOf();
+		QCOMPARE(after.size(), 1);
+		QCOMPARE(after[0].pos, 0);
+		QCOMPARE(after[0].chord, QStringLiteral("Maj7"));
 	}
 
 	/*! THE GENERATOR'S REPEATABILITY PAIR, through the surface: two clips, one

@@ -35,7 +35,10 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QStorageInfo>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <sys/stat.h>
 
 #include "AudioEngine.h"
@@ -50,11 +53,13 @@
 #include "MetronomeOptions.h"
 #include "Mixer.h"
 #include "MountNamespaceTestSupport.h"
+#include "ProjectJournal.h"
 #include "RecorderTaps.h"
 #include "SamplePlayHandle.h"
 #include "SampleTrack.h"
 #include "Song.h"
 #include "TakeLane.h"
+#include "VcaGroup.h"
 
 using namespace lmms;
 
@@ -131,6 +136,15 @@ private slots:
 
 	void oneCompChoiceOnSeveralTracks();
 
+	//! comp.select_group must check, on EVERY track and before changing any, that the lane's takes cover all of
+	//! [begin, end): a lane that only starts later, or has a gap, would leave the composite unresolved (silent).
+	void aGroupedChoiceRefusesWhereATrackHasNoTakeCover();
+
+	//! 'tracks' and 'group' are the two ways to name the set, and they are ALTERNATIVES: a call
+	//! naming both used to comp the UNION, so naming one track also edited every track of the
+	//! group's edit set - an edit wider than either alternative, with nothing in the reply saying so.
+	void aGroupedChoiceNamesOneSource();
+
 	void aLoopedTakeBecomesPasses();
 
 	//! Only a clip comping can hold as a take (an audio or MIDI take, comp.assign's own rule) may be
@@ -172,6 +186,12 @@ private slots:
 
 	void theMetronomesOptions();
 
+	//! Cluster new-p22-57: a level must be a real number in 0..2. NaN compares false against BOTH
+	//! ends of that range, so `level < 0 || level > 2` let it through and the command answered
+	//! success and stored a level nobody asked for (setOptions bounds NaN to the default 1) -
+	//! with an undo step recorded for that change.
+	void aNonFiniteMetronomeLevelIsRefused();
+
 	//! Luna 3949: 'edge' says which end of the pass this is, so a call without one
 	//! must be refused - punchHere read every value that was not "out" as punch-IN,
 	//! so {} silently armed a punch region at the play position.
@@ -179,7 +199,34 @@ private slots:
 
 	void punchAtThePlayPosition();
 
+	//! Cluster new-p22-58: a punch-in ends at the song's end, which is the song's length in
+	//! bars times a bar plus one bar. Both operands fit an int and the product need not: a clip
+	//! that ends near the top of tick_t gives the song a bar count whose multiplication
+	//! overflows, so the clamp picked a negative end and the region came out one tick wide.
+	void punchInEndsAtTheSongEnd();
+
+	//! Cluster new-p14-45: repeating transport.punch_set with the range and arm state the
+	//! transport already holds used to checkpoint the timeline anyway, so the repeat cost an
+	//! undo step (and a record) for a write that changed nothing - one control.undo then spent
+	//! itself restoring the identical region. A call that asks for the state the transport is
+	//! in writes nothing; a call that changes any of the three values still checkpoints.
+	void aRepeatedPunchSetCostsNoUndoStep();
+
 	void aRouteTakesTheMasterOrAChannel();
+
+	//! Cluster new-p17-141: the tap table is read by the mixer workers and the render thread (channelAt(),
+	//! master(), audioTapped()), so its atomics must be lock-free on every build, not only this one. A
+	//! 64-bit atomic is not lock-free on every 32-bit target, and a locking one would put a runtime lock on
+	//! the audio path: RecorderTaps.cpp must refuse to compile there. The test drives a route through its
+	//! sources to show the one-word table round-trips every field, then proves the guard is present.
+	void theTapTableAtomicsAreAlwaysLockFree();
+
+	//! The other half of the tap table's contract (RecorderTaps.cpp:123): a Source::Channel tap naming a
+	//! channel the mixer no longer has is stored as the input, so a route is never left skipped by the
+	//! input path on a source that can never push into it again. The train repair 34b5e30a24 gave the
+	//! tap-table case a live channel - the fixture it replaced pinned a channel id that no mixer channel
+	//! ever had and asserted that tap survived - which left this fallback with no test of its own.
+	void theTapTablePutsAGoneChannelBackOnTheInput();
 
 	void theRemainingRecordTime();
 
@@ -227,6 +274,66 @@ private:
 
 #include "RecordToolsTestParts1.h"
 #include "RecordToolsTestParts2.h"
+
+// The punch verbs' own regression lives here, not in the companion header: it is one test of a
+// command whose reply and undo step this file's harness already reads, and the header is at the
+// file-length ratchet's limit.
+void RecordToolsTest::aRepeatedPunchSetCostsNoUndoStep() {
+	Timeline& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	ProjectJournal* const journal = Engine::projectJournal();
+	QVERIFY(journal != nullptr);
+	// A known start. clearPunch() is the Timeline's own write, not a command: it leaves no step.
+	timeline.clearPunch();
+	const int depth = journal->undoDepth();
+	const QJsonObject range{{QStringLiteral("start"), 192}, {QStringLiteral("end"), 384},
+		{QStringLiteral("enabled"), true}};
+
+	// The normal path: a range the transport does not hold is one Timeline checkpoint.
+	QVERIFY(run(QStringLiteral("transport.punch_set"), range).ok);
+	QCOMPARE(timeline.punchBegin(), tick_t{192});
+	QCOMPARE(timeline.punchEnd(), tick_t{384});
+	QVERIFY(timeline.punchEnabled());
+	QCOMPARE(journal->undoDepth(), depth + 1);
+
+	// The repeat: the range and the arm flag are exactly the ones the transport already holds,
+	// so this call asks for no change. It must not put a second checkpoint (and a second
+	// transaction record) on top of the one that describes the real edit.
+	const ControlResult repeat = run(QStringLiteral("transport.punch_set"), range);
+	QVERIFY2(repeat.ok, qPrintable(repeat.errorMessage));
+	QCOMPARE(repeat.result.value(QStringLiteral("punch_begin")).toInt(), 192);
+	QCOMPARE(repeat.result.value(QStringLiteral("punch_end")).toInt(), 384);
+	QVERIFY(repeat.result.value(QStringLiteral("punch_enabled")).toBool());
+	QCOMPARE(timeline.punchBegin(), tick_t{192});
+	QCOMPARE(timeline.punchEnd(), tick_t{384});
+	QVERIFY(timeline.punchEnabled());
+	// THE DEFECT: before the fix the repeat checkpointed the timeline, so the depth grew by one.
+	QCOMPARE(journal->undoDepth(), depth + 1);
+
+	// ONE honest step, and it is the first call's: undo takes the region back off instead of
+	// spending itself on the no-op and leaving the range in place.
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(journal->undoDepth(), depth);
+	QCOMPARE(timeline.punchBegin(), tick_t{0});
+	QCOMPARE(timeline.punchEnd(), tick_t{0});
+	QVERIFY(!timeline.punchEnabled());
+
+	// The guard is about the state, not about the arguments repeating: each of the three values
+	// the region holds still earns a checkpoint when it changes.
+	QVERIFY(run(QStringLiteral("transport.punch_set"), range).ok);
+	QCOMPARE(journal->undoDepth(), depth + 1);
+	QVERIFY(run(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), 192},
+		{QStringLiteral("end"), 384}, {QStringLiteral("enabled"), false}}).ok);
+	QCOMPARE(journal->undoDepth(), depth + 2);
+	QCOMPARE(timeline.punchBegin(), tick_t{192});
+	QCOMPARE(timeline.punchEnd(), tick_t{384});
+	QVERIFY(!timeline.punchEnabled());
+	QVERIFY(run(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), 192},
+		{QStringLiteral("end"), 576}, {QStringLiteral("enabled"), false}}).ok);
+	QCOMPARE(journal->undoDepth(), depth + 3);
+
+	// A range and arm state a project that never punched would have, so later slots start clean.
+	timeline.clearPunch();
+}
 
 int main(int argc, char* argv[])
 {

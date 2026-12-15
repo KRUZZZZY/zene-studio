@@ -59,7 +59,9 @@ JournallingObject::JournallingObject() :
 
 JournallingObject::~JournallingObject()
 {
-	if( Engine::projectJournal() )
+	// Zero can mean unregistered, but changeID(0) can also register this object.
+	if( Engine::projectJournal() &&
+		( id() != 0 || Engine::projectJournal()->journallingObject( 0 ) == this ) )
 	{
 		Engine::projectJournal()->freeID( id() );
 	}
@@ -173,7 +175,11 @@ void JournallingObject::changeID( jo_id_t _id )
 			return;
 		}
 
-		Engine::projectJournal()->freeID( m_id );
+		// Release zero only when this object actually owns its registration.
+		if( m_id != 0 || Engine::projectJournal()->journallingObject( 0 ) == this )
+		{
+			Engine::projectJournal()->freeID( m_id );
+		}
 		Engine::projectJournal()->reallocID( _id, this );
 		m_id = _id;
 	}

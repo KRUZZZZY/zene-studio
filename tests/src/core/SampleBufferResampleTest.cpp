@@ -30,8 +30,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 #include "DrumSynth.h"
@@ -124,6 +126,52 @@ private slots:
 		const auto output = resampleBuffer(input, 0);
 		QVERIFY(output == nullptr);
 		QVERIFY(output.get() != input.get());
+	}
+
+	//! Luna cluster new-p16-204: the target rate was checked only for zero, so a huge one sized the
+	//! output by `frames * rate / sourceRate` (3 MB for four frames at the type's maximum) and then
+	//! made the converter throw its "SRC ratio outside [1/256, 256] range" error. The `int` rate a
+	//! SampleBuffer takes cannot represent it either, so it is an unusable rate and passes through.
+	void aTargetRateNoBufferCanStoreIsPassedThroughUnchanged()
+	{
+		const auto input = std::make_shared<const SampleBuffer>(std::vector<SampleFrame>(4), 44100);
+		std::shared_ptr<const SampleBuffer> output;
+		try
+		{
+			output = resampleBuffer(input, std::numeric_limits<sample_rate_t>::max());
+		}
+		catch (const std::exception& error)
+		{
+			QFAIL(qPrintable(QStringLiteral("resampleBuffer threw on an extreme target rate: %1")
+				.arg(QLatin1String(error.what()))));
+		}
+		QCOMPARE(output.get(), input.get());
+	}
+
+	//! The same guard, pinned without depending on the sign of the narrowing cast: 3000000000 Hz is
+	//! above INT_MAX, so the `int` rate a SampleBuffer takes cannot represent it, yet it is only 1.5x
+	//! the 2 GHz source, so the ratio is well inside the converter's window and only the storage
+	//! bound can reject the request. Before the guard this resampled and returned a buffer at a rate
+	//! it can hold only because its member is unsigned.
+	void aTargetRateAboveIntMaxInsideTheRatioWindowIsPassedThrough()
+	{
+		constexpr auto SourceRate = static_cast<sample_rate_t>(2000000000);
+		constexpr auto TargetRate = static_cast<sample_rate_t>(3000000000);
+		static_assert(TargetRate > static_cast<sample_rate_t>(std::numeric_limits<int>::max()),
+			"the case only pins the storage bound when the target rate is above INT_MAX");
+		const auto input = std::make_shared<const SampleBuffer>(
+			std::vector<SampleFrame>(16), static_cast<int>(SourceRate));
+		std::shared_ptr<const SampleBuffer> output;
+		try
+		{
+			output = resampleBuffer(input, TargetRate);
+		}
+		catch (const std::exception& error)
+		{
+			QFAIL(qPrintable(QStringLiteral("resampleBuffer threw at a 1.5x ratio: %1")
+				.arg(QLatin1String(error.what()))));
+		}
+		QCOMPARE(output.get(), input.get());
 	}
 
 	void aResampledBufferDoesNotPointBackToTheUntransformedSourceFile()

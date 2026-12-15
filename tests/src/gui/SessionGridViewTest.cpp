@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QCoreApplication>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -39,19 +40,25 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QUrl>
 
 #include <tuple>
+#include <utility>
+#include <vector>
 
 #include "AccessibleWidgets.h"
+#include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "MenuTestSupport.h"
 #include "SessionAnnouncements.h"
 #include "SessionGridCells.h"
+#include "SessionGridMenus.h"
 #include "SessionGridView.h"
 #include "Song.h"
 #include "Track.h"
@@ -96,6 +103,107 @@ QJsonObject slotState(int track, int scene)
 QJsonObject sceneState(int scene)
 {
 	return run(QStringLiteral("session.get_state")).result.value(QStringLiteral("scenes")).toArray().at(scene).toObject();
+}
+
+//! Column @a track's published phase ("launching", "playing", "stopping"), or empty when it is idle.
+QString columnPhase(int track)
+{
+	for (const QJsonValue& value : run(QStringLiteral("session.get_state")).result
+			.value(QStringLiteral("columns")).toArray())
+	{
+		const QJsonObject column = value.toObject();
+		if (column.value(QStringLiteral("track")).toInt() == track)
+		{
+			return column.value(QStringLiteral("phase")).toString();
+		}
+	}
+	return QString();
+}
+
+//! Drops every launched slot when a test ends - even after an early QVERIFY - and waits for the audio thread to
+//! publish no column, so a stop still pending is not the next test's state. The wait only orders the cleanup; no
+//! assertion depends on how long it takes.
+struct LaunchRestorer
+{
+	~LaunchRestorer()
+	{
+		run(QStringLiteral("session.stop_all"));
+		for (int attempt = 0; attempt < 200; ++attempt)
+		{
+			if (run(QStringLiteral("session.get_state")).result.value(QStringLiteral("columns")).toArray().isEmpty()) { return; }
+			QTest::qWait(10);
+		}
+	}
+};
+
+//! Puts the 2 x 2 grid back and empties @a slots even when a QVERIFY leaves the test early, so a failure in
+//! one test is not a failure in the next.
+struct GridRestorer
+{
+	std::vector<std::pair<int, int>> cells;
+	~GridRestorer()
+	{
+		run(QStringLiteral("session.stop_all"));
+		for (const auto& [track, scene] : cells)
+		{
+			run(QStringLiteral("session.clear_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}});
+		}
+		run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}});
+	}
+};
+
+bool setClip(int track, int scene, const QString& name)
+{
+	return run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene},
+		{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), name + QStringLiteral(".wav")},
+		{QStringLiteral("name"), name}}).ok;
+}
+
+//! The form the cell menu's entry at @a path opens for @a slot, opened the way the menu opens it: the
+//! entry is triggered on a menu parented to @a host, so the dialog outlives the menu this function leaves.
+CommandForm* cellForm(QWidget* host, const QJsonObject& slot, const QStringList& path, int track = 0, int scene = 0)
+{
+	auto* menu = new QMenu(host);
+	SessionGridMenus::populateCell(menu, track, scene, slot);
+	QAction* entry = lmms::test::menuAction(menu, path);
+	if (entry == nullptr) { return nullptr; }
+	entry->trigger();
+	return host->findChild<CommandForm*>();
+}
+
+//! The form's own Run button, pressed as a mouse presses it - the second step of the finding's repro.
+bool clickRun(CommandForm* form)
+{
+	for (QPushButton* button : form->findChildren<QPushButton*>())
+	{
+		if (button->text().remove(QLatin1Char('&')) != QStringLiteral("Run")) { continue; }
+		QTest::mouseClick(button, Qt::LeftButton);
+		return true;
+	}
+	return false;
+}
+
+/*! gui-1129: what an empty grid's status line has to say. It names the empty grid, it names where
+ *  a person sizes it (the Grid... button's Grid Size... entry), and it never names the raw command
+ *  id a script would call (session.set_grid) - an id is not a name the interface speaks. */
+void verifyEmptyGridText(const QString& line)
+{
+	QVERIFY2(line.contains(QStringLiteral("empty")), qPrintable(line));
+	QVERIFY2(!line.contains(QStringLiteral("session.set_grid")), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("Grid Size...")), qPrintable(line));
+}
+
+/*! gui-1201: what the launcher's status says when a press lands on an empty cell. It says the cell is
+ *  empty and that there is nothing to launch, it says where a clip comes from in the words of the cell's
+ *  own menu (Edit Cell...), and it never spells the command key a script would call (session.set_slot, or
+ *  any other snake_case id) - an id is not a name the interface speaks. */
+void verifyEmptyCellText(const QString& line)
+{
+	QVERIFY2(line.contains(QStringLiteral("empty")), qPrintable(line));
+	QVERIFY2(!line.contains(QStringLiteral("session.")), qPrintable(line));
+	QVERIFY2(!line.contains(QLatin1Char('_')), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("no clip to launch")), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("Edit Cell...")), qPrintable(line));
 }
 
 } // namespace
@@ -184,6 +292,124 @@ private slots:
 		run(QStringLiteral("session.stop_all"));
 	}
 
+	/*! cluster new-p15-201: Enter is the two halves of one press. A Gate cell launches while the key is
+	 *  down and lets go when it comes up, as it does under the mouse, so a held mode plays for the whole
+	 *  hold; one click() - a press and a release in the same event - could never hold one. Auto-repeat of
+	 *  either half is swallowed, and the mouse keeps both of its own. */
+	void enterHoldsACellUntilTheKeyComesUp()
+	{
+		// Puts the cell and the session back even when an assertion leaves the test early.
+		struct GateRestorer
+		{
+			~GateRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("gate"));
+
+		SessionGridView view;
+		view.refresh();
+		QToolButton* cell = view.cellButton(0, 0);
+		QVERIFY(cell != nullptr);
+		QSignalSpy pressed(cell, &QToolButton::pressed);
+		QSignalSpy released(cell, &QToolButton::released);
+
+		QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &down);
+		QVERIFY2(pressed.count() == 1, "one Enter press should press the cell once");
+		QVERIFY2(released.count() == 0, "the cell let go while Enter was still held: no Gate or Repeat cell can be held");
+
+		// The auto-repeat of a held key is the same press: not a second one, and never a release.
+		QKeyEvent again(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &again);
+		QCOMPARE(pressed.count(), 1);
+		QCOMPARE(released.count(), 0);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);  // held: the engine plays this column
+
+		QKeyEvent up(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &up);
+		QCOMPARE(released.count(), 1);
+		QCOMPARE(pressed.count(), 1);
+		QKeyEvent upAgain(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &upAgain);
+		QCOMPARE(released.count(), 1);  // the auto-repeat release is not a second release
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+
+		// The mouse keeps its own two halves: the other path into the same commands.
+		QTest::mousePress(cell, Qt::LeftButton);
+		QCOMPARE(pressed.count(), 2);
+		QCOMPARE(released.count(), 1);
+		QTest::mouseRelease(cell, Qt::LeftButton);
+		QCOMPARE(released.count(), 2);
+	}
+
+	/*! Cluster new-p15-201, round 2: the cell Enter pressed is the one let go, wherever the focus is by the
+	 *  time the key comes up. A release sent to whatever cell has the focus would leave the launched one
+	 *  playing for good; losing the focus, and a rebuild that replaces every button, take the key-up away
+	 *  the same way, so each of those lets go of the held cell as well - once. */
+	void enterReleasesTheHeldCellWhereverTheFocusWent()
+	{
+		// Puts the cell, the mode and the grid back even when an assertion leaves the test early.
+		struct HeldRestorer
+		{
+			~HeldRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+				run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		SessionGridView view;
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.refresh();
+		QToolButton* gate = view.cellButton(0, 0);
+		QToolButton* next = view.cellButton(1, 0);
+		QVERIFY(gate != nullptr && next != nullptr);
+		QSignalSpy gateReleased(gate, &QToolButton::released);
+		QSignalSpy nextReleased(next, &QToolButton::released);
+		QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+
+		// Held on (0,0), then Right moves the focus to (1,0): the cell that lets go is the one that launched.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QCOMPARE(gateReleased.count(), 0);
+		QTest::keyClick(gate, Qt::Key_Right);
+		QTRY_VERIFY(next->hasFocus());
+		QVERIFY2(gateReleased.count() == 1, "the cell Enter pressed was not let go when the focus moved");
+		QCOMPARE(nextReleased.count(), 0);  // the newly focused cell was never held
+		QApplication::sendEvent(next, &release);  // the real key-up lands on the cell that has the focus now
+		QCOMPARE(gateReleased.count(), 1);  // and is not a second release of the launched cell
+		QCOMPARE(nextReleased.count(), 0);  // nor a release of a cell that never launched
+
+		// Focus lost to a control outside the grid: the key-up can no longer arrive, so the held cell lets go.
+		next->setFocus();
+		QApplication::sendEvent(next, &press);
+		QCOMPARE(nextReleased.count(), 0);
+		view.sceneButton(0)->setFocus();
+		QTRY_VERIFY(view.sceneButton(0)->hasFocus());
+		QVERIFY2(nextReleased.count() == 1, "the held cell was not let go when the focus left the grid");
+
+		// A rebuild replaces every button: the held cell lets go there too, and the clip really stops.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 3}}).ok);
+		view.refresh();  // the grid is another size: rebuild
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+	}
+
 	void theGridLaunchesAndStopsWhatTheSocketReports()
 	{
 		SessionGridView view;
@@ -235,9 +461,9 @@ private slots:
 		QAction* chain = menuAction(&cell, {QStringLiteral("Follow Action Chain...")});
 		QVERIFY2(chain, "the cell menu should offer the per-cell Follow Action Chain... editor (WF-061)");
 		QCOMPARE(chain->property("controlCommand").toString(), QStringLiteral("session.set_slot"));
-		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("gate")})->trigger();
+		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("Gate")})->trigger();
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("gate"));
-		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("trigger")})->trigger();
+		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("Trigger")})->trigger();
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("trigger"));
 		QVERIFY(menuAction(&cell, {QStringLiteral("Clear Cell")})->isEnabled());
 		QMenu empty;
@@ -261,9 +487,9 @@ private slots:
 
 		QMenu grid;
 		view.populateMenu(&grid, nullptr);
-		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("bar")})->trigger();
+		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("Bar")})->trigger();
 		QCOMPARE(run(QStringLiteral("session.get_state")).result.value(QStringLiteral("quantisation")).toString(), QStringLiteral("bar"));
-		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("none")})->trigger();
+		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("None")})->trigger();
 		QCOMPARE(run(QStringLiteral("session.get_state")).result.value(QStringLiteral("quantisation")).toString(), QStringLiteral("none"));
 		QCOMPARE(view.gridButton()->text(), QStringLiteral("Grid..."));
 	}
@@ -392,6 +618,58 @@ private slots:
 		QCOMPARE(sessiongrid::columnTitle(songTracks), QStringLiteral("Track %1").arg(songTracks + 1));  // no such track
 	}
 
+	//! Cluster new-p14-298: a scene whose cell is stopping is not stopped - the slot is still active until its
+	//! quantised stop fires, so the row says "stopping" and shows the same stop square its cell does.
+	void aSceneWhoseCellIsStoppingIsNotStopped()
+	{
+		using sessiongrid::SceneState;
+		const std::vector<QString> names{QStringLiteral("kick"), QString(), QStringLiteral("bass"), QString()};  // 2 x 2
+		const std::vector<QString> idle{QString(), QString()};
+		const QString stopping = QStringLiteral("stopping");
+		const QString stoppingCell = sessiongrid::cellMark(stopping, true);
+		const SceneState row = sessiongrid::sceneState(0, 2, names, {0, -1}, {stopping, QString()});
+		QVERIFY2(sessiongrid::stateText(row) == QStringLiteral("stopping"), qPrintable(sessiongrid::stateText(row)));
+		QVERIFY2(row != SceneState::Stopped, "a row whose cell is stopping is not stopped");
+		QCOMPARE(sessiongrid::sceneMark(row), stoppingCell);  // one stopping shape for the row and its cell
+		QVERIFY2(sessiongrid::sceneMark(SceneState::Stopped) != stoppingCell, "the stopped mark must not be the stopping one");
+		// The row's precedence is queued over playing over stopping over stopped.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("playing")})),
+			QStringLiteral("playing"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("launching")})),
+			QStringLiteral("queued"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {-1, -1}, idle)), QStringLiteral("stopped"));
+		// Off the grid, and a phase list shorter than the columns, read as they did.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(2, 2, names, {0, 0}, {stopping, stopping})),
+			QStringLiteral("empty"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0}, {})), QStringLiteral("empty"));
+	}
+
+	//! Cluster new-p14-298: the engine's own pending stop drives the scene button. A toggle cell launched at
+	//! once and pressed again with an eight-bar quantisation waits for that grid line with its slot still
+	//! active: the row says stopping and keeps the stop square. Only the fired stop is stopped.
+	void aSceneButtonSaysStoppingWhileItsCellWaitsToStop()
+	{
+		LaunchRestorer launched;
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("playing"), 5000);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("8_bars")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("stopping"), 5000);
+		SessionGridView view;
+		view.refresh();
+		const QString stoppingCell = sessiongrid::cellMark(QStringLiteral("stopping"), true);
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopping")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
+		QVERIFY2(view.sceneButton(0)->text().startsWith(stoppingCell), qPrintable(view.sceneButton(0)->text()));
+		QVERIFY2(view.cellButton(0, 0)->text().startsWith(stoppingCell), qPrintable(view.cellButton(0, 0)->text()));
+		run(QStringLiteral("session.stop_all"));
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QString(), 5000);
+		view.refresh();
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopped")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
+	}
+
 	//! 0.5.0 theme 14: the columns are headed by their tracks' names; the scene buttons and the filled cells carry a
 	//! play mark and say their state; a cell in a playing column says what launching it replaces.
 	void theColumnsAreNamedAndTheScenesShowTheirState()
@@ -490,6 +768,236 @@ private slots:
 		QCOMPARE(slotState(1, 0).value(QStringLiteral("name")).toString(), QStringLiteral("bass"));
 		QTest::qWait(100);
 		QCOMPARE(playingScene(1), -1);
+	}
+
+	//! Cluster 5360: the model's grid stays 256 x 512, but the launcher draws at most 64 x 64
+	//! cell buttons - 4,096 widgets, not one for every track/scene pair.
+	void aLargeGridIsDrawnWithBoundedCellWidgets()
+	{
+		constexpr int UI_TRACKS = 64;
+		constexpr int UI_SCENES = 64;
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 256}, {QStringLiteral("scenes"), 512}}).ok);
+		const QJsonObject maximum = run(QStringLiteral("session.get_state")).result.value(QStringLiteral("grid")).toObject();
+		QCOMPARE(maximum.value(QStringLiteral("tracks")).toInt(), 256);
+		QCOMPARE(maximum.value(QStringLiteral("scenes")).toInt(), 512);
+
+		QVERIFY(run(QStringLiteral("session.set_grid"),
+			{{QStringLiteral("tracks"), UI_TRACKS + 1}, {QStringLiteral("scenes"), UI_SCENES + 1}}).ok);
+		SessionGridView view;
+		view.refresh();
+		int cellButtons = 0;
+		for (QToolButton* button : view.findChildren<QToolButton*>())
+		{
+			if (button->property("controlCommand").toString() == QLatin1String("session.launch_slot")) { ++cellButtons; }
+		}
+		QCOMPARE(cellButtons, UI_TRACKS * UI_SCENES);
+		QVERIFY(view.cellButton(UI_TRACKS - 1, UI_SCENES - 1) != nullptr);
+		QCOMPARE(view.cellButton(UI_TRACKS, 0), nullptr);
+		QCOMPARE(view.cellButton(0, UI_SCENES), nullptr);
+		QVERIFY2(view.statusLine().contains(QStringLiteral("showing the first 64 x 64")), qPrintable(view.statusLine()));
+
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		view.refresh();
+		QVERIFY(view.cellButton(1, 1) != nullptr);
+	}
+
+	//! Cluster 5360: a grid taller than the 64 scene rows the launcher draws still tells each visible cell what
+	//! launching it replaces, when its track plays a clip in a row that is not drawn.
+	void aCellNamesTheClipItsTrackPlaysInAnUndrawnScene()
+	{
+		constexpr int DRAWN = 64;
+		GridRestorer restore{{{1, 1}, {1, DRAWN}}};
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), DRAWN + 1}}).ok);
+		QVERIFY(setClip(1, 1, QStringLiteral("kick")));
+		QVERIFY(setClip(1, DRAWN, QStringLiteral("deep")));
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 1}, {QStringLiteral("scene"), DRAWN}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(1), DRAWN, 3000);
+		SessionGridView view;
+		view.refresh();
+		QCOMPARE(view.cellButton(1, DRAWN), nullptr);  // the playing scene is not drawn
+		const QString tip = view.cellButton(1, 1)->toolTip();
+		QVERIFY2(tip.contains(QStringLiteral("replaces deep")), qPrintable(tip));
+
+		run(QStringLiteral("session.stop_all"));
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(1), -1, 3000);
+	}
+
+	//! Cluster 5360: a grid wider than the 64 columns the launcher draws still reports each scene row over every
+	//! track - a clip only on track 65 makes its row stopped, and playing while that track plays it.
+	void aSceneButtonCountsTheTracksThatAreNotDrawn()
+	{
+		constexpr int DRAWN = 64;
+		while (run(QStringLiteral("track.list")).result.value(QStringLiteral("count")).toInt() < DRAWN + 1)
+		{
+			QVERIFY(run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}}).ok);
+		}
+		GridRestorer restore{{{DRAWN, 1}}};
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), DRAWN + 1}, {QStringLiteral("scenes"), 2}}).ok);
+		SessionGridView view;
+		view.refresh();
+		QCOMPARE(view.cellButton(DRAWN, 0), nullptr);  // track 65 is not drawn
+		QVERIFY(view.sceneButton(1)->accessibleName().endsWith(QStringLiteral("empty")));  // nothing on scene 2 yet
+
+		QVERIFY(setClip(DRAWN, 1, QStringLiteral("deep")));
+		view.refresh();
+		QVERIFY2(view.sceneButton(1)->accessibleName().endsWith(QStringLiteral("stopped")), qPrintable(view.sceneButton(1)->accessibleName()));
+		QVERIFY2(!view.sceneButton(1)->font().italic(), "a scene holding a clip is not italic");
+
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), DRAWN}, {QStringLiteral("scene"), 1}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(DRAWN), 1, 3000);
+		view.refresh();
+		QVERIFY2(view.sceneButton(1)->accessibleName().endsWith(QStringLiteral("playing")), qPrintable(view.sceneButton(1)->accessibleName()));
+
+		run(QStringLiteral("session.stop_all"));
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(DRAWN), -1, 3000);
+	}
+
+	/*! gui-1129: an empty Session View (no columns, or no scenes) says so in a person's words, and a
+	 *  raw command id (session.set_grid) never reaches the status line. Both ways into the empty
+	 *  state - session.set_grid with no tracks and with no scenes - say the same thing. */
+	void anEmptyGridSaysWhereToSizeItNotTheCommandId()
+	{
+		GridRestorer restore{};
+		SessionGridView view;
+		for (const auto& [tracks, scenes] : {std::pair{0, 2}, std::pair{2, 0}})
+		{
+			QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("scenes"), scenes}}).ok);
+			view.refresh();
+			QVERIFY2(view.cellButton(0, 0) == nullptr, "an empty grid draws no cell");
+			verifyEmptyGridText(view.statusLine());
+		}
+		// The fixture initTestCase leaves behind (a shrink drops the cells it no longer holds).
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(setClip(0, 0, QStringLiteral("kick")));
+		QVERIFY(setClip(1, 0, QStringLiteral("bass")));
+	}
+
+	/*! gui-1201: a press on an empty cell is refused by session.launch_slot, and the grid shows that
+	 *  refusal in its status line, where it stays after the click until the next action succeeds. The
+	 *  line a person reads must not carry the raw command key the refusal used to name; it must still
+	 *  say the way forward (T13). The same press on a filled cell is accepted and leaves no refusal, so
+	 *  the wording belongs to the empty cell and launching is otherwise untouched. */
+	void anEmptyCellSaysWhereToFillItNotTheCommandId()
+	{
+		GridRestorer restore{};
+		restore.cells.push_back({1, 1});
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 1}, {QStringLiteral("scene"), 1},
+			{QStringLiteral("type"), QStringLiteral("empty")}}).ok);
+		SessionGridView view;
+		view.refresh();
+		const QString idle = view.statusLine();
+		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);  // the last cell: the grid's own bound
+		QVERIFY2(view.statusLine() != idle, qPrintable(view.statusLine()));
+		verifyEmptyCellText(view.statusLine());
+		// The press on a cell that holds a clip is not refused: the refusal is the empty cell's, and the
+		// status it leaves carries no trace of it.
+		QVERIFY(setClip(1, 1, QStringLiteral("snare")));
+		view.refresh();
+		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);
+		QVERIFY2(!view.statusLine().contains(QStringLiteral("no clip to launch")), qPrintable(view.statusLine()));
+	}
+
+	/*! gui-1129: the Grid Size... dialog names itself in words - its title says Grid Size - and it does
+	 *  not spell out the id a script would call. This drives the launcher's own entry, the way the menu
+	 *  does: populateGrid's action opens the form with the grid's current size in it. The footer's
+	 *  contract for every other form (commandFormId names the command) is asserted by CommandFormTest
+	 *  and MasteringReleaseGuiTest, which pass unchanged. */
+	void theGridSizeDialogNamesItselfWithoutTheRawCommandId()
+	{
+		QWidget host;
+		QMenu menu(&host);
+		SessionGridMenus::populateGrid(&menu, 2, 3);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Grid Size...")});
+		QVERIFY2(entry != nullptr, "the grid menu should offer Grid Size...");
+		entry->trigger();
+		auto* form = host.findChild<CommandForm*>();
+		QVERIFY2(form != nullptr, "Grid Size... should open its dialog");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Grid Size"));
+		QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+			"the Grid Size dialog still shows the raw command id");
+		for (QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("session.set_grid")), qPrintable(label->text()));
+		}
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("tracks")).toInt(), 2);  // the dialog still opens on the grid's size
+		QCOMPARE(args.value(QStringLiteral("scenes")).toInt(), 3);
+		// The dialog as it is drawn, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_GRID_SIZE_DIALOG_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the launcher opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+	}
+
+	/*! gui-1203: Edit Cell... on a cell that holds audio opens at the cell's own settings and saves
+	 *  the one field a person changes. A cell's state always reports `pattern`, and an audio (or
+	 *  empty) cell's is -1 - "no pattern" - which session.set_slot's schema does not take (it wants
+	 *  an id of 0 or more). Carrying that -1 into the form refused an unrelated gain edit before it
+	 *  was dispatched: the finding's "-6 dB, Run" answered "Pattern: -1 is outside the range 0 to
+	 *  2147483647" and saved nothing. A MIDI cell still opens with the pattern it plays, so the
+	 *  entry keeps editing what it did. */
+	void editCellSavesAnAudioCellsGainWithoutItsMissingPattern()
+	{
+		const QJsonObject audio = slotState(0, 0);
+		QVERIFY2(audio.value(QStringLiteral("type")).toString() == QStringLiteral("audio"),
+			qPrintable(audio.value(QStringLiteral("type")).toString()));
+		QVERIFY2(audio.value(QStringLiteral("pattern")).toInt() < 0, "the fixture's audio cell reports a pattern id");
+		QWidget host;
+		QPointer<CommandForm> form = cellForm(&host, audio, {QStringLiteral("Edit Cell...")});
+		QVERIFY2(form != nullptr, "Edit Cell... opened no form");
+		QVERIFY2(form->setField(QStringLiteral("gain_db"), -6.0), "the cell's form has no gain field");
+		// The form as the finding's repro leaves it before Run, for the evidence run that asks for it:
+		// not an assertion, a picture - Gain (dB) reads -6 and no refusal line.
+		const QString shot = qEnvironmentVariable("ZENE_EDIT_CELL_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(600, 640);  // the whole form in one picture
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QVERIFY2(!args.contains(QStringLiteral("pattern")), "the form still carries the cell's missing pattern");
+		QVERIFY2(clickRun(form), "the form has no Run button");
+		QTRY_COMPARE_WITH_TIMEOUT(slotState(0, 0).value(QStringLiteral("gain_db")).toDouble(), -6.0, 3000);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+		// The sibling: a cell that plays a MIDI pattern still opens with that pattern id in its form.
+		QJsonObject midi = audio;
+		midi.insert(QStringLiteral("type"), QStringLiteral("midi"));
+		midi.insert(QStringLiteral("pattern"), 0);
+		midi.insert(QStringLiteral("source"), QString());
+		QWidget midiHost;
+		QPointer<CommandForm> midiForm = cellForm(&midiHost, midi, {QStringLiteral("Edit Cell...")});
+		QVERIFY2(midiForm != nullptr, "Edit Cell... opened no form for a MIDI cell");
+		QJsonObject midiArgs;
+		QString midiError;
+		QVERIFY2(midiForm->collect(&midiArgs, &midiError), qPrintable(midiError));
+		QCOMPARE(midiArgs.value(QStringLiteral("pattern")).toInt(), 0);
+		midiForm->close();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+		// The state the Run left, for the evidence run that asks for it: the cell's playback form starts
+		// at the cell's own values, so its Gain (dB) reading -6 is the level the finding's edit saved.
+		const QString savedShot = qEnvironmentVariable("ZENE_EDIT_CELL_SAVED_SHOT");
+		if (!savedShot.isEmpty())
+		{
+			QWidget shotHost;
+			CommandForm* playback = cellForm(&shotHost, slotState(0, 0),
+				{QStringLiteral("Playback and Warp"), QStringLiteral("Gain, Pitch, Loop and Warp...")});
+			QVERIFY2(playback != nullptr, "the cell's playback entry opened no form after the gain was saved");
+			playback->resize(600, 640);  // the whole form in one picture
+			QVERIFY2(playback->grab().save(savedShot), qPrintable(savedShot));
+		}
+		// ONE honest undo step: a single undo puts the gain back, and the cell is still the audio clip it was.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("gain_db")).toDouble(), 0.0);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("type")).toString(), QStringLiteral("audio"));
 	}
 
 };

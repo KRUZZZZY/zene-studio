@@ -89,6 +89,7 @@ VideoWindow::VideoWindow(QWidget* parent) :
 	setAccessibleName(tr("Video window"));
 	setMinimumSize(160, 90 + TimecodeBand);
 	resize(480, 270 + TimecodeBand);
+	m_clock.start();
 	m_timer->setInterval(FollowMs);
 	connect(m_timer, &QTimer::timeout, this, &VideoWindow::follow);
 	connect(m_pump, &VideoFramePump::frameReady, this, [this](const QImage& image, double seconds, int) { take(image, seconds); });
@@ -148,6 +149,7 @@ void VideoWindow::showNoVideo()
 	m_frameSource.clear();
 	m_requestSource.clear();
 	m_activeSource.clear();
+	m_failedAt = -1.0;  // a failure of the video that was here is not a failure of the next one
 	m_timecode.clear();
 	m_status = status;
 	update();
@@ -161,8 +163,13 @@ QRect VideoWindow::picture() const
 bool VideoWindow::stale(double seconds, const VideoAttachment& video) const
 {
 	const double halfFrame = 0.5 / (video.fps > 0.0 ? video.fps : 25.0);
-	return m_requestSource != sourceKey(video) || m_frameBox != picture().size()
-		|| std::abs(seconds - m_frameAt) >= halfFrame;
+	// Another file, clip or window size: always another frame to ask for.
+	if (m_requestSource != sourceKey(video) || m_frameBox != picture().size()) { return true; }
+	// The answer for this position had no picture, so this position has no frame to show and stays stale: it is asked
+	// for again - a file that becomes readable while the transport stands still is picked up without a seek or a
+	// resize - but not before RetryMs, so a file that stays unreadable is not decoded at the timer's rate.
+	if (m_failedAt >= 0.0 && std::abs(seconds - m_failedAt) < halfFrame) { return nowMs() - m_failedMs >= RetryMs; }
+	return std::abs(seconds - m_frameAt) >= halfFrame;
 }
 
 void VideoWindow::take(const QImage& image, double seconds)
@@ -177,8 +184,20 @@ void VideoWindow::take(const QImage& image, double seconds)
 		return;
 	}
 	m_frame = image;
-	m_frameAt = seconds;
 	m_frameSource = m_requestSource;
+	if (image.isNull())
+	{
+		// No picture decoded (the file did not open, or nothing decoded at this time): this position is NOT a frame the
+		// window has shown, so it stays stale and is asked for again after RetryMs (stale()) - and the window says so.
+		m_frameAt = -1.0;
+		m_failedAt = seconds;
+		m_failedMs = nowMs();
+	}
+	else
+	{
+		m_frameAt = seconds;
+		m_failedAt = -1.0;
+	}
 	update();
 }
 
@@ -193,8 +212,9 @@ void VideoWindow::paintEvent(QPaintEvent*)
 		const QSize size = m_frame.size().scaled(area.size(), Qt::KeepAspectRatio);
 		p.drawImage(QRect(area.center() - QPoint(size.width() / 2, size.height() / 2), size), m_frame);
 	}
-	// No status and no picture once an answer came: the file did not open or nothing decoded.
-	const bool unreadable = m_status.isEmpty() && m_frame.isNull() && !m_waiting && !m_framePath.isEmpty();
+	// No status and no picture once an answer with no picture came: the file did not open or nothing decoded. The
+	// window keeps saying so while it asks again (take()), until a picture arrives.
+	const bool unreadable = m_status.isEmpty() && m_frame.isNull() && m_failedAt >= 0.0;
 	p.setPen(pal.textMuted);
 	p.setFont(tokens::font(tokens::TextRole::Body));
 	p.drawText(area, Qt::AlignCenter | Qt::TextWordWrap, unreadable ? tr("The video cannot be read (video.get_state says whether "

@@ -21,6 +21,9 @@
 #
 # Container format (verified against src/core/DataFile.cpp:410 `qCompress(xml.toUtf8())`):
 #   [4-byte big-endian uncompressed length][zlib stream, default level]
+# The zlib stream written here is STOCK zlib's level-6 output on every host (zdeflate.py):
+# a host libz such as zlib-ng deflates the same XML to different, equally valid bytes,
+# which broke the byte-identical round trip the clean/smudge filter relies on.
 #
 # There is a SECOND container format — `.mmpz` v2, a STORE ZIP of the project's
 # sections (ARCH-4 S2c part 1, src/core/ProjectContainer.cpp).  This module does
@@ -50,6 +53,9 @@ import wave
 import zlib
 from collections import Counter
 from xml.dom import Node, minidom
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # zdeflate, beside this file,
+import zdeflate  # noqa: E402  even under -P / PYTHONSAFEPATH (git runs the filter anywhere)
 
 PROG = "mmpz-git"
 XML_HEADER = b'<?xml version="1.0"?>\n'
@@ -88,8 +94,10 @@ def decompress(data: bytes) -> bytes:
 
 
 def compress(xml: bytes) -> bytes:
-    """Byte-identical to Qt's qCompress(xml) for the same zlib (verified)."""
-    return struct.pack(">I", len(xml)) + zlib.compress(xml, 6)
+    # qCompress(xml) as a Qt build linked against stock zlib writes it - on ANY host,
+    # whatever libz this interpreter links (zdeflate.compress; verified byte-for-byte
+    # against all 38 shipped .mmpz demos and differentially against stock zlib 1.3.2).
+    return struct.pack(">I", len(xml)) + zdeflate.compress(xml)
 
 
 # ---------------------------------------------------------------------------

@@ -24,6 +24,10 @@
 
 #include "SessionScheduler.h"
 
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
 namespace lmms
 {
 
@@ -164,6 +168,39 @@ void stopSlot( SlotLaunchState& state, LaunchQuantisation quantisation,
 	scheduleAt( state, SlotPhase::StopPending, launchTickAt( quantisation, ctx ) );
 }
 
+
+//! Repeat, still held: moves `state` onto the last grid line at or before the
+//! clock, and says whether it did.
+//!
+//! The clock does not always advance one grid step per audio period: a
+//! transport seek crosses several lines between two periods. Stepping by one
+//! line then makes the clip emit a start for every missed line - one per audio
+//! period, on lines already in the past - and leaves its phase behind the
+//! clock. So the step is the whole number of lines between the line the clip
+//! is on and the clock, which is zero until the next line is due.
+//!
+//! The line taken is never past `positionTicks`, and both are `tick_t`
+//! (32-bit, include/LmmsTypes.h:35), so it is representable without the 33-bit
+//! sum the one-line form needed a range guard for.
+bool retriggerOnLatestDueGridLine( SlotLaunchState& state, tick_t positionTicks ) noexcept
+{
+	const std::int64_t step = static_cast<std::int64_t>( state.retriggerTicks );
+	if( step <= 0 )
+	{
+		return false;
+	}
+	const std::int64_t start = static_cast<std::int64_t>( state.startedTick );
+	const std::int64_t lines
+		= ( static_cast<std::int64_t>( positionTicks ) - start ) / step;
+	if( lines <= 0 )
+	{
+		return false;
+	}
+	state.startedTick = static_cast<tick_t>( start + lines * step );
+	++state.startCount;
+	return true;
+}
+
 } // namespace
 
 
@@ -216,11 +253,11 @@ LaunchEvent advanceLaunchState( SlotLaunchState& state, LaunchMode mode,
 	if( mode == LaunchMode::Repeat && state.phase == SlotPhase::Playing && state.held
 		&& state.retriggerTicks > 0 )
 	{
-		const tick_t next = state.startedTick + state.retriggerTicks;
-		if( ctx.positionTicks >= next )
+		// The line the clock has reached - and the whole lines it jumped over
+		// - live in retriggerOnLatestDueGridLine(): no line due means no
+		// retrigger.
+		if( retriggerOnLatestDueGridLine( state, ctx.positionTicks ) )
 		{
-			state.startedTick = next;
-			++state.startCount;
 			return LaunchEvent::Retriggered;
 		}
 	}
@@ -398,7 +435,9 @@ void SessionScheduler::advanceClock( const SessionClockContext& snapshot,
 		m_wasRunning = true;
 		return;
 	}
-	if( snapshot.framesPerTick <= 0.0f )
+	// A NaN or infinite framesPerTick passes `<= 0.0f` (every comparison with
+	// NaN is false) and must not reach the integer conversion below.
+	if( !std::isfinite( snapshot.framesPerTick ) || snapshot.framesPerTick <= 0.0f )
 	{
 		return;
 	}
@@ -409,8 +448,11 @@ void SessionScheduler::advanceClock( const SessionClockContext& snapshot,
 		m_wasRunning = false;
 	}
 	m_freeRunFrames += static_cast<double>( framesThisPeriod );
-	m_positionTicks = static_cast<tick_t>(
-		m_freeRunFrames / static_cast<double>( snapshot.framesPerTick ) );
+	const double ticks = m_freeRunFrames / static_cast<double>( snapshot.framesPerTick );
+	// Free-run frames grow without bound, so the quotient can leave tick_t's
+	// range: converting such a double is undefined. Saturate at the limit.
+	m_positionTicks = ticks >= static_cast<double>( std::numeric_limits<tick_t>::max() )
+		? std::numeric_limits<tick_t>::max() : static_cast<tick_t>( ticks );
 }
 
 

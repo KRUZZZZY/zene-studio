@@ -226,6 +226,13 @@ bool MidiController::sendFeedback()
 	const int controller = m_midiPort.inputController();
 	if (controller < 0) { return false; }  // nothing is bound to a controller number
 
+	// A port that is not output-enabled drops the write at its own gate
+	// (MidiPort::processOutEvent), so there is no output path to hand the event
+	// to: reporting true here would tell a caller about a write the port never
+	// made. The gate's other half - the output channel - cannot drop this
+	// event, because it names realOutputChannel().
+	if (!m_midiPort.isOutputEnabled()) { return false; }
+
 	// "MIDI chX ctrlY" is a 1-based channel; a MidiEvent carries the wire
 	// channel, so it is one lower. realOutputChannel() is the same byte for a
 	// port whose output channel was pointed at this control's channel above.
@@ -233,8 +240,9 @@ bool MidiController::sendFeedback()
 	processOutEvent(MidiEvent(MidiControlChange, channel, controller, feedbackByte()),
 		TimePos());
 
-	// The event was handed to the port. Whether it then reached the client is
-	// the port's own measurement - see MidiController.h.
+	// The port handed it to the MIDI client, which is the event its own
+	// outputEventsWritten() counter records. Whether the bytes then left the
+	// machine is not something this can claim - see MidiController.h.
 	return true;
 }
 

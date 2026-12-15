@@ -207,6 +207,21 @@ public:
 		return true;
 	}
 
+	/*! Model thread, and only where no producer runs - Song::clearProject holds the
+	 *  model-change lock, the same guarantee sessionaudio::retire() relies on: drop
+	 *  every queued event. A project close destroys the grid, the patterns and the
+	 *  audio clips a queued event names (the clips are retired at that close and
+	 *  FREED by the one after it, SessionAudioCells.h "Lifetime"), so a performance
+	 *  that belonged to the closed project must not stay queued for a land pass to
+	 *  read (BUGS new-p15-188). The consumer index moves to the producer's - how an
+	 *  SPSC queue drops its contents, writing no index the producer owns and moving
+	 *  no storage. The counters keep their tally and the tap keeps its armed state:
+	 *  that is mode state, not project state. Never reached from process(). */
+	void discard() noexcept
+	{
+		m_read.store( m_write.load( std::memory_order_acquire ), std::memory_order_release );
+	}
+
 	/*! Model thread: copies up to \a max waiting events into \a out WITHOUT
 	 *  consuming them, oldest first, and returns how many it copied. Safe for
 	 *  the consumer to call: the producer only ever writes at the write index,
@@ -247,6 +262,21 @@ public:
 
 	std::uint64_t recorded() const noexcept { return m_recorded.load( std::memory_order_relaxed ); }
 	std::uint64_t dropped() const noexcept { return m_dropped.load( std::memory_order_relaxed ); }
+
+	/*! True when every atomic push() touches on the audio thread is lock-free
+	 *  on this target, so recording - or dropping - an event never takes the
+	 *  hidden lock a non-lock-free std::atomic (64-bit on some 32-bit targets)
+	 *  would use. Read off the members' own types, so a later type change is
+	 *  caught too; the static_assert below the class makes it a build error. */
+	static constexpr bool audioPathIsLockFree() noexcept
+	{
+		return decltype( m_read )::is_always_lock_free
+			&& decltype( m_write )::is_always_lock_free
+			&& decltype( m_recorded )::is_always_lock_free
+			&& decltype( m_dropped )::is_always_lock_free
+			&& decltype( m_armed )::is_always_lock_free
+			&& decltype( m_producerInFlight )::is_always_lock_free;
+	}
 
 private:
 	static constexpr std::size_t storageSize = Capacity + 1;
@@ -325,6 +355,9 @@ private:
 	std::atomic<void ( * )()> m_testWaitHook{ nullptr };
 #endif
 };
+
+static_assert( SessionArrangementRecorder::audioPathIsLockFree(),
+	"SessionArrangementRecorder::push() runs on the audio thread, so its atomics must be lock-free" );
 
 } // namespace lmms
 

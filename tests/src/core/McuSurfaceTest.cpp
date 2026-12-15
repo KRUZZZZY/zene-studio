@@ -29,11 +29,18 @@
 
 #include <QtTest>
 
+#include <QScopeGuard>
+#include <QTemporaryDir>
+
+#include "AudioEngine.h"
 #include "AutomatableModel.h"
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "McuProtocol.h"
 #include "McuSurface.h"
+#include "MultiTrackRecorder.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackMixModels.h"
@@ -100,6 +107,37 @@ private slots:
 		QCOMPARE(motor.type(), MidiPitchBend);
 		QCOMPARE(static_cast<int>(motor.channel()), mcu::MasterStrip);
 		QCOMPARE(static_cast<int>(motor.pitchBend()), 100);
+	}
+
+	/*! Cluster new-p8-150: an LED request for a kind that is not a button has no event. Kind::None and
+	 *  Kind::Fader used to encode as note 0 - strip 0's record LED - so a caller asking for an LED the
+	 *  surface does not have lit (or blanked) another button instead of being refused. */
+	void aKindWithoutAButtonHasNoLed()
+	{
+		const mcu::Kind withoutButton[] = {mcu::Kind::None, mcu::Kind::Fader, mcu::Kind::FaderTouch,
+			mcu::Kind::VPot, mcu::Kind::Jog};
+		for (const mcu::Kind kind : withoutButton)
+		{
+			for (const bool lit : {true, false})
+			{
+				const MidiEvent event = mcu::ledEvent(kind, 0, lit);
+				QVERIFY2(event.type() != MidiNoteOn, qPrintable(QStringLiteral("kind %1 with lit=%2 encoded note %3 "
+					"instead of no event").arg(static_cast<int>(kind)).arg(lit).arg(event.key())));
+				QCOMPARE(static_cast<int>(event.key()), -1);
+			}
+		}
+	}
+
+	//! The notes the buttons already had stay where they were: the refusal above moves no LED.
+	void theButtonsKeepTheirLedNotes()
+	{
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Rec, 0, true).key(), 0);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Select, 7, true).key(), 31);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::VPotPush, 2, true).key(), 34);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Mute, 9, true).key(), 23);  // the strip still clamps into 0..7
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Record, -1, true).key(), 95);
+		QCOMPARE(mcu::ledEvent(mcu::Kind::Record, 3, true).key(), 95);  // a global button ignores the strip
+		QCOMPARE(static_cast<int>(mcu::ledEvent(mcu::Kind::Rec, 0, false).velocity()), 0);
 	}
 
 	void aSurfaceDrivesTheSongsTracks()
@@ -186,6 +224,56 @@ private slots:
 		qDeleteAll(made);
 	}
 
+	/*! Cluster new-p18-52: a track deletion leaves the bank past the end of the track list, and the
+	 *  strips show the bank clamped to the tracks that are left. A channel press has to move from the
+	 *  bank they show: computed from the raw bank the first press clamps straight back onto itself and
+	 *  visibly does nothing. */
+	void bankButtonsMoveFromTheBankTheStripsShow()
+	{
+		Song* song = Engine::getSong();
+		QList<Track*> made;
+		for (int i = 0; i < 10; ++i) { made.append(Track::create(Track::Type::Instrument, song)); }
+		QCOMPARE(static_cast<int>(song->tracks().size()), 10);
+		McuSurface* surface = McuSurface::connect(QString(), QString());
+		QVERIFY(surface != nullptr);
+		const auto drop = qScopeGuard([&made] { McuSurface::disconnect(); qDeleteAll(made); made.clear(); });
+		surface->setBank(9);
+		QCOMPARE(surface->bank(), 9);
+		for (int i = 0; i < 8; ++i) { delete made.takeLast(); }
+		QCOMPARE(static_cast<int>(song->tracks().size()), 2);
+		QCOMPARE(surface->bank(), 1);  // what the strips show
+		QCOMPARE(surface->stripTrack(0), made.at(1));
+
+		surface->apply({mcu::Kind::ChannelLeft, -1, 0, true});
+		QCOMPARE(surface->bank(), 0);  // one track back, not clamped onto the bank it was already on
+		QCOMPARE(surface->stripTrack(0), made.at(0));
+
+		// The end of the track list still stops the page: two presses cannot walk past the last track.
+		surface->apply({mcu::Kind::ChannelRight, -1, 0, true});
+		surface->apply({mcu::Kind::ChannelRight, -1, 0, true});
+		QCOMPARE(surface->bank(), 1);
+	}
+
+	/*! Cluster new-p18-52, the page buttons' half: BankLeft is a page of eight tracks back from the
+	 *  bank the strips show, not from a bank the deleted tracks left behind. */
+	void bankPageButtonsMoveFromTheBankTheStripsShow()
+	{
+		Song* song = Engine::getSong();
+		QList<Track*> made;
+		for (int i = 0; i < 20; ++i) { made.append(Track::create(Track::Type::Instrument, song)); }
+		QCOMPARE(static_cast<int>(song->tracks().size()), 20);
+		McuSurface* surface = McuSurface::connect(QString(), QString());
+		QVERIFY(surface != nullptr);
+		const auto drop = qScopeGuard([&made] { McuSurface::disconnect(); qDeleteAll(made); made.clear(); });
+		surface->setBank(19);
+		QCOMPARE(surface->bank(), 19);
+		for (int i = 0; i < 10; ++i) { delete made.takeLast(); }
+		QCOMPARE(surface->bank(), 9);
+		surface->apply({mcu::Kind::BankLeft, -1, 0, true});
+		QCOMPARE(surface->bank(), 1);  // nine minus one page of eight
+		QCOMPARE(surface->stripTrack(0), made.at(1));
+	}
+
 	void invalidFaderTouchDoesNotCorruptTheBank()
 	{
 		McuSurface* surface = McuSurface::connect(QString(), QString());
@@ -235,6 +323,67 @@ private slots:
 		QCOMPARE(afterBankRight, mcu::Strips);
 		QCOMPARE(afterBankLeft, 0);
 		QCOMPARE(afterChannelRight, 9);
+	}
+
+	/*! Cluster 4736: the surface's REC button follows the TRACK, not the row it stands on. A track
+	 *  that moved onto another track's armed row must not claim (and therefore stop, un-arm or
+	 *  re-arm) that capture, and the track whose row moved must still stop its OWN capture. The
+	 *  surface asks the same query the window's arm button does. */
+	void recFollowsTheTrackWhenAnotherTrackMovesOntoItsRow()
+	{
+		QTemporaryDir takes;
+		QVERIFY(takes.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] { ConfigManager::inst()->setWorkingDir(previous); });
+		ConfigManager::inst()->setWorkingDir(takes.path());
+		Song* song = Engine::getSong();
+		QList<Track*> made;
+		for (int i = 0; i < 2; ++i) { made.append(Track::create(Track::Type::Instrument, song)); }
+		const auto dropTracks = qScopeGuard([&made] { qDeleteAll(made); made.clear(); });
+		McuSurface* surface = McuSurface::connect(QString(), QString());
+		QVERIFY(surface != nullptr);
+		const auto disconnect = qScopeGuard([] { McuSurface::disconnect(); });
+		MultiTrackRecorder& recorder = Engine::audioEngine()->recorder();
+		const auto stopCaptures = qScopeGuard([&recorder] { recorder.disarmAll(); });
+
+		Track* mover = made.at(0);
+		Track* owner = made.at(1);
+		const auto rowOf = [song](const Track* track) {
+			const TrackContainer::TrackList& list = song->tracks();
+			return static_cast<int>(std::find(list.begin(), list.end(), track) - list.begin());
+		};
+		QCOMPARE(rowOf(owner), rowOf(mover) + 1);
+		const ControlResult armed = ControlRegistry::instance()->invoke(QStringLiteral("track.set_arm"),
+			{{QStringLiteral("track"), control::trackIdOf(owner)}, {QStringLiteral("armed"), true}});
+		QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
+		const int route = armed.result.value(QStringLiteral("route")).toInt();
+		QVERIFY(route >= 0 && route < recorder.trackCount());
+		QVERIFY(recorder.track(route).isArmed());
+
+		// The track above moves onto the armed row; the armed track sits one row lower.
+		const ControlResult moved = ControlRegistry::instance()->invoke(QStringLiteral("track.move"),
+			{{QStringLiteral("track"), control::trackIdOf(mover)}, {QStringLiteral("index"), route}});
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(rowOf(mover), route);
+		QCOMPARE(rowOf(owner), route - 1);
+		QVERIFY(recorder.track(route).isArmed());
+
+		int moverStrip = -1;
+		int ownerStrip = -1;
+		for (int strip = 0; strip < mcu::Strips; ++strip)
+		{
+			if (surface->stripTrack(strip) == mover) { moverStrip = strip; }
+			if (surface->stripTrack(strip) == owner) { ownerStrip = strip; }
+		}
+		QVERIFY(moverStrip >= 0 && ownerStrip >= 0);
+
+		// The row is not the mover's capture: its REC press must neither stop nor re-arm it.
+		surface->apply({mcu::Kind::Rec, moverStrip, 0, true});
+		QVERIFY2(recorder.track(route).isArmed(), "the mover's REC press stopped another track's capture");
+
+		// The owner's row moved, but the capture is still its own: REC stops it.
+		surface->apply({mcu::Kind::Rec, ownerStrip, 0, true});
+		QVERIFY2(!recorder.track(route).isArmed(),
+			"the surface read the owner's new row and never stopped its capture");
 	}
 };
 

@@ -34,6 +34,7 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -41,6 +42,7 @@
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSize>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -114,6 +116,35 @@ QPlainTextEdit* editorOf(LivecodePanel& panel)
 		if (edit->objectName() == QLatin1String("livecode_source")) { return edit; }
 	}
 	return nullptr;
+}
+
+//! Render the panel - its editor, hook and budget as they stand after the driven click - with the
+//! product's own window.screenshot, into the directory a proof run names in
+//! ZENE_LIVECODE_SHOT_DIR. No directory, no capture (the assertions do not depend on it). The
+//! offscreen platform keeps no active-window bookkeeping of its own, so when the command renders
+//! another window the panel's own grab() captures it instead. False only when a requested capture
+//! could not be written to that directory.
+bool capturePanel(LivecodePanel& panel, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_LIVECODE_SHOT_DIR");
+	if (dir.isEmpty()) { return true; }
+	QDir().mkpath(dir);
+	const QString path = dir + QLatin1Char('/') + name + QStringLiteral(".png");
+	panel.show();
+	panel.raise();
+	panel.activateWindow();
+	QCoreApplication::processEvents();
+	const ControlResult taken = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+	const QSize shot(taken.result.value(QStringLiteral("width")).toInt(),
+		taken.result.value(QStringLiteral("height")).toInt());
+	if (taken.ok && shot == panel.size())
+	{
+		qInfo() << "window.screenshot of the live-code panel:" << path;
+		return true;
+	}
+	qInfo() << "the panel's own grab() (window.screenshot did not reach it):" << path;
+	return panel.grab().save(path, "PNG");
 }
 
 } // namespace
@@ -324,6 +355,60 @@ private slots:
 		// The undo restored the DEFINITION; the fire counter is runtime history and is not rewound.
 		QVERIFY(scheduleEntry(QStringLiteral("lc-panel-c")).value(QStringLiteral("fires")).toInt() >= firesBefore);
 		QCOMPARE(panel.source(), QStringLiteral("return 'draft-1'\n"));
+	}
+
+	//! Undo reloads the DEFINITION, not only the text (cluster new-p21-224): a replacement whose
+	//! source happens to be the same text but whose hook and budget differ restores those two
+	//! controls too, so the next Schedule sends the definition the clock actually holds.
+	void anUndoOfTheSameSourceStillRestoresHookAndBudget()
+	{
+		LivecodePanel panel;
+		const QString id = QStringLiteral("lc-panel-same-source");
+		const QString source = QStringLiteral("zene.log():info('same text')\n");
+		panel.setScheduleId(id);
+		panel.setHook(QStringLiteral("beat"));
+		panel.setBudget(9000);
+		panel.setSource(source);
+		QTest::mouseClick(buttonFor(panel, "livecode.schedule"), Qt::LeftButton);
+		QVERIFY2(panel.statusText().contains(QStringLiteral("Scheduled")), qPrintable(panel.statusText()));
+
+		// Replace in place with the SAME text: only the hook and the budget move.
+		panel.setHook(QStringLiteral("bar"));
+		panel.setBudget(0);
+		QTest::mouseClick(buttonFor(panel, "livecode.schedule"), Qt::LeftButton);
+		const QJsonObject replaced = scheduleState(id);
+		QCOMPARE(replaced.value(QStringLiteral("source")).toString(), source);
+		QCOMPARE(replaced.value(QStringLiteral("hook")).toString(), QStringLiteral("bar"));
+		QCOMPARE(replaced.value(QStringLiteral("budget")).toInt(), 0);
+
+		QPushButton* undoButton = buttonFor(panel, "control.undo");
+		QVERIFY(undoButton != nullptr);
+		// The panel as the replacement left it (hook bar, budget 0), then the state one click of
+		// its own Undo leaves: the two captures are the same widgets, before and after.
+		const bool beforeCaptured = capturePanel(panel, QStringLiteral("livecode-before-undo"));
+		QTest::mouseClick(undoButton, Qt::LeftButton);
+		const QJsonObject restored = scheduleState(id);
+		QComboBox* hook = panel.findChild<QComboBox*>(QStringLiteral("livecode_hook"));
+		QVERIFY(hook != nullptr);
+		QSpinBox* budget = panel.findChild<QSpinBox*>(QStringLiteral("livecode_budget"));
+		QVERIFY(budget != nullptr);
+		const QString hookShown = hook->currentData().toString();
+		const int budgetShown = budget->value();
+		const QString textShown = panel.source();
+		const bool captured = capturePanel(panel, QStringLiteral("livecode-undo-same-source"));
+		// Leave the process-wide clock as the next case expects it, red or green.
+		run(QStringLiteral("livecode.unschedule"), {{QStringLiteral("id"), id}});
+
+		QCOMPARE(restored.value(QStringLiteral("source")).toString(), source);
+		QCOMPARE(restored.value(QStringLiteral("hook")).toString(), QStringLiteral("beat"));
+		QCOMPARE(restored.value(QStringLiteral("budget")).toInt(), 9000);
+		QVERIFY2(hookShown == QStringLiteral("beat"),
+			qPrintable(QStringLiteral("the panel shows hook '%1', the clock holds 'beat'").arg(hookShown)));
+		QVERIFY2(budgetShown == 9000,
+			qPrintable(QStringLiteral("the panel shows budget %1, the clock holds 9000").arg(budgetShown)));
+		QCOMPARE(textShown, source);
+		QVERIFY2(beforeCaptured, "the panel capture before the undo could not be written");
+		QVERIFY2(captured, "the panel capture after the undo could not be written");
 	}
 
 	//! Load Source puts an agent-made schedule into the editor: the panel reads the text back

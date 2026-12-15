@@ -34,7 +34,9 @@
 
 #include <QtTest>
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFrame>
 #include <QJsonArray>
 #include <QMenu>
@@ -42,12 +44,24 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QJsonDocument>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTabWidget>
+#include <QTextBlock>
+#include <QTextBrowser>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QToolButton>
 #include <QTreeWidget>
 
+#include "lmmsconfig.h"
 #include "Appearance.h"
 #include "CommandMetadata.h"
 #include "ConfigManager.h"
@@ -59,6 +73,11 @@
 #include "GuiTestApplication.h"
 #include "HelpCenter.h"
 #include "HelpTasks.h"
+#ifdef ZENE_TELEMETRY_ENABLED
+#include "Telemetry.h"
+#include "TelemetryConsentDialog.h"
+#include "UnattendedRun.h"
+#endif
 #include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "Shell.h"
@@ -78,6 +97,10 @@ private slots:
 		guitest::startGui(m_dir);
 		QVERIFY(getGUI() != nullptr && getGUI()->mainWindow() != nullptr);
 		ControlRegistry::setReady(true);
+		// This file's captures: $QWEN_CAPTURE_DIR when the harness sets one, the throwaway home otherwise.
+		m_captureDir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (m_captureDir.isEmpty()) { m_captureDir = m_dir.filePath(QStringLiteral("capture")); }
+		QVERIFY2(QDir().mkpath(m_captureDir), qPrintable(m_captureDir));
 	}
 
 	void cleanupTestCase()
@@ -223,6 +246,39 @@ private slots:
 		centre->close();
 	}
 
+	//! gui-1202: the Access topic names the route by the words the release note, README and the
+	//! help centre give it - "accessibility feedback" - and that text is the anchor to the
+	//! accessibility report form, so the manual's Find reaches the form the driver looked for
+	//! (findInManual is what the find field's Enter runs, src/gui/HelpCenter.cpp:165).
+	void theAccessTopicLinksTheAccessibilityFeedbackForm()
+	{
+		HelpCenter* centre = HelpCenter::showHelp(QStringLiteral("access"), false);
+		QVERIFY(centre != nullptr);
+		QVERIFY2(centre->findInManual(QStringLiteral("accessibility feedback")),
+			"the manual's Find does not reach 'accessibility feedback' in the Access topic");
+		centre->close();
+		QFile manual(ConfigManager::inst()->dataDir() + QStringLiteral("manual/index.html"));
+		QVERIFY(manual.open(QIODevice::ReadOnly));
+		QTextDocument page;
+		page.setHtml(QString::fromUtf8(manual.readAll()));
+		const QString url = QStringLiteral("https://github.com/KRUZZZZY/zene-studio/issues/new?template=accessibility-report.yml");
+		bool paragraphSeen = false;
+		bool linkSeen = false;
+		for (QTextBlock block = page.begin(); block.isValid(); block = block.next())
+		{
+			if (!block.text().contains(QStringLiteral("Reporting an accessibility blocker"))) { continue; }
+			paragraphSeen = true;
+			for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+			{
+				const QTextFragment piece = it.fragment();
+				if (!piece.text().contains(QStringLiteral("accessibility feedback"))) { continue; }
+				linkSeen = piece.charFormat().isAnchor() && piece.charFormat().anchorHref() == url;
+			}
+		}
+		QVERIFY2(paragraphSeen, "the manual has no 'Reporting an accessibility blocker' paragraph");
+		QVERIFY2(linkSeen, "the accessibility feedback form is not a link to the accessibility report form");
+	}
+
 	//! Q050-323: the manual has a searchable task-indexed quick start, each task links to its
 	//! area reference and to registered commands and installed tours, and Find reaches them.
 	void theQuickStartIsSearchableAndReachesEveryArea()
@@ -262,6 +318,62 @@ private slots:
 				qPrintable(topic));
 		}
 		centre->close();
+	}
+
+	//! gui-1202: Q050-323 asks each quick-start task to link the installed tour where one exists, and the sweep
+	//! found "Make a first beat"'s tour instruction shown as plain text. Each tour a quick-start guide names is an
+	//! anchor to "tour:<name>" naming an installed tour, and a click on the first-beat one in the real manual starts
+	//! that tour over the window (the manual steps out of its way). The captures show the link and the tour it left.
+	void theQuickStartToursAreLinksThatStartTheirTour()
+	{
+		QVERIFY2(everyQuickStartTourIsLinked(), "a quick-start tour mention is plain text, not a tour: link");
+		HelpCenter* centre = HelpCenter::showHelp(QStringLiteral("quickstart"), false);
+		QVERIFY(centre != nullptr);
+		QTextBrowser* manual = manualBrowser(*centre);
+		QVERIFY2(manual != nullptr, "the Help window has no manual tab");
+		QCoreApplication::processEvents();
+		QVERIFY2(anInternalLinkStillMovesTheManual(manual), "a section link in the manual no longer moves it");
+		const QPoint link = linkPoint(manual, QStringLiteral("Your first beat"), QStringLiteral("tour:first-beat"));
+		QVERIFY2(link != QPoint(-1, -1), "the manual's 'Your first beat' tour link is not clickable");
+		QVERIFY2(capture(*centre, QStringLiteral("manual-quickstart-tour-link.png"), true), qPrintable(m_captureDir));
+		getGUI()->mainWindow()->show();
+		QTest::mouseClick(manual->viewport(), Qt::LeftButton, Qt::NoModifier, link);
+		GuidedTour* tour = getGUI()->mainWindow()->findChild<GuidedTour*>(QStringLiteral("guidedTour"));
+		QVERIFY2(tour != nullptr && tour->isVisible(), "clicking the manual's first-beat link started no tour");
+		QCOMPARE(tour->step(), 0);
+		QVERIFY2(!centre->isVisible(), "the manual stayed in front of the tour it started");
+		QVERIFY2(capture(*getGUI()->mainWindow(), QStringLiteral("manual-tour-started.png"), false), qPrintable(m_captureDir));
+		delete tour;
+		getGUI()->mainWindow()->hide();
+	}
+
+	//! gui-1129: the UMP paragraph shows the MIDI input support document as a link, as the
+	//! accessibility paragraph does - the path is the anchor's own text and the anchor names the
+	//! document in the repository, so the manual renders it as a link rather than bare words.
+	void theMidiInputSupportDocumentIsALink()
+	{
+		QFile manual(ConfigManager::inst()->dataDir() + QStringLiteral("manual/index.html"));
+		QVERIFY(manual.open(QIODevice::ReadOnly));
+		QTextDocument page;
+		page.setHtml(QString::fromUtf8(manual.readAll()));
+		const QString path = QStringLiteral("docs/MIDI-INPUT-SUPPORT.md");
+		const QString url = QStringLiteral("https://github.com/KRUZZZZY/zene-studio/blob/main/") + path;
+		bool paragraphSeen = false;
+		bool linkSeen = false;
+		for (QTextBlock block = page.begin(); block.isValid(); block = block.next())
+		{
+			if (!block.text().contains(QStringLiteral("MIDI 2.0 and UMP input."))) { continue; }
+			paragraphSeen = true;
+			for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+			{
+				const QTextFragment piece = it.fragment();
+				if (!piece.text().contains(path)) { continue; }
+				linkSeen = piece.charFormat().isAnchor() && piece.charFormat().anchorHref() == url;
+			}
+		}
+		QVERIFY2(paragraphSeen, "the manual has no 'MIDI 2.0 and UMP input.' paragraph");
+		QVERIFY2(linkSeen, qPrintable(QStringLiteral("the manual shows %1 as text, not a link to %2").arg(path, url)));
+		QVERIFY2(QFile::exists(QStringLiteral("../../") + path), qPrintable(path));  // the link is not dead
 	}
 
 	//! Q050-159: one manual section and one tour step compare patterns, clips and launcher
@@ -528,6 +640,85 @@ private slots:
 		QVERIFY2(shellWindow->findChild<HelpCenter*>() == nullptr, "the refused command opened a Help window anyway");
 	}
 
+#ifdef ZENE_TELEMETRY_ENABLED
+	//! gui-1211: a visible --control-socket session is agent-driven but a person
+	//! clicked here. The registry already refuses socket callers via
+	//! `requires: human`; the direct Help-menu path must still open the screen.
+	void theTelemetryConsentScreenOpensInAnAgentInstanceOnADisplay()
+	{
+		MainWindow* shellWindow = getGUI()->mainWindow();
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		const bool display = registry->isDisplayAvailable();
+		const bool agent = isAgentInstance();
+		Telemetry::saveConsent(TelemetryConsent{});
+		registry->setHeadless(true);  // an agent instance ...
+		registry->setDisplayAvailable(true);  // ... on a platform with a display
+		setAgentInstance(true);
+		QAction* telemetry = lmms::test::menuAction(shellWindow->menuBar()->actions().last()->menu(),
+			{QStringLiteral("Telemetry - what we send...")});
+		QVERIFY2(telemetry != nullptr, "the Help menu has no Telemetry action");
+		QVERIFY(registry->command(QStringLiteral("telemetry.consent")) != nullptr);
+		closeConsentTimers(telemetry);
+		telemetry->trigger();
+		registry->setHeadless(headless);
+		registry->setDisplayAvailable(display);
+		setAgentInstance(agent);
+		QVERIFY2(m_consentSeen, "the Telemetry menu item opened no consent screen");
+		QVERIFY2(m_consentOff, "the consent screen does not show off by default");
+		QDialog* dialog = consentDialog();
+		QVERIFY2(dialog == nullptr, "the consent screen stayed open after Close");
+		QVERIFY2(QFileInfo(m_captureDir + QStringLiteral("/telemetry-consent-off.png")).size() > 0,
+			"no screenshot of the consent screen was captured");
+		const ControlResult refused = registry->invoke(QStringLiteral("telemetry.consent"));
+		QVERIFY(!refused.ok);
+		QCOMPARE(refused.errorKind, ControlErrorKind::Requires);
+	}
+
+	void theTelemetryConsentStaysRefusedWithoutADisplay()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		const bool display = registry->isDisplayAvailable();
+		const bool agent = isAgentInstance();
+		registry->setHeadless(true);
+		registry->setDisplayAvailable(false);  // no display at all
+		setAgentInstance(true);
+		const ControlResult refused = openTelemetryConsentScreen();
+		registry->setHeadless(headless);
+		registry->setDisplayAvailable(display);
+		setAgentInstance(agent);
+		QVERIFY(!refused.ok);
+		QCOMPARE(refused.errorKind, ControlErrorKind::Requires);
+		QVERIFY2(consentDialog() == nullptr, "a displayless run opened the consent screen");
+	}
+
+	//! gui-1211: on a display-less run the Help entry refuses visibly (status bar),
+	//! as dispatchShellCommand does, instead of closing the menu on nothing.
+	void theRefusedTelemetryMenuItemSaysSoOnTheStatusBar()
+	{
+		MainWindow* shellWindow = getGUI()->mainWindow();
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		const bool display = registry->isDisplayAvailable();
+		const bool agent = isAgentInstance();
+		QAction* telemetry = lmms::test::menuAction(shellWindow->menuBar()->actions().last()->menu(),
+			{QStringLiteral("Telemetry - what we send...")});
+		QVERIFY2(telemetry != nullptr, "the Help menu has no Telemetry action");
+		shellWindow->statusBar()->clearMessage();
+		registry->setHeadless(true);
+		registry->setDisplayAvailable(false);  // no display at all
+		setAgentInstance(true);
+		telemetry->trigger();
+		registry->setHeadless(headless);
+		registry->setDisplayAvailable(display);
+		setAgentInstance(agent);
+		QVERIFY2(shellWindow->statusBar()->currentMessage().contains(QStringLiteral("telemetry.consent")),
+			qPrintable(shellWindow->statusBar()->currentMessage()));
+		QVERIFY2(consentDialog() == nullptr, "a displayless run opened the consent screen");
+	}
+#endif
+
 	void appearanceIsStoredWhereMainReadsIt()
 	{
 		const ControlResult set = ControlRegistry::instance()->invoke(QStringLiteral("window.appearance"),
@@ -605,7 +796,186 @@ private slots:
 	}
 
 private:
+	//! Every anchor reference in @a page, in document order: the manual as the browser renders it.
+	QStringList anchorsOf(const QTextDocument& page)
+	{
+		QStringList hrefs;
+		for (QTextBlock block = page.begin(); block.isValid(); block = block.next())
+		{
+			for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+			{
+				const QTextFragment piece = it.fragment();
+				if (piece.isValid() && piece.charFormat().isAnchor()) { hrefs << piece.charFormat().anchorHref(); }
+			}
+		}
+		return hrefs;
+	}
+
+	//! Whether every tour the quick-start guides name (first-beat, recording, mixing) is linked, and every
+	//! "tour:" link starts a tour the program installs - a link that starts nothing would be a dead link.
+	bool everyQuickStartTourIsLinked()
+	{
+		QFile manual(ConfigManager::inst()->dataDir() + QStringLiteral("manual/index.html"));
+		if (!manual.open(QIODevice::ReadOnly)) { return false; }
+		QTextDocument page;
+		page.setHtml(QString::fromUtf8(manual.readAll()));
+		const QStringList anchors = anchorsOf(page);
+		QStringList installed;
+		for (const QJsonValue& tour : GuidedTour::tours())
+		{
+			installed << tour.toObject().value(QStringLiteral("name")).toString();
+		}
+		for (const QString& name : {QStringLiteral("first-beat"), QStringLiteral("recording"), QStringLiteral("mixing")})
+		{
+			const QString href = QStringLiteral("tour:") + name;
+			const bool linked = installed.contains(name) && anchors.contains(href);
+			if (!linked) { qInfo().noquote() << "the quick start does not link" << href; }
+			if (!linked) { return false; }
+		}
+		for (const QString& href : anchors)
+		{
+			if (href.startsWith(QStringLiteral("tour:")) && !installed.contains(href.mid(5))) { return false; }
+		}
+		return true;
+	}
+
+#ifdef ZENE_TELEMETRY_ENABLED
+	//! The consent dialog among the process's top-level windows, or nullptr. The
+	//! dialog carries no Q_OBJECT, so the match is by type-to-dialog and title.
+	QDialog* consentDialog()
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* dialog = qobject_cast<QDialog*>(widget);
+			if (dialog != nullptr && dialog->windowTitle() == QStringLiteral("Telemetry - what we send"))
+			{
+				return dialog;
+			}
+		}
+		return nullptr;
+	}
+
+	//! A checkbox of the consent screen by the start of its text, or nullptr.
+	QCheckBox* consentBox(QDialog* dialog, const QString& start) const
+	{
+		for (QCheckBox* box : dialog->findChildren<QCheckBox*>())
+		{
+			if (box->text().startsWith(start)) { return box; }
+		}
+		return nullptr;
+	}
+
+	//! The consent screen shows off by default and previews the payload as JSON.
+	bool confirmConsentOff(QDialog* dialog) const
+	{
+		QCheckBox* master = consentBox(dialog, QStringLiteral("Send anonymous"));
+		QCheckBox* hardware = consentBox(dialog, QStringLiteral("Hardware"));
+		if (master == nullptr || hardware == nullptr) { return false; }
+		if (master->isChecked() || hardware->isChecked()) { return false; }
+		auto* preview = dialog->findChild<QPlainTextEdit*>();
+		return preview != nullptr && preview->isReadOnly()
+			&& !QJsonDocument::fromJson(preview->toPlainText().toUtf8()).isNull();
+	}
+
+	//! Pre-schedule the close of the modal consent screen @a telemetry opens, so the
+	//! trigger returns: the single-shot fires inside exec()'s nested loop (the
+	//! TelemetryConsentDialogTest pattern), no sleeps or races. While the screen
+	//! is still up its off-state and payload preview are read and the screenshot
+	//! taken; the dialog itself is destroyed when exec() returns, so only the
+	//! observed results are kept.
+	void closeConsentTimers(QAction* telemetry)
+	{
+		m_consentSeen = false;
+		QTimer::singleShot(0, telemetry, [this] {
+			if (QDialog* dialog = consentDialog()) { recordConsent(dialog); }
+		});
+		QTimer::singleShot(0, telemetry, [this] {
+			QDialog* dialog = consentDialog();
+			if (dialog != nullptr)
+			{
+				recordConsent(dialog);
+				capture(*dialog, QStringLiteral("telemetry-consent-off.png"), true);
+				closeConsent(dialog);
+			}
+		});
+	}
+
+	//! Remember what the consent screen shows right now: whether it was seen at
+	//! all, and whether it shows off by default with a JSON payload preview.
+	void recordConsent(QDialog* dialog)
+	{
+		m_consentSeen = true;
+		m_consentOff = confirmConsentOff(dialog);
+	}
+
+	//! Close the consent screen without saving (its Close button).
+	void closeConsent(QDialog* dialog)
+	{
+		auto* buttons = dialog->findChild<QDialogButtonBox*>();
+		QPushButton* close = buttons != nullptr ? buttons->button(QDialogButtonBox::Close) : nullptr;
+		if (close != nullptr) { close->click(); }
+		else { dialog->close(); }
+	}
+#endif
+
+	//! The manual tab's browser (@c HelpCenter holds the manual and the command reference).
+	QTextBrowser* manualBrowser(HelpCenter& centre)
+	{
+		for (QTextBrowser* browser : centre.findChildren<QTextBrowser*>())
+		{
+			if (browser->accessibleName() == HelpCenter::tr("Manual")) { return browser; }
+		}
+		return nullptr;
+	}
+
+	//! Where @a manual draws the anchor reading @a text with reference @a href, in its viewport's coordinates and
+	//! scrolled into view; (-1, -1) when the document has no such anchor there.
+	QPoint linkPoint(QTextBrowser* manual, const QString& text, const QString& href)
+	{
+		QTextCursor found = manual->document()->find(text);
+		if (found.isNull()) { return {-1, -1}; }
+		found.setPosition(found.selectionStart() + 2);  // inside the anchor's own text
+		const QTextCharFormat format = found.charFormat();
+		if (!format.isAnchor() || format.anchorHref() != href) { return {-1, -1}; }
+		manual->setTextCursor(found);
+		manual->ensureCursorVisible();
+		const QPoint point = manual->cursorRect(found).center();
+		return manual->viewport()->rect().contains(point) ? point : QPoint(-1, -1);
+	}
+
+	//! The manual's own section links still move it (the help centre follows them now, no longer QTextBrowser's
+	//! automatic navigation): the nav's "Access" link, clicked, scrolls down to the Access section.
+	bool anInternalLinkStillMovesTheManual(QTextBrowser* manual)
+	{
+		manual->verticalScrollBar()->setValue(0);
+		const QPoint nav = linkPoint(manual, QStringLiteral("Access"), QStringLiteral("#access"));
+		if (nav == QPoint(-1, -1)) { return false; }
+		const int top = manual->verticalScrollBar()->value();
+		QTest::mouseClick(manual->viewport(), Qt::LeftButton, Qt::NoModifier, nav);
+		return manual->verticalScrollBar()->value() > top;
+	}
+
+	//! Render @a target with the product's own window.screenshot command (its "active" form for a dialog), or with
+	//! its grab() when the platform reports no active window, into the capture folder; false when no PNG was written.
+	bool capture(QWidget& target, const QString& file, bool active)
+	{
+		const QString path = m_captureDir + QLatin1Char('/') + file;
+		target.raise();
+		target.activateWindow();
+		QCoreApplication::processEvents();
+		QJsonObject args{{QStringLiteral("path"), path}};
+		if (active) { args.insert(QStringLiteral("window"), QStringLiteral("active")); }
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"), args);
+		const bool byCommand = taken.ok && (!active || QApplication::activeWindow() == &target);
+		if (!byCommand && !target.grab().save(path, "PNG")) { return false; }
+		qInfo().noquote() << "captured" << path << (byCommand ? "with window.screenshot" : "with QWidget::grab()");
+		return QFileInfo(path).size() > 0;
+	}
+
 	QTemporaryDir m_dir;
+	QString m_captureDir;
+	bool m_consentSeen = false;
+	bool m_consentOff = false;
 };
 
 QTEST_MAIN(HelpAccessTest)

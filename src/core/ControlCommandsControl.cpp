@@ -31,6 +31,8 @@
 #include "AudioEngine.h"
 #include "AudioEngineWorkerThread.h"
 
+#include "ControlNoteRecord.h"
+#include "ControlHistoryWalk.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlStructuralSupport.h"
@@ -234,7 +236,7 @@ void registerTransactionsCommand(ControlRegistry& registry)
 	cmd.description = QStringLiteral("The transactions recorded for mutating commands (SPEC A16 "
 		"hook), each with the contract table's class and the serialised size of the record, "
 		"plus the bounds they are kept within (cap_records/cap_bytes, retained_bytes, "
-		"evicted, capped).");
+		"evicted, capped, refused).");
 	cmd.requiresEngine = false;
 	cmd.argsSchema = objectSchema();
 	cmd.resultSchema = objectSchema({
@@ -245,6 +247,9 @@ void registerTransactionsCommand(ControlRegistry& registry)
 		{QStringLiteral("cap_bytes"), integerProperty()},
 		{QStringLiteral("evicted"), integerProperty()},
 		{QStringLiteral("capped"), booleanProperty()},
+		// Records a bound could not make fit at all and therefore did not retain
+		// (cluster 5020): the cap is a cap, not a target.
+		{QStringLiteral("refused"), integerProperty()},
 	});
 	cmd.handler = [&registry](const QJsonObject&) {
 		return ControlResult::success(registry.transactionsReport());
@@ -453,10 +458,17 @@ ControlResult undoRecordedJournalStep(const ControlRegistry::Transaction& record
  *  3. otherwise undo it - by dispatching the recorded inverse command when the
  *     inverse is a command (a file revision, say), else by unwinding the
  *     engine's own ProjectJournal, which the GUI's Ctrl+Z drives too.
+ *
+ * @a skipNewestRecords is how many of the newest records to pass over: 0 for
+ * control.undo, which means "the last command", and a walk's own depth when
+ * control.history_jump has named a row to reach (ControlHistoryWalk.h). Iterating
+ * control.undo cannot express that, because an inverse command's run records itself
+ * and the next call would reverse it instead of going deeper.
  */
-ControlResult undoLastCommand(ControlRegistry& registry)
+ControlResult undoLastCommand(ControlRegistry& registry, int skipNewestRecords = 0)
 {
-	const ControlRegistry::Transaction* top = registry.lastTransaction();
+	endAllRecordTakes();  // a take's checkpoint must not be undone under it (ControlNoteRecord.h)
+	const ControlRegistry::Transaction* top = registry.transactionBelow(skipNewestRecords);
 	if (top == nullptr)
 	{
 		return undoThroughJournal(QString());
@@ -567,6 +579,7 @@ void registerRedoCommand(ControlRegistry& registry)
 		auto* journal = Engine::projectJournal();
 		bool redone = false;
 		QString declined;
+		endAllRecordTakes();  // as control.undo: a redo must not land inside an open take
 		clearStructuralRestoreFailure();  // as control.undo: only THIS step's failure is reported
 		clearActionRestoreFailure();
 		if (journal != nullptr && journal->canRedo())
@@ -618,6 +631,16 @@ void registerQuitCommand(ControlRegistry& registry)
 }
 
 } // namespace
+
+namespace control
+{
+
+ControlResult undoRecordStep(ControlRegistry& registry, int skipNewestRecords)
+{
+	return undoLastCommand(registry, skipNewestRecords);
+}
+
+} // namespace control
 
 void registerControlGroupCommands(ControlRegistry& registry)
 {

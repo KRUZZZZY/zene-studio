@@ -58,6 +58,8 @@
 
 #include "MasterLoudnessTap.h"
 
+#include "LufsMeter.h"
+
 #include <QtTest>
 
 #include <algorithm>
@@ -161,6 +163,19 @@ void feedInBlocks(MasterLoudnessTap& tap, const std::vector<SampleFrame>& buffer
 			std::min<std::size_t>(blockFrames, buffer.size() - i));
 		tap.feed(buffer.data() + i, count);
 	}
+}
+
+//! The tap's published loudness snapshot against a stand-alone meter fed the same
+//! blocks: every value the tap shows must be what the meter itself reads.
+bool snapshotMatchesMeter(const MasterLoudnessTap::Snapshot& shown, const LufsMeter& meter)
+{
+	const LufsMeter::Reading expected = meter.read();
+	return shown.integratedLufs == expected.integratedLufs
+		&& shown.momentaryLufs == expected.momentaryLufs
+		&& shown.shortTermLufs == expected.shortTermLufs
+		&& shown.truePeakDbtp == expected.truePeakDbtp
+		&& shown.loudnessRangeLu == meter.loudnessRangeLu()
+		&& shown.peakToLoudnessRatioDb == meter.peakToLoudnessRatioDb();
 }
 
 } // namespace
@@ -336,6 +351,50 @@ private slots:
 		// less than the sample peak.
 		QVERIFY(reading.truePeakDbtp >= Case1Dbfs - 0.01f);
 		QVERIFY(reading.truePeakDbtp <= Case1Dbfs + 0.2f);
+	}
+
+	//! A live tap must not rescan the gating histograms on every audio period:
+	//! the readings only change when a 100 ms sub-block closes, so a period that
+	//! closed none has nothing to republish. 1 s fed in 256-frame periods is 188
+	//! periods but only 10 closed sub-blocks, and each close costs at most three
+	//! scans (integrated, loudness range, peak-to-loudness).
+	void aLivePeriodThatClosesNoSubBlockDoesNotRescanTheHistograms()
+	{
+		MasterLoudnessTap tap(SampleRate, lmms::DEFAULT_CHANNELS);
+		tap.setEnabled(true);
+		const std::vector<SampleFrame> signal = makeSine(Case1Dbfs, 1.0);
+		const int closedSubBlocks = static_cast<int>(signal.size()) / 4800;
+		QCOMPARE(closedSubBlocks, 10);
+
+		const std::uint64_t before = lmms::lufsMeterHistogramScansForTesting();
+		feedInBlocks(tap, signal, 256);
+		const std::uint64_t scans = lmms::lufsMeterHistogramScansForTesting() - before;
+
+		QVERIFY2(scans <= 3u * static_cast<std::uint64_t>(closedSubBlocks),
+			qPrintable(QString::number(scans)));
+	}
+
+	//! Publishing less often must not change what is published: after the same
+	//! blocks, in awkward period sizes, the tap shows exactly the stand-alone
+	//! meter's readings (the true peak moves every period, the rest per sub-block).
+	void publishingOnlyOnSubBlocksShowsTheSameReadings()
+	{
+		const std::vector<SampleFrame> signal = makeSine(Case1Dbfs, 4.0);
+		for (const int period : {64, 256, 1000, 4800, 5000})
+		{
+			MasterLoudnessTap tap(SampleRate, lmms::DEFAULT_CHANNELS);
+			tap.setEnabled(true);
+			LufsMeter meter(SampleRate, lmms::DEFAULT_CHANNELS);
+			for (std::size_t i = 0; i < signal.size(); i += static_cast<std::size_t>(period))
+			{
+				const auto count = static_cast<lmms::f_cnt_t>(
+					std::min<std::size_t>(period, signal.size() - i));
+				tap.feed(signal.data() + i, count);
+				meter.processBlock(signal.data() + i, count);
+				QVERIFY2(snapshotMatchesMeter(tap.snapshot(), meter),
+					qPrintable(QString("period %1 at frame %2").arg(period).arg(i)));
+			}
+		}
 	}
 
 	//! NEGATIVE CONTROL 2: 10 dB more input is 10 LU more output. Run as ONE

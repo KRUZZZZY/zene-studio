@@ -35,8 +35,10 @@
 // Note on byte comparison: a Clip serialises a <journallingObject id="..."/>
 // child, and that id is per object, so two distinct clips can never be compared
 // byte for byte (which is why the SlideNotesTest pattern, where a Note has no
-// such child, cannot be copied verbatim). The comparisons below neutralise the
-// id and then compare byte for byte, which is the strongest available form.
+// such child, cannot be copied verbatim). The comparisons below neutralise that
+// CHILD's id - and nothing else - and then compare byte for byte; the clip
+// element's own `id` stays in the compared text, because it is the stable clip
+// id a restore must hand back (cluster 2721).
 
 #include <QtTest>
 
@@ -123,13 +125,24 @@ QString nodeToString(const QDomNode& node)
 	return out;
 }
 
-//! A serialised node without the per-object journalling id, which no two objects
-//! can share: what is left is the authored state.
+/*! A serialised node with only the per-object JOURNALLING id neutralised.
+ *
+ *  A clip appends a `<journallingObject id="..."/>` child, and that id is per
+ *  object, so two distinct clips can never be compared byte for byte. That
+ *  child's id is the only thing this helper rewrites.
+ *
+ *  The clip element's own `id` attribute is NOT rewritten: it is the clip's
+ *  STABLE id (SPEC-stable-ids.md R2/R6), authored state that a restore hands
+ *  back, and neutralising it is what let a `restoreState()` that dropped the id
+ *  keep this file's round-trip comparisons green (cluster 2721). The id is
+ *  compared as part of these strings and asserted on its own, by value, in
+ *  `aClipsStableIdSurvivesASaveAndAReopen` and in both comparison slots.
+ */
 QString withoutJournallingIds(const QString& text)
 {
-	static const QRegularExpression idPattern("id=\"[0-9]+\"");
+	static const QRegularExpression journalIdPattern("<journallingObject id=\"[0-9]+\"");
 	QString out = text;
-	out.replace(idPattern, "id=\"N\"");
+	out.replace(journalIdPattern, "<journallingObject id=\"N\"");
 	return out;
 }
 
@@ -230,12 +243,57 @@ private slots:
 		m_wav = writeToneWav(m_dir.filePath("tone.wav"));
 		m_project = m_dir.filePath("roundtrip.mmp");
 		m_projectAgain = m_dir.filePath("roundtrip-again.mmp");
+		m_namedProject = m_dir.filePath("named-clip.mmp");
+		m_stableIdProject = m_dir.filePath("stable-id.mmp");
 		QVERIFY(QFile::exists(m_wav));
 	}
 
 	void cleanupTestCase()
 	{
 		Engine::destroy();
+	}
+
+	//! Cluster 2721: the normaliser's own rule - the defect this cluster found.
+	//! `withoutJournallingIds()` may rewrite the JOURNALLING child's id (it is per
+	//! object, so no two clips can share one) and must leave the clip element's own
+	//! `id` alone: that is the clip's STABLE id, an `id` attribute on the object's
+	//! own element (docs/specs/SPEC-stable-ids.md R2, and R6 - "the journal id is
+	//! not the stable id"). A regex that rewrites every numeric `id` makes the
+	//! round-trip comparisons in this file blind to a dropped stable id, which is
+	//! how they used to hide one.
+	//!
+	//! Two slots, not one, so that each half is observed on its own: a broad regex
+	//! fails `...OnALiteral` first, which would hide whether the serialised-bytes
+	//! half still discriminates.
+	void normalisationPreservesStableIdOnALiteral()
+	{
+		const QString xml = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"123\"/></sampleclip>");
+		const QString expected = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"N\"/></sampleclip>");
+		QCOMPARE(withoutJournallingIds(xml), expected);
+	}
+
+	//! Cluster 2721, the other half: the same rule on the bytes `Clip::saveState()`
+	//! really writes. Two elements that differ only in the clip element's id must
+	//! not compare equal after normalisation, while two that differ only in the
+	//! journalling child's id must.
+	void normalisationPreservesStableIdOnSerialisedBytes()
+	{
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeFileClip(track, m_wav);
+		QDomDocument doc;
+		QDomElement parent = doc.createElement("track");
+		const QDomElement element = clip->saveState(doc, parent);
+
+		QDomElement otherStableId = element.cloneNode(true).toElement();
+		otherStableId.setAttribute("id", clip->id() + 1);
+		QVERIFY2(withoutJournallingIds(nodeToString(otherStableId)) != withoutJournallingIds(nodeToString(element)),
+			"the normaliser rewrote the clip element's own id, which is the clip's stable id");
+
+		QDomElement otherJournalId = element.cloneNode(true).toElement();
+		QDomElement journal = otherJournalId.firstChildElement("journallingObject");
+		QVERIFY(!journal.isNull());
+		journal.setAttribute("id", journal.attribute("id").toInt() + 1);
+		QCOMPARE(withoutJournallingIds(nodeToString(otherJournalId)), withoutJournallingIds(nodeToString(element)));
 	}
 
 	//! I9: an untrimmed clip writes exactly the attributes it wrote before this
@@ -264,6 +322,9 @@ private slots:
 		QDomElement parent2 = doc2.createElement("track");
 		const QDomElement element2 = reloaded->saveState(doc2, parent2);
 		QCOMPARE(attributeNames(element2), engineAttributeNames());
+		// the stable id is authored state: asserted by value, not normalised away
+		QCOMPARE(element.attribute("id").toInt(), clip->id());
+		QCOMPARE(element2.attribute("id").toInt(), clip->id());
 		QCOMPARE(withoutJournallingIds(nodeToString(element2)), withoutJournallingIds(nodeToString(element)));
 	}
 
@@ -302,7 +363,45 @@ private slots:
 		QDomDocument doc2;
 		QDomElement parent2 = doc2.createElement("track");
 		const QDomElement element2 = reloaded->saveState(doc2, parent2);
+		// the stable id survives a restore of the trimmed element too
+		QCOMPARE(element2.attribute("id").toInt(), clip->id());
 		QCOMPARE(withoutJournallingIds(nodeToString(element2)), withoutJournallingIds(nodeToString(element)));
+	}
+
+	//! Cluster 2721, the element boundary: the clip's STABLE id is authored state
+	//! (SPEC-stable-ids.md R2 - an `id` attribute on the object's own element, R6
+	//! - not the journalling id). `Clip::restoreState()` hands the file's id back
+	//! and the next save writes it again, so a clip that was reloaded is the SAME
+	//! `clip-<n>`.
+	//!
+	//! This is the assertion the round-trip comparisons in this file could not
+	//! make: they normalised every numeric `id` in the element, so a restore that
+	//! dropped the clip's own id still compared equal against the original.
+	void aRestoredClipsStableIdIsWrittenBackOnTheNextSave()
+	{
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeFileClip(track, m_wav);
+		const int clipId = clip->id();
+		QVERIFY(clipId >= 0);
+
+		QDomDocument doc;
+		QDomElement parent = doc.createElement("track");
+		const QDomElement authored = clip->saveState(doc, parent);
+		QCOMPARE(authored.attribute("id").toInt(), clipId);
+
+		// a clip built from scratch wears a different id, and the element hands
+		// the authored one back
+		SampleTrack restoredTrack(Engine::getSong());
+		auto* restored = makeFileClip(restoredTrack, m_wav);
+		QVERIFY(restored->id() != clipId);
+		restored->restoreState(authored);
+		QCOMPARE(restored->id(), clipId);
+
+		QDomDocument doc2;
+		QDomElement parent2 = doc2.createElement("track");
+		const QDomElement again = restored->saveState(doc2, parent2);
+		QCOMPARE(again.attribute("id").toInt(), clipId);
+		QCOMPARE(withoutJournallingIds(nodeToString(again)), withoutJournallingIds(nodeToString(authored)));
 	}
 
 	//! The whole-project round trip: a window set, the project saved, reloaded, and
@@ -401,6 +500,73 @@ private slots:
 		clip->restoreState(reversed);
 		QCOMPARE(clip->sample().reversed(), true);
 		QCOMPARE(reversedSpy.count(), 1);
+	}
+
+	//! gui-1129: the clip's NAME is authored state. The Inspector's Name row
+	//! (`src/gui/shell/InspectorPanel.cpp:385`), the arranger's accessible
+	//! description and `clip.list`'s filter all read `Clip::name()`, and
+	//! `clip.import_file` names a dropped sample after its source file
+	//! (`src/core/ControlCommandsClipImportFile.cpp:426`), so the session that
+	//! dropped kick.wav had a clip called "kick". `SampleClip::saveSettings`
+	//! wrote every placement attribute and no name, so the reopened project
+	//! showed "(untitled)" where the session had "kick".
+	//!
+	//! This slot is the QA's repro at the project boundary: name the clip, save
+	//! the project, load it back, read the name of the clip that returns.
+	void aNamedSampleClipKeepsItsNameThroughASaveAndReopen()
+	{
+		Engine::getSong()->clearProject();
+		{
+			SampleTrack track(Engine::getSong());
+			auto* clip = makeFileClip(track, m_wav);
+			clip->setName(QStringLiteral("kick"));
+			QVERIFY(Engine::getSong()->saveProjectFile(m_namedProject));
+		}
+
+		const auto saved = readWholeFile(m_namedProject);
+		QVERIFY(!saved.isEmpty());
+		QCOMPARE(attributesOf(saved, QStringLiteral("sampleclip")).value(QStringLiteral("name")),
+				 QStringLiteral("kick"));
+
+		Engine::getSong()->loadProject(m_namedProject);
+		auto* reloaded = firstSampleClip();
+		QVERIFY(reloaded != nullptr);
+		QCOMPARE(reloaded->name(), QStringLiteral("kick"));
+	}
+
+	//! gui-1129, the element rules the project round trip rests on: a named clip
+	//! writes `name`; a restore takes it back; an element written BEFORE the name
+	//! (an older project, or the journal checkpoint taken before a rename) loads
+	//! unnamed, so the rename's checkpoint is a true inverse; and a clip nobody
+	//! named writes nothing at all, which is what keeps every project saved before
+	//! this attribute byte for byte as it was (the I9 slot above pins that set).
+	void aSampleClipNameIsWrittenRestoredAndResetOnAbsence()
+	{
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeFileClip(track, m_wav);
+
+		QDomDocument doc;
+		QDomElement parent = doc.createElement(QStringLiteral("track"));
+		const QDomElement unnamed = clip->saveState(doc, parent);
+		QVERIFY2(!unnamed.hasAttribute(QStringLiteral("name")),
+				 "an unnamed clip grew a name attribute");
+
+		// Quotes and a non-ASCII character survive the XML escaping unchanged.
+		const QString authored = QStringLiteral("kick \"low\" 鼓");
+		clip->setName(authored);
+		QDomDocument doc2;
+		QDomElement parent2 = doc2.createElement(QStringLiteral("track"));
+		const QDomElement named = clip->saveState(doc2, parent2);
+		QCOMPARE(named.attribute(QStringLiteral("name")), authored);
+
+		SampleTrack otherTrack(Engine::getSong());
+		auto* reloaded = makeFileClip(otherTrack, m_wav);
+		reloaded->restoreState(named);
+		QCOMPARE(reloaded->name(), authored);
+
+		// A checkpoint from before the rename restores "unnamed", not the live name.
+		reloaded->restoreState(unnamed);
+		QVERIFY2(reloaded->name().isEmpty(), "a pre-rename checkpoint left the new name in place");
 	}
 
 	//! Luna cluster 3261: `MidiClip::loadSettings()` reset `m_steps` only when it
@@ -546,11 +712,49 @@ private slots:
 		}
 	}
 
+	//! Cluster 2721, the project boundary: the id in the file is the one the clip
+	//! answers with after the project is opened again - the `clip-<n>` a client
+	//! cached before the save still names this clip after it.
+	//!
+	//! The authored id is one the loader cannot arrive at on its own: a load
+	//! resets the counter and allocates in document order (Song::loadProject ->
+	//! ProjectIds::reset + beginLoad), so a one-clip document re-derives a small
+	//! number and only the FILE's `id` attribute can produce this one.
+	//!
+	//! Last in the class on purpose: it leaves its own project loaded, and a later
+	//! slot's `firstSampleClip()` would find this slot's clip first.
+	void aClipsStableIdSurvivesAProjectSaveAndReopen()
+	{
+		constexpr int kAuthoredId = 1000;
+		Engine::getSong()->clearProject();
+		{
+			SampleTrack track(Engine::getSong());
+			auto* clip = makeFileClip(track, m_wav);
+			clip->setId(kAuthoredId);
+			QVERIFY(Engine::getSong()->saveProjectFile(m_stableIdProject));
+		}
+
+		const auto saved = readWholeFile(m_stableIdProject);
+		QVERIFY(!saved.isEmpty());
+		QCOMPARE(attributesOf(saved, QStringLiteral("sampleclip")).value(QStringLiteral("id")),
+				 QString::number(kAuthoredId));
+
+		Engine::getSong()->loadProject(m_stableIdProject);
+		auto* reloaded = firstSampleClip();
+		QVERIFY(reloaded != nullptr);
+		QCOMPARE(reloaded->id(), kAuthoredId);
+	}
+
 private:
 	//! The files a round trip needs; `m_dir` outlives every test slot.
 	QString m_wav;
 	QString m_project;
 	QString m_projectAgain;
+	//! gui-1129: the named-clip round trip's own file, so it never reuses a project
+	//! another slot wrote.
+	QString m_namedProject;
+	//! Cluster 2721: the stable-id project round trip's own file, for the same reason.
+	QString m_stableIdProject;
 	QTemporaryDir m_dir;
 
 	//! The first SampleClip in the song, in track then clip order.

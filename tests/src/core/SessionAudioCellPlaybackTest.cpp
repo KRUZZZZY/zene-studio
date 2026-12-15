@@ -35,6 +35,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 #include <algorithm>
 #include <cstdint>
@@ -283,6 +284,30 @@ private slots:
 		QVERIFY(run(QStringLiteral("transport.set_tempo"), {{QStringLiteral("bpm"), 120}}).ok);
 	}
 
+	//! Extreme warp / pitch settings (a huge warp_bpm from the command, a transpose of -12000 from a project)
+	//! make frames / factor leave the range of size_t: the bake must refuse them, not convert the double.
+	void extremeSettingsAreRefusedNotOverflowed()
+	{
+		const std::vector<SampleFrame> tone(1000);
+		ClipSlot slot;
+		slot.setWarp(true);
+		slot.setWarpBpm(1e300);
+		sessionaudio::BakeParams params = sessionaudio::bakeParamsFor(slot, 120.0);
+		QVERIFY(params.warpSpeed > 0.0);
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.warpSpeed = 1e-300;
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.pitchRatio = std::exp2(-1000.0);
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params.pitchRatio = std::numeric_limits<double>::infinity();
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.warpSpeed = 0.5;  // a sane setting still bakes
+		QCOMPARE(sessionaudio::bakeClip(tone.data(), tone.size(), params).size(), std::size_t{2000});
+	}
+
 	//! A cell's settings survive save and load (the attributes are written only when set).
 	void theCellSettingsRoundTripThroughTheSessionBlock()
 	{
@@ -439,6 +464,34 @@ private slots:
 		const sessionaudio::Prepared baked = sessionaudio::prepare(song, 0, warped, 120.0);
 		QVERIFY(baked.clip != nullptr);
 		QCOMPARE(baked.clip->size(), std::size_t{300});
+	}
+
+	//! new-p16-215: the loop region is converted to frames at the tempo the cell is prepared for (a scene's
+	//! tempo), not at the song's: a tempo twice the song's halves the frames a tick lasts.
+	void theLoopFramesFollowTheSuppliedTempo()
+	{
+		const auto rate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+		Song& song = *Engine::getSong();
+		const QString path = m_dir.filePath(QStringLiteral("loop-tempo.wav"));
+		QVERIFY(writeFloatWav(path, rampClip(64), rate));
+		ClipSlot slot;
+		slot.setAudioReference(path);
+		slot.setLoopStart(192);
+		slot.setLoopLength(384);
+		const double songTempo = song.getTempo();
+		const double sceneTempo = songTempo * 2.0;
+		const auto framesAt = [rate](double tempo, int ticks) {
+			return static_cast<std::int64_t>(std::llround(ticks * (rate * 60.0 * 4.0 / DefaultTicksPerBar / tempo)));
+		};
+		const sessionaudio::Prepared atSong = sessionaudio::prepare(song, 0, slot, songTempo);
+		QVERIFY(atSong.clip != nullptr);
+		QVERIFY(std::llabs(atSong.shape.loopStartFrames - framesAt(songTempo, 192)) <= 1);
+		QVERIFY(std::llabs(atSong.shape.loopLengthFrames - framesAt(songTempo, 384)) <= 1);
+		const sessionaudio::Prepared atScene = sessionaudio::prepare(song, 0, slot, sceneTempo);
+		QVERIFY(atScene.clip != nullptr);
+		QVERIFY(std::llabs(atScene.shape.loopStartFrames - framesAt(sceneTempo, 192)) <= 1);
+		QVERIFY(std::llabs(atScene.shape.loopLengthFrames - framesAt(sceneTempo, 384)) <= 1);
+		QVERIFY(atScene.shape.loopLengthFrames < atSong.shape.loopLengthFrames);
 	}
 
 private:

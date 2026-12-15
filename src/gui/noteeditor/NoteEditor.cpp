@@ -39,6 +39,7 @@
 #include "ControlRegistry.h"
 #include "ControlScaleShared.h"
 #include "ControlVocabulary.h"
+#include "ControlStepInput.h"
 #include "ControllerLaneView.h"
 #include "DesignTokens.h"
 #include "InstrumentTrack.h"
@@ -205,6 +206,8 @@ QString NoteEditor::clipId() const { return control::clipIdOf(m_state.clip.data(
 void NoteEditor::setClip(MidiClip* clip)
 {
 	if (clip != m_state.clip) { cancelGestures(); }
+	// A take belongs to the clip it is writing into: opening another one ends it, keeping what was played.
+	if (clip != m_state.clip) { finishRecordTake(); }
 	if (m_state.clip != nullptr) { disconnect(m_state.clip, nullptr, this, nullptr); }
 	m_state.clip = clip;
 	if (clip != nullptr)
@@ -218,6 +221,9 @@ void NoteEditor::setClip(MidiClip* clip)
 	}
 	readScale();
 	refresh();
+	// Q050-211: Step input and Record follow the clip that is open now (a no-op when the mode is off).
+	followStepInput();
+	followRecord();
 	// Fit the clip once the note area has its real size: a panel that is parked or not yet laid
 	// out has none, and a fit computed then scrolls to the wrong keys.
 	m_pendingFit = clip != nullptr;
@@ -237,6 +243,11 @@ void NoteEditor::onClipDestroyed()
 void NoteEditor::cancelGestures()
 {
 	auditionRelease(m_auditionKey);
+	// Q050-211: a step in flight belongs to the clip that is going; no key pressed afterwards may
+	// write to it, so the MIDI connection is dropped here (setClip re-makes it for the new clip).
+	dropStepInput();
+	// Q050-211: and a recording take's two edges go the same way; what it already wrote stays in the clip.
+	dropRecord();
 	m_canvas->cancelGesture();
 	m_ruler->cancelDrag();
 	m_lanes->cancelDrag();
@@ -245,6 +256,7 @@ void NoteEditor::cancelGestures()
 
 void NoteEditor::refresh()
 {
+	const NoteFold previousFold = m_state.grid.fold();
 	std::vector<int> used;
 	if (m_state.clip != nullptr)
 	{
@@ -257,6 +269,12 @@ void NoteEditor::refresh()
 		for (const int key : TrackKeyNames::instance().names(m_state.clip->getTrack()->id()).keys()) { named.push_back(key); }
 	}
 	m_state.grid.setNamedKeys(named);
+	// Both lists contribute to drum rows; do not lose the fold between updating them.
+	if (previousFold == NoteFold::Drums && m_state.grid.fold() == NoteFold::None)
+	{
+		m_state.grid.setFold(NoteFold::Drums);
+	}
+	if (previousFold != m_state.grid.fold()) { setFold(m_state.grid.fold()); }
 	showClipTitle(m_clipLabel, m_state.clip);  // a rename is a dataChanged too
 	m_canvas->clipChanged();
 	emit stateChanged();
@@ -298,8 +316,12 @@ void NoteEditor::setFold(NoteFold fold)
 {
 	if (fold == NoteFold::Drums) { refresh(); }  // the track's names may have changed since the clip did
 	m_state.grid.setFold(fold);
+	// The grid shows every key when the fold has nothing to fold to (no scale set, an empty clip) and
+	// reports no fold then: the header shows what the rows show, not the fold that did not take
+	// (cluster new-p23-192).
+	const NoteFold shown = m_state.grid.fold();
 	const QList<QAction*> actions = m_folds->actions();
-	for (QAction* a : actions) { a->setChecked(a->data().toInt() == static_cast<int>(fold)); }
+	for (QAction* a : actions) { a->setChecked(a->data().toInt() == static_cast<int>(shown)); }
 	emit stateChanged();
 }
 
@@ -489,6 +511,9 @@ QJsonObject NoteEditor::describe() const
 		{QStringLiteral("new_length"), m_state.newLength},
 		{QStringLiteral("new_velocity"), m_state.lastVelocity},
 		{QStringLiteral("audio_behind"), m_state.audioBehind},
+		{QStringLiteral("step_input"), m_state.stepInput},
+		{QStringLiteral("record"), m_state.record},
+		{QStringLiteral("step_cursor"), m_state.clip == nullptr ? 0 : control::stepInputCursor(clipId())},
 		{QStringLiteral("zoom"), g.pixelsPerTick()},
 		{QStringLiteral("scroll_ticks"), g.scrollTicks()},
 		{QStringLiteral("scroll_y"), g.scrollY()},

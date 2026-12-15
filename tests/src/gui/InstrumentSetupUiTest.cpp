@@ -36,13 +36,17 @@
 #include <cmath>
 
 #include <QApplication>
+#include <QDir>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
+#include <QLabel>
 #include <QPointer>
+#include <QPixmap>
 #include <QJsonArray>
 #include <QMenu>
+#include <QRegularExpression>
 #include <QTextStream>
 #include <QToolButton>
 
@@ -59,6 +63,7 @@
 #include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
 #include "DevicePanel.h"
+#include "DevicePicker.h"
 #include "Engine.h"
 #include "Instrument.h"
 #include "InstrumentCommandMenus.h"
@@ -77,6 +82,7 @@
 #include "Song.h"
 #include "Mixer.h"
 #include "PluginFactory.h"
+#include "ProjectJournal.h"
 #include "RackZones.h"
 #include "ShellCommandMenus.h"
 #include "ShellSelection.h"
@@ -180,6 +186,89 @@ ControlResult fillAndRun(QWidget* dialog, const QJsonObject& fields)
 	}
 	form->accept();
 	return form->result();
+}
+
+//! gui-1129 evidence: with ZENE_UI_SHOT_DIR set, write @a widget's rendering to <dir>/<name>. The control
+//! socket's window.screenshot captures the shell or the focused top-level window, and no command opens a list
+//! dialog, so the picture of the driven edit is taken where the edit is driven. Inert when the variable is unset.
+void captureInteraction(QWidget* widget, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
+	if (dir.isEmpty() || widget == nullptr) { return; }
+	widget->grab().save(QDir(dir).filePath(name));
+}
+
+//! The layer rack's status line after the control whose own words are @a action ran: those words and "done", as
+//! a musician reads them. A command key ("rack.layer_add", "rack.layer_set") has a dot, so none may appear.
+void saysDone(LayerRackPanel* panel, const QString& action)
+{
+	const QString text = panel->statusText();
+	QVERIFY2(text == QObject::tr("%1: done").arg(action), qPrintable(text));
+	QVERIFY2(!text.contains(QLatin1Char('.')), qPrintable(text));
+}
+
+//! With ZENE_LAYERRACK_SHOT naming an absolute path, write the rack panel as a person sees it now, after the
+//! click the case drove: through the product's own window.screenshot (window=active, served by
+//! src/gui/ControlCommandsShell.cpp) and, on a platform that keeps no active window, through the panel's own
+//! grab(). Inert when the variable is unset.
+void saveRackShotIfAsked(LayerRackPanel* panel)
+{
+	const QString path = qEnvironmentVariable("ZENE_LAYERRACK_SHOT");
+	if (path.isEmpty()) { return; }
+	panel->show();
+	panel->raise();
+	panel->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == panel)
+	{
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		const QSize shot(taken.result.value(QStringLiteral("width")).toInt(), taken.result.value(QStringLiteral("height")).toInt());
+		if (taken.ok && shot == panel->size())
+		{
+			qInfo() << "captured the layer rack with window.screenshot window=active:" << path;
+			return;
+		}
+	}
+	qInfo() << "captured the layer rack with its own grab() (no active window on this platform):" << path;
+	QVERIFY(panel->grab().save(path, "PNG"));
+}
+
+//! The text of the form's about line, and of the id it keeps at the foot (theme 4, "" when it keeps none).
+QString aboutOf(const CommandForm* form)
+{
+	auto* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+	return about != nullptr ? about->text() : QString();
+}
+
+QString footnoteOf(const CommandForm* form)
+{
+	auto* id = form->findChild<QLabel*>(QStringLiteral("commandFormId"));
+	return id != nullptr ? id->text() : QString();
+}
+
+//! Whether @a text still has a snake_case word a person would trip over (a dotted id or a path is not one).
+bool hasSnakeWord(const QString& text)
+{
+	static const QRegularExpression snake(
+		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	return snake.match(text).hasMatch();
+}
+
+//! The Layer Zones list the panel's Zones... button opens, the way a person gets it: the panel shows the list
+//! non-modally (showCommandList), so the dialog is a child of the panel after the click.
+CommandListDialog* zonesDialog(LayerRackPanel& panel)
+{
+	QToolButton* zones = nullptr;
+	for (QToolButton* button : panel.findChildren<QToolButton*>())
+	{
+		if (button->text() == QStringLiteral("Zones...")
+			&& button->property("controlCommand").toString() == QStringLiteral("rack.layers")) { zones = button; }
+	}
+	if (zones == nullptr) { return nullptr; }
+	QTest::mouseClick(zones, Qt::LeftButton);
+	QCoreApplication::processEvents();  // the click shows the list
+	return panel.findChild<CommandListDialog*>();
 }
 
 const RackZone* partOf(const QString& track, int index)
@@ -447,6 +536,186 @@ private slots:
 				qPrintable(QStringLiteral("an undeclared button: ") + button->text()));
 		}
 		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! gui-1129: a layer zone's key and velocity ranges are edited from its own row. The panel's Zones... button
+	//! opens the list, Enter or a double-click on a row (activateRow, the list's primary action) asks for the ranges,
+	//! and rack.layer_zone_set writes the zone back where it is: its index and its zone-<n> id do not change, no zone
+	//! is added or dropped, and one undo / one redo take the ranges back and forth.
+	void layerZoneRangesAreEditedFromTheRow()
+	{
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		QVERIFY2(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 0},
+			{QStringLiteral("high_key"), 127}, {QStringLiteral("low_velocity"), 0},
+			{QStringLiteral("high_velocity"), 200}}).ok, "rack.layer_zone_add refused the fixture zone");
+		// A second zone, so "the edited zone kept its place" is a real statement: zone-0 must stay zone-0.
+		QVERIFY(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 60},
+			{QStringLiteral("high_key"), 60}}).ok);
+		RackZones& zones = trackOf(track)->layers().zones();
+		QCOMPARE(zones.zoneCount(), 2);
+
+		LayerRackPanel panel(track);
+		CommandListDialog* dialog = zonesDialog(panel);
+		QVERIFY2(dialog != nullptr, "the panel's Zones... button opened no list");
+		QCOMPARE(dialog->rowCount(), 2);
+		const ListSpec spec = CommandLists::layerZones(track);
+		QCOMPARE(actionIndex(spec, QStringLiteral("Edit...")), 0);  // Enter / a double-click edits the row
+		const int row = rowWhere(*dialog, QStringLiteral("zone"), QStringLiteral("zone-0"));
+		QVERIFY(row >= 0);
+
+		QCOMPARE(dialog->activateRow(row).errorKind, ControlErrorKind::Busy);  // a form is open
+		const QList<CommandForm*> forms = dialog->findChildren<CommandForm*>();
+		QVERIFY2(!forms.isEmpty(), "Edit... opened no form");
+		// The form asks for the zone's ranges; the row's zone is fixed rather than editable, and the fields start
+		// blank (a field left blank keeps its value - the MIDI parts' Edit form works the same way).
+		const QStringList offered = forms.last()->fields();
+		for (const char* key : {"low_key", "high_key", "low_velocity", "high_velocity"})
+		{
+			QVERIFY2(offered.contains(QLatin1String(key)), key);
+		}
+		QVERIFY2(!offered.contains(QStringLiteral("zone")), "the row's zone must be fixed, not typed again");
+		captureInteraction(forms.last(), QStringLiteral("gui-1129-edit-zone-form.png"));
+
+		const ControlResult edited = fillAndRun(dialog, {{QStringLiteral("low_key"), 36},
+			{QStringLiteral("high_key"), 60}, {QStringLiteral("low_velocity"), 10},
+			{QStringLiteral("high_velocity"), 100}});
+		QVERIFY2(edited.ok, qPrintable(edited.errorMessage));
+		QCOMPARE(zones.zoneCount(), 2);  // edited in place: no zone added, none dropped
+		QCOMPARE(zones.zone(0)->lowKey, 36);  // the zone kept its index ...
+		QCOMPARE(zones.zone(0)->highKey, 60);
+		QCOMPARE(zones.zone(0)->lowVelocity, 10);
+		QCOMPARE(zones.zone(0)->highVelocity, 100);
+		QCOMPARE(zones.zone(1)->lowKey, 60);  // ... and its neighbour is untouched
+		QCOMPARE(zones.zone(1)->highKey, 60);
+		dialog->refresh();
+		const int stillThere = rowWhere(*dialog, QStringLiteral("zone"), QStringLiteral("zone-0"));
+		QVERIFY2(stillThere >= 0, "the edited zone lost its id");
+		QCOMPARE(dialog->row(stillThere).value(QStringLiteral("low_key")).toInt(), 36);  // the row shows what was set
+		QCOMPARE(dialog->row(stillThere).value(QStringLiteral("high_key")).toInt(), 60);
+		captureInteraction(dialog, QStringLiteral("gui-1129-zone-row-after-edit.png"));
+
+		REV_UNDO_OR_FAIL();  // one step for one edit
+		QCOMPARE(zones.zoneCount(), 2);
+		QCOMPARE(zones.zone(0)->lowKey, 0);
+		QCOMPARE(zones.zone(0)->highKey, 127);
+		QCOMPARE(zones.zone(0)->lowVelocity, 0);
+		QCOMPARE(zones.zone(0)->highVelocity, 200);
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(zones.zone(0)->lowKey, 36);
+		QCOMPARE(zones.zone(0)->highVelocity, 100);
+	}
+
+	//! cluster gui-1201 (UX T04, chunk-04): a layer zone's Edit... form is a musician's form. Its instructions
+	//! say the edit in words - no route through 'rack.layer_zone_remove' / 'rack.layer_zone_add', no 'zone-<n>'
+	//! id, no 'ProjectJournal', no backtick and no snake_case word - and its foot no longer prints
+	//! 'Command ID: rack.layer_zone_set'. The registry keeps its own text, which is where control.commands_list,
+	//! MCP and the committed snapshot still read the route.
+	void theZoneEditFormReadsInWordsWithoutTheIdFooter()
+	{
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		QVERIFY2(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 0},
+			{QStringLiteral("high_key"), 127}}).ok, "rack.layer_zone_add refused the fixture zone");
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("rack.layer_zone_set"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("rack.layer_zone_remove")), qPrintable(command->description));
+
+		LayerRackPanel panel(track);
+		CommandListDialog* dialog = zonesDialog(panel);
+		QVERIFY2(dialog != nullptr, "the panel's Zones... button opened no list");
+		QCOMPARE(dialog->activateRow(0).errorKind, ControlErrorKind::Busy);  // Enter on the row asks for the ranges
+		const QList<CommandForm*> forms = dialog->findChildren<CommandForm*>();
+		QVERIFY2(!forms.isEmpty(), "Edit... opened no form");
+		CommandForm* form = forms.last();
+		captureInteraction(form, QStringLiteral("gui-1201-layer-zone-edit-form.png"));
+
+		const QString about = aboutOf(form);
+		QVERIFY2(!about.contains(QStringLiteral("rack.layer_zone")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("zone-<n>")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("ProjectJournal")), qPrintable(about));
+		QVERIFY2(!about.contains(QLatin1Char('`')), qPrintable(about));
+		QVERIFY2(!hasSnakeWord(about), qPrintable(about));
+		// And it still says what the edit does, and what it costs: the ranges the zone keeps, and the undo.
+		QVERIFY2(about.contains(QStringLiteral("key")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("Undo")), qPrintable(about));
+		QVERIFY2(footnoteOf(form).isEmpty(), qPrintable(footnoteOf(form)));
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster gui-1201 (UX T04, chunk-04): the layer rack's status line names the control a person used, never
+	//! the command key behind it - the sweep read "rack.layer_add: done" at the upper left after Add Layer.
+	//! A command key has a dot, so no line a successful rack action leaves may have one.
+	void theRackStatusNamesTheActionNotTheCommand()
+	{
+		const QString device = revtest::firstLoadableInstrument();
+		QVERIFY2(!device.isEmpty(), "this build exposes no loadable instrument to layer");
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		LayerRackPanel panel(track);
+		QCOMPARE(panel.rowCount(), 1);  // layer-0, the track's own instrument
+
+		// Mute and Solo on the track's own layer: the buttons a person clicks.
+		QTest::mouseClick(panel.muteButton(0), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Mute layer"));
+		QVERIFY(trackOf(track)->layers().mix(0).muted);
+		QTest::mouseClick(panel.muteButton(0), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Mute layer"));
+		QTest::mouseClick(panel.soloButton(0), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Solo layer"));
+		QVERIFY(trackOf(track)->layers().mix(0).solo);
+		QTest::mouseClick(panel.soloButton(0), Qt::LeftButton);
+
+		// Add Layer..., the sweep's control, through the panel's own button and the picker's test seam.
+		DevicePicker::setChooser([device](DevicePicker::Kind kind, const QString&) {
+			return kind == DevicePicker::Kind::Instrument ? device : QString(); });
+		QTest::mouseClick(panel.addButton(), Qt::LeftButton);
+		DevicePicker::setChooser({});
+		saysDone(&panel, QObject::tr("Add layer"));
+		QCOMPARE(panel.rowCount(), 2);
+		saveRackShotIfAsked(&panel);
+
+		// The level box and Remove name their own edits too.
+		panel.levelBox(1)->setValue(40.0);
+		emit panel.levelBox(1)->editingFinished();
+		saysDone(&panel, QObject::tr("Set the level"));
+		QCOMPARE(trackOf(track)->layers().mix(1).level, 0.4f);
+		QTest::mouseClick(panel.removeButton(1), Qt::LeftButton);
+		saysDone(&panel, QObject::tr("Remove layer"));
+		QCOMPARE(panel.rowCount(), 1);
+
+		// A refusal keeps the engine's own words: the panel neither invents a label nor claims "done".
+		QVERIFY2(!panel.addLayer(QStringLiteral("dev-999999")).ok, "an unknown device was layered");
+		QVERIFY2(!panel.statusText().isEmpty() && !panel.statusText().endsWith(QStringLiteral(": done")),
+			qPrintable(panel.statusText()));
+	}
+
+	//! gui-1129: the edit refuses a range a zone cannot take, and a refusal leaves the zone and the undo stack as
+	//! they were - no half-edit and no step.
+	void layerZoneEditRefusesARangeItCannotTake()
+	{
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		QVERIFY(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 0},
+			{QStringLiteral("high_key"), 127}}).ok);
+		RackZones& zones = trackOf(track)->layers().zones();
+		const int depth = Engine::projectJournal()->undoDepth();
+		LayerRackPanel panel(track);
+		CommandListDialog* dialog = zonesDialog(panel);
+		QVERIFY2(dialog != nullptr, "the panel's Zones... button opened no list");
+		const ListSpec spec = CommandLists::layerZones(track);
+		QCOMPARE(actionIndex(spec, QStringLiteral("Edit...")), 0);
+		QCOMPARE(dialog->activateRow(0).errorKind, ControlErrorKind::Busy);
+		QVERIFY(!fillAndRun(dialog, {{QStringLiteral("low_key"), 90}, {QStringLiteral("high_key"), 10}}).ok);
+		QCOMPARE(zones.zoneCount(), 1);
+		QCOMPARE(zones.zone(0)->lowKey, 0);
+		QCOMPARE(zones.zone(0)->highKey, 127);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);  // no half-edit on the stack
 	}
 
 	//! A held live note follows the same layer when the undo of a layer removal inserts the removed

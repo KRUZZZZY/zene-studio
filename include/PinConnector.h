@@ -65,6 +65,8 @@ public:
 	auto minimumSizeHint() const -> QSize override;
 
 	void toggleVisibility();
+	//! Shows the connector's own window and raises it (a window already open is brought forward, not hidden).
+	void showWindow();
 	void closeWindow();
 
 	/*! Q050-155.2: the device's control address (its chain's owner "ch-<n>"/"trk-<n>" and its "fx-<n>"). Once
@@ -99,10 +101,13 @@ private:
 	MatrixView* m_outView = nullptr;
 
 	void rebuildChannelsMenu();
+	//! Bus channel @a channel's label: its speaker on a named surround bus, else its 1-based number.
+	auto busChannelText(int channel) const -> QString;
 
 	QString m_target;
 	QString m_device;
 	int m_busChannels = 2;
+	QStringList m_busSpeakers;  //!< the host bus's speaker names; empty unless it is a named surround layout
 	QToolButton* m_channelsButton = nullptr;
 	QMenu* m_channelsMenu = nullptr;
 

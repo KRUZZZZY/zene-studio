@@ -51,6 +51,7 @@
 #include <sndfile.h>
 
 #include "AllocationProbe.h"
+#include "BlockPacer.h"
 #include "SampleFrame.h"
 
 namespace
@@ -261,6 +262,135 @@ TrackReport verifyTrack(int index, const std::string& path, int inputChannel,
 	return report;
 }
 
+
+// ---------------------------------------------------------------------------
+// Producer pacing and its deterministic self-test.
+//
+// The stand-in audio thread is paced by lmms::test::BlockPacer, which never
+// bursts after a scheduling stall (see BlockPacer.h). The pacer is also driven
+// here against a fake clock with a scripted two-second stall, so the property
+// "a stall costs at most one late block" is asserted without any wall clock:
+// the old absolute-deadline formula runs through the same fake as a negative
+// control and must burst the stall's worth of blocks.
+// ---------------------------------------------------------------------------
+
+using PaceClock = std::chrono::steady_clock;
+
+constexpr std::size_t StallAtSleep = 20;
+constexpr std::chrono::seconds ScriptedStall{2};
+
+std::size_t blockCount()
+{
+	return static_cast<std::size_t>((TotalFrames + BlockFrames - 1) / BlockFrames);
+}
+
+PaceClock::duration blockPeriod()
+{
+	return std::chrono::duration_cast<PaceClock::duration>(
+		std::chrono::duration<double>(static_cast<double>(BlockFrames) / SampleRate));
+}
+
+//! A scripted clock: sleepUntil() jumps time to the deadline, and the sleep at
+//! index StallAtSleep additionally loses ScriptedStall to a descheduled thread.
+struct FakeClockSource
+{
+	using time_point = PaceClock::time_point;
+	using duration = PaceClock::duration;
+
+	time_point current{};
+	time_point lastWake{};
+	std::size_t sleeps = 0;
+	std::size_t lateWakes = 0;
+	std::size_t backToBack = 0;
+
+	time_point now() const { return current; }
+
+	void sleepUntil(time_point deadline)
+	{
+		current = std::max(current, deadline);
+		if (sleeps == StallAtSleep) { current += ScriptedStall; }
+		if (current > deadline) { ++lateWakes; }
+		if (sleeps > 0 && current - lastWake < blockPeriod() / 2) { ++backToBack; }
+		lastWake = current;
+		++sleeps;
+	}
+};
+
+FakeClockSource runPacedStall()
+{
+	FakeClockSource clock;
+	lmms::test::BlockPacer<FakeClockSource> pacer(clock, blockPeriod());
+	for (std::size_t block = 0; block < blockCount(); ++block) { pacer.waitForSlot(); }
+	return clock;
+}
+
+//! The old formula: deadline_k = start + k * period, never re-based on "now".
+FakeClockSource runAbsoluteDeadlineStall()
+{
+	FakeClockSource clock;
+	const auto start = clock.now();
+	for (std::size_t block = 0; block < blockCount(); ++block)
+	{
+		clock.sleepUntil(start + static_cast<PaceClock::duration>(blockPeriod() * static_cast<long long>(block)));
+	}
+	return clock;
+}
+
+void selfTestPacer()
+{
+	const auto paced = runPacedStall();
+	const auto absolute = runAbsoluteDeadlineStall();
+	std::printf("pacer self-test: scripted %lld s stall at block %zu of %zu\n",
+		static_cast<long long>(ScriptedStall.count()), StallAtSleep, blockCount());
+	std::printf("  non-bursting pacer : late=%zu back-to-back=%zu\n", paced.lateWakes, paced.backToBack);
+	std::printf("  absolute deadlines : late=%zu back-to-back=%zu (negative control)\n",
+		absolute.lateWakes, absolute.backToBack);
+	check(paced.lateWakes <= 1, "pacer: a 2 s stall leaves at most one late block");
+	check(paced.backToBack <= 1, "pacer: a 2 s stall releases at most one block back to back");
+	check(absolute.lateWakes >= 90 && absolute.backToBack >= 90,
+		"negative control: the absolute-deadline formula bursts >= 90 blocks after the same stall");
+}
+
+//! True once either route has hit the failures this harness exists to rule out.
+//! The producer stops pushing then, so a failed disk write or a full ring ends
+//! the run at once (and fails the exact checks below) instead of being paced out.
+bool recorderFailed(const lmms::MultiTrackRecorder& recorder)
+{
+	for (int index = 0; index < 2; ++index)
+	{
+		const auto& track = recorder.track(index);
+		if (track.writeErrorCount() > 0 || track.overflowCount() > 0) { return true; }
+	}
+	return false;
+}
+
+//! Stand-in audio thread body: real-time-rate producer through the real
+//! audio-thread entry point. Returns the allocations seen while capturing.
+std::uint64_t produceCapture(lmms::MultiTrackRecorder& recorder)
+{
+	std::vector<lmms::SampleFrame> block(BlockFrames);
+	lmms::test::SteadyClockSource clock;
+	lmms::test::BlockPacer<lmms::test::SteadyClockSource> pacer(clock, blockPeriod());
+	lmms::test::resetAllocationCount();
+	lmms::test::tlCountAllocations = true;
+	for (std::uint64_t position = 0; position < TotalFrames; position += BlockFrames)
+	{
+		const auto frames = static_cast<lmms::f_cnt_t>(
+			std::min<std::uint64_t>(BlockFrames, TotalFrames - position));
+		for (lmms::f_cnt_t i = 0; i < frames; ++i)
+		{
+			block[i].left() = channelValue(0, position + i);
+			block[i].right() = channelValue(1, position + i);
+		}
+		pacer.waitForSlot();
+		recorder.processInput(block.data(), frames);
+		if (recorderFailed(recorder)) { break; }
+	}
+	const auto allocations = lmms::test::tlAllocationCount;
+	lmms::test::tlCountAllocations = false;
+	return allocations;
+}
+
 } // namespace
 
 
@@ -289,6 +419,8 @@ int main(int argc, char** argv)
 	std::printf("  output dir: %s\n", outDir.c_str());
 	std::printf("=============================================================\n");
 
+	selfTestPacer();
+
 	const auto path0 = outDir + "/track0_ch1.wav";
 	const auto path1 = outDir + "/track1_ch0.wav";
 	const auto digestPath = outDir + "/harness-digests.txt";
@@ -304,35 +436,7 @@ int main(int argc, char** argv)
 	// through the real audio-thread entry point.
 	std::uint64_t producerAllocations = 0;
 	{
-		std::vector<lmms::SampleFrame> block(BlockFrames);
-		std::thread producer([&] {
-			lmms::test::resetAllocationCount();
-			lmms::test::tlCountAllocations = true;
-			// The real audio thread delivers one period every ~10.7 ms, not two
-			// seconds of audio at once. Pace the stand-in producer to the
-			// real-time rate so the ring/writer pair is exercised under the
-			// backpressure it actually sees in production. (A burst faster than
-			// the writer would overflow any finite ring by design; the ring
-			// counts such drops instead of corrupting data - see
-			// RecordRingBufferTest::Full_DropsNewestAndCountsOverflow.)
-			const auto startTime = std::chrono::steady_clock::now();
-			for (std::uint64_t position = 0; position < TotalFrames; position += BlockFrames)
-			{
-				const auto frames = static_cast<lmms::f_cnt_t>(
-					std::min<std::uint64_t>(BlockFrames, TotalFrames - position));
-				for (lmms::f_cnt_t i = 0; i < frames; ++i)
-				{
-					block[i].left() = channelValue(0, position + i);
-					block[i].right() = channelValue(1, position + i);
-				}
-				const auto blockEnd = startTime + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-					std::chrono::duration<double>(static_cast<double>(position) / SampleRate));
-				std::this_thread::sleep_until(blockEnd);
-				recorder.processInput(block.data(), frames);
-			}
-			producerAllocations = lmms::test::tlAllocationCount;
-			lmms::test::tlCountAllocations = false;
-		});
+		std::thread producer([&] { producerAllocations = produceCapture(recorder); });
 		producer.join();
 	}
 

@@ -29,10 +29,15 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QMenuBar>
+#include <QTableView>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -127,6 +132,23 @@ QString checkedLevel(QMenu* menu)
 	return checked.size() == 1 ? checked.first() : QString();
 }
 
+//! A click on the first cell of @a row in @a panel's list, with @a modifiers held: what a user's mouse does.
+void clickListRow(ItemListPanel* panel, int row, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+	QTableView* table = panel->table();
+	const QModelIndex index = table->model()->index(row, 0);
+	QTest::mouseClick(table->viewport(), Qt::LeftButton, modifiers, table->visualRect(index).center());
+}
+
+//! The rows @a panel's list shows as selected, in row order.
+QList<int> selectedRowNumbers(ItemListPanel* panel)
+{
+	QList<int> rows;
+	for (const QModelIndex& index : panel->table()->selectionModel()->selectedRows()) { rows.append(index.row()); }
+	std::sort(rows.begin(), rows.end());
+	return rows;
+}
+
 } // namespace
 
 class ItemListButtonsTest : public QObject
@@ -155,6 +177,50 @@ private slots:
 		QVERIFY(toolbar != nullptr);
 		QVERIFY2(listButton(toolbar, QStringLiteral("notes")) != nullptr, "the List button is not on the toolbar");
 		clickOpensAndCloses(editor, editor->canvas(), QStringLiteral("notes"));
+	}
+
+	// cluster new-p18-41: the notes list itself picks several notes (ExtendedSelection), not only the canvas, and the
+	// registered window.screenshot renders the state that pick leaves - the picture the fix is reviewed with.
+	void theNotesListSelectsSeveralNotes()
+	{
+		const QString track = invoke(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		const QString clip = invoke(QStringLiteral("clip.add"), {{QStringLiteral("track"), track},
+			{QStringLiteral("position"), 0}}).result.value(QStringLiteral("clip")).toString();
+		QVERIFY2(!track.isEmpty() && !clip.isEmpty(), "no clip to list");
+		for (int key = 60; key <= 64; key += 2)
+		{
+			QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), clip}, {QStringLiteral("key"), key},
+				{QStringLiteral("position"), 0}, {QStringLiteral("length"), 48}, {QStringLiteral("velocity"), 100}}).ok);
+		}
+		QVERIFY(invoke(QStringLiteral("window.note_editor_set"), {{QStringLiteral("clip"), clip}}).ok);
+		NoteEditor* editor = getGUI()->noteEditor();
+		QVERIFY(editor != nullptr);
+		QToolButton* button = listButton(editor, QStringLiteral("notes"));
+		QVERIFY2(button != nullptr, "no List button for the notes");
+		button->click();  // the toolbar's List button, which runs window.item_list and activates the list
+		ItemListPanel* panel = ItemListPanel::find(editor->canvas(), QStringLiteral("notes"));
+		QVERIFY2(panel != nullptr && panel->isVisible(), "the notes list did not open");
+		QCOMPARE(panel->table()->model()->rowCount(), 3);
+		clickListRow(panel, 0);
+		clickListRow(panel, 1, Qt::ControlModifier);
+		QCOMPARE(selectedRowNumbers(panel), (QList<int>{0, 1}));
+		// What that pick looks like: the list's own window, captured through the control socket's screenshot command.
+		// window.screenshot renders the active window, and the press that opened the list activated it last.
+		panel->raise();
+		panel->activateWindow();
+		QTRY_VERIFY2(QApplication::activeWindow() == panel, "the notes list is not the active window");
+		const QString path = QDir(QCoreApplication::applicationDirPath())
+			.absoluteFilePath(QStringLiteral("zene-notes-list-multi-select.png"));
+		QFile::remove(path);
+		const ControlResult shot = invoke(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path},
+			{QStringLiteral("window"), QStringLiteral("active")}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+		QCOMPARE(shot.result.value(QStringLiteral("width")).toInt(), panel->width());
+		QCOMPARE(shot.result.value(QStringLiteral("height")).toInt(), panel->height());
+		QVERIFY2(QFileInfo::exists(path), qPrintable(path));
+		button->click();  // and a second press closes it, as Ctrl+Shift+L does
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 	}
 
 	void theControllerLaneHasItsOwnListButton()

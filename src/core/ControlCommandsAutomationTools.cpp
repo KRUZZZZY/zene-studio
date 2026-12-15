@@ -146,13 +146,86 @@ void putMovedNode(AutomationClip* clip, tick_t to, const AutomationNode& source,
 	}
 }
 
+//! Why the point at local @a ticks of @a clip cannot move to song tick @a toSong holding @a value
+//! (a destination before the clip, a value outside the control's range, an occupied tick), or success.
+ControlResult moveRefusal(const AutomationParameter& parameter, const AutomationClip* clip, tick_t ticks,
+	tick_t toSong, double value)
+{
+	const int origin = clip->startPosition().getTicks();
+	const auto to = toSong - origin;
+	if (to < 0)
+	{
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("destination tick %1 is before automation clip start at %2")
+				.arg(static_cast<qint64>(toSong)).arg(static_cast<qint64>(origin)));
+	}
+	// Written as "inside the range", not "outside it": NaN fails both comparisons, so it is refused with the rest.
+	if (!(value >= parameter.model->minValue<float>() && value <= parameter.model->maxValue<float>()))
+	{
+		return automatableRangeRefusal(parameter.model, value);
+	}
+	return occupiedDestination(clip, ticks, to, parameter.id(), toSong);
+}
+
+//! A move names its destination with 'new_ticks', 'new_value', or both. A call that names neither asks
+//! for no move at all: refused rather than answered with a success that journals a point it never
+//! moved, which spent the next Ctrl+Z on nothing (review new-p14-8).
+bool asksForAMove(const QJsonObject& args, ControlResult* error)
+{
+	if (args.contains(QStringLiteral("new_ticks")) || args.contains(QStringLiteral("new_value"))) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+		QStringLiteral("give at least one of 'new_ticks' or 'new_value'"));
+	return false;
+}
+
+/*! Where a call wants the point at local @a ticks of its clip: the local destination tick, the value
+ *  the reply reports there, and the value the time map stores. 'new_value' left out keeps the point's
+ *  own value, so the destination resolves to the double the reply already reports for it. A call asks
+ *  for no change when its destination is the point's own tick and either reports the value the point
+ *  already has or converts to the float it already stores: a requested value that rounds onto the
+ *  stored one rewrites the same node, and journalling it would spend a Ctrl+Z on nothing (review
+ *  round 2). */
+struct MoveDestination
+{
+	tick_t to;
+	double value;
+	float inValue;
+	bool unchanged;  // own tick, and the value it holds - as reported, or as stored
+};
+
+MoveDestination destinationOf(const QJsonObject& args, const AutomatableModel* model, tick_t ticks, tick_t toSong,
+	tick_t origin, float old)
+{
+	const double present = static_cast<double>(model->scaledValue(old));
+	MoveDestination asked{toSong - origin, present, old, false};
+	if (args.contains(QStringLiteral("new_value")))
+	{
+		asked.value = args.value(QStringLiteral("new_value")).toDouble();
+		asked.inValue = model->inverseScaledValue(static_cast<float>(asked.value));
+	}
+	asked.unchanged = asked.to == ticks && (asked.value == present || asked.inValue == old);
+	return asked;
+}
+
+//! The reply a move answers with: where the point is in song ticks, the value it holds there, and the
+//! clip as it stands.
+QJsonObject moveReply(const ControlTarget& target, const AutomationParameter& parameter, AutomationClip* clip,
+	tick_t toSong, double value)
+{
+	return {{QStringLiteral("track"), target.id}, {QStringLiteral("parameter"), parameter.id()},
+		{QStringLiteral("ticks"), static_cast<double>(toSong)}, {QStringLiteral("value"), value},
+		{QStringLiteral("automation"), automationJson(clip, parameter.model)}};
+}
+
 ControlResult movePoint(const QJsonObject& args)
 {
 	ControlTarget target;
 	AutomationParameter parameter;
 	ControlResult error;
+	if (!asksForAMove(args, &error)) { return error; }
 	if (!resolveAutomationParameter(args, &target, &parameter, &error)) { return error; }
 	AutomationClip* clip = existingAutomationClip(parameter.model);
+	if (automationClipIsUnsaved(clip)) { return unsavedAutomationClipRefusal(parameter.id()); }
 	// A time map is keyed by CLIP-LOCAL ticks, so both the point named by 'ticks' and the
 	// destination are song ticks on the way in and local ticks inside the clip - the same
 	// conversion automation.set_curve (ControlCommandsAutomationLanes.cpp:209),
@@ -167,30 +240,18 @@ ControlResult movePoint(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("%1 has no point at %2").arg(parameter.id()).arg(static_cast<qint64>(songTicks)));
 	}
 	const AutomationNode oldNode = clip->getTimeMap().value(TimePos(ticks));
-	const float old = oldNode.getInValue();
-	const auto to = toSong - origin;
-	const double value = args.value(QStringLiteral("new_value")).toDouble(parameter.model->scaledValue(old));
-	if (to < 0)
-	{
-		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("destination tick %1 is before automation clip start at %2")
-				.arg(static_cast<qint64>(toSong)).arg(static_cast<qint64>(origin)));
-	}
-	// Written as "inside the range", not "outside it": NaN fails both comparisons, so it is refused with the rest.
-	if (!(value >= parameter.model->minValue<float>() && value <= parameter.model->maxValue<float>()))
-	{
-		return automatableRangeRefusal(parameter.model, value);
-	}
-	if (const ControlResult taken = occupiedDestination(clip, ticks, to, parameter.id(), toSong); !taken.ok) { return taken; }
+	const MoveDestination asked = destinationOf(args, parameter.model, ticks, toSong, origin, oldNode.getInValue());
+	if (const ControlResult refused = moveRefusal(parameter, clip, ticks, toSong, asked.value); !refused.ok) { return refused; }
+	// A call that resolves to the point's own place asks for no change: no rewrite, and no undo step
+	// to spend a Ctrl+Z on - the same answer trimSet gives a value it already has (:109).
+	if (asked.unchanged) { return ControlResult::success(moveReply(target, parameter, clip, toSong, asked.value)); }
 	const QJsonArray before = automationPointsJson(clip, parameter.model);
 	// Moving the node keeps its out side when it is discontinuous, and a requested new in value
 	// moves only that side, as it does in AutomationClip::setDragValue().
-	const float inValue = parameter.model->inverseScaledValue(static_cast<float>(value));
 	clip->addJournalCheckPoint();
 	clip->removeNode(TimePos(ticks));
-	putMovedNode(clip, to, oldNode, inValue);
-	QJsonObject result{{QStringLiteral("track"), target.id}, {QStringLiteral("parameter"), parameter.id()}, {QStringLiteral("ticks"), static_cast<double>(toSong)},
-		{QStringLiteral("value"), value}, {QStringLiteral("automation"), automationJson(clip, parameter.model)}};
+	putMovedNode(clip, asked.to, oldNode, asked.inValue);
+	QJsonObject result = moveReply(target, parameter, clip, toSong, asked.value);
 	result.insert(QStringLiteral("__transaction"), automationTransaction(parameter, before, before.size(), false));
 	return ControlResult::success(result);
 }
@@ -289,7 +350,8 @@ void registerAutomationToolCommands(ControlRegistry& registry)
 	for (const char* key : {"ticks", "new_ticks"}) { move.insert(QLatin1String(key), tickProperty()); }
 	move.insert(QStringLiteral("new_value"), numberProperty());
 	add(registry, "automation.move_point", QStringLiteral("Move the automation point at 'ticks' to 'new_ticks' and/or 'new_value' (the "
-		"control's own unit, range-checked) - what the automation editor's arrow keys and drags send. One undo step."),
+		"control's own unit, range-checked) - what the automation editor's arrow keys and drags send. Give at least one of "
+		"'new_ticks' or 'new_value'. One undo step; a destination that is the point's own place records none."),
 		move, {QStringLiteral("track"), QStringLiteral("parameter"), QStringLiteral("ticks")}, true, movePoint);
 	QJsonObject toEnd = which;
 	toEnd.insert(QStringLiteral("ticks"), tickProperty());

@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -61,6 +62,7 @@
 #include "Song.h"
 #include "Track.h"
 #include "VcaGroup.h"
+#include "lmms_math.h"
 
 namespace lmms
 {
@@ -227,17 +229,76 @@ bool channelsOf(const QJsonArray& ids, std::vector<MixerChannel*>* out, ControlR
 	return !out->empty();
 }
 
+//! 10^(db/20), the gain a 'volume_db' move applies, held to the largest finite float. A dB so large
+//! that pow() overflows would otherwise reach the multiply as an infinity, where a fader at zero
+//! times infinity is NaN - and std::clamp passes NaN straight through into the model, and into the
+//! project saved after it (BUG 12). Saturated, a zero fader stays silent and every other fader goes
+//! to its own top, which is what a gain that large means; a gain inside the float range is unchanged.
+float gainFromDb(double db)
+{
+	const double gain = std::pow(10.0, db / 20.0);
+	return gain < static_cast<double>(std::numeric_limits<float>::max()) ? static_cast<float>(gain) : std::numeric_limits<float>::max();
+}
+
+//! The requested fader and pan values, clamped to the channel's range before model fitting.
+void movedValues(const MixerChannel& channel, float factor, float panDelta, float* volume, float* pan)
+{
+	const FloatModel& fader = channel.m_volumeModel;
+	*volume = std::clamp(fader.value() * factor, fader.minValue(), fader.maxValue());
+	*pan = std::clamp(channel.m_panModel.value() + panDelta, -1.f, 1.f);
+}
+
+//! The value @a model stores for @a requested, without writing it: AutomatableModel::fittedValue
+//! (src/core/AutomatableModel.cpp:637-650) clamps to the model's range and snaps a value that roundAt
+//! holds within F_EPSILON * step of 0 or of a stop. The mixer's fader and pan models are built without a
+//! strict step, so the step rounding in fittedValue does not apply to them (and if one of them ever
+//! gained it, this can only over-report, never hide a real change: the reply counts the values the
+//! models hold after the write). The write has to be planned because addUndoStep records the models
+//! BEFORE it, so the guard's answer cannot be read back from the models (BUG 2).
+float storedValue(const FloatModel& model, float requested)
+{
+	float value = std::clamp(requested, model.minValue(), model.maxValue());
+	lmms::roundAt(value, model.maxValue(), model.step<float>());
+	lmms::roundAt(value, model.minValue(), model.step<float>());
+	lmms::roundAt(value, 0.0f, model.step<float>());
+	return std::clamp(value, model.minValue(), model.maxValue());
+}
+
+//! Whether the move lands @a channel at other values than it holds, as its models will store them: a
+//! fader already at its top whose pan is at a stop stays put, and a request the models' fitting rounds
+//! back to the value they already hold is no change either - so neither is one of the channels the reply
+//! reports as adjusted, nor worth an undo step (BUG 2).
+bool movesChannel(const MixerChannel& channel, float factor, float panDelta)
+{
+	float volume = 0.f;
+	float pan = 0.f;
+	movedValues(channel, factor, panDelta, &volume, &pan);
+	const FloatModel& fader = channel.m_volumeModel;
+	return storedValue(fader, volume) != fader.value()
+		|| storedValue(channel.m_panModel, pan) != channel.m_panModel.value();
+}
+
 //! Whether the write would move any channel: a no-op adjust is reported as 0 and records no undo step.
 bool adjustWouldChange(const std::vector<MixerChannel*>& channels, float factor, float panDelta)
 {
-	for (MixerChannel* channel : channels)
+	for (const MixerChannel* channel : channels)
 	{
-		const FloatModel& volume = channel->m_volumeModel;
-		const float adjustedVolume = std::clamp(volume.value() * factor, volume.minValue(), volume.maxValue());
-		const float adjustedPan = std::clamp(channel->m_panModel.value() + panDelta, -1.f, 1.f);
-		if (adjustedVolume != volume.value() || adjustedPan != channel->m_panModel.value()) { return true; }
+		if (movesChannel(*channel, factor, panDelta)) { return true; }
 	}
 	return false;
+}
+
+//! Write the move into @a channel and say whether it ended at other values than it stood at.
+bool moveChannel(MixerChannel& channel, float factor, float panDelta)
+{
+	const float oldVolume = channel.m_volumeModel.value();
+	const float oldPan = channel.m_panModel.value();
+	float volume = 0.f;
+	float pan = 0.f;
+	movedValues(channel, factor, panDelta, &volume, &pan);
+	channel.m_volumeModel.setValue(volume);
+	channel.m_panModel.setValue(pan);
+	return channel.m_volumeModel.value() != oldVolume || channel.m_panModel.value() != oldPan;
 }
 
 ControlResult adjust(const QJsonObject& args)
@@ -252,20 +313,19 @@ ControlResult adjust(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'volume_db' and 'pan' must be finite"));
 	}
 	if (db == 0.0 && pan == 0.0) { return ControlResult::success({{QStringLiteral("adjusted"), 0}}); }  // nothing to move (review W3-batchA #11)
-	const float factor = static_cast<float>(std::pow(10.0, db / 20.0));
+	const float factor = gainFromDb(db);
 	const float panDelta = static_cast<float>(pan);
 	if (!adjustWouldChange(channels, factor, panDelta)) { return ControlResult::success({{QStringLiteral("adjusted"), 0}}); }
 	QVector<JournallingObject*> models;
 	for (MixerChannel* channel : channels) { models << &channel->m_volumeModel << &channel->m_panModel; }
 	addUndoStep(models);
+	int adjusted = 0;
 	for (MixerChannel* channel : channels)
 	{
-		FloatModel& volume = channel->m_volumeModel;
-		volume.setValue(std::clamp(volume.value() * factor, volume.minValue(), volume.maxValue()));
-		channel->m_panModel.setValue(std::clamp(channel->m_panModel.value() + panDelta, -1.f, 1.f));
+		if (moveChannel(*channel, factor, panDelta)) { ++adjusted; }
 	}
 	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("adjusted"), static_cast<int>(channels.size())}});
+	return ControlResult::success({{QStringLiteral("adjusted"), adjusted}});
 }
 
 //! The channels' persistent ids in mixer order (master first).
@@ -476,9 +536,11 @@ ControlResult clean(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a bypassed device's state is too large to keep for an undo"));
 	}
-	removeDevicesRecorded(chainFinder(args), bypassed);
-	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("removed"), static_cast<int>(bypassed.size())}});
+	const int removed = removeDevicesRecorded(chainFinder(args), bypassed);
+	// Nothing removed (nothing bypassed, or the journal refused every step) is no edit: marking the project
+	// modified then dirties a saved file over a call that changed not one device (new-p21-37, as mixer.console_apply).
+	if (removed > 0) { Engine::getSong()->setModified(); }
+	return ControlResult::success({{QStringLiteral("removed"), removed}});
 }
 
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, const QStringList& required,

@@ -48,6 +48,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
+#include "Engine.h"
 #include "Song.h"
 
 namespace lmms
@@ -73,6 +74,7 @@ bool sameRateSetSource(const ModulatorSource& a, const ModulatorSource& b)
 //! own index, so the layer and the modulator-<n> ids come back exactly.
 void recordRemoval(int index, const Modulator& captured)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[index, captured]() {
 			editModulationLayer([index, captured](ModulationLayer& layer, ModulationRuntime&) {
@@ -91,6 +93,7 @@ void recordRemoval(int index, const Modulator& captured)
 //! cannot make the undo eat one nobody asked about.
 void recordCreation(int index, const Modulator& created)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[index]() {
 			editModulationLayer([index](ModulationLayer& layer, ModulationRuntime&) {
@@ -108,6 +111,7 @@ void recordCreation(int index, const Modulator& created)
 //! value, so the step never reads the layer it is about to change.
 void recordSource(int index, const ModulatorSource& previous, const ModulatorSource& written)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[index, previous]() {
 			editModulationLayer([index, previous](ModulationLayer& layer, ModulationRuntime&) {
@@ -203,7 +207,7 @@ void registerCreate(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		if (layer.modulatorCount() >= ModulationLayer::MaxModulators)
 		{
 			return ControlResult::failure(ControlErrorKind::Refused,
@@ -272,7 +276,7 @@ void registerRemove(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
@@ -343,7 +347,7 @@ void registerRateSet(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);

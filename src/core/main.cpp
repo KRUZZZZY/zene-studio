@@ -62,6 +62,7 @@
 
 #include "MainApplication.h"
 #include "CrashReporter.h"
+#include "CrashReporterModules.h"
 #include "SafeStart.h"
 #include "Appearance.h"
 #include "PluginWindowPlatform.h"
@@ -75,6 +76,7 @@
 #include "ImportFilter.h"
 #include "MainWindow.h"
 #include "PluginQuarantineMenu.h"
+#include "SafeStartPrompt.h"
 #include "MainWindowGeometry.h"
 #include "MixHelpers.h"
 #include "Mixer.h"
@@ -271,10 +273,9 @@ void printHelp()
 		"          Default: j\n"
 		"  -o, --output <path>            Render into <path>\n"
 		"          For \"render\", provide a file path\n"
-		"          For \"rendertracks\", provide a directory path\n"
+		"          For \"rendertracks\", provide a directory path (required)\n"
 		"          For \"exportstems\", provide a directory path (required)\n"
 		"          If not specified, render will overwrite the input file\n"
-		"          For \"rendertracks\", this might be required\n"
 		"      --tail-bars <bars>         Bars rendered past the project end so an\n"
 		"          effect tail is not truncated. Default: 1 (the whole-project\n"
 		"          render's convention). \"exportstems\" only.\n"
@@ -340,8 +341,14 @@ void fileCheck( QString &file )
 
 int usageError(const QString& message)
 {
-	qCritical().noquote() << QString("\n%1.\n\nTry \"%2 --help\" for more information.\n\n")
-				   .arg( message ).arg( qApp->arguments()[0] );
+	// The refusal goes to stderr DIRECTLY, not through qCritical: where the toolchain's Qt
+	// writes its log to the system journal rather than to stderr (stderr is not a console
+	// there), the qCritical is swallowed and the operator is left with a non-zero exit and
+	// no word about the option that caused it - Qt 6.12 on this box printed nothing for
+	// `zene render -o out.wav --channels 9.1`. Every other CLI refusal in this file prints
+	// the same way, and for the same reason.
+	fprintf( stderr, "\n%s.\n\nTry \"%s --help\" for more information.\n\n",
+			message.toUtf8().constData(), qApp->arguments()[0].toUtf8().constData() );
 	return EXIT_FAILURE;
 }
 
@@ -353,15 +360,32 @@ int noInputFileError()
 
 // Safe-start mode (docs/FEATURE-LIST-0.3.0.md row 77, board task #666): after a
 // session that did not exit cleanly, the next launch loads with THIRD-PARTY
-// plugin instances skipped, and this is the OFFER of the normal start. There is
-// no dialog for it in this release: the offer is reported here, on stderr, and
-// held on the control surface (safestart.get_state carries it, and
-// safestart.acknowledge accepts it) - the absence docs/KNOWN-LIMITATIONS.md and
-// docs/RELEASE-NOTES-v0.3.0-alpha.md both state.
-void announceSafeStart()
+// plugin instances skipped, and this is the OFFER of the normal start. Where
+// there is a window to carry it, the offer is ONE non-modal startup notice
+// (gui::showSafeStartNotice, the MissingDevicesNotice pattern), shown once the
+// main window is up and before any project is loaded, so its answer is in effect
+// for that load. Being non-modal it never holds the startup path still, so an
+// unattended run (--control-socket, or no display) gets the same notice - and the
+// offer is also on stderr for a launch with no window at all, and on the control
+// surface (safestart.get_state carries it and whether the notice was shown, and
+// safestart.acknowledge accepts the normal start). GUI SWEEP gui-1129: before
+// this, the stderr line was the only offer a person ever got.
+void announceSafeStart( bool mayPrompt )
 {
 	if( !lmms::safestart::safeStartActive() )
 	{
+		return;
+	}
+	// Where there is a window, the notice IS the offer: on screen while the project
+	// loads, its two buttons are the session switch, and nothing waits for a click
+	// before app->exec() - which is why an agent instance gets it too. The stderr
+	// lines below are the offer for a launch with no window at all. Only the GUI
+	// startup point shows it: the marker is read twice on purpose (before and after
+	// GuiApplication may create the working directory), and ONE notice is the
+	// contract.
+	if( mayPrompt && lmms::gui::getGUI() != nullptr )
+	{
+		lmms::gui::showSafeStartNotice( lmms::gui::getGUI()->mainWindow() );
 		return;
 	}
 	fprintf( stderr, "Safe-start mode: the previous session did not exit cleanly, so this "
@@ -857,7 +881,7 @@ int main( int argc, char * * argv )
 			// and an empty document is not a document: refusing here is what
 			// keeps a corrupt or truncated file from reading as a successful
 			// dump of an empty project.
-			const QString d = qUncompress( stored );
+			const QByteArray d = qUncompress( stored );
 			if( d.isEmpty() )
 			{
 				fprintf( stderr, "dump: %s is not a compressed project document\n",
@@ -865,7 +889,13 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			binaryStdout();
-			printf( "%s\n", d.toUtf8().constData() );
+			// The document IS the output: the bytes are written as they are and
+			// nothing is appended to them. printf("%s\n") added a newline of its
+			// own, so `--compress` then `--dump` returned one byte more than it
+			// was given and the v1 round trip was not the identity (cluster
+			// new-p12-122). A document that ends in '\n' keeps that '\n' because
+			// it is one of the document's bytes, not one the writer adds.
+			fwrite( d.constData(), sizeof( char ), d.size(), stdout );
 
 			return EXIT_SUCCESS;
 		}
@@ -889,6 +919,20 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			const QByteArray stored = f.readAll();
+			// cluster new-p12-123: a zero-byte input is the same empty document a
+			// failed read would have left behind, and the sibling `--dump` refuses
+			// one by design - qUncompress() answers an empty string both for an
+			// empty document and for a payload it cannot decode, so the reader
+			// cannot tell a legitimate one apart (the `--dump` branch above). Framing it
+			// here wrote a four-byte stream nothing in this build reads back
+			// (measured 2026-12-04: stdout 4 bytes, exit 0; `--dump` on it exit 1),
+			// so the writer refuses first, like the container refusal below.
+			if( stored.isEmpty() )
+			{
+				fprintf( stderr, "compress: %s is empty; there is no project "
+					"document to frame.\n", argv[i] );
+				return EXIT_FAILURE;
+			}
 			if( lmms::projectcontainer::isContainer( stored ) )
 			{
 				// Compressing a v2 container wraps a ZIP inside v1's qCompress
@@ -1308,6 +1352,20 @@ int main( int argc, char * * argv )
 			}
 
 			controlSocket = QString::fromLocal8Bit( argv[i] );
+			// An empty path is this option's MISSING value, not "no socket
+			// requested": the flag below turns agent mode on, and the server is
+			// created only for a non-empty path, so accepting one would leave an
+			// instance that believes it is agent-driven with no socket to drive
+			// it. Printed directly, like the --report refusal above and the
+			// listen failure below: usageError()'s qCritical is swallowed where
+			// Qt logs to the journal instead of stderr, and a refusal the caller
+			// cannot see is the defect this check exists to end.
+			if( controlSocket.isEmpty() )
+			{
+				fprintf( stderr, "\nNo control socket path specified.\n\nTry \"%s --help\" for "
+					"more information.\n\n", argv[0] );
+				return EXIT_FAILURE;
+			}
 			// Mark the whole process as agent-driven before the GUI or the
 			// engine exists: from here on no modal dialog may be opened, and
 			// the commands that raise one answer with a typed result instead
@@ -1347,6 +1405,17 @@ int main( int argc, char * * argv )
 	if( mastering && !outputGiven )
 	{
 		return usageError( "No output directory specified for master (use -o)" );
+	}
+
+	// A per-track render is several files too, written INTO a directory. Without
+	// -o the project's own path stood in for that directory, so the render asked
+	// for "<project>.mmp/<n>_<track>.wav" and died on the write error instead of
+	// saying what was missing. Refused here, with master's rule and at master's
+	// place: before a project is loaded and before any session marker is armed.
+	if( renderTracks && !outputGiven )
+	{
+		fprintf( stderr, "No output directory specified for rendertracks (use -o).\n" );
+		return EXIT_FAILURE;
 	}
 
 	// A surround export is one whole-project file: per-track renders, stems and the mastering
@@ -1394,12 +1463,15 @@ int main( int argc, char * * argv )
 	// include/CrashReporter.h and docs/CRASH-REPORTER.md).
 	crashreporter::install( ConfigManager::inst()->workingDir().toStdString() );
 	crashreporter::beginSession();
+	// Name the modules in the previous run's report (if it has raw frames) BEFORE
+	// anything offers it: the post-processing step of Q050-224.3, off the signal.
+	crashreporter::resolvePendingReport();
 	// Safe-start mode's crash marker, read and rewritten in the same place and for
 	// the same reason: the working directory is known here, and the marker has to
 	// be on disk before anything can die (feature row 77, board task #666).
 	safestart::install( ConfigManager::inst()->workingDir().toStdString() );
 	safestart::beginSession();
-	announceSafeStart();
+	announceSafeStart( false );
 	// Core-only runs have no later GUI startup point, so make their offer here.
 	// GUI runs keep the suspect latched and offer once after GuiApplication exists.
 	if( coreOnly )
@@ -1576,17 +1648,19 @@ int main( int argc, char * * argv )
 
 			// create renderer
 			auto r = new RenderManager(os, eff, renderOut);
-			// A render whose output could not be written completely (a full disk, an
-			// unwritable path - the renderer removed the broken file) is a FAILED
+			// A render that produced no output file at all (a destination that cannot
+			// be opened, a full disk) or one it could not write completely is a FAILED
 			// render: the CLI's exit code is how a script watching this process sees
-			// it. Connected before the quit() below, so the verdict is recorded
-			// while the event loop is still running.
+			// it, and the manager keeps the reason. Connected before the quit() below,
+			// so the verdict is recorded while the event loop is still running.
 			QObject::connect( r, &RenderManager::finished, QCoreApplication::instance(),
 				[r, &headlessExitCode]()
 				{
 					if( r->hasWriteError() )
 					{
-						fprintf( stderr, "render: the output could not be written completely; the incomplete file was removed\n" );
+						const QString why = r->renderError();
+						fprintf( stderr, "render: %s\n", qUtf8Printable(
+								why.isEmpty() ? QStringLiteral( "the export failed" ) : why ) );
 						headlessExitCode = EXIT_FAILURE;
 					}
 				} );
@@ -1672,7 +1746,6 @@ int main( int argc, char * * argv )
 		// session's own marker (feature row 77, board task #666).
 		safestart::install( ConfigManager::inst()->workingDir().toStdString() );
 		safestart::beginSession();
-		announceSafeStart();
 
 		// Offer a crash report written by a previous session, if one is
 		// pending - the box only where a human can answer it (see
@@ -1733,12 +1806,10 @@ int main( int argc, char * * argv )
 			QMessageBox mb;
 			mb.setWindowTitle( MainWindow::tr( "Project recovery" ) );
 			// Name the project the recovery actually belongs to. Upstream's dialog
-			// says "the project of this session", which a user cannot check.
-			QString const recoveredProject =
-				recoveryDecision.projectLabel.isEmpty()
-					? MainWindow::tr( "It is a project that has not been saved yet." )
-					: MainWindow::tr( "Project it belongs to: %1" )
-						.arg( recoveryDecision.projectLabel );
+			// says "the project of this session", which a user cannot check. The
+			// paragraph is built by ProjectRecovery::recoveryProjectParagraph,
+			// which treats the label as the file name it is rather than as markup
+			// in the dialog's rich text.
 			mb.setText( QString(
 				"<html>"
 				"<p style=\"margin-left:6\">%1</p>"
@@ -1764,8 +1835,11 @@ int main( int argc, char * * argv )
 				MainWindow::tr( "Discard" ),
 				MainWindow::tr( "Launch a default session and delete "
 					"the restored files. This is not reversible." )
-							) + QStringLiteral( "<p style=\"margin-left:6\">%1</p>" )
-							.arg( recoveredProject ) );
+							) + ProjectRecovery::recoveryProjectParagraph(
+								recoveryDecision.projectLabel,
+								MainWindow::tr( "Project it belongs to: %1" ),
+								MainWindow::tr( "It is a project that has not "
+									"been saved yet." ) ) );
 
 			mb.setIcon( QMessageBox::Warning );
 			mb.setWindowIcon( embed::getIconPixmap( "icon_small" ) );
@@ -1818,6 +1892,11 @@ int main( int argc, char * * argv )
 			else { gui::mainwindowgeometry::showRestored(getGUI()->mainWindow()); }
 		}
 
+		// Safe-start's offer, now that there is a window to carry it: a non-modal
+		// notice on the main window, on screen while the project below loads - the
+		// load its "Load Plug-ins Anyway" answer changes.
+		announceSafeStart( true );
+
 		// Handle macOS-style FileOpen QEvents
 		QString queuedFile = static_cast<MainApplication *>( app )->queuedFile();
 		if ( !queuedFile.isEmpty() ) {
@@ -1851,6 +1930,55 @@ int main( int argc, char * * argv )
 				crashreporter::endSession();
 				safestart::endSession();
 				return EXIT_SUCCESS;
+			}
+		}
+		// Safe start (cluster gui-1211): this launch runs safe, so the project
+		// it loads is the one the crashed session had open - the marker's
+		// project (include/SafeStart.h: "loads the project with THIRD-PARTY
+		// PLUGIN INSTANCES SKIPPED"). The open-last-project preference must
+		// not gate it: with the preference off the crashed session's project
+		// was named in the notice and then a default project opened instead.
+		// An explicit file, an import, a queued file and an offered recovery
+		// all outrank it (they are the branches above and in the condition),
+		// and a marker naming a missing file or a template falls through to
+		// the preference exactly as the recent-projects branch does. An
+		// acknowledged crash is not a safe start, so it never forces the
+		// reopen.
+		else if( safestart::safeStartActive() &&
+			!safestart::lastSession().projectPath.empty() &&
+			!recoveryFilePresent )
+		{
+			const QString crashedProject = QString::fromStdString(
+				safestart::lastSession().projectPath );
+			const QFileInfo crashedFile( crashedProject );
+
+			if( crashedFile.exists() &&
+				crashedFile.suffix().toLower() != "mpt" )
+			{
+				Engine::getSong()->loadProject( crashedProject );
+			}
+			else if( ConfigManager::inst()->
+					value( "app", "openlastproject" ).toInt() &&
+				!ConfigManager::inst()->
+					recentlyOpenedProjects().isEmpty() )
+			{
+				QString f = ConfigManager::inst()->
+						recentlyOpenedProjects().first();
+				QFileInfo recentFile( f );
+
+				if ( recentFile.exists() &&
+					recentFile.suffix().toLower() != "mpt" )
+				{
+					Engine::getSong()->loadProject( f );
+				}
+				else
+				{
+					Engine::getSong()->createNewProject();
+				}
+			}
+			else
+			{
+				Engine::getSong()->createNewProject();
 			}
 		}
 		// If enabled, open last project if there is one. Else, create
@@ -1941,6 +2069,20 @@ int main( int argc, char * * argv )
 	// ... and the safe-start marker with it: a clean exit is exactly what clears
 	// it, so the next launch is a normal one (feature row 77, board task #666).
 	safestart::endSession();
+
+	// Join the audio device thread before anything is torn down. The GUI path never
+	// reaches Engine::destroy() below (destroyEngine stays false for it, so the
+	// engine is deliberately leaked to the process exit), and that left
+	// AudioDummy::run() rendering while `delete app` and then main's return ran the
+	// teardown: exit()'s static destructors freed
+	// AudioEngineWorkerThread::workerThreads while the render thread was iterating
+	// it in drainDeferredPlayHandleEdits() -> SIGSEGV in
+	// QArrayDataPointer::reallocateAndGrow, fault_addr=0, exit status -11 and a
+	// crash report after a clean "Shutting down..." (measured: 2 of 8
+	// ControlAbsentSocket runs, 5 of 5 with MALLOC_PERTURB_=165; gdb showed the
+	// main thread already inside libc exit()).
+	Engine::stopAudioEngine();
+
 	delete app;
 
 	if( destroyEngine )

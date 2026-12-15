@@ -145,6 +145,17 @@ public:
 
 	std::string filePath() const { return m_filePath; }
 
+	//! The stable id (Track::id()) of the song track that armed this route through track.set_arm,
+	//! or -1 when the route was armed by number (record.arm_track) or is not armed.
+	//!
+	//! The track -> route mapping is a POSITION in the song, and positions move when tracks are
+	//! inserted, removed or reordered. This is what keeps a running capture bound to the track that
+	//! started it: with it, `track.set_arm {armed: false}` on that track stops ITS route instead of
+	//! whatever route now sits where the track used to be. Written by arm()/disarm() and the
+	//! control command that arms a track; never read or written by the audio thread.
+	void setArmedTrackId(int id) noexcept { m_armedTrackId.store(id, std::memory_order_relaxed); }
+	int armedTrackId() const noexcept { return m_armedTrackId.load(std::memory_order_relaxed); }
+
 	//! The take journal's path while this capture is journalled, or empty when
 	//! it is not (0.3.0). arm() writes the journal beside the take and disarm()
 	//! removes it - a CLEAN stop leaves no journal, which is what makes "there is
@@ -158,9 +169,11 @@ public:
 	//! file - see include/RecordingJournal.h.
 	std::uint64_t journalledFrames() const noexcept { return m_journalFrames.load(std::memory_order_relaxed); }
 
-	//! Commits made by the disk-writer (header rewrite + sync + journal) since arm(),
-	//! and the nanoseconds it spent in them: the honest I/O cost of the short
-	//! journal interval (Q050-045). Reset by arm().
+	//! Commits made by the disk-writer (header rewrite + sync + journal write) since
+	//! arm(), and the nanoseconds it spent in commit attempts: the honest I/O cost of
+	//! the short journal interval (Q050-045). Reset by arm(). A commit whose journal
+	//! write fails is not counted and does not advance journalledFrames(); the writer
+	//! retries it after the next batch instead of waiting out a fresh interval.
 	std::uint64_t commitCount() const noexcept { return m_commitCount.load(std::memory_order_relaxed); }
 	std::uint64_t commitNanoseconds() const noexcept { return m_commitNanos.load(std::memory_order_relaxed); }
 
@@ -170,8 +183,10 @@ private:
 	void commitTake();
 
 	//! Writes the take journal with the frames recorded so far (0.3.0). Called
-	//! from arm() and from writerLoop() - never from the audio thread.
-	void writeJournal();
+	//! from arm() and from writerLoop() - never from the audio thread. Returns
+	//! false when the journal file could not be written (true when there is no
+	//! journal path: nothing to write, and arm() already reported that case).
+	bool writeJournal();
 
 	std::unique_ptr<RecordRingBuffer> m_ring; // allocated in the constructor
 	std::vector<sample_t> m_writeScratch;      // allocated in the constructor
@@ -197,6 +212,11 @@ private:
 	std::atomic<std::uint64_t> m_writeErrors{0};
 
 	std::string m_filePath;
+
+	// The song track this route's capture belongs to, by stable id: -1 unless track.set_arm armed
+	// it, and reset by arm() and disarm() so a route armed by number never carries a stale owner.
+	// Relaxed because only the control thread reads it; the audio thread's atomics are above.
+	std::atomic<int> m_armedTrackId{-1};
 
 	// The take journal (0.3.0). m_journalPath is set in arm() before the writer
 	// thread starts and cleared in disarm() after it is joined, so the writer

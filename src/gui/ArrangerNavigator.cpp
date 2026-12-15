@@ -338,7 +338,8 @@ private:
 	{
 		const tick_t view = arrangerzoom::visibleTicks(m_editor);
 		const tick_t start = m_editor->currentPosition().getTicks();
-		const tick_t song = static_cast<tick_t>(Engine::getSong()->length()) * TimePos::ticksPerBar();
+		// The last position of the navigator's range, as follow() sets it: the same span its frame is drawn against.
+		const tick_t end = spanTicks() - view;
 		tick_t to = start;
 		switch (key)
 		{
@@ -347,7 +348,7 @@ private:
 		case Qt::Key_PageUp: to = start - view; break;
 		case Qt::Key_PageDown: to = start + view; break;
 		case Qt::Key_Home: to = 0; break;
-		case Qt::Key_End: to = song - view; break;
+		case Qt::Key_End: to = end; break;
 		default: return false;
 		}
 		ControlRegistry::instance()->invoke(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), std::max<int>(0, to)}});

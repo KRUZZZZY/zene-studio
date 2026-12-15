@@ -39,8 +39,10 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QToolBar>
+#include <QToolButton>
 
 #include "ControlRegistry.h"
+#include "ControlStructuralSupport.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -50,6 +52,7 @@
 #include "SongEditor.h"
 #include "TrackFolder.h"
 #include "TrackFolderMenu.h"
+#include "TrackGrip.h"
 #include "TrackLabelButton.h"
 #include "TrackPinStrip.h"
 #include "TrackView.h"
@@ -83,6 +86,79 @@ TrackView* viewOf(const Track* track)
 	return nullptr;
 }
 
+/*! new-p12-288: the height the scrolling list gives to the rows it shows - a pinned row sits in the strip
+ *  above it and a hidden row takes no room, so a zero-height placeholder is all that is left of the pinned
+ *  row's slot. It must equal the content widget's own height. */
+int scrollingRowsHeight(TrackContainerView* editor)
+{
+	QWidget* content = editor->contentWidget()->widget();
+	int sum = 0;
+	for (TrackView* view : editor->trackViews())
+	{
+		if (view->parentWidget() == content && view->isVisible()) { sum += view->height(); }
+	}
+	return sum;
+}
+
+//! The collapse arrow in @a view's header column, or nullptr.
+QToolButton* collapseArrowOf(TrackView* view)
+{
+	return view->getTrackSettingsWidget()->findChild<QToolButton*>(
+		QStringLiteral("folderCollapseArrow"), Qt::FindDirectChildrenOnly);
+}
+
+//! A track row's position in the arranger's list.
+int rowOf(const Track* track)
+{
+	return getGUI()->songEditor()->m_editor->trackViews().indexOf(viewOf(track));
+}
+
+//! gui-1129: the real drag - the pointer presses @a view's grip, moves to @a fraction of the way down
+//! @a target's row, and lets go. The events are the ones Qt delivers; only their positions are chosen.
+void dragGripOnto(TrackView* view, const TrackView* target, double fraction)
+{
+	TrackGrip* grip = view->getTrackOperationsWidget()->getTrackGrip();
+	const QPoint gripPoint(1, 1);
+	QMouseEvent press(QEvent::MouseButtonPress, gripPoint, grip->mapToGlobal(gripPoint),
+		Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(grip, &press);
+
+	const QPoint global = target->mapToGlobal(QPoint(40, static_cast<int>(target->height() * fraction)));
+	QMouseEvent move(QEvent::MouseMove, view->mapFromGlobal(global), global,
+		Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(view, &move);
+
+	QMouseEvent release(QEvent::MouseButtonRelease, gripPoint, grip->mapToGlobal(gripPoint),
+		Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	QApplication::sendEvent(grip, &release);
+}
+
+//! A sample track and a folder, both with rows: the track below the folder, or above it.
+struct DragRows
+{
+	Track* track = nullptr;
+	TrackFolder* folder = nullptr;
+};
+
+DragRows makeDragRows(bool trackAbove)
+{
+	DragRows rows;
+	if (trackAbove) { rows.track = Track::create(Track::Type::Sample, Engine::getSong()); }
+	rows.folder = dynamic_cast<TrackFolder*>(Track::create(Track::Type::Folder, Engine::getSong()));
+	if (!trackAbove) { rows.track = Track::create(Track::Type::Sample, Engine::getSong()); }
+	QCoreApplication::processEvents();
+	return rows;
+}
+
+//! When ZENE_GUI1129_SHOT_DIR is set, the window as it looks now is written there as @a name (evidence only).
+void saveShot(const char* name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_GUI1129_SHOT_DIR");
+	if (dir.isEmpty()) { return; }
+	QCoreApplication::processEvents(); // the row moves' queued re-layout, so the picture shows the rows where they are
+	getGUI()->mainWindow()->grab().save(dir + QLatin1Char('/') + QLatin1String(name));
+}
+
 } // namespace
 
 class TrackFolderMenuTest : public QObject
@@ -103,6 +179,124 @@ private slots:
 	{
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	//! gui-1129: a folder's row has a collapse arrow; clicking it hides the children and clicking again
+	//! shows them, and a collapse made from the socket turns the arrow too.
+	void aFolderRowHasACollapseArrowThatFoldsItsChildren()
+	{
+		auto* folder = dynamic_cast<TrackFolder*>(Track::create(Track::Type::Folder, Engine::getSong()));
+		Track* child = Track::create(Track::Type::Sample, Engine::getSong());
+		Track* plain = Track::create(Track::Type::Sample, Engine::getSong());
+		QCoreApplication::processEvents();
+		QVERIFY(folder != nullptr && viewOf(child) != nullptr && viewOf(plain) != nullptr);
+		child->setParentFolder(folder);
+
+		QToolButton* arrow = collapseArrowOf(viewOf(folder));
+		QVERIFY2(arrow != nullptr, "the folder's row has no collapse arrow");
+		QVERIFY2(collapseArrowOf(viewOf(plain)) == nullptr, "an ordinary track's row has a collapse arrow");
+		QCOMPARE(arrow->arrowType(), Qt::DownArrow);
+
+		arrow->click();
+		QVERIFY(folder->isCollapsed());
+		QTRY_VERIFY(!viewOf(child)->isVisible());
+		QVERIFY(viewOf(folder)->isVisible());
+		QTRY_COMPARE(arrow->arrowType(), Qt::RightArrow);
+
+		arrow->click();
+		QVERIFY(!folder->isCollapsed());
+		QTRY_VERIFY(viewOf(child)->isVisible());
+		QTRY_COMPARE(arrow->arrowType(), Qt::DownArrow);
+
+		// A collapse from the socket turns the arrow as well.
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("track.folder_set_collapsed"),
+			{{QStringLiteral("track"), control::trackIdOf(folder)}, {QStringLiteral("collapsed"), true}}).ok);
+		QTRY_COMPARE(arrow->arrowType(), Qt::RightArrow);
+	}
+
+	//! gui-1129: dropping a dragged track on a folder's row makes it a child, under the folder's row; the arrow
+	//! then hides it and shows it again.
+	void draggingATrackOntoAFolderMakesItAChildThatTheArrowCollapses()
+	{
+		const DragRows rows = makeDragRows(false);
+		QVERIFY(rows.folder != nullptr && viewOf(rows.track) != nullptr && viewOf(rows.folder) != nullptr);
+		QVERIFY(rowOf(rows.track) > rowOf(rows.folder));
+
+		dragGripOnto(viewOf(rows.track), viewOf(rows.folder), 0.5);
+		QCOMPARE(rows.track->parentFolder(), rows.folder);
+		QVERIFY2(rowOf(rows.track) > rowOf(rows.folder), "the child's row is not under the folder's row");
+		saveShot("drag-folder-child.png");
+
+		QToolButton* arrow = collapseArrowOf(viewOf(rows.folder));
+		QVERIFY(arrow != nullptr);
+		arrow->click();
+		QTRY_VERIFY(!viewOf(rows.track)->isVisible());
+		saveShot("drag-folder-collapsed.png");
+		arrow->click();
+		QTRY_VERIFY(viewOf(rows.track)->isVisible());
+	}
+
+	//! gui-1129: a track dragged down onto a folder joins it too, and the drop is one undo step - the folder
+	//! move's own - that takes it back out and puts its row back where it was; redo moves it in again.
+	void aDragIntoAFolderIsOneUndoStep()
+	{
+		const DragRows rows = makeDragRows(true);
+		QVERIFY(rows.folder != nullptr && viewOf(rows.track) != nullptr && viewOf(rows.folder) != nullptr);
+		QVERIFY(rowOf(rows.track) < rowOf(rows.folder));
+		const int before = rowOf(rows.track);
+		dragGripOnto(viewOf(rows.track), viewOf(rows.folder), 0.5);
+		QCOMPARE(rows.track->parentFolder(), rows.folder);
+		QCOMPARE(rowOf(rows.track), rowOf(rows.folder) + 1);
+		QCOMPARE(control::trackIndexIn(Engine::getSong(), rows.track), rowOf(rows.track));
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo")).ok);
+		QVERIFY(rows.track->parentFolder() == nullptr);
+		QCOMPARE(rowOf(rows.track), before);
+		QCOMPARE(control::trackIndexIn(Engine::getSong(), rows.track), rowOf(rows.track));
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.redo")).ok);
+		QCOMPARE(rows.track->parentFolder(), rows.folder);
+		QCOMPARE(rowOf(rows.track), rowOf(rows.folder) + 1);
+	}
+
+	//! gui-1129: a track dropped on a folder that already has a child lands under that child, the folder's
+	//! last descendant, and the arrow still hides and shows both.
+	void aDroppedTrackLandsUnderTheFoldersLastChild()
+	{
+		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		auto* folder = dynamic_cast<TrackFolder*>(Track::create(Track::Type::Folder, Engine::getSong()));
+		Track* child = Track::create(Track::Type::Sample, Engine::getSong());
+		QVERIFY(folder != nullptr);
+		child->setParentFolder(folder);
+		QCoreApplication::processEvents();
+		QVERIFY(viewOf(track) != nullptr && viewOf(folder) != nullptr && viewOf(child) != nullptr);
+		QVERIFY(rowOf(track) < rowOf(folder) && rowOf(folder) < rowOf(child));
+
+		dragGripOnto(viewOf(track), viewOf(folder), 0.5);
+		QCOMPARE(track->parentFolder(), folder);
+		QCOMPARE(rowOf(track), rowOf(child) + 1);
+		QCOMPARE(child->parentFolder(), folder);
+		saveShot("drag-down-under-last-child.png");
+
+		QToolButton* arrow = collapseArrowOf(viewOf(folder));
+		QVERIFY(arrow != nullptr);
+		arrow->click();
+		QTRY_VERIFY(!viewOf(track)->isVisible() && !viewOf(child)->isVisible());
+		saveShot("drag-down-under-last-child-collapsed.png");
+		arrow->click();
+		QTRY_VERIFY(viewOf(track)->isVisible() && viewOf(child)->isVisible());
+	}
+
+	//! gui-1129: a drag that reaches the far side of the folder's row still only reorders, so a track can pass a folder.
+	void draggingPastAFolderOnlyReorders()
+	{
+		const DragRows rows = makeDragRows(false);
+		QVERIFY(rows.folder != nullptr && viewOf(rows.track) != nullptr && viewOf(rows.folder) != nullptr);
+		QVERIFY(rowOf(rows.track) > rowOf(rows.folder));
+
+		dragGripOnto(viewOf(rows.track), viewOf(rows.folder), 0.1);
+		QVERIFY(rows.track->parentFolder() == nullptr);
+		QVERIFY(rowOf(rows.track) < rowOf(rows.folder));
 	}
 
 	void aFolderIsMadeFilledAndCollapsedFromTheInterface()
@@ -275,6 +469,55 @@ private slots:
 		QApplication::sendEvent(editor, &editorRepeat);
 		QVERIFY2(Engine::getSong()->isPlaying(), "an auto-repeat Space press sent to the song editor toggled playback off");
 		ControlRegistry::instance()->invoke(QStringLiteral("transport.stop"), QJsonObject{});
+	}
+
+	/*! new-p12-288: a pinned folder's row leaves a ZERO-height placeholder at its own index in the scrolling
+	 *  list (include/TrackPinStrip.h), so it takes no room and every row below it stays where it was drawn -
+	 *  which is exactly where trackViewAt() puts it, because it skips the pinned row without advancing y_cnt.
+	 *  If the placeholder ever measured anything, or the hit test counted the pinned row, the rows below would
+	 *  be off by that height and a click would land on the wrong track. */
+	void aPinnedRowsPlaceholderDoesNotShiftHitTesting()
+	{
+		SongEditor* editor = getGUI()->songEditor()->m_editor;
+		Track* folder = Track::create(Track::Type::Folder, Engine::getSong());
+		for (int i = 0; i < 4; ++i) { Track::create(Track::Type::Sample, Engine::getSong()); }
+		QCoreApplication::processEvents();
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("track.set_pinned"),
+			{{QStringLiteral("track"), control::trackIdOf(folder)}, {QStringLiteral("pinned"), true}}).ok);
+		QTRY_VERIFY(editor->pinStrip()->pinnedViews().contains(viewOf(folder)));
+		QWidget* content = editor->contentWidget()->widget();
+		QLayout* rows = content->layout();
+		const int index = editor->trackViews().indexOf(viewOf(folder));
+		QVERIFY(index >= 0);
+		// The pinned row's slot in the scrolling list holds a placeholder, and it measures nothing.
+		QCOMPARE(rows->count(), editor->trackViews().count());
+		QVERIFY(rows->itemAt(index)->widget() != viewOf(folder));
+		QCOMPARE(rows->itemAt(index)->widget()->height(), 0);
+		// The layout has settled: the drawn rows add up to the list's height, with no room for the placeholder.
+		QTRY_COMPARE(scrollingRowsHeight(editor), content->height());
+		// A row's y() is a position in the scrolling list; with the list unscrolled that is also what
+		// trackViewAt() takes (a mouse position in the viewport, plus the scrollbar's value - which is what
+		// SongEditor::mousePressEvent passes it).
+		QScrollBar* scroll = editor->contentWidget()->verticalScrollBar();
+		scroll->setValue(0);
+		QCOMPARE(scroll->value(), 0);
+		// Every drawn row sits exactly where the hit test looks for it, the rows below the folder included.
+		int checked = 0;
+		int belowTheFolder = 0;
+		for (TrackView* view : editor->trackViews())
+		{
+			if (view->parentWidget() != content || !view->isVisible()) { continue; }
+			const int row = editor->trackViews().indexOf(view);
+			const QString where = QStringLiteral("the hit test misses row %1 (y %2, h %3)")
+				.arg(row).arg(view->y()).arg(view->height());
+			QVERIFY2(editor->trackViewAt(view->y()) == view, qPrintable(where + QStringLiteral(" at its first pixel")));
+			QVERIFY2(editor->trackViewAt(view->y() + view->height() - 1) == view,
+				qPrintable(where + QStringLiteral(" at its last pixel")));
+			++checked;
+			belowTheFolder += row > index ? 1 : 0;
+		}
+		QVERIFY2(checked >= 4, "too few rows were drawn to check");
+		QVERIFY2(belowTheFolder >= 1, "no row below the pinned folder's placeholder was checked");
 	}
 
 private:

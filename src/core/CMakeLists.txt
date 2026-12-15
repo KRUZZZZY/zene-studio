@@ -152,6 +152,8 @@ SET(LMMS_SESSION_SRCS
 		core/SessionAudioRecorder.cpp
 		# Q050-089.2: render.realtime's capture of the master mix (include/RealtimeExport.h).
 		core/RealtimeExport.cpp
+		# gui-1203: the memory the render thread touches is pinned in RAM (include/RealtimeMemory.h).
+		core/RealtimeMemory.cpp
 		# ...and a launched audio cell rendering its clip through its sample track (include/SessionAudioCells.h).
 		core/SessionAudioCells.cpp
 		core/SessionAudioBake.cpp
@@ -166,6 +168,8 @@ set(LMMS_SRCS
 	core/AudioEngine.cpp
 	# 0.5.0 L10 (Q050-156): the bounded input take recorded into a sampler (include/SamplerTakeRecorder.h).
 	core/SamplerTakeRecorder.cpp
+	# A record-armed sample track records into a clip when the transport records (include/ArmedTrackRecordClips.h).
+	core/ArmedTrackRecordClips.cpp
 	core/AudioEngineProfiler.cpp
 	core/AudioEngineWorkerThread.cpp
 	# The worker wake's platform half (Q050-167): compare-and-wait on the generation word,
@@ -207,6 +211,7 @@ set(LMMS_SRCS
 	core/ImportDetection.cpp
 	core/ProjectKey.cpp
 	core/BounceInPlace.cpp
+	core/BounceOutputs.cpp
 	core/BufferManager.cpp
 	core/Clipboard.cpp
 	core/ComboBoxModel.cpp
@@ -217,6 +222,11 @@ set(LMMS_SRCS
 	# baseline) by splitting that file: the async-signal-safe formatters and the
 	# Windows no-op half live in their own translation units.
 	core/CrashReporterFormat.cpp
+	# Q050-224.3: module attribution for the frames (table outside signals, rows in
+	# the handler, names in the next process).
+	core/CrashReporterModules.cpp
+	# Q050-224.4: the report text read back as data, for crash.list_reports.
+	core/CrashReporterContext.cpp
 	core/CrashReporterWindows.cpp
 	# Safe-start mode after a crash (feature row 77, board task #666): the crash
 	# MARKER and the load-time predicate. Beside the crash reporter because it is
@@ -404,6 +414,16 @@ set(LMMS_SRCS
 	core/ControlCommandsNoteStep.cpp
 	# note.step_fill (Q050-294.3): a seeded shape or random fill of a clip's step columns, in the active scale.
 	core/ControlCommandsNoteStepFill.cpp
+	# note.step_input (Q050-211): step entry - one note or chord per call at the clip's step
+	# cursor, the cursor advancing by the grid step, and the cursor store itself
+	# (ControlStepInput.h): edit state, not project state.
+	core/ControlCommandsNoteStepInput.cpp
+	core/ControlStepInput.cpp
+	# note.record_on / note.record_off / note.record_end (Q050-211): live recording's two MIDI
+	# edges and the end of a take, with the take's held notes and its one undo step
+	# (ControlNoteRecord.h).
+	core/ControlCommandsNoteRecord.cpp
+	core/ControlNoteRecord.cpp
 	# The 0.3.0 note/scale/device wave (board task #648; feature-list rows 11, 66 and
 	# 81): the note randomisation verbs (note.random_seed_get/_set, note.randomize),
 	# the slide verbs (note.slide_set / note.slide_clear), the three note transforms,
@@ -423,6 +443,8 @@ set(LMMS_SRCS
 	core/ControlCommandsPluginParams.cpp
 	core/ControlCommandsPluginPreset.cpp
 	core/ControlCommandsPluginState.cpp
+# Cluster 2896: the host's own "absolute path" rule (plugin.state_save).
+core/ControlPathRules.cpp
 	# The crash reporter's agent surface (feature row 54) and the plugin scan
 	# cache + quarantine group (feature row 46: the read half, then the edit
 	# half). Separate translation units for the reason the automation and warp
@@ -431,6 +453,9 @@ set(LMMS_SRCS
 	# The reporter's ARM pair (crash.enable / crash.disable, feature row 54, board
 	# task #643), in its own TU: ControlCommandsCrash.cpp is at 476 lines.
 	core/ControlCommandsCrashControl.cpp
+	# Q050-224.4: the crash context (thread, fault address, frames, modules) in a
+	# crash.list_reports entry.
+	core/ControlCommandsCrashContext.cpp
 	core/ControlCommandsPluginScan.cpp
 	core/ControlCommandsPluginScanEdit.cpp
 	# Q050-090: the background rescan's three commands (scan_start /
@@ -477,7 +502,13 @@ set(LMMS_SRCS
 	core/ControlCommandsHostNotes.cpp
 	core/ControlCommandsArrangementState.cpp
 	core/ControlCommandsProject.cpp
+	core/ControlRenderStaging.cpp
 	core/ControlCommandsProjectFiles.cpp
+	# Cluster 1175: the session half of a revision restore. The ledger records which session state a restore that
+	# undoes a project.save puts back; the steps file holds project.restore_revision's recorded undo/redo and its
+	# transaction (split out so the handler stays inside the complexity and file-length gates).
+	core/ControlSessionLedger.cpp
+	core/ControlRestoreSteps.cpp
 	# M3.2: the File menu / toolbar verbs the registry lacked (project.new, ...).
 	core/ControlCommandsProjectLifecycle.cpp
 	# The in-app revision timeline (feature-list row 76, OWNER-31 item 30): the
@@ -574,6 +605,7 @@ set(LMMS_SRCS
 	core/UndoHistory.cpp
 	core/ControlCommandsUndoHistory.cpp
 	core/ControlCommandsTransportMap.cpp
+	core/ControlTempoMapState.cpp
 	# Punch in/out (0.3.0): the transport's punch region, on the transport group.
 	core/ControlCommandsPunch.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
@@ -1045,6 +1077,7 @@ set(LMMS_SRCS
 	core/ProjectIds.cpp
 	core/OfflineRenderBarrier.cpp
 	core/ProjectRenderer.cpp
+	core/ProjectRevisionUndo.cpp
 	core/ProjectRevisions.cpp
 	core/ProjectVersion.cpp
 	core/RecordOptions.cpp
@@ -1062,6 +1095,7 @@ set(LMMS_SRCS
 	core/InstrumentOutputBuses.cpp
 	core/InstrumentMidiParts.cpp
 	core/InstrumentLayers.cpp
+	core/InstrumentLayerZoneRemap.cpp
 	core/ModulationVoices.cpp
 	core/ControlCommandsPluginBuses.cpp
 	core/ControlCommandsPluginParts.cpp
@@ -1099,7 +1133,9 @@ set(LMMS_SRCS
 	core/ScriptDawEdit.cpp
 	core/ScriptDawEffects.cpp
 	core/ScriptEngine.cpp
+	core/ScriptEngineAsync.cpp
 	core/ScriptImport.cpp
+	core/ScriptMidiOut.cpp
 	core/ScriptPackage.cpp
 	core/LmmsSemaphore.cpp
 	core/SerializingObject.cpp
@@ -1319,6 +1355,7 @@ set(LMMS_SRCS
 	core/TimePos.cpp
 	core/TakeLane.cpp
 	core/TakeLanePersistence.cpp
+	core/TakeLaneLookup.cpp
 	core/CompSlip.cpp
 	core/ToolPlugin.cpp
 	core/Track.cpp

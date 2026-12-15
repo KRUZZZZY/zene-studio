@@ -66,6 +66,27 @@ int idMarker(const QString& id)
 	return ok ? number : -1;
 }
 
+//! The journal's step count, as control.undo_depth reports it.
+int undoDepth()
+{
+	return run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+}
+
+//! A clean project: setModified(bool) is private, noteProjectSaved() is the
+//! product's own "this file holds everything" path (a save).
+void markProjectClean()
+{
+	Song* song = Engine::getSong();
+	song->noteProjectSaved(song->projectFileName());
+}
+
+//! How many transactions the registry has recorded so far: the record a caller
+//! reads as "this call left an undo step".
+int transactionCount()
+{
+	return run(QStringLiteral("control.transactions")).result.value(QStringLiteral("count")).toInt();
+}
+
 //! Every qWarning the loader emits while a message handler is installed, so a
 //! truncation can be asserted on the WORD it used rather than on the absence
 //! of one (QTest::ignoreMessage proves nothing, see
@@ -130,6 +151,64 @@ private slots:
 
 		QCOMPARE(run(QStringLiteral("marker.add"), {{QStringLiteral("color"), QStringLiteral("nope")}}).errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(run(QStringLiteral("marker.set"), {{QStringLiteral("marker"), QStringLiteral("mk-999")}}).errorKind, ControlErrorKind::NotFound);
+	}
+
+	//! new-p23-3: marker.set that names the values the marker already has edits
+	//! nothing, so it must leave no undo step and must not dirty the project. A
+	//! step recorded for it would sit on top of the last real edit, and the next
+	//! control.undo would spend itself on the no-op - the same rule
+	//! device.mpe_set and plugin.paths_set follow for a value they already hold.
+	void settingTheValuesAMarkerAlreadyHasTakesNoUndoStep()
+	{
+		Engine::getSong()->clearProject();
+		const ControlResult added = run(QStringLiteral("marker.add"),
+			{{QStringLiteral("tick"), 192}, {QStringLiteral("name"), QStringLiteral("Verse")},
+				{QStringLiteral("color"), QStringLiteral("#ff0000")}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		const QString id = added.result.value(QStringLiteral("marker")).toString();
+		const int afterAdd = undoDepth();
+
+		// Same tick, name and colour: nothing on the marker changes.
+		markProjectClean();
+		const int records = transactionCount();
+		const ControlResult same = run(QStringLiteral("marker.set"), {{QStringLiteral("marker"), id},
+			{QStringLiteral("tick"), 192}, {QStringLiteral("name"), QStringLiteral("Verse")},
+			{QStringLiteral("color"), QStringLiteral("#ff0000")}});
+		QVERIFY2(same.ok, qPrintable(same.errorMessage));
+		QCOMPARE(undoDepth(), afterAdd);
+		QCOMPARE(transactionCount(), records);
+		QVERIFY2(!Engine::getSong()->isModified(),
+			"an unchanged marker.set left an undo step and marked the project modified");
+		// The reply still names the marker it was asked about, and the list.
+		QCOMPARE(same.result.value(QStringLiteral("marker")).toString(), id);
+		QCOMPARE(same.result.value(QStringLiteral("markers")).toArray().size(), 1);
+
+		// The same action with the same arguments is the same case.
+		QVERIFY(run(QStringLiteral("marker.set"), {{QStringLiteral("marker"), id},
+			{QStringLiteral("action"), QStringLiteral("transport.set_tempo")},
+			{QStringLiteral("args"), QJsonObject{{QStringLiteral("bpm"), 120}}}}).ok);
+		const int withAction = undoDepth();
+		QCOMPARE(withAction, afterAdd + 1);
+		markProjectClean();
+		const ControlResult actionSame = run(QStringLiteral("marker.set"), {{QStringLiteral("marker"), id},
+			{QStringLiteral("action"), QStringLiteral("transport.set_tempo")},
+			{QStringLiteral("args"), QJsonObject{{QStringLiteral("bpm"), 120}}}});
+		QVERIFY2(actionSame.ok, qPrintable(actionSame.errorMessage));
+		QCOMPARE(undoDepth(), withAction);
+		QVERIFY2(!Engine::getSong()->isModified(),
+			"an unchanged marker.set with the same action and args marked the project modified");
+
+		// Positive control: a real change is still ONE step, and the no-ops did
+		// not shadow it - one undo puts the name back and leaves the action.
+		QVERIFY(run(QStringLiteral("marker.set"), {{QStringLiteral("marker"), id},
+			{QStringLiteral("name"), QStringLiteral("Chorus")}}).ok);
+		QCOMPARE(undoDepth(), withAction + 1);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		const Marker* restored = ProjectMarkers::instance().find(idMarker(id));
+		QVERIFY(restored != nullptr);
+		QCOMPARE(restored->name, QStringLiteral("Verse"));
+		QCOMPARE(restored->action, QStringLiteral("transport.set_tempo"));
+		QCOMPARE(restored->args, QStringLiteral("{\"bpm\":120}"));
 	}
 
 	//! WF-073: an action carries ITS OWN arguments. Pointing a marker at a
@@ -336,6 +415,60 @@ private slots:
 			"a marker past the cap was dropped with nothing said about it");
 		QVERIFY2(said.first().contains(QString::number(ProjectMarkers::MaxMarkers)),
 			qPrintable(QStringLiteral("the warning does not name the cap: %1").arg(said.first())));
+	}
+
+	//! Cluster review-b17c98e11-port: the warning-only fix left the loss
+	//! invisible to the user - a qWarning goes to stderr, so the project came
+	//! back smaller with nothing in the load-errors dialog. The drop has to be
+	//! reported through Song::collectError, naming what was found and the cap.
+	void aMarkerListOverTheCapIsReportedToTheUser()
+	{
+		ProjectMarkers& markers = ProjectMarkers::instance();
+		markers.clear();
+		Engine::getSong()->clearErrors();
+
+		QStringList specs;
+		for (int i = 0; i < ProjectMarkers::MaxMarkers + 1; ++i)
+		{
+			specs.append(QStringLiteral("%1|%2|M%1").arg(i).arg(i * 192));
+		}
+
+		WarningCapture capture;
+		markers.load(markersElement(specs));
+
+		QCOMPARE(markers.markers().size(), ProjectMarkers::MaxMarkers);
+		QVERIFY2(Engine::getSong()->hasErrors(),
+			"a marker past the cap was dropped without a word in the load-errors report");
+
+		const QString summary = Engine::getSong()->errorSummary();
+		QVERIFY2(summary.contains(QString::number(ProjectMarkers::MaxMarkers + 1)),
+			qPrintable(QStringLiteral("the report does not name the number found: %1").arg(summary)));
+		QVERIFY2(summary.contains(QString::number(ProjectMarkers::MaxMarkers)),
+			qPrintable(QStringLiteral("the report does not name the cap: %1").arg(summary)));
+
+		Engine::getSong()->clearErrors();
+	}
+
+	//! A list that exactly fills the cap lost nothing, so it reports nothing.
+	void aMarkerListAtTheCapReportsNothing()
+	{
+		ProjectMarkers& markers = ProjectMarkers::instance();
+		markers.clear();
+		Engine::getSong()->clearErrors();
+
+		QStringList specs;
+		for (int i = 0; i < ProjectMarkers::MaxMarkers; ++i)
+		{
+			specs.append(QStringLiteral("%1|%2|M%1").arg(i).arg(i * 192));
+		}
+
+		WarningCapture capture;
+		markers.load(markersElement(specs));
+
+		QCOMPARE(markers.markers().size(), ProjectMarkers::MaxMarkers);
+		QVERIFY(!Engine::getSong()->hasErrors());
+
+		Engine::getSong()->clearErrors();
 	}
 
 	//! A marker action is stored so that the CROSSING can run it, so its

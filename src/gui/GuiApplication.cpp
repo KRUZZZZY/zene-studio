@@ -367,7 +367,10 @@ void GuiApplication::createSocketNotifier()
 void GuiApplication::sigintOccurred()
 {
 	m_sigintNotifier->setEnabled(false);
-	qDebug() << "Shutting down...";
+	// This shutdown acknowledgement must reach the invoking process even when
+	// Qt debug messages are filtered or redirected by the platform.
+	std::fputs("Shutting down...\n", stderr);
+	std::fflush(stderr);
 	// cleanup, etc
 	qApp->exit(3);
 	m_sigintNotifier->setEnabled(true);

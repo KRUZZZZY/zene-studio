@@ -57,10 +57,12 @@ LMMS_EXPORT QJsonArray recreateDevices(const std::function<EffectChain*()>& chai
 //! Whether each of @a effects can be recorded for an undo (its settings document is in bounds).
 LMMS_EXPORT bool devicesRecordable(const std::vector<Effect*>& effects);
 
-//! Take @a effects off @a chain, last first, each removal recorded (its undo recreates it at its slot).
-LMMS_EXPORT void removeDevicesRecorded(EffectChain* chain, const std::vector<Effect*>& effects);
+//! Take @a effects off @a chain, last first, each removal recorded (its undo recreates it at its slot). A device whose
+//! undo step the journal refuses to record is NOT removed, and the walk stops there (a removal with no inverse could
+//! never be undone). The number of devices actually removed.
+LMMS_EXPORT int removeDevicesRecorded(EffectChain* chain, const std::vector<Effect*>& effects);
 //! The same for a chain an undo may delete and a redo create again, found by @a chainOf on every run.
-LMMS_EXPORT void removeDevicesRecorded(const std::function<EffectChain*()>& chainOf, const std::vector<Effect*>& effects);
+LMMS_EXPORT int removeDevicesRecorded(const std::function<EffectChain*()>& chainOf, const std::vector<Effect*>& effects);
 
 /*! W1 (E19): records the inverse of rack.remove_chain - call it BEFORE the chain goes. @a states are the removed chain's
  *  devices' settings documents, in order, and @a selectedBefore the rack's selection. The undo appends a chain (back at

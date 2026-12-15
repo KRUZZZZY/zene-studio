@@ -33,6 +33,7 @@
 
 #include "ComboBox.h"
 #include "DataFile.h"
+#include "DesignTokens.h"
 #include "FileDialog.h"
 #include "FontHelper.h"
 #include "Knob.h"
@@ -282,7 +283,14 @@ void AudioFileProcessorView::paintEvent(QPaintEvent*)
 	p.drawText(8, 99, file_name);
 
 	// captions of the attack / release / voice controls
-	p.setPen(QColor(200, 200, 200));
+	// Cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the captions get a
+	// strip of their own instead of being painted straight on the artwork. The artwork's note
+	// graphic fills this row on the left, so ATTACK was light grey on a near-white graphic
+	// (1.35:1) and the two captions on the artwork's greys measured 3.88:1 and 3.77:1 - all
+	// three under WCAG AA's 4.5:1 for text. The strip is the theme's own caption pair (the
+	// panel surface behind textMuted), which DesignTokensTest holds to that minimum.
+	p.fillRect(QRect(2, 51, 139, 10), tokens::palette().panel);
+	p.setPen(tokens::palette().textMuted);
 	p.drawText(6, 59, tr("ATTACK"));
 	p.drawText(48, 59, tr("RELEASE"));
 	p.drawText(96, 59, tr("VOICES"));

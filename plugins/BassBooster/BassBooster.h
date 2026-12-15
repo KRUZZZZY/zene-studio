@@ -30,6 +30,8 @@
 #include "DspEffectLibrary.h"
 #include "BassBoosterControls.h"
 
+#include <atomic>
+
 namespace lmms
 {
 
@@ -50,7 +52,11 @@ protected:
 	void changeGain();
 	void changeRatio();
 
-	bool m_frequencyChangeNeeded;
+	// The sample-rate request BassBoosterControls::changeFrequency() publishes on the thread
+	// that delivers AudioEngine::sampleRateChanged() and processImpl() consumes on the audio
+	// thread. It is an atomic handoff, not a plain bool: the two accesses are ordered by this
+	// member alone (BUG new-p10-524).
+	std::atomic<bool> m_frequencyChangeNeeded{false};
 
 private:
 	ProcessStatus processImpl(InterleavedBufferView<float, 2> inOut) override;

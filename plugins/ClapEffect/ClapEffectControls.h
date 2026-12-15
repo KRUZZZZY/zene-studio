@@ -71,10 +71,15 @@ public:
 		return m_params.models();
 	}
 	auto modelForParam(std::uint32_t id) -> ClapParamModel*;
+	//! GUI thread: the effect's prepare error (ClapEffect::prepareError), empty while it is prepared.
+	auto prepareError() const -> QString;
 
 signals:
 	//! W6: the plug-in rescanned its parameters and the models were rebuilt; a view redraws its knobs.
 	void parametersChanged();
+	//! cluster new-p17-248: prepareError() changed (a prepare failed, or a later one succeeded); a view
+	//! refreshes the status it shows.
+	void prepareStatusChanged();
 
 private slots:
 	//! GUI thread: pull plug-in side changes into the models and service the
@@ -85,6 +90,11 @@ private:
 	ClapEffect* m_effect;
 	ClapParamModelList m_params;
 	QTimer* m_pollTimer = nullptr;
+	//! The prepare error last announced, so prepareStatusChanged fires only on a change.
+	QString m_announcedPrepareError;
+
+	//! GUI thread: emit prepareStatusChanged when the effect's prepare error differs from the last one.
+	void announcePrepareStatus();
 };
 
 } // namespace lmms

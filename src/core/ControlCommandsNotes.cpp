@@ -27,6 +27,7 @@
 
 #include "ClipLinks.h"
 #include "ControlEdit.h"
+#include "ControlNoteShared.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "MidiClip.h"
@@ -137,6 +138,10 @@ void registerNoteAdd(ControlRegistry& registry)
 		Note* added = clip->addNote(fresh, false);
 		added->setSelected(false);
 		clip->dataChanged();
+		// A note the clip did not hold a moment ago is project state: mark it edited
+		// here, on the add, so even the "not in the clip" reply below leaves the
+		// project dirty - the note WAS added, whatever the listing says.
+		markProjectEdited();
 
 		const int index = indexOfNote(clip, added);
 		if (index < 0)
@@ -198,6 +203,7 @@ void registerNoteRemove(ControlRegistry& registry)
 		clip->addJournalCheckPoint();
 		clip->removeNote(note);
 		clip->dataChanged();
+		markProjectEdited();  // a note the clip no longer holds is project state
 
 		// The selection store holds the SELECTED NOTES' IDS (control::selectNotes),
 		// which travel with their notes, so this remove needs no remapping: every
@@ -270,7 +276,13 @@ void registerNoteMove(ControlRegistry& registry)
 
 		const QString clipText = control::clipId(ref.id);
 
-		clip->addJournalCheckPoint();
+		// A move to the tick the note already stands on changes nothing, so it takes
+		// no checkpoint - the same gate note.resize and note.velocity_set below use.
+		// The step would undo nothing and sit on top of the real edit behind it;
+		// taking it also drops the redo stack and spends the journal's byte budget
+		// on state that is already there (cluster new-p22-44).
+		const bool changed = position != previousPos;
+		if (changed) { clip->addJournalCheckPoint(); }
 		note->setPos(TimePos(position));
 		// Same follow-up calls as a piano-roll drag: re-sort, then let the clip
 		// follow its notes when it is still auto-resizing.
@@ -282,8 +294,8 @@ void registerNoteMove(ControlRegistry& registry)
 		clip->dataChanged();
 		// Row 6: a content edit to a linked clip is an edit to the whole group -
 		// the members' note lists are rebuilt from this clip's, in the same step.
-		if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
-		if (position != previousPos) { Engine::getSong()->setModified(); }
+		if (changed && clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+		markProjectEdited(changed);
 
 		const int newIndex = indexOfNote(clip, note);
 		if (newIndex < 0)
@@ -298,6 +310,9 @@ void registerNoteMove(ControlRegistry& registry)
 		result.insert(QStringLiteral("note"), control::noteIdOf(note));
 		result.insert(QStringLiteral("previous_id"), previousId);
 		result.insert(QStringLiteral("position"), note->pos().getTicks());
+		// A move that changed nothing advertises no inverse: the reply says what
+		// the note holds, and no transaction claims an undo step that is not there.
+		if (!changed) { return ControlResult::success(result); }
 		QJsonObject inverseArgs;
 		inverseArgs.insert(QStringLiteral("clip"), control::clipId(ref.id));
 		// The inverse is addressed by ID too, so undoing the move finds the note
@@ -368,7 +383,7 @@ void registerNoteResize(ControlRegistry& registry)
 		clip->updateLength();
 		clip->dataChanged();
 		if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
-		if (changed) { Engine::getSong()->setModified(); }
+		markProjectEdited(changed);
 
 		QJsonObject result = control::noteState(note, index);
 		result.insert(QStringLiteral("clip"), control::clipId(ref.id));
@@ -436,7 +451,7 @@ void registerNoteVelocitySet(ControlRegistry& registry)
 		note->setVolume(requested);
 		clip->dataChanged();
 		if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
-		if (changed) { Engine::getSong()->setModified(); }
+		markProjectEdited(changed);
 
 		QJsonObject result = control::noteState(note, index);
 		result.insert(QStringLiteral("clip"), control::clipId(ref.id));

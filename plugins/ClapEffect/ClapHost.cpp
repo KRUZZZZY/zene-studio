@@ -128,7 +128,11 @@ void HostedPlugin::Impl::scanAudioPorts()
 			port.id = portInfo.id;
 			port.name = QString::fromUtf8(portInfo.name);
 			port.portType = QString::fromUtf8(portInfo.port_type ? portInfo.port_type : "");
-			port.channelCount = static_cast<int>(portInfo.channel_count);
+			// channel_count is a uint32_t: above INT_MAX it would narrow to a negative int. Such a port
+			// cannot be laid out or allocated, so it is refused like an unreadable one (channelCount 0,
+			// slot kept), never handed on as a negative count.
+			port.channelCount = portInfo.channel_count > static_cast<std::uint32_t>(INT32_MAX)
+				? 0 : static_cast<int>(portInfo.channel_count);
 			port.isMain = (portInfo.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0;
 			ports.push_back(port);
 		}
@@ -168,6 +172,16 @@ auto HostedPlugin::needsReprepare() const -> bool
 void HostedPlugin::clearNeedsReprepare()
 {
 	m_impl->needsReprepare.store(false, std::memory_order_relaxed);
+}
+
+auto HostedPlugin::latencyChangePending() const -> bool
+{
+	return m_impl->latencyChangePending.load(std::memory_order_relaxed);
+}
+
+void HostedPlugin::clearLatencyChangePending()
+{
+	m_impl->latencyChangePending.store(false, std::memory_order_relaxed);
 }
 
 auto HostedPlugin::editorTimerCount() const -> int
@@ -322,6 +336,7 @@ void HostedPlugin::unload()
 	impl.paramSlots.reset();
 	// Every request the old plug-in left pending goes with it: none is the next plug-in's.
 	impl.needsReprepare.store(false, std::memory_order_relaxed);
+	impl.latencyChangePending.store(false, std::memory_order_relaxed);
 	impl.callbackRequested.store(false, std::memory_order_relaxed);
 	impl.rescanFlags.store(0, std::memory_order_relaxed);
 	impl.flushRequested.store(false, std::memory_order_relaxed);

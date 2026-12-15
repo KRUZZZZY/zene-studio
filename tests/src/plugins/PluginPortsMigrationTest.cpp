@@ -939,6 +939,63 @@ private:
 	LADSPA_Descriptor m_failureDescriptor{};
 };
 
+//! Presents a real LADSPA plugin with every audio port renamed to a name that
+//! carries no "IN"/"OUT" direction hint (the plugin's behaviour is unchanged).
+class LadspaNeutralAudioPortNames
+{
+public:
+	explicit LadspaNeutralAudioPortNames(const ladspa_key_t& key)
+	{
+		auto* manager = Engine::getLADSPAManager();
+		m_description = manager->getDescription(key);
+		const LADSPA_Descriptor* descriptor = manager->getDescriptor(key);
+		if (m_description == nullptr || descriptor == nullptr)
+		{
+			m_description = nullptr;
+			return;
+		}
+
+		m_descriptor = *descriptor;
+		for (unsigned long port = 0; port < descriptor->PortCount; ++port)
+		{
+			const bool audio = LADSPA_IS_PORT_AUDIO(descriptor->PortDescriptors[port]);
+			const bool input = LADSPA_IS_PORT_INPUT(descriptor->PortDescriptors[port]);
+			m_names.push_back(!audio ? descriptor->PortNames[port] : input ? "Left" : "Right");
+		}
+		m_descriptor.PortNames = m_names.data();
+		m_originalFunction = m_description->descriptorFunction;
+		s_active = this;
+		m_description->descriptorFunction = descriptorForIndex;
+	}
+
+	~LadspaNeutralAudioPortNames()
+	{
+		if (m_description != nullptr && s_active == this)
+		{
+			m_description->descriptorFunction = m_originalFunction;
+			s_active = nullptr;
+		}
+	}
+
+	auto isValid() const -> bool { return m_description != nullptr && s_active == this; }
+
+private:
+	static auto descriptorForIndex(unsigned long index) -> const LADSPA_Descriptor*
+	{
+		if (s_active == nullptr || index != s_active->m_description->index)
+		{
+			return nullptr;
+		}
+		return &s_active->m_descriptor;
+	}
+
+	inline static LadspaNeutralAudioPortNames* s_active = nullptr;
+	LadspaManagerDescription* m_description = nullptr;
+	LADSPA_Descriptor_Function m_originalFunction = nullptr;
+	LADSPA_Descriptor m_descriptor{};
+	std::vector<const char*> m_names;
+};
+
 } // namespace lmms
 
 namespace lmms
@@ -1008,6 +1065,16 @@ namespace lmms
 			return concrete(effect).m_trueDelay;
 		}
 
+		static auto toneState(const Effect& effect) -> std::array<float, 2>
+		{
+			return concrete(effect).m_toneState;
+		}
+
+		static auto dampState(const Effect& effect) -> std::array<float, 2>
+		{
+			return concrete(effect).m_dampState;
+		}
+
 		static auto ringBufferSizeForRate(const Effect& effect, sample_rate_t rate) -> int
 		{
 			const auto& controls = concrete(effect).m_controls;
@@ -1051,6 +1118,7 @@ private slots:
 	void delayLfoControlDescribesItsPeriod();
 	void doubleFilterClearHistoryClearsSubfilter();
 	void dualFilterCutoffCachesStartInitialized();
+	void dualFilterSampleRateChangeKeepsFiltersInPlace();
 	void xpressiveLoadedWaveSamplesAreFinite();
 	void xpressiveTruncatedWaveSamplesAreRejected();
 	void positiveFractionHandlesVeryLargePositiveValues();
@@ -1060,8 +1128,12 @@ private slots:
 	void ladspaEffectSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaControlDialogSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaEffectProcessLockTakesNoExclusiveMutex();
+#ifndef Q_OS_WIN // needs the plugin module loaded in the test host (see testHostCanLoadPluginModules)
+	void ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames();
+#endif
 	void ladspaEffectRejectsZeroInputPlugin();
 	void ladspaEffectRejectsOutputChannelOverflow();
+	void ladspaEffectRejectsMoreInputsThanTheEffectBus();
 	void typedDecodeRejectsIncompleteElement();
 	void basicFiltersCannotBeCopied();
 	void xpressiveSelectionRejectsUnavailableGraphs();
@@ -1075,14 +1147,27 @@ private slots:
 	void monstroLfoAttackRampsWithinPeriod();
 	void gigplayerBidirectionalLoopReflectsAtExclusiveEnd();
 	void gigplayerSingleFrameLoopRepeatsFrame();
+	void gigplayerZeroLengthLoopPlaysThrough();
 	void gigplayerNoProgressFallbackKeepsEarlierSamples();
 	void gigplayerForwardLoopZeroFillsShortRead();
 	void gigplayerAudioPathDoesNotAllocate();
 	void gigplayer24BitSamplePlaysAtFullScale();
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	// Built only where the gigplayer module exists and a test host can load a
+	// plugin module (see testHostCanLoadPluginModules()); here it asserts
+	// without any skip.
+	void gigplayerReportsAFileItCannotOpen();
+#endif
 	void gigplayerCallbackDoesNotWaitForAFileLoad();
 	void gigplayerKeepsEveryOverlappingNote();
 	void gigplayerPlaysMoreThan512OverlappingNotes();
 	void gigplayerKeepsEveryLayerOfANote();
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	// Built only where the gigplayer module exists and a test host can load a
+	// plugin module (see testHostCanLoadPluginModules()); here it asserts
+	// without any skip.
+	void gigplayerReleasingANoteStartsTheNextNoteInTheSamePeriod();
+#endif
 	void gigplayerSurvivesGlobalVoicePoolExhaustion();
 	void dispersionRemainsStableAboveNyquist();
 	void dynamicsProcessorRejectsShortWaveShape();
@@ -1099,6 +1184,7 @@ private slots:
 	void nonRealtimeLadspaEffectsAreInvalid();
 	void monoDelayUpdatesItsDelayAcrossSampleRateChanges();
 	void zeroLengthDelayPassesInputThrough();
+	void subSampleDelayInterpolatesBetweenAdjacentSamples();
 	void zeroCapacityDelayPassesInputThrough();
 	void monoDelayCannotBeCopied();
 	void nesNoiseFrequencyControlsRetuneHeldNotes();
@@ -1115,6 +1201,8 @@ private slots:
 	void gigOneFrameReleaseSampleIsAudible();
 	void waterfallHistoryIsCopiedUnderProcessorLocks();
 	void fastBassBoostFrequencySetterHonoursFloor();
+	void dspEffectChainComposesProvidedMonoEffects();
+	void dspEffectChainAppliesItsDefaultBypassTail();
 	void xpressiveRandomVectorRejectsOutOfRangeFloatInputs();
 	void multitapEchoRetunesAllTapsAfterSampleRateChange();
 	void multitapEchoGraphEditsAreDeferredToAudioThread();
@@ -1137,6 +1225,7 @@ private slots:
 	void sf2FailedLoadPreservesCurrentFontAndSource();
 	void sf2PatchListKeepsEarlierDuplicateAndLaterUniqueProgram();
 	void frequencyShifterSampleRateDropKeepsDelayIndicesInRange();
+	void frequencyShifterSampleRateChangeClearsToneState();
 
 private:
 	std::vector<QLibrary*> m_libraries;
@@ -1676,6 +1765,65 @@ void PluginPortsMigrationTest::fastBassBoostFrequencySetterHonoursFloor()
 	}
 }
 
+void PluginPortsMigrationTest::dspEffectChainComposesProvidedMonoEffects()
+{
+	using lmms::DspEffectLibrary::Chain;
+	using lmms::DspEffectLibrary::Distortion;
+	using lmms::DspEffectLibrary::FoldbackDistortion;
+
+	// Cluster new-p12-73: Chain takes its sample type from the library. It used to
+	// require a nested FX0::sample_t that no effect in DspEffectLibrary.h declares,
+	// so instantiating it with a provided effect did not compile.
+	static_assert(std::is_same_v<Chain<Distortion>::sample_t, lmms::sample_t>,
+		"Chain must expose the library sample type");
+
+	Chain<FoldbackDistortion, Distortion> chain{FoldbackDistortion{0.0f, 2.0f}, Distortion{0.2f, 1.5f}};
+
+	const std::array<lmms::sample_t, 4> input{0.25f, -0.5f, 0.125f, 0.75f};
+	std::array<lmms::sample_t, 4> actual = input;
+	std::array<lmms::sample_t*, 4> frames{&actual[0], &actual[1], &actual[2], &actual[3]};
+	chain.process(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+
+	FoldbackDistortion referenceFoldback{0.0f, 2.0f};
+	Distortion referenceDistortion{0.2f, 1.5f};
+	for (std::size_t i = 0; i < actual.size(); ++i)
+	{
+		const lmms::sample_t expected = referenceDistortion.nextSample(referenceFoldback.nextSample(input[i]));
+		QCOMPARE(actual[i], expected);
+	}
+}
+
+void PluginPortsMigrationTest::dspEffectChainAppliesItsDefaultBypassTail()
+{
+	using lmms::DspEffectLibrary::Chain;
+	using lmms::DspEffectLibrary::Distortion;
+	using lmms::DspEffectLibrary::StereoEnhancer;
+
+	// The reported reproduction: one effect, the second slot defaulting to that
+	// effect's own bypass type.
+	static_assert(std::is_same_v<Chain<StereoEnhancer>::sample_t, lmms::sample_t>,
+		"Chain must expose the library sample type for stereo effects");
+
+	Chain<Distortion> monoChain{Distortion{0.2f, 1.5f}};
+	const lmms::sample_t monoInput = 0.25f;
+	lmms::sample_t monoSample = monoInput;
+	lmms::sample_t* monoFrames[1] = {&monoSample};
+	monoChain.process(monoFrames, 1);
+	Distortion monoReference{0.2f, 1.5f};
+	QCOMPARE(monoSample, monoReference.nextSample(monoInput));
+
+	Chain<StereoEnhancer> stereoChain{StereoEnhancer{45.0f}};
+	lmms::SampleFrame frame{0.25f, -0.5f};
+	lmms::sample_t* stereoFrames[1] = {frame.data()};
+	stereoChain.process(stereoFrames, 1);
+	lmms::sample_t expectedLeft = 0.25f;
+	lmms::sample_t expectedRight = -0.5f;
+	StereoEnhancer stereoReference{45.0f};
+	stereoReference.nextSample(expectedLeft, expectedRight);
+	QCOMPARE(frame.left(), expectedLeft);
+	QCOMPARE(frame.right(), expectedRight);
+}
+
 void PluginPortsMigrationTest::delayLfoControlDescribesItsPeriod()
 {
 	if (!testHostCanLoadPluginModules())
@@ -1749,6 +1897,83 @@ void PluginPortsMigrationTest::dualFilterCutoffCachesStartInitialized()
 		reinterpret_cast<const unsigned char*>(&effect->m_currentCut2), zeroBytes, sizeof(zero)));
 	QVERIFY(sameObjectRepresentation(
 		reinterpret_cast<const unsigned char*>(&effect->m_currentRes2), zeroBytes, sizeof(zero)));
+}
+
+void PluginPortsMigrationTest::dualFilterSampleRateChangeKeepsFiltersInPlace()
+{
+	if (!testHostCanLoadPluginModules())
+	{
+		QSKIP(PluginModuleHostSkipMessage);
+	}
+
+	QLibrary library{QString::fromUtf8(PART_C_MIGRATED_dualfilter)};
+	library.setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(library.load(), qPrintable(library.errorString()));
+	const auto entry = reinterpret_cast<MainFn>(library.resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	std::unique_ptr<lmms::DualFilterEffect> effect{
+		static_cast<lmms::DualFilterEffect*>(entry(nullptr, nullptr))};
+	QVERIFY(effect != nullptr);
+
+	lmms::AudioEngine* const engine = lmms::Engine::audioEngine();
+	QVERIFY(engine != nullptr);
+	QVERIFY(engine->audioDev() != nullptr);
+	struct RestoreSampleRate
+	{
+		lmms::AudioEngine* engine;
+		lmms::sample_rate_t sampleRate;
+		~RestoreSampleRate()
+		{
+			engine->audioDev()->setSampleRateForTesting(sampleRate);
+			emit engine->sampleRateChanged();
+		}
+	} restore{engine, engine->outputSampleRate()};
+
+	// The render thread reads both filters every period (DualFilter.cpp
+	// processImpl()), so a sample-rate change must retune the objects it holds
+	// instead of freeing them: the identity across the signal is the guard
+	// against a use-after-free in the audio path.
+	lmms::BasicFilters<2>* const filter1Before = effect->m_filter1;
+	lmms::BasicFilters<2>* const filter2Before = effect->m_filter2;
+	QVERIFY(filter1Before != nullptr);
+	QVERIFY(filter2Before != nullptr);
+
+	const lmms::sample_rate_t changedRate =
+		engine->outputSampleRate() == 44100 ? 32000 : 44100;
+	engine->audioDev()->setSampleRateForTesting(changedRate);
+	emit engine->sampleRateChanged();
+	QCOMPARE(engine->outputSampleRate(), changedRate);
+
+	QVERIFY2(effect->m_filter1 == filter1Before,
+		"the sample-rate change replaced filter 1 while the audio path uses it");
+	QVERIFY2(effect->m_filter2 == filter2Before,
+		"the sample-rate change replaced filter 2 while the audio path uses it");
+	QVERIFY2(effect->m_filter1changed,
+		"filter 1 must recalculate its coefficients for the new rate");
+	QVERIFY2(effect->m_filter2changed,
+		"filter 2 must recalculate its coefficients for the new rate");
+
+	// The audio path still renders after the change.
+	const auto rendered = partc::renderBuffers(*effect, engine->framesPerPeriod());
+	QVERIFY(std::all_of(rendered.cbegin(), rendered.cend(),
+		[](float sample) { return std::isfinite(sample); }));
+	QVERIFY2(std::any_of(rendered.cbegin(), rendered.cend(),
+		[](float sample) { return sample != 0.0f; }),
+		"the effect rendered only silence after the sample-rate change");
+
+	// The retune really reached the filter: its impulse response is the one of
+	// a filter built at the new rate, not of one left on the old rate.
+	lmms::BasicFilters<2> reference{changedRate};
+	reference.setFilterType(lmms::BasicFilters<2>::FilterType::LowPass);
+	reference.calcFilterCoeffs(1000.0f, 1.0f);
+	effect->m_filter1->setFilterType(lmms::BasicFilters<2>::FilterType::LowPass);
+	effect->m_filter1->clearHistory();
+	effect->m_filter1->calcFilterCoeffs(1000.0f, 1.0f);
+	for (int i = 0; i < 16; ++i)
+	{
+		const float impulse = i == 0 ? 1.0f : 0.0f;
+		QCOMPARE(effect->m_filter1->update(impulse, 0), reference.update(impulse, 0));
+	}
 }
 
 void PluginPortsMigrationTest::xpressiveLoadedWaveSamplesAreFinite()
@@ -2129,6 +2354,69 @@ void PluginPortsMigrationTest::ladspaEffectProcessLockTakesNoExclusiveMutex()
 		"claim from the same thread was refused");
 }
 
+#ifndef Q_OS_WIN // a Windows test host cannot load the plugin module: see testHostCanLoadPluginModules
+void PluginPortsMigrationTest::ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames()
+{
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto* descriptor = reinterpret_cast<const lmms::Plugin::Descriptor*>(
+		lib->resolve("ladspaeffect_plugin_descriptor"));
+	QVERIFY(descriptor != nullptr);
+
+	// amp is a mono plugin (port 0 gain, 1 audio in, 2 audio out). The manager
+	// counts one input channel from the port direction alone, so the effect must
+	// map the audio ports to mixer channels the same way, whatever they are named.
+	const auto& spec = partc::ladspaSpecs().front();
+	auto key = partc::ladspaKeyFor(descriptor, spec);
+	const lmms::ladspa_key_t managerKey{
+		key.attributes.value(QStringLiteral("file")),
+		key.attributes.value(QStringLiteral("plugin"))};
+	// Declared first so it outlives the effect, which keeps the descriptor pointer.
+	lmms::LadspaNeutralAudioPortNames neutralNames{managerKey};
+	QVERIFY(neutralNames.isValid());
+	auto effect = std::unique_ptr<lmms::LadspaEffect>{
+		static_cast<lmms::LadspaEffect*>(entry(nullptr, &key))};
+	QVERIFY(effect != nullptr);
+	QVERIFY(effect->isOkay());
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement("effect");
+	root.setAttribute("on", 1);
+	root.setAttribute("wet", 1);
+	root.setAttribute("autoquit", 0);
+	QDomElement controls = effect->controls()->saveState(doc, root);
+	for (const char* portName : {"port00", "port10"}) // the two linked gain knobs
+	{
+		QDomElement port = controls.firstChildElement(QString::fromUtf8(portName));
+		if (port.isNull())
+		{
+			port = doc.createElement(QString::fromUtf8(portName));
+			controls.appendChild(port);
+		}
+		port.setAttribute(QStringLiteral("data"), QStringLiteral("6.0"));
+	}
+	effect->loadSettings(root);
+
+	constexpr lmms::f_cnt_t frames = 32;
+	std::vector<lmms::SampleFrame> data(frames, lmms::SampleFrame{0.25f, -0.25f});
+	lmms::SampleFrame* busPointers[partc::ChannelPairs] = {data.data()};
+	lmms::AudioBus bus{busPointers, partc::ChannelPairs, frames};
+	static_cast<lmms::Effect&>(*effect).processAudioBuffer(bus);
+
+	// +6 dB; the audio would stay at 0.25 if the ports were never mapped.
+	const float gain = std::pow(10.0f, 6.0f / 20.0f);
+	QVERIFY2(std::abs(data[frames - 1].left() - 0.25f * gain) < 1e-3f,
+		"audio ports without IN/OUT in their names were not processed");
+	QVERIFY2(std::abs(data[frames - 1].right() + 0.25f * gain) < 1e-3f,
+		"audio ports without IN/OUT in their names were not processed");
+}
+#endif
+
 void PluginPortsMigrationTest::ladspaEffectRejectsZeroInputPlugin()
 {
 	if (!testHostCanLoadPluginModules())
@@ -2239,6 +2527,54 @@ void PluginPortsMigrationTest::ladspaEffectRejectsOutputChannelOverflow()
 		"a one-input/two-output LADSPA plugin needs four mixer channels per "
 		"period; the effect must refuse the layout instead of writing past "
 		"its two-channel view");
+	QVERIFY(effect->controls() == nullptr);
+}
+
+void PluginPortsMigrationTest::ladspaEffectRejectsMoreInputsThanTheEffectBus()
+{
+	if (!testHostCanLoadPluginModules())
+	{
+		QSKIP(PluginModuleHostSkipMessage);
+	}
+
+	// A valid LADSPA transfer with four audio inputs. The wrapper splits the
+	// two-channel effect bus across the plugin's inputs, so this layout makes
+	// DEFAULT_CHANNELS / 4 = 0 processors: neither the port loop nor the
+	// instantiate loop ever runs, and the effect used to load as an accepted
+	// plugin that processed nothing at all.
+	const QString fixturePath = QString::fromUtf8(PART_C_CHANNEL_LADSPA_MODULE);
+	auto* fixtureLib = new QLibrary{fixturePath};
+	fixtureLib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(fixtureLib->load(), qPrintable(fixtureLib->errorString()));
+	m_libraries.push_back(fixtureLib);
+
+	auto* hostLib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
+	hostLib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(hostLib->load(), qPrintable(hostLib->errorString()));
+	m_libraries.push_back(hostLib);
+
+	auto entry = reinterpret_cast<MainFn>(hostLib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto* descriptor = reinterpret_cast<const lmms::Plugin::Descriptor*>(
+		hostLib->resolve("ladspaeffect_plugin_descriptor"));
+	QVERIFY(descriptor != nullptr);
+
+	lmms::Plugin::Descriptor::SubPluginFeatures::Key key{descriptor,
+		QStringLiteral("ladspaeffect:quad_in_stereo_out")};
+	key.attributes["file"] = QFileInfo{fixturePath}.fileName();
+	key.attributes["plugin"] = QStringLiteral("quad_in_stereo_out");
+
+	auto effect = std::unique_ptr<lmms::LadspaEffect>{
+		static_cast<lmms::LadspaEffect*>(entry(nullptr, &key))};
+	QVERIFY(effect != nullptr);
+
+	QVERIFY2(effect->processorCount() != 0 || !effect->isOkay(),
+		"a four-input LADSPA plugin cannot be split across the two-channel "
+		"effect bus: the wrapper made zero processors and still accepted the "
+		"effect, which then processes nothing");
+	QVERIFY2(!effect->isOkay(),
+		"an effect layout that produces no processor must be refused, not "
+		"loaded as an inert plugin");
 	QVERIFY(effect->controls() == nullptr);
 }
 
@@ -3515,7 +3851,113 @@ auto writeFullScaleGig(const QString& source, const QString& target, int bitDept
 	return written;
 }
 
+/*!
+ * Writes a file whose bytes are not a GIG file at all, so libgig refuses it.
+ */
+auto writeCorruptGig(const QString& path) -> bool
+{
+	QFile file{path};
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	const QByteArray junk = QByteArrayLiteral("this is not a GIG file");
+	return file.write(junk) == junk.size();
+}
+
+/*!
+ * Loads the migrated GIG player module, keeps it loaded for the life of the
+ * test (the harness deletes \p libraries at the end) and answers its entry
+ * point, or null when the module cannot be used at all.
+ */
+auto gigplayerEntry(std::vector<QLibrary*>& libraries) -> MainFn
+{
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	if (!lib->load())
+	{
+		delete lib;
+		return nullptr;
+	}
+	libraries.push_back(lib);
+	return reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+}
+
+/*!
+ * Opens a GIG file through the instrument's own slot, exactly the way the
+ * plug-in view does when the user picks one.
+ */
+void gigplayerOpenFile(lmms::Instrument* instrument, const QString& file)
+{
+	QVERIFY(QMetaObject::invokeMethod(instrument, "openFile", Qt::DirectConnection,
+		Q_ARG(QString, file), Q_ARG(bool, true)));
+}
+
+//! The normal path: a readable GIG file opens and nothing is reported.
+void gigplayerCheckAValidFileReportsNothing(lmms::Instrument* instrument, lmms::Song* song)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, QString::fromUtf8(PART_C_GIG_FILE));
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
+}
+
+//! The failure path: a file that cannot be opened is named in the report.
+void gigplayerCheckAFileThatCannotBeOpenedIsReported(lmms::Instrument* instrument, lmms::Song* song,
+	const QString& file, const char* named)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, file);
+	QVERIFY2(song->hasErrors(), "a GIG file that cannot be opened was not reported");
+	QVERIFY2(song->errorSummary().contains(QLatin1String(named)), qPrintable(song->errorSummary()));
+}
+
+//! An instrument that names no GIG file is empty, not broken: it reports nothing.
+void gigplayerCheckAnEmptyNameReportsNothing(lmms::Instrument* instrument, lmms::Song* song)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, QString());
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
+}
+
 } // namespace
+
+
+//! A GIG file that cannot be opened has to be reported. The instrument looks
+//! exactly the same whether the file failed or the user simply has not picked
+//! one, so without a report a corrupt or missing file is indistinguishable
+//! from an empty instrument.
+//!
+//! Every step is a direct call, so nothing depends on a clock, a thread or a
+//! device: the tracked fixture opens silently, a corrupt file and a file that
+//! is not there each name themselves in the project's load report, an
+//! instrument with no file reports nothing, and a good file still opens after
+//! a failed one.
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+void PluginPortsMigrationTest::gigplayerReportsAFileItCannotOpen()
+{
+	lmms::Song* song = lmms::Engine::getSong();
+	QVERIFY(song != nullptr);
+
+	QTemporaryDir dir;
+	QVERIFY2(dir.isValid(), "no temporary directory for the GIG fixtures");
+	const QString corrupt = dir.filePath(QStringLiteral("corrupt.gig"));
+	QVERIFY2(writeCorruptGig(corrupt), "the corrupt GIG fixture could not be written");
+
+	const MainFn entry = gigplayerEntry(m_libraries);
+	QVERIFY2(entry != nullptr, "the migrated GIG player module did not load");
+
+	partc::prepareInstrumentEnvironment("gigplayer");
+	auto track = std::make_unique<lmms::InstrumentTrack>(song);
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track.get(), nullptr));
+	QVERIFY(instrument != nullptr);
+
+	gigplayerCheckAValidFileReportsNothing(instrument, song);
+	gigplayerCheckAFileThatCannotBeOpenedIsReported(instrument, song, corrupt, "corrupt");
+	gigplayerCheckAFileThatCannotBeOpenedIsReported(instrument, song,
+		dir.filePath(QStringLiteral("missing.gig")), "missing");
+	gigplayerCheckAnEmptyNameReportsNothing(instrument, song);
+	gigplayerCheckAValidFileReportsNothing(instrument, song);
+
+	delete instrument;
+}
+#endif
 
 
 //! The audio path of the GIG player must not touch the heap: every note is
@@ -3980,6 +4422,107 @@ void PluginPortsMigrationTest::gigplayerKeepsEveryLayerOfANote()
 }
 
 
+//! Releasing a note must not push the next note's onset one period late.
+//!
+//! The note walk used to erase a released note from its list and then let the
+//! loop increment the iterator, which skipped the note that took the erased
+//! note's place: a note started in that period stayed in the KeyDown state and
+//! began to sound one audio block later. The walk now remembers the next slot
+//! before it releases the current one.
+//!
+//! Opening another GIG file is a deterministic way to make the walk release a
+//! note: every note that belongs to the replaced file state is dropped. A note
+//! started after the new file was published follows the released one in the
+//! order, and it has to sound in that very period. The dc fixture has a
+//! constant level, so any sound at all in the period is that note's onset.
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+void PluginPortsMigrationTest::gigplayerReleasingANoteStartsTheNextNoteInTheSamePeriod()
+{
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+
+	const QString fixture = QDir{QString{QT_TESTCASE_SOURCEDIR}}
+		.filePath(QStringLiteral("data/gigproof/dc.gig"));
+	// tests/data/gigproof/dc.gig is tracked with the sources, so a checkout
+	// always has it; a missing fixture is a broken tree, not a reason to pass.
+	QVERIFY2(QFileInfo::exists(fixture),
+		"tests/data/gigproof/dc.gig is missing from the checkout");
+
+	partc::prepareInstrumentEnvironment("gigplayer");
+	auto* track = new lmms::InstrumentTrack(lmms::Engine::getSong());
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track, nullptr));
+	QVERIFY(instrument != nullptr);
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("instrument"));
+	QDomElement saved = instrument->saveState(doc, root);
+	saved.setAttribute(QStringLiteral("src"), fixture);
+	saved.setAttribute(QStringLiteral("patch"), QStringLiteral("0"));
+	saved.setAttribute(QStringLiteral("bank"), QStringLiteral("0"));
+	instrument->restoreState(saved);
+
+	const auto frames = lmms::Engine::audioEngine()->framesPerPeriod();
+	constexpr int NoteLength = 4;
+	lmms::InstrumentTrack* instrumentTrack = instrument->instrumentTrack();
+	const lmms::Note note{lmms::TimePos{static_cast<lmms::tick_t>(frames * NoteLength)},
+		lmms::TimePos{0}, lmms::DefaultKey};
+	std::vector<lmms::SampleFrame> data(static_cast<std::size_t>(frames));
+	const std::span<lmms::SampleFrame> span{data};
+
+	const auto renderPeriod = [&]() -> double {
+		std::fill(data.begin(), data.end(), lmms::SampleFrame{0.0f, 0.0f});
+		instrument->play(span);
+
+		double energy = 0.0;
+		for (const auto& frame : data)
+		{
+			energy += std::fabs(frame.left()) + std::fabs(frame.right());
+		}
+		return energy;
+	};
+
+	lmms::NotePlayHandle* released = lmms::NotePlayHandleManager::acquire(
+		instrumentTrack, 0, frames * NoteLength, note);
+	instrument->playNote(released, span);
+	const double firstEnergy = renderPeriod();
+	QVERIFY2(firstEnergy > 1e-4,
+		qPrintable(QString{"the first note rendered silence, so there is no note to release: %1"}
+			.arg(firstEnergy, 0, 'g', 8)));
+
+	// A new file state. In the next period the walk releases the note above,
+	// because its samples belong to the file that was replaced.
+	QVERIFY2(QMetaObject::invokeMethod(instrument, "openFile", Qt::DirectConnection,
+			Q_ARG(QString, fixture), Q_ARG(bool, false)),
+		"opening the GIG file again failed");
+
+	lmms::NotePlayHandle* started = lmms::NotePlayHandleManager::acquire(
+		instrumentTrack, 0, frames * NoteLength, note);
+	std::fill(data.begin(), data.end(), lmms::SampleFrame{0.0f, 0.0f});
+	instrument->playNote(started, span);
+	const double releasePeriod = renderPeriod();
+	const double followingPeriod = renderPeriod();
+
+	lmms::NotePlayHandleManager::release(started);
+	lmms::NotePlayHandleManager::release(released);
+	delete instrument;
+	delete track;
+
+	QVERIFY2(followingPeriod > 1e-4,
+		qPrintable(QString{"the note after the released one never sounded: the release period "
+			"rendered %1, the next period rendered %2"}
+			.arg(releasePeriod, 0, 'g', 8).arg(followingPeriod, 0, 'g', 8)));
+	QVERIFY2(releasePeriod > 1e-4,
+		qPrintable(QString{"the note that followed the released note was skipped for one period: "
+			"the release period rendered %1, the next period rendered %2"}
+			.arg(releasePeriod, 0, 'g', 8).arg(followingPeriod, 0, 'g', 8)));
+}
+#endif
+
+
 //! A note must survive a global voice-pool exhaustion and then play.
 //!
 //! The starting pool holds 512 voices. Forty-two notes of the twelve-layer
@@ -4219,6 +4762,70 @@ void PluginPortsMigrationTest::gigplayerSingleFrameLoopRepeatsFrame()
 	QVERIFY2(std::fabs(laterRepeat - firstRepeat) < 0.001f,
 		qPrintable(QString{"one-frame loop should repeat frame 64, got %1 then %2"}
 			.arg(laterRepeat, 0, 'g', 6).arg(firstRepeat, 0, 'g', 6)));
+#endif
+}
+
+// A GIG file can declare a forward loop whose length is zero. The loop index
+// helper takes the index modulo the loop length, so a player that honours such
+// a loop divides by zero on the audio thread. A loop of zero length holds no
+// frames: the player must ignore it and play the sample straight through.
+//
+// The check drives the built GigPlayer module, so it is compiled only where
+// that module exists and the test host can load it (not Windows, see the note
+// on testHostCanLoadPluginModules()). Everywhere else it asserts.
+void PluginPortsMigrationTest::gigplayerZeroLengthLoopPlaysThrough()
+{
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+
+	const QString fixture = QDir{QString{QT_TESTCASE_SOURCEDIR}}
+		.filePath(QStringLiteral("data/gigproof/zero-length-loop.gig"));
+	auto track = std::make_unique<lmms::InstrumentTrack>(lmms::Engine::getSong());
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track.get(), nullptr));
+	QVERIFY(instrument != nullptr);
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("instrument"));
+	QDomElement saved = instrument->saveState(doc, root);
+	saved.setAttribute(QStringLiteral("src"), fixture);
+	saved.setAttribute(QStringLiteral("patch"), QStringLiteral("0"));
+	saved.setAttribute(QStringLiteral("bank"), QStringLiteral("0"));
+	instrument->restoreState(saved);
+
+	const auto frames = lmms::Engine::audioEngine()->framesPerPeriod();
+	const auto rendered = partc::renderInstrumentInFreshThread(*instrument, frames, lmms::DefaultKey);
+	delete instrument;
+
+	// The fixture is silent before the loop start at frame 64 and carries a
+	// constant level from it on, so a player that wraps at the zero-length
+	// loop start renders silence there.
+	constexpr int LoopStart = 64;
+	constexpr double FixtureRate = 44100.0;
+	const double outputRate = lmms::Engine::audioEngine()->outputSampleRate();
+	const auto outputFrame = [&](int fixtureFrame) {
+		return static_cast<std::size_t>(std::lround(fixtureFrame * outputRate / FixtureRate));
+	};
+
+	QVERIFY(rendered.size() > 2 * outputFrame(1000));
+
+	const float beforeLoop = rendered[2 * outputFrame(LoopStart - 16)];
+	QVERIFY2(std::fabs(beforeLoop) < 1e-6f,
+		qPrintable(QString{"frame %1 before the loop start is not silent (%2)"}
+			.arg(LoopStart - 16).arg(beforeLoop, 0, 'g', 6)));
+
+	for (const int frame : {LoopStart + 8, 4 * LoopStart, 1000})
+	{
+		const float sample = rendered[2 * outputFrame(frame)];
+		QVERIFY2(std::fabs(sample) > 1e-4f,
+			qPrintable(QString{"frame %1 after the zero-length loop start is silent (%2): the "
+				"player must ignore a loop of zero length and keep reading the sample"}
+				.arg(frame).arg(sample, 0, 'g', 6)));
+	}
 #endif
 }
 
@@ -5403,6 +6010,90 @@ void PluginPortsMigrationTest::zeroLengthDelayPassesInputThrough()
 	sample = 17.0f;
 	delay.tick(&sample);
 	QCOMPARE(sample, 17.0f);
+}
+
+void PluginPortsMigrationTest::subSampleDelayInterpolatesBetweenAdjacentSamples()
+{
+	// The read offset was truncated to int, so a positive delay shorter than one
+	// sample became a zero offset and read the write slot before it is
+	// overwritten: the sample from a full ring earlier. A sub-sample delay is now
+	// interpolated between the two samples that bracket it - the incoming sample
+	// (delay zero) and the newest stored sample (delay one).
+
+	// One full ring of history: the write slot holds the sample from four ticks
+	// ago (1.0) while the newest stored sample is 4.0, so a half-sample delay of
+	// 20 is 0.5 * 4 + 0.5 * 20 and not the full-ring-old 1.0.
+	{
+		lmms::MonoDelay delay{1, 4};
+		delay.setLength(1.0f);
+		for (int frame = 1; frame <= 4; ++frame)
+		{
+			lmms::sample_t history = static_cast<lmms::sample_t>(frame);
+			delay.tick(&history);
+		}
+		QCOMPARE(delay.m_writeIndex, 0);
+
+		delay.setLength(0.5f);
+		lmms::sample_t sample = 20.0f;
+		delay.tick(&sample);
+		QCOMPARE(sample, 12.0f);
+	}
+
+	// Empty ring: only the incoming sample exists, so half a sample is half of
+	// it. The truncated read returned the untouched write slot, 0 here.
+	{
+		lmms::MonoDelay delay{1, 4};
+		delay.setLength(0.5f);
+		lmms::sample_t sample = 4.0f;
+		delay.tick(&sample);
+		QCOMPARE(sample, 2.0f);
+	}
+
+	// Five ticks wrap a four-frame ring twice; every output is the exact midpoint
+	// between the previous input and the current one.
+	{
+		lmms::MonoDelay delay{1, 4};
+		delay.setLength(0.5f);
+		const float input[] = {4.0f, 6.0f, 8.0f, 10.0f, 12.0f};
+		const float expected[] = {2.0f, 5.0f, 7.0f, 9.0f, 11.0f};
+		constexpr std::size_t frameCount = 5;
+		for (std::size_t frame = 0; frame < frameCount; ++frame)
+		{
+			lmms::sample_t sample = input[frame];
+			delay.tick(&sample);
+			QCOMPARE(sample, expected[frame]);
+		}
+	}
+
+	// The smallest legal ring holds one frame: the newest stored sample is the
+	// slot that is about to be written, which still holds the previous input.
+	{
+		lmms::MonoDelay delay{1, 1};
+		QCOMPARE(delay.m_maxLength, 1);
+		delay.setLength(0.25f);
+		lmms::sample_t first = 8.0f;
+		delay.tick(&first);
+		QCOMPARE(first, 2.0f);
+		lmms::sample_t second = 16.0f;
+		delay.tick(&second);
+		QCOMPARE(second, 10.0f);
+	}
+
+	// Longer delays keep the whole-sample read: 2.7 samples still reads the
+	// sample two ticks back, exactly as 2.0 samples does.
+	{
+		lmms::MonoDelay delay{1, 8};
+		delay.setLength(1.0f);
+		for (int frame = 1; frame <= 4; ++frame)
+		{
+			lmms::sample_t history = static_cast<lmms::sample_t>(frame);
+			delay.tick(&history);
+		}
+		delay.setLength(2.7f);
+		lmms::sample_t sample = 100.0f;
+		delay.tick(&sample);
+		QCOMPARE(sample, 3.0f);
+	}
 }
 
 void PluginPortsMigrationTest::zeroCapacityDelayPassesInputThrough()
@@ -6996,6 +7687,54 @@ void PluginPortsMigrationTest::frequencyShifterSampleRateDropKeepsDelayIndicesIn
 	lmms::SampleFrame* nextChannels[1] = {&next};
 	lmms::AudioBus nextBus{nextChannels, 1, 1};
 	shifter->processAudioBuffer(nextBus);
+}
+
+void PluginPortsMigrationTest::frequencyShifterSampleRateChangeClearsToneState()
+{
+	auto library = std::make_unique<QLibrary>(QString::fromUtf8(PART_C_MIGRATED_frequencyshifter));
+	library->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(library->load(), qPrintable(library->errorString()));
+	m_libraries.push_back(library.release());
+	auto entry = reinterpret_cast<MainFn>(m_libraries.back()->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto shifter = std::unique_ptr<lmms::Effect>{static_cast<lmms::Effect*>(entry(nullptr, nullptr))};
+	QVERIFY(shifter != nullptr);
+
+	auto* engine = lmms::Engine::audioEngine();
+	auto* device = engine->audioDev();
+	QVERIFY(device != nullptr);
+	const auto originalRate = engine->outputSampleRate();
+	struct RestoreRate
+	{
+		lmms::AudioEngine* engine;
+		lmms::AudioDevice* device;
+		lmms::sample_rate_t sampleRate;
+		~RestoreRate()
+		{
+			device->setSampleRateForTesting(sampleRate);
+			engine->sampleRateChanged();
+		}
+	} restore{engine, device, originalRate};
+
+	constexpr lmms::f_cnt_t frames = 256;
+	std::vector<lmms::SampleFrame> input(static_cast<std::size_t>(frames), lmms::SampleFrame{0.25f, -0.25f});
+	lmms::SampleFrame* inputChannels[1] = {input.data()};
+	lmms::AudioBus inputBus{inputChannels, 1, frames};
+	shifter->processAudioBuffer(inputBus);
+
+	const auto toneBefore = lmms::FrequencyShifterEffectTestAccess::toneState(*shifter);
+	QVERIFY2(toneBefore[0] != 0.f || toneBefore[1] != 0.f,
+		"precondition: processing must leave non-zero tone filter state");
+
+	device->setSampleRateForTesting(originalRate == 96000 ? 48000 : 96000);
+	engine->sampleRateChanged();
+
+	const auto dampAfter = lmms::FrequencyShifterEffectTestAccess::dampState(*shifter);
+	const auto toneAfter = lmms::FrequencyShifterEffectTestAccess::toneState(*shifter);
+	QCOMPARE(dampAfter[0], 0.f);
+	QCOMPARE(dampAfter[1], 0.f);
+	QVERIFY2(toneAfter[0] == 0.f && toneAfter[1] == 0.f,
+		"tone filter state must be cleared with the damp state and delay ring on a sample-rate change");
 }
 
 void PluginPortsMigrationTest::waterfallHistoryIsCopiedUnderProcessorLocks()

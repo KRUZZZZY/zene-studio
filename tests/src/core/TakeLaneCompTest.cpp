@@ -52,8 +52,11 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <vector>
 
 #include "Clip.h"
 #include "ControlCompSupport.h"   // takeClipId(), the comp.* helpers
@@ -272,6 +275,146 @@ private slots:
 		QCOMPARE(lane, 0);
 	}
 
+	//! Cluster new-p8-235: the composite's tick lookup runs on the audio thread, so
+	//! its cost is bounded by the segment count's logarithm (twice the bit width
+	//! plus one), not by the count: 512 segments - 256 per lane, the per-lane
+	//! budget - must answer every tick inside that bound, the late ones included.
+	void compositeLookupStaysLogarithmic()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		model.addLane();
+		model.addLane();
+		for (int i = 0; i < 512; ++i) { QVERIFY(model.selectSegment(i * 10, i * 10 + 10, i % 2)); }
+		QCOMPARE(model.segments().size(), std::size_t{512});
+
+		const int bound = 2 * (static_cast<int>(std::bit_width(std::size_t{512})) + 1);
+		for (int i = 0; i < 512; ++i)
+		{
+			const int tick = i * 10 + 5;
+			int probes = -1;
+			QCOMPARE(model.segmentIndexAt(tick, &probes), i);
+			QVERIFY2(probes <= bound, qPrintable(QStringLiteral("tick %1 took %2 steps, bound %3")
+				.arg(tick).arg(probes).arg(bound)));
+			int lane = -1;
+			int offset = -1;
+			QVERIFY(model.resolve(tick, &lane, &offset));
+			QCOMPARE(lane, i % 2);
+		}
+		for (const int tick : {5120, -1})
+		{
+			int probes = -1;
+			QCOMPARE(model.segmentIndexAt(tick, &probes), -1);
+			QVERIFY2(probes <= bound, qPrintable(QStringLiteral("tick %1 took %2 steps, bound %3")
+				.arg(tick).arg(probes).arg(bound)));
+		}
+	}
+
+	//! Cluster new-p8-235: behaviour preservation. Whatever the lookup's strategy,
+	//! it must answer every tick exactly as the ordered scan does - first segment
+	//! that starts at or before the tick and ends after it - through every edit
+	//! that rewrites the composite, including a loaded one with overlapping segments.
+	void compositeLookupMatchesTheOrderedScan()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		model.addLane();
+		model.addLane();
+
+		const auto reference = [](const TakeLaneModel& m, int tick) {
+			const std::vector<TakeLaneSegment>& segs = m.segments();
+			for (std::size_t i = 0; i < segs.size(); ++i)
+			{
+				if (tick < segs[i].beginTick) { break; }
+				if (tick >= segs[i].endTick) { continue; }
+				return static_cast<int>(i);
+			}
+			return -1;
+		};
+		const auto check = [&model, &reference](const char* label) {
+			int maxEnd = 0;
+			for (const TakeLaneSegment& seg : model.segments()) { maxEnd = std::max(maxEnd, seg.endTick); }
+			for (int tick = -5; tick <= maxEnd + 5; ++tick)
+			{
+				const int expected = reference(model, tick);
+				const int actual = model.segmentIndexAt(tick);
+				if (actual != expected)
+				{
+					qWarning("%s: tick %d: segmentIndexAt %d, ordered scan %d", label, tick, actual, expected);
+					return false;
+				}
+				int lane = -1;
+				int offset = -1;
+				if (model.resolve(tick, &lane, &offset) != (expected >= 0))
+				{
+					qWarning("%s: tick %d: resolve disagrees about coverage", label, tick);
+					return false;
+				}
+				if (expected >= 0)
+				{
+					const TakeLaneSegment& seg = model.segments()[static_cast<std::size_t>(expected)];
+					if (lane != seg.laneIndex || offset != seg.sourceOffset)
+					{
+						qWarning("%s: tick %d: resolve gave lane %d slip %d, segment has lane %d slip %d",
+							label, tick, lane, offset, seg.laneIndex, seg.sourceOffset);
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+
+		QVERIFY(model.selectSegment(0, 400, 0));
+		QVERIFY2(check("selectSegment 1"), "selectSegment 1");
+		QVERIFY(model.selectSegment(100, 200, 1, 7));
+		QVERIFY2(check("selectSegment 2"), "selectSegment 2");
+		QVERIFY(model.selectSegment(150, 300, 0, 3));
+		QVERIFY2(check("selectSegment 3"), "selectSegment 3");
+		QVERIFY(model.selectSegment(50, 60, 1));
+		QVERIFY2(check("selectSegment 4"), "selectSegment 4");
+
+		model.rebuild(0, 500);
+		QVERIFY2(check("rebuild(0, 500)"), "rebuild(0, 500)");
+		model.rebuild();
+		QVERIFY2(check("rebuild()"), "rebuild()");
+		model.canRebuild(0, 50);
+		QVERIFY2(check("canRebuild"), "canRebuild");
+		QVERIFY(model.removeLane(1));
+		QVERIFY2(check("removeLane"), "removeLane");
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		const auto addLaneElement = [&doc, &element](int id, int index) {
+			QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+			lane.setAttribute(QStringLiteral("id"), id);
+			lane.setAttribute(QStringLiteral("index"), index);
+			element.appendChild(lane);
+		};
+		const auto addSegmentElement = [&doc, &element](int begin, int end, int lane) {
+			QDomElement seg = doc.createElement(QStringLiteral("z:segment"));
+			seg.setAttribute(QStringLiteral("begin"), begin);
+			seg.setAttribute(QStringLiteral("end"), end);
+			seg.setAttribute(QStringLiteral("lane"), lane);
+			element.appendChild(seg);
+		};
+		addLaneElement(9001, 0);
+		addLaneElement(9002, 1);
+		addSegmentElement(0, 100, 0);
+		addSegmentElement(10, 20, 1);
+		addSegmentElement(50, 60, 1);
+		addSegmentElement(200, 300, 0);
+		model.loadSettings(element);
+		QVERIFY(model.segments().size() >= 3);
+		QVERIFY2(check("loadSettings overlapping"), "loadSettings overlapping");
+
+		model.clear();
+		QVERIFY2(check("clear"), "clear");
+	}
+
 	//! 0.5.0 E2: a slip is the segment's own - painting over part of a segment,
 	//! or clamping it to a span, keeps it on what is left; the same slip next to
 	//! it joins it; and it travels in the file as `slip`. A pre-0.5.0 `srcpos`
@@ -352,6 +495,32 @@ private slots:
 		QJsonObject plain = select;
 		plain.insert(QStringLiteral("srcpos"), 0);
 		QVERIFY(revtest::run(QStringLiteral("comp.select"), plain).ok);
+	}
+
+	//! Cluster new-p22-92: the slip rule is about an AUDIO track's read, so a
+	//! request that names no track cannot satisfy it either. The helper used to
+	//! skip its check when the track was null and answer "accepted" for a slip
+	//! nothing could play - a wrong answer to its own question. A zero slip asks
+	//! for no slip and stays accepted, and a real sample track keeps accepting a
+	//! slip (the guard must not reject the caller it exists for).
+	void aSlipWithoutATrackIsRefusedAndASampleTrackStillTakesOne()
+	{
+		ControlResult error;
+		QVERIFY2(!control::slipAccepted(nullptr, 10, &error), "a slip was accepted with no track to play it");
+		QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+		QVERIFY(!error.errorMessage.isEmpty());
+
+		// Nothing asked for, nothing to check: 0 is not a slip.
+		ControlResult noSlip;
+		QVERIFY(control::slipAccepted(nullptr, 0, &noSlip));
+
+		// The caller the rule exists for is unchanged: a slip on an audio track.
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		ControlResult onAudio;
+		QVERIFY(control::slipAccepted(track, 10, &onAudio));
+		QCOMPARE(onAudio.errorKind, ControlErrorKind::None);
 	}
 
 	// ------------------------------------------------------------------ the surface
@@ -484,6 +653,77 @@ private slots:
 			ControlErrorKind::NotFound);
 	}
 
+	//! BUG 8 (cluster new-p11-24): a composite change is a project change. The
+	//! composite is a field of the Track's saved <takelanes> element, so
+	//! comp.select and comp.rebuild must mark the song modified the way their
+	//! composite siblings comp.move_edge and comp.select_group do; both used to
+	//! write it and leave Song::isModified() false, so closing the project would
+	//! not offer to save the edit. A request that leaves the composite exactly as
+	//! it was - the same choice painted twice, a spanless rebuild of a composite
+	//! that is already well formed - changes no saved field and must not dirty a
+	//! clean project, and neither may a refusal, which writes nothing.
+	void aCompositeChangeMarksTheProjectModified()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 2, &clips);
+		QVERIFY(track != nullptr);
+		const QString id = control::trackIdOf(track);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		QVERIFY(revtest::run(QStringLiteral("comp.assign"),
+			{{QStringLiteral("clip"), control::takeClipId(clips[1])},
+				{QStringLiteral("lane"), 1}}).ok);
+		Song* song = Engine::getSong();
+		const int length = clips[0]->length().getTicks();
+		QVERIFY(length > 100);
+		const QJsonObject choose{{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+			{QStringLiteral("end"), length}, {QStringLiteral("lane"), 1}};
+
+		// A refusal writes nothing (the model is asked before the checkpoint), so a
+		// clean project stays clean.
+		QJsonObject refused = choose;
+		refused.insert(QStringLiteral("lane"), 9);
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		QCOMPARE(revtest::run(QStringLiteral("comp.select"), refused).errorKind,
+			ControlErrorKind::NotFound);
+		QVERIFY2(!song->isModified(), "a refused comp.select marked the project modified");
+
+		// The normal path: the composite changed, so the project did.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		QVERIFY2(revtest::run(QStringLiteral("comp.select"), choose).ok,
+			"comp.select on a lane the track has");
+		QVERIFY2(song->isModified(), "comp.select left the project clean");
+
+		// The same choice again paints the same segments: nothing changed.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		QVERIFY(revtest::run(QStringLiteral("comp.select"), choose).ok);
+		QVERIFY2(!song->isModified(), "an unchanged comp.select marked the project modified");
+
+		// A rebuild over a span pads the composite out to the span's end: a change.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		const ControlResult rebuilt = revtest::run(QStringLiteral("comp.rebuild"),
+			{{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+				{QStringLiteral("end"), length * 2}});
+		QVERIFY2(rebuilt.ok, qPrintable(rebuilt.errorMessage));
+		QCOMPARE(rebuilt.result.value(QStringLiteral("segments_after")).toInt(), 2);
+		QVERIFY2(song->isModified(), "comp.rebuild left the project clean");
+
+		// A spanless rebuild of a composite that is already well formed normalises
+		// nothing, so the project stays clean.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		const ControlResult normalised = revtest::run(QStringLiteral("comp.rebuild"),
+			{{QStringLiteral("track"), id}});
+		QVERIFY2(normalised.ok, qPrintable(normalised.errorMessage));
+		QCOMPARE(normalised.result.value(QStringLiteral("segments_before")).toInt(),
+			normalised.result.value(QStringLiteral("segments_after")).toInt());
+		QVERIFY2(!song->isModified(), "an idempotent comp.rebuild marked the project modified");
+	}
+
 	//! SPEC A16: a comp.* mutation is one undoable step, and control.undo takes
 	//! the model - lanes, composite and all - back through the Track checkpoint.
 	void aCompMutationIsUndoneByControlUndo()
@@ -560,6 +800,50 @@ private slots:
 		const ControlResult playAllRedo = revtest::run(QStringLiteral("control.redo"));
 		QVERIFY2(playAllRedo.ok, qPrintable(playAllRedo.errorMessage));
 		QVERIFY(model.playAllTakes());
+	}
+
+	//! Take group zero is the first real group, not the "no group" sentinel: comp.take_select
+	//! chooses its lane in one undo step, while an absent lane and an ordinary clip stay refused.
+	//! Regression: a `groupId <= 0` gate answered NotFound for every clip of group zero.
+	void zeroIdTakeGroupIsSelectableByTheCommand()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 3, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		QCOMPARE(model.addLane(), 0);
+		QCOMPARE(model.addLane(), 1);
+		clips[0]->setLaneIndex(0);
+		clips[1]->setLaneIndex(1);
+		clips[0]->setTakeGroupId(0);
+		clips[1]->setTakeGroupId(0);
+		QVERIFY(clips[0]->hasTakeGroup() && clips[1]->hasTakeGroup());   // group zero is a group
+		QVERIFY(!clips[2]->hasTakeGroup());                              // the fixture's ordinary clip
+		QVERIFY(model.recordTake(0, 0, track->getClips()));
+		QVERIFY(model.recordTake(0, 1, track->getClips()));
+		QCOMPARE(model.activeTakeLane(0), 1);   // the newest pass is active until chosen
+
+		// Asked before the undo below: a track checkpoint restores the clips themselves.
+		// A lane the group does not hold is refused ...
+		QCOMPARE(revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[1]->id())}, {QStringLiteral("lane"), 5}}).errorKind,
+			ControlErrorKind::NotFound);
+		// ... and an ordinary clip, which has no group at all, is still refused.
+		QCOMPARE(revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[2]->id())}, {QStringLiteral("lane"), 0}}).errorKind,
+			ControlErrorKind::NotFound);
+
+		const ControlResult selected = revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[0]->id())}, {QStringLiteral("lane"), 0}});
+		QVERIFY2(selected.ok, qPrintable(selected.errorMessage));
+		QCOMPARE(selected.result.value(QStringLiteral("active_lane")).toInt(), 0);
+		QCOMPARE(model.activeTakeLane(0), 0);
+		QVERIFY(model.userChoseTake(0));
+
+		// The choice is one undo step, and the group is back on its newest pass.
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(model.activeTakeLane(0), 1);
+		QVERIFY(!model.userChoseTake(0));
 	}
 
 	//! The A16 contract both directions, for this group only: every comp.* id has

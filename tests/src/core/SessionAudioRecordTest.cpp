@@ -23,9 +23,12 @@
 
 /*! Q050-277 adds the external-synth capture: 'steps' beside 'bars' (a step is MIDI Clock's beat, a sixteenth note), and
  *  'clock_sync', which makes the MIDI clock master send START when the take starts and STOP at its end with exactly the
- *  span's pulses between. The fixture is the master's own emission monitor on the Dummy MIDI client (what the engine
- *  handed its MIDI client - the bound docs/KNOWN-LIMITATIONS.md states, not bytes a device received), read against the
- *  take's own start tick; the take's WAV is then saved, the project reloaded and the WAV re-read.
+ *  span's pulses between. The fixture is the master's own emission monitor (what the engine handed its MIDI client -
+ *  the bound docs/KNOWN-LIMITATIONS.md states, not bytes a device received), read against the take's own start tick;
+ *  the take's WAV is then saved, the project reloaded and the WAV re-read. The client the clock sends through is a RAW
+ *  client with an output device (MasterOn), because the render-only engine's own client is the dummy, which has no
+ *  device and is never reported ready (cluster new-p10-241); a take that asks for clock_sync on it is refused, which
+ *  `aClockSyncedTakeIsRefusedWhenTheClientHasNoOutputDevice` pins.
  *
  *  THE PROOF for WF-055's audio half, driven through the agent surface on the Dummy device. The test drives
  *  the periods itself (the device is stopped) and feeds the engine's input a KNOWN signal - frame n of the
@@ -46,6 +49,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -56,7 +60,9 @@
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "MidiClient.h"
 #include "MidiClock.h"
+#include "MidiDummy.h"
 #include "ProjectJournal.h"
 #include "RetroAudioCapture.h"
 #include "SampleFrame.h"
@@ -100,16 +106,40 @@ std::vector<SampleFrame> readWav(const QString& path, int* rate)
 	return frames;
 }
 
-//! The MIDI clock master on for one scope (the Dummy client takes the messages), off again after.
+//! A RAW client that HAS an output device (the shape ALSA Raw-MIDI, JACK, OSS and sndio have): raw, one device, no
+//! destination ports to name. The engine's own client in this render-only run is the dummy, which has no device and
+//! is never reported ready (cluster new-p10-241), so the clock-sync slots attach this one through the clock's own
+//! test seam. It counts the bytes the clock hands it.
+class RawDeviceClient : public MidiClientRaw
+{
+public:
+	std::atomic<int> bytes{0};
+
+protected:
+	void sendByte(const unsigned char) override { bytes.fetch_add(1); }
+};
+
+RawDeviceClient s_rawDeviceClient;
+
+//! The MIDI clock master on for one scope, through a RAW client WITH an output device, off again after. The clock's
+//! emission counters - what these slots assert - are its own monitor and do not depend on which client is attached.
 struct MasterOn
 {
 	MasterOn()
 	{
 		QString error;
 		on = MidiClock::instance()->setMasterEnabled(true, QString(), &error);
+		// After the enable: the output port is created on the engine's client, and this seam swaps the client the
+		// clock READS for readiness (MidiClock::masterPortReady) and sends through.
+		previous = MidiClock::instance()->swapClientForTesting(&s_rawDeviceClient);
 	}
-	~MasterOn() { MidiClock::instance()->setMasterEnabled(false, QString(), nullptr); }
+	~MasterOn()
+	{
+		MidiClock::instance()->swapClientForTesting(previous);
+		MidiClock::instance()->setMasterEnabled(false, QString(), nullptr);
+	}
 	bool on = false;
+	MidiClient* previous = nullptr;
 };
 
 //! True once the sender thread has delivered everything the audio thread queued for the MIDI client (Q050-277).
@@ -296,6 +326,25 @@ private slots:
 		const auto frames = static_cast<std::uint64_t>(status.value(QStringLiteral("target_frames")).toDouble());
 		landAndCompare(status, frames, QStringLiteral("retried.wav"));
 		QCOMPARE(state(), QStringLiteral("idle"));  // landed: the WAV is on disk and the recorder is free again
+	}
+
+	//! WITH NO MIDI OUTPUT DEVICE THE CLOCK CANNOT DRIVE AN EXTERNAL DEVICE (cluster new-p10-241), so a clock-synced
+	//! take is refused instead of arming as if START and STOP would reach somebody. The engine's own client here is the
+	//! dummy (Engine::init(true), AudioEngine.cpp:805-806) and its sendByte() discards every byte, so the master is not
+	//! ready; the refusal names the missing device instead of telling the caller to name a port that cannot be reached.
+	void aClockSyncedTakeIsRefusedWhenTheClientHasNoOutputDevice()
+	{
+		QCOMPARE(Engine::audioEngine()->midiClientName(), MidiDummy::name());
+		QString error;
+		QVERIFY2(MidiClock::instance()->setMasterEnabled(true, QString(), &error), qPrintable(error));
+		QVERIFY2(!MidiClock::instance()->masterPortReady(), "the dummy client reported the master's port ready");
+		const ControlResult refused = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("steps"), 4}, {QStringLiteral("clock_sync"), true}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("output device")), qPrintable(refused.errorMessage));
+		QCOMPARE(run(QStringLiteral("session.record_slot_status")).result.value(QStringLiteral("state")).toString(),
+			QStringLiteral("idle"));  // nothing was armed
+		MidiClock::instance()->setMasterEnabled(false, QString(), nullptr);
 	}
 
 	//! Q050-277: one bar, clock-synced. START carries the take's own start tick, STOP exactly one bar later, the span's
@@ -561,6 +610,100 @@ private slots:
 		ControlRegistry::setReady(true);  // restored before any assertion, so a failure cannot leave the registry not ready
 		QCOMPARE(refused.errorKind, ControlErrorKind::Busy);
 		QCOMPARE(state(), QStringLiteral("idle"));  // nothing was armed
+	}
+
+	//! BUG 4: cancelling a take used to drop it FIRST and then queue the cell's stop without looking at the answer, so
+	//! a full command queue threw the take away, left the cell playing and reported success. The stop is now queued
+	//! under the same hold as the drop: a refusal leaves the take in hand, the cell playing, and says so.
+	void aCancelWhoseStopCannotBeQueuedKeepsTheTakeInHand()
+	{
+		// An open-ended take has no automatic stop that could make the retry appear to work.
+		QVERIFY(run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}}).ok);
+		for (int i = 0; i < 4000 && state() != QStringLiteral("recording"); ++i) { period(); }
+		QCOMPARE(state(), QStringLiteral("recording"));
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		QVERIFY(scheduler.trackIsSessionActive(m_column));  // the take's cell is playing
+
+		// No period renders here (the fixture stops the dummy device), so nothing drains: the queue stays full.
+		for (std::size_t space = scheduler.commandQueueSpace(); space > 0; space = scheduler.commandQueueSpace())
+		{
+			QVERIFY(scheduler.requestStop(999, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		}
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		const ControlResult refused = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("cancel"), true}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::Busy);
+		QCOMPARE(scheduler.droppedCommands(), dropped + 1);    // the stop it could not queue, counted where refused
+		QCOMPARE(state(), QStringLiteral("recording"));        // the take is still in hand
+		QVERIFY(scheduler.trackIsSessionActive(m_column));     // and its cell is still playing, which the answer says
+
+		// The audio thread drains the queue on its next period: the same cancel now stops the cell and drops the take.
+		period();
+		QCOMPARE(state(), QStringLiteral("recording"));
+		const ControlResult cancelled = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("cancel"), true}});
+		QVERIFY2(cancelled.ok, qPrintable(cancelled.errorMessage));
+		QVERIFY(cancelled.result.value(QStringLiteral("cancelled")).toBool());
+		QCOMPARE(state(), QStringLiteral("idle"));
+		// The stop lands on the slot's own quantisation (the cell's bar line), so the periods drive the clock to it.
+		for (int i = 0; i < 4000 && scheduler.trackIsSessionActive(m_column); ++i) { period(); }
+		QVERIFY(!scheduler.trackIsSessionActive(m_column));
+	}
+
+	//! 4927 (review): the take's launch publishes the whole grid, so it must be refused BEFORE anything is armed or
+	//! published when the queue cannot hold all of it. One cell holds content and one entry is free: the content push
+	//! would take it and the launch press would be dropped, leaving a half-published grid. Nothing may be queued,
+	//! dropped or armed; after the audio thread's next period the same call works.
+	void aRecordingLaunchIsRefusedBeforeAnyGridContentIsPublished()
+	{
+		QVERIFY(Track::create(Track::Type::Pattern, Engine::getSong()) != nullptr);
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 1},
+			{QStringLiteral("type"), QStringLiteral("midi")}, {QStringLiteral("pattern"), 0}}).ok);
+		period();  // the edit's own publish is applied and the queue is empty
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		while (scheduler.commandQueueSpace() > 1) { QVERIFY(scheduler.requestStop(999, 0, LaunchMode::Trigger, LaunchQuantisation::None)); }
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		const ControlResult refused = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("bars"), 1}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::Busy);
+		QCOMPARE(int(scheduler.commandQueueSpace()), 1);       // no content was published
+		QCOMPARE(scheduler.droppedCommands(), dropped);        // and no push was lost
+		QCOMPARE(state(), QStringLiteral("idle"));             // nothing was armed
+
+		period();  // the queue drains
+		const ControlResult armed = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("bars"), 1}});
+		QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
+		QCOMPARE(state(), QStringLiteral("armed"));
+		QCOMPARE(scheduler.droppedCommands(), dropped);
+	}
+
+	void aFinishingTakeCanBeCancelledWithAFullQueue()
+	{
+		QVERIFY(run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("bars"), 1}}).ok);
+
+		// Render without staging input so the stopped take still needs frames to finish.
+		AudioEngine* engine = Engine::audioEngine();
+		for (int i = 0; i < 6000 && state() != QStringLiteral("finishing"); ++i) { engine->renderNextPeriod(); }
+		QCOMPARE(state(), QStringLiteral("finishing"));
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		QVERIFY(!scheduler.trackIsSessionActive(m_column));
+		while (scheduler.commandQueueSpace() > 0)
+		{
+			QVERIFY(scheduler.requestStop(999, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		}
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		const ControlResult cancelled = run(QStringLiteral("session.record_slot"), {{QStringLiteral("track"), m_column},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("cancel"), true}});
+		QVERIFY2(cancelled.ok, qPrintable(cancelled.errorMessage));
+		QVERIFY(cancelled.result.value(QStringLiteral("cancelled")).toBool());
+		QCOMPARE(state(), QStringLiteral("idle"));
+		QCOMPARE(scheduler.droppedCommands(), dropped);
 	}
 
 private:

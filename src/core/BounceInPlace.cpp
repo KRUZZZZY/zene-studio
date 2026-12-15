@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #ifdef _WIN32
 #include <filesystem>
 #include <system_error>
@@ -47,6 +48,7 @@
 
 #include <sndfile.h>
 
+#include "ControlExportPresetSupport.h"
 #include "Engine.h"
 #include "Song.h"
 #include "Track.h"
@@ -156,10 +158,11 @@ bool runCliRender(const QString& projectPath, const QString& out, int sampleRate
 	QProcess renderer;
 	renderer.setStandardOutputFile(QProcess::nullDevice());
 	renderer.setStandardErrorFile(QProcess::nullDevice());
-	renderer.start(QCoreApplication::applicationFilePath(),
-		{QStringLiteral("render"), projectPath, QStringLiteral("-o"), out,
-			QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"),
-			QString::number(sampleRate)});
+	QStringList arguments{QStringLiteral("render"), projectPath, QStringLiteral("-o"), out,
+		QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"),
+		QString::number(sampleRate)};
+	arguments += controlRenderChildConfigArgs();
+	renderer.start(QCoreApplication::applicationFilePath(), arguments);
 	// Keep this plain blocking wait for the legacy result contract. Do not add
 	// processEvents() or a nested event loop: ControlRegistry::invoke() has no
 	// deferred reply path, and re-entering the project while its render is in
@@ -169,15 +172,6 @@ bool runCliRender(const QString& projectPath, const QString& out, int sampleRate
 	if (!finished) { renderer.kill(); }
 	*exitCode = finished ? renderer.exitCode() : -1;
 	return finished;
-}
-
-//! True when \a outPath names the session the user has open. The render is installed over
-//! \a outPath, so that name would replace the session file with the audio. The same
-//! file-identity test as trimWav's guard applies, so a symlink or hard link to it is refused too.
-bool namesOpenProject(const QString& outPath)
-{
-	const QString project = Engine::getSong()->projectFileName();
-	return !project.isEmpty() && BounceInPlace::namesTheSameFile(project, outPath);
 }
 
 //! Everything that can refuse, checked before anything is written (SPEC A16: a
@@ -194,7 +188,7 @@ QString validateRequest(const std::vector<Track*>& tracks, const QString& outPat
 	{
 		return QStringLiteral("the track has no clips: there is nothing to render");
 	}
-	if (namesOpenProject(outPath))
+	if (BounceInPlace::namesOpenProject(outPath))
 	{
 		return QStringLiteral("the output path is the open project file: a bounce would replace the session");
 	}
@@ -225,7 +219,7 @@ bool tempoMapInForce(const TempoMap& map)
 tick_t tickAfter(tick_t start, qint64 frames, float framesPerTick, const TempoMap& map,
 		int globalTempo, int sampleRate)
 {
-	if (!tempoMapInForce(map)) { return start + static_cast<tick_t>(std::llround(frames / framesPerTick)); }
+	if (!tempoMapInForce(map)) { return BounceInPlace::ticksAfterFrames(start, frames, framesPerTick); }
 	const double seconds = map.secondsAtTick(start, globalTempo) + static_cast<double>(frames) / sampleRate;
 	return map.tickAtSeconds(seconds, globalTempo);
 }
@@ -339,6 +333,21 @@ double BounceInPlace::framesBetweenTicks(tick_t from, tick_t to, float framesPer
 	return (map.secondsAtTick(to, globalTempo) - map.secondsAtTick(from, globalTempo)) * sampleRate;
 }
 
+//! The tick @a frames of the render after tick @a start: framesBetweenTicks()'s inverse at one rate. The span
+//! is rounded and added WIDE, and a result outside the tick range saturates at its end - narrowing it to
+//! tick_t instead would read back as a negative end, before the tick the render started from.
+tick_t BounceInPlace::ticksAfterFrames(tick_t start, qint64 frames, float framesPerTick)
+{
+	// A rate that is not positive (and a NaN one) cannot convert frames to ticks: the render adds no ticks.
+	if (!(framesPerTick > 0.0f)) { return start; }
+	const double end = static_cast<double>(start)
+		+ std::round(static_cast<double>(frames) / static_cast<double>(framesPerTick));
+	if (!std::isfinite(end)) { return start; }
+	return static_cast<tick_t>(std::clamp(end,
+		static_cast<double>(std::numeric_limits<tick_t>::min()),
+		static_cast<double>(std::numeric_limits<tick_t>::max())));
+}
+
 bool BounceInPlace::isAbsoluteOutputPath(const QString& outPath)
 {
 	return QDir::isAbsolutePath(outPath);
@@ -396,8 +405,10 @@ bool BounceInPlace::prepareRenderTracks(const std::vector<Track*>& tracks, const
 
 QStringList BounceInPlace::renderArguments(const PreparedRender& prepared)
 {
-	return {QStringLiteral("render"), prepared.mutedProjectPath, QStringLiteral("-o"), prepared.renderPath,
+	QStringList arguments{QStringLiteral("render"), prepared.mutedProjectPath, QStringLiteral("-o"), prepared.renderPath,
 		QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"), QString::number(prepared.sampleRate)};
+	arguments += controlRenderChildConfigArgs();
+	return arguments;
 }
 
 BounceInPlace::Result BounceInPlace::finishPreparedRender(const PreparedRender& prepared, QString* error)
@@ -417,64 +428,6 @@ BounceInPlace::Result BounceInPlace::finishPreparedRender(const PreparedRender& 
 	Result result = collectResult(prepared.stagedPath, prepared, written, prepared.trimmed);
 	if (!result.ok) { *error = result.error; }
 	return result;
-}
-
-bool BounceInPlace::installPreparedOutput(PreparedRender* prepared, QString* error)
-{
-	if (prepared == nullptr || error == nullptr) { return false; }
-	if (Engine::getSong() != nullptr && namesOpenProject(prepared->outputPath))
-	{
-		*error = QStringLiteral("the output path is the open project file: a bounce would replace the session");
-		return false;
-	}
-	if (QFileInfo::exists(prepared->outputPath))
-	{
-		prepared->backupPath = prepared->outputPath + QStringLiteral(".backup.")
-			+ QUuid::createUuid().toString(QUuid::WithoutBraces);
-		if (!QFile::rename(prepared->outputPath, prepared->backupPath))
-		{
-			*error = QStringLiteral("could not preserve the existing output file");
-			return false;
-		}
-		prepared->replacedPrevious = true;
-	}
-	if (!QFile::rename(prepared->stagedPath, prepared->outputPath))
-	{
-		if (prepared->replacedPrevious) { QFile::rename(prepared->backupPath, prepared->outputPath); }
-		prepared->replacedPrevious = false;
-		prepared->backupPath.clear();
-		*error = QStringLiteral("could not install the completed render");
-		return false;
-	}
-	prepared->installed = true;
-	return true;
-}
-
-void BounceInPlace::commitPreparedOutput(PreparedRender* prepared)
-{
-	if (prepared == nullptr) { return; }
-	if (prepared->replacedPrevious) { QFile::remove(prepared->backupPath); }
-	prepared->backupPath.clear();
-	prepared->replacedPrevious = false;
-	prepared->installed = false;
-}
-
-void BounceInPlace::rollbackPreparedOutput(PreparedRender* prepared)
-{
-	if (prepared == nullptr || !prepared->installed) { return; }
-	QFile::remove(prepared->outputPath);
-	if (prepared->replacedPrevious) { QFile::rename(prepared->backupPath, prepared->outputPath); }
-	prepared->backupPath.clear();
-	prepared->replacedPrevious = false;
-	prepared->installed = false;
-}
-
-void BounceInPlace::discardPreparedRender(PreparedRender* prepared)
-{
-	if (prepared == nullptr) { return; }
-	if (!prepared->installed) { QFile::remove(prepared->stagedPath); }
-	if (prepared->scratch) { prepared->scratch->remove(); }
-	prepared->scratch.reset();
 }
 
 BounceInPlace::Result BounceInPlace::renderTrack(Track* track, const QString& outPath)
@@ -519,6 +472,19 @@ BounceInPlace::Result BounceInPlace::renderTracks(const std::vector<Track*>& tra
 	return result;
 }
 
+/*! Opens \a file (already named) through Qt and hands libsndfile the descriptor, never the path: on
+ *  Windows a toLocal8Bit() path loses what the ANSI code page cannot spell, so libsndfile could not
+ *  open a render Qt had written. As SampleDecoder does. \a file must outlive the returned handle.
+ */
+namespace
+{
+SNDFILE* openSoundFileForReading(QFile& file, SF_INFO* info)
+{
+	if (!file.open(QIODevice::ReadOnly)) { return nullptr; }
+	return sf_open_fd(file.handle(), SFM_READ, info, SF_FALSE);
+}
+} // namespace
+
 /*! Opens \a source for reading, seeks it to \a startFrame and reports in
  *  \a toWrite how many frames of the requested window the render actually has.
  *
@@ -527,10 +493,10 @@ BounceInPlace::Result BounceInPlace::renderTracks(const std::vector<Track*>& tra
  *  through framesWritten. Returns false with \a error set, having closed whatever
  *  it opened, when the range is empty or the source cannot be read or seeked.
  */
-bool openTrimWindow(const QString& source, qint64 startFrame, qint64 frameCount,
+bool openTrimWindow(QFile& source, qint64 startFrame, qint64 frameCount,
 		SNDFILE** in, SF_INFO* sourceInfo, qint64* toWrite, QString* error)
 {
-	*in = sf_open(source.toLocal8Bit().constData(), SFM_READ, sourceInfo);
+	*in = openSoundFileForReading(source, sourceInfo);
 	if (*in == nullptr)
 	{
 		*error = QStringLiteral("could not open the render for trimming");
@@ -591,10 +557,11 @@ bool BounceInPlace::trimWav(const QString& source, const QString& target,
 		return false;
 	}
 
+	QFile sourceFile(source); // outlives `in`, which reads through its descriptor
 	SF_INFO sourceInfo{};
 	SNDFILE* in = nullptr;
 	qint64 toWrite = 0;
-	if (!openTrimWindow(source, startFrame, frameCount, &in, &sourceInfo, &toWrite, error))
+	if (!openTrimWindow(sourceFile, startFrame, frameCount, &in, &sourceInfo, &toWrite, error))
 	{
 		return false;
 	}
@@ -613,8 +580,9 @@ bool BounceInPlace::trimWav(const QString& source, const QString& target,
 
 qint64 BounceInPlace::wavFrameCount(const QString& path)
 {
+	QFile source(path);
 	SF_INFO info{};
-	SNDFILE* file = sf_open(path.toLocal8Bit().constData(), SFM_READ, &info);
+	SNDFILE* file = openSoundFileForReading(source, &info);
 	if (file == nullptr) { return -1; }
 	sf_close(file);
 	return static_cast<qint64>(info.frames);

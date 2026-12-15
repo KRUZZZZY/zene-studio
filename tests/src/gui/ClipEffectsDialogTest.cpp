@@ -30,12 +30,17 @@
 
 #include <QtTest>
 
+#include <algorithm>
+
 #include <QAction>
 #include <QApplication>
+#include <QFileInfo>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
 #include <QPushButton>
+#include <QStyle>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 
@@ -131,6 +136,116 @@ float volumeOf(Effect* effect)
 		if (model->displayName() == QLatin1String("Volume")) { return model->value<float>(); }
 	}
 	return -1.0f;
+}
+
+//! What the list's first column leaves a parameter row's text: its width less the row's indent and the item view's
+//! own margins - the room Qt's delegate elides into.
+int parameterTextRoom(const QTreeWidget* list)
+{
+	const int margin = list->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, list) * 2 + 2;
+	return list->columnWidth(0) - list->indentation() - margin;
+}
+
+//! The parameter row the list draws with an ellipsis ("Panni...") - the sweep's V01 symptom - or nullptr.
+QTreeWidgetItem* truncatedParameter(const QTreeWidget* list, QTreeWidgetItem* device)
+{
+	const QFontMetrics metrics(list->font());
+	const int room = parameterTextRoom(list);
+	for (int i = 0; i < device->childCount(); ++i)
+	{
+		QTreeWidgetItem* row = device->child(i);
+		if (metrics.elidedText(row->text(0), Qt::ElideRight, room) != row->text(0)) { return row; }
+	}
+	return nullptr;
+}
+
+//! The message a failed truncation check carries: the label, what the list draws instead, and both widths.
+QString truncationReason(const QTreeWidget* list, QTreeWidgetItem* row)
+{
+	const QString text = row != nullptr ? row->text(0) : QString();
+	const int room = parameterTextRoom(list);
+	return QStringLiteral("'%1' is drawn as '%2': the names column is %3 px, %4 px of it for text")
+		.arg(text, QFontMetrics(list->font()).elidedText(text, Qt::ElideRight, room))
+		.arg(list->columnWidth(0)).arg(room);
+}
+
+//! The width the value column's widest text needs (header included): its numbers, never the window's free width.
+int widestValue(const QTreeWidget* list)
+{
+	const QFontMetrics metrics(list->font());
+	int widest = metrics.horizontalAdvance(list->headerItem()->text(1));
+	for (int i = 0; i < list->topLevelItemCount(); ++i)
+	{
+		QTreeWidgetItem* device = list->topLevelItem(i);
+		widest = std::max(widest, metrics.horizontalAdvance(device->text(1)));
+		for (int j = 0; j < device->childCount(); ++j)
+		{
+			widest = std::max(widest, metrics.horizontalAdvance(device->child(j)->text(1)));
+		}
+	}
+	return widest;
+}
+
+//! "" when a window @a wider px wider gave the free width to the names column and left the value column on its own
+//! numbers; otherwise what the two columns did instead.
+QString columnsAfterWidening(ClipEffectsDialog* dialog, QTreeWidget* list, int wider)
+{
+	const int names = list->columnWidth(0);
+	const int values = list->columnWidth(1);
+	const int numbers = widestValue(list);
+	dialog->resize(dialog->width() + wider, dialog->height());
+	QApplication::processEvents();
+	if (list->columnWidth(0) < names + wider - 4)
+	{
+		return QStringLiteral("the names column stayed %1 px wide (%2 px before) while the window grew by %3 px")
+			.arg(list->columnWidth(0)).arg(names).arg(wider);
+	}
+	if (list->columnWidth(1) > values + 4)
+	{
+		return QStringLiteral("the value column took the new width: %1 px, %2 px before")
+			.arg(list->columnWidth(1)).arg(values);
+	}
+	if (list->columnWidth(1) > numbers + 24)
+	{
+		return QStringLiteral("the value column is %1 px wide for %2 px of numbers")
+			.arg(list->columnWidth(1)).arg(numbers);
+	}
+	return {};
+}
+
+//! Writes the window's rendering to the absolute path in ZENE_CLIPFX_SHOT when that names one: the picture an
+//! offscreen run leaves of what a person sees. No control command opens this window - window.screenshot cannot
+//! reach it - and nothing is written unless the variable names an absolute path.
+void saveScreenshotIfAsked(ClipEffectsDialog* dialog)
+{
+	const QString path = qEnvironmentVariable("ZENE_CLIPFX_SHOT");
+	if (path.isEmpty() || !QFileInfo(path).isAbsolute()) { return; }
+	dialog->grab().save(path, "PNG");
+}
+
+//! The clip menu's window for a fresh audio clip that holds one effect, added through the window's own button.
+ClipEffectsDialog* openDialogWithOneEffect()
+{
+	// The slots share one application: a window an earlier slot left open (one that failed before its close) must
+	// not answer for this clip.
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		if (auto* stale = qobject_cast<ClipEffectsDialog*>(widget); stale != nullptr) { stale->close(); }
+	}
+	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+	if (track == nullptr) { return nullptr; }
+	auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+	if (clip == nullptr) { return nullptr; }
+	QMenu menu;
+	addClipEffectsAction(&menu, clip);
+	QAction* open = item(&menu, QStringLiteral("Clip effects..."));
+	if (open == nullptr) { return nullptr; }
+	open->trigger();
+	ClipEffectsDialog* dialog = openDialog();
+	QPushButton* add = dialog != nullptr ? button(dialog, QStringLiteral("Add effect...")) : nullptr;
+	if (add == nullptr) { return nullptr; }
+	add->click();
+	return dialog;
 }
 
 } // namespace
@@ -244,6 +359,44 @@ private slots:
 		addClipEffectsAction(&menu, clip);
 		item(&menu, QStringLiteral("Clip effects (2)..."))->trigger();
 		QCOMPARE(openDialog(), dialog);
+		dialog->close();
+	}
+
+	//! Q050-111 V01 (gui-1129-session-b-audio-clip-effects-dialog): the parameter names take the width the window
+	//! has, so a short label is never cut to "Panni..." while the value column sits on empty space. With only the
+	//! last section stretched, the names stayed at the header's default width and the values took everything else.
+	void theParameterNamesTakeTheWidthTheWindowHas()
+	{
+		ClipEffectsDialog* dialog = openDialogWithOneEffect();
+		QVERIFY2(dialog != nullptr, "the clip menu opened no window holding an effect");
+		QTreeWidget* list = dialog->deviceList();
+		QCOMPARE(list->topLevelItemCount(), 1);
+		QTreeWidgetItem* device = list->topLevelItem(0);
+		QVERIFY2(device->childCount() >= 4, "the amplifier lists fewer than its four parameters");
+		saveScreenshotIfAsked(dialog);
+		QTreeWidgetItem* cut = truncatedParameter(list, device);
+		QVERIFY2(cut == nullptr, qPrintable(truncationReason(list, cut)));
+		const QString widening = columnsAfterWidening(dialog, list, 160);
+		QVERIFY2(widening.isEmpty(), qPrintable(widening));
+		cut = truncatedParameter(list, device);
+		QVERIFY2(cut == nullptr, qPrintable(truncationReason(list, cut)));
+		dialog->close();
+	}
+
+	//! A second effect added through the window's own button rebuilds the list (refresh() clears and refills it): the
+	//! names still take the width and the value column still fits its own text after the rebuild.
+	void aSecondEffectKeepsTheNamesColumnWide()
+	{
+		ClipEffectsDialog* dialog = openDialogWithOneEffect();
+		QVERIFY2(dialog != nullptr, "the clip menu opened no window holding an effect");
+		QTreeWidget* list = dialog->deviceList();
+		button(dialog, QStringLiteral("Add effect..."))->click();
+		QCOMPARE(list->topLevelItemCount(), 2);
+		QTreeWidgetItem* cut = truncatedParameter(list, list->topLevelItem(1));
+		QVERIFY2(cut == nullptr, qPrintable(truncationReason(list, cut)));
+		const int numbers = widestValue(list);
+		QVERIFY2(list->columnWidth(1) <= numbers + 24, qPrintable(QStringLiteral(
+			"the value column is %1 px wide for %2 px of numbers").arg(list->columnWidth(1)).arg(numbers)));
 		dialog->close();
 	}
 

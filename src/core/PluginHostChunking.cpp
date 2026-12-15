@@ -56,6 +56,15 @@ PluginHostChunkingCounters s_clapCounters;
 
 void PluginHostChunkingCounters::recordRequest(std::int64_t frames, std::int64_t preparedBlock)
 {
+	// A request with no frames in it is not a request. Both host paths answer
+	// frames <= 0 before the request reaches a plug-in and before they count it
+	// (ClapHost::process returns false for frames < 0 and true for frames == 0;
+	// Vst3Host::process returns for frames <= 0), so a nonpositive count here can
+	// only be a caller with nothing to report - and folding it into the unsigned
+	// totals below does not count it, it wraps it (-1 adds UINT64_MAX to `frames`,
+	// which `plugin.host_chunking` then reports). cluster new-p10-304-port.
+	if (frames <= 0) { return; }
+
 	m_requests.fetch_add(1, std::memory_order_relaxed);
 	m_frames.fetch_add(static_cast<std::uint64_t>(frames), std::memory_order_relaxed);
 	m_preparedBlock.store(preparedBlock, std::memory_order_relaxed);

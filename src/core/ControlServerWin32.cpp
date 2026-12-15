@@ -77,6 +77,7 @@
 
 #include "ControlEventHub.h"
 #include "ControlRegistry.h"
+#include "NamedPipeWrite.h"
 
 namespace lmms
 {
@@ -177,31 +178,34 @@ quint64 nextClientIdleDeadlineMs()
 }
 
 //! Write every byte of \p bytes to \p pipe, or return false when the peer is
-//! gone or the instance is closing.  Chunked: a byte-mode pipe completes a write
-//! when its buffer takes what it can, so the tail is written by the next call.
+//! gone, the instance is closing, or a completed chunk takes no bytes.  Chunked:
+//! a byte-mode pipe completes a write when its buffer takes what it can, so the
+//! tail is written by the next call.  The loop itself is portable
+//! (NamedPipeWrite.h) so a POSIX host can drive it; a chunk that completes with
+//! zero bytes is a stall, not progress (BUG 6), and ends the connection instead
+//! of re-offering the same range for ever.
 bool writeAll(HANDLE pipe, HANDLE ioEvent, HANDLE quitEvent, const QByteArray& bytes,
 	quint64* idleDeadlineMs)
 {
-	int sent = 0;
-	while (sent < bytes.size())
-	{
+	const auto writeChunk = [&](int offset, unsigned int size, unsigned int* written) {
 		OVERLAPPED operation;
 		std::memset(&operation, 0, sizeof(operation));
 		ResetEvent(ioEvent);
 		operation.hEvent = ioEvent;
-		DWORD written = 0;
-		if (!WriteFile(pipe, bytes.constData() + sent,
-				static_cast<DWORD>(bytes.size() - sent), &written, &operation))
+		DWORD transferred = 0;
+		if (!WriteFile(pipe, bytes.constData() + offset, static_cast<DWORD>(size),
+				&transferred, &operation))
 		{
 			const DWORD error = GetLastError();
 			if (error != ERROR_IO_PENDING) { return false; }
 			if (!waitForIo(pipe, &operation, quitEvent,
-				clientIdleWaitMs(*idleDeadlineMs), &written)) { return false; }
+				clientIdleWaitMs(*idleDeadlineMs), &transferred)) { return false; }
 		}
-		sent += static_cast<int>(written);
-		if (written > 0) { *idleDeadlineMs = nextClientIdleDeadlineMs(); }
-	}
-	return true;
+		*written = static_cast<unsigned int>(transferred);
+		return true;
+	};
+	return writeAllChunked(static_cast<int>(bytes.size()), writeChunk,
+		[&]() { *idleDeadlineMs = nextClientIdleDeadlineMs(); }) == PipeWriteEnd::Complete;
 }
 
 //! The over-cap refusal, in the surface's own vocabulary: the SAME line, byte
@@ -340,6 +344,19 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 				"a Windows pipe name is at most %2)").arg(path.size()).arg(kMaxPipeNameChars));
 	}
 
+	// BUG 15: a previous acceptor can have stopped on its own. It breaks out of
+	// its loop when CreateNamedPipeW fails - the one failure listen() cannot
+	// report, because it has already returned by the time the pipe is created -
+	// and it clears m_win32Listening on the way out. This object then still owns
+	// that thread, its two events and its shutdown hook, so a retry has to retire
+	// them before it starts another acceptor: assigning a std::thread over the
+	// joinable one is std::terminate, and registering the hook again over an id
+	// that is never removed leaves a hook that calls close() on a destroyed
+	// server. close() is the ordinary teardown and does all three; its join cannot
+	// block, because the loop clears the flag only on its way out and closeWin32()
+	// joins whatever it started.
+	if (m_acceptThread.joinable()) { close(); }
+
 	void* quitEvent = createEvent();
 	void* connectEvent = createEvent();
 	if (quitEvent == nullptr || connectEvent == nullptr)
@@ -361,7 +378,7 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 	// adoptListener(), for the same reason - the hook closes THIS object's
 	// listener and must never outlive it (see ControlServer::~ControlServer()).
 	m_shutdownHookId = m_registry->addShutdownHook([this]() { close(); });
-	m_acceptThread = std::thread(&ControlServer::win32AcceptLoop, this);
+	m_acceptThread.start([this]() { win32AcceptLoop(); });
 	return ControlErrorKind::None;
 }
 
@@ -671,8 +688,10 @@ void ControlServer::closeWin32()
 	m_win32Listening.store(false);
 	m_pipeName.clear();
 
-	// Then the acceptor, so nothing can append to the client list below.
-	if (m_acceptThread.joinable()) { m_acceptThread.join(); }
+	// Then the acceptor, so nothing can append to the client list below. Its join
+	// retires a body that already returned and is a no-op on a server that never
+	// started one (BUG 15).
+	m_acceptThread.join();
 
 	// Then every client thread.  Each one exits on its own: the quit event
 	// cancels its pending read or write, and its wait for an answer from this

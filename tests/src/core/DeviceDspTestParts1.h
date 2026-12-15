@@ -74,6 +74,13 @@ void DeviceDspTest::ossConversionFullScaleStaysInRange() {
 	QCOMPARE(audio::oss::toPcmSample(std::nextafter(1.0f, 2.0f)), std::int16_t{32767});
 	QCOMPARE(audio::oss::toPcmSample(std::nextafter(-1.0f, -2.0f)), std::int16_t{-32767});
 }
+void DeviceDspTest::ossConversionInfiniteSamplesStayInRange() {
+	const auto infinity = std::numeric_limits<float>::infinity();
+	QCOMPARE(audio::oss::toPcmSample(infinity), std::int16_t{32767});
+	QCOMPARE(audio::oss::toPcmSample(-infinity), std::int16_t{-32767});
+	QCOMPARE(audio::oss::toPcmSample(std::numeric_limits<float>::quiet_NaN()), std::int16_t{0});
+	QCOMPARE(audio::oss::toPcmSample(-std::numeric_limits<float>::quiet_NaN()), std::int16_t{0});
+}
 void DeviceDspTest::quadratureLfoDoesNotExceedNyquistAfterSampleRateDrop() {
 	QuadratureLfo lfo(48000);
 	lfo.setFrequency(20000.0);
@@ -151,6 +158,26 @@ void DeviceDspTest::rejectedCombFeedbackDelaysPreserveThePreviousDelay() {
 		QCOMPARE(delay.update(1.0, 0), 0.0);
 		QCOMPARE(delay.update(0.0, 0), 1.0);
 	}
+}
+void DeviceDspTest::nonFiniteDelaysAreRefusedByEveryDelayPrimitive() {
+	// Anchor: the shared split keeps the previous tap instead of casting a non-finite value.
+	QVERIFY2(splitterRefusesUnrepresentableDelays(),
+		"splitDelay must not convert a value that is not a finite frame count");
+
+	StereoCombFeedback comb(8);
+	QVERIFY2(refusedDelaysKeepThePreviousTap(comb, 1.0, 10.0),
+		"CombFeedback::setDelay must keep the previous delay instead of casting a non-finite value");
+
+	StereoCombFeedfwd feedforward(8);
+	QVERIFY2(refusedDelaysKeepThePreviousTap(feedforward, 1.0, 10.0),
+		"CombFeedfwd::setDelay must keep the previous delay instead of casting a non-finite value");
+
+	StereoAllpassDelay allpass(8);
+	QVERIFY2(refusedDelaysKeepThePreviousTap(allpass, 1.0, 10.0),
+		"AllpassDelay::setDelay must keep the previous delay instead of casting a non-finite value");
+
+	QVERIFY2(dualTapRefusedDelaysKeepThePreviousTaps(),
+		"CombFeedbackDualtap::setDelays must refuse a pair before applying either tap");
 }
 void DeviceDspTest::zeroThresholdFoldbackDistortionBypassesSafely() {
 	DspEffectLibrary::FoldbackDistortion foldback{0.0f, 1.5f};

@@ -114,25 +114,25 @@ QToolButton* LayerRackPanel::makeButton(const QString& command, const QString& t
 }
 
 
-ControlResult LayerRackPanel::run(const QString& command, const QJsonObject& args)
+ControlResult LayerRackPanel::run(const QString& label, const QString& command, const QJsonObject& args)
 {
 	const ControlResult result = ControlRegistry::instance()->invoke(command, args);
-	m_status->setText(result.ok ? tr("%1: done").arg(command) : result.errorMessage);
+	m_status->setText(result.ok ? tr("%1: done").arg(label) : result.errorMessage);
 	refresh();
 	return result;
 }
 
 
-void LayerRackPanel::setMix(int layer, const char* key, const QJsonValue& value)
+void LayerRackPanel::setMix(int layer, const QString& label, const char* key, const QJsonValue& value)
 {
-	run(QStringLiteral("rack.layer_set"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("layer"), layerName(layer)},
+	run(label, QStringLiteral("rack.layer_set"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("layer"), layerName(layer)},
 		{QLatin1String(key), value}});
 }
 
 
 ControlResult LayerRackPanel::addLayer(const QString& device)
 {
-	return run(QStringLiteral("rack.layer_add"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("device"), device}});
+	return run(tr("Add layer"), QStringLiteral("rack.layer_add"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("device"), device}});
 }
 
 
@@ -202,8 +202,8 @@ void LayerRackPanel::addRow(int layer)
 	row.mute->setAccessibleName(tr("Mute %1").arg(layerName(layer)));
 	row.solo->setAccessibleName(tr("Solo %1").arg(layerName(layer)));
 	for (QToolButton* toggle : {row.mute, row.solo}) { toggle->setCheckable(true); }
-	connect(row.mute, &QToolButton::clicked, this, [this, layer](bool on) { setMix(layer, "muted", on); });
-	connect(row.solo, &QToolButton::clicked, this, [this, layer](bool on) { setMix(layer, "solo", on); });
+	connect(row.mute, &QToolButton::clicked, this, [this, layer](bool on) { setMix(layer, tr("Mute layer"), "muted", on); });
+	connect(row.solo, &QToolButton::clicked, this, [this, layer](bool on) { setMix(layer, tr("Solo layer"), "solo", on); });
 	m_grid->addWidget(row.name, layer, 0);
 	m_grid->addWidget(row.mute, layer, 1);
 	m_grid->addWidget(row.solo, layer, 2);
@@ -215,7 +215,7 @@ void LayerRackPanel::addRow(int layer)
 		row.level->setAccessibleName(tr("Level of %1").arg(layerName(layer)));
 		row.level->setProperty("controlCommand", QStringLiteral("rack.layer_set"));
 		connect(row.level, &QDoubleSpinBox::editingFinished, this, [this, layer, box = row.level] {
-			setMix(layer, "level", box->value() / PercentPerUnit);
+			setMix(layer, tr("Set the level"), "level", box->value() / PercentPerUnit);
 		});
 		row.open = makeButton(QStringLiteral("rack.layers"), tr("Open"));
 		row.open->setAccessibleName(tr("Open %1's instrument").arg(layerName(layer)));
@@ -223,7 +223,7 @@ void LayerRackPanel::addRow(int layer)
 		row.remove = makeButton(QStringLiteral("rack.layer_remove"), tr("Remove"));
 		row.remove->setAccessibleName(tr("Remove %1").arg(layerName(layer)));
 		connect(row.remove, &QToolButton::clicked, this, [this, layer] {
-			run(QStringLiteral("rack.layer_remove"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("layer"), layerName(layer)}});
+			run(tr("Remove layer"), QStringLiteral("rack.layer_remove"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("layer"), layerName(layer)}});
 		});
 		m_grid->addWidget(row.level, layer, 3);
 		m_grid->addWidget(row.open, layer, 4);

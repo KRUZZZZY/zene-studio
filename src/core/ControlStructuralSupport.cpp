@@ -150,14 +150,14 @@ Effect* restoreFailed(ControlErrorKind kind, const QString& message)
 
 /*! The track's XML, or an empty string when it could not be captured.
  *
- * Bounded at StructuralSnapshotLimit: a track whose serialized state is larger
+ * Bounded at \a maxChars (the control surface passes StructuralSnapshotLimit): a track whose serialized state is larger
  * than the bound is REFUSED rather than captured truncated, because the restore
  * would then rebuild a corrupt track.
  */
-QString captureTrack(const Track* track)
+QString captureTrack(const Track* track, int maxChars)
 {
 	QString xml;
-	if (!captureTrackXml(track, &xml, StructuralSnapshotLimit)) { return QString(); }
+	if (!captureTrackXml(track, &xml, maxChars)) { return QString(); }
 	return xml;
 }
 
@@ -243,6 +243,16 @@ bool journalTrackMove(Track* track, int fromIndex, int toIndex)
 	Song* song = Engine::getSong();
 	if (song == nullptr || track == nullptr || fromIndex < 0 || toIndex < 0) { return false; }
 
+	// BOTH indices are held to the list the step will replay against
+	// (new-p23-69). Each replay asks moveTrackToIndex(), which refuses an index
+	// past the end - so a step recorded for such an index can never do its
+	// work. It would still be pushed onto the undo stack, where the next
+	// control.undo consumes it and takes back no edit at all: the recorded pair
+	// would claim a reorder the container cannot make. The sibling's rule, at
+	// the moment the inverse is recorded.
+	const int count = static_cast<int>(song->tracks().size());
+	if (fromIndex >= count || toIndex >= count) { return false; }
+
 	// By id, never by pointer: a later removal and its undo rebuild the track as a new object (review W3-batchB #1).
 	const int id = track->id();
 	return addStructuralUndoStep(
@@ -255,7 +265,7 @@ bool journalTrackMove(Track* track, int fromIndex, int toIndex)
 		0);
 }
 
-bool journalTrackRemoval(Track* track)
+bool journalTrackRemoval(Track* track, int maxChars)
 {
 	Song* song = Engine::getSong();
 	if (song == nullptr || track == nullptr) { return false; }
@@ -263,7 +273,7 @@ bool journalTrackRemoval(Track* track)
 	const int index = trackIndexIn(song, track);
 	if (index < 0) { return false; }
 
-	const QString xml = captureTrack(track);
+	const QString xml = captureTrack(track, maxChars);
 	// No capture, no inverse: a step that claimed to restore the track but held
 	// no document would make control.undo take back an OLDER edit instead.
 	if (xml.isEmpty()) { return false; }
@@ -313,13 +323,13 @@ struct GroupCapture
 
 //! Captures every member of \a group, or nothing: a member that cannot be captured
 //! refuses the whole inverse rather than recording a step that restores only part.
-bool captureGroup(Song* song, const std::vector<Track*>& group, std::vector<GroupCapture>* captures)
+bool captureGroup(Song* song, const std::vector<Track*>& group, int maxChars, std::vector<GroupCapture>* captures)
 {
 	for (Track* each : group)
 	{
 		const int index = trackIndexIn(song, each);
 		if (index < 0) { return false; }
-		const QString xml = captureTrack(each);
+		const QString xml = captureTrack(each, maxChars);
 		if (xml.isEmpty()) { return false; }
 		captures->push_back({index, each->id(), xml, sessionCellsOfPatternTrack(each)});
 	}
@@ -350,22 +360,22 @@ void removeGroup(const std::vector<GroupCapture>& captures)
 
 } // namespace
 
-bool journalTrackRemovalWithLanes(Track* owner)
+bool journalTrackRemovalWithLanes(Track* owner, int maxChars)
 {
 	Song* song = Engine::getSong();
 	if (song == nullptr || owner == nullptr) { return false; }
 
 	std::vector<Track*> group{owner};
 	for (Track* lane : owner->automationLaneChildren()) { group.push_back(lane); }
-	if (group.size() == 1) { return journalTrackRemoval(owner); }
+	if (group.size() == 1) { return journalTrackRemoval(owner, maxChars); }
 
 	std::vector<GroupCapture> captures;
-	if (!captureGroup(song, group, &captures)) { return false; }
+	if (!captureGroup(song, group, maxChars, &captures)) { return false; }
 	// Ascending index: the undo recreates in list order, exactly as the loader rebuilds a song.
 	std::sort(captures.begin(), captures.end(),
 		[](const GroupCapture& a, const GroupCapture& b) { return a.index < b.index; });
 
-	int bytes = 0;
+	qint64 bytes = 0;
 	for (const GroupCapture& capture : captures) { bytes += capture.xml.size(); }
 	return addStructuralUndoStep(
 		[song, captures]() { restoreGroup(song, captures); },
@@ -772,8 +782,13 @@ void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEn
 	const QString plugin = pluginNameOf(effect);
 	auto made = std::make_shared<QPointer<Effect>>(effect);
 	addUndoStep(
-		[chainOf, made, slot, plugin]() { removeRecordedEffect(chainOf(), *made, slot, plugin); },
+		[chainOf, made, slot, plugin]() {
+			// Taking off the only device switches the chain's enabled model off: no checkpoint of its own.
+			JournalPause quiet;
+			removeRecordedEffect(chainOf(), *made, slot, plugin);
+		},
 		[chainOf, made, entry, slot]() {
+			JournalPause quiet;
 			EffectChain* live = chainOf();
 			ControlResult error;
 			Effect* restored = live != nullptr ? controlInstantiateDevice(entry, live, &error) : nullptr;

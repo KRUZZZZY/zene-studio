@@ -53,6 +53,10 @@ public:
     {
       adapter_addrs = (IP_ADAPTER_ADDRESSES*)malloc(adapter_addrs_buffer_size);
       assert(adapter_addrs);
+      if (adapter_addrs == NULL)
+      {
+        return;
+      }
 
       DWORD error =
         ::GetAdaptersAddresses(AF_UNSPEC,
@@ -66,13 +70,14 @@ public:
       {
         break;
       }
-      // if buffer too small, use new buffer size in next iteration
-      if (error == ERROR_BUFFER_OVERFLOW)
-      {
-        free(adapter_addrs);
-        adapter_addrs = NULL;
-        continue;
-      }
+
+      // The call returned no list, so the buffer holds none: on Windows it is
+      // left uninitialised, and withIfAddrs() would walk it as an adapter list.
+      // Free it before the next attempt (a buffer too small is retried with the
+      // size the call asked for) and on the way out, so only a list the call
+      // actually returned is ever scanned.
+      free(adapter_addrs);
+      adapter_addrs = NULL;
     }
   }
   ~GetIfAddrs()
@@ -93,7 +98,9 @@ public:
   }
 
 private:
-  IP_ADAPTER_ADDRESSES* adapter_addrs;
+  //! Null until a call returns a list, and null again after every failure: the
+  //! one condition withIfAddrs() trusts.
+  IP_ADAPTER_ADDRESSES* adapter_addrs = NULL;
   IP_ADAPTER_ADDRESSES* adapter;
 };
 
@@ -116,6 +123,16 @@ struct ScanIpIfAddrs
         for (networkInterface = &interfaces; networkInterface;
              networkInterface = networkInterface->Next)
         {
+          // An adapter that is not operational keeps the addresses configured
+          // for it - a cable that is unplugged, a NIC that is disabled, a VPN
+          // that is down - and those addresses lead nowhere. The posix port
+          // skips the same interfaces (IFF_RUNNING, see
+          // ableton/platforms/posix/ScanIpIfAddrs.hpp) and this scan covers the
+          // active interfaces, so only an operational adapter is reported.
+          if (IfOperStatusUp != networkInterface->OperStatus)
+          {
+            continue;
+          }
           for (IP_ADAPTER_UNICAST_ADDRESS* address =
                  networkInterface->FirstUnicastAddress;
                NULL != address;
@@ -146,6 +163,9 @@ struct ScanIpIfAddrs
         for (networkInterface = &interfaces; networkInterface;
              networkInterface = networkInterface->Next)
         {
+          // No status test here: a name only enters IpInterfaceNames from the
+          // pass above, which skipped every adapter that is not operational, so
+          // such an adapter contributes no IPv6 address either.
           for (IP_ADAPTER_UNICAST_ADDRESS* address =
                  networkInterface->FirstUnicastAddress;
                NULL != address;

@@ -33,6 +33,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QPalette>
 #include <QPushButton>
@@ -86,6 +88,27 @@ bool spellsChords(const QJsonObject& suggestion)
 	return !suggestion.value(QStringLiteral("chords")).toArray().isEmpty();
 }
 
+//! A spin box hands ShortcutOverride to its line edit, which claims Ctrl+Z and Ctrl+Y for its own text. With
+//! the keyboard focus in the octave spin box those keys therefore never reached Edit > Undo / Redo, and a
+//! progression the panel had just written stayed in the clip. The panel writes to the document; the spin
+//! box's text history is not worth that, so the filter on the spin box declines the override for the two
+//! shortcuts and lets the window's actions take them.
+class UndoShortcutPassthrough : public QObject
+{
+public:
+	using QObject::QObject;
+
+protected:
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() != QEvent::ShortcutOverride) { return QObject::eventFilter(watched, event); }
+		auto* key = static_cast<QKeyEvent*>(event);
+		if (!key->matches(QKeySequence::Undo) && !key->matches(QKeySequence::Redo)) { return false; }
+		key->ignore();
+		return true;
+	}
+};
+
 } // namespace
 
 ChordProgressionPanel::ChordProgressionPanel(QWidget* parent) :
@@ -106,6 +129,7 @@ ChordProgressionPanel::ChordProgressionPanel(QWidget* parent) :
 	m_octave->setAccessibleName(tr("Octave"));
 	m_octave->setRange(ChordVocabulary::MinOctave, ChordVocabulary::MaxOctave);
 	m_octave->setValue(4);
+	m_octave->installEventFilter(new UndoShortcutPassthrough(m_octave));
 
 	m_table = new QTableWidget(0, 2, this);
 	m_table->setObjectName(QStringLiteral("progressionTable"));
@@ -207,7 +231,18 @@ void ChordProgressionPanel::showSuggestions()
 		{{QStringLiteral("scale"), m_scale->currentText()},
 			{QStringLiteral("root"), m_root->currentIndex()},
 			{QStringLiteral("octave"), m_octave->value()}});
-	if (!listed.ok) { m_suggestions = QJsonArray(); say(listed.errorMessage); return; }
+	if (!listed.ok)
+	{
+		// The rows are a view of `m_suggestions` - progressionAt/chordsAt/fitsAt
+		// read the array, never the table's items - so dropping only the array
+		// left rows a person could still click with no data behind them. The
+		// refusal replaces the rows and the preview that described them.
+		m_suggestions = QJsonArray();
+		m_table->setRowCount(0);
+		m_preview->clear();
+		say(listed.errorMessage);
+		return;
+	}
 	m_suggestions = listed.result.value(QStringLiteral("suggestions")).toArray();
 	m_table->setRowCount(static_cast<int>(m_suggestions.size()));
 	int firstPlayable = -1;

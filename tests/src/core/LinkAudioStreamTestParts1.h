@@ -148,6 +148,44 @@ void LinkAudioStreamTest::refusalsChangeNothing() {
 	QVERIFY(!stream.report().running);
 	QCOMPARE(AudioStreamConfig{}.bindAddress, std::string("127.0.0.1"));  // loopback unless the user opts out
 }
+void LinkAudioStreamTest::receiveOnALanBindNeedsAPeer() {
+	LinkAudioStream stream;
+	std::string why;
+	AudioStreamConfig c = receiver();
+	c.bindAddress = "0.0.0.0";                   // reachable from the LAN, nobody named as the sender
+	QVERIFY2(!stream.configure(c, &why), "a LAN bind that receives from anyone must be refused");
+	QVERIFY2(why.find("peer") != std::string::npos, why.c_str());
+	QVERIFY(!stream.report().running);
+	QVERIFY(!stream.config().enabled);
+	c.peerAddress = "0.0.0.0";                   // the socket treats zero as no source filter
+	QVERIFY2(!stream.configure(c, &why), "an unspecified peer must not allow arbitrary LAN senders");
+	QVERIFY(!stream.report().running);
+	c.bindAddress = "192.168.1.20";              // a named LAN address is as reachable as 0.0.0.0
+	QVERIFY2(!stream.configure(c, &why), "an unspecified peer on a LAN address must be refused");
+	QVERIFY(!stream.report().running);
+}
+void LinkAudioStreamTest::loopbackReceiveStaysOpenWithoutAPeer() {
+	LinkAudioStream stream;
+	std::string why;
+	AudioStreamConfig c = receiver();
+	c.bindAddress = "127.0.0.2";                 // any 127/8 address is loopback: still local only
+	QVERIFY2(stream.configure(c, &why), why.c_str());
+	c.peerAddress = "0.0.0.0";
+	QVERIFY2(stream.configure(c, &why), why.c_str());
+	QVERIFY(stream.report().running);
+	QVERIFY(stream.configure(AudioStreamConfig{}, &why));
+}
+void LinkAudioStreamTest::theSocketLayerNeverOpensAReceiveFromAnyLanEndpoint() {
+	LinkAudioStream stream;
+	std::string why;
+	AudioStreamConfig c = receiver();
+	c.bindAddress = "0.0.0.0";                   // openSocket reached without going through configure()'s refusal
+	QVERIFY2(!LinkAudioStreamTestAccess::open(stream, c, &why), "an empty peer on a LAN bind must not open a socket");
+	QVERIFY2(why.find("peer") != std::string::npos, why.c_str());
+	c.peerAddress = "0.0.0.0";
+	QVERIFY2(!LinkAudioStreamTestAccess::open(stream, c, &why), "peer 0.0.0.0 on a LAN bind must not open a socket");
+	QVERIFY(!stream.report().running);
+}
 void LinkAudioStreamTest::largePeriodsKeepTheJitterTargetInsideItsSupportedRange() {
 	constexpr std::size_t Period = 9000;
 	QVERIFY2(LinkAudioStreamTestAccess::jitterBoundsAreOrdered(Period),
@@ -388,6 +426,88 @@ void LinkAudioStreamTest::theFrameArrayIsNotReadAsAFlatFloatArray() {
 		"the stream must not read a SampleFrame array through a float*");
 	QVERIFY2(!text.contains("sizeof(SampleFrame)"),
 		"the size of a frame does not make an array of frames a float array");
+}
+void LinkAudioStreamTest::aPartiallyTakenChunkIsResentFromItsFirstRefusedFrame() {
+	//! The ring's own contract (AudioRing::write): take what fits, return the frames taken. A
+	//! scripted writer is the seam that makes a partial take happen at a chosen frame - the real
+	//! ring only refuses what does not fit at that moment, and it drains on the I/O thread, so a
+	//! deterministic test cannot make it refuse the middle of a chunk.
+	struct ScriptedWriter
+	{
+		//! Frames taken per call; once the script is spent, everything offered is taken.
+		std::vector<std::size_t> takes;
+		//! (frame offset the call started at, frames it took) for every call, in order.
+		std::vector<std::pair<std::size_t, std::size_t>> calls;
+		//! The interleaved frames the writer actually received, in the order it received them.
+		std::vector<float> delivered;
+		std::size_t call = 0;
+
+		std::size_t operator()(const float* buf, std::size_t n)
+		{
+			const std::size_t take = call < takes.size() ? std::min(takes[call], n) : n;
+			calls.emplace_back(delivered.size() / AudioChannels, take);
+			delivered.insert(delivered.end(), buf, buf + take * AudioChannels);
+			++call;
+			return take;
+		}
+	};
+	const std::size_t chunk = 1024;   //!< the production chunk (TxChunkFrames)
+	std::vector<SampleFrame> frames(2 * chunk);
+	for (std::size_t i = 0; i < frames.size(); ++i)
+	{
+		frames[i] = SampleFrame(static_cast<sample_t>(i), -static_cast<sample_t>(i));
+	}
+	std::vector<float> buf(chunk * AudioChannels, 0.f);
+
+	// 1) The ring takes 300 frames of the chunk and has room for the rest on the next call: the
+	//    copy resumes at frame 300 and the peer gets all 1024 frames, in order.
+	{
+		ScriptedWriter writer{{300, 724}};
+		QCOMPARE(sendFramesInChunks(frames.data(), chunk, chunk, buf.data(), writer), chunk);
+		QCOMPARE(writer.calls.size(), std::size_t{2});
+		QCOMPARE(writer.calls[0].first, std::size_t{0});
+		QCOMPARE(writer.calls[1].first, std::size_t{300});
+		QCOMPARE(writer.delivered.size(), chunk * AudioChannels);
+		for (std::size_t i = 0; i < chunk; ++i)
+		{
+			QCOMPARE(writer.delivered[i * AudioChannels], static_cast<float>(i));
+			QCOMPARE(writer.delivered[i * AudioChannels + 1], -static_cast<float>(i));
+		}
+	}
+
+	// 2) A ring with no room at all: it is asked once and the loop returns. Asking again would
+	//    spin on the audio thread for as long as the ring stays full.
+	{
+		ScriptedWriter writer{{0}};
+		QCOMPARE(sendFramesInChunks(frames.data(), chunk, chunk, buf.data(), writer), std::size_t{0});
+		QCOMPARE(writer.calls.size(), std::size_t{1});
+	}
+
+	// 3) It fills up between two calls: the loop ends after the call that took nothing, and the
+	//    frames it took are the frames that were sent.
+	{
+		ScriptedWriter writer{{256, 0}};
+		QCOMPARE(sendFramesInChunks(frames.data(), chunk, chunk, buf.data(), writer), std::size_t{256});
+		QCOMPARE(writer.calls.size(), std::size_t{2});
+		QCOMPARE(writer.calls[1].first, std::size_t{256});
+	}
+
+	// 4) The normal path: a period longer than one chunk, all of it taken - one call per chunk,
+	//    contiguous offsets, no gap.
+	{
+		ScriptedWriter writer;
+		QCOMPARE(sendFramesInChunks(frames.data(), frames.size(), chunk, buf.data(), writer), frames.size());
+		QCOMPARE(writer.calls.size(), std::size_t{2});
+		QCOMPARE(writer.calls[0].first, std::size_t{0});
+		QCOMPARE(writer.calls[1].first, chunk);
+	}
+
+	// 5) The audio thread's own path is this loop, so the retry reaches production and not only
+	//    the test.
+	QFile source(QStringLiteral(ZENE_SOURCE_DIR "/src/core/LinkAudioStream.cpp"));
+	QVERIFY2(source.open(QIODevice::ReadOnly), qPrintable(source.fileName()));
+	QVERIFY2(QString::fromUtf8(source.readAll()).contains(QStringLiteral("sendFramesInChunks(")),
+		"sendFrames must copy the master's frames through sendFramesInChunks, which resends what the ring refused");
 }
 void LinkAudioStreamTest::aSampleRateChangeDropsTheOldRateRxFrames() { checkRateChangeDropsTheOldRateRxFrames(); }
 void LinkAudioStreamTest::aSampleRateChangeDoesNotSendOldRateFramesAsNewRate() { checkRateChangeDoesNotSendOldRateFramesAsNewRate(); }

@@ -27,6 +27,8 @@
 
 #include "CommandForm.h"
 #include "CommandListDialog.h"
+#include "GuiApplication.h"
+#include "MainWindow.h"
 
 namespace lmms::gui::menuparts
 {
@@ -36,14 +38,28 @@ QString tr(const char* text)
 	return QObject::tr(text);
 }
 
+QWidget* hostWidget(QMenu* menu)
+{
+	QWidget* host = menu;
+	while (qobject_cast<QMenu*>(host) != nullptr && host->parentWidget() != nullptr) { host = host->parentWidget(); }
+	if (qobject_cast<QMenu*>(host) != nullptr)
+	{
+		return getGUI() != nullptr ? static_cast<QWidget*>(getGUI()->mainWindow()) : nullptr;
+	}
+	return host;
+}
+
 //! An entry running @a id with @a fixed - through its form when @a ask, with @a defaults.
 QAction* add(QMenu* menu, const char* label, const char* id, const QJsonObject& fixed, bool ask,
-	const QJsonObject& defaults, bool showResult)
+	const QJsonObject& defaults, bool showResult, bool showCommandId)
 {
 	const QString title = tr(label).remove(QStringLiteral("..."));
-	return addCommandAction(menu, tr(label), QLatin1String(id), [id, fixed, ask, defaults, showResult, title] {
-		return CommandCall{QLatin1String(id), fixed, defaults, title, ask, showResult};
-	});
+	return addCommandAction(menu, tr(label), QLatin1String(id),
+		[id, fixed, ask, defaults, showResult, title, showCommandId] {
+			CommandCall call{QLatin1String(id), fixed, defaults, title, ask, showResult};
+			call.showCommandId = showCommandId;
+			return call;
+		});
 }
 
 //! A submenu of @a id's values for @a key (enum or On/Off), each run at once with @a fixed.
@@ -60,9 +76,7 @@ void list(QMenu* menu, const char* label, std::function<ListSpec()> make)
 	// The list command it reads is what the entry declares (SPEC A11's agent-surface sweep).
 	action->setProperty("controlCommand", make().listId);
 	QObject::connect(action, &QAction::triggered, menu, [menu, make = std::move(make)] {
-		QWidget* host = menu;
-		while (qobject_cast<QMenu*>(host) != nullptr) { host = host->parentWidget(); }
-		showCommandList(host, make());
+		showCommandList(hostWidget(menu), make());
 	});
 }
 

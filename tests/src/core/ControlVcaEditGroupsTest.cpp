@@ -42,17 +42,38 @@
 #include <QString>
 #include <QStringList>
 
+#include <limits>
+
 #include "Clip.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVcaTestSupport.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
+#include "Song.h"
 #include "Track.h"
 
 using namespace lmms;
 using namespace revtest;
 using namespace vcatest;
+
+namespace
+{
+
+//! The live Clip behind a clip-<n> id. The movement slots read and write the
+//! model object directly: a fixture whose anchor spans the top of tick_t cannot
+//! be built through the command surface, which bounds every position and length
+//! to MaxSongLength.
+Clip* clipOf(const QString& id)
+{
+	control::ClipRef ref;
+	ControlResult error;
+	return control::resolveClip(id, &ref, &error) ? ref.clip : nullptr;
+}
+
+} // namespace
 
 class ControlVcaEditGroupsTest : public QObject
 {
@@ -197,6 +218,60 @@ private slots:
 		evidence(QStringLiteral("locked_move_partial moved=2 unlocked=1 unlocked_track_untouched=1"));
 	}
 
+	/*! The lock applies the delta to a member's OWN start, so a member near the top
+	 *  of tick_t leaves the type when the delta is positive. A project can carry
+	 *  one: both clip loaders read `pos`/`len` with toInt and guard only the sign
+	 *  (SampleClip::loadSettings, MidiClip::loadSettings), so the anchor's span can
+	 *  reach tick_t's top. The member used to wrap to tick 0 - the far end of the
+	 *  timeline - and this slot is the one that says so.
+	 */
+	void aLockedMoveNearTickMaxDoesNotWrapTheMember()
+	{
+		clearGroups();
+		const QString first = addTrack(QStringLiteral("instrument"));
+		const QString second = addTrack(QStringLiteral("instrument"));
+		QVERIFY(!first.isEmpty() && !second.isEmpty());
+		const QString anchor = addClip(first, 0, 500);
+		const QString member = addClip(second, 1000, 500);
+		QVERIFY(!anchor.isEmpty() && !member.isEmpty());
+		const QString group = createGroup(QStringLiteral("Top"));
+		for (const QString& track : {first, second})
+		{
+			QVERIFY(run(QStringLiteral("vca.track_add"),
+				{{QStringLiteral("group"), group}, {QStringLiteral("track"), track}}).ok);
+		}
+
+		Clip* anchorClip = clipOf(anchor);
+		Clip* memberClip = clipOf(member);
+		QVERIFY(anchorClip != nullptr && memberClip != nullptr);
+		// The file-load shape: a long anchor whose span reaches near tick_t's top,
+		// and the member inside that span. Applied through the same two calls the
+		// loaders make.
+		const tick_t tickMax = std::numeric_limits<tick_t>::max();
+		const tick_t anchorLength = tickMax - 2000;
+		const tick_t memberStart = anchorLength - 100;
+		anchorClip->changeLength(TimePos(anchorLength));
+		memberClip->movePosition(TimePos(memberStart));
+		QCOMPARE(anchorClip->endPosition().getTicks(), anchorLength);
+		QCOMPARE(memberClip->startPosition().getTicks(), memberStart);
+
+		const ControlResult moved = run(QStringLiteral("vca.edit_move"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("clip"), anchor},
+				{QStringLiteral("position"), MaxSongLength}});
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(moved.result.value(QStringLiteral("delta")).toInt(), MaxSongLength);
+		QCOMPARE(moved.result.value(QStringLiteral("moved_count")).toInt(), 2);
+		QCOMPARE(anchorClip->startPosition().getTicks(), MaxSongLength);
+		// The member's destination is past tick_t's top, which the lock cannot
+		// represent: it lands on the highest tick there is, not back on tick 0.
+		QCOMPARE(memberClip->startPosition().getTicks(), tickMax);
+		evidence(QStringLiteral("locked_move_near_tick_max delta=1919808 moved=2 anchor=1919808 member=2147483647"));
+		// One undo step still, and the member's extreme start comes back.
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(anchorClip->startPosition().getTicks(), 0);
+		QCOMPARE(memberClip->startPosition().getTicks(), memberStart);
+	}
+
 	// -- 2. the engine half: the edit set and the lock in the mixer element --
 
 	//! The ENTITY half of the feature, exercised directly: a group's
@@ -302,7 +377,52 @@ private slots:
 		QCOMPARE(clipPosition(clip), 3000);
 		evidence(QStringLiteral("refused_outside_set=1 refused_lock_off=1 refused_single_member=1 "
 			"anchor_untouched=1"));
-	}};
+	}
+
+	// -- 4. the edit set is document state: changing it marks the project modified
+
+	//! Membership and the phase lock live on the group, so no model change marks
+	//! the song dirty for them: each write, and its undo and redo, must do it.
+	//! A clean song is made with noteProjectSaved() (setModified(bool) is private).
+	void editSetChangesMarkTheProjectModified()
+	{
+		clearGroups();
+		Song* song = Engine::getSong();
+		const QString track = addTrack(QStringLiteral("instrument"));
+		const QString group = createGroup(QStringLiteral("Dirty"));
+		QVERIFY(!track.isEmpty());
+		QVERIFY(!group.isEmpty());
+		const QJsonObject addArgs{{QStringLiteral("group"), group}, {QStringLiteral("track"), track}};
+
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		QVERIFY(run(QStringLiteral("vca.track_add"), addArgs).ok);
+		QVERIFY2(song->isModified(), "vca.track_add left the project clean");
+
+		song->noteProjectSaved(QString());
+		QVERIFY(run(QStringLiteral("vca.set_phase_lock"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("locked"), false}}).ok);
+		QVERIFY2(song->isModified(), "vca.set_phase_lock left the project clean");
+
+		song->noteProjectSaved(QString());
+		QVERIFY(run(QStringLiteral("vca.track_remove"), addArgs).ok);
+		QVERIFY2(song->isModified(), "vca.track_remove left the project clean");
+
+		// A refused change writes nothing, so it must not dirty a clean project.
+		song->noteProjectSaved(QString());
+		QVERIFY(!run(QStringLiteral("vca.track_remove"), addArgs).ok);
+		QVERIFY2(!song->isModified(), "a refused vca.track_remove marked the project modified");
+
+		// Undo and redo of an edit-set change are edits too.
+		ProjectJournal* journal = Engine::projectJournal();
+		song->noteProjectSaved(QString());
+		journal->undo();
+		QVERIFY2(song->isModified(), "undoing vca.track_remove left the project clean");
+		song->noteProjectSaved(QString());
+		journal->redo();
+		QVERIFY2(song->isModified(), "redoing vca.track_remove left the project clean");
+	}
+};
 
 QTEST_GUILESS_MAIN(ControlVcaEditGroupsTest)
 #include "ControlVcaEditGroupsTest.moc"

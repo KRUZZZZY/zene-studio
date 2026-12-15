@@ -27,6 +27,7 @@
 #include "ControlVocabulary.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 
 #include <QDomDocument>
@@ -40,6 +41,7 @@
 #include "MidiClip.h"
 #include "Note.h"
 #include "NoteConditions.h"
+#include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "Song.h"
 #include "SongEditor.h"
@@ -511,6 +513,35 @@ Track* restoreTrackFromXml(const QString& xml, TrackContainer* container)
 	if (element.isNull()) { return nullptr; }
 	return Track::create(element, container);
 }
+
+namespace
+{
+
+//! The test seam: set by setSourceCheckpointCaptureFailsForTest(), never by product code.
+std::atomic<bool> g_sourceCaptureFails{false};
+
+} // namespace
+
+QString sourceCheckpointRefusal(const SampleClip& clip)
+{
+	// A file-backed clip is restored from `src`, a path: no size bound applies to it.
+	if (!clip.sampleFile().isEmpty()) { return QString(); }
+	const auto frames = static_cast<std::size_t>(clip.sample().sampleSize());
+	// The SAME predicate toBase64() runs: when it answers nullopt, the `data`
+	// attribute the checkpoint captures would be empty (SampleBuffer.cpp).
+	if (!g_sourceCaptureFails.load() && SampleBuffer::base64SourceBytes(frames)) { return QString(); }
+	const auto bytes = static_cast<qint64>(frames) * static_cast<qint64>(sizeof(SampleFrame));
+	return QStringLiteral("%1's source is embedded in the clip and too large for the Clip checkpoint "
+		"that would have to restore it: %2 frames (%3 MiB) are past what the clip's `data` attribute "
+		"can carry, so its Base64 text is empty and one undo would restore a silent clip instead of "
+		"this audio. Nothing was changed. Save the audio to a file and import it - a file-backed "
+		"clip's `src` carries no such bound - then run the edit again")
+		.arg(clipId(clip.id()))
+		.arg(static_cast<qint64>(frames))
+		.arg(QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1));
+}
+
+void setSourceCheckpointCaptureFailsForTest(bool fails) { g_sourceCaptureFails.store(fails); }
 
 // ---------------------------------------------------------------------------
 // SPEC A16 transactions

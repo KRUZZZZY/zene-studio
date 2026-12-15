@@ -112,7 +112,7 @@ void automationMenu(QMenu* menu, const QString& trackId)
 		const ControlResult touched = ControlRegistry::instance()->invoke(QStringLiteral("automation.last_touched"));
 		const QJsonObject args{{QStringLiteral("track"), touched.result.value(QStringLiteral("track"))},
 			{QStringLiteral("parameter"), touched.result.value(QStringLiteral("parameter"))}};
-		runCommand(automation->parentWidget(), touched.ok ? CommandCall{QStringLiteral("automation.lane_add"), args, {}, QString(), false}
+		runCommand(hostWidget(automation), touched.ok ? CommandCall{QStringLiteral("automation.lane_add"), args, {}, QString(), false}
 			: CommandCall{QStringLiteral("automation.last_touched"), {}, {}, QString(), false});
 	});
 }
@@ -320,10 +320,9 @@ void populateClip(QMenu* menu, Clip* clip)
 		add(menu, "Crop the Sample", "sample.crop", self, false);  // ED-155
 		add(menu, "Split into Loop Passes", "comp.split_passes", self, false);  // ED-167
 		add(menu, "Convert to MIDI Notes", "clip.audio_to_midi", self, false);  // ED-160
-		QAction* editor = menu->addAction(tr("Sample Editor..."));  // ED-156
-		editor->setProperty("controlCommand", QStringLiteral("sample.edit_range"));
-		const QPointer<SampleClip> sample = static_cast<SampleClip*>(clip);
-		QObject::connect(editor, &QAction::triggered, menu, [sample, menu] { if (sample) { SampleEditorDialog::openFor(sample, menu->parentWidget()); } });
+		// ED-156, gui-1201: the one Sample Editor entry both clip menus offer (SampleClipView's
+		// own arrangement menu calls the same function).
+		SampleEditorDialog::addOpenAction(menu, static_cast<SampleClip*>(clip));
 		add(menu, "Make the Sample Unique", "sample.make_unique", self, false);
 		clipSpeedEntries(menu, clip, self);  // ED-152 / ED-179
 		add(menu, "Split at the Play Position", "clip.split_at", with(with(self, "at", QStringLiteral("positions")), "positions",  // ED-005
@@ -428,9 +427,10 @@ void populateChannel(QMenu* menu, const QString& channel)
 	QAction* gang = menu->addAction(tr("Adjust Channels Together..."));  // MX-028
 	gang->setProperty("controlCommand", QStringLiteral("mixer.adjust"));
 	QObject::connect(gang, &QAction::triggered, menu, [channel, menu] {
-		const QStringList picked = pickChannels(menu->parentWidget(), tr("Adjust Channels Together"), channel);
+		QWidget* host = hostWidget(menu);
+		const QStringList picked = pickChannels(host, tr("Adjust Channels Together"), channel);
 		if (picked.isEmpty()) { return; }
-		runCommand(menu->parentWidget(), CommandCall{QStringLiteral("mixer.adjust"), {{QStringLiteral("channels"),
+		runCommand(host, CommandCall{QStringLiteral("mixer.adjust"), {{QStringLiteral("channels"),
 			QJsonArray::fromStringList(QStringList(picked) << channel)}}, {{QStringLiteral("volume_db"), 0.0}, {QStringLiteral("pan"), 0.0}}, {}, true});
 	});
 	// MX-050: several channels into this one, as one undo step (mixer.send_many).
@@ -439,9 +439,10 @@ void populateChannel(QMenu* menu, const QString& channel)
 		QAction* many = menu->addAction(route ? tr("Route Channels Here...") : tr("Send Channels Here..."));
 		many->setProperty("controlCommand", QStringLiteral("mixer.send_many"));
 		QObject::connect(many, &QAction::triggered, menu, [channel, route, menu] {
-			const QStringList picked = pickChannels(menu->parentWidget(), route ? tr("Route Channels Here") : tr("Send Channels Here"), channel);
+			QWidget* host = hostWidget(menu);
+			const QStringList picked = pickChannels(host, route ? tr("Route Channels Here") : tr("Send Channels Here"), channel);
 			if (picked.isEmpty()) { return; }
-			runCommand(menu->parentWidget(), CommandCall{QStringLiteral("mixer.send_many"), {{QStringLiteral("channels"),
+			runCommand(host, CommandCall{QStringLiteral("mixer.send_many"), {{QStringLiteral("channels"),
 				QJsonArray::fromStringList(picked)}, {QStringLiteral("to"), channel}, {QStringLiteral("route"), route}}, {}, {}, false});
 		});
 	}

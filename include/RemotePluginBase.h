@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <charconv>
+#include <system_error>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -605,13 +606,29 @@ public:
 		}
 #endif
 
+		//! Argument \a _p as an int, strictly: the whole wire value must be a complete integer in int's
+		//! range. Unlike atoi(), which this replaced (cluster new-p14-252), a value outside that range is
+		//! not undefined behaviour and a non-numeric or partly numeric value is not coerced.
+		//! @return false for anything else (empty, trailing characters, out of range), leaving \a _value
+		//! as it was, so a handler that sizes or indexes from a wire value can refuse the message
+		//! instead of acting on a number the client never sent.
+		inline bool intArgument( int _p, int & _value ) const
+		{
+			const auto arg = argumentView( _p );
+			if( arg.empty() ) { return false; }
+			int parsed = 0;
+			const auto result = std::from_chars( arg.data(), arg.data() + arg.size(), parsed );
+			if( result.ec != std::errc{} || result.ptr != arg.data() + arg.size() ) { return false; }
+			_value = parsed;
+			return true;
+		}
+
+		//! Argument \a _p as an int. A value that is not a complete, in-range integer reads as 0: use
+		//! intArgument() where a malformed number must be refused rather than defaulted.
 		inline int getInt( int _p = 0 ) const
 		{
-			if( !m_bounded ) { return atoi( data[_p].c_str() ); }
-			const auto arg = argumentView( _p );
-			if( arg.empty() ) { return 0; }
 			int value = 0;
-			std::from_chars( arg.data(), arg.data() + arg.size(), value );
+			intArgument( _p, value );
 			return value;
 		}
 
@@ -837,10 +854,30 @@ public:
 		}
 		if (len > 0)
 		{
-			// This owning path is the main thread's wait for a whole message (settings, presets, chunks),
-			// which may legitimately be larger than the audio thread's peek window; it is not bounded here.
-			ret.resize(static_cast<std::size_t>(len));
-			read(ret.data(), len);
+			// This owning path is the main thread's wait for a whole message (settings, presets, chunks), which
+			// may legitimately be larger than the audio thread's peek window, so it cannot be held to that window
+			// the way receiveStartedFrame() and parseBoundedFrame() are. The socket transport has no other frame
+			// size to check the length against either - the length is the field itself that is not yet confirmed -
+			// so the string grows one piece at a time and only after the peer has delivered that piece's bytes. A
+			// wire length alone therefore cannot become an allocation of that size (cluster new-p17-144): a peer
+			// that claims a huge argument and sends nothing leaves at most one piece allocated. An argument of at
+			// most one piece takes the same single allocation this read has always made.
+			constexpr int pieceBytes = 64 * 1024;
+			int remaining = len;
+			while (remaining > 0)
+			{
+				const int take = std::min(remaining, pieceBytes);
+				const std::size_t offset = ret.size();
+				ret.resize(offset + static_cast<std::size_t>(take));
+				read(&ret[offset], take);
+				if (isInvalid())
+				{
+					// The connection went away before the argument was whole: it carries no argument at all, as
+					// the negative-length branch above already decides for a length that cannot be trusted.
+					return std::string();
+				}
+				remaining -= take;
+			}
 		}
 		return ret;
 	}
@@ -996,6 +1033,27 @@ protected:
 		m_invalid.store( true, std::memory_order_relaxed );
 #endif
 	}
+
+
+#ifndef SYNC_WITH_SHM_FIFO
+	//! Starts the connection that replaces \a _previousSocket: the old connection is closed instead of left
+	//! to leak, and the state it left behind is dropped. A connection that was lost is invalid from then on
+	//! and every send on it is discarded (see write()), so a client that takes the old one's place would
+	//! never be spoken to at all - not even told the sync key - while the host reported the instance
+	//! healthy (cluster new-p14-253). Called by the client start path (RemotePlugin::init()) with the
+	//! connection mutex held, once the replacement socket exists, so that the accept() cannot hand the new
+	//! connection the number of the old one.
+	void replaceConnection( int _previousSocket )
+	{
+		if( _previousSocket != -1 && _previousSocket != m_socket ) { ::close( _previousSocket ); }
+		m_invalid.store( false, std::memory_order_relaxed );
+		// The frame the old connection left half written, and the frame this reader peeked at, are its
+		// bytes: the new client must not receive a fragment of them.
+		m_txTailOffset = 0;
+		m_txTailSize = 0;
+		m_peekedFrameBytes = 0;
+	}
+#endif // SYNC_WITH_SHM_FIFO
 
 
 #ifndef SYNC_WITH_SHM_FIFO

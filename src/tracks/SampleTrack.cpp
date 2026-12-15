@@ -27,6 +27,7 @@
 
 #include <array>
 #include <atomic>
+#include <new>
 
 #include <QDomElement>
 
@@ -219,7 +220,15 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 				else
 				{
 					const Clip::WarpPassScope warpPass(*st, scheduled.warp);
-					auto smpHandle = new SamplePlayHandle(st, scheduled.window);
+					auto smpHandle = new (std::nothrow) SamplePlayHandle(st, scheduled.window);
+					if (smpHandle == nullptr)
+					{
+						// Storage is exhausted (the control thread grows it ahead of demand, so this is a backstop): no heap here.
+						// Clear the latch so the next pass starts this clip with that pass's window, and count the overflow.
+						st->setIsPlaying(false);
+						Engine::audioEngine()->recordSampleVoiceOverflow();
+						continue;
+					}
 					smpHandle->setPatternTrack(pattern_track);
 					smpHandle->setClipEffects(st);  // Q050-111: the clip's own effects, before the track's sum
 					handle = smpHandle;
@@ -250,18 +259,23 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 		{
 			return false;
 		}
-		clips[clipCount++] = {sClip, sClip->sampleWindow(), 0, sClip->snapshotWarp()};
+		SampleWindow window = sClip->sampleWindow();
 		if (trackContainer() == Engine::patternStore())
 		{
 			auto bufferFramesPerTick = Engine::framesPerTick(sClip->sample().sampleRate());
 			f_cnt_t sampleStart = bufferFramesPerTick * _start;
-			pattern_track = PatternTrack::findPatternTrack(_clip_num);
 			// this pass starts inside the source; the clip's own window still
 			// bounds it (was: sClip->setSampleStartFrame(), a model write)
-			clips[clipCount - 1].window = { sampleStart, sClip->sampleWindow().sourceOut };
+			window = { sampleStart, window.sourceOut };
+			// Cluster 3503: a seek at or past the window's end has nothing to play. Schedule no
+			// handle and latch nothing, exactly as the arrangement branch refuses an empty window
+			// (a record-armed clip excepted: its take does not render the window).
+			if (window.empty() && !sClip->isRecord()) { return false; }
+			pattern_track = PatternTrack::findPatternTrack(_clip_num);
 			sClip->setIsPlaying(true);
 			setPlaying(true);
 		}
+		clips[clipCount++] = {sClip, window, 0, sClip->snapshotWarp()};
 	}
 	else
 	{

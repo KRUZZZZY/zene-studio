@@ -44,6 +44,8 @@ class QTimer;
 namespace lmms
 {
 
+class AudioEngine;
+
 namespace gui
 {
 class PluginView;
@@ -102,15 +104,24 @@ public:
 	auto modelForParam(std::uint32_t id) -> ClapParamModel*;
 
 	//! GUI thread: re-create the processing setup, e.g. after a sample rate
-	//! change. Not real-time safe, never call from the audio thread.
+	//! change, or as the user's retry of a failed prepare. Not real-time safe,
+	//! never call from the audio thread.
 	void reprepare();
 
 	//! Set from the audio thread when the plug-in is not prepared; polled on
-	//! the GUI thread, which then calls reprepare().
+	//! the GUI thread, which then calls reprepare(). Never set again after a
+	//! prepare failed: that waits for a changed configuration or reprepare().
 	auto needsReprepare() const -> bool
 	{
 		return m_needsReprepare.load(std::memory_order_relaxed);
 	}
+
+	//! BUG 11: the plug-in is loaded but refused the engine's sample rate or block size, so it makes no
+	//! sound. Not unavailableReason(): the plug-in is the one the project asked for and keeps its own
+	//! state on save; it is only not running.
+	auto prepareFailed() const -> bool { return m_prepareFailed.load(std::memory_order_relaxed); }
+	//! GUI thread: why the last prepare failed; empty when it did not.
+	auto prepareError() const -> QString { return m_prepareError; }
 
 	//! The plug-in's own state, written under <clapinstrument>, next to the key.
 	void saveSettings(QDomDocument& doc, QDomElement& element) override;
@@ -136,6 +147,9 @@ signals:
 	//! it; the view refreshes the audio-output channel count it shows.
 	void outputLayoutChanged();
 
+	//! BUG 11: a prepare failed or a later one succeeded; the view shows or clears the failure.
+	void prepareStateChanged();
+
 protected:
 	auto processImpl(PlanarBufferView<const float, DynamicChannelCount> in,
 		PlanarBufferView<float, DynamicChannelCount> out) -> lmms::ProcessStatus override;
@@ -148,6 +162,12 @@ private slots:
 	void poll();
 
 private:
+	//! GUI thread: prepare for the engine's current configuration and record the outcome (BUG 11).
+	void prepareForEngine(AudioEngine* engine);
+	//! GUI thread: true when poll() should try again - the plug-in asked for a restart, the audio thread
+	//! found it unprepared and no prepare failed, or the engine's configuration differs from the failed one.
+	auto retryDue() const -> bool;
+
 	/*! MX-157 (BUGS 11.34), GUI thread: the plug-in's latency after its last prepare, reported to the
 	 *  track's delay compensation (Instrument::reportLatency). CLAP lets a plug-in change its latency only
 	 *  inside activate() - it asks for that with request_restart, which poll() answers with reprepare() -
@@ -160,6 +180,11 @@ private:
 	ClapParamModelList m_params;
 	QTimer* m_pollTimer = nullptr;
 	std::atomic<bool> m_needsReprepare{false};
+	//! BUG 11: written on the GUI thread, read by the audio thread (it stops requesting retries).
+	std::atomic<bool> m_prepareFailed{false};
+	QString m_prepareError;           //!< GUI thread only
+	double m_failedSampleRate = 0.0;  //!< GUI thread only: the configuration that failed
+	int m_failedFrames = 0;
 	InstrumentOutputBuses m_outputBuses;  //!< MX-114, its layout follows the plug-in's output ports
 };
 

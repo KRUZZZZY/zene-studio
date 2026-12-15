@@ -178,6 +178,78 @@ void NotePlaybackTest::monstroConcurrentVoicesKeepIndependentModulation() {
 	QVERIFY2(monstroVoiceSetsMatch(serialVoices, parallelVoices),
 		"a voice was dropped or its modulation changed at engine render concurrency");
 }
+void NotePlaybackTest::monstroScratchPoolHoldsACallerOutsideARenderJob() {
+	// Cluster new-p20-86: the modulation scratch pool has one lease per render context PLUS one for
+	// the caller that is not on a render thread - the rule MixerChannel already follows over the same
+	// render slots (cluster new-p10-249). The lease probe holds every lease a render context may
+	// take, then renders one more voice from this thread. Without the reserved slot that call finds
+	// no scratch, returns before rendering, and leaves the voice silent with its state unadvanced.
+	const auto [referenceTrack, referenceInstrument] = createModulatedMonstroTrack();
+	QVERIFY(referenceTrack != nullptr && referenceInstrument != nullptr);
+	const auto [subjectTrack, subjectInstrument] = createModulatedMonstroTrack();
+	QVERIFY(subjectTrack != nullptr && subjectInstrument != nullptr);
+
+	const int renderContexts = Engine::audioEngine()->renderThreadCount();
+	QVERIFY(renderContexts >= 1);
+	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+	const auto outsideVoice = static_cast<std::size_t>(renderContexts);
+	const auto voiceCount = outsideVoice + 1;
+	auto reference = createMonstroVoiceSet(referenceTrack, voiceCount, frames);
+	auto subject = createMonstroVoiceSet(subjectTrack, voiceCount, frames);
+	primeMonstroVoiceSet(referenceInstrument, reference);
+	primeMonstroVoiceSet(subjectInstrument, subject);
+
+	// Declared before the guard so they outlive it: a joinable std::thread terminates the process,
+	// and a failing assertion must not leave a holder blocked.
+	testsupport::Latch allHeld{renderContexts};
+	testsupport::Latch release{1};
+	struct HolderGuard
+	{
+		std::vector<std::thread> threads;
+		testsupport::Latch* release = nullptr;
+		~HolderGuard()
+		{
+			if (release != nullptr) { release->count_down(); }
+			for (auto& thread : threads) { if (thread.joinable()) { thread.join(); } }
+			Instrument::setVoiceScratchProbeForTesting(nullptr);
+		}
+	} holders;
+	holders.release = &release;
+	g_scratchLeaseHold.held.store(renderContexts);
+	g_scratchLeaseHold.leases.store(0);
+	g_scratchLeaseHold.allHeld = &allHeld;
+	g_scratchLeaseHold.release = &release;
+
+	Instrument::setVoiceScratchProbeForTesting(holdScratchLease);
+	holders.threads.reserve(static_cast<std::size_t>(renderContexts));
+	for (int context = 0; context < renderContexts; ++context) {
+		holders.threads.emplace_back([subjectInstrument, &subject, context] {
+			const auto voice = static_cast<std::size_t>(context);
+			subjectInstrument->playNote(subject.handles[voice], subject.outputs[voice]);
+		});
+	}
+	allHeld.wait();
+	// The caller outside a render job, rendered while every render context holds its lease.
+	subjectInstrument->playNote(subject.handles[outsideVoice], subject.outputs[outsideVoice]);
+	release.count_down();
+	for (auto& thread : holders.threads) { if (thread.joinable()) { thread.join(); } }
+	holders.release = nullptr;
+	Instrument::setVoiceScratchProbeForTesting(nullptr);
+
+	// The same period, rendered serially on this thread: what the round above must reproduce.
+	primeMonstroVoiceSet(referenceInstrument, reference);
+
+	const auto& outsideOutput = reference.outputs[outsideVoice];
+	QVERIFY2(std::any_of(outsideOutput.begin(), outsideOutput.end(), [](const SampleFrame& frame) {
+		return frame.left() != 0.0f || frame.right() != 0.0f;
+	}), "the voice outside the render job is silent in the reference render, so a dropped render would not be visible" );
+	QVERIFY2(sameSamples(outsideOutput, subject.outputs[outsideVoice]),
+		"the voice rendered by a caller that is not on a render job was dropped");
+	QVERIFY2(monstroVoiceSetsMatch(reference, subject),
+		"a note rendered by a caller that is not on a render job was dropped or changed");
+	releaseMonstroVoiceSet(reference);
+	releaseMonstroVoiceSet(subject);
+}
 void NotePlaybackTest::monstroRandomLfoAtLowSampleRateRenders() {
 	// At 8 kHz the 0.1 ms LFO rate is 0.8 frames. The random LFO modes take the period as
 	// whole frames for their modulo, and it truncated to zero: a division by zero on the
@@ -402,6 +474,55 @@ void NotePlaybackTest::aLoopWrapIsAPassAndASeekBackIsNot() {
 	song->stop();
 	timeline.setLoopEnabled(false);
 }
+void NotePlaybackTest::aSeekPastALoopedClipsEndIsNotAPass() {
+	oneNote();  // one clip with one note: the clip is what plays, and it plays its own loop
+	Song* song = Engine::getSong();
+	// The piano roll's play button plays the clip with its own loop (Song::playMidiClip(clip, true)),
+	// so the clip's own bounds - not the timeline's loop points - are the loop in force.
+	Timeline& clipTimeline = song->getTimeline(Song::PlayMode::MidiClip);
+	clipTimeline.setLoopEnabled(false);
+	const tick_t clipStart = -m_clip->startTimeOffset().getTicks();
+	const tick_t clipEnd = m_clip->length().getTicks() - m_clip->startTimeOffset().getTicks();
+	QVERIFY(clipEnd > clipStart);
+	// A failing comparison returns before the last lines: the guard stops the transport and leaves the
+	// clip loop off, so the tests that run after this one start from a stopped, unlooped transport.
+	struct RestoreTransport
+	{
+		Song* song;
+		Timeline& clipTimeline;
+		~RestoreTransport()
+		{
+			song->stop();
+			clipTimeline.setLoopEnabled(false);
+		}
+	} restore{song, clipTimeline};
+	song->setPlayPos(clipStart, Song::PlayMode::MidiClip);
+	MidiPlayback::instance().stopped();  // a start, as after a stop: the pass counts from here
+	song->playMidiClip(m_clip, true);
+	QVERIFY(song->playMode() == Song::PlayMode::MidiClip);
+	Engine::audioEngine()->renderNextPeriod();
+	const auto before = song->loopWraps();
+	QCOMPARE(MidiPlayback::instance().pass(), 0);
+	// The piano roll's marker drag seeks this timeline (TimeLineWidget::mouseMoveEvent ->
+	// m_timeline->setTicks), here to a tick past the clip's end while the clip loops.
+	song->setPlayPos(clipEnd + 24, Song::PlayMode::MidiClip);
+	Engine::audioEngine()->renderNextPeriod();
+	// The correction lands on a tick boundary, which can fall in a later period.
+	for (int period = 0; period < 64 && song->getPlayPos().getTicks() >= clipEnd; ++period)
+	{
+		Engine::audioEngine()->renderNextPeriod();
+	}
+	QVERIFY(song->getPlayPos().getTicks() < clipEnd);  // back inside the clip's loop
+	QCOMPARE(song->loopWraps(), before);              // a seek is not a wrap (include/Song.h loopWraps)
+	QCOMPARE(MidiPlayback::instance().pass(), 0);    // nor a pass, so a recurrence stays on pass 0
+	// A tick that PLAYS on to the clip's end is still a wrap, and still exactly one pass.
+	for (int period = 0; period < 4000 && song->loopWraps() == before; ++period)
+	{
+		Engine::audioEngine()->renderNextPeriod();
+	}
+	QCOMPARE(song->loopWraps(), before + 1);
+	QCOMPARE(MidiPlayback::instance().pass(), 1);
+}
 void NotePlaybackTest::aLoopWrapCountPassesTheThirtyTwoBitLimit() {
 	oneNote();
 	Song* song = Engine::getSong();
@@ -432,3 +553,4 @@ void NotePlaybackTest::aLoopWrapCountPassesTheThirtyTwoBitLimit() {
 	QCOMPARE(static_cast<std::uint64_t>(song->loopWraps()), limit + 1);
 	QCOMPARE(MidiPlayback::instance().pass(), 1);
 }
+

@@ -41,6 +41,33 @@ namespace lmms
 {
 
 
+//! Which MIDI input path captured an event. Part of the source identity: a raw
+//! client has no ALSA address and writes client 0, port 0, which must never be
+//! read as the ALSA sequencer's own client 0.
+enum class RetroMidiBackend : std::uint8_t
+{
+	Raw = 0,           //!< a raw-MIDI client (MidiClientRaw and its backends)
+	AlsaSequencer = 1, //!< the ALSA sequencer client (MidiAlsaSeq)
+};
+
+//! The input source an event came from.
+/*!
+ * An ALSA source is a (client, port) address (`snd_seq_addr_t`,
+ * /usr/include/alsa/seq_event.h), and ports are numbered PER CLIENT: every
+ * client may open port 0. The port alone therefore does not name a source
+ * (cluster new-p14-243), which is why the snapshot keeps both halves of the
+ * address and the backend that produced them, and why the note matcher compares
+ * this whole value rather than a port.
+ */
+struct RetroMidiSource
+{
+	RetroMidiBackend backend = RetroMidiBackend::Raw;
+	std::uint16_t client = 0;  //!< ALSA client id; 0 for the raw clients
+	std::uint16_t port = 0;    //!< ALSA port id within that client; 0 raw
+
+	bool operator==(const RetroMidiSource&) const noexcept = default;
+};
+
 //! One received MIDI event, snapshotted into POD form.
 /*!
  * Deliberately NOT a MidiEvent: that type carries two raw pointers
@@ -57,14 +84,13 @@ namespace lmms
 struct RetroMidiEvent
 {
 	tick_t tick;             //!< transport tick the event was stamped with
-	std::uint16_t source;    //!< ALSA source port; 0 for the raw clients
+	RetroMidiSource source;  //!< backend, ALSA client and port it came from
 	std::uint8_t type;       //!< MidiEventTypes (include/Midi.h)
 	std::uint8_t channel;    //!< widened from MidiEvent's int8_t m_channel
 	std::uint8_t param1;     //!< key / controller / program / pressure / bend lo
 	std::uint8_t param2;     //!< velocity / value / pitch-bend hi
 	std::uint8_t flags;      //!< bits below
 	std::uint8_t pad;        //!< keeps the snapshot 16 bytes for every target
-	std::uint16_t reserved;
 };
 
 static_assert(sizeof(RetroMidiEvent) == 16,
@@ -101,6 +127,27 @@ constexpr std::uint8_t RetroMidiFlagSysExDropped = 1u << 1;  //!< reserved SysEx
 class RetroMidiRing
 {
 public:
+	//! True when this target serves a \a T atomic lock-free. The producer path
+	//! below (push()) touches a 64-bit head, a 64-bit publication sequence, three
+	//! 64-bit counters, two 64-bit slot words, a 32-bit snapshot epoch and
+	//! acknowledgement, and a pending flag; where any of those is not lock-free,
+	//! the standard library may serve the operation with an internal lock - and
+	//! push() runs on the MIDI thread (cluster new-p10-333).
+	template <typename T>
+	static constexpr bool atomicOfTypeIsLockFree() noexcept
+	{
+		return std::atomic<T>::is_always_lock_free;
+	}
+
+	//! True when every atomic the producer path touches is lock-free. Checked by
+	//! the static_assert after this class, so a target that would lock on the
+	//! MIDI thread does not build.
+	static constexpr bool producerCountersAreLockFree() noexcept
+	{
+		return atomicOfTypeIsLockFree<std::uint64_t>() && atomicOfTypeIsLockFree<std::uint32_t>()
+				&& atomicOfTypeIsLockFree<bool>();
+	}
+
 	//! Allocates storage for at least \a minCapacityEvents events, rounded up
 	//! to a power of two. Must run off the MIDI thread and off the audio thread.
 	explicit RetroMidiRing(std::size_t minCapacityEvents) :
@@ -274,6 +321,17 @@ private:
 	std::atomic<std::uint32_t> m_writerAck{0};
 	std::atomic<bool> m_snapshotPending{false};
 };
+
+
+//! cluster new-p10-333: the ring's realtime guarantee, machine-checked. A target
+//! that serves one of the producer path's atomics with an internal lock would
+//! put that lock on the MIDI thread inside push(), so refuse to build there
+//! rather than ship dropouts. A class-scope static_assert cannot call a member
+//! function (GCC: "called in a constant expression before its definition is
+//! complete"), which is why the check sits after the class.
+static_assert(RetroMidiRing::producerCountersAreLockFree(),
+		"RetroMidiRing: this target does not serve a producer-path atomic lock-free, so push() "
+		"would take an internal lock on the MIDI thread (cluster new-p10-333)");
 
 
 } // namespace lmms

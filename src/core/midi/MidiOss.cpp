@@ -35,11 +35,14 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <QtGlobal>
+
 #include "ConfigManager.h"
 
 
 extern "C" ssize_t zeneOssDeviceWrite( int, const void*, std::size_t );
 extern "C" int zeneOssDeviceClose( int );
+extern "C" int zeneOssDevicePoll( struct pollfd*, nfds_t, int );
 
 namespace lmms
 {
@@ -47,6 +50,16 @@ namespace lmms
 
 //! How long teardown waits for the writer to drain before it abandons a stalled write.
 static constexpr auto writerTeardownGrace = std::chrono::milliseconds( 1000 );
+
+//! How long stopWorker() waits for the reader before it says so; it then keeps waiting,
+//! because the reader is only ever joined, never terminated (cluster new-p9-279).
+static constexpr unsigned long StopWarnAfterMs = 2000;
+
+/*! The reader's device-poll timeout. The wake pipe is the shutdown path, so this is only
+ *  the backstop: an idle device is left as soon as a wake byte arrives, and this bound
+ *  keeps a lost wake byte (a full pipe drops nothing, but a failed write is silent) from
+ *  turning teardown into an unbounded wait. */
+static constexpr int IdleTimeoutMs = 100;
 
 
 //! The writer's share of the output path: the device fd and the read end of the pipe.
@@ -81,11 +94,73 @@ bool MidiOss::openOutputPipe( int fds[2] )
 }
 
 
+//! The stop pipe: the write end is non-blocking, so a stop request never waits.
+bool MidiOss::openWakePipe( int fds[2] )
+{
+	if( ::pipe( fds ) != 0 )
+	{
+		fds[0] = -1;
+		fds[1] = -1;
+		return false;
+	}
+	if( ::fcntl( fds[1], F_SETFL, ::fcntl( fds[1], F_GETFL ) | O_NONBLOCK ) < 0 )
+	{
+		::close( fds[0] );
+		::close( fds[1] );
+		fds[0] = -1;
+		fds[1] = -1;
+		return false;
+	}
+	return true;
+}
+
+
+void MidiOss::closeWakePipe()
+{
+	for( int& fd : m_wakePipe )
+	{
+		if( fd >= 0 )
+		{
+			::close( fd );
+			fd = -1;
+		}
+	}
+}
+
+
+void MidiOss::wakeWorker()
+{
+	if( m_wakePipe[1] >= 0 )
+	{
+		const char wake = 1;
+		[[maybe_unused]] const ssize_t written = ::write( m_wakePipe[1], &wake, 1 );
+	}
+}
+
+
+void MidiOss::stopWorker()
+{
+	if( !isRunning() )
+	{
+		return;
+	}
+	m_quit.store( true );
+	wakeWorker();
+	if( !wait( StopWarnAfterMs ) )
+	{
+		qWarning( "MidiOss: the reader did not stop within %lu ms; waiting for it instead of "
+			"terminating it", StopWarnAfterMs );
+		wait();
+	}
+}
+
+
 MidiOss::MidiOss() :
 	MidiClientRaw(),
 	m_fd( -1 ),
 	m_quit( false ),
-	m_outPipe{ -1, -1 }
+	m_outPipe{ -1, -1 },
+	m_wakePipe{ -1, -1 }
 {
 	QString dev = probeDevice();
 
@@ -106,6 +181,17 @@ MidiOss::MidiOss() :
 		return;
 	}
 
+	if( !openWakePipe( m_wakePipe ) )
+	{
+		::close( m_outPipe[0] );
+		::close( m_outPipe[1] );
+		m_outPipe[0] = -1;
+		m_outPipe[1] = -1;
+		zeneOssDeviceClose( m_fd );
+		m_fd = -1;
+		return;
+	}
+
 	start( QThread::LowPriority );
 
 	m_output = std::make_shared<OutputWriter>();
@@ -120,15 +206,9 @@ MidiOss::MidiOss() :
 
 MidiOss::~MidiOss()
 {
-	if( isRunning() )
-	{
-		m_quit.store( true );
-		if( !wait( 1000 ) )
-		{
-			terminate();
-			wait();
-		}
-	}
+	// Joined, never terminated: the wake pipe ends an idle poll at once, and the idle
+	// timeout is the backstop (cluster new-p9-279).
+	stopWorker();
 
 	if( m_output )
 	{
@@ -162,6 +242,9 @@ MidiOss::~MidiOss()
 		zeneOssDeviceClose( m_fd );
 		m_fd = -1;
 	}
+
+	// The reader is joined, so nothing polls the wake pipe any more.
+	closeWakePipe();
 }
 
 
@@ -204,6 +287,11 @@ void MidiOss::sendByte( const unsigned char c )
 extern "C" __attribute__((weak)) ssize_t zeneOssDeviceWrite( int fd, const void* buf, size_t size )
 {
 	return ::write( fd, buf, size );
+}
+
+extern "C" __attribute__((weak)) int zeneOssDevicePoll( struct pollfd* fds, nfds_t count, int timeoutMs )
+{
+	return ::poll( fds, count, timeoutMs );
 }
 
 extern "C" __attribute__((weak)) int zeneOssDeviceClose( int fd )
@@ -250,28 +338,65 @@ void MidiOss::runWriter( std::shared_ptr<OutputWriter> out )
 
 
 
+//! True when poll() reports that the device has failed or vanished; says so once.
+static bool reportDeviceFailure( short revents )
+{
+	if( ( revents & ( POLLERR | POLLHUP | POLLNVAL ) ) == 0 )
+	{
+		return false;
+	}
+	qWarning( "MidiOss: the MIDI input device failed or was disconnected (poll events 0x%x); "
+		"input is stopped", static_cast<unsigned>( revents ) );
+	return true;
+}
+
+
+
+
 void MidiOss::run()
 {
 	while( m_quit.load() == false && m_fd >= 0 )
 	{
-		struct pollfd pfd;
-		pfd.fd = m_fd;
-		pfd.events = POLLIN;
-		int ret = ::poll( &pfd, 1, 100 );
+		// The device, and the stop pipe as the last entry: a stop request returns this
+		// poll at once instead of after IdleTimeoutMs (cluster new-p9-279).
+		struct pollfd fds[2];
+		fds[0].fd = m_fd;
+		fds[0].events = POLLIN;
+		fds[0].revents = 0;
+		const bool watchWake = m_wakePipe[0] >= 0;
+		if( watchWake )
+		{
+			fds[1].fd = m_wakePipe[0];
+			fds[1].events = POLLIN;
+			fds[1].revents = 0;
+		}
+		int ret = zeneOssDevicePoll( fds, watchWake ? 2 : 1, IdleTimeoutMs );
 		if( ret < 0 )
 		{
 			if( errno == EINTR )
 			{
 				continue;
 			}
+			qWarning( "MidiOss: polling the MIDI input device failed (errno %d); input is stopped", errno );
+			break;
+		}
+		if( watchWake && fds[1].revents != 0 )
+		{
+			// The stop pipe: the destructor asked for the reader to finish.
 			break;
 		}
 		if( ret == 0 )
 		{
 			continue;
 		}
-		if( !( pfd.revents & POLLIN ) )
+		if( !( fds[0].revents & POLLIN ) )
 		{
+			// POLLHUP / POLLERR / POLLNVAL without POLLIN: the device is gone and poll()
+			// reports it again at once, so polling on would spin. Stop reading.
+			if( reportDeviceFailure( fds[0].revents ) )
+			{
+				break;
+			}
 			continue;
 		}
 		char buf[0x100];
@@ -282,6 +407,7 @@ void MidiOss::run()
 			{
 				continue;
 			}
+			qWarning( "MidiOss: MIDI input read failed (errno %d); input is stopped", errno );
 			break;
 		}
 		if( n == 0 )

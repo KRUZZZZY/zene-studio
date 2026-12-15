@@ -82,6 +82,13 @@ namespace control
 //! corrupt track. The same figure the device-state snapshot uses.
 constexpr int StructuralSnapshotLimit = 65536;
 
+//! The bound for a removal the USER asked for in the GUI (gui-1129). The control
+//! surface keeps StructuralSnapshotLimit so a command cannot make the undo stack
+//! hold an arbitrary document; a person deleting their own track must not lose the
+//! undo because the track is big - the journal keeps the newest step whatever its
+//! size (ProjectJournal::trimUndoStack), so the capture is simply not bounded here.
+constexpr int UserRemovalSnapshotLimit = 0x7fffffff;
+
 //! Index of \a track in \a container's list, or -1 when it is not in it.
 LMMS_EXPORT int trackIndexIn(const TrackContainer* container, const Track* track);
 
@@ -113,9 +120,10 @@ LMMS_EXPORT bool moveTrackToIndex(Track* track, int index);
  *  journalling, or a track too large to capture); the caller then reports the
  *  deletion as NOT reversible instead of claiming it can be undone, because a
  *  caller that undoes a step that was never recorded would take back the WRONG
- *  edit.
+ *  edit. \a maxChars bounds the captured document (default: the control surface's
+ *  StructuralSnapshotLimit; the GUI passes UserRemovalSnapshotLimit).
  */
-LMMS_EXPORT bool journalTrackRemoval(Track* track);
+LMMS_EXPORT bool journalTrackRemoval(Track* track, int maxChars = StructuralSnapshotLimit);
 
 /*! Records the inverse of deleting \a owner TOGETHER WITH its child automation
  *  lanes (every AutomationTrack whose followsTrack() is `owner`'s id) as ONE
@@ -129,7 +137,7 @@ LMMS_EXPORT bool journalTrackRemoval(Track* track);
  *  nothing could be recorded (no journal, a journal that is not journalling, or
  *  any captured track too large).
  */
-LMMS_EXPORT bool journalTrackRemovalWithLanes(Track* owner);
+LMMS_EXPORT bool journalTrackRemovalWithLanes(Track* owner, int maxChars = StructuralSnapshotLimit);
 
 /*! Records the inverse of a reorder of \a track from \a fromIndex to
  *  \a toIndex: one structural step whose undo puts the track back at
@@ -137,8 +145,13 @@ LMMS_EXPORT bool journalTrackRemovalWithLanes(Track* owner);
  *  is not a serialized property of any track, so there is no object checkpoint
  *  for it - the recorded pair IS the mechanism.
  *
- *  False when no step was recorded (no journal, or a journal that is not
- *  journalling): a reorder nobody recorded has no inverse.
+ *  False when no step was recorded: no journal, a journal that is not
+ *  journalling, or a source/destination index the song does not have. The last
+ *  one is refused because the step's replay asks moveTrackToIndex(), which
+ *  refuses an index past the end - such a step could never do its work, yet it
+ *  would still sit on the undo stack and the next control.undo would consume it
+ *  and take back no edit (new-p23-69). A reorder nobody recorded has no
+ *  inverse.
  */
 LMMS_EXPORT bool journalTrackMove(Track* track, int fromIndex, int toIndex);
 

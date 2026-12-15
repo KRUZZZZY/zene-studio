@@ -55,6 +55,17 @@ detail::PeakObservationHook s_peakObservationHook = nullptr;
 std::array<std::array<std::atomic<float>, MaxChannels>, 2> s_channels{};
 std::atomic<int> s_channelCount{0};
 
+/*! A sample's magnitude as the meters hold it. A sample that is not finite - an over-range capture, a broken
+ *  driver or plugin - is not a level: held as a peak, infinity never falls back, because the live meter
+ *  divides its level by the fall-off every tick and infinity stays infinity, so the bar would sit at full
+ *  scale and the dB reading at infinity for good (cluster new-p16-82). It measures as silence, as a NaN
+ *  sample always has; a finite magnitude, however large, is returned unchanged. */
+float magnitude(float sample)
+{
+	const float value = std::abs(sample);
+	return std::isfinite(value) ? value : 0.f;
+}
+
 void raise(std::atomic<float>& held, float value)
 {
 	float current = held.load(std::memory_order_relaxed);
@@ -87,8 +98,8 @@ void measure(const SampleFrame* buffer, f_cnt_t frames)
 	float right = 0.f;
 	for (f_cnt_t f = 0; f < frames; ++f)
 	{
-		left = std::max(left, std::abs(buffer[f][0]));
-		right = std::max(right, std::abs(buffer[f][1]));
+		left = std::max(left, magnitude(buffer[f][0]));
+		right = std::max(right, magnitude(buffer[f][1]));
 	}
 	raise(s_left, left);
 	raise(s_right, right);
@@ -116,7 +127,7 @@ void measureChannels(const float* interleaved, int channels, f_cnt_t frames)
 	for (int c = 0; c < channels; ++c)
 	{
 		float peak = 0.f;
-		for (f_cnt_t f = 0; f < frames; ++f) { peak = std::max(peak, std::abs(interleaved[static_cast<std::size_t>(f) * width + static_cast<std::size_t>(c)])); }
+		for (f_cnt_t f = 0; f < frames; ++f) { peak = std::max(peak, magnitude(interleaved[static_cast<std::size_t>(f) * width + static_cast<std::size_t>(c)])); }
 		raiseChannel(c, peak);
 	}
 	s_channelCount.store(channels, std::memory_order_relaxed);
@@ -129,8 +140,8 @@ void measureStereoChannels(const SampleFrame* buffer, f_cnt_t frames)
 	float right = 0.f;
 	for (f_cnt_t f = 0; f < frames; ++f)
 	{
-		left = std::max(left, std::abs(buffer[f][0]));
-		right = std::max(right, std::abs(buffer[f][1]));
+		left = std::max(left, magnitude(buffer[f][0]));
+		right = std::max(right, magnitude(buffer[f][1]));
 	}
 	raiseChannel(0, left);
 	raiseChannel(1, right);

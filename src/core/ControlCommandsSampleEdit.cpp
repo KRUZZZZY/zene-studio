@@ -111,6 +111,15 @@ bool resolveBakeTarget(const QJsonObject& args, BakeTarget* target, ControlResul
 				.arg(window.sourceIn).arg(window.sourceOut));
 		return false;
 	}
+	// Cluster new-p12-57: the Clip checkpoint this bake takes is the ONLY copy of the
+	// source it replaces, so an embedded source the clip's `data` attribute cannot
+	// carry is refused here - before any transform, any checkpoint and any step
+	// (SPEC A11: a refused call has written nothing).
+	if (const QString refusal = sourceCheckpointRefusal(*clip); !refusal.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused, refusal);
+		return false;
+	}
 	target->clip = clip;
 	return true;
 }
@@ -307,6 +316,13 @@ void registerSampleReverse(ControlRegistry& registry)
 		ControlResult error;
 		if (!resolveBakeTarget(args, &target, &error)) { return error; }
 		const auto& source = target.clip->sample();
+		// Reversing mirrors every source frame, so a warp marker would pin the mirrored audio (the same
+		// refusal sample.edit_range reverse makes for a range holding one).
+		if (!target.clip->warpMarkers().empty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the clip's warp markers pin "
+				"frames that reversing the source would mirror (warp.remove them first)"));
+		}
 		std::vector<SampleFrame> baked = sampleops::reverse(
 			source.data(), static_cast<f_cnt_t>(source.sampleSize()));
 		QJsonObject result;

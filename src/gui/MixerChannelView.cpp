@@ -30,6 +30,7 @@
 
 #include <QCheckBox>
 #include <QChildEvent>
+#include <QCoreApplication>
 #include <QFont>
 #include <QGraphicsOpacityEffect>
 #include <QKeyEvent>
@@ -73,6 +74,7 @@
 #include "MixerStripTags.h"
 #include "MixerViewOptions.h"
 #include "ShellCommandMenus.h"
+#include "ShellSelection.h"
 #include "Song.h"
 
 namespace lmms::gui {
@@ -239,6 +241,25 @@ MixerChannelView::MixerChannelView(QWidget* parent, MixerView* mixerView, int ch
 }
 
 
+namespace
+{
+
+//! gui-1129: the keys MixerView::keyPressEvent gives the selected strip's fader (Up/Down and +/-).
+bool isSelectedFaderKey(const QKeyEvent* key)
+{
+	switch (key->key())
+	{
+		case Qt::Key_Up:
+		case Qt::Key_Down:
+		case Qt::Key_Plus:
+		case Qt::Key_Minus: return true;
+		default: return false;
+	}
+}
+
+} // namespace
+
+
 bool MixerChannelView::eventFilter(QObject* watched, QEvent* event)
 {
 	if (event->type() == QEvent::ChildAdded)
@@ -254,17 +275,37 @@ bool MixerChannelView::eventFilter(QObject* watched, QEvent* event)
 	else if (event->type() == QEvent::FocusIn && watched != this && watched != m_sendKnob)
 	{
 		// The selected strip is the one the keyboard is in: the mixer's own shortcuts (Left/Right,
-		// Up/Down) follow the focus, not a strip clicked earlier. A send knob is the selected source's
-		// send to this strip, so selecting its destination would hide the very control being focused.
+		// Up/Down) follow the focus, not a strip clicked earlier. Unlike a mouse click (handled by
+		// the app-wide filter in ShellSelection), keyboard focus reaches no mouse filter, so it must
+		// carry the shell selection - the one the Inspector and Device panel follow - with it
+		// (gui-1211). A send knob is the selected source's send to this strip, so selecting its
+		// destination would hide the very control being focused.
 		if (m_mixerView->currentMixerChannel() != this) { m_mixerView->setCurrentMixerChannel(this); }
+		const QString shellChannel = control::channelIdOf(mixerChannel());
+		if (!shellChannel.isEmpty() && ShellSelection::instance()->channel() != shellChannel)
+		{
+			ShellSelection::instance()->setChannel(shellChannel);
+		}
 	}
 	else if (event->type() == QEvent::KeyPress)
 	{
 		auto* widget = qobject_cast<QWidget*>(watched);
-		if (widget != nullptr && widget != this && focusRank(widget) >= 0
-			&& handleTraversalKey(static_cast<QKeyEvent*>(event), widget))
+		auto* key = static_cast<QKeyEvent*>(event);
+		if (widget != nullptr && widget != this && focusRank(widget) >= 0)
 		{
-			return true;
+			if (handleTraversalKey(key, widget)) { return true; }
+			// gui-1129: the next Up/Down (or +/-) is the mixer's own selected-fader shortcut, but a knob in
+			// the strip nudges its own model and swallows the key (FloatModelEditorBase::keyPressEvent), so
+			// the fader never moved while the pointer was over the mixer. Hand the key on to the view that
+			// owns the shortcut. A send knob keeps its keys: its model is the selected source's send to this
+			// strip, and selecting the destination would hide the control being adjusted.
+			if (widget != m_sendKnob && isSelectedFaderKey(key))
+			{
+				if (m_mixerView->currentMixerChannel() != this) { m_mixerView->setCurrentMixerChannel(this); }
+				QCoreApplication::sendEvent(m_mixerView, key);
+				key->accept();
+				return true;
+			}
 		}
 	}
 	return QWidget::eventFilter(watched, event);
@@ -343,8 +384,15 @@ void MixerChannelView::moveFocusToAdjacentChannel(QWidget* from, bool forward)
 		MixerChannelView* other = view->channelView(index);
 		if (other == nullptr || !other->isVisibleTo(view)) { continue; }
 		// Select first: the send knob's model and visibility depend on the current channel. A focused
-		// send knob keeps its source selected while moving between destination strips.
-		if (from != m_sendKnob) { view->setCurrentMixerChannel(other); }
+		// send knob keeps its source selected while moving between destination strips. Outside that
+		// exception the shell selection moves with the focus too, or the Inspector and Device panel
+		// keep naming the strip the keyboard has left (gui-1211).
+		if (from != m_sendKnob)
+		{
+			view->setCurrentMixerChannel(other);
+			const QString shellChannel = control::channelIdOf(other->mixerChannel());
+			if (!shellChannel.isEmpty()) { ShellSelection::instance()->setChannel(shellChannel); }
+		}
 		const QList<QWidget*> targets = other->keyboardFocusOrder();
 		if (targets.isEmpty()) { continue; }
 		QWidget* target = nullptr;

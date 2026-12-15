@@ -30,6 +30,8 @@
 
 #include <QtTest>
 
+#include <limits>
+
 #include "PunchWindow.h"
 
 using namespace lmms;
@@ -39,6 +41,19 @@ namespace
 
 constexpr double kFpt = 100.0;  // frames per tick, so ticks read as hundreds of frames
 constexpr f_cnt_t kPeriod = 256;
+
+/*! A value the optimiser cannot see through: it arrives through a volatile, the way a
+ *  corrupt tempo or a jammed transport position reaches the render thread. The conversion
+ *  is undefined behaviour, so a build may produce any value for it - cluster 3393 records a
+ *  GCC 13 build folding a literal NaN to 0, which made a regression test pass. A volatile
+ *  load keeps the conversion a runtime one, where this toolchain (GCC 16.2.1) yields 2^63. */
+double opaqueDouble(double value)
+{
+	volatile double stored = value;
+	return stored;
+}
+
+double opaqueNaN() { return opaqueDouble(std::numeric_limits<double>::quiet_NaN()); }
 
 } // namespace
 
@@ -115,6 +130,60 @@ private slots:
 		}
 		Q_UNUSED(lastEnd)
 		QCOMPARE(captured, static_cast<long long>((end - begin) * fpt));
+	}
+
+	/*! Cluster 3393: a NaN or infinite tempo used to survive the guard (`NaN <= 0.0` is
+	 *  false) and reach `static_cast<f_cnt_t>` of a NaN, which the standard leaves
+	 *  undefined and which produced a frame index far outside the period. A position the
+	 *  gate cannot compute is not a position to record at: it captures nothing, exactly as
+	 *  the other invalid states in the same guard do. */
+	void aNonFiniteTempoCapturesNothing()
+	{
+		// Ticks [10, 20) = frames [1000, 2000), the period [1200, 1456): a finite tempo
+		// captures it whole (the existing case), an unusable one must capture none of it.
+		const PunchFrames nanFpt =
+			punchFramesForPeriod(true, true, 1200.0, opaqueNaN(), kPeriod, 10, 20);
+		QCOMPARE(nanFpt.begin, f_cnt_t{0});
+		QCOMPARE(nanFpt.end, f_cnt_t{0});
+
+		// An infinite tempo passes `framesPerTick <= 0.0` too, and 0 frames/tick * an
+		// infinite rate is a NaN: the punch-in at tick 0 is the case that reached the cast.
+		const PunchFrames infiniteFpt = punchFramesForPeriod(true, true, 0.0,
+			std::numeric_limits<double>::infinity(), kPeriod, 0, 20);
+		QCOMPARE(infiniteFpt.begin, f_cnt_t{0});
+		QCOMPARE(infiniteFpt.end, f_cnt_t{0});
+	}
+
+	/*! The other non-finite input the same guard let through: the period's own start frame. */
+	void aNonFinitePeriodStartCapturesNothing()
+	{
+		const PunchFrames nanStart = punchFramesForPeriod(true, true, opaqueNaN(), kFpt,
+			kPeriod, 10, 20);
+		QCOMPARE(nanStart.begin, f_cnt_t{0});
+		QCOMPARE(nanStart.end, f_cnt_t{0});
+
+		// A period that starts at -infinity puts both bounds at +infinity before the clamp.
+		const PunchFrames earlyStart = punchFramesForPeriod(true, true,
+			-std::numeric_limits<double>::infinity(), kFpt, kPeriod, 10, 20);
+		QCOMPARE(earlyStart.begin, f_cnt_t{0});
+		QCOMPARE(earlyStart.end, f_cnt_t{0});
+	}
+
+	/*! The guard must reject only what it cannot compute. A tempo large enough that
+	 *  tick * rate overflows a double is still a usable rate for the bounds the clamp can
+	 *  reach, and a merely very large rate must still cut the region exactly. */
+	void aHugeFiniteTempoStillCutsTheRegion()
+	{
+		// 1e9 frames per tick: ticks [10, 20) = frames [1e10, 2e10). The period starts at
+		// 1e10 + 50, so it lies 50 frames inside the region: all of it is captured.
+		const PunchFrames inside = punchFramesForPeriod(true, true, 1e10 + 50.0, 1e9, kPeriod, 10, 20);
+		QCOMPARE(inside.begin, f_cnt_t{0});
+		QCOMPARE(inside.end, kPeriod);
+
+		// 1e308 frames per tick: both bounds clamp to the end of the period (the region is
+		// unreachably far ahead), which is arithmetic on infinities, not a NaN.
+		const PunchFrames overflowed = punchFramesForPeriod(true, true, 900.0, 1e308, kPeriod, 10, 20);
+		QCOMPARE(overflowed.count(), f_cnt_t{0});
 	}
 };
 

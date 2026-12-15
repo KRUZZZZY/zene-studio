@@ -139,6 +139,8 @@ private:
 	void paintGhosts(QPainter& p) const;
 	void paintNotes(QPainter& p) const;
 	void paintNote(QPainter& p, const Note& note, const QRect& r) const;
+	//! The note the Draw tool would make, in @a note, in @a solid: the fill and the edge a note paints.
+	void paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid) const;
 	void paintDragPreview(QPainter& p) const;
 	void paintDrawPreview(QPainter& p) const;
 	void paintHoverPreview(QPainter& p) const;  //!< the Draw tool's note under the idle pointer

@@ -31,6 +31,7 @@
 #include <optional>
 #include <QWidget>
 
+#include <unordered_set>
 #include <vector>
 
 #include "Editor.h"
@@ -418,7 +419,7 @@ private:
 	//! 0.5.0 L03 (WF-082): the clip's notes when the pass began - in replace mode a recorded note
 	//! removes those it overlaps. Kept as note ids, which are never reused: a pointer could be
 	//! handed by the allocator to a note recorded later in the same pass, which then read as old.
-	std::vector<int> m_notesBeforePass;
+	std::unordered_set<int> m_notesBeforePass;
 	void notePassStart();
 	void replaceOverlapped(const Note& recorded);
 

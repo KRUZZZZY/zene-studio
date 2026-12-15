@@ -44,6 +44,7 @@
 #include "Note.h"
 #include "NoteEditor.h"
 #include "ShellChrome.h"
+#include "ShellOverflow.h"
 
 namespace lmms::gui
 {
@@ -204,7 +205,7 @@ QString NoteEditor::noteScope() const
 	return QStringLiteral("clip");
 }
 
-void NoteEditor::addNotesMenu(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addNotesMenu(QWidget* bar, ShellOverflowRow* row)
 {
 	// Every clip-wide note command (L07), each a registered command run through its form.
 	auto* button = new ShellButton(bar);
@@ -218,7 +219,7 @@ void NoteEditor::addNotesMenu(QWidget* bar, QHBoxLayout* row)
 	connect(menu, &QMenu::aboutToShow, this, [this, menu]() { fillNotesMenu(menu); });
 	// A key-names preset changes the keyboard's labels and the drum view's rows, not the clip.
 	connect(menu, &QMenu::triggered, this, &NoteEditor::refresh);
-	row->addWidget(button);
+	row->addFixed(button);  // a word, not an icon: it stays on the bar
 	row->addSpacing(tokens::space::md);
 }
 
@@ -259,9 +260,31 @@ void NoteEditor::fillNotesMenu(QMenu* menu)
 	fillMuteMenu(menu->addMenu(tr("Mute")));
 	fillPitchCurveMenu(menu->addMenu(tr("Pitch Curve")));
 	QMenu* groove = menu->addMenu(tr("Groove"));
-	addCommandAction(groove, tr("Apply Groove..."), QStringLiteral("groove.apply"), call(QStringLiteral("groove.apply"), where));
+	// gui-1211 r2: the generic entries carry the menu's scope like Quantise does, so
+	// with notes selected the form's fixed 'scope' is 'selection' and the groove is
+	// read from / written to those notes only; with none selected it is 'clip'.
+	addCommandAction(groove, tr("Apply Groove..."), QStringLiteral("groove.apply"), call(QStringLiteral("groove.apply"), scoped));
 	addCommandAction(groove, tr("Extract Groove..."), QStringLiteral("groove.extract"), call(QStringLiteral("groove.extract"),
-		where, {{QStringLiteral("grid"), std::max(1, m_state.gridTicks)}}));
+		scoped, {{QStringLiteral("grid"), std::max(1, m_state.gridTicks)}}));
+	// gui-1211: the pooled grooves by name, as the piano roll's toolbar Groove menu
+	// offers them (GrooveMenu.cpp) - a groove just extracted here is chosen here in
+	// one click instead of retyping its name into the generic form. The menu is
+	// rebuilt on every aboutToShow, so a newly extracted groove appears next time.
+	const QJsonArray pool = run(QStringLiteral("groove.list"), {}).value(QStringLiteral("templates")).toArray();
+	if (!pool.isEmpty())
+	{
+		groove->addSeparator();
+		for (const QJsonValue& value : pool)
+		{
+			const QString name = value.toObject().value(QStringLiteral("name")).toString();
+			if (name.isEmpty()) { continue; }
+			addCommandAction(groove, name, QStringLiteral("groove.apply"),
+				[scoped, name]() {
+					return CommandCall{QStringLiteral("groove.apply"),
+						merged(scoped, {{QStringLiteral("name"), name}}), {}, {}, false};
+				});
+		}
+	}
 	menu->addSeparator();
 	QAction* list = menu->addAction(tr("MIDI Event List..."));
 	list->setProperty("controlCommand", QStringLiteral("note.list"));

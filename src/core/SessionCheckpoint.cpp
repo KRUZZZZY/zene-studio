@@ -39,6 +39,11 @@ namespace lmms
 namespace control
 {
 
+struct SessionJournal
+{
+	ProjectJournal::DetachedHistory history;
+};
+
 namespace
 {
 
@@ -59,16 +64,20 @@ bool restoreCheckpointSession(Song* song, const QByteArray& snapshot, const QStr
 }
 
 //! The undo step restores the pre-action session; redo restores the captured post-action session.
+//! \a fileStep, when given, is the file change the same step undoes and redoes with it.
 void pushRestoreStep(SessionCheckpoint& checkpoint, bool discardLoadedSteps,
 	const std::shared_ptr<const QByteArray>& after, const QString& fileAfter,
-	const QStringList& skippedAfter, bool containerAfter)
+	const QStringList& skippedAfter, bool containerAfter, const SessionFileStep* fileStep = nullptr)
 {
+	const std::function<void()> fileUndo = fileStep != nullptr ? fileStep->undo : std::function<void()>();
+	const std::function<void()> fileRedo = fileStep != nullptr ? fileStep->redo : std::function<void()>();
 	const std::shared_ptr<const QByteArray> before = checkpoint.before;
 	const QString fileBefore = checkpoint.fileBefore;
 	const QStringList skippedBefore = checkpoint.skippedBefore;
 	const bool containerBefore = checkpoint.containerV2Before;
 
-	std::function<void()> undo = [before, fileBefore, skippedBefore, containerBefore, discardLoadedSteps]() {
+	std::function<void()> undo = [before, fileBefore, skippedBefore, containerBefore, discardLoadedSteps, fileUndo]() {
+		if (fileUndo) { fileUndo(); }
 		Song* song = Engine::getSong();
 		restoreCheckpointSession(song, *before, fileBefore, skippedBefore, containerBefore);
 		// An opened project's history is that project's, not the displaced session's.
@@ -77,8 +86,9 @@ void pushRestoreStep(SessionCheckpoint& checkpoint, bool discardLoadedSteps,
 			if (ProjectJournal* journal = Engine::projectJournal()) { journal->discardLoadedSteps(); }
 		}
 	};
-	std::function<void()> redo = [after, fileAfter, skippedAfter, containerAfter]() {
+	std::function<void()> redo = [after, fileAfter, skippedAfter, containerAfter, fileRedo]() {
 		restoreCheckpointSession(Engine::getSong(), *after, fileAfter, skippedAfter, containerAfter);
+		if (fileRedo) { fileRedo(); }
 	};
 	addStructuralUndoStep(std::move(undo), std::move(redo), checkpoint.retainedBytes);
 }
@@ -98,6 +108,44 @@ QString contentDigest(const QByteArray& compressed)
 		digest += child.tagName() + QLatin1Char(' ') + sectionDigest(child) + QLatin1Char('\n');
 	}
 	return digest;
+}
+
+//! A copy of the journal's history. The stacks are implicitly shared, so the copy is cheap, and the live
+//! journal detaches from it on its next push: what the action does to the journal leaves the copy as it was.
+std::shared_ptr<const SessionJournal> holdJournal(ProjectJournal* journal)
+{
+	auto held = std::make_shared<SessionJournal>();
+	held->history = journal->detachHistory();
+	ProjectJournal::DetachedHistory live = held->history;
+	journal->reattachHistory(std::move(live));
+	return held;
+}
+
+//! Puts the journal back as it was when \a checkpoint was taken: every step the action pushed is dropped,
+//! and the redo steps it cleared and the older steps it evicted return. False when nothing was held.
+bool restoreJournal(const SessionCheckpoint& checkpoint)
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	if (journal == nullptr || !checkpoint.journalBefore) { return false; }
+	ProjectJournal::DetachedHistory history = checkpoint.journalBefore->history;
+	journal->reattachHistory(std::move(history));
+	return true;
+}
+
+//! Drops what the script pushed: the held history comes back, or, without one, the script's own steps go.
+void dropScriptSteps(const SessionCheckpoint& checkpoint, ProjectJournal* journal, quint64 serialBefore)
+{
+	if (restoreJournal(checkpoint)) { return; }
+	journal->discardTopSteps(journal->retainedStepsFrom(serialBefore + 1));
+}
+
+//! Puts the session and the journal back as they were when \a checkpoint was taken (a refused open: the
+//! load cleared the journal, so the displaced session's history has to come back with the session).
+void rollBack(const SessionCheckpoint& checkpoint, Song* song)
+{
+	restoreCheckpointSession(song, *checkpoint.before, checkpoint.fileBefore, checkpoint.skippedBefore,
+		checkpoint.containerV2Before);
+	restoreJournal(checkpoint);
 }
 
 SessionCheckpoint skipped(const QString& why)
@@ -122,14 +170,14 @@ bool retainedPairFits(SessionCheckpoint* checkpoint, const QString& action,
 	return false;
 }
 
-bool pushLoadedSessionForRedo(SessionCheckpoint* checkpoint, Song* song, QString* refusal)
+bool pushLoadedSessionForRedo(SessionCheckpoint* checkpoint, Song* song, QString* refusal,
+	const SessionFileStep* fileStep = nullptr)
 {
 	QStringList skippedAfter;
 	const auto after = song->captureUndoSnapshot(&skippedAfter);
 	if (!after)
 	{
-		restoreCheckpointSession(song, *checkpoint->before, checkpoint->fileBefore, checkpoint->skippedBefore,
-			checkpoint->containerV2Before);
+		rollBack(*checkpoint, song);
 		checkpoint->note = QStringLiteral("project.open refused: the loaded project could not be captured for redo, "
 			"so the previous session was restored");
 		if (refusal != nullptr) { *refusal = checkpoint->note; }
@@ -138,11 +186,11 @@ bool pushLoadedSessionForRedo(SessionCheckpoint* checkpoint, Song* song, QString
 	checkpoint->containerV2After = song->isContainerV2Project();
 	if (!retainedPairFits(checkpoint, QStringLiteral("project.open"), after, refusal))
 	{
-		restoreCheckpointSession(song, *checkpoint->before, checkpoint->fileBefore, checkpoint->skippedBefore,
-			checkpoint->containerV2Before);
+		rollBack(*checkpoint, song);
 		return false;
 	}
-	pushRestoreStep(*checkpoint, true, after, song->projectFileName(), skippedAfter, checkpoint->containerV2After);
+	pushRestoreStep(*checkpoint, true, after, song->projectFileName(), skippedAfter, checkpoint->containerV2After,
+		fileStep);
 	checkpoint->pushed = true;
 	return true;
 }
@@ -201,6 +249,7 @@ SessionCheckpoint takeSessionCheckpoint(const QString& action, bool onlyWhenModi
 			.arg(action, megabytes(checkpoint.bytes), megabytes(checkpoint.limit));
 		return checkpoint;
 	}
+	checkpoint.journalBefore = holdJournal(journal);
 	checkpoint.state = SessionCheckpoint::State::Taken;
 	return checkpoint;
 }
@@ -224,6 +273,31 @@ bool loadProjectWithCheckpoint(const QString& path, const QStringList& skipSecti
 	return checkpointReady;
 }
 
+bool reloadProjectWithFileStep(const QString& path, const SessionFileStep& step,
+	SessionCheckpoint* checkpoint, QString* note)
+{
+	note->clear();
+	SessionCheckpoint taken = takeSessionCheckpoint(QStringLiteral("revisions.restore"), false);
+	if (checkpoint != nullptr) { *checkpoint = taken; }
+	if (taken.refused())
+	{
+		*note = taken.note;
+		return false;
+	}
+	if (!step.prepare(note)) { return false; }
+	if (!taken.taken())
+	{
+		*note = taken.note;  // no step could be kept, so the session is not replaced
+		return true;
+	}
+	Song* song = Engine::getSong();
+	song->loadProject(path, QStringList());
+	if (!song->loadRefusal().isEmpty()) { *note = song->loadRefusal(); }
+	else { pushLoadedSessionForRedo(&taken, song, note, &step); }
+	if (checkpoint != nullptr) { *checkpoint = taken; }
+	return true;
+}
+
 void finishScriptCheckpoint(SessionCheckpoint* checkpoint, quint64 serialBefore, bool* changed,
 	QString* refusal)
 {
@@ -236,9 +310,9 @@ void finishScriptCheckpoint(SessionCheckpoint* checkpoint, quint64 serialBefore,
 	const auto now = song->captureUndoSnapshot(&skippedAfter);
 	if (!now)
 	{
-		journal->discardTopSteps(journal->retainedStepsFrom(serialBefore + 1));
 		restoreCheckpointSession(song, *checkpoint->before, checkpoint->fileBefore, checkpoint->skippedBefore,
 			checkpoint->containerV2Before);
+		dropScriptSteps(*checkpoint, journal, serialBefore);
 		const QString why = QStringLiteral("script.run refused: the script's project result could not be captured "
 			"for redo, so the previous session was restored");
 		if (refusal != nullptr) { *refusal = why; }
@@ -251,15 +325,16 @@ void finishScriptCheckpoint(SessionCheckpoint* checkpoint, quint64 serialBefore,
 	checkpoint->containerV2After = song->isContainerV2Project();
 	if (!retainedPairFits(checkpoint, QStringLiteral("script.run"), now, refusal))
 	{
-		journal->discardTopSteps(journal->retainedStepsFrom(serialBefore + 1));
 		restoreCheckpointSession(song, *checkpoint->before, checkpoint->fileBefore, checkpoint->skippedBefore,
 			checkpoint->containerV2Before);
+		dropScriptSteps(*checkpoint, journal, serialBefore);
 		*changed = false;
 		return;
 	}
 
-	// The finer steps the script pushed are subsumed: this one restores the whole project.
-	journal->discardTopSteps(journal->retainedStepsFrom(serialBefore + 1));
+	// The finer steps the script pushed are subsumed: this one restores the whole project. It goes onto the
+	// history as it was before the script, so older steps the script's steps evicted are kept.
+	dropScriptSteps(*checkpoint, journal, serialBefore);
 	pushRestoreStep(*checkpoint, false, now, song->projectFileName(), skippedAfter, checkpoint->containerV2After);
 	checkpoint->pushed = true;
 }

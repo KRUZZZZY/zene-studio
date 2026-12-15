@@ -41,6 +41,7 @@
 
 #include "ClipLinks.h"
 #include "ControlEdit.h"
+#include "ControlNoteShared.h"
 #include "ControlRegistry.h"
 #include "MidiClip.h"
 #include "Note.h"
@@ -157,20 +158,6 @@ bool checkEditValues(const QJsonObject& entry, int index, ControlResult* error)
 	return true;
 }
 
-//! The note's END must stay inside the supported range too: position and length are each
-//! checked on their own, so without their sum a note could be written past MaxSongLength.
-//! The addition itself is done in a wider type than tick_t.
-bool checkEndPosition(const QJsonObject& entry, const Note* note, int index, ControlResult* error)
-{
-	const qint64 end = static_cast<qint64>(entry.value(QStringLiteral("position")).toInt(note->pos().getTicks()))
-		+ static_cast<qint64>(entry.value(QStringLiteral("length")).toInt(note->length().getTicks()));
-	if (end <= static_cast<qint64>(MaxSongLength)) { return true; }
-	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-		QStringLiteral("edits[%1] ends at %2, past the song limit of %3")
-			.arg(index).arg(end).arg(static_cast<qint64>(MaxSongLength)));
-	return false;
-}
-
 struct FinalNoteShape
 {
 	qint64 position;
@@ -197,7 +184,12 @@ void recordFinalShape(const QJsonObject& entry, const Note* note, int index, Fin
 	}
 }
 
-//! Check the final shape after combining every row that targets the same note.
+//! The note's END must stay inside the supported range too: position and length are each
+//! checked on their own, so without their sum a note could be written past MaxSongLength.
+//! Checked ONCE, on the shape every row of the batch leaves behind: a row that sets only one
+//! half has no shape of its own, and reading it against the note's original other half
+//! refused batches that end inside the range (cluster new-p14-30). The addition itself is
+//! done in a wider type than tick_t.
 bool checkFinalShapes(const FinalNoteShapes& shapes, ControlResult* error)
 {
 	const FinalNoteShape* firstInvalid = nullptr;
@@ -250,10 +242,10 @@ bool resolveEdits(MidiClip* clip, const QJsonArray& edits, std::vector<Edit>* ou
 		int index = -1;
 		Note* note = resolveNote(clip, entry.value(QStringLiteral("note")).toString(), &index, error);
 		if (note == nullptr || !checkEditValues(entry, i, error)) { return false; }
-		// The note's END must stay inside the supported range too: position and length
-		// are each checked on their own, so without their sum a note could be written
-		// past MaxSongLength. A wider type than tick_t for the addition itself.
-		if (!checkEndPosition(entry, note, i, error)) { return false; }
+		// The END is checked once for the whole batch, against the shape each note is left with
+		// (checkFinalShapes below): a row that only sets a length has no position of its own, and
+		// the note's ORIGINAL position is not what the batch leaves behind, so checking the row
+		// on its own refused batches whose combined final shape fits (cluster new-p14-30).
 		if (!checkRecurPattern(entry, note, i, error)) { return false; }
 		recordFinalShape(entry, note, i, &finalShapes);
 		out->push_back({note, entry});
@@ -459,6 +451,9 @@ ControlResult editNotes(const QJsonObject& args)
 	clip->updateLength();
 	clip->dataChanged();
 	if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+	// The batch is past the no-change guard above, so it moved at least one note:
+	// the edit is project state and the project is marked modified (new-p17-14).
+	markProjectEdited();
 
 	QJsonObject result{{QStringLiteral("clip"), clipId(ref.id)},
 		{QStringLiteral("edited"), static_cast<int>(edits.size())}, {QStringLiteral("notes"), ids}};

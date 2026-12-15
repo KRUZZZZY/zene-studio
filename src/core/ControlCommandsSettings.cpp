@@ -25,6 +25,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
+#include <QXmlStreamReader>
 
 #include "AudioEngine.h"
 
@@ -55,6 +56,32 @@ constexpr int ControlProtocolVersion = 1;
 //! it distinguishes "unset" from "set to the empty string".
 const QString UnsetSentinel = QStringLiteral("\u0001unset\u0001");
 
+//! Whether @a name can be a config class, or an attribute of one. The config file is XML and
+//! ConfigManager::saveConfigFile() writes the class as an element name and the attribute as an attribute
+//! name, verbatim, so a name the format cannot hold (a space, a second slash, a namespace colon) makes the
+//! whole file unreadable at the next start - and ConfigManager::loadConfigFile() then leaves that file
+//! alone, so every setting in it is lost.
+bool isConfigName(const QString& name)
+{
+	// The XML parser decides, with the name production the config file has to satisfy: Unicode
+	// categories are neither sufficient (the letter U+00AA is not an XML name character) nor necessary
+	// (a combining mark is one, although it is no letter and no number). QXmlStreamReader rather than
+	// QDomDocument::createElement, because the latter only rejects a bad name from Qt 6.12 on
+	// (QDomImplementation::InvalidDataPolicy::ReturnNullNode is its default there; the earlier
+	// AcceptInvalidChars stored the bad name anyway).
+	if (name.isEmpty() || name.contains(QLatin1Char(':'))) { return false; }
+	QXmlStreamReader reader(QStringLiteral("<%1/>").arg(name));
+	while (!reader.atEnd())
+	{
+		reader.readNext();
+		if (!reader.isStartElement()) { continue; }
+		// A name only when the parser read the candidate back unchanged: `a b="1"` is markup, and
+		// parses as an element named `a` with an attribute.
+		return reader.name().toString() == name && reader.attributes().isEmpty();
+	}
+	return false;
+}
+
 //! Splits a config key "<class>/<attribute>"; false when malformed.
 bool splitKey(const QString& key, QString* cls, QString* attribute, ControlResult* error)
 {
@@ -66,8 +93,21 @@ bool splitKey(const QString& key, QString* cls, QString* attribute, ControlResul
 				"audioengine/audiodev").arg(key));
 		return false;
 	}
-	*cls = key.left(slash);
-	*attribute = key.mid(slash + 1);
+	const QString className = key.left(slash);
+	const QString attributeName = key.mid(slash + 1);
+	// The key is written into the config file as an element name and an attribute name, so a name the
+	// format cannot hold must not reach ConfigManager's writer (Luna new-p14-58, BUG 11).
+	if (!isConfigName(className) || !isConfigName(attributeName))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'%1' is not a config key of the form <class>/<attribute>, e.g. "
+				"audioengine/audiodev: the class and the attribute are written into the config file as an "
+				"XML element name and an attribute name, so each must be a valid XML name without a colon")
+				.arg(key));
+		return false;
+	}
+	*cls = className;
+	*attribute = attributeName;
 	return true;
 }
 
@@ -289,6 +329,11 @@ void registerAudioDeviceList(ControlRegistry& registry)
 	cmd.id = QStringLiteral("audio.device_list");
 	cmd.group = QStringLiteral("audio");
 	cmd.verb = QStringLiteral("device_list");
+	// ConfigManager and the build's own backend table only: no engine, on purpose.
+	// This is the command a caller runs BEFORE one exists - what the next start will
+	// open, and what this build can open at all - so the engine gate would refuse it at
+	// the one moment it is for (the reason settings.get states at length).
+	cmd.requiresEngine = false;
 	cmd.description = QStringLiteral("The audio backends this build knows, with the one that is "
 		"running and the one the config file selects. Requires no audio device: the running "
 		"name is whatever the engine opened, the dummy device when nothing else would open. With an engine running it "
@@ -315,6 +360,11 @@ void registerAudioDeviceSet(ControlRegistry& registry)
 	cmd.id = QStringLiteral("audio.device_set");
 	cmd.group = QStringLiteral("audio");
 	cmd.verb = QStringLiteral("device_set");
+	// A config write like settings.set, and no engine either: the handler touches
+	// ConfigManager and the static backend table only, and control::addUndoStep()
+	// returns without a journal, so nothing here needs a running device - the next
+	// start reads the key this writes.
+	cmd.requiresEngine = false;
 	cmd.description = QStringLiteral("Choose the audio backend for the next start: the device "
 		"name is written to the config file's audioengine/audiodev, the same key the settings "
 		"dialog writes. The running device is NOT switched - the engine constructs its device in "
@@ -397,6 +447,10 @@ void registerMidiDeviceList(ControlRegistry& registry)
 	cmd.id = QStringLiteral("midi.device_list");
 	cmd.group = QStringLiteral("midi");
 	cmd.verb = QStringLiteral("device_list");
+	// The handler answers with the config file's client and empty port lists when no
+	// engine is open (its description says so), so this is a config read: no engine, as
+	// settings.get and audio.device_list.
+	cmd.requiresEngine = false;
 	cmd.description = QStringLiteral("The MIDI client that is running, the client the config "
 		"file selects, and every readable/writable port it exposes. With no MIDI backend open "
 		"the client is the dummy one and both port lists are empty, which is reported as such "

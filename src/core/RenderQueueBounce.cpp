@@ -90,12 +90,6 @@ void closeBounceEdit(ProjectJournal* journal, quint64 serialBefore)
 	journal->mergeCheckpointsSince(serialBefore);
 }
 
-void rollbackBounceEdit(ProjectJournal* journal, quint64 serialBefore, BounceInPlace::PreparedRender* prepared)
-{
-	if (journal != nullptr && journal->topStepSerial() != serialBefore && journal->canUndo()) { journal->undo(); }
-	BounceInPlace::rollbackPreparedOutput(prepared);
-}
-
 void recordBounceEdit(const RenderJob& job, const BounceInPlace::Result& rendered, const QJsonObject& applied,
 	ProjectJournal* journal, quint64 serialBefore)
 {
@@ -237,7 +231,7 @@ void RenderQueue::finishBounce(int id, BounceInPlace::PreparedRender prepared,
 	}
 	QJsonObject applied;
 	QString problem;
-	if (!applyFinishedBounce(*job, &prepared, rendered, &applied, &problem))
+	if (!applyFinishedBounce(*job, rendered, &applied, &problem))
 	{
 		failBounce(*job, id, problem);
 		return;
@@ -249,13 +243,22 @@ void RenderQueue::finishBounce(int id, BounceInPlace::PreparedRender prepared,
 	releaseCurrent(id);
 }
 
-bool RenderQueue::applyFinishedBounce(RenderJob& job, BounceInPlace::PreparedRender* prepared,
+QString RenderQueue::rollbackBouncedEdit(BounceInPlace::PreparedRender* prepared, ProjectJournal* journal,
+		quint64 serialBefore)
+{
+	if (journal != nullptr && journal->topStepSerial() != serialBefore && journal->canUndo()) { journal->undo(); }
+	QString reason;
+	BounceInPlace::rollbackPreparedOutput(prepared, &reason);
+	return reason;
+}
+
+bool RenderQueue::applyFinishedBounce(RenderJob& job,
 		const BounceInPlace::Result& rendered, QJsonObject* applied, QString* error)
 {
 	if (!validateBounceTarget(job, error)) { return false; }
 	job.phase = QStringLiteral("applying");
 	TaskCenter::instance().progress(job.taskToken, -1.0, tr("Applying rendered audio"));
-	if (!BounceInPlace::installPreparedOutput(prepared, error)) { return false; }
+	if (!BounceInPlace::installPreparedOutput(&job.bounce, error)) { return false; }
 	ProjectJournal* journal = Engine::projectJournal();
 	const quint64 serialBefore = journal != nullptr ? journal->topStepSerial() : 0;
 	if (journal != nullptr) { journal->beginEdit(); }
@@ -263,10 +266,12 @@ bool RenderQueue::applyFinishedBounce(RenderJob& job, BounceInPlace::PreparedRen
 	closeBounceEdit(journal, serialBefore);
 	if (!appliedOk)
 	{
-		rollbackBounceEdit(journal, serialBefore, prepared);
+		// Undo the install on the job's own prepared value: that is the object that outlives this call,
+		// so a previous output that cannot be put back keeps its backup path in the job's error.
+		BounceInPlace::appendReason(error, rollbackBouncedEdit(&job.bounce, journal, serialBefore));
 		return false;
 	}
-	BounceInPlace::commitPreparedOutput(prepared);
+	BounceInPlace::commitPreparedOutput(&job.bounce);
 	recordBounceEdit(job, rendered, *applied, journal, serialBefore);
 	return true;
 }

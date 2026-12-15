@@ -187,9 +187,9 @@ ControlResult listNotes(const QJsonObject& args)
 		{QStringLiteral("count"), notes.size()}});
 }
 
-//! The new note's END, which is the sum note.edit's checkEndPosition() also sums in
-//! qint64 (src/core/ControlCommandsNoteEdit.cpp): position and length are each a legal
-//! int on their own, so their sum is where the signed 32-bit tick range can be left.
+//! The new note's END, which is the sum note.edit's final-shape check also makes in qint64
+//! (src/core/ControlCommandsNoteEdit.cpp, checkFinalShapes): position and length are each a
+//! legal int on their own, so their sum is where the signed 32-bit tick range can be left.
 bool checkNewEndPosition(int position, int length, int index, ControlResult* error)
 {
 	const qint64 end = static_cast<qint64>(position) + static_cast<qint64>(length);
@@ -200,9 +200,11 @@ bool checkNewEndPosition(int position, int length, int index, ControlResult* err
 	return false;
 }
 
-//! One entry of note.add_many checked: key 0..127, position >= 0, length >= 1, velocity 0..200.
+//! One entry of note.add_many checked: no field an entry does not read (control::readNoteEntryKeys),
+//! then key 0..127, position >= 0, length >= 1, velocity 0..200.
 bool readNewNote(const QJsonObject& entry, int index, Note* out, ControlResult* error)
 {
+	if (!readNoteEntryKeys(entry, index, error)) { return false; }
 	const int key = entry.value(QStringLiteral("key")).toInt(-1);
 	const int position = entry.value(QStringLiteral("position")).toInt(-1);
 	const int length = entry.value(QStringLiteral("length")).toInt(0);
@@ -269,13 +271,15 @@ ControlResult restoreTiming(const QJsonObject& args)
 //! (QJsonValue::toInt would read 60.5 as 0, an open bound where a tight one was meant) - a string "60" too.
 //! An explicit null is refused like any other wrong value: only an OMITTED bound (undefined) is open, since a
 //! null read as open made {key_min: null} match every note and 'action: remove' then removed them all.
+//! A NON-FINITE bound is refused, not clamped: std::floor of +/-infinity is +/-infinity, so it passed the
+//! whole-number test and std::clamp then made it the type's endpoint - a bound the caller never asked for.
 template <typename T>
 bool readBound(const QJsonValue& value, T* out)
 {
 	if (value.isUndefined()) { return true; }  // omitted: the bound is open
 	if (!value.isDouble()) { return false; }
 	const double v = value.toDouble();
-	if (v != std::floor(v)) { return false; }
+	if (!std::isfinite(v) || v != std::floor(v)) { return false; }
 	*out = static_cast<T>(std::clamp(v, static_cast<double>(std::numeric_limits<T>::lowest()), static_cast<double>(std::numeric_limits<T>::max())));
 	return true;
 }

@@ -26,6 +26,7 @@
 #ifndef LMMS_TEST_ALLOCATION_PROBE_H
 #define LMMS_TEST_ALLOCATION_PROBE_H
 
+#include <cstddef>
 #include <cstdint>
 
 // The replacement global operator new/new[]/delete/delete[] that do the
@@ -39,7 +40,7 @@
 // lmmsobjs, the library code the tests exist to check - went to libstdc++ and
 // was never counted. docs/KNOWN-LIMITATIONS.md ("The allocation probe") has the measurement.
 //
-// The two counters are defined in AllocationProbe.cpp too, so a test that
+// The counters are defined in AllocationProbe.cpp too, so a test that
 // includes this header without linking the probe fails to LINK rather than
 // silently counting nothing.
 
@@ -50,6 +51,15 @@ namespace lmms::test
 extern thread_local bool tlCountAllocations;
 //! Allocations observed on this thread while tlCountAllocations was true.
 extern thread_local std::uint64_t tlAllocationCount;
+//! Bytes those allocations asked for (the same window). The count alone cannot see
+//! a container that grows geometrically: 100,001 push_backs are ~18 calls but ~1 MiB
+//! (cluster new-p10-389), so a bounded-temporary test needs the size, not the count.
+extern thread_local std::uint64_t tlAllocationBytes;
+//! Size in bytes of the largest single allocation observed on this thread while
+//! tlCountAllocations was true, or zero when nothing was allocated. A count alone
+//! cannot tell a size taken from untrusted input (cluster new-p17-144) from the
+//! small pieces of a bounded reader.
+extern thread_local std::size_t tlLargestAllocation;
 //! Frees (operator delete of a non-null pointer, every form) observed on this
 //! thread while tlCountAllocations was true - the realtime rule forbids a free
 //! on the audio thread as much as an allocation (Q050-016 round 3 added it).
@@ -61,9 +71,12 @@ extern thread_local std::uint64_t tlMismatchedArrayReleases;
 //! new[] blocks that could not be tracked because the fixed-size table filled.
 extern thread_local std::uint64_t tlUntrackedArrayBlocks;
 
-inline void noteAllocation() noexcept
+inline void noteAllocation(std::size_t bytes) noexcept
 {
-	if (tlCountAllocations) { ++tlAllocationCount; }
+	if (!tlCountAllocations) { return; }
+	++tlAllocationCount;
+	tlAllocationBytes += bytes;
+	if (bytes > tlLargestAllocation) { tlLargestAllocation = bytes; }
 }
 
 inline void noteFree(const void* ptr) noexcept
@@ -71,11 +84,13 @@ inline void noteFree(const void* ptr) noexcept
 	if (tlCountAllocations && ptr != nullptr) { ++tlFreeCount; }
 }
 
-//! Zeroes both counters, the allocation count and the free count.
+//! Zeroes the allocation count, the byte total, the largest-allocation size and the free count.
 inline void resetAllocationCount() noexcept
 {
 	tlAllocationCount = 0;
+	tlAllocationBytes = 0;
 	tlFreeCount = 0;
+	tlLargestAllocation = 0;
 }
 
 inline void resetMismatchedArrayReleases() noexcept

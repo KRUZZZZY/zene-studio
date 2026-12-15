@@ -76,6 +76,11 @@ namespace
 
 constexpr qint64 MaxAudioFileBytes = 512LL * 1024 * 1024;
 
+//! The window the decoder reads to answer a file's length before the import decodes it (cluster new-p16-7).
+//! A compressed file bounded by the encoded-size limit can decode to hours of audio, far more than the song
+//! can hold; one second is enough for the decoder to report the file's own length without allocating it.
+constexpr double LengthProbeSeconds = 1.0;
+
 //! What the file turned out to be, with everything needed to make its clip - read and decoded in full.
 struct Prepared
 {
@@ -177,12 +182,65 @@ bool prepareMidi(const QString& path, Prepared* out, ControlResult* error)
 	return true;
 }
 
-bool prepareAudio(const QString& path, Prepared* out, ControlResult* error)
+//! The clip length \a frames of audio at \a sampleRate make under \a loop and \a mode, before any clip exists:
+//! the decoded length in ticks (capped like the stored length, and never shorter than the one tick every
+//! SampleClip keeps), rescaled by the tempo ratio a follow_project import applies. The same arithmetic answers
+//! the pre-decode length check and the post-decode one, and it is SampleClip's own arithmetic - not a copy of it
+//! - so the prediction cannot be a tick short of the clip that is then made (cluster new-p14-10).
+qint64 clipLengthTicks(qint64 frames, int sampleRate, const LoopSource& loop, loopwarp::Mode mode)
+{
+	if (frames <= 0 || sampleRate <= 0) { return 0; }
+	float framesPerTick = SampleClip::framesPerTickFor(sampleRate, 0.0f, 0.0f);
+	if (mode == loopwarp::Mode::FollowProject && loop.tempoFound)
+	{
+		const float sourceTempo = static_cast<float>(std::lround(loop.bpm));
+		if (sourceTempo > 0.0f)
+		{
+			framesPerTick = SampleClip::framesPerTickFor(sampleRate, sourceTempo, static_cast<float>(Engine::getSong()->getTempo()));
+		}
+	}
+	// ticksForWindow narrows to int exactly as windowTicksFor does. The bound below is not part of the prediction: it
+	// only keeps that narrowing well defined when the decoder declares a length far past the song, and it sits two
+	// ticks beyond the limit, so a length that reaches it still answers a refusal.
+	const auto framesOfTheLimit = std::ceil(static_cast<double>(MaxSongLength + 2) * static_cast<double>(framesPerTick));
+	const auto window = static_cast<f_cnt_t>(std::min<double>(static_cast<double>(frames), framesOfTheLimit));
+	const qint64 ticks = SampleClip::ticksForWindow(window, framesPerTick);
+	return std::clamp<qint64>(ticks, 1, static_cast<qint64>(MaxSongLength) + 1);
+}
+
+bool hasReportedLength(const SampleDecoder::BoundedResult& probe)
+{
+	return probe.window.sampleRate > 0 && probe.totalFrames > 0;
+}
+
+bool prepareAudio(const QString& path, tick_t position, Prepared* out, ControlResult* error)
 {
 	if (QFileInfo(path).size() > MaxAudioFileBytes)
 	{
 		*error = invalid(QStringLiteral("'%1' is larger than the 512 MiB of audio read here").arg(path));
 		return false;
+	}
+	// Cluster new-p16-7: the limit above bounds the ENCODED file. A compressed file of a few kilobytes can
+	// decode to more audio than the song holds, and it was fully decoded and stored before validateImport
+	// refused it. The decoder reports the file's own length from a bounded read, and the detector reads only
+	// a bounded prefix (ImportDetection), so an import that cannot fit allocates neither.
+	bool lengthKnown = false;
+	{
+		const std::optional<SampleDecoder::BoundedResult> probe = SampleDecoder::decodeLimited(path, LengthProbeSeconds);
+		lengthKnown = probe && hasReportedLength(*probe);
+		if (lengthKnown)
+		{
+			out->loop = loopwarp::analyse(path, &out->analysisError);
+			const qint64 length = clipLengthTicks(probe->totalFrames, probe->window.sampleRate, out->loop, out->loopMode);
+			// The same check validateImport makes after decoding - this file's clip, at the position it was asked
+			// for, would end past the song - taken before the sample buffer exists (cluster new-p16-7, round 2).
+			if (static_cast<qint64>(position) + length > static_cast<qint64>(MaxSongLength))
+			{
+				*error = invalid(QStringLiteral("a clip at tick %1 would end past the song's limit of %2")
+					.arg(position).arg(MaxSongLength));
+				return false;
+			}
+		}
 	}
 	auto decoded = SampleDecoder::decode(path);
 	if (!decoded || decoded->data.empty() || decoded->sampleRate <= 0)
@@ -196,19 +254,20 @@ bool prepareAudio(const QString& path, Prepared* out, ControlResult* error)
 	out->embedded = inTemporaryFolder(path);
 	out->buffer = std::make_shared<SampleBuffer>(std::move(decoded->data), decoded->sampleRate,
 		out->embedded ? QString() : PathUtil::toShortestRelative(path));
-	// Q050-093: never a refusal - a file the detector cannot read is still imported, and says so.
-	out->loop = loopwarp::analyse(path, &out->analysisError);
+	// Q050-093: never a refusal - a file the detector cannot read is still imported, and says so. The detector
+	// already ran for a file whose length was known, so it is read (and decoded) once.
+	if (!lengthKnown) { out->loop = loopwarp::analyse(path, &out->analysisError); }
 	return true;
 }
 
 //! Reads and validates the file into \a out; nothing in the session is touched.
-bool prepareFile(const QString& path, Prepared* out, ControlResult* error)
+bool prepareFile(const QString& path, tick_t position, Prepared* out, ControlResult* error)
 {
 	if (!checkFile(path, error)) { return false; }
 	out->path = path;
 	out->name = QFileInfo(path).completeBaseName();
 	if (isMidiFile(path)) { return prepareMidi(path, out, error); }
-	if (isAudioExtension(QFileInfo(path).suffix().toLower())) { return prepareAudio(path, out, error); }
+	if (isAudioExtension(QFileInfo(path).suffix().toLower())) { return prepareAudio(path, position, out, error); }
 	*error = invalid(QStringLiteral("'%1' is neither a MIDI file nor audio this build reads").arg(QFileInfo(path).fileName()));
 	return false;
 }
@@ -302,13 +361,8 @@ QJsonObject applyLoopMode(SampleClip* clip, const Prepared& file)
 //! The clip's preflight duration after applyTempo, or its source duration when this import will not follow a tempo.
 qint64 resultingLengthTicks(const Prepared& file)
 {
-	if (file.midi || file.loopMode != loopwarp::Mode::FollowProject || !file.loop.tempoFound) { return file.lengthTicks; }
-	const float sourceTempo = static_cast<float>(std::lround(file.loop.bpm));
-	const float projectTempo = static_cast<float>(Engine::getSong()->getTempo());
-	if (sourceTempo <= 0.0f || projectTempo <= 0.0f) { return file.lengthTicks; }
-	const float framesPerTick = Engine::framesPerTick(file.buffer->sampleRate()) * projectTempo / sourceTempo;
-	if (framesPerTick <= 0.0f) { return file.lengthTicks; }
-	return static_cast<qint64>(static_cast<double>(file.buffer->size()) / framesPerTick);
+	if (file.midi) { return file.lengthTicks; }
+	return clipLengthTicks(static_cast<qint64>(file.buffer->size()), file.buffer->sampleRate(), file.loop, file.loopMode);
 }
 
 //! Every check of an import, before the first change: the file read in full, the clip's end inside the song, the
@@ -323,7 +377,7 @@ bool validateImport(const QJsonObject& args, Prepared* file, Track** track, Cont
 	}
 	const auto position = static_cast<tick_t>(args.value(QStringLiteral("position")).toDouble(0.0));
 	if (!readLoopMode(args, file, error)) { return false; }
-	if (!prepareFile(path, file, error)) { return false; }
+	if (!prepareFile(path, position, file, error)) { return false; }
 	if (static_cast<qint64>(position) + resultingLengthTicks(*file) > static_cast<qint64>(MaxSongLength))
 	{
 		*error = invalid(QStringLiteral("a clip at tick %1 would end past the song's limit of %2").arg(position).arg(MaxSongLength));

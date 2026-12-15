@@ -53,11 +53,13 @@
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QFile>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -67,9 +69,12 @@
 #include <sndfile.h>
 
 #include "AudioBusHandle.h"
+#include "AutomatableModel.h"
 #include "CommandForm.h"
+#include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "DesignTokens.h"
 #include "DevicePanel.h"
 #include "DevicePicker.h"
 #include "Effect.h"
@@ -79,6 +84,8 @@
 #include "InspectorPanel.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
+#include "Knob.h"
+#include "LedCheckBox.h"
 #include "MidiClip.h"
 #include "MusicalTime.h"
 #include "MenuTestSupport.h"
@@ -107,18 +114,65 @@ ControlResult run(const QString& id, const QJsonObject& args = QJsonObject{})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-//! Load the first effect this host can load onto @a target; its fx-<n>, or empty.
-QString loadAnEffect(const QString& target)
+//! Load the first effect this host can load onto @a target (parallel chain @a chain of a channel's rack);
+//! its fx-<n>, or empty.
+QString loadAnEffect(const QString& target, int chain = 0)
 {
 	for (const QJsonValue& device : run(QStringLiteral("plugin.list"), {{QStringLiteral("kind"), QStringLiteral("effect")},
 		{QStringLiteral("loadable_only"), true}}).result.value(QStringLiteral("devices")).toArray())
 	{
-		const ControlResult loaded = run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), target},
-			{QStringLiteral("device"), device.toObject().value(QStringLiteral("id")).toString()}});
+		QJsonObject args{{QStringLiteral("target"), target},
+			{QStringLiteral("device"), device.toObject().value(QStringLiteral("id")).toString()}};
+		if (chain > 0) { args.insert(QStringLiteral("chain"), chain); }
+		const ControlResult loaded = run(QStringLiteral("plugin.load"), args);
 		if (loaded.ok) { return loaded.result.value(QStringLiteral("id")).toString(); }
 	}
 	return QString();
 }
+
+//! A modulator made over the command surface: its modulator-<n> id, or empty when refused.
+QString newModulator(const QString& name)
+{
+	return run(QStringLiteral("modulator.create"), {{QStringLiteral("name"), name}, {QStringLiteral("rate"), 2.0}})
+		.result.value(QStringLiteral("modulator")).toString();
+}
+
+//! modulator.get_state's entry for @a id, or an empty object.
+QJsonObject modulatorState(const QString& id)
+{
+	for (const QJsonValue& value : run(QStringLiteral("modulator.get_state")).result
+		.value(QStringLiteral("modulators")).toArray())
+	{
+		if (value.toObject().value(QStringLiteral("id")).toString() == id) { return value.toObject(); }
+	}
+	return {};
+}
+
+//! The tooltip @a card shows on its @a parameter line: what a hover there says.
+QString targetLineTip(const ModulatorCard& card, const QString& parameter)
+{
+	for (const QLabel* line : card.findChildren<QLabel*>())
+	{
+		if (line->text().contains(parameter) && !line->toolTip().isEmpty()) { return line->toolTip(); }
+	}
+	return {};
+}
+
+//! What a test made in the song: removes its modulators and its track when it goes out of scope, so a
+//! failing QVERIFY cannot leave them behind for the next case.
+struct ModulationTidy
+{
+	QStringList modulators;
+	Track* track = nullptr;
+	~ModulationTidy()
+	{
+		for (const QString& id : modulators)
+		{
+			run(QStringLiteral("modulator.remove"), {{QStringLiteral("modulator"), id}});
+		}
+		delete track;
+	}
+};
 
 QJsonArray cards(const DevicePanel& panel) { return panel.describe().value(QStringLiteral("cards")).toArray(); }
 
@@ -141,6 +195,129 @@ T* childNamed(QWidget* parent, const QString& accessibleName)
 	return nullptr;
 }
 
+//! The caption a section draws beside its name field (named @a fieldRole): what the section shows, in words.
+QString sectionCaption(InspectorPanel& inspector, const QString& fieldRole)
+{
+	auto* field = childNamed<QLineEdit>(&inspector, fieldRole);
+	if (field == nullptr || field->parentWidget() == nullptr) { return QString(); }
+	for (const QLabel* label : field->parentWidget()->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+	{
+		if (label->isVisibleTo(&inspector)) { return label->text(); }
+	}
+	return QString();
+}
+
+//! True when @a caption shows an identifier where a person reads a name: a raw id (trk-2, ch-9) or a snake_case key.
+bool namesAnIdentifier(const QString& caption)
+{
+	static const QRegularExpression identifier(
+		QStringLiteral("\\b(?:trk|ch|clip|note|fx|inst)-\\d+\\b|\\b[a-z0-9]+_[a-z0-9_]+\\b"));
+	return identifier.match(caption).hasMatch();
+}
+
+//! @a track selected in a shown Inspector: the caption its track section draws.
+QString trackCaption(Track* track)
+{
+	InspectorPanel inspector;
+	inspector.show();
+	ShellSelection::instance()->setTrack(track);
+	inspector.rebuild();
+	QCoreApplication::processEvents();
+	return sectionCaption(inspector, QStringLiteral("Track name"));
+}
+
+//! Mixer channel @a channel selected in a shown Inspector: the caption its channel section draws.
+QString channelCaption(const QString& channel)
+{
+	InspectorPanel inspector;
+	inspector.show();
+	ShellSelection::instance()->setChannel(channel);
+	inspector.rebuild();
+	QCoreApplication::processEvents();
+	return sectionCaption(inspector, QStringLiteral("Channel name"));
+}
+
+//! One track kind and the words its Inspector caption says (gui-1201: what a person reads, never a key).
+struct KindCaption
+{
+	Track::Type type;
+	const char* caption;
+};
+
+//! The kinds this build creates (Track::create leaves Type::Event and Type::Video out) and their caption.
+const KindCaption kTrackKindCaptions[] = {{Track::Type::Instrument, "Instrument track"},
+	{Track::Type::Sample, "Sample track"}, {Track::Type::Automation, "Automation track"},
+	{Track::Type::Folder, "Folder track"}, {Track::Type::Neutral, "Neutral track"}};
+
+//! Every parameter caption a card draws: a knob's label, a switch's text, a readout's caption and a
+//! menu cell's caption (the label whose buddy is its menu). The card's own captions - its subtitle,
+//! its "+N more in the editor" note - are not a parameter's name and are left out.
+QStringList parameterCaptions(QWidget* card)
+{
+	QStringList captions;
+	for (Knob* knob : card->findChildren<Knob*>()) { captions << knob->getLabel(); }
+	for (LedCheckBox* led : card->findChildren<LedCheckBox*>()) { captions << led->text(); }
+	for (ReadoutField* field : card->findChildren<ReadoutField*>()) { captions << field->caption(); }
+	for (QLabel* label : card->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+	{
+		if (label->buddy() != nullptr) { captions << label->text(); }
+	}
+	return captions;
+}
+
+//! The name of every parameter of @a instrument, as the panel lists them (dsp.get_state's order).
+QStringList parameterNames(Instrument* instrument)
+{
+	QStringList names;
+	for (const AutomatableModel* model : controlInstrumentParameters(instrument)) { names << model->displayName(); }
+	return names;
+}
+
+//! How many of @a captions are wider than the width one card cell leaves for a caption.
+int captionsWiderThanACell(const QStringList& captions)
+{
+	const QFontMetrics metrics(tokens::font(tokens::TextRole::Small));
+	int wider = 0;
+	for (const QString& caption : captions)
+	{
+		if (metrics.horizontalAdvance(caption) > DeviceCard::CellWidth - 4) { ++wider; }
+	}
+	return wider;
+}
+
+//! Where @a knob paints its caption, in @a card's coordinates: Knob::drawLabel centres the whole name on
+//! the knob's bottom edge, in the knob's own font.
+QRect captionRect(Knob* knob, const QWidget* card)
+{
+	const QFontMetrics metrics(knob->font());
+	const int advance = metrics.horizontalAdvance(knob->getLabel());
+	const QPoint origin = knob->mapTo(card, QPoint(0, 0));
+	const int baseline = origin.y() + knob->height() - metrics.descent();
+	return QRect(origin.x() + (knob->width() - advance) / 2, baseline - metrics.ascent(), advance, metrics.height());
+}
+
+//! Whether @a b is painted on @a a's row, starting at or right of it - so the two names can run together.
+bool sideBySide(const QRect& a, const QRect& b)
+{
+	return b.left() >= a.left() && a.top() < b.bottom() && b.top() < a.bottom();
+}
+
+//! The smallest gap between two of @a captions painted side by side on one row: what a reader gets between
+//! the end of one parameter's name and the start of the next one's. Negative: the two overlap (gui-1201).
+int tightestCaptionGap(const QList<QRect>& captions)
+{
+	int tightest = std::numeric_limits<int>::max();
+	for (int left = 0; left < captions.size(); ++left)
+	{
+		for (int right = 0; right < captions.size(); ++right)
+		{
+			if (left == right || !sideBySide(captions.at(left), captions.at(right))) { continue; }
+			tightest = std::min(tightest, captions.at(right).left() - captions.at(left).right());
+		}
+	}
+	return tightest;
+}
+
 //! Every leaf entry of @a menu names a registered command (a renamed command fails here).
 bool allDeclareRegisteredCommands(QMenu* menu, QString* stray)
 {
@@ -152,15 +329,36 @@ bool allDeclareRegisteredCommands(QMenu* menu, QString* stray)
 	return true;
 }
 
-ReadoutField* selectedNoteLength(InspectorPanel& inspector)
+//! The notes section's field captioned @a caption (its Key, Start, Length or Velocity), the one shown now.
+ReadoutField* notesField(InspectorPanel& inspector, const QString& caption)
 {
 	for (ReadoutField* candidate : inspector.findChildren<ReadoutField*>())
 	{
-		if (candidate->caption() == QStringLiteral("Length")
-			&& candidate->parentWidget()->objectName() == QStringLiteral("inspectorNotes")
+		if (candidate->caption() == caption && candidate->parentWidget()->objectName() == QStringLiteral("inspectorNotes")
 			&& candidate->isVisibleTo(&inspector)) { return candidate; }
 	}
 	return nullptr;
+}
+
+ReadoutField* selectedNoteLength(InspectorPanel& inspector)
+{
+	return notesField(inspector, QStringLiteral("Length"));
+}
+
+//! Empty when @a field paints its value elided to the room it has - the same field bound to the elided text
+//! renders the same pixels; before the fix it painted the whole value, cut off at the field's edge. Otherwise
+//! what the field does wrong (gui-1129).
+QString whyNotElided(ReadoutField* field)
+{
+	const int room = field->rect().adjusted(tokens::space::md, tokens::space::xs, -tokens::space::md,
+		-tokens::space::xs).width();
+	const QString full = field->valueText();
+	const QString elided = QFontMetrics(tokens::font(tokens::TextRole::Display)).elidedText(full, Qt::ElideRight, room);
+	if (elided == full) { return QStringLiteral("\"%1\" fits in %2 px; the panel is not narrow enough").arg(full).arg(room); }
+	const QImage cut = field->grab().toImage();
+	field->bindText([elided] { return elided; });
+	if (cut == field->grab().toImage()) { return QString(); }
+	return QStringLiteral("\"%1\" is cut off instead of elided to \"%2\" in %3 px").arg(full, elided).arg(room);
 }
 
 bool typeReadout(ReadoutField* field, const QString& text)
@@ -396,6 +594,42 @@ private slots:
 		delete track;
 	}
 
+	/*! gui-1201 (GUI sweep 050/m0-train-57, the T04 first impression): the Inspector's track caption named
+	 *  the wire key and the raw id - "instrument track - trk-2" - where a person reads the kind in words. */
+	void theTrackCaptionNamesTheKindInWords()
+	{
+		for (const KindCaption& kind : kTrackKindCaptions)
+		{
+			auto* track = Track::create(kind.type, Engine::getSong());
+			QVERIFY2(track != nullptr, qPrintable(QStringLiteral("this build made no track for %1")
+				.arg(QString::fromLatin1(kind.caption))));
+			const QString caption = trackCaption(track);
+			QVERIFY2(!namesAnIdentifier(caption),
+				qPrintable(QStringLiteral("the track caption shows an identifier: ") + caption));
+			QCOMPARE(caption, QString::fromLatin1(kind.caption));
+			ShellSelection::instance()->setTrack(nullptr);
+			delete track;
+		}
+	}
+
+	//! ... and a channel's caption says which channel it is, not the ch-<n> the commands take.
+	void theChannelCaptionSaysWhatTheChannelIs()
+	{
+		const int index = Engine::mixer()->createChannel();
+		QVERIFY(index > 0);
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		QVERIFY(channel != nullptr);
+		const QString caption = channelCaption(control::channelIdOf(channel));
+		QVERIFY2(!namesAnIdentifier(caption),
+			qPrintable(QStringLiteral("the channel caption shows an identifier: ") + caption));
+		QCOMPARE(caption, QStringLiteral("Mixer channel"));
+		channel->setIsBus(true);
+		QCOMPARE(channelCaption(control::channelIdOf(channel)), QStringLiteral("Bus channel"));
+		channel->setIsBus(false);
+		QCOMPARE(channelCaption(control::channelIdOf(Engine::mixer()->mixerChannel(0))), QStringLiteral("Master channel"));
+		ShellSelection::instance()->setChannel(QString());
+	}
+
 	/*! 0.5.0 W1: the track, clip, channel and project menus (the Inspector's More buttons, the
 	 *  track header's and the mixer strip's More submenus) offer the socket-only capabilities
 	 *  where they belong, every entry a registered command. */
@@ -431,7 +665,7 @@ private slots:
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Reverse")}) != nullptr);
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Convert to Mono")}) != nullptr);
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Split Stereo to Two Mono Files...")}) != nullptr);
-		QVERIFY(menuAction(&audio, {QStringLiteral("Tempo and Warp"), QStringLiteral("Stretch Algorithm"), QStringLiteral("preserve_pitch")}) != nullptr);
+		QVERIFY(menuAction(&audio, {QStringLiteral("Tempo and Warp"), QStringLiteral("Stretch Algorithm"), QStringLiteral("Preserve pitch")}) != nullptr);
 		QVERIFY2(!menuAction(&audio, {QStringLiteral("Crossfade Into Next Clip...")})->isEnabled(), "the last clip offered a crossfade");
 
 		QMenu strip;
@@ -442,11 +676,11 @@ private slots:
 		menuAction(&strip, {QStringLiteral("Loudness Meter"), QStringLiteral("Off")})->trigger();
 		QVERIFY(!run(QStringLiteral("meter.get_state")).result.value(QStringLiteral("armed")).toBool());
 		// L08: the mixer view's options and the solo mode are a click away on every channel.
-		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("wide")})->trigger();
+		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("Wide")})->trigger();
 		QCOMPARE(run(QStringLiteral("window.mixer_view")).result.value(QStringLiteral("strip_width")).toString(), QStringLiteral("wide"));
-		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("normal")})->trigger();
-		QVERIFY(menuAction(&strip, {QStringLiteral("Solo Mode"), QStringLiteral("additive")}) != nullptr);
-		QVERIFY(menuAction(&strip, {QStringLiteral("Strip"), QStringLiteral("Pan Mode"), QStringLiteral("dual")}) != nullptr);
+		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("Normal")})->trigger();
+		QVERIFY(menuAction(&strip, {QStringLiteral("Solo Mode"), QStringLiteral("Additive")}) != nullptr);
+		QVERIFY(menuAction(&strip, {QStringLiteral("Strip"), QStringLiteral("Pan Mode"), QStringLiteral("Dual")}) != nullptr);
 
 		// Review W1-1 #1/#2: Take Lanes maps the rows' `lane`, and Plug-ins in Project lists an
 		// instrument (a chain's `instrument`) as well as its effects.
@@ -535,6 +769,40 @@ private slots:
 		QVERIFY(split != nullptr);
 		QCOMPARE(split->property("controlCommand").toString(), QStringLiteral("sample.split_stereo"));
 		QVERIFY(split->isEnabled());
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
+	/*! gui-1201: the Inspector's Gain readout shows the clip's own gain (ClipEdits, what clip.set_gain and the
+	 *  waveform's gain handle edit), not the source sample's amplification: +24 dB set on the clip reads
+	 *  +24.0 dB, live and on a rebuild, and an undo brings 0.0 dB back. */
+	void theInspectorGainReadoutFollowsTheClipGain()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		const std::vector<SampleFrame> frames(64, SampleFrame(0.1f, 0.1f));
+		clip->setSampleBuffer(std::make_shared<SampleBuffer>(frames.data(), frames.size(), 44100));
+
+		InspectorPanel inspector;
+		ShellSelection::instance()->setClip(clip);
+		inspector.rebuild();
+		auto* gain = childNamed<ReadoutField>(&inspector, QStringLiteral("Gain"));
+		QVERIFY(gain != nullptr);
+		QCOMPARE(gain->accessibleDescription(), QStringLiteral("0.0 dB"));
+
+		QVERIFY(run(QStringLiteral("clip.set_gain"), {{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("gain_db"), 24.0}}).ok);
+		gain->refresh();
+		QCOMPARE(gain->accessibleDescription(), QStringLiteral("24.0 dB"));
+		inspector.rebuild();
+		auto* rebuilt = childNamed<ReadoutField>(&inspector, QStringLiteral("Gain"));
+		QVERIFY(rebuilt != nullptr);
+		QCOMPARE(rebuilt->accessibleDescription(), QStringLiteral("24.0 dB"));
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		rebuilt->refresh();
+		QCOMPARE(rebuilt->accessibleDescription(), QStringLiteral("0.0 dB"));
 		ShellSelection::instance()->setTrack(nullptr);
 		delete track;
 	}
@@ -886,6 +1154,32 @@ private slots:
 		}
 	}
 
+	//! gui-1129: a value too long for its readout ends in an ellipsis, never a silent cut - the notes
+	//! fields' "no notes selected" in a panel dragged narrow enough that it does not fit.
+	void theInspectorElidesAValueTooLongForItsField()
+	{
+		auto* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		ClearInspectorTrack cleanup{track};
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		QVERIFY(clip->addNote(Note(TimePos(48), TimePos(0), 60, 100), false) != nullptr);
+		clip->rearrangeAllNotes();  // one note, none of it selected: every field says "no notes selected"
+		InspectorPanel inspector;
+		inspector.resize(tokens::size::inspectorWidth - 60, 900);
+		inspector.show();
+		ShellSelection::instance()->setClip(clip);
+		inspector.rebuild();
+		QCoreApplication::processEvents();
+		for (const QString& caption : {QStringLiteral("Key"), QStringLiteral("Start"), QStringLiteral("Length"),
+			QStringLiteral("Velocity")})
+		{
+			ReadoutField* field = notesField(inspector, caption);
+			QVERIFY2(field != nullptr, qPrintable(caption + QStringLiteral(": no notes field")));
+			const QString wrong = whyNotElided(field);
+			QVERIFY2(wrong.isEmpty(), qPrintable(caption + QStringLiteral(": ") + wrong));
+		}
+	}
+
 	void theInspectorShowsAChannelsSendsAndStrip()
 	{
 		// MX-012 (0.5.0 L08): the channel's sends, with their removal, and its strip settings.
@@ -996,6 +1290,116 @@ private slots:
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
+	//! cluster new-p17-110: a target line's tooltip names the CHAIN it drives, not just the channel, the
+	//! effect index and the parameter. Two parallel chains can hold the same effect index and parameter
+	//! name (the collision RackMenu's unbindTargetText already names the chain for), and then the old tip
+	//! gave both destinations the same text.
+	void theModulatorCardNamesTheChainItDrives()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString id = control::channelIdOf(channel);
+		QVERIFY2(!loadAnEffect(id).isEmpty(), "DevicePanelTest must load the amplifier module built for this test");
+		const ControlResult added = run(QStringLiteral("rack.add_chain"), {{QStringLiteral("channel"), id}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		const int parallel = added.result.value(QStringLiteral("chain")).toInt();
+		QCOMPARE(parallel, 1);
+		QVERIFY2(!loadAnEffect(id, parallel).isEmpty(), "the parallel chain needs the same effect");
+		const QList<AutomatableModel*> own = controlEffectParameters(channel->m_fxChain.effects().front());
+		const QList<AutomatableModel*> beside = controlEffectParameters(channel->m_rack.chain(parallel)->effects().front());
+		QVERIFY(!own.isEmpty() && !beside.isEmpty());
+		const QString parameter = own.front()->displayName();
+		QCOMPARE(beside.front()->displayName(), parameter);  // the collision the finding describes
+		const QString first = newModulator(QStringLiteral("own chain"));
+		const QString second = newModulator(QStringLiteral("parallel chain"));
+		QVERIFY2(!first.isEmpty() && !second.isEmpty(), "modulator.create was refused");
+		ModulationTidy tidy;
+		tidy.modulators << first << second;
+		QVERIFY(run(QStringLiteral("modulator.target_set"), {{QStringLiteral("modulator"), first},
+			{QStringLiteral("channel"), id}, {QStringLiteral("chain"), 0}, {QStringLiteral("effect"), 0},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("depth"), 0.25}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"), {{QStringLiteral("modulator"), second},
+			{QStringLiteral("channel"), id}, {QStringLiteral("chain"), parallel}, {QStringLiteral("effect"), 0},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("depth"), 0.25}}).ok);
+
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(id);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<ModulatorCard*> cards = shownChildren<ModulatorCard>(&panel);
+		QCOMPARE(cards.size(), 2);
+		QString ownTip;
+		QString besideTip;
+		for (const ModulatorCard* card : cards)
+		{
+			if (card->modulatorId() == first) { ownTip = targetLineTip(*card, parameter); }
+			if (card->modulatorId() == second) { besideTip = targetLineTip(*card, parameter); }
+		}
+		QVERIFY2(ownTip.contains(QStringLiteral("chain 0")), qPrintable(ownTip));
+		QVERIFY2(besideTip.contains(QStringLiteral("chain %1").arg(parallel)), qPrintable(besideTip));
+		QVERIFY2(ownTip != besideTip, "two destinations on different chains read the same");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster new-p17-110: an instrument route addresses a parameter of the track's instrument, so its
+	//! channel/chain/effect fields are unused ("channel" is empty). The tooltip names the TRACK: made of a
+	//! channel that does not exist and an effect index, the old text named no destination at all. The card
+	//! must be reachable where a user sees it: the Devices panel draws it beside the instrument card
+	//! (addModulators matches rack routes only and cannot place a route that carries no channel).
+	void theModulatorCardNamesTheTrackItDrives()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		track->loadInstrument(QStringLiteral("tripleoscillator"));
+		QVERIFY2(track->instrument() != nullptr, "DevicePanelTest must load the triple oscillator module built for this test");
+		const QList<AutomatableModel*> parameters = controlInstrumentParameters(track->instrument());
+		QVERIFY(!parameters.isEmpty());
+		const QString parameter = parameters.front()->displayName();
+		const QString id = newModulator(QStringLiteral("instrument"));
+		QVERIFY2(!id.isEmpty(), "modulator.create was refused");
+		ModulationTidy tidy;
+		tidy.modulators << id;
+		tidy.track = track;
+		const ControlResult bound = run(QStringLiteral("modulator.instrument_target_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("target"), control::trackIdOf(track)}, {QStringLiteral("parameter"), parameter},
+			{QStringLiteral("depth"), 0.5}});
+		QVERIFY2(bound.ok, qPrintable(bound.errorMessage));
+		const QJsonObject state = modulatorState(id);
+		QVERIFY(!state.isEmpty());
+		QCOMPARE(state.value(QStringLiteral("targets")).toArray().first().toObject().value(QStringLiteral("track")).toString(),
+			control::trackIdOf(track));
+		ModulatorCard card(state);
+		const QString tip = targetLineTip(card, parameter);
+		QVERIFY2(tip.contains(control::trackIdOf(track)), qPrintable(tip));
+		QVERIFY2(tip.contains(parameter), qPrintable(tip));
+		QVERIFY2(!tip.startsWith(QLatin1Char(',')), qPrintable(tip));
+
+		// The same destination through the path a user takes: the selected track's Devices panel must draw
+		// the card, and its target line must name the track.
+		{
+			DevicePanel panel;
+			panel.resize(1200, 300);
+			panel.show();
+			ShellSelection::instance()->setTrack(track);
+			panel.rebuild();
+			QCoreApplication::processEvents();
+			QVERIFY2(panel.describe().value(QStringLiteral("modulators")).toArray().contains(id),
+				"the Devices panel reports no modulator for a track-only instrument route");
+			ModulatorCard* shown = nullptr;
+			for (ModulatorCard* candidate : shownChildren<ModulatorCard>(&panel))
+			{
+				if (candidate->modulatorId() == id) { shown = candidate; }
+			}
+			QVERIFY2(shown != nullptr, "the Devices panel draws no card for a track-only instrument route");
+			const QString shownTip = targetLineTip(*shown, parameter);
+			QVERIFY2(shownTip.contains(control::trackIdOf(track)), qPrintable(shownTip));
+			QVERIFY2(shownTip.contains(parameter), qPrintable(shownTip));
+		}
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
 	//! 0.5.0 L10 (W3): a channel's level beside its heading (MX-101); a parameter's alias captions its
 	//! control (MX-097); the delta button is plugin.delta (MX-080); folding hides the parameters (MX-113).
 	void theLevelAliasDeltaAndFoldShowOnTheCard()
@@ -1060,6 +1464,80 @@ private slots:
 		const bool hasInstrument = dynamic_cast<InstrumentTrack*>(resolved)->instrument() != nullptr;
 		QCOMPARE(drawn.size(), hasInstrument ? 2 : 1);
 		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*! gui-1129: a parameter's caption is its whole name. The card is as wide as its captions need, so
+	 *  none is cut with an ellipsis while the panel has room to the right of the card - the finding's
+	 *  case is a TripleOscillator card, whose "Osc 1 coarse detuning" read "Osc 1 coars..." in the
+	 *  fixed 76 px cell although the panel was far from full. */
+	void aParameterCaptionIsTheWholeName()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		DevicePanel panel;
+		panel.resize(1600, 300);  // room to the right of the card, as the finding saw it
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<DeviceCard*> shown = shownChildren<DeviceCard>(&panel);
+		QVERIFY2(!shown.isEmpty(), "the instrument's card was not drawn");
+		const QStringList names = parameterNames(track->instrument());
+		const QStringList captions = parameterCaptions(shown.first());
+		QVERIFY2(captions.size() >= 4, qPrintable(QString::number(captions.size())));
+		for (const QString& caption : captions)
+		{
+			QVERIFY2(!caption.contains(QChar(0x2026)), qPrintable(caption));  // elidedText's mark of a cut
+			QVERIFY2(names.contains(caption), qPrintable(caption));           // and it is the whole name
+		}
+		// A knob paints its label inside its own rectangle (Knob::drawLabel), so the whole name has to fit the
+		// knob: a width below the label's advance cuts the caption even when the string itself is whole.
+		for (Knob* knob : shown.first()->findChildren<Knob*>())
+		{
+			const int room = QFontMetrics(knob->font()).horizontalAdvance(knob->getLabel());
+			QVERIFY2(knob->width() >= room, qPrintable(QStringLiteral("%1: the knob is %2 px wide for a %3 px caption")
+				.arg(knob->getLabel()).arg(knob->width()).arg(room)));
+		}
+		// Every parameter the card drew contributes exactly one caption: none is skipped (a cut caption on a
+		// widget the collector does not know would hide the defect above).
+		QCOMPARE(static_cast<int>(captions.size()), shown.first()->shownParameters());
+		QVERIFY2(captionsWiderThanACell(captions) >= 2,
+			"no caption needs more room than a cell: this is not the card the finding describes");
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
+	/*! gui-1201: the captions of one card's knobs do not run together. gui-1129 made every knob as wide as its
+	 *  whole name, so two neighbouring columns' names meet in the grid's horizontal gap: at 4 px - one word
+	 *  space of the 10 px caption font - "Osc 1 coarse detuning" and "Osc 1 fine detuning right" read as one
+	 *  run of words in the TripleOscillator card the finding describes. */
+	void aKnobCaptionKeepsItsDistanceFromTheNext()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		DevicePanel panel;
+		panel.resize(1600, 300);  // room to the right of the card, as the finding saw it
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<DeviceCard*> shown = shownChildren<DeviceCard>(&panel);
+		QVERIFY2(!shown.isEmpty(), "the instrument's card was not drawn");
+		QVERIFY2(captionsWiderThanACell(parameterCaptions(shown.first())) >= 2,
+			"no caption needs more room than a cell: this is not the card the finding describes");
+		QList<QRect> captions;
+		for (Knob* knob : shown.first()->findChildren<Knob*>()) { captions << captionRect(knob, shown.first()); }
+		QVERIFY2(captions.size() >= 4, qPrintable(QString::number(captions.size())));
+		const int gap = tightestCaptionGap(captions);
+		QVERIFY2(gap >= tokens::space::md, qPrintable(QStringLiteral(
+			"the closest two captions on one row leave %1 px between them, under the %2 px a reader needs to see "
+			"them as two names").arg(gap).arg(tokens::space::md)));
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
 	}
 
 	//! Theme 12: a device added redraws the panel in place - the cards already there are the same widgets - and a card

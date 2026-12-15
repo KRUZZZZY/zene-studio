@@ -342,6 +342,26 @@ bool decompressesAsRecoverableDocument( const QByteArray & bytes, QString * reas
 	return parsesAsRecoverableDocument( uncompressed, typeName );
 }
 
+//! The qUncompress step of DataFile::loadData. The leading 4 bytes of a qCompress
+//! stream are a size the FILE declares, and qUncompress allocates that much
+//! before it finds out whether the stream is real, so a few bytes claiming
+//! gigabytes could exhaust memory. A declared size over the document limit is
+//! refused here, before qUncompress: an empty result, with \a errorMsg set and
+//! \a line / \a col zeroed so loadData's existing parse-error branch warns and
+//! returns instead of carrying on with an empty document.
+QByteArray inflateProjectPayload( const QByteArray & data, QString & errorMsg, int & line, int & col )
+{
+	const quint32 declared = declaredUncompressedSize( data );
+	if( declared > maxRecoveredDocumentBytes() )
+	{
+		errorMsg = QStringLiteral( "compressed data declares %1 bytes, over the %2 byte limit" )
+			.arg( declared ).arg( maxRecoveredDocumentBytes() );
+		line = col = 0;
+		return QByteArray();
+	}
+	return qUncompress( data );
+}
+
 inline bool isCompleteDocument( const QString & path, QString * reason,
 	QString * typeName = nullptr )
 {
@@ -808,15 +828,28 @@ void DataFile::write( QTextStream & _strm )
 	// `xmlns:z` on the root itself, and an empty index writes nothing and binds
 	// nothing - which is what keeps the additive rule true for a document with
 	// no skippable section.
+	//
+	// documentElement() answers by value; a QDomElement is a handle onto the
+	// node, so the local names the document's own root and writing through it
+	// changes this document.
+	QDomElement root = documentElement();
+	// The index a write renders belongs to the BYTES it produces, not to the
+	// document: writeDocumentIndex() inserts the element into the root, so the
+	// inserted element is recorded here and removed once the bytes exist
+	// (below). A write leaves the index elements it was handed as it found it -
+	// otherwise the next write from the same DataFile carries this one's index
+	// whether or not its caller asked for one, and a second copy beside it when
+	// it did.
+	QDomElement insertedIndex;
 	if( m_documentIndexEnabled )
 	{
-		// documentElement() answers by value; a QDomElement is a handle onto the
-		// node, so the local names the document's own root and writing through
-		// it changes this document.
-		QDomElement root = documentElement();
 		const int documentVersion = root.attribute(
 			QStringLiteral( "version" ) ).toInt();
-		writeDocumentIndex( documentIndex( content(), documentVersion ), *this, root );
+		if( writeDocumentIndex( documentIndex( content(), documentVersion ), *this, root ) )
+		{
+			const QDomElement head = root.firstChildElement( QStringLiteral( "head" ) );
+			insertedIndex = head.isNull() ? root.firstChildElement() : head.nextSiblingElement();
+		}
 	}
 
 	// ...and the `<!DOCTYPE ...>` a legacy file carries is dropped, because a file
@@ -829,6 +862,12 @@ void DataFile::write( QTextStream & _strm )
 	{
 		QTextStream ts( &xml );
 		save( ts, 2 );
+	}
+	// ...and the index this write inserted is removed again, so the document is
+	// the caller's once more: the bytes above are the only thing that carries it.
+	if( !insertedIndex.isNull() )
+	{
+		root.removeChild( insertedIndex );
 	}
 	if( xml.contains( QLatin1String( "<!DOCTYPE" ) ) )
 	{
@@ -863,11 +902,16 @@ bool DataFile::writePayload(const QString& tempPath, const QString& fullName,
 	if (m_containerV2 && extension == "mmpz" && type() == Type::SongProject)
 	{
 		// The container is cut along the <z:index>'s sections, so the index is
-		// switched on for this write whatever the caller's preserved set said.
+		// switched on for THIS write whatever the caller's preserved set said -
+		// and switched back once the bytes exist: the request is the caller's,
+		// and a DataFile left carrying it would answer an index to the next
+		// write, which may not have asked for one.
+		const bool indexWasEnabled = m_documentIndexEnabled;
 		m_documentIndexEnabled = true;
 		QString xml;
 		QTextStream ts( &xml );
 		write( ts );
+		m_documentIndexEnabled = indexWasEnabled;
 		QString error;
 		if (!projectcontainer::writeDocumentContainer(tempPath, xml.toUtf8(), typeName(type()), &error))
 		{
@@ -2895,7 +2939,7 @@ void DataFile::loadData( const QByteArray & _data, const QString & _sourceFile,
 	if (!reduceAndParse(*this, _data, skipSections, skippedNames, errorMsg, line, col))
 	{
 		// parsing failed? then try to uncompress data
-		QByteArray uncompressed = qUncompress( _data );
+		QByteArray uncompressed = inflateProjectPayload( _data, errorMsg, line, col );
 		if( !uncompressed.isEmpty() )
 		{
 			// A second attempt on the decompressed bytes, with its own report:

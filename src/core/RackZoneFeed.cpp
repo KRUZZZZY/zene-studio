@@ -92,6 +92,9 @@ auto RackZoneFeed::noteOf(PlayHandle* handle, f_cnt_t framesPerPeriod) -> RackZo
 	note.velocity = nph->getVolume();
 	note.framesPlayed = nph->totalFramesPlayed();
 	note.generation = nph->generation();
+	// E38/new-p8-190: the note's own set of racks that played its sample out, so a held note is not voiced (and
+	// its sample not restarted) in those racks while another rack still plays its own sample for it.
+	note.marks = &static_cast<NotePlayHandle*>(handle)->rackZoneMarks();
 	// The first period of a note starts at its offset; NotePlayHandle::play has already counted this period.
 	note.startOffset = note.framesPlayed + nph->offset() <= framesPerPeriod ? nph->offset() : 0;
 	note.pitch = nph->frequency() / DefaultBaseFreq;
@@ -121,6 +124,8 @@ auto RackZoneFeed::addNote(PlayHandle* handle, const RackZoneNote& note, const R
 		// E38: the zone's sample is the note's sound on this chain (the instrument's own buffer is dropped).
 		return note.sounding && m_rack->zoneInputs().playVoice(note, *zone.loaded, scratch.data());
 	}
+	// A muted, master or not-yet-started note sounds nothing: its buffer (possibly stale) is not summed either.
+	if (!note.sounding) { return false; }
 	const std::span<SampleFrame> own = handle->buffer();
 	if (own.data() == nullptr || !handle->usesBuffer() || own.size() != scratch.size()) { return false; }
 	MixHelpers::add(scratch.data(), own.data(), static_cast<int>(scratch.size()));

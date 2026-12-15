@@ -37,7 +37,9 @@
 #include <QComboBox>
 #include <QEvent>
 #include <QContextMenuEvent>
+#include <QDir>
 #include <QAbstractButton>
+#include <QImage>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLayout>
@@ -55,6 +57,7 @@
 
 #include "AutomatableButton.h"
 #include "AutomatableModel.h"
+#include "ConfigManager.h"
 #include "ColorChooser.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -72,9 +75,11 @@
 #include "MixerModeBar.h"
 #include "MixerRoutingMatrix.h"
 #include "MixerStripInfo.h"
+#include "MixerStripTags.h"
 #include "MixerView.h"
 #include "SendButtonIndicator.h"
 #include "MixerViewOptions.h"
+#include "ShellSelection.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -122,6 +127,20 @@ QAccessible::Role announcedRole(QWidget* widget)
 	return face != nullptr ? face->role() : QAccessible::NoRole;
 }
 
+//! Whether @a label paints its text as the characters typed: its pixels with the text read as plain text
+//! against the same text read as rich text, and then again with the format it came with. A label that reads
+//! markup paints the rich picture and says no; a probe that cannot tell the two apart (nothing rendered) says
+//! no as well. The format the label came with is put back.
+bool drawsTextAsCharacters(QLabel* label)
+{
+	const Qt::TextFormat cameWith = label->textFormat();
+	const QImage asItIs = label->grab().toImage();
+	label->setTextFormat(Qt::RichText);
+	const QImage asRich = label->grab().toImage();
+	label->setTextFormat(cameWith);
+	return asItIs != asRich && asItIs == label->grab().toImage();
+}
+
 //! Keyboard focus only lives in an active window; a test earlier may have opened a menu.
 bool activateMainWindow()
 {
@@ -131,9 +150,42 @@ bool activateMainWindow()
 	return QTest::qWaitForWindowActive(window);
 }
 
+//! Evidence for the report: with MIXER_TAGS_PROOF_DIR set, the main window through the product's own
+//! window.screenshot command, and that capture's region around @a label at four times the size, so the small
+//! caption can be read. Off by default, like the other proof pictures in this suite.
+void saveProof(QLabel* label, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("MIXER_TAGS_PROOF_DIR");
+	QWidget* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+	if (dir.isEmpty() || label == nullptr || window == nullptr) { return; }
+	const QString path = dir + QLatin1Char('/') + name + QStringLiteral("-window.png");
+	const ControlResult taken = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}});
+	const QRect box(label->mapTo(window, QPoint(0, 0)), label->size());
+	const QImage shot(path);
+	if (!taken.ok || shot.isNull() || !shot.rect().contains(box))
+	{
+		qWarning() << "no proof picture:" << taken.errorMessage << box << shot.size();
+		return;
+	}
+	shot.copy(box).scaled(box.size() * 4, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+		.save(dir + QLatin1Char('/') + name + QStringLiteral("-labels.png"));
+	qInfo().noquote() << "proof:" << path << "and the strip labels at" << box;
+}
+
 AutomatableButton* muteButtonOf(MixerChannelView* view)
 {
 	return view != nullptr ? view->findChild<AutomatableButton*>(QStringLiteral("btn-mute")) : nullptr;
+}
+
+//! gui-1211 evidence seam (same idiom as MixerSelectionIdentityTest): with ZENE_GUI_CAPTURE_DIR
+//! set, save @a widget's render there. Unset, nothing is written and nothing is asserted.
+void captureWidget(QWidget* widget, const QString& name)
+{
+	const QByteArray dir = qgetenv("ZENE_GUI_CAPTURE_DIR");
+	if (dir.isEmpty() || widget == nullptr) { return; }
+	const QString folder = QString::fromLocal8Bit(dir);
+	QDir().mkpath(folder);
+	widget->grab().save(folder + QLatin1Char('/') + name + QStringLiteral(".png"));
 }
 
 } // namespace
@@ -229,6 +281,53 @@ private slots:
 		QCOMPARE(strips.at(m_return).toObject().value(QStringLiteral("type")).toString(), QStringLiteral("return"));
 	}
 
+	//! BUG 7 (new-p8-164): a channel's name is a name, not markup. A return called "<b>Verb</b>" is drawn
+	//! as those characters on the strips that name it: the strip's labels read their text as plain text, so
+	//! nothing a name contains can style them (the label's Qt::AutoText read the name as rich text).
+	void aChannelNameWithMarkupIsShownAsCharacters()
+	{
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("view"), QStringLiteral("mix")},
+			{QStringLiteral("density"), QStringLiteral("expanded")}}).ok);
+		// A caption is as wide as the strip, so a short name keeps every character of the markup on it (a long
+		// one is elided, and the tooltip and the pixels are what carry the proof then).
+		const QString marked = QStringLiteral("<b>B</b>");
+		MixerChannelView* view = strip(m_return);
+		QVERIFY(view != nullptr);
+		view->renameChannel();
+		view->nameEdit()->setText(marked);
+		emit view->nameEdit()->editingFinished();
+		const auto putTheNameBack = qScopeGuard([this] {  // the other tests name this return
+			Engine::mixer()->mixerChannel(m_return)->m_name = QStringLiteral("Verb");
+			syncMixer();
+		});
+		QCOMPARE(Engine::mixer()->mixerChannel(m_return)->m_name, marked);
+		syncMixer();
+		QCoreApplication::processEvents();  // the strips take the sizes the layout gives them
+		MixerChannelView* sender = strip(m_sender);
+		QVERIFY(sender != nullptr);
+		QLabel* line = sender->routingLine();
+		qInfo().noquote() << "the strip's routing line reads" << line->text();
+		QVERIFY2(line->toolTip().contains(marked), qPrintable(line->toolTip()));  // the name as it was typed
+		QVERIFY2(line->textFormat() == Qt::PlainText, "the routing line reads its name as rich text");
+		QVERIFY2(sender->typeBadge()->textFormat() == Qt::PlainText, "the badge reads its text as rich text");
+		QVERIFY2(sender->stateLine()->textFormat() == Qt::PlainText, "the mode line reads its text as rich text");
+		QVERIFY2(drawsTextAsCharacters(line), qPrintable(line->text()));
+		saveProof(line, QStringLiteral("strips"));
+	}
+
+	//! The seam both lines and the badge share, at a width nothing is elided at: the label paints the
+	//! characters typed rather than the styling they would ask for.
+	void setLinesDrawsMarkupAsCharacters()
+	{
+		QWidget host;
+		QLabel* line = mixerstriptags::makeLine(&host, QStringLiteral("mixerRoutingLine"));
+		line->resize(400, 40);
+		const QString marked = QString(QChar(0x2192)) + QStringLiteral(" <b>Verb</b>");
+		mixerstriptags::setLines(line, marked, 400);
+		QCOMPARE(line->text(), marked);  // room to spare: the markup is still all there
+		QVERIFY2(drawsTextAsCharacters(line), qPrintable(line->text()));
+	}
+
 	void theRoutingViewShowsWhereSignalComesFrom()
 	{
 		const ControlResult set = run(QStringLiteral("window.mixer_view"), {{QStringLiteral("view"), QStringLiteral("routing")}});
@@ -269,6 +368,33 @@ private slots:
 		QCOMPARE(mixerviewoptions::options().filter, QStringLiteral("returns"));
 		emit filter->activated(filter->findData(QStringLiteral("all")));
 		QCOMPARE(mixerviewoptions::options().filter, QStringLiteral("all"));
+	}
+
+	//! new-p23-174: the Show combo never loses its selection, because the bar is never handed a filter it
+	//! has no row for - every name filterNames() lists has one, and window.mixer_view refuses any other
+	//! before it reaches the options (MixerViewOptions.cpp:294 through pick, :77). So the -1 row a bare
+	//! findData() can return (MixerModeBar.cpp:298) cannot reach setCurrentIndex.
+	void everyFilterNameHasItsRowAndNoUnknownOneIsAccepted()
+	{
+		QComboBox* filter = bar()->filterBox();
+		QCOMPARE(filter->count(), static_cast<int>(mixerviewoptions::filterNames().size()));
+		for (const QString& name : mixerviewoptions::filterNames())
+		{
+			QVERIFY2(filter->findData(name) >= 0, qPrintable(name));  // a row for every name it can hold
+			QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("filter"), name}}).ok);
+			syncMixer();
+			QCOMPARE(mixerviewoptions::options().filter, name);
+			QCOMPARE(filter->currentIndex(), filter->findData(name));  // and the row for it is the one shown
+		}
+		// The one way to hand the bar a name it does not know is refused, typed, before the options change.
+		const ControlResult unknown = run(QStringLiteral("window.mixer_view"), {{QStringLiteral("filter"), QStringLiteral("everything")}});
+		QVERIFY2(!unknown.ok, "an unknown filter was accepted");
+		QVERIFY2(unknown.errorKind == ControlErrorKind::InvalidArgs, qPrintable(unknown.errorMessage));
+		syncMixer();
+		QCOMPARE(mixerviewoptions::options().filter, mixerviewoptions::filterNames().last());
+		QVERIFY(filter->currentIndex() >= 0);  // the combo still shows it
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("filter"), QStringLiteral("all")}}).ok);
+		syncMixer();
 	}
 
 	//! gui-1030: a mixer narrower than the bar's one row wraps its controls onto more rows - every one,
@@ -527,15 +653,23 @@ private slots:
 	{
 		QVERIFY(activateMainWindow());
 		syncMixer();
+		const QString previousFollow = ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("followchannel"));
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), QStringLiteral("0"));
+		ShellSelection::instance()->setChannel(ch(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		MixerView* mixerView = getGUI()->mixerView();
 		MixerChannelView* destination = strip(m_return);
 		mixerView->setCurrentMixerChannel(m_sender);
+		// Re-seed the source after the solo focus below has (correctly) moved the shell selection
+		// to this destination strip: the send-knob exception under test starts from the source.
 		destination->soloButton()->setFocus();
 		QTRY_VERIFY(destination->soloButton()->hasFocus());
 		QCOMPARE(mixerView->currentMixerChannel(), destination);
 
 		// The send belongs to the selected source, so restoring that source shows the knob on its target.
 		mixerView->setCurrentMixerChannel(m_sender);
+		ShellSelection::instance()->setChannel(ch(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		FloatModel* sendModel = Engine::mixer()->channelSendModel(m_sender, m_return);
 		QVERIFY(sendModel != nullptr);
 		const QList<QWidget*> controls = destination->keyboardFocusOrder();
@@ -578,11 +712,15 @@ private slots:
 		QTest::keyClick(sendKnob, Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), adjacentSendKnob);
 		QCOMPARE(mixerView->currentMixerChannel(), strip(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		QTest::keyClick(adjacentSendKnob, Qt::Key_Backtab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), sendKnob);
 		QCOMPARE(mixerView->currentMixerChannel(), strip(m_sender));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(m_sender));
 		mixerView->deleteChannel(adjacentIndex);
 		syncMixer();
+		if (previousFollow.isEmpty()) { ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("followchannel")); }
+		else { ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), previousFollow); }
 	}
 
 	//! Acceptance 2: Tab and Shift+Tab walk the strip's controls in order and wrap inside it.
@@ -650,10 +788,18 @@ private slots:
 
 	//! Acceptance 2 and 3: Ctrl+Tab and Ctrl+Shift+Tab reach the same control on the adjacent
 	//! channel, forward and backward, and leave the selection with the focus.
+	//! gui-1211: that selection is the shell selection too - the one the Inspector and Device
+	//! panels follow - not only the mixer's own current strip.
 	void ctrlTabMovesTheSameControlAcrossChannels()
 	{
 		QVERIFY(activateMainWindow());
 		syncMixer();
+		const QString previousFollow = ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("followchannel"));
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), QStringLiteral("0"));
+		const QScopeGuard restoreFollow([previousFollow] {
+			if (previousFollow.isEmpty()) { ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("followchannel")); }
+			else { ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), previousFollow); }
+		});
 		MixerView* mixerView = getGUI()->mixerView();
 		MixerChannelView* first = strip(0);
 		MixerChannelView* second = strip(1);
@@ -664,16 +810,23 @@ private slots:
 		AutomatableButton* secondMute = muteButtonOf(second);
 		QVERIFY(firstMute != nullptr);
 		QVERIFY(secondMute != nullptr);
+		ShellSelection::instance()->setChannel(ch(0));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 		firstMute->setFocus();
 		QTRY_VERIFY(firstMute->hasFocus());
+		QCoreApplication::processEvents();
+		captureWidget(getGUI()->mainWindow(), QStringLiteral("1-before-ctrl-tab"));
 		QTest::keyClick(firstMute, Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), secondMute);
 		QCOMPARE(mixerView->currentMixerChannel(), second);
-		QCOMPARE(announcedName(secondMute), QStringLiteral("Mute %1").arg(secondName));
-
+		QCOMPARE(ShellSelection::instance()->channel(), ch(1));
+		QCoreApplication::processEvents();
+		captureWidget(getGUI()->mainWindow(), QStringLiteral("2-after-ctrl-tab"));
 		QTest::keyClick(secondMute, Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), firstMute);
 		QCOMPARE(mixerView->currentMixerChannel(), first);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
+		QCOMPARE(announcedName(secondMute), QStringLiteral("Mute %1").arg(secondName));
 		QCOMPARE(announcedName(firstMute), QStringLiteral("Mute %1").arg(firstName));
 
 		// A fader is the same fader on the next channel; reverse comes back to this one.
@@ -681,9 +834,13 @@ private slots:
 		QTRY_VERIFY(first->fader()->hasFocus());
 		QTest::keyClick(first->fader(), Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), second->fader());
+		QCOMPARE(mixerView->currentMixerChannel(), second);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(1));
 		QCOMPARE(announcedName(second->fader()), QStringLiteral("Fader %1").arg(secondName));
 		QTest::keyClick(second->fader(), Qt::Key_Backtab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), first->fader());
+		QCOMPARE(mixerView->currentMixerChannel(), first);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 	}
 
 	//! Acceptance 3: at the first and last channel the command keeps the focus and the selection -
@@ -692,36 +849,50 @@ private slots:
 	{
 		QVERIFY(activateMainWindow());
 		syncMixer();
+		const QString previousFollow = ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("followchannel"));
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), QStringLiteral("0"));
+		const QScopeGuard restoreFollow([previousFollow] {
+			if (previousFollow.isEmpty()) { ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("followchannel")); }
+			else { ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("followchannel"), previousFollow); }
+		});
 		MixerView* mixerView = getGUI()->mixerView();
 		MixerChannelView* master = strip(0);
 		MixerChannelView* second = strip(1);
+		ShellSelection::instance()->setChannel(ch(1));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(1));
 		second->soloButton()->setFocus();
 		QTRY_VERIFY(second->soloButton()->hasFocus());
 		QTest::keyClick(second->soloButton(), Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), master->soloButton());
 		QCOMPARE(mixerView->currentMixerChannel(), master);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 		// From the first channel, backwards stays here.
 		master->soloButton()->setFocus();
 		QTRY_VERIFY(master->soloButton()->hasFocus());
 		QTest::keyClick(master->soloButton(), Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
 		QTRY_VERIFY(master->soloButton()->hasFocus());
 		QCOMPARE(mixerView->currentMixerChannel(), master);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(0));
 
 		const int last = static_cast<int>(Engine::mixer()->numChannels()) - 1;
 		QVERIFY(last > 1);
 		MixerChannelView* previous = strip(last - 1);
 		MixerChannelView* end = strip(last);
+		ShellSelection::instance()->setChannel(ch(last - 1));
+		QCOMPARE(ShellSelection::instance()->channel(), ch(last - 1));
 		previous->fader()->setFocus();
 		QTRY_VERIFY(previous->fader()->hasFocus());
 		QTest::keyClick(previous->fader(), Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_COMPARE(QApplication::focusWidget(), end->fader());
 		QCOMPARE(mixerView->currentMixerChannel(), end);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(last));
 		// From the last channel, forwards stays here.
 		end->fader()->setFocus();
 		QTRY_VERIFY(end->fader()->hasFocus());
 		QTest::keyClick(end->fader(), Qt::Key_Tab, Qt::ControlModifier);
 		QTRY_VERIFY(end->fader()->hasFocus());
 		QCOMPARE(mixerView->currentMixerChannel(), end);
+		QCOMPARE(ShellSelection::instance()->channel(), ch(last));
 	}
 
 	void ctrlRightClickDoesNotSelectAnotherStrip()

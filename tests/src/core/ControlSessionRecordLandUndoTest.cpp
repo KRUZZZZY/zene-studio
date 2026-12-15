@@ -50,6 +50,7 @@
 
 #include <QtTest>
 
+#include <QJsonArray>
 #include <QJsonObject>
 
 #include "ControlRegistry.h"
@@ -150,6 +151,36 @@ private slots:
 		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
 		QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(), "nothing was undone");
 		// ONE undo takes BOTH clips back - the pass is one step, not one per clip.
+		QCOMPARE(m_first->getClips().size(), size_t{0});
+	}
+
+	/*! The inverse the pass ADVERTISES must reverse the whole pass: with two landed clips it names
+	 *  control.undo (one checkpoint over every touched track), never clip.delete of the first clip only.
+	 */
+	void theAdvertisedInverseOfAMultiClipPassReversesEveryClip()
+	{
+		QVERIFY(recorder().recordStart(0, 0, 0));
+		QVERIFY(recorder().recordStop(0, 0, 96));
+		QVERIFY(recorder().recordStart(0, 0, 192));
+		QVERIFY(recorder().recordStop(0, 0, 288));
+
+		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
+		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
+		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 2);
+
+		const ControlResult listed = run(QStringLiteral("control.transactions"));
+		QVERIFY2(listed.ok, qPrintable(listed.errorMessage));
+		const QJsonArray transactions = listed.result.value(QStringLiteral("transactions")).toArray();
+		QVERIFY(!transactions.isEmpty());
+		const QJsonObject record = transactions.last().toObject();
+		QCOMPARE(record.value(QStringLiteral("command")).toString(),
+			QStringLiteral("session.arrangement_record_land"));
+		const QJsonObject inverse = record.value(QStringLiteral("inverse")).toObject();
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+
+		// Replaying exactly the advertised inverse leaves no landed clip behind.
+		QVERIFY(run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject()).ok);
 		QCOMPARE(m_first->getClips().size(), size_t{0});
 	}
 

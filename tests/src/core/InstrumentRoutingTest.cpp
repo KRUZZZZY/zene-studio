@@ -39,6 +39,7 @@
 
 #include "Instrument.h"
 #include "MidiClip.h"
+#include "MidiEvent.h"
 #include "MidiPlayback.h"
 #include "InstrumentOutputBus.h"
 #include "LmmsTypes.h"
@@ -216,8 +217,14 @@ private slots:
 	//! bus's channels arrive in its mixer channel - nothing reaches it while the track is muted.
 	void outputBusesRouteAndDeliver();
 
+	//! Cluster new-p18-39: a layer's mute and level (its audio bus gain) reach the routed extra buses too.
+	void outputBusesFollowTheLayerMix();
+
 	//! A master route (mixer index zero) is cached after its first lookup.
 	void outputBusMasterIndexIsCached();
+
+	//! Audio buffered in a bus's delay line before it was unrouted must not emerge after it is routed again.
+	void outputBusReroutedDelayLineStartsEmpty();
 
 	//! A newly routed Slot must not become visible to the render worker before the model guard.
 	void outputBusSlotPublicationWaitsForRenderPeriod();
@@ -246,6 +253,15 @@ private slots:
 	//! MX-114: a note-on made after the parts were cleared forgets the channel an earlier note-on of its key used,
 	//! so its note-off keeps its own fallback channel; a note that started on a part still ends on that part.
 	void midiPartsForgetChannelAfterClear();
+	void midiPartsUseTheTrackBaseVelocity();
+
+	//! MX-120 with MX-114: a retrigger that lands on another part's channel releases the old channel, so the
+	//! per-voice modulator's voice on that channel ends with it instead of running until the pool is cleared.
+	void retriggerOnAnotherPartEndsThePreviousChannelsVoice();
+
+	//! A project <zone> naming a MIDI channel outside 0..15 is discarded when the parts load, so no note is sent
+	//! on a channel the engine cannot address; the last valid channel (15) still routes, and a reload replaces.
+	void midiPartsRefuseChannelsOutsideTheRange();
 
 	//! MX-112: a layer rack stacks - matchMask reports every matching chain, resolve() still the first zone.
 	void zonesReportEveryMatch();
@@ -266,12 +282,145 @@ private slots:
 	//! worker published after it.
 	void aStaleClaimSnapshotCannotTakeANewerVoice();
 
+	//! A voice read that spans the free and re-claim of its own slot (same pool generation) is refused:
+	//! the copy would mix the fields of two notes. A fresh read then returns the new note whole.
+	void aVoiceReadAcrossAReuseOfItsSlotIsRefused();
+
 	//! MX-120: a modulator's per-voice flag and a route's track address survive the project file; a
 	//! modulator without them writes neither attribute (existing projects keep their bytes).
 	void perVoiceFieldsRoundTrip();
 };
 
+// cluster new-p15-82: defined here rather than in InstrumentRoutingTestParts1.h, whose code lines are at the
+// file-length ratchet's limit.
+void InstrumentRoutingTest::retriggerOnAnotherPartEndsThePreviousChannelsVoice() {
+	// A held key retriggered at a velocity another part claims. The note-off goes to the old channel, so the
+	// per-voice modulator's voice on that channel ends with it; the releases end the new one.
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	QVERIFY(track != nullptr);
+	TrackNotesProbeInstall probe(*track);
+	// Quiet notes (velocity 40 is note volume 62) on channel 1, loud ones (velocity 100 is 156) on channel 2.
+	track->midiParts().zones().addZone(zoneOf(0, 127, 0, 100, 1));
+	track->midiParts().zones().addZone(zoneOf(0, 127, 101, 200, 2));
+	auto& modulation = Engine::getSong()->modulationLayer();
+	modulation.edit([trackId = track->id()](ModulationLayer&, ModulationRuntime& runtime) {
+		runtime = ModulationRuntime{};
+		runtime.sourceCount = 1;
+		runtime.sources[0].triggerTrack = trackId;
+		runtime.sources[0].perVoice = true;
+		return true;
+	});
+	QCOMPARE(modulation.voices().activeCount(), 0);
+
+	track->processOutEvent(MidiEvent(MidiNoteOn, 0, 60, 40));
+	QCOMPARE(modulation.voices().activeCount(), 1);
+	track->processOutEvent(MidiEvent(MidiNoteOn, 0, 60, 100));  // another part: channel 1 -> 2
+	// The retrigger released channel 1: only the voice of the note now on channel 2 remains.
+	QCOMPARE(modulation.voices().activeCount(), 1);
+	// Two note-ons are two held notes (aStrayNoteOffDoesNotReleaseAnOverlappingVoice), so the key is released
+	// twice; the second release ends the note on channel 2, and no voice the retrigger left is still running.
+	track->processOutEvent(MidiEvent(MidiNoteOff, 0, 60, 0));
+	track->processOutEvent(MidiEvent(MidiNoteOff, 0, 60, 0));
+	QCOMPARE(modulation.voices().activeCount(), 0);
+
+	// What the instrument saw: the retrigger released channel 1 and played on channel 2, and the release ended it.
+	const std::vector<MidiEvent>& events = probe.get()->events();
+	QCOMPARE(events.size(), std::size_t{4});
+	QCOMPARE(static_cast<int>(events[0].channel()), 1);
+	QCOMPARE(static_cast<int>(events[1].channel()), 1);
+	QCOMPARE(static_cast<int>(events[2].channel()), 2);
+	QCOMPARE(static_cast<int>(events[3].channel()), 2);
+
+	modulation.edit([](ModulationLayer& layer, ModulationRuntime& runtime) {
+		layer.clear();
+		runtime = ModulationRuntime{};
+		return true;
+	});
+}
+
+// cluster new-p18-39: defined here, not in InstrumentRoutingTestParts1.h, which is at the file-length ratchet.
+void InstrumentRoutingTest::outputBusesFollowTheLayerMix() {
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	QVERIFY(track != nullptr);
+	const TestChannel target = newChannel();
+	InstrumentOutputBuses buses;
+	buses.setLayout({{QStringLiteral("Main"), 2, 0}, {QStringLiteral("Aux"), 2, 2}});
+	QVERIFY(buses.route(1, target.id));
+	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+	PlanarBlock block(frames);
+	const MixerChannel* channel = Engine::mixer()->mixerChannel(target.index);
+
+	InstrumentLayers::Mix mix;
+	mix.muted = true;
+	QVERIFY(track->layers().setMix(0, mix));
+	silenceChannel(target.index);
+	buses.deliver(block.pointers, 4, frames, track->audioBusHandle()->gain());
+	QVERIFY(!channel->m_hasInput);  // the muted layer's routed bus stays silent
+
+	mix.muted = false;
+	QVERIFY(track->layers().setMix(0, mix));
+	buses.deliver(block.pointers, 4, frames, track->audioBusHandle()->gain());
+	QVERIFY(channel->m_hasInput);
+	QCOMPARE(channel->m_buffer[frames - 1][0], 0.5f);
+
+	silenceChannel(target.index);
+	buses.deliver(block.pointers, 4, frames, 0.5f);  // a layer at half level: its routed bus is halved
+	QCOMPARE(channel->m_buffer[frames - 1][0], 0.25f);
+	QCOMPARE(channel->m_buffer[frames - 1][1], -0.125f);
+	silenceChannel(target.index);
+}
 #include "InstrumentRoutingTestParts1.h"
+#include "InstrumentRoutingTestParts2.h"
+
+//! A voice read that spans the free and re-claim of its own slot is refused: the slot's state word is
+//! identical in both notes (same pool generation), yet the copied fields belong to two different notes.
+void InstrumentRoutingTest::aVoiceReadAcrossAReuseOfItsSlotIsRefused() {
+	ModulationVoices voices;
+	voices.noteOn(7, 0, 60, 1.0);
+	ModulationVoice v;
+	int found = -1;
+	for (int i = 0; i < ModulationVoices::VoiceCount; ++i) {
+		if (voices.voice(i, &v)) { found = i; break; }
+	}
+	QVERIFY2(found >= 0, "the first note is not a live voice");
+	QCOMPARE(v.track, 7);
+
+	const ModulationVoices::Slot& slot = voices.m_slots[static_cast<std::size_t>(found)];
+	ModulationVoices::ReadMark mark;
+	QVERIFY(voices.beginRead(slot, &mark));
+
+	// The reader copies the first half of the voice ...
+	ModulationVoice copy;
+	copy.track = slot.track.load();
+	copy.channel = slot.channel.load();
+
+	// ... then a worker ends that note and another note takes the same slot.
+	voices.noteOff(7, 0, 60);
+	voices.noteOn(9, 1, 62, 2.0);
+	int thatSlot = -1;
+	for (int i = 0; i < ModulationVoices::VoiceCount; ++i) {
+		if (voices.voice(i, &v) && v.track == 9) { thatSlot = i; break; }
+	}
+	QVERIFY2(thatSlot >= 0, "the second note is not a live voice");
+	QCOMPARE(thatSlot, found);  // the slot was reused
+
+	// The reader copies the second half: note 7's track/channel with note 9's key/start.
+	copy.key = slot.key.load();
+	copy.startedAt = slot.startedAt.load();
+	QCOMPARE(copy.track, 7);
+	QCOMPARE(copy.key, 62);  // the copy mixes the two notes
+
+	QVERIFY2(!ModulationVoices::endRead(slot, mark),
+		"a voice read that spanned a free and re-claim of its slot was accepted: it mixes two notes' fields");
+
+	// A fresh read returns the new note whole.
+	ModulationVoice fresh;
+	QVERIFY(voices.voice(found, &fresh));
+	QCOMPARE(fresh.track, 9);
+	QCOMPARE(fresh.channel, 1);
+	QCOMPARE(fresh.key, 62);
+	QCOMPARE(fresh.startedAt, 2.0);
+}
 
 QTEST_GUILESS_MAIN(InstrumentRoutingTest)
 #include "InstrumentRoutingTest.moc"

@@ -40,6 +40,7 @@
 #include <vector>
 
 #include <QJsonArray>
+#include <QScopeGuard>
 
 #include "AudioEngine.h"
 #include "ConfigManager.h"
@@ -178,6 +179,45 @@ private slots:
 		QCOMPARE(reply.value(QStringLiteral("replace_erases")).toString(), QStringLiteral("overlapped_notes_any_pitch"));
 		QVERIFY(reply.value(QStringLiteral("replace_keeps")).toArray().contains(QStringLiteral("automation")));
 		QVERIFY(reply.value(QStringLiteral("mode_scope")).toString().contains(QStringLiteral("Controllers and automation are kept")));
+		recordoptions::setOptions({});
+		delete track;
+	}
+
+	//! new-p14-239: Replace checks the before-pass ids with work linear in (ids + clip notes) per call, not in
+	//! ids * clip notes; the erase is still exactly the overlapped before-pass notes, a note from the pass stays.
+	void replaceOnABigClipExaminesIdsLinearlyPerCall()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		constexpr int count = 400;
+		std::vector<int> beforePass;
+		for (int i = 0; i < count; ++i)
+		{
+			beforePass.push_back(clip->addNote(Note(TimePos(10), TimePos(i * 20), 60), false)->id());
+		}
+		const int passId = clip->addNote(Note(TimePos(10), TimePos(0), 61), false)->id();  // played in this pass
+
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		// One recorded note per existing note; each overlaps exactly one of them.
+		int removed = 0;
+		const std::uint64_t before = recordoptions::beforePassIdsExamined();
+		for (int i = 0; i < count; ++i)
+		{
+			removed += recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(i * 20 + 5), 70), beforePass);
+		}
+		const std::uint64_t delta = recordoptions::beforePassIdsExamined() - before;
+		QCOMPARE(removed, count);
+		QCOMPARE(static_cast<int>(clip->notes().size()), 1);
+		QCOMPARE(clip->notes().front()->id(), passId);
+		// Each call may look at every id once and every clip note once: 400 calls * (400 + 401).
+		const std::uint64_t bound = static_cast<std::uint64_t>(count) * (count + count + 1);
+		QVERIFY2(delta <= bound, qPrintable(QStringLiteral("before-pass ids examined: %1, bound %2")
+			.arg(delta).arg(bound)));
+		QCOMPARE(recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
+
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Overdub});
+		QCOMPARE(recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
+		QCOMPARE(recordoptions::replaceOverlapped(nullptr, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
 		recordoptions::setOptions({});
 		delete track;
 	}
@@ -321,6 +361,35 @@ private slots:
 		}
 	}
 
+	//! Cluster new-p18-61: the subdivisions a position names stay inside the beat it selects. In a meter
+	//! that does not divide the bar evenly (5/7: 137 ticks a bar, 27 a beat, 6 a sixteenth, five
+	//! sixteenths) the sixteenth field and the tick field each fitted inside the beat, but their sum did
+	//! not: "1.1.5.5" was taken as tick 29 and read back as "1.2.1.2", a position in the next beat.
+	void aSubdivisionStaysInsideItsBeat()
+	{
+		using namespace musicaltime;
+		MeterModel& meter = Engine::getSong()->getTimeSigModel();
+		meter.setNumerator(5);
+		meter.setDenominator(7);
+		const auto restore = qScopeGuard([&meter] { meter.setNumerator(4); meter.setDenominator(4); });
+		QCOMPARE(Engine::getSong()->ticksPerBar(), 137);
+		// Where a spill lands: 4 * 6 + 5 is 29, beat 1's second tick, so the text that named beat 0 read back
+		// as "1.2.1.2" - the position had moved into the next beat.
+		QCOMPARE(positionText(29, 0, Format::BarsBeats), QStringLiteral("1.2.1.2"));
+		tick_t tick = 0;
+		QVERIFY(!positionFromText(QStringLiteral("1.1.5.5"), &tick));  // 4*6 + 5 = 29: a tick past the beat
+		QVERIFY(!lengthFromText(QStringLiteral("0.0.4.5"), &tick));
+		QVERIFY(positionFromText(QStringLiteral("1.1.5.2"), &tick) && tick == 26);  // the beat's own last sixteenth
+		QCOMPARE(positionText(136, 0, Format::BarsBeats), QStringLiteral("1.5.5.4"));  // the bar's spare tick is the last beat's
+		QVERIFY(positionFromText(QStringLiteral("1.5.5.4"), &tick) && tick == 136);
+		// Every position the formatter does emit still reads back as itself, over two bars.
+		for (tick_t at = 0; at < 2 * 137; ++at)
+		{
+			QVERIFY(positionFromText(positionText(at, 0, Format::BarsBeats), &tick));
+			QCOMPARE(tick, at);
+		}
+	}
+
 	//! WF-055: what was played lands in a new pattern a launcher cell plays; one undo takes it away.
 	void playingIsRecordedIntoALauncherCell()
 	{
@@ -346,6 +415,36 @@ private slots:
 		QCOMPARE(Engine::patternStore()->numOfPatterns(), patternsBefore);
 		QCOMPARE(run(QStringLiteral("session.capture_to_slot"), {{QStringLiteral("track"), 9}, {QStringLiteral("scene"), 0}}).errorKind,
 			ControlErrorKind::InvalidArgs);  // outside the grid: gridContains' refusal, as every session command's
+		run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), false}});
+	}
+
+	//! WF-055, the same window as midi.retro_capture_to_clip: a window stamped past the end of the timeline
+	//! (the ALSA sequencer records its own queue tick, src/core/midi/MidiAlsaSeq.cpp:1003) wrapped the default
+	//! pattern length `(span / bar + 1) * bar` NEGATIVE, and the pattern's clip got a negative length. The
+	//! rounding is 64-bit now and the length is capped at MaxSongLength, the timeline's own maximum.
+	void aWindowStampedPastTheTimelineClampsItsPatternLength()
+	{
+		if (Engine::patternStore()->tracks().empty()) { Track::create(Track::Type::Instrument, Engine::patternStore()); }
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), true}}).ok);
+		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
+		constexpr tick_t pastTheTimeline = 2147483631;  // INT32_MAX - 16: span / bar + 1 bars is past INT32_MAX
+		QVERIFY(pastTheTimeline > MaxSongLength);
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i)
+		{
+			capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		}
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), pastTheTimeline);
+		const tick_t previousPublishedTick = RetroMidiCapture::publishedTick();  // the capture edge, made deterministic
+		RetroMidiCapture::publishTick(0);
+		const ControlResult captured = run(QStringLiteral("session.capture_to_slot"), {{QStringLiteral("track"), 0},
+			{QStringLiteral("scene"), 0}});
+		RetroMidiCapture::publishTick(previousPublishedTick);
+		QVERIFY2(captured.ok, qPrintable(captured.errorMessage));
+		QCOMPARE(captured.result.value(QStringLiteral("length")).toInt(), static_cast<int>(MaxSongLength));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(Engine::getSong()->sessionModel().slot(0, 0).isEmpty());
 		run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), false}});
 	}
 

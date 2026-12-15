@@ -46,6 +46,7 @@
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "MidiClient.h"
 #include "MidiClock.h"
 #include "RetroAudioCapture.h"
 #include "SampleBuffer.h"
@@ -135,14 +136,29 @@ QString recordableProblem(const SessionModel& model, Song& song, int track, int 
 //! Drops the take in hand, whichever cell it is for, and stops that cell if it was launched for it.
 ControlResult cancelRecording(Song& song)
 {
-	SessionAudioRecorder& recorder = song.sessionScheduler().audioRecorder();
+	SessionScheduler& scheduler = song.sessionScheduler();
+	SessionAudioRecorder& recorder = scheduler.audioRecorder();
 	const int track = recorder.track();
 	const int scene = recorder.scene();
-	const SessionAudioRecorder::State before = recorder.state();
-	withEngineHeld([&recorder] { recorder.cancel(); });
-	if (before != SessionAudioRecorder::State::Idle && before != SessionAudioRecorder::State::Done)
+	auto before = SessionAudioRecorder::State::Idle;
+	// BUG 4: the stop is queued BEFORE the take is dropped, under the same hold, and a refused stop is not ignored.
+	// Dropping first would throw the take away and leave its cell playing with the command reporting success; the
+	// refusal leaves both in hand, and a retry (once the audio thread has drained the queue) cancels as usual.
+	bool stopQueued = true;
+	withEngineHeld([&]
 	{
-		song.sessionScheduler().requestStop(track, scene, LaunchMode::Trigger, LaunchQuantisation::None);
+		before = recorder.state();
+		// Finishing captures the remaining input after the cell has stopped.
+		const bool stopsCell = before == SessionAudioRecorder::State::Armed
+			|| before == SessionAudioRecorder::State::Recording;
+		stopQueued = !stopsCell || scheduler.requestStop(track, scene, LaunchMode::Trigger, LaunchQuantisation::None);
+		if (stopQueued) { recorder.cancel(); }
+	});
+	if (!stopQueued)
+	{
+		return ControlResult::failure(ControlErrorKind::Busy, QStringLiteral("the stop queue is full: cell (track %1, scene "
+			"%2) would keep playing, so nothing was cancelled and the take (still %3) is in hand: cancel again once the "
+			"engine has drained it").arg(track).arg(scene).arg(stateName(before)));
 	}
 	QJsonObject result = recorderState(recorder);
 	result.insert(QStringLiteral("cancelled"), before != SessionAudioRecorder::State::Idle);
@@ -178,6 +194,17 @@ QString clockSyncProblem()
 	}
 	if (!clock->masterPortReady())
 	{
+		// Two different reasons, told apart rather than folded into one: a client with no output device (the engine's
+		// dummy) cannot be fixed by naming a port, and telling the caller to name one would send it round in circles.
+		AudioEngine* audio = Engine::audioEngine();
+		MidiClient* client = audio != nullptr ? audio->midiClient() : nullptr;
+		if (client != nullptr && !client->hasOutputDevice())
+		{
+			return QStringLiteral("'clock_sync': this instance has no MIDI output device - the engine's MIDI client is the "
+				"dummy one, whose output is discarded - so START and STOP would reach nobody. Choose a real MIDI client "
+				"(settings.set audioengine/mididev; midi.device_list reports the one running) and name the external "
+				"synth's port with clock.master_set 'port', then record again");
+		}
 		return QStringLiteral("'clock_sync': the MIDI clock master has no destination subscribed, so START and STOP would reach "
 			"nobody: name the external synth's port with clock.master_set 'port'");
 	}
@@ -204,6 +231,10 @@ ControlResult armAndLaunch(SessionModel& model, Song& song, int track, int scene
 		const QString problem = clockSyncProblem();
 		if (!problem.isEmpty()) { return ControlResult::failure(ControlErrorKind::Refused, problem); }
 	}
+	// 4927: the whole grid's content plus the launch must fit the bounded queue BEFORE the take is armed or anything
+	// is published. The model thread is the queue's only producer, so room seen now is room for every push below;
+	// without this a partly dropped publish still ended in a successful launch against incomplete content.
+	if (!launchFitsQueue(model, song, 1, &error)) { return error; }
 	AudioEngine* engine = Engine::audioEngine();
 	recorder.arm(track, scene, length, engine->inputSampleRate(), engine->recordingLatencyFrames(), syncClock);
 	const LaunchRequest request = launchRequestOf(model, model.slot(track, scene), args);

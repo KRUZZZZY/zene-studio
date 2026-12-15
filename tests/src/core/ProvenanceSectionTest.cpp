@@ -677,7 +677,17 @@ private slots:
 			"the instance must be the bare UUID fragment, not anything identifying");
 		QVERIFY(ControlRegistry::instance()->hasCommand(changes.at(0).command));
 	}
+
+	// Cluster new-p10-324: the <z:change> target must come from an ADDRESS field,
+	// never from a track name that merely spells one. Defined in the companion
+	// header below (Gate 7: this file is already at its measured length).
+	void aTrackNameThatLooksLikeAnAddressIsNotRecordedAsTheTarget();
+	void aStateWithNoAddressFieldRecordsNoTarget();
+	void theFirstAddressFieldInKeyOrderIsStillTheTarget();
+	void aRenamedTrackKeepsItsAddressAsTheTarget();
 };
+
+#include "ProvenanceTargetTest.h"
 
 QTEST_GUILESS_MAIN(ProvenanceSectionTest)
 #include "ProvenanceSectionTest.moc"

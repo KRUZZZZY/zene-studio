@@ -178,6 +178,7 @@ public:
 	//! one). processMessage also runs on the audio thread, where a log would allocate and lock, so the refusal is
 	//! only recorded there and this main-thread side reports it. Called from applyDeferredClientRequests(),
 	//! updateAudioBuffer(), processFinished() and the destructor.
+	//! A request whose arguments are not complete integers is reported as that: it carries no count to quote.
 	//! @return true when a refusal was waiting and has now been reported
 	bool reportRefusedChannelCounts();
 
@@ -207,10 +208,16 @@ public:
 	void updateSampleRate( sample_rate_t _sr );
 
 
+	//! Toggles the client's editor. The client answers no toggle - it flips its own window and returns
+	//! (RemoteVstPlugin::processMessage()) - so the last known visibility is flipped here, under the lock the
+	//! send takes: a save reads it (cachedUIVisible()) and would otherwise write the state from before the
+	//! toggle. An unknown visibility (-1) has nothing to flip and stays unknown, so a save still omits it.
 	virtual void toggleUI()
 	{
 		lock();
 		sendMessage( IdToggleUI );
+		const int visible = m_uiVisible;
+		if( visible >= 0 ) { m_uiVisible = visible == 1 ? 0 : 1; }
 		unlock();
 	}
 
@@ -270,7 +277,11 @@ public:
 	message waitForMessage( const message & _wm, bool _busyWaiting = false )
 	{
 		lock();
+		// A busy wait processes Qt events, and the deferred timer's pump would then read the very reply this
+		// wait is blocked on. The wait reads every message itself, so the pump stands down until it ends.
+		++m_explicitWaitDepth;
 		const message reply = RemotePluginBase::waitForMessage( _wm, _busyWaiting );
+		--m_explicitWaitDepth;
 		unlock();
 		return reply;
 	}
@@ -312,7 +323,8 @@ public slots:
 	virtual void hideUI();
 
 protected:
-	//! Set by the main thread (applyDeferredClientRequests, init) and read on the audio thread (process), so atomic.
+	//! Set by the main thread (applyDeferredClientRequests, init), by the client's exit (processFinished, which runs
+	//! on the thread that owns the QProcess) and read on the audio thread (process), so atomic.
 	std::atomic<bool> m_failed;
 
 private:
@@ -331,6 +343,9 @@ private:
 	std::atomic<bool> m_refusalPending{false};
 	std::atomic<int> m_refusedInCount{0};
 	std::atomic<int> m_refusedOutCount{0};
+	//! Whether the refused request carried argument(s) that are not complete integers, so there is no
+	//! count to quote when it is reported (cluster new-p14-252).
+	std::atomic<bool> m_refusedCountsMalformed{false};
 
 	//! Set by the audio thread when a client message needs main-thread work; read by the main thread, which
 	//! clears it under m_commMutex. The fields below are written only under m_commMutex (audio thread inside
@@ -387,7 +402,8 @@ private:
 	MidiChannelOverflow m_midiOverflow;
 	//! Refusals already reported on the main thread (main thread only).
 	std::uint64_t m_reportedDrops = 0;
-	//! Editor visibility as last known: from a query, a show or a hide, or a late reply read by any wait. -1: unknown.
+	//! Editor visibility as last known: from a query, a show, a hide or a toggle, or a late reply read by any
+	//! wait. -1: unknown.
 	//! Written by the main thread and by processMessage() (which the audio thread can run), so atomic.
 	std::atomic<int> m_uiVisible{-1};
 	//! Queries abandoned at their timeout, per reply id: their replies still arrive, and are not the answers to later
@@ -459,6 +475,10 @@ private:
 	bool m_hostShutdownRequested = false;
 
 	QRecursiveMutex m_commMutex;
+
+	//! Number of waitForMessage() calls in progress. Read and written only under m_commMutex; pumpBeforeBuffer()
+	//! reads nothing while it is non-zero, so a nested event loop cannot take the reply a wait is blocked on.
+	int m_explicitWaitDepth = 0;
 
 	RemotePluginAudioPortsController* const m_audioPorts = nullptr;
 

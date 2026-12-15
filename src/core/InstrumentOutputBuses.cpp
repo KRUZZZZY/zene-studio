@@ -30,8 +30,10 @@
 #include <QDomElement>
 
 #include "AudioBus.h"
+#include "AudioBusHandle.h"
 #include "AudioEngine.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
 #include "LatencyCompensation.h"
 #include "Mixer.h"
 #include "SampleFrame.h"
@@ -162,7 +164,11 @@ void InstrumentOutputBuses::storeRoute(int bus, int channelId)
 	auto& slot = m_slots[static_cast<std::size_t>(bus)];
 	const f_cnt_t frames = Engine::audioEngine() != nullptr ? Engine::audioEngine()->framesPerPeriod() : 0;
 	std::unique_ptr<Slot> prepared;
-	if (slot == nullptr || (channelId >= 0 && frames != 0 && slot->block.size() != static_cast<std::size_t>(frames)))
+	// A route that changes (removed, or moved to another channel) starts from an empty delay line, so audio
+	// buffered for the old route never emerges on the new one. Re-publishing the same channel keeps it.
+	const bool routeChanged = slot != nullptr && slot->channelId.load(std::memory_order_relaxed) != channelId;
+	if (slot == nullptr || routeChanged
+		|| (channelId >= 0 && frames != 0 && slot->block.size() != static_cast<std::size_t>(frames)))
 	{
 		prepared = std::make_unique<Slot>();
 		// Prepare detached storage before the guard; render readers only see it after publication.
@@ -282,12 +288,18 @@ auto InstrumentOutputBuses::routedBuffer(int bus, f_cnt_t frames) -> SampleFrame
 	return slot.block.size() == static_cast<std::size_t>(frames) ? slot.block.data() : nullptr;
 }
 
-void InstrumentOutputBuses::send(int bus, f_cnt_t frames, bool muted)
+auto InstrumentOutputBuses::trackGain(InstrumentTrack* track) -> float
+{
+	if (track == nullptr) { return 1.0f; }
+	return track->isMuted() ? 0.0f : track->audioBusHandle()->gain();
+}
+
+void InstrumentOutputBuses::send(int bus, f_cnt_t frames, float gain)
 {
 	SampleFrame* block = routedBuffer(bus, frames);
 	if (block == nullptr) { return; }
 	Slot& slot = *m_slots[static_cast<std::size_t>(bus)];
-	if (muted)
+	if (!(gain > 0.0f))  // muted, or silenced by a layer's mute/solo (NaN counts as silent)
 	{
 		slot.delay.advanceSilence(frames);
 		return;
@@ -298,13 +310,17 @@ void InstrumentOutputBuses::send(int bus, f_cnt_t frames, bool muted)
 	// MX-157: the bus is already as late as the instrument; only the rest of the alignment is added.
 	slot.delay.setDelayFrames(mixer->channelInputLatency(static_cast<mix_ch_t>(index)) - sourceLatencyFrames());
 	slot.delay.processInPlace(block, frames);
+	if (gain != 1.0f)  // a layer's level; 1 stays bit-identical
+	{
+		for (f_cnt_t frame = 0; frame < frames; ++frame) { block[frame] *= gain; }
+	}
 	SampleFrame* pair = block;
 	AudioBus audio{&pair, 1, frames};
 	audio.updateAll();
 	mixer->mixToChannel(audio, static_cast<mix_ch_t>(index));
 }
 
-void InstrumentOutputBuses::deliver(const float* const* channels, int channelCount, f_cnt_t frames, bool muted)
+void InstrumentOutputBuses::deliver(const float* const* channels, int channelCount, f_cnt_t frames, float gain)
 {
 	for (int bus = 1; bus < busCount(); ++bus)
 	{
@@ -314,7 +330,7 @@ void InstrumentOutputBuses::deliver(const float* const* channels, int channelCou
 		const int right = layout.channels > 1 && layout.firstChannel + 1 < channelCount
 			? layout.firstChannel + 1 : layout.firstChannel;
 		interleave(block, channels[layout.firstChannel], channels[right], frames);
-		send(bus, frames, muted);
+		send(bus, frames, gain);
 	}
 }
 

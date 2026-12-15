@@ -47,6 +47,7 @@
 #include "DevicePicker.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 #include "RackMenu.h"
 #include "ShellCommandMenus.h"
 #include "ShellSelection.h"
@@ -288,6 +289,34 @@ private slots:
 		QCOMPARE(f.panel.findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")).size(), 2);
 	}
 
+	//! gui-1202: the Device panel redraws the chain after the load (the chain's dataChanged schedules the rebuild,
+	//! and the running window's event loop runs it before the person presses Ctrl+Z). That redraw is a VIEW and not
+	//! an edit: the load stays the journal's top step, so ONE Ctrl+Z - the journal's own undo, which is what
+	//! MainWindow::undo() runs - takes the device back out of the parallel chain.
+	void theChainAddStaysTheTopStepAcrossTheRedraw()
+	{
+		PanelFixture f;
+		QVERIFY2(f.ready, "this host loads no effect module, so the chain's Add device button cannot be driven");
+		const quint64 before = Engine::projectJournal()->topStepSerial();
+		QToolButton* own = nullptr;
+		for (QToolButton* button : f.panel.findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")))
+		{
+			if (button->property("chain").toInt() == 1) { own = button; }
+		}
+		QVERIFY(own != nullptr);
+		own->click();
+		QCOMPARE(f.count(1), 1);
+		const quint64 loaded = Engine::projectJournal()->topStepSerial();
+		QVERIFY2(loaded != before, "the load pushed no undo step at all");
+		// What the running window does between the click and the key: the queued rebuild runs, and with it the
+		// panel's own poll path (macros, meters, cards) over the chain the device just landed on.
+		QCoreApplication::processEvents();
+		f.panel.rebuild();
+		QCOMPARE(Engine::projectJournal()->topStepSerial(), loaded);  // the redraw recorded nothing
+		Engine::projectJournal()->undo();  // Ctrl+Z, as MainWindow::undo() runs it
+		QCOMPARE(f.count(1), 0);
+	}
+
 	//! Q050-047: the Device panel's Add device loads into the channel's selected parallel chain (rack.set_selected),
 	//! and into the channel's own chain while parallel is selected; one undo step each.
 	void addDeviceLoadsIntoTheSelectedChain()
@@ -375,6 +404,64 @@ private slots:
 		QMenu menu;
 		addRackMenu(&menu, nullptr);
 		QVERIFY(menu.actions().isEmpty());
+	}
+
+	//! gui-1211 (round 2): the finding's own workflow, end to end through the Device panel. Click the
+	//! empty parallel chain's own "Add device..." button (the picker answers through its test seam),
+	//! the device lands in that chain and the button disappears; ONE Ctrl+Z (the journal's undo, which
+	//! MainWindow::undo runs) takes the device back out, and the redrawn panel shows the empty-chain
+	//! heading with its button again - the post-undo visible state the finding describes. The capture
+	//! below is taken in that post-undo state, not after a redo.
+	void thePanelParallelChainAddIsOneUndoStep()
+	{
+		PanelFixture f;
+		QVERIFY2(f.ready, "this host loads no effect module, so the chain's Add device button cannot be driven");
+		QToolButton* own = nullptr;
+		for (QToolButton* button : f.panel.findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")))
+		{
+			if (button->property("chain").toInt() == 1) { own = button; }
+		}
+		QVERIFY(own != nullptr);
+		own->click();  // through the panel's own button, as the finding describes
+		QCOMPARE(f.count(1), 1);
+		QCoreApplication::processEvents();
+		f.panel.rebuild();
+		QCOMPARE(f.count(1), 1);
+		// The filled chain's heading no longer shows its button (a replaced button may linger
+		// hidden until the next deleteLater sweep, so count only visible ones).
+		int visibleChainButtons = 0;
+		for (QToolButton* button : f.panel.findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")))
+		{
+			if (button->isVisible()) { ++visibleChainButtons; }
+		}
+		QCOMPARE(visibleChainButtons, 1);
+
+		Engine::projectJournal()->undo();  // ONE Ctrl+Z
+		QCOMPARE(f.count(1), 0);
+		QCoreApplication::processEvents();
+		f.panel.rebuild();
+		visibleChainButtons = 0;
+		for (QToolButton* button : f.panel.findChildren<QToolButton*>(QStringLiteral("deviceAddToChain")))
+		{
+			if (button->isVisible()) { ++visibleChainButtons; }
+		}
+		QCOMPARE(visibleChainButtons, 2);
+
+		// Proof capture (gui-1211): only when asked, grab the panel in the post-undo state above.
+		// Driver: ZENE_GUI_PROOF_DIR=<dir> ./RackMenuTest thePanelParallelChainAddIsOneUndoStep
+		// (window.screenshot needs a main window this headless test has none of, so the panel's own
+		// grab() is the capture; the earlier round-1 shot in this style showed the rack widget.)
+		const QString proofDir = qEnvironmentVariable("ZENE_GUI_PROOF_DIR");
+		if (!proofDir.isEmpty())
+		{
+			f.panel.resize(1200, 300);
+			f.panel.show();
+			f.panel.activateWindow();
+			QCoreApplication::processEvents();
+			const QString path = proofDir + QStringLiteral("/devicepanel-parallel-after-undo.png");
+			const bool saved = f.panel.grab().save(path, "PNG");
+			qInfo() << "panel proof screenshot:" << path << "grab saved=" << saved;
+		}
 	}
 };
 

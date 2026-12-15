@@ -164,6 +164,33 @@ private slots:
 		QCOMPARE( rebuilt, original );
 	}
 
+	/*! QXmlStreamReader::characterOffset() counts UTF-16 units, not bytes. Non-ASCII
+	 *  text BEFORE <song> (a two-byte run and a four-byte, surrogate-pair emoji)
+	 *  shifts the two apart by dozens of positions, so locating the content start
+	 *  tag with the character offset as a byte index picked an earlier '<' and
+	 *  spliced the wrong bytes. The round trip must stay byte-identical. */
+	void nonAsciiBeforeTheContentElementDoesNotMisplaceTheSplice()
+	{
+		QByteArray original = twoSectionDocument();
+		const QByteArray creator = QStringLiteral(
+			"creator=\"%1 %2\"" ).arg( QString( 40, QChar( 0x00E9 ) ),
+			QString::fromUcs4( U"\U0001F3B5\U0001F3B5\U0001F3B5" ) ).toUtf8();
+		QVERIFY( original.contains( "creator=\"Zene Studio\"" ) );
+		original.replace( "creator=\"Zene Studio\"", creator );
+
+		std::vector<std::pair<QString, QByteArray>> derived;
+		QString error;
+		QVERIFY2( projectcontainer::deriveContainerEntries( original,
+			QString::fromLatin1( kContent ), &derived, &error ), qPrintable( error ) );
+		QCOMPARE( int( derived.size() ), 3 );
+		QCOMPARE( derived.at( 2 ).second, QByteArray( "<tempo-map v=\"1\"/>\n  " ) );
+
+		QByteArray rebuilt;
+		QVERIFY2( projectcontainer::reassembleContainerDocument( derived,
+			QString::fromLatin1( kContent ), &rebuilt, &error ), qPrintable( error ) );
+		QCOMPARE( rebuilt, original );
+	}
+
 	/*! THE round trip, and the guarantee it proves: RAW byte identity - the
 	 *  rebuilt document equals the original byte for byte, not merely in
 	 *  canonical form. Chosen deliberately (see deriveContainerEntries in
@@ -239,6 +266,36 @@ private slots:
 		QVERIFY( !projectcontainer::deriveContainerEntries( noIndex,
 			QString::fromLatin1( kContent ), &entries, &error ) );
 		QVERIFY( error.contains( QStringLiteral( "no <z:index>" ) ) );
+		QCOMPARE( int( entries.size() ), 1 );
+		QCOMPARE( entries.at( 0 ).first, QStringLiteral( "sentinel.xml" ) );
+		QCOMPARE( entries.at( 0 ).second, QByteArray( "untouched" ) );
+	}
+
+	/*! The same refusal when the document carries a `<z:index>` that is NOT
+	 *  this project's: a root that binds `z` to a foreign namespace leaves no
+	 *  index to derive entries from, and the rows a foreign element names are
+	 *  not sections this container may cut. Refused, destination untouched -
+	 *  never a container assembled from another vocabulary's claims. */
+	void derivingRefusesAnIndexBoundToAForeignNamespace()
+	{
+		QByteArray foreign =
+			"<?xml version=\"1.0\"?>\n"
+			"<lmms-project version=\"31\" type=\"song\" xmlns:z=\"urn:example:foreign\">\n"
+			"  <head/>\n"
+			"  <z:index>\n"
+			"    <z:section name=\"trackcontainer\" entry=\"trackcontainer.xml\" "
+			"v=\"31\" digest=\"sha256:x\"/>\n"
+			"  </z:index>\n"
+			"  <song>\n"
+			"    <trackcontainer/>\n"
+			"  </song>\n"
+			"</lmms-project>\n";
+
+		auto entries = sentinelEntries();
+		QString error;
+		QVERIFY( !projectcontainer::deriveContainerEntries( foreign,
+			QString::fromLatin1( kContent ), &entries, &error ) );
+		QVERIFY2( error.contains( QStringLiteral( "no <z:index>" ) ), qPrintable( error ) );
 		QCOMPARE( int( entries.size() ), 1 );
 		QCOMPARE( entries.at( 0 ).first, QStringLiteral( "sentinel.xml" ) );
 		QCOMPARE( entries.at( 0 ).second, QByteArray( "untouched" ) );
