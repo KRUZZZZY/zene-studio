@@ -160,6 +160,13 @@ void McuSurface::processInEvent(const MidiEvent& event, const TimePos&, f_cnt_t)
 	// is a realtime callback on some backends; the UI-thread timer drains it.
 	const mcu::Input input = mcu::decode(event);
 	if (input.kind == mcu::Kind::None) { return; }
+	// Fader touch is level state the feedback timer reads; store it here so a release lost to a
+	// full inbox cannot latch the strip touched forever (cluster new-p9-257-port). The queued copy
+	// is still applied harmlessly on the UI thread.
+	if (input.kind == mcu::Kind::FaderTouch && input.strip >= 0 && input.strip <= mcu::MasterStrip)
+	{
+		m_touched[static_cast<std::size_t>(input.strip)].store(input.pressed, std::memory_order_relaxed);
+	}
 	m_eventsIn.fetch_add(1, std::memory_order_relaxed);
 	// A burst past the queue's 256 entries is lost; it is counted so the state says so.
 	if (!m_inbox.push(input)) { m_eventsDropped.fetch_add(1, std::memory_order_relaxed); }
@@ -195,9 +202,11 @@ bool McuSurface::applyMix(const mcu::Input& input)
 		}
 		return true;
 	case mcu::Kind::FaderTouch:
+		// Level state: kept current on the MIDI thread (processInEvent), so a dropped release
+		// cannot latch it. This copy keeps a direct apply() current too.
 		if (input.strip >= 0 && input.strip <= mcu::MasterStrip)
 		{
-			m_touched[static_cast<std::size_t>(input.strip)] = input.pressed;
+			m_touched[static_cast<std::size_t>(input.strip)].store(input.pressed, std::memory_order_relaxed);
 		}
 		return true;
 	case mcu::Kind::VPot:
@@ -284,7 +293,7 @@ void McuSurface::sendStrip(int strip)
 	const int position = volume == nullptr ? 0
 		: mcu::faderPosition((volume->value() - volume->minValue()) / std::max(1e-6f, volume->maxValue() - volume->minValue()));
 	auto& sent = m_sentFader[static_cast<std::size_t>(strip)];
-	if (!m_touched[static_cast<std::size_t>(strip)] && position != sent)
+	if (!m_touched[static_cast<std::size_t>(strip)].load(std::memory_order_relaxed) && position != sent)
 	{
 		sent = position;
 		send(mcu::faderEvent(strip, position));
@@ -308,7 +317,7 @@ void McuSurface::sendFeedback()
 	const int position = mcu::faderPosition(static_cast<float>(master.value() - master.minValue())
 		/ std::max(1.f, static_cast<float>(master.maxValue() - master.minValue())));
 	auto& sent = m_sentFader[static_cast<std::size_t>(mcu::MasterStrip)];
-	if (!m_touched[static_cast<std::size_t>(mcu::MasterStrip)] && position != sent)
+	if (!m_touched[static_cast<std::size_t>(mcu::MasterStrip)].load(std::memory_order_relaxed) && position != sent)
 	{
 		sent = position;
 		send(mcu::faderEvent(mcu::MasterStrip, position));

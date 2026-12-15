@@ -252,6 +252,53 @@ private slots:
 		QTRY_VERIFY_WITH_TIMEOUT(eventsOut(m_surface) > moved, 2000);
 	}
 
+	//! Cluster new-p9-257-port: a touch release that meets a full inbox used to be lost, latching
+	//! the strip touched forever - the motor never sent that strip again. Touch is level state, so
+	//! it is stored on the MIDI thread itself, never queued. The overflow is forced by flooding
+	//! the inbox on this thread (no event loop runs inside the slot, so the 40 ms timer cannot
+	//! drain it - the same exactness settle() relies on) and the release is the event that falls
+	//! off the end.
+	void aDroppedFaderTouchReleaseDoesNotLatchMotorFeedback()
+	{
+		FloatModel* volume = trackVolumeModel(m_tracks.at(0));
+		QVERIFY(volume != nullptr);
+		const int sent = settle(m_surface);
+		QCOMPARE(settle(m_surface), sent);
+
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 104, 127));
+		settle(m_surface);
+		volume->setValue(volume->maxValue());
+		QCOMPARE(settle(m_surface), sent);
+
+		const int dropped0 = m_surface->state().value(QStringLiteral("events_dropped")).toInt();
+		for (int i = 0; i < 300; ++i) { m_surface->processInEvent(MidiEvent(MidiPitchBend, 1, 100 + i, 0)); }
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 104, 0));
+		settle(m_surface);
+		QVERIFY2(m_surface->state().value(QStringLiteral("events_dropped")).toInt() > dropped0,
+			"the flood did not overflow the inbox, so the release was never at risk");
+		const int afterFlood = settle(m_surface);
+
+		volume->setValue(volume->minValue());
+		QCOMPARE(settle(m_surface), afterFlood + 1);
+
+		// The master strip takes the same path (note 112, strip 8).
+		IntModel& master = m_song->masterVolumeModel();
+		const int masterSent = settle(m_surface);
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 112, 127));
+		settle(m_surface);
+		master.setValue(master.maxValue());
+		QCOMPARE(settle(m_surface), masterSent);
+		for (int i = 0; i < 300; ++i) { m_surface->processInEvent(MidiEvent(MidiPitchBend, 2, 100 + i, 0)); }
+		m_surface->processInEvent(MidiEvent(MidiNoteOn, 0, 112, 0));
+		settle(m_surface);
+		const int afterMasterFlood = settle(m_surface);
+		master.setValue(master.minValue());
+		QCOMPARE(settle(m_surface), afterMasterFlood + 1);
+
+		master.setValue(master.maxValue());  // leave the shared song where the next slot finds it
+		settle(m_surface);
+	}
+
 	void theMasterFaderAndTheLedsFollowTheSong()
 	{
 		QTRY_VERIFY_WITH_TIMEOUT(eventsOut(m_surface) > 0, 2000);

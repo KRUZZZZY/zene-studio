@@ -108,7 +108,12 @@ private:
 	QString m_input;
 	QString m_output;
 	int m_bank = 0;
-	std::array<bool, mcu::MasterStrip + 1> m_touched{};
+	//! Fader touch is level state, read by the feedback timer and written on the MIDI thread
+	//! (processInEvent stores it before the queue): a release that missed the queue - a burst
+	//! past its 256 entries - must not latch a strip touched forever. Atomic, so the MIDI thread
+	//! stores without a lock.
+	std::array<std::atomic<bool>, mcu::MasterStrip + 1> m_touched;
+
 	std::array<int, mcu::MasterStrip + 1> m_sentFader{};
 	QHash<int, bool> m_sentLeds;  //!< note -> lit, the LEDs last sent
 	QTimer m_feedback;
