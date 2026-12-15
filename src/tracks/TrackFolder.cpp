@@ -99,6 +99,28 @@ std::vector<TrackFolder::ChannelBinding> parseBindings( const QString & text )
 	return bindings;
 }
 
+/*! Reads a folder's own mixer channel out of its element, or -1 when `mixch`
+ *  names no channel a folder could own.
+ *
+ *  `mixch` is an INDEX READ FROM A FILE, and channel 0 is the MASTER:
+ *  Mixer::createChannel() numbers from 1, so a folder's own summing strip is
+ *  never 0. An unchecked toInt() answers 0 for "bad" (and for a value that
+ *  does not fit an int), which is a REAL channel - the folder then owned the
+ *  master, saved that index back, and could never be given a strip of its own
+ *  because enableRouting() only creates one while m_mixerChannel < 0. A value
+ *  that does not fully convert, or is not positive, is read as "no channel",
+ *  the state channelDeleted() leaves a routing folder in. The upper bound stays
+ *  a use-time check (~TrackFolder, releaseRouting): the mixer may not have
+ *  loaded its channels when the track is read.
+ */
+int parseFolderChannel( const QDomElement & element )
+{
+	if( !element.hasAttribute( QStringLiteral("mixch") ) ) { return -1; }
+	bool ok = false;
+	const int channel = element.attribute( QStringLiteral("mixch") ).toInt( &ok );
+	return ok && channel > 0 ? channel : -1;
+}
+
 /*! Appends what an ancestor routing folder routes for \a track: the track itself,
  *  or - for a folder - its members, recursively. A routing folder contributes
  *  nothing (it owns its subtree), and a folder with no members is read no further:
@@ -694,8 +716,7 @@ void TrackFolder::loadTrackSpecificSettings( const QDomElement & element )
 		? Mode::Routing : Mode::Group;
 	m_collapsed = element.attribute( QStringLiteral("collapsed") ).toInt() != 0;
 	m_pinned = element.attribute( QStringLiteral("pinned") ).toInt() != 0;
-	m_mixerChannel = element.hasAttribute( QStringLiteral("mixch") )
-		? element.attribute( QStringLiteral("mixch") ).toInt() : -1;
+	m_mixerChannel = parseFolderChannel( element );
 	m_savedChildChannels = element.hasAttribute( QStringLiteral("prevch") )
 		? parseBindings( element.attribute( QStringLiteral("prevch") ) )
 		: std::vector<ChannelBinding>();
