@@ -2258,6 +2258,9 @@ IF(ZENE_HAVE_COLLAB)
 	LIST(APPEND LMMS_TESTS
 		src/core/CollabPolicyTest.cpp
 		src/core/CollabTransportTest.cpp
+		# cluster new-p8-290-port: a registry command between an untracked GUI edit and the journal poll must not hide
+		# that edit from the peers. Engine-backed: it needs the real session, registry, engine and journal.
+		src/core/CollabUntrackedEditTest.cpp
 		src/core/PortMappingCodecTest.cpp
 		src/core/PortMappingOrchestratorTest.cpp
 		src/core/UpnpMapperFakeRouterTest.cpp
@@ -2960,6 +2963,11 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# a host Abseil is selected. Same include root as the sfizz white-box tests above.
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/abseil-cpp)
+	endif()
+	if(LMMS_TEST_NAME STREQUAL "CollabUntrackedEditTest")
+		# cluster new-p8-290-port: the seam this regression reads (CollabSession::pendingResyncReasonForTest) exists
+		# only in a test build, the same way lmmsobjs itself gets LMMS_TESTING when BUILD_TESTING is on.
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE LMMS_TESTING)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "ReverbSCBaseTest")
 		target_sources(${LMMS_TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/plugins/ReverbSC/base.c)

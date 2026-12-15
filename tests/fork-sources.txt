@@ -830,6 +830,8 @@ src/wasm/WasmSandboxModules.cpp
 tests/src/core/ArrangeToolsTestParts1.h
 tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
+# cluster new-p8-290-port: a registry command between an untracked GUI edit and the journal poll must not hide that edit.
+tests/src/core/CollabUntrackedEditTest.cpp
 tests/src/core/CompSlipNonFiniteScaleTest.cpp
 tests/src/core/ControlAutomationScriptTestParts1.h
 tests/src/core/ControlAutomationScriptTestParts2.h
