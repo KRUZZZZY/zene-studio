@@ -290,6 +290,25 @@ numbering restarted for this round):
   guarded > 0, out-of-range pattern index skipped, missing number publishes
   nothing); projects with no nested/sample pattern clips pay only the extra
   track type tests. The 25-test Automation family passes (test-6).
+- **Sibling commands (submit-check ASK).** The only consumers of
+  `sampleAccurate()`/`rampCanServe` are `clipPublishesRamp`
+  (`src/core/Song.cpp:1747`), `rampCanServe` itself and its three callers in
+  `ControlCommandsAutomationRamp.cpp` (`ramp_get`'s mode, its
+  `sample_accurate_count`, `ramp_set`'s before-state) — verified by searching
+  `sampleAccurate()` across the tree this session. Of the listed siblings,
+  `automation.ramp_get` and `automation.ramp_set` are the two in the changed
+  file and are consistent by construction (one shared predicate, rewritten
+  test above); `automation.add_point`, `add_trim`, `clear`, `draw_shape`,
+  `move_point` (curve edits), `get_state`, `last_touched` (reads),
+  `lane_add`, `lanes_set_collapsed` (lane structure), `editor_mode`,
+  `mode_set`, `record_mode_set` (mode/record state) and
+  `latency_compensation` (the snapshot gate inside `clipPublishesRamp`,
+  unchanged) live in the other automation command files, read neither
+  predicate, and are unaffected — a point written by `add_point` onto a
+  pattern clip simply renders through the same `writeBlockRamp` as any
+  clip's, which is the intended contract. Their tests are in the passing
+  25-test Automation family (test-6) and `ControlAutomationScriptTest` /
+  `ControlAutomationModesTest` (test-7-control.log).
 - **Realtime.** The added walks iterate existing vectors by reference, take
   each publishing clip's existing try-lock once, and copy the fixed-capacity
   ramp — no allocation, free, lock-wait or log on the audio thread.
