@@ -36,6 +36,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QMenuBar>
@@ -105,6 +106,32 @@ std::vector<int> positionsOf(const MidiClip* clip)
 	std::vector<int> out;
 	for (const Note* note : clip->notes()) { out.push_back(note->pos().getTicks()); }
 	return out;
+}
+
+bool allDisabled(QMenu* menu)
+{
+	for (QAction* action : menu->actions())
+	{
+		if (action->isEnabled()) { return false; }
+		if (action->menu() != nullptr && !allDisabled(action->menu())) { return false; }
+	}
+	return true;
+}
+
+void saveGrooveEvidence(QMenu* menu, QWidget* host)
+{
+	const QString path = qEnvironmentVariable("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || menu == nullptr || host == nullptr) { return; }
+	menu->popup(host->mapToGlobal(QPoint(10, 10)));
+	QCoreApplication::processEvents();
+	if (!menu->isVisible()) { return; }
+	QImage image(menu->size(), QImage::Format_ARGB32_Premultiplied);
+	image.fill(Qt::transparent);
+	QPainter painter(&image);
+	menu->render(&painter);
+	painter.end();
+	image.save(path, "PNG");
+	menu->close();
 }
 
 /*! What the floating messages over the main window say - one label's text per line.
@@ -282,6 +309,74 @@ private slots:
 		const QPoint got = notice->pos();
 		notice->close();
 		QCOMPARE(got, expected);
+	}
+
+	void staysUsableAfterAClipBecomesAvailable()
+	{
+		// new-p15-72: the menu is built while no clip is open. It must stay
+		// openable (enabled) with its actions disabled, never self-locked.
+		const MidiClip* current = nullptr;
+		QWidget* host = getGUI()->mainWindow();
+		QMenu* menu = makeGrooveMenu([&current] { return current; }, [] { return 12; }, host);
+		QVERIFY2(menu->isEnabled(), "Groove menu is disabled while no clip is open");
+		QVERIFY2(menu->menuAction()->isEnabled(), "Groove menuAction is disabled while no clip is open");
+		QVERIFY2(!menu->actions().isEmpty(), "Groove menu is empty while no clip is open");
+		QVERIFY2(allDisabled(menu), "a Groove action is enabled while no clip is open");
+		// Drive the real widget: open it with the mouse, keep the picture for
+		// the run, then close it. Opening runs populate() via aboutToShow.
+		menu->popup(host->mapToGlobal(QPoint(10, 10)));
+		QCoreApplication::processEvents();  // queued open; populate() may run
+		if (menu->isVisible())
+		{
+			saveGrooveEvidence(menu, host);
+		}
+		if (menu->isVisible()) { menu->close(); }
+		// Triggering the open menu already ran populate() on aboutToShow.
+		QVERIFY2(menu->isEnabled(), "Groove menu was disabled by opening it with no clip");
+
+		// A clip appears later: the same menu must repopulate.
+		MidiClip* real = clipWith({0, 12, 24});
+		current = real;
+		emit menu->aboutToShow();
+		QAction* extract = named(menu, QMenu::tr("Extract groove from this clip..."));
+		QVERIFY2(extract != nullptr, "Extract groove is missing after a clip became available");
+		QVERIFY2(extract->isEnabled(), "Extract groove is disabled with a clip available");
+		QCOMPARE(extract->data().toString(), QStringLiteral("groove.extract"));
+		QAction* quantize = named(menu, QMenu::tr("Quantize with strength..."));
+		QVERIFY2(quantize != nullptr && quantize->isEnabled(), "Quantize is missing or disabled with a clip");
+		QCOMPARE(quantize->data().toString(), QStringLiteral("groove.quantize"));
+		delete menu;
+	}
+	void triggerWithNoClipDoesNothing()
+	{
+		// new-p15-72: actions built while a clip exists, triggered after the
+		// clip goes away, must no-op silently (no prompt, no refusal float).
+		MidiClip* real = clipWith({0, 12, 24});
+		const MidiClip* current = real;
+		setGroovePrompts({[] { return std::optional<QString>(QStringLiteral("Nope")); },
+			[](const QString&) { return std::optional<double>(100.0); }});
+		QMenu* menu = makeGrooveMenu([&current] { return current; }, [] { return 12; }, getGUI()->mainWindow());
+		for (TextFloat* old : getGUI()->mainWindow()->findChildren<TextFloat*>()) { delete old; }
+		QAction* extract = named(menu, QMenu::tr("Extract groove from this clip..."));
+		QVERIFY(extract != nullptr);
+		const QJsonArray poolBefore = ControlRegistry::instance()->invoke(QStringLiteral("groove.list"), QJsonObject{})
+			.result.value(QStringLiteral("templates")).toArray();
+		// Flush queued start-up work first (it can float a notice on the first
+		// event pass), clear it, then the trigger must add nothing.
+		QCoreApplication::processEvents();
+		for (TextFloat* old : getGUI()->mainWindow()->findChildren<TextFloat*>()) { delete old; }
+		QCoreApplication::processEvents();
+		QVERIFY2(getGUI()->mainWindow()->findChildren<TextFloat*>().isEmpty(),
+			qPrintable(QStringLiteral("floats already exist before the trigger: %1").arg(messagesShown())));
+		current = nullptr;
+		extract->trigger();
+		QCoreApplication::processEvents();
+		QVERIFY2(getGUI()->mainWindow()->findChildren<TextFloat*>().isEmpty(),
+			qPrintable(QStringLiteral("triggering an action with no clip showed this: %1").arg(messagesShown())));
+		const QJsonArray poolAfter = ControlRegistry::instance()->invoke(QStringLiteral("groove.list"), QJsonObject{})
+			.result.value(QStringLiteral("templates")).toArray();
+		QCOMPARE(poolAfter.size(), poolBefore.size());
+		delete menu;
 	}
 
 	void aRefusedCommandIsShownToTheUser()
