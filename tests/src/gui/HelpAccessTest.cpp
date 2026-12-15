@@ -51,6 +51,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QToolTip>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -775,6 +776,18 @@ private slots:
 		QVERIFY2(list != nullptr && list->count() > 0, "the Undo History list is empty after the zoom change");
 		QVERIFY2(list->item(0)->toolTip().contains(QStringLiteral("previous appearance")),
 			qPrintable(list->item(0)->toolTip()));
+		if (!qEnvironmentVariableIsEmpty("QWEN_CAPTURE_DIR"))
+		{
+			const QPoint pos = list->visualItemRect(list->item(0)).center();
+			QToolTip::showText(list->viewport()->mapToGlobal(pos), list->item(0)->toolTip(), list->viewport());
+			QWidget* tooltip = nullptr;
+			for (QWidget* widget : QApplication::topLevelWidgets())
+			{
+				if (widget->isVisible() && widget->windowType() == Qt::ToolTip) { tooltip = widget; }
+			}
+			QVERIFY2(tooltip != nullptr, "the Appearance row tooltip did not open");
+			QVERIFY(tooltip->grab().save(m_captureDir + QStringLiteral("/appearance-tooltip.png"), "PNG"));
+		}
 		QVERIFY2(capture(*panel, QStringLiteral("appearance-zoom-150.png"), true),
 			"the post-change Undo History screenshot was not written");
 		panel->close();
