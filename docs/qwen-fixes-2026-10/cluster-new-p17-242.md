@@ -80,7 +80,37 @@ injected by the probe at the exact count. No `QSKIP`/`QEXPECT_FAIL`.
 
 ## Self-check
 
-Filled after running `submit_check.py new-p17-242` (see below); every item answered with evidence from the logs cited above.
+Answers to the five ASK items from `submit_check.py new-p17-242` (RESULT: PASS; exit 0).
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  Yes. With the final-counts hunks reverted (seam kept): rebuild EXIT 0 (`build-red3.log`),
+  `ctest -R BrowserIndexCancelTest` EXIT 8 (`test-red3.log`) — `cancelledScanReportsFinalCounts`
+  FAIL (`scanned` Actual 0 vs Expected 37) and `failedSaveReportsFinalCounts` FAIL (Actual 0 vs
+  Expected 5). With the fix: `ctest -R BrowserIndex` EXIT 0 (`test-green3.log`), 4/4 passed. The
+  full-patch revert (`git apply -R fix.patch`, EXIT 0) fails to compile the test (EXIT 2,
+  `build-red2.log`) because the test uses the new seam — recorded above rather than passed off
+  as the runtime RED.
+- **Deterministic: no wall-clock timing, sleeps or races.** Yes. The test drives the
+  synchronous `scanNow()` and injects cancellation at an exact file count through the new
+  `LMMS_TESTING` scan-progress probe (`setScanProgressProbeForTesting`): the probe calls
+  `BrowserIndex::cancel()` when the walk reaches scanned == 37, on the scan thread itself.
+  No sleeps, no `QTest::qWait`, no worker thread timing; the only filesystem inputs are files
+  the test writes itself into `QTemporaryDir`s.
+- **Fix at the cause and complete: every caller and sibling checked.** The cause was the two
+  early-return branches in `BrowserIndex::scan()` not copying the walk's final counts; both
+  (cancelled and failed-save) now do, verified by the two failing cases. Both callers of
+  `scan()` (`start()` worker and `scanNow()`) go through the one function; the successful
+  branch already published the full status and is untouched; `reportScanEnd` and
+  `browser.index_status` read the corrected `status()`. The sibling suites
+  (`BrowserIndexLoadTest`, `BrowserIndexStoreWriteTest`, `BrowserIndexErrorViewTest`) pass
+  unchanged in the family run (EXIT 0).
+- **No collateral damage.** The store JSON on success is byte-identical (failure branches
+  still never write or publish), so old projects and saved indexes load as before; no new
+  limit or check was added, so no caller can be newly refused. `entries` derivation in
+  `status()` and the per-scan zeroing in `claim()` are untouched. No control commands were
+  added (the canary is unmoved) and nothing runs on the audio thread.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED (first
+  line of this report). The pre-fix code is cited in "Verdict and evidence" above.
 
 ## Other findings
 
