@@ -312,13 +312,22 @@ ControlResult handleEnable(const QJsonObject& args)
  */
 ControlResult handleDisable()
 {
-	if (!crashreporter::isInstalled())
+	// The gate is the KERNEL's predicate, not the install flag (cluster
+	// new-p10-31-port): handlersArmed() reads the dispositions, so when the
+	// flag says installed but someone replaced our handler the kernel says
+	// disarmed - and there is nothing to disarm. Gating on the flag alone ran
+	// uninstall(), cleared the flag and recorded a crash.enable inverse that
+	// re-arms a reporter the pre-state said was never armed. This is the same
+	// predicate handleEnable() refuses "already armed" on.
+	if (!crashreporter::handlersArmed())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("%1: the crash reporter is not armed in this instance, so there is nothing to "
+			QStringLiteral("%1: the crash reporter is not armed in this instance (the kernel's "
+				"dispositions do not name the crash handler; installed flag %2), so there is nothing to "
 				"disarm and nothing was changed. main() arms it on POSIX before the control socket "
 				"exists; on Windows the module is a documented no-op (include/CrashReporter.h) and never "
-				"arms. crash.list_reports reports both states").arg(DisableName));
+				"arms. crash.list_reports reports both states")
+				.arg(DisableName, crashreporter::isInstalled() ? QStringLiteral("set") : QStringLiteral("clear")));
 	}
 
 	const std::string directory = crashreporter::reportDirectory();
