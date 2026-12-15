@@ -183,3 +183,16 @@ complexity "no new item in your files", file-length "no new item in your files" 
   undo step; a successful map/unmap still records exactly one action step as before.
 - **Commands snapshot.** No command added, removed or redescribed; `ids_sha256` unmoved
   (`snapshot-1.log` EXIT 0).
+- **Sibling commands named by the submit check.** `controller.map` / `controller.unmap` are the
+  only commands registered in the changed file (`registerControllerMapCommands`,
+  `ControlCommandsControllerMap.cpp:232` now) and both go through the fixed `parameterOf()`.
+  `controller.surface_state` takes no arguments (`ControlCommandsController.cpp:291`);
+  `controller.soft_takeover` takes a single `control` name plus a numeric `target` takeover
+  point (`ControlCommandsController.cpp:403-407`) - no track form exists there to conflict;
+  `controller.feedback` likewise takes only `control`/`enabled`
+  (`ControlCommandsController.cpp:503-515`). `controller.script_start` / `script_state` /
+  `script_stop` take a script `name`/`path`/ports (`src/core/ControlCommandsControllerScripts.cpp:117-130`).
+  `controller.template_save` / `template_list` / `template_apply` / `template_delete` take a
+  template `name` (`ControlCommandsControllerTemplates.cpp:326-332` registers the four; apply
+  resolves stored binding names internally, `ControlCommandsControllerTemplates.cpp:88`). None
+  of these reads a `track` + `target` pair, so none is affected by or inconsistent with the fix.
