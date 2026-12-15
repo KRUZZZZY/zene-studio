@@ -163,13 +163,22 @@ bool readSourceFields(const QDomElement& element, ModulatorSource* source)
 	return true;
 }
 
+//! The step-value tokens of @a text. An empty token keeps its slot (it reads
+//! as 0 through boundedValue), so it cannot pull every later step one earlier;
+//! an empty attribute still means no steps at all, as it always did.
+QStringList stepTokens(const QString& text)
+{
+	if (text.isEmpty()) { return {}; }
+	return text.split(QLatin1Char(','), Qt::KeepEmptyParts);
+}
+
 ModulatorSource readSource(const QDomElement& element)
 {
 	ModulatorSource source;
 	modulationShapeFromName(element.attribute(QStringLiteral("shape"), QStringLiteral("sine")),
 		&source.shape);
 	source.rateHz = static_cast<float>(element.attribute(QStringLiteral("rate")).toDouble());
-	const QStringList values = element.attribute(QStringLiteral("steps")).split(QLatin1Char(','), Qt::SkipEmptyParts);
+	const QStringList values = stepTokens(element.attribute(QStringLiteral("steps")));
 	source.stepCount = static_cast<int>(std::min<qsizetype>(values.size(), ModulatorSource::MaxSteps));
 	for (int i = 0; i < source.stepCount; ++i) { source.steps[static_cast<std::size_t>(i)] = boundedValue(values[i], -1.f, 0.f); }
 	return source;
