@@ -70,7 +70,8 @@ constexpr std::uint64_t kChannelMask = 0xFFull << kChannelShift;
 constexpr unsigned kControllerShift = 10;
 constexpr std::uint64_t kControllerMask = 0xFFFFull << kControllerShift;
 constexpr std::uint64_t kPayloadMask = kChannelMask | kControllerMask;
-constexpr std::uint64_t kGenerationUnit = 1ull << 32;
+constexpr unsigned kGenerationShift = 32;
+constexpr std::uint64_t kGenerationUnit = 1ull << kGenerationShift;
 // The ranges a MIDI message can carry, not the width of the payload fields above: a zero-based
 // channel is 0..15 (MidiPort stores it 1-based, where 0 means "any channel") and a controller
 // number is 0..127. A wider guard would turn -1 into "any channel" and clamp 16 onto another
@@ -275,8 +276,17 @@ bool MidiLearn::handleMidiEvent(const MidiEvent& event)
 	{
 		// Already where the model lives - build the binding now. Nothing is
 		// deferred, so a caller on the GUI thread keeps the immediate semantics
-		// it has always had.
+		// it has always had. But the binding is built only if the word is
+		// still exactly the state the checks above read: a MIDI input thread
+		// that claimed first changed it (pending/armed/payload, same
+		// generation - that claim wins and is applied later), and every
+		// GUI-side learn change since the checks moved the generation. Either
+		// mismatch means this control-change is stale for the current learn.
 		invokeProbe(ProbeStage::BeforeImmediateBind);
+		if (m_slot.load(std::memory_order_acquire) != seen)
+		{
+			return false;
+		}
 		return bindFocusedControl(channel, controllerNum);
 	}
 
@@ -310,6 +320,16 @@ bool MidiLearn::applyPendingBinding()
 	const int channel = static_cast<int>((state & kChannelMask) >> kChannelShift);
 	const int controllerNum = static_cast<int>((state & kControllerMask) >> kControllerShift);
 	invokeProbe(ProbeStage::BeforeApplyBind);
+	// The claim above took the pending slot, but binding is built only if the
+	// learn state is still the one the claim was made under: every GUI-side
+	// change (arm, disarm, focus, cancel) moves the generation, so a mismatch
+	// means this request belongs to a learn that has since ended and must not
+	// bind whatever control is focused now. The slot is already claimed, so
+	// dropping it here leaves nothing waiting.
+	if ((m_slot.load(std::memory_order_acquire) >> kGenerationShift) != (state >> kGenerationShift))
+	{
+		return false;
+	}
 	return bindFocusedControl(channel, controllerNum);
 }
 
