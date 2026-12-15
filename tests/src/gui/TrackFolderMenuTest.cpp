@@ -48,8 +48,10 @@
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "MainWindow.h"
+#include "PatternStore.h"
 #include "Song.h"
 #include "SongEditor.h"
+#include "TrackContainer.h"
 #include "TrackFolder.h"
 #include "TrackFolderMenu.h"
 #include "TrackGrip.h"
@@ -157,6 +159,44 @@ void saveShot(const char* name)
 	if (dir.isEmpty()) { return; }
 	QCoreApplication::processEvents(); // the row moves' queued re-layout, so the picture shows the rows where they are
 	getGUI()->mainWindow()->grab().save(dir + QLatin1Char('/') + QLatin1String(name));
+}
+
+//! new-p17-195: the product's own window.screenshot of the visible Move-to popup, when
+//! ZENE_MOVE_TO_FOLDER_SHOT names a path; falls back to the popup's own grab() offscreen.
+QMenu* moveToSubmenuOf(QMenu* menu)
+{
+	for (QAction* action : menu->actions())
+	{
+		if (action->text() == QObject::tr("Move to folder") && action->menu() != nullptr)
+		{
+			return action->menu();
+		}
+		if (action->menu() != nullptr)
+		{
+			if (QMenu* inner = moveToSubmenuOf(action->menu())) { return inner; }
+		}
+	}
+	return nullptr;
+}
+
+void saveMoveToShot(QMenu* moveTo, const QString& path)
+{
+	if (path.isEmpty() || moveTo == nullptr) { return; }
+	QCoreApplication::processEvents();
+	moveTo->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == moveTo)
+	{
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QFileInfo::exists(path)) { return; }
+		qWarning() << "window.screenshot refused:" << taken.errorMessage << "- falling back to grab()";
+	}
+	else
+	{
+		qInfo() << "offscreen: popup is not the active window, capturing its own grab()";
+	}
+	moveTo->grab().save(path, "PNG");
 }
 
 } // namespace
@@ -297,6 +337,54 @@ private slots:
 		dragGripOnto(viewOf(rows.track), viewOf(rows.folder), 0.1);
 		QVERIFY(rows.track->parentFolder() == nullptr);
 		QVERIFY(rowOf(rows.track) < rowOf(rows.folder));
+	}
+
+	//! new-p17-195: "Move to folder" lists only the folders of the track's own container.
+	//! A pattern-store track must see the pattern-store folder and not the song folder;
+	//! a song track must see the song folder and not the pattern-store folder. The refused
+	//! cross-container join (TrackFolder::canHold) is what the menu must not offer.
+	//! The pattern folder is made last, by direct construction: Track::create's post-step
+	//! creates clips for existing patterns, and a folder's clip is null (a separate defect),
+	//! so the factory path would crash before the menu is even built.
+	void moveToFolderListsOnlyTheTracksOwnContainerFolders()
+	{
+		TrackContainer* song = Engine::getSong();
+		TrackContainer* store = Engine::patternStore();
+		QVERIFY(song != nullptr && store != nullptr);
+		Track* patternTrack = Track::create(Track::Type::Instrument, store);
+		auto* songFolder = dynamic_cast<TrackFolder*>(Track::create(Track::Type::Folder, song));
+		Track* songTrack = Track::create(Track::Type::Sample, song);
+		TrackFolder* storeFolder = new TrackFolder(store);
+		QVERIFY(songFolder != nullptr && patternTrack != nullptr && songTrack != nullptr);
+		songFolder->setName(QStringLiteral("SongFolderHere"));
+		storeFolder->setName(QStringLiteral("PatternFolderHere"));
+		QCoreApplication::processEvents();
+
+		QMenu patternMenu;
+		addTrackFolderMenu(&patternMenu, patternTrack);
+		QVERIFY2(actionIn(&patternMenu, QStringLiteral("PatternFolderHere")) != nullptr,
+			"the pattern track's Move to folder omits the pattern-store folder");
+		QVERIFY2(actionIn(&patternMenu, QStringLiteral("SongFolderHere")) == nullptr,
+			"the pattern track's Move to folder lists a song folder it cannot join");
+
+		QMenu songMenu;
+		addTrackFolderMenu(&songMenu, songTrack);
+		QVERIFY2(actionIn(&songMenu, QStringLiteral("SongFolderHere")) != nullptr,
+			"the song track's Move to folder omits the song folder");
+		QVERIFY2(actionIn(&songMenu, QStringLiteral("PatternFolderHere")) == nullptr,
+			"the song track's Move to folder lists a pattern-store folder it cannot join");
+
+		// Drive the song track's real menu item: it joins its own container's folder.
+		QAction* into = actionIn(&songMenu, QStringLiteral("SongFolderHere"));
+		into->trigger();
+		QCOMPARE(songTrack->parentFolder(), songFolder);
+
+		QMenu* moveTo = moveToSubmenuOf(&patternMenu);
+		QVERIFY(moveTo != nullptr);
+		moveTo->popup(QPoint(10, 10));
+		QCoreApplication::processEvents();
+		saveMoveToShot(moveTo, qEnvironmentVariable("ZENE_MOVE_TO_FOLDER_SHOT"));
+		moveTo->close();
 	}
 
 	void aFolderIsMadeFilledAndCollapsedFromTheInterface()
