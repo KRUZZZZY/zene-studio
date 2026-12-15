@@ -388,22 +388,14 @@ private slots:
 		const std::vector<std::int32_t> on24 = readWavS32(on);
 		QCOMPARE(off24.size(), signal.size() * 2);
 		QCOMPARE(on24.size(), off24.size());
-		std::size_t differing = 0;
-		int maxDelta = 0;
-		for (std::size_t i = 0; i < off24.size(); ++i)
-		{
-			if (off24[i] != on24[i]) { ++differing; }
-			maxDelta = std::max(maxDelta,
-				std::abs(static_cast<int>(on24[i]) - static_cast<int>(off24[i])));
-		}
-		evidence("24-bit samples differing from undithered (sf_read_int)",
-			static_cast<double>(differing));
+		std::size_t differing = 0; int maxDelta = 0;
+		for (std::size_t i = 0; i < off24.size(); ++i) { if (off24[i] != on24[i]) { ++differing; } maxDelta = std::max(maxDelta, std::abs(static_cast<int>(on24[i]) - static_cast<int>(off24[i]))); }
+		evidence("24-bit samples differing from undithered (sf_read_int)", static_cast<double>(differing));
 		evidence("24-bit max |delta| (1 LSB24 = 256 here)", static_cast<double>(maxDelta));
 		QVERIFY2(differing > 0, "the 24-bit WAV path ignored the dither");
 		// The TPDF offset is bounded by 1 LSB at 24-bit, so the quantised
 		// value can move by at most a couple of counts at that depth.
-		QVERIFY2(maxDelta <= 512, qPrintable(QStringLiteral(
-			"24-bit dither moved a sample by %1 (more than 2 LSB24)").arg(maxDelta)));
+		QVERIFY2(maxDelta <= 512, qPrintable(QStringLiteral("24-bit dither moved a sample by %1 (more than 2 LSB24)").arg(maxDelta)));
 
 		const std::vector<float> fOff = readWavFloat(writeWav(signal, false,
 			OutputSettings::BitDepth::Depth32Bit, "32off.wav"));
@@ -477,8 +469,7 @@ private slots:
 		// undithered render so the fallback equality below cannot pass
 		// vacuously on two undithered files.
 		const QByteArray off24 = readBytes(writeWavMode(signal, DitherMode::Off, depth24, "ns-off24.wav"));
-		QVERIFY2(!tpdf24.isEmpty() && tpdf24 != off24,
-			"the 24-bit TPDF render is the undithered render; the dither never reached the bytes");
+		QVERIFY2(!tpdf24.isEmpty() && tpdf24 != off24, "the 24-bit TPDF render is the undithered render; the dither never reached the bytes");
 		QVERIFY2(tpdf24 == shaped24, "a 24-bit noise-shaped render is not the 24-bit TPDF render");
 		ExportRenderSettings::reset();
 	}
@@ -707,10 +698,7 @@ private:
 
 	std::vector<std::int32_t> readWavS32(const QString& path, int* channelCount = nullptr)
 	{
-		return readInterleaved<std::int32_t>(path, channelCount,
-			[](SNDFILE* file, std::int32_t* data, sf_count_t items) {
-				return sf_read_int(file, data, items);
-			});
+		return readInterleaved<std::int32_t>(path, channelCount, [](SNDFILE* file, std::int32_t* data, sf_count_t items) { return sf_read_int(file, data, items); });
 	}
 
 	std::vector<float> readWavFloat(const QString& path, int* channelCount = nullptr)

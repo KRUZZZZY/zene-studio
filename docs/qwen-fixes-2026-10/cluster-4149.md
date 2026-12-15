@@ -24,13 +24,13 @@ Evidence
   Read as ints (`sf_read_int`): 688 of 2048 samples differ, max |delta| 256
   (= exactly 1 LSB24 in the left-justified int domain).
 - Fix: `tests/src/core/ExportWavDitherTest.cpp:380` now reads both 24-bit files
-  with the new `readWavS32` helper (`:708`, `sf_read_int`), asserts the sizes,
+  with the new `readWavS32` helper (`:699`, `sf_read_int`), asserts the sizes,
   requires `differing > 0` and `maxDelta <= 512` (2 LSB24), and logs both via
   `evidence(...)`. The 32-bit-float half of the test is unchanged.
 - Sibling checked and strengthened: `noiseShapedIsReproducibleDistinctAndFallsBackAt24Bit`
-  (`:458`) already compared 24-bit renders as raw bytes, but its TPDF-vs-shaped
+  (`:450`) already compared 24-bit renders as raw bytes, but its TPDF-vs-shaped
   equality could pass vacuously on two undithered files; it now also requires
-  the 24-bit TPDF bytes to differ from an undithered 24-bit render (`:476-480`).
+  the 24-bit TPDF bytes to differ from an undithered 24-bit render (`:468-472`).
   Other `readWavS16` uses are at native 16-bit depth (16-bit WAV/FLAC tests) and
   `SurroundExportTest` checks header bits only, so no other site has this masking.
 
@@ -59,6 +59,13 @@ Commands and EXIT codes (logs in .../runs/4149.r1/logs/)
   `ctest -R ExportWavDitherTest --output-on-failure` EXIT=0 (test-7-final-green.log).
 - `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS
   (feature-check-1.log; re-run by submit_check).
+- First committed version failed file-length (509 code lines, feature-check-2.log
+  EXIT=1): the additions pushed this already-large test file over the 500-code-line
+  ratchet. Compacted the new statements (no logic change, baseline untouched):
+  `bash tests/file-length-gate.sh --check` EXIT=0 (filelength-1.log),
+  rebuild EXIT=0 (build-8-compact.log), `ctest -R ExportWavDitherTest` EXIT=0
+  (test-8-compact-green.log), and feature_check re-run EXIT=0 PASS
+  (feature-check-3.log).
 
 Note on RED semantics: this finding is a defect in the test, not in product code,
 so there is no product hunk to revert. The regression proof is therefore the
