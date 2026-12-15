@@ -8,192 +8,171 @@ Before any fix, every sample-rate change on the control thread built a new
 prepared-voice pool and kept the old one in `m_pools` for the whole life of
 the instrument, with nothing ever pruning it:
 
-- `plugins/Stk/Mallets/Mallets.h:249` (before) -
-  `std::vector<std::unique_ptr<MalletsVoicePool>> m_pools;` owns the current
-  pool and every retired pool.
-- `plugins/Stk/Mallets/Mallets.cpp:284-291` (before) - the
-  `AudioEngine::sampleRateChanged` lambda did `m_pools.push_back(...)` and
-  published the new pool; no erase/prune path existed anywhere.
-- The p21-233 report listed this as pre-existing lifetime design: "m_pools
-  (and m_retiredPools before it) is never pruned while the instrument lives"
-  (docs/qwen-fixes-2026-10/cluster-new-p21-233.md:150-152).
+- `plugins/Stk/Mallets/Mallets.h:249` (before) - `std::vector<std::unique_ptr<MalletsVoicePool>> m_pools;` owned the current pool and every retired pool.
+- `plugins/Stk/Mallets/Mallets.cpp:284-291` (before) - the `AudioEngine::sampleRateChanged` lambda did `m_pools.push_back(...)` and published the new pool; no erase/prune path existed anywhere.
+- Each pool owns 128 prepared STK voices (`MALLETS_VOICE_LIMIT`, `plugins/Stk/Mallets/Mallets.cpp:85`), so repeated device/sample-rate changes accumulated that footprint without bound.
 
-Each pool owns 128 prepared STK voices (MALLETS_VOICE_LIMIT,
-`plugins/Stk/Mallets/Mallets.cpp:85`), so repeated device/sample-rate
-changes accumulated that footprint without bound. The sibling FreeBoy
-instrument reclaims retired pools (cluster new-p15-69,
-`plugins/FreeBoy/FreeBoy.cpp:164-171`).
+Round 2 pruned only from the sample-rate-change slot and from a queued
+`QMetaObject::invokeMethod` posted by `deleteNotePluginData()`. Review sent
+it back because a pool that went idle after reconfiguration stayed allocated
+until another rate change, and because posting a queued invoke on the render
+owner is not a lock-free release path.
 
-Round 1 pruned only at the next sample-rate change; review correctly sent
-that back: a pool that goes idle after reconfiguration stayed allocated
-until another change. Round 2 (this commit) adds release-triggered
-reclamation, below.
+## Fix (at the cause, round 3 checkpoint design)
 
-## Fix (at the cause)
+All pool freeing remains on the control thread; the render owner only writes
+one lock-free atomic flag:
 
-All freeing stays on the control thread; the render thread only touches
-lock-free atomics and posts one queued call:
+- `plugins/Stk/Mallets/Mallets.cpp:330-341` - the constructor creates an
+  instrument-owned control-thread `QTimer` named
+  `malletsRetiredPoolReclaimTimer` (`Qt::VeryCoarseTimer`, 1000 ms, the
+  GranularPitchShifter reclaim pattern), starts it, and connects `timeout` to
+  `reclaimRetiredPoolsIfPending()`. The timer is parented to `this`, so it
+  lives on the instrument's thread and dies with the instrument.
+- `plugins/Stk/Mallets/Mallets.cpp:777-789` - `deleteNotePluginData()` releases
+  the slot and voice budget, then only
+  `m_prunePending.store(true, memory_order_release)`. There is no queued
+  `QMetaObject` invocation, allocation, free, lock or logging on this path.
+- `plugins/Stk/Mallets/Mallets.cpp:396-403` -
+  `reclaimRetiredPoolsIfPending()` returns unless the pending flag is set,
+  otherwise runs `pruneRetiredPools()`.
+- `plugins/Stk/Mallets/Mallets.cpp:375-391` - `pruneRetiredPools()` (control
+  thread only) checks `activeMalletsVoicePoolReaders`. If a render reader is
+  in the load-and-claim window it stores/keeps `m_prunePending` true and
+  returns, so a later timer tick retries instead of deferring indefinitely.
+  Otherwise it clears the flag with `exchange(false, acq_rel)` before scanning
+  so a racing release either synchronizes-with the exchange or leaves the
+  flag set for the next tick, then erases every pool that is not the
+  published current pool and has `slotsInUse() == 0`.
+- `plugins/Stk/Mallets/Mallets.cpp:320-328` - `sampleRateChanged` still builds,
+  publishes and prunes synchronously as before.
+- `plugins/Stk/Mallets/Mallets.h:256-277` - declares
+  `pruneRetiredPools()`, `reclaimRetiredPoolsIfPending()`, the lock-free
+  `m_prunePending` flag and the QObject-child `m_pruneTimer` pointer.
+- `plugins/Stk/Mallets/Mallets.h:288-293` - `LMMS_TESTING`-only `Q_INVOKABLE`
+  reader-hold seams, invoked through the meta-object by the test; a product
+  build carries neither symbol. The `#endif` comments satisfy the namespace
+  gate.
+- `plugins/Stk/Mallets/Mallets.cpp:354-359` - destructor still unpublishes
+  `m_voicePool` first; `m_pools` and the timer child are destroyed with the
+  instrument on its own thread.
 
-- `plugins/Stk/Mallets/Mallets.cpp:130,168` - each `MalletsVoiceSlot` names
-  its owning `MalletsVoicePool`, so `release()` can hand the bookkeeping
-  back to the pool that owns that slot.
-- `plugins/Stk/Mallets/Mallets.cpp:184-207,225-230` - every pool counts its
-  slots in use: `claim()` increments `m_slotsInUse` before the note is
-  handed the slot, `release()` decrements it; `slotsInUse()` is the count
-  the prune reads.
-- `plugins/Stk/Mallets/Mallets.cpp:133-142` - the render-thread reader
-  bracket `activeMalletsVoicePoolReaders` (lock-free, with a
-  `static_assert(is_always_lock_free)`), the same guard the sibling
-  FreeBoy handoff uses (cluster new-p15-70).
-- `plugins/Stk/Mallets/Mallets.cpp:318-326` - the `sampleRateChanged` slot
-  builds and publishes the new pool, then calls `pruneRetiredPools()`.
-- `plugins/Stk/Mallets/Mallets.cpp:356-366` - `pruneRetiredPools()` (control
-  thread only): clears the posted flag, defers while a render note is
-  inside the load-and-claim window, otherwise drops every pool that is not
-  the published one and whose slots are all free.
-- `plugins/Stk/Mallets/Mallets.cpp:733-751` - `deleteNotePluginData()`
-  (render owner): releases the slot and the budget as before, then posts
-  the prune to the instrument's own thread with
-  `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` - the `Song.cpp:337`
-  pattern for "free on the control thread, never on the render thread".
-  `m_prunePosted` (`Mallets.h`, atomic, exchanged false->true on post and
-  cleared at the top of the prune) coalesces a burst of note endings into
-  one posted prune. The queued functor is bound to the instrument QObject,
-  so Qt drops it if the instrument is destroyed first; even if it ran, the
-  prune re-reads `m_pools`, `m_voicePool` and both counts on the control
-  thread, and never drops the published pool or a pool with a slot in use
-  - so a pool still rendering a sustained note survives a prune triggered
-  by another note's release, and a prune deferred by an in-flight reader
-  retries at the next trigger (rate change or note release).
-- `plugins/Stk/Mallets/Mallets.cpp:594-601` - `playNoteImpl()` brackets the
-  published-pool load and the claim in the reader count (seq_cst, the
-  FreeBoy handoff discipline); budget acquire and claim behaviour unchanged.
-- `plugins/Stk/Mallets/Mallets.cpp:339-344` - the destructor unpublishes the
-  pool (`store(nullptr)`) before the members are freed, so a render in
-  flight cannot load a pool that is about to be freed with the instrument.
-- `plugins/Stk/Mallets/Mallets.h:245-264` - `pruneRetiredPools()` and
-  `m_prunePosted` declared with `m_pools`, plus the `LMMS_TESTING`-only
-  pool-count/slots seams. The shipped `malletsstk` module carries no seam
-  symbol (checked with `nm -D` in this round): **NONE**.
+No new product file; `tests/fork-sources.txt` unchanged. The changed Mallets
+files and the held test are listed in `tests/upstream-modifications.txt`
+(updated for the timer design), and `tests/rt-safety-scope.txt` lines 86-87
+describe the lock-free pending write and control-thread timer prune.
 
-Every `m_pools`/`m_voicePool`/`m_voicesInUse` reference was checked:
-construction, the rate-change slot, the render read, `deleteNotePluginData`,
-the prune and the destructor are the only sites; the voice budget, the
-128-note limit and the slot claim/release protocol are otherwise untouched.
+### Concurrency reasoning (TSan is not available on this box)
 
-## Regression test
+The render owner touches only lock-free atomics (`MalletsVoiceSlot::inUse`,
+`MalletsVoicePool::m_slotsInUse`, `m_voicesInUse`, the seq_cst reader count
+and `m_prunePending`); the timer callback and `pruneRetiredPools()` run only
+on the instrument's control thread. A note between loading the published
+pool and claiming increments the reader guard; a prune with a non-zero guard
+keeps the pending flag set and retries on the next tick. A release that races
+the exchange either happens-before the exchange (acquire syncs the slot
+decrement before the scan) or leaves the flag true for the next tick. The
+published pointer changes only in the control-thread `sampleRateChanged`
+slot, which also runs the prune on that same thread; prune never erases the
+published pool. The timer is a QObject child of the instrument, so it cannot
+outlive it.
 
-`tests/src/plugins/MalletsInstrumentViewTest.cpp` -
-`retiredVoicePoolsAreReleasedOnceIdle` (device stopped in `initTestCase`,
-rate changes driven synchronously through `setSampleRateForTesting` +
-`emit sampleRateChanged`, the control queue drained with
-`QCoreApplication::processEvents()`; no sleeps/threads/clocks):
+## Regression tests
 
-| Path | Assertion | Result |
-| --- | --- | --- |
-| Normal claim | one note claims a slot of pool 1 (`slotsInUse == 1`) | PASS |
-| Reconfiguration, pool still serving | after the 1st rate change the count is 2, retired pool still 1 slot in use, note still renders | PASS |
-| Release after retirement, no further rate change | `deleteNotePluginData` + handle release, queue pumped: count is 1 - the idle retired pool was freed on the control thread | PASS |
-| New note on the new pool | a fresh note is voiced from the newest pool | PASS |
-| Existing family slots | budget/refill, publication pin, sustained-note handoff, missing-rawwaves error | PASS (10/10) |
+`tests/src/plugins/MalletsInstrumentViewTest.cpp`:
 
-RED/GREEN for this round (logs in the r2 run folder):
+- `retiredVoicePoolsAreReleasedOnceIdle` (`:446-545`): finds and validates
+  the named timer (`isActive`, `interval() > 0`) and stops it; sustains a note
+  across a rate change (2 pools); calls `deleteNotePluginData()` inside the
+  allocation probe and asserts `tlAllocationCount == 0` and `tlFreeCount == 0`
+  while the pool count is still 2; fires `timeout` with
+  `QMetaObject::invokeMethod(..., Qt::DirectConnection)` and asserts the idle
+  retired pool is freed (count 1); a fresh note is still voiced.
+- `retiredPoolPruneRetriesAfterAnInFlightReader` (`:552-613`): holds the
+  reader bracket open via the `LMMS_TESTING` seam (RAII release),
+  fires one timer tick and asserts the pool is not freed (count 2), releases
+  the reader, fires a second tick and asserts the retry frees it (count 1).
 
-- RED (test first, product = round-1 code): build EXIT=0
-  (`01-build-red.log`); `./MalletsInstrumentViewTest
-  retiredVoicePoolsAreReleasedOnceIdle` EXIT=1 (`02-test-red.log`) -
-  `Actual (malletsVoicePoolCountForTesting()): 2, Expected (poolsAtStart): 1`
-  at line 472. The pool stays allocated after its last note ends.
-- GREEN (fix applied): build EXIT=0 (`03-build-green.log`); targeted slot
-  EXIT=0 (`04-test-green.log`); full family 10/10 EXIT=0
-  (`06-test-family.log`); `ctest -R '^MalletsInstrumentViewTest$'` EXIT=0
-  (`07-test-ctest.log`).
-- 4b for this round: `git diff -- plugins/Stk/Mallets/Mallets.cpp
-  plugins/Stk/Mallets/Mallets.h > logs/fix.patch` EXIT=0; `git apply -R`
-  EXIT=0; rebuilt EXIT=0 (`08-build-red-proof.log`); test EXIT=1
-  (`09-test-red-proof.log`, same Actual 2 vs Expected 1 at line 472 - the
-  round-2 delta is exactly what the test pins); `git apply` EXIT=0;
-  rebuilt `zene malletsstk MalletsInstrumentViewTest` EXIT=0
-  (`10-build-green-proof.log`); `ctest` EXIT=0 (`11-test-green-proof.log`),
-  slots 10/10 EXIT=0 (`12-test-green-proof-slots.log`).
+The test uses the named timer and direct `timeout` calls; it has no sleeps,
+wall-clock waits or threads. The `AllocationProbe` include
+(`../core/AllocationProbe.h`) links the standard probe library into this test
+(`lmms_link_allocation_probe` in `tests/CMakeLists.txt:2441`), so allocations
+inside `Mallets.cpp` are counted.
 
-Round 1 evidence (r1 logs, unchanged): whole-patch reversal EXIT=2
-(seam absent); prune-disabled mutation EXIT=1 (Actual 3 vs Expected 1);
-over-prune mutation EXIT=1 (Actual 1 vs Expected 2); restored fix
-10/10 EXIT=0.
+## Commands and exit codes (r3 run logs)
 
-## Commands and exit codes (r2 run log folder unless noted)
+Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-234.r3/logs`.
 
-- `cmake --build build --target MalletsInstrumentViewTest -j4` (RED build) -> EXIT=0, `01-build-red.log`
-- `./MalletsInstrumentViewTest retiredVoicePoolsAreReleasedOnceIdle` -> EXIT=1, `02-test-red.log` (Actual 2, Expected 1, line 472)
-- `cmake --build build --target MalletsInstrumentViewTest -j4` (GREEN) -> EXIT=0, `03-build-green.log`
-- `./MalletsInstrumentViewTest retiredVoicePoolsAreReleasedOnceIdle` -> EXIT=0, `04-test-green.log`
-- `cmake --build build --target zene malletsstk MalletsInstrumentViewTest -j4` -> EXIT=0, `05-build-product.log`
-- `./MalletsInstrumentViewTest` -> EXIT=0, `06-test-family.log` (10 passed, 0 failed)
-- `ctest -R '^MalletsInstrumentViewTest$' --output-on-failure` (from build/tests) -> EXIT=0, `07-test-ctest.log`
-- `git apply -R logs/fix.patch` -> EXIT=0; rebuild -> EXIT=0, `08-build-red-proof.log`; test -> EXIT=1, `09-test-red-proof.log`
-- `git apply logs/fix.patch` -> EXIT=0; rebuild zene/malletsstk/test -> EXIT=0, `10-build-green-proof.log`; `ctest` -> EXIT=0, `11-test-green-proof.log`; slots -> EXIT=0, `12-test-green-proof-slots.log`
-- `nm -D` over the shipped `malletsstk` module -> no `ForTesting`/`malletsVoicePool` symbol (NONE)
-- `python3 .../feature_check.py <worktree>` -> EXIT=0, `13-feature-check.log`: fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS (no new item), file-length PASS (no new item), RESULT: PASS.
+| Step | Command | Exit | Log |
+| --- | --- | --- | --- |
+| Local configure refresh (after adding probe include) | `cmake --build build --target rebuild_cache` | 0 | `03-rebuild-cache.log` |
+| Final build | `cmake --build build --target zene malletsstk MalletsInstrumentViewTest -j4` | 0 | `14-build-final.log` |
+| Final family test | `cd build/tests && ctest -R '^MalletsInstrumentViewTest$' --output-on-failure` | 0 (1/1 passed) | `15-ctest-final.log` |
+| Produce patch | `git diff -- plugins/Stk/Mallets/Mallets.cpp plugins/Stk/Mallets/Mallets.h > .../logs/fix.patch` | 0 | `fix.patch` |
+| Reverse product patch | `git apply -R .../logs/fix.patch` | 0 | - |
+| RED build (round-2 product code) | `cmake --build build --target MalletsInstrumentViewTest -j4` | 0 | `16-build-red-final.log` |
+| RED test | `cd build/tests && ./MalletsInstrumentViewTest retiredVoicePoolsAreReleasedOnceIdle retiredPoolPruneRetriesAfterAnInFlightReader` | 2 (both fail at `reclaimTimer != nullptr`, lines 478 and 577) | `17-test-red-final.log` |
+| Restore patch | `git apply .../logs/fix.patch` | 0 | - |
+| GREEN build | `cmake --build build --target zene malletsstk MalletsInstrumentViewTest -j4` | 0 | `18-build-green-final.log` |
+| GREEN targeted tests | `cd build/tests && ./MalletsInstrumentViewTest retiredVoicePoolsAreReleasedOnceIdle retiredPoolPruneRetriesAfterAnInFlightReader` | 0 (4 passed, 0 failed) | `19-test-green-final.log` |
+| GREEN ctest | `cd build/tests && ctest -R '^MalletsInstrumentViewTest$' --output-on-failure` | 0 (1/1 passed) | `20-ctest-green-final.log` |
+| Feature gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (`RESULT: PASS`, all rows PASS) | `13-feature-check.log` |
 
-Registration: `plugins/Stk/Mallets/Mallets.cpp`/`Mallets.h` and the held
-test file are already listed in `tests/upstream-modifications.txt` with
-`cluster new-p21-234` reasons (extended this round for the release-posted
-prune); `tests/rt-safety-scope.txt` lines 87-88 now describe the
-deleteNotePluginData post and both prune triggers. No new product file, so
-`tests/fork-sources.txt` is unchanged.
+The full product reversal now compiles against the regression test (the new
+reader seam is invoked through the meta-object so its absence is a runtime
+test failure, not a compile error) and fails both tests as recorded above.
+
+Feature check table (saved in `13-feature-check.log`):
+
+```
+PASS  fork-sources            exit 0
+PASS  all-sources-reproduce   exit 0
+PASS  no-upstream-regression  exit 0
+PASS  check-namespace         exit 0
+PASS  no-tautology            exit 0
+PASS  doc-figures             exit 0
+PASS  complexity              no new item in your files
+PASS  file-length             no new item in your files
+RESULT: PASS
+```
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES
-  with it (exit codes).** Yes: round-2 patch reversed -> EXIT=1
-  (`09-test-red-proof.log`), reapplied -> EXIT=0 (`11-test-green-proof.log`,
-  `12-test-green-proof-slots.log` 10/10). Before the fix at all -> EXIT=1
-  (`02-test-red.log`, same assertion).
-- **The test is deterministic: no wall-clock timing, sleeps or races.** Yes:
-  device stopped in `initTestCase`; rate injected via
-  `setSampleRateForTesting` + direct `emit sampleRateChanged`; the queued
-  control-thread prune is drained deterministically with
-  `QCoreApplication::processEvents()` on the test thread (the instrument
-  lives on that thread in the test, so the queued call runs inline in the
-  drain - the same delivery the control thread performs next iteration).
-  No sleeps, no threads, no clocks.
-- **The fix is at the cause and complete: every caller and sibling
-  checked.** Pools are created in exactly two places (constructor,
-  rate-change slot) and freed in exactly one (`pruneRetiredPools`), now
-  triggered from both idle causes - retirement at a rate change and the
-  last slot release of a retired pool (`deleteNotePluginData`). The prune
-  re-reads the published pointer and both counts on the control thread, so
-  a release-triggered prune can never drop a pool that is published,
-  serving a sustained note, or being claimed from. The sibling FreeBoy
-  reclamation (thread reaper + reader bracket) is the reference pattern;
-  the queued-invoke delivery is the `Song.cpp:337` pattern.
-- **No collateral damage.** No save/load format, parameter or limit
-  changed; `MALLETS_VOICE_LIMIT` (128) and the shared `m_voicesInUse`
-  budget are untouched, and the existing budget/handoff slots pass
-  unchanged (10/10). Sustained-note behaviour across a rate change is
-  unchanged and still asserted. No `src/core/Song*`/`AudioEngine*`
-  transport-state files were changed.
-- **If ALREADY-FIXED or FALSE-POSITIVE: code or contract.** Not applicable -
-  the verdict is REAL.
-- **Realtime.** The render thread gains only: the existing lock-free
-  per-pool slot counter, the seq_cst reader bracket, one atomic exchange
-  (`m_prunePosted`) in `deleteNotePluginData`, and one Qt queued-invoke
-  post (the `Song.cpp:337` off-thread handoff; posting a meta-call does not
-  allocate/free a pool or run the prune). All pool construction/freeing
-  stays on the control thread. No command was added (ControlCommandsSnapshot
-  canary untouched); no undo interaction.
-- **Sibling commands in the command files you changed.** None: this commit
-  changes no `ControlCommands*`, `ControlRegistry*` or
-  `ControlReversibilityTable*` file.
+- **Verdict backed by evidence.** REAL: pre-fix `m_pools` had no prune path
+  (historical `Mallets.cpp:284-291`, cited above); round-2 code only pruned at
+  rate change or via the queued invoke, and round-3 now uses the instrument's
+  control-thread timer as shown at `Mallets.cpp:330-341`, `375-403`,
+  `777-789`.
+- **Regression fails without the fix and passes with it.** Yes: reversed
+  product patch built EXIT=0 (`16-build-red-final.log`), test EXIT=2 with both
+  named tests failing at timer absence (`17-test-red-final.log`); restored
+  patch built EXIT=0 (`18-build-green-final.log`), targeted tests EXIT=0
+  (`19-test-green-final.log`, 4 passed), ctest EXIT=0 (`20-ctest-final.log`).
+- **Deterministic, no wall-clock timing/sleeps/races.** Yes: the named timer
+  is stopped and each `timeout` is emitted directly with
+  `QMetaObject::invokeMethod(..., Qt::DirectConnection)`; the deferred-reader
+  test uses the LMMS_TESTING seam and RAII release; device is stopped in
+  `initTestCase`; no sleeps or threads.
+- **Fix at cause and complete; callers/siblings checked.** Pool creation is
+  only constructor + `sampleRateChanged`; freeing is only
+  `pruneRetiredPools()`, now reached from `sampleRateChanged` synchronously
+  and from the timer callback via `reclaimRetiredPoolsIfPending()`. The
+  deferred-reader path leaves pending set for retry. The timer dies with the
+  instrument QObject; the destructor still unpublishes first.
+- **No collateral damage.** Save/load format, parameters, the 128-voice
+  budget and the sustained-note handoff are unchanged; existing Mallets tests
+  pass in the same executable. No `src/core/Song*`, `*Record*`, `*Undo*`,
+  `*Transport*`, `*Take*` or `AudioEngine*` file was changed, and no control
+  commands/undo changes were made.
+- **Realtime.** `deleteNotePluginData()` now does only atomic stores/fetch_sub
+  and the allocation probe proves zero allocations and zero frees on that
+  call; no queued Qt invoke remains. All pool construction/freeing stays on
+  the control thread.
+- **Registration/gates.** `feature_check.py` EXIT=0 with all rows PASS
+  (`13-feature-check.log`); upstream modifications and rt-safety scope updated.
+- **GUI.** No GUI entry point was changed; no screenshot/recording required.
 
 ## Other findings
 
-- The prune runs only at the two idle causes (rate change, note release).
-  A prune deferred by an in-flight render reader retries at the next
-  trigger; a reader window is one claim, so this is bounded by the next
-  note ending. No background thread was added to the plugin.
-- The p21-233 note on `PluginPortsMigrationTest`'s Mallets slots (missing
-  `PART_C_STK_DIR` in this checkout) is unchanged; the same production
-  sources render through `/usr/share/stk/rawwaves` in
-  `MalletsInstrumentViewTest`, green here.
+None. (Fontconfig cache warnings in test stderr are environmental noise and
+do not affect exit codes.)

@@ -29,8 +29,8 @@
 #include <QDir>
 #include <QDomElement>
 #include <QMessageBox>
-#include <QMetaObject>
 #include <QThread>
+#include <QTimer>
 
 #include <atomic>
 #include <cstdint>
@@ -326,6 +326,19 @@ MalletsInstrument::MalletsInstrument( InstrumentTrack * _instrument_track ):
 		m_voicePool.store( published, std::memory_order_release );
 		pruneRetiredPools();
 	} );
+
+	// A retired pool that loses its last note goes idle on the render thread,
+	// which only sets the pending flag. This instrument-owned control-thread
+	// timer runs the prune there (the GranularPitchShifter reclaim pattern).
+	// A deferred prune keeps the flag set, so a later tick retries; the timer
+	// is a QObject child of this instrument and dies with it.
+	m_pruneTimer = new QTimer( this );
+	m_pruneTimer->setObjectName( QStringLiteral( "malletsRetiredPoolReclaimTimer" ) );
+	m_pruneTimer->setTimerType( Qt::VeryCoarseTimer );
+	m_pruneTimer->setInterval( 1000 );
+	QObject::connect( m_pruneTimer, &QTimer::timeout, this,
+		[this] { reclaimRetiredPoolsIfPending(); } );
+	m_pruneTimer->start();
 }
 
 
@@ -347,30 +360,46 @@ MalletsInstrument::~MalletsInstrument()
 
 //! Drops the pools of earlier sample rates that no note renders through any
 //! more. Control thread only, and the only place that frees a pool: it runs
-//! from the sample-rate-change slot (where the engine has already stopped
-//! the audio device) and from the queued call deleteNotePluginData() posts
-//! to this thread when a note releases its slot, so nothing is allocated or
-//! freed on the audio thread and a retired pool is freed as soon as it goes
-//! idle rather than at the next rate change. A playing note keeps its pool
-//! alive in two ways: a claimed slot counts in the pool's slotsInUse, and a
-//! note between loading the published pointer and claiming counts in
-//! activeMalletsVoicePoolReaders - a pool with either count non-zero is
-//! never dropped (so a pool still rendering a sustained note survives a
-//! prune triggered by another note's release, and a prune deferred by an
-//! in-flight reader simply retries at the next trigger). Without this prune
-//! every sample-rate change kept one more pool (128 prepared STK voices)
-//! for the whole life of the instrument (cluster new-p21-234).
+//! synchronously from the sample-rate-change slot (where the engine has
+//! already stopped the audio device) and from the control-thread reclaim
+//! timer after deleteNotePluginData() set the pending flag, so nothing is
+//! allocated or freed on the audio thread and a retired pool is freed as
+//! soon as it goes idle rather than at the next rate change. A playing note
+//! keeps its pool alive in two ways: a claimed slot counts in the pool's
+//! slotsInUse, and a note between loading the published pointer and claiming
+//! counts in activeMalletsVoicePoolReaders - a pool with either count
+//! non-zero is never dropped. A deferred prune leaves m_prunePending set so
+//! a later timer tick retries instead of deferring indefinitely. Without
+//! this prune every sample-rate change kept one more pool (128 prepared STK
+//! voices) for the whole life of the instrument (cluster new-p21-234).
 void MalletsInstrument::pruneRetiredPools()
 {
-	m_prunePosted.store( false, std::memory_order_release );
 	if( activeMalletsVoicePoolReaders.load( std::memory_order_seq_cst ) != 0 )
 	{
+		// Keep the pending flag set: the next timer tick retries.
+		m_prunePending.store( true, std::memory_order_release );
 		return;
 	}
+	// Clear the flag with an exchange before scanning: a release that sets it
+	// after this exchange leaves it set for the next tick, and one that set
+	// it before is synchronized-with here so the slot scan sees its decrement.
+	m_prunePending.exchange( false, std::memory_order_acq_rel );
 	MalletsVoicePool* const current = m_voicePool.load( std::memory_order_acquire );
 	std::erase_if( m_pools, [current]( const std::unique_ptr<MalletsVoicePool>& pool ) {
 		return pool.get() != current && pool->slotsInUse() == 0;
 	} );
+}
+
+//! The control-thread timer callback: skip the scan when no note release
+//! asked for it; otherwise run the prune, which keeps the flag set if a
+//! render reader defers it so the next tick retries.
+void MalletsInstrument::reclaimRetiredPoolsIfPending()
+{
+	if( !m_prunePending.load( std::memory_order_acquire ) )
+	{
+		return;
+	}
+	pruneRetiredPools();
 }
 
 #ifdef LMMS_TESTING
@@ -395,7 +424,22 @@ std::vector<int> MalletsInstrument::malletsVoicePoolSlotsInUseForTesting() const
 	}
 	return counts;
 }
-#endif
+
+//! Test seam (cluster new-p21-234): open the render reader bracket without a
+//! note, so the regression can prove a deferred prune is retried on a later
+//! control-thread timer tick.
+void MalletsInstrument::holdMalletsVoicePoolReaderForTesting()
+{
+	activeMalletsVoicePoolReaders.fetch_add( 1, std::memory_order_seq_cst );
+}
+
+//! Test seam (cluster new-p21-234): close the reader bracket opened by
+//! holdMalletsVoicePoolReaderForTesting().
+void MalletsInstrument::releaseMalletsVoicePoolReaderForTesting()
+{
+	activeMalletsVoicePoolReaders.fetch_sub( 1, std::memory_order_seq_cst );
+}
+#endif // LMMS_TESTING
 
 
 
@@ -737,19 +781,11 @@ void MalletsInstrument::deleteNotePluginData( NotePlayHandle * _n )
 	if( slot == nullptr ) { return; }
 	MalletsVoicePool::release( slot );
 	releaseVoiceBudget( m_voicesInUse );
-	// The pool this note belonged to may just have gone idle. Freed pools
-	// never free themselves on the render thread: post the prune to this
-	// instrument's own (control) thread, the Song.cpp queued-invoke pattern,
-	// and let pruneRetiredPools() decide there what is actually idle. The
-	// flag coalesces a burst of note endings into one posted prune; it is
-	// cleared at the top of pruneRetiredPools() on that thread. The queued
-	// functor is bound to this QObject, so Qt drops it if the instrument is
-	// destroyed before its thread runs it.
-	if( !m_prunePosted.exchange( true, std::memory_order_acq_rel ) )
-	{
-		QMetaObject::invokeMethod( this, [this] { pruneRetiredPools(); },
-			Qt::QueuedConnection );
-	}
+	// The pool this note belonged to may just have gone idle. Pools are never
+	// freed on the render thread: a lock-free pending flag asks the
+	// instrument's control-thread timer to prune. Setting it allocates and
+	// locks nothing; a burst of note endings coalesces into one flag.
+	m_prunePending.store( true, std::memory_order_release );
 }
 
 
