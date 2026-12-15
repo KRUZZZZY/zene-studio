@@ -115,6 +115,15 @@ private:
 	QByteArray m_saved;
 };
 
+//! True when @a result carries all four numbers project.diff declares. A
+//! missing key reads back as 0 through toInt(), so presence must be checked
+//! itself - that is the defect these slots pin.
+bool hasDiffSummary(const QJsonObject& result)
+{
+	return result.contains(QStringLiteral("added")) && result.contains(QStringLiteral("removed"))
+		&& result.contains(QStringLiteral("changed")) && result.contains(QStringLiteral("moved"));
+}
+
 //! A project file saved through the command a client would use; empty on failure.
 QString saveProject(const QTemporaryDir& dir, const QString& name)
 {
@@ -234,6 +243,116 @@ private slots:
 			QVERIFY2(reply.ok, qPrintable(QStringLiteral("project.merge: ") + reply.errorMessage));
 			QCOMPARE(reply.result.value(QStringLiteral("conflicts")).toInt(), -1);
 		}
+	}
+
+	/*! Normal path: the header is the summary. "# operations: 2 added, 1
+	 *  removed, 3 changed, 4 moved" answers those four numbers, with the
+	 *  operation lines beneath it.
+	 */
+	void projectDiffReportsTheSummaryItsHeaderNames()
+	{
+		const QString a = m_dir.filePath(QStringLiteral("diff-a.mmp"));
+		const QString b = m_dir.filePath(QStringLiteral("diff-b.mmp"));
+		QVERIFY(writeEmptyFile(a) && writeEmptyFile(b));
+		const QString tool = writeFakeTool(m_dir, QStringLiteral("fake-diff-header.py"),
+			QStringLiteral("# mmpz-git diff: diff-a.mmp -> diff-b.mmp\n"
+				"# operations: 2 added, 1 removed, 3 changed, 4 moved\n"
+				"  + /lmms/note (added)\n"), QString(), 0);
+		QVERIFY(!tool.isEmpty());
+		const ToolOverride over(tool);
+		const ControlResult reply = run(QStringLiteral("project.diff"),
+			{{QStringLiteral("a"), a}, {QStringLiteral("b"), b}});
+		QVERIFY2(reply.ok, qPrintable(QStringLiteral("project.diff: ") + reply.errorMessage));
+		QVERIFY2(hasDiffSummary(reply.result), "the reply dropped part of its summary");
+		QCOMPARE(reply.result.value(QStringLiteral("added")).toInt(), 2);
+		QCOMPARE(reply.result.value(QStringLiteral("removed")).toInt(), 1);
+		QCOMPARE(reply.result.value(QStringLiteral("changed")).toInt(), 3);
+		QCOMPARE(reply.result.value(QStringLiteral("moved")).toInt(), 4);
+		QCOMPARE(reply.result.value(QStringLiteral("operations")).toArray().size(), 1);
+	}
+
+	/*! Finding new-p8-49-port: the real driver writes no "# operations:"
+	 *  header when nothing changed - it writes "# no semantic changes"
+	 *  (tools/mmpz-git/mmpz_git.py:502-503) and exits 0. The handler omitted
+	 *  all four counts for that success, so a reply could succeed without
+	 *  the summary its resultSchema declares, and a missing key read back
+	 *  as 0 anyway. The no-changes marker names the counts: all zero.
+	 */
+	void projectDiffReportsNoSemanticChangesAsZeroes()
+	{
+		const QString a = m_dir.filePath(QStringLiteral("same-a.mmp"));
+		const QString b = m_dir.filePath(QStringLiteral("same-b.mmp"));
+		QVERIFY(writeEmptyFile(a) && writeEmptyFile(b));
+		const QString tool = writeFakeTool(m_dir, QStringLiteral("fake-diff-same.py"),
+			QStringLiteral("# mmpz-git diff: same-a.mmp -> same-b.mmp\n"
+				"# no semantic changes\n"), QString(), 0);
+		QVERIFY(!tool.isEmpty());
+		const ToolOverride over(tool);
+		const ControlResult reply = run(QStringLiteral("project.diff"),
+			{{QStringLiteral("a"), a}, {QStringLiteral("b"), b}});
+		QVERIFY2(reply.ok, qPrintable(QStringLiteral("project.diff: ") + reply.errorMessage));
+		QVERIFY2(hasDiffSummary(reply.result), "the reply dropped part of its summary");
+		QCOMPARE(reply.result.value(QStringLiteral("added")).toInt(), 0);
+		QCOMPARE(reply.result.value(QStringLiteral("removed")).toInt(), 0);
+		QCOMPARE(reply.result.value(QStringLiteral("changed")).toInt(), 0);
+		QCOMPARE(reply.result.value(QStringLiteral("moved")).toInt(), 0);
+		QCOMPARE(reply.result.value(QStringLiteral("operations")).toArray().size(), 0);
+	}
+
+	/*! A pure reordering is the other headerless success the real driver
+	 *  produces: an empty operation list suppresses the header
+	 *  (mmpz_git.py:495-501), leaving only "# position/order changes:" and
+	 *  its ">" move lines. Nothing was added, removed or changed, and the
+	 *  move lines name the moved count.
+	 */
+	void projectDiffReportsAMovesOnlySummary()
+	{
+		const QString a = m_dir.filePath(QStringLiteral("moved-a.mmp"));
+		const QString b = m_dir.filePath(QStringLiteral("moved-b.mmp"));
+		QVERIFY(writeEmptyFile(a) && writeEmptyFile(b));
+		const QString tool = writeFakeTool(m_dir, QStringLiteral("fake-diff-moved.py"),
+			QStringLiteral("# mmpz-git diff: moved-a.mmp -> moved-b.mmp\n"
+				"# position/order changes:\n"
+				"  > /lmms/note-one: pos 0 -> 192\n"
+				"  > /lmms/note-two: pos 192 -> 0\n"), QString(), 0);
+		QVERIFY(!tool.isEmpty());
+		const ToolOverride over(tool);
+		const ControlResult reply = run(QStringLiteral("project.diff"),
+			{{QStringLiteral("a"), a}, {QStringLiteral("b"), b}});
+		QVERIFY2(reply.ok, qPrintable(QStringLiteral("project.diff: ") + reply.errorMessage));
+		QVERIFY2(hasDiffSummary(reply.result), "the reply dropped part of its summary");
+		QCOMPARE(reply.result.value(QStringLiteral("added")).toInt(), 0);
+		QCOMPARE(reply.result.value(QStringLiteral("removed")).toInt(), 0);
+		QCOMPARE(reply.result.value(QStringLiteral("changed")).toInt(), 0);
+		QCOMPARE(reply.result.value(QStringLiteral("moved")).toInt(), 2);
+		QCOMPARE(reply.result.value(QStringLiteral("operations")).toArray().size(), 2);
+	}
+
+	/*! Output that names no count and no headerless marker - a truncated
+	 *  report, a driver whose format moved - must still carry the summary
+	 *  keys, with the honest -1 the summary struct defaults to (the same
+	 *  unknown sentinel project.conflicts/project.merge report), never
+	 *  omitted and never invented. The operation lines stay in the reply.
+	 */
+	void projectDiffReportsAnUnknownSummaryWhenNoHeaderNamesOne()
+	{
+		const QString a = m_dir.filePath(QStringLiteral("unknown-a.mmp"));
+		const QString b = m_dir.filePath(QStringLiteral("unknown-b.mmp"));
+		QVERIFY(writeEmptyFile(a) && writeEmptyFile(b));
+		const QString tool = writeFakeTool(m_dir, QStringLiteral("fake-diff-unknown.py"),
+			QStringLiteral("# mmpz-git diff: unknown-a.mmp -> unknown-b.mmp\n"
+				"  + /lmms/note (added)\n"), QString(), 0);
+		QVERIFY(!tool.isEmpty());
+		const ToolOverride over(tool);
+		const ControlResult reply = run(QStringLiteral("project.diff"),
+			{{QStringLiteral("a"), a}, {QStringLiteral("b"), b}});
+		QVERIFY2(reply.ok, qPrintable(QStringLiteral("project.diff: ") + reply.errorMessage));
+		QVERIFY2(hasDiffSummary(reply.result), "the reply dropped part of its summary");
+		QCOMPARE(reply.result.value(QStringLiteral("added")).toInt(), -1);
+		QCOMPARE(reply.result.value(QStringLiteral("removed")).toInt(), -1);
+		QCOMPARE(reply.result.value(QStringLiteral("changed")).toInt(), -1);
+		QCOMPARE(reply.result.value(QStringLiteral("moved")).toInt(), -1);
+		QCOMPARE(reply.result.value(QStringLiteral("operations")).toArray().size(), 1);
 	}
 
 private:
