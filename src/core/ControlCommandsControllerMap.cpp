@@ -53,9 +53,20 @@ using namespace control;
 namespace
 {
 
-//! The parameter a call names: track + parameter (as automation.* address it), else 'target' by name.
+/*! The parameter a call names: track + parameter (as automation.* address it), else 'target' by name.
+ *  The two forms are alternatives, so a call carrying both is refused before either is resolved:
+ *  answering from 'track' alone dropped a supplied 'target' (naming another parameter, or nothing
+ *  at all) without a word. A stray 'parameter' beside 'target' is the same dropped form. */
 AutomatableModel* parameterOf(const QJsonObject& args, ControlResult* error)
 {
+	if (args.contains(QStringLiteral("target"))
+		&& (args.contains(QStringLiteral("track")) || args.contains(QStringLiteral("parameter"))))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("give either 'target' or 'track' + 'parameter', not both: 'target' names "
+				"the parameter by itself and would be ignored next to 'track'"));
+		return nullptr;
+	}
 	if (args.contains(QStringLiteral("track")))
 	{
 		ControlTarget target;
