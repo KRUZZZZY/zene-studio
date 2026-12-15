@@ -455,8 +455,11 @@ private:
 	float rampValueAt( const TimePos & rel, float fraction, float preFirstValue ) const;
 	//! One knot: the curve at @a frame of the block (whose first sample sits
 	//! @a frameOffsetInTick frames into its tick). Caller holds m_clipMutex.
+	//! @a patternLengthTicks, when positive (a clip in a pattern), reduces the knot's
+	//! clip-relative tick modulo the pattern length, so a block crossing the pattern's
+	//! wrap steps to the curve start instead of holding the last node (cluster 4483).
 	void addRampKnot( AutomationRamp & ramp, const TimePos & relClipStart, int frame,
-		int frameOffsetInTick, double framesPerTick, float preFirstValue ) const;
+		int frameOffsetInTick, double framesPerTick, float preFirstValue, tick_t patternLengthTicks ) const;
 
 	/**
 	 * @brief

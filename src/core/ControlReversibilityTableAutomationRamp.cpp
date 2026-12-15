@@ -58,12 +58,12 @@
  *      to ask for it - `AutomatableModel::valueBuffer()` is the door, and the
  *      mixer fader, the fx chains and the instrument tracks are the consumers
  *      that use it;
- *   2. a clip in a PATTERN has no single block timeline (its automation is
- *      re-read against the pattern's own tick grid) and is always rendered at
- *      block precision, so `automation.ramp_set` refuses it the SAMPLE mode it
- *      cannot render rather than pretending. It reports the clip as `block` and
- *      answers a `block` request with changed:false - nothing to write, so
- *      nothing to checkpoint and no undo step;
+ *   2. a clip in a PATTERN is sample-accurate too (cluster 4483): its ramp is
+ *      published in Pattern playback and for song-nested occurrences at the
+ *      nested addressing, modulo the pattern length, so `automation.ramp_set`
+ *      takes both modes there through the same changed/journal path - a `block`
+ *      request on a sample-accurate pattern clip is a real change with a
+ *      checkpoint, and `control.undo` takes it back;
  *   3. a CubicHermite (tangent) clip is interpolated as one straight segment
  *      per tick inside the block: the curve's stored shape inside a tick is
  *      cubic and a ramp is piecewise linear, so a tangent-edited curve is

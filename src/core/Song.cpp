@@ -66,6 +66,7 @@
 #include "MidiTakeRecorder.h"
 #include "MidiClock.h"
 #include "LinkAudioFollower.h"
+#include "PatternClip.h"
 #include "PatternEditor.h"
 #include "PatternStore.h"
 #include "RealtimeScope.h"
@@ -1887,8 +1888,9 @@ int patternClipNumFor(const TrackContainer::TrackList& trackList, const PatternS
 /*! Cluster 4483 (port): Pattern playback's ramp walk. The per-tick read resolves the ACTIVE
  *  pattern's automation from the PatternStore (Song::processAutomations switches the container),
  *  so the block build walks that container too - the one clip per automation track at clipNum,
- *  at the pattern-relative block start. A song-nested PatternClip gets no walk here: it has no
- *  single block timeline, which stays the documented limitation behind ramp_set's refusal. */
+ *  at the pattern-relative block start. A song-nested PatternClip occurrence is walked
+ *  separately, at its PatternTrack's turn in the song walk (publishNestedPatternRamps below):
+ *  its block timeline is the occurrence's, modulo the pattern length. */
 void publishPatternStoreRamps(const TrackContainer::TrackList& trackList, const TimePos& blockStart,
 	f_cnt_t frames, double framesPerTick, int frameOffsetInTick, const RampDelivery& delivery,
 	const AutomationLatency::ReadSnapshot& latencySnapshot)
@@ -1905,6 +1907,70 @@ void publishPatternStoreRamps(const TrackContainer::TrackList& trackList, const 
 		if (clipPublishesRamp(automationClip, latencySnapshot))
 		{
 			deliverClipRamp(automationClip, effectiveStart, frames, framesPerTick,
+				frameOffsetInTick, delivery, latencySnapshot);
+		}
+	}
+}
+
+//! Whether @a occurrence sounds inside the block [blockStartTicks, blockEndTicks] (the span test
+//! AutomationRenderScratch::insertClipsInRange makes for the per-tick gather), and is not muted.
+bool nestedOccurrenceOverlaps(const PatternClip* occurrence, tick_t blockStartTicks, tick_t blockEndTicks)
+{
+	if (occurrence == nullptr || occurrence->isMuted()) { return false; }
+	return occurrence->startPosition().getTicks() <= blockEndTicks
+		&& occurrence->endPosition().getTicks() >= blockStartTicks;
+}
+
+//! Publishes @a track's clip at @a patIndex (when it publishes a ramp) at @a effectiveStart: the
+//! one store clip of the nested walk, addressed exactly as the Pattern-mode walk addresses it.
+void publishNestedStoreClip(Track* track, int patIndex, const TimePos& effectiveStart, f_cnt_t frames,
+	double framesPerTick, int frameOffsetInTick, const RampDelivery& delivery,
+	const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	if (!isPlayingAutomationTrack(track) || patIndex >= track->numOfClips()) { return; }
+	auto* automationClip = dynamic_cast<AutomationClip*>(track->getClip(static_cast<std::size_t>(patIndex)));
+	if (clipPublishesRamp(automationClip, latencySnapshot))
+	{
+		deliverClipRamp(automationClip, effectiveStart, frames, framesPerTick,
+			frameOffsetInTick, delivery, latencySnapshot);
+	}
+}
+
+/*! Cluster 4483 (port, round 2): the song-nested ramp walk. In Song playback the per-tick read
+ *  resolves a PatternClip occurrence's pattern automation nested under the song
+ *  (TrackContainer::collectAutomatedValues, src/core/TrackContainer.cpp:612-616: occurrence-relative
+ *  time, clamped to the occurrence length, modulo the pattern length, then the store read at
+ *  that pattern), so the block build publishes the same clips at the same addressing - at the
+ *  PatternTrack's turn in the track list, after the global pre-walk, so precedence on a shared
+ *  model matches the gather order. A PatternTrack with no registry entry publishes nothing
+ *  (patternNumber() is nullopt - cluster 5212 parity, a missing number is not pattern zero),
+ *  and a store track holding no clip at patIndex is skipped. A block crossing the nested wrap
+ *  steps to the curve start through writeBlockRamp's modulo reduction (cluster 4483, round 2). */
+void publishNestedPatternRamps(PatternTrack* patternTrack, const TimePos& blockStart, f_cnt_t frames,
+	double framesPerTick, int frameOffsetInTick, const RampDelivery& delivery,
+	const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	if (patternTrack == nullptr || patternTrack->isMuted()) { return; }
+	const auto patIndex = patternTrack->patternNumber();
+	if (!patIndex) { return; }
+	PatternStore* patternStore = Engine::patternStore();
+	if (patternStore == nullptr) { return; }
+	const tick_t patternLengthTicks = static_cast<tick_t>(patternStore->lengthOfPattern(*patIndex))
+		* TimePos::ticksPerBar();
+	if (patternLengthTicks <= 0) { return; }
+	const tick_t blockEndTicks = blockStart.getTicks()
+		+ static_cast<tick_t>(std::ceil(static_cast<double>(frames) / framesPerTick));
+	for (Clip* clip : patternTrack->getClips())
+	{
+		auto* occurrence = dynamic_cast<PatternClip*>(clip);
+		if (!nestedOccurrenceOverlaps(occurrence, blockStart.getTicks(), blockEndTicks)) { continue; }
+		const tick_t relOccurrence = std::min(blockStart.getTicks() - occurrence->startPosition().getTicks(),
+			occurrence->length().getTicks());
+		const TimePos effectiveStart(static_cast<tick_t>(*patIndex) * TimePos::ticksPerBar()
+			+ relOccurrence % patternLengthTicks);
+		for (Track* track : patternStore->tracks())
+		{
+			publishNestedStoreClip(track, *patIndex, effectiveStart, frames, framesPerTick,
 				frameOffsetInTick, delivery, latencySnapshot);
 		}
 	}
@@ -1942,8 +2008,9 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	 *   * the traversal iterates the track list, each track's own clip vector
 	 *     and each clip's own object vector by reference - no container is built
 	 *     on the audio thread (cluster 4483 adds the global automation track
-	 *     ahead of the list in song playback, and the active pattern's store
-	 *     clips in pattern playback, the containers the per-tick read
+	 *     ahead of the list in song playback, the active pattern's store
+	 *     clips in pattern playback, and song-nested pattern occurrences at
+	 *     their PatternTrack's turn, the containers the per-tick read
 	 *     resolves - still by reference, still nothing built);
 	 *   * the clip's mutex is taken ONCE per clip per block (already the case on
 	 *     the per-tick path this replaces, and the only lock here);
@@ -1967,7 +2034,10 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	// caller at PlayMode::None (the tests) passes the song's list and gets the song
 	// container. The pattern walk below is Pattern playback only.
 	const bool inPatternMode = m_playMode == PlayMode::Pattern;
-	if( !inPatternMode && m_playMode != PlayMode::MidiClip && m_globalAutomationTrack != nullptr
+	// The song container's walks (global pre-walk and the song-nested pattern walk below):
+	// Pattern playback resolves its store clips directly, MidiClip playback resolves neither.
+	const bool songContainer = !inPatternMode && m_playMode != PlayMode::MidiClip;
+	if( songContainer && m_globalAutomationTrack != nullptr
 		&& !trackListContains(trackList, m_globalAutomationTrack) )
 	{
 		forEachRampClipInTrack(m_globalAutomationTrack, latencySnapshot, [&](AutomationClip* clip) {
@@ -1975,10 +2045,24 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 				delivery, latencySnapshot);
 		});
 	}
-	forEachRampClip(trackList, latencySnapshot, [&](AutomationClip* clip) {
-		deliverClipRamp(clip, blockStart, frames, framesPerTick, frameOffsetInTick,
-			delivery, latencySnapshot);
-	});
+	// The caller's playback list, at each track's turn: a PatternTrack's turn publishes its
+	// nested occurrences' pattern ramps (cluster 4483, round 2), in song playback only.
+	for( Track* track : trackList )
+	{
+		if( songContainer )
+		{
+			if( auto* patternTrack = dynamic_cast<PatternTrack*>(track) )
+			{
+				publishNestedPatternRamps(patternTrack, blockStart, frames, framesPerTick,
+					frameOffsetInTick, delivery, latencySnapshot);
+				continue;
+			}
+		}
+		forEachRampClipInTrack(track, latencySnapshot, [&](AutomationClip* clip) {
+			deliverClipRamp(clip, blockStart, frames, framesPerTick, frameOffsetInTick,
+				delivery, latencySnapshot);
+		});
+	}
 	if( inPatternMode )
 	{
 		publishPatternStoreRamps(trackList, blockStart, frames, framesPerTick,
@@ -2010,10 +2094,11 @@ void Song::spliceAutomationRampLocked(AutomationClip* clip, TimePos time, const 
 {
 	if (splice == nullptr || !splice->active || !clipPublishesRamp(clip, snapshot)) { return; }
 	// Only the containers the block build walks reach here with a splice request at all
-	// (fillAutomatedValuesSpliced gates on the container; a clip the block's own ramps never
-	// covered - a song-nested pattern - gets no tail either). Cluster 4483 walks the global
-	// track in song playback and the active pattern's store clips in pattern playback, so
-	// neither needs the exclusion the global track used to carry.
+	// (fillAutomatedValuesSpliced gates on the container; the nested PatternStore read under a
+	// song occurrence carries no splice request, so a song-nested pattern clip gets its block
+	// ramp from the build alone and a mid-block transport jump holds it, as before). Cluster
+	// 4483 walks the global track in song playback and the active pattern's store clips in
+	// pattern playback, so neither needs the exclusion the global track used to carry.
 	TimePos readStart = time;
 	int readOffsetInTick = splice->frameOffsetInTick;
 	AutomationLatency::instance().shiftBlock(clip, splice->framesPerTick, &readStart, &readOffsetInTick, snapshot);

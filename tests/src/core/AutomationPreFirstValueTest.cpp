@@ -58,6 +58,7 @@
 #include "EffectChain.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "PatternClip.h"
 #include "PatternStore.h"
 #include "PatternTrack.h"
 #include "PhaseDMixerTestSupport.h"
@@ -478,6 +479,20 @@ private slots:
 	//! frames from the wrap on must follow the pattern curve from its start - the
 	//! per-tick PatternStore read carries the splice request for exactly this.
 	void aPatternClipFollowsThePatternWrapAtSamplePrecision();
+	//! Cluster 4483 (port, round 2): a PatternClip occurrence nested in the SONG resolves
+	//! its pattern's automation per tick (`TrackContainer.cpp:612-614` - occurrence-relative,
+	//! clamped to the occurrence, modulo the pattern length), so the block build must
+	//! publish that pattern's sample-accurate ramp at the same nested addressing, at the
+	//! PatternTrack's turn in the track-list walk.
+	void aSongNestedPatternClipPublishesASampleAccurateRamp();
+	//! Cluster 4483 (port, round 2): a block that crosses a pattern's wrap inside itself
+	//! steps to the curve start at the wrap frame instead of holding the last node -
+	//! `writeBlockRamp` reduces each knot modulo the pattern length.
+	void aPatternClipBlockRampWrapsToTheCurveStart();
+	//! Cluster 4483 (port, round 2), cluster-5212 parity sibling: a PatternTrack with no
+	//! registry entry (patternNumber() is nullopt) publishes nothing for its occurrences -
+	//! a missing number is not pattern zero.
+	void aSongNestedPatternClipWithNoPatternNumberPublishesNothing();
 
 	//! Acceptance 2: start before the first node, stop, seek and return to the
 	//! start - playback reports the same value each time.

@@ -254,3 +254,141 @@ void AutomationPreFirstValueTest::aPatternClipFollowsThePatternWrapAtSamplePreci
 			.arg(ramp->valueAt(frames - 1), 0, 'g', 6).arg(expectedTail, 0, 'g', 6)));
 	song->stop();
 }
+//! Cluster 4483 (port, round 2): the song-nested half. In Song playback the per-tick
+//! read resolves a PatternClip occurrence's pattern automation nested under the song
+//! (`TrackContainer::collectAutomatedValues`: occurrence-relative time, clamped to the
+//! occurrence, modulo the pattern length, then the store read at that pattern), but
+//! `buildAutomationRamps` walked only Automation/HiddenAutomation tracks of the list it
+//! was handed - a PatternTrack's clips are PatternClips, not automation - so no ramp was
+//! ever published for a pattern clip sounding inside the song. The nested walk publishes
+//! each publishing store clip at patIndex bars in plus that same occurrence-relative time,
+//! at the PatternTrack's turn, after the global pre-walk, and a block crossing the nested
+//! wrap steps to the curve start (see aPatternClipBlockRampWrapsToTheCurveStart).
+void AutomationPreFirstValueTest::aSongNestedPatternClipPublishesASampleAccurateRamp()
+{
+	Song* song = Engine::getSong();
+	song->stop();
+	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+	FloatModel model{kParamInit, 0.0f, 1.0f, 0.001f};
+	PatternTrack patternTrack(song);
+	const int patternIndex = patternTrack.patternNumber().value_or(-1);
+	QVERIFY2(patternIndex >= 0, "the fixture's PatternTrack has no pattern number");
+	AutomationTrack patternAutomation(Engine::patternStore());
+	patternAutomation.createClipsForPattern(patternIndex);
+	AutomationClip* clip = dynamic_cast<AutomationClip*>(patternAutomation.getClip(patternIndex));
+	QVERIFY(clip != nullptr);
+	clip->setProgressionType(AutomationClip::ProgressionType::Linear);
+	clip->setRampSetting(AutomationClip::RampSetting::On);
+	clip->addObject(&model);
+	clip->putValue(TimePos(0), 0.25f, false, true);
+	clip->putValue(TimePos(10), 0.75f, false, true);
+	QVERIFY2(clip->sampleAccurate(), "the pattern clip is not sample-accurate, so no ramp is owed");
+
+	const tick_t ticksPerBar = TimePos::ticksPerBar();
+	const tick_t patternTicks = static_cast<tick_t>(Engine::patternStore()->lengthOfPattern(patternIndex))
+		* ticksPerBar;
+	auto* occurrence = dynamic_cast<PatternClip*>(patternTrack.createClip(TimePos(ticksPerBar)));
+	QVERIFY(occurrence != nullptr);
+	occurrence->changeLength(TimePos(2 * patternTicks));
+
+	// Per-tick parity: two ticks into the occurrence the nested read is on the curve.
+	QVERIFY2(std::fabs(static_cast<double>(song->automatedValuesAt(TimePos(ticksPerBar + 2)).value(&model)) - 0.35) <= 0.001,
+		"the per-tick nested read does not resolve the pattern curve at occurrence+2");
+	AutomatableModel::incrementPeriodCounter();
+	song->buildAutomationRamps(TrackContainer::TrackList{&patternTrack}, TimePos(ticksPerBar + 2), frames, 0);
+	const AutomationRamp* ramp = model.automationRamp();
+	QVERIFY2(ramp != nullptr,
+		"no ramp was published for a sample-accurate pattern clip nested in the song, although "
+		"the per-tick read resolves it through the occurrence");
+	QVERIFY2(std::fabs(static_cast<double>(ramp->valueAt(0)) - 0.35) <= 0.001,
+		qPrintable(QStringLiteral("frame 0 reads %1, expected 0.35 (the curve two ticks into the occurrence)")
+			.arg(ramp->valueAt(0), 0, 'g', 6)));
+
+	// The same walk at a block starting one tick before the nested wrap: the frames past
+	// the wrap follow the curve from its start, not the last node's held value.
+	TempoRestore tempoGuard(song, 900);
+	const tick_t wrapStart = ticksPerBar + patternTicks - 1;
+	AutomatableModel::incrementPeriodCounter();
+	song->buildAutomationRamps(TrackContainer::TrackList{&patternTrack}, TimePos(wrapStart), frames, 0);
+	ramp = model.automationRamp();
+	QVERIFY2(ramp != nullptr, "no ramp at the block crossing the nested pattern wrap");
+	QVERIFY2(ramp->valueAt(frames - 1) < 0.6f,
+		qPrintable(QStringLiteral("the last frame reads %1, expected the curve-start slope after the nested wrap")
+			.arg(ramp->valueAt(frames - 1), 0, 'g', 6)));
+}
+//! Cluster 4483 (port, round 2), wrap half in isolation: `writeBlockRamp` on a pattern
+//! clip reduces each knot modulo the pattern length, so a block crossing the wrap (a
+//! nested occurrence's looping pattern, or Pattern playback's own loop) steps to the
+//! curve start at the wrap frame instead of holding the last node's value for the rest
+//! of the block. A transport jump's splice (new-p11-66) still covers seeks and wraps of
+//! the play position itself; this is the wrap the block's own curve makes.
+void AutomationPreFirstValueTest::aPatternClipBlockRampWrapsToTheCurveStart()
+{
+	Song* song = Engine::getSong();
+	TempoRestore tempoGuard(song, 900);
+	PatternTrack patternTrack(song);
+	const int patternIndex = patternTrack.patternNumber().value_or(-1);
+	QVERIFY2(patternIndex >= 0, "the fixture's PatternTrack has no pattern number");
+	FloatModel model{kParamInit, 0.0f, 1.0f, 0.001f};
+	AutomationTrack patternAutomation(Engine::patternStore());
+	patternAutomation.createClipsForPattern(patternIndex);
+	AutomationClip* clip = dynamic_cast<AutomationClip*>(patternAutomation.getClip(patternIndex));
+	QVERIFY(clip != nullptr);
+	clip->setProgressionType(AutomationClip::ProgressionType::Linear);
+	clip->setRampSetting(AutomationClip::RampSetting::On);
+	clip->addObject(&model);
+	clip->putValue(TimePos(0), 0.25f, false, true);
+	clip->putValue(TimePos(10), 0.75f, false, true);
+
+	const tick_t patternTicks = static_cast<tick_t>(Engine::patternStore()->lengthOfPattern(patternIndex))
+		* TimePos::ticksPerBar();
+	const double framesPerTick = static_cast<double>(Engine::framesPerTick());
+	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+	const f_cnt_t wrap = static_cast<f_cnt_t>(std::ceil(framesPerTick));
+	QVERIFY2(framesPerTick > 2.0 && wrap > 0 && wrap < frames,
+		"the fixture geometry does not put a pattern wrap inside one period");
+
+	AutomationRamp ramp;
+	clip->writeBlockRamp(ramp, clip->startPosition() + TimePos(patternTicks - 1), frames, framesPerTick, 0, &model);
+	QVERIFY2(ramp.knotCount() > 0, "the pattern clip built no ramp");
+	QVERIFY2(std::fabs(static_cast<double>(ramp.valueAt(0)) - 0.75) <= 0.01,
+		qPrintable(QStringLiteral("frame 0 reads %1, expected the held last node 0.75 before the wrap")
+			.arg(ramp.valueAt(0), 0, 'g', 6)));
+	QVERIFY2(ramp.valueAt(wrap) < 0.4f,
+		qPrintable(QStringLiteral("the wrap frame %1 reads %2, expected the curve start (0.25 slope), "
+			"not the last node's held 0.75").arg(wrap).arg(ramp.valueAt(wrap), 0, 'g', 6)));
+	QVERIFY2(ramp.valueAt(frames - 1) < 0.6f,
+		qPrintable(QStringLiteral("the last frame reads %1, expected the curve-start slope after the wrap")
+			.arg(ramp.valueAt(frames - 1), 0, 'g', 6)));
+}
+//! Cluster 4483 (port, round 2), cluster-5212 parity sibling of the nested walk: a
+//! PatternTrack whose registry entry is gone has no pattern number, so its occurrences
+//! publish nothing - never pattern zero's automation.
+void AutomationPreFirstValueTest::aSongNestedPatternClipWithNoPatternNumberPublishesNothing()
+{
+	Song* song = Engine::getSong();
+	song->stop();
+	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+	FloatModel model{kParamInit, 0.0f, 1.0f, 0.001f};
+	PatternTrack patternTrack(song);
+	const int patternIndex = patternTrack.patternNumber().value_or(-1);
+	QVERIFY2(patternIndex >= 0, "the fixture's PatternTrack has no pattern number");
+	AutomationTrack patternAutomation(Engine::patternStore());
+	patternAutomation.createClipsForPattern(patternIndex);
+	AutomationClip* clip = dynamic_cast<AutomationClip*>(patternAutomation.getClip(patternIndex));
+	QVERIFY(clip != nullptr);
+	clip->setProgressionType(AutomationClip::ProgressionType::Linear);
+	clip->setRampSetting(AutomationClip::RampSetting::On);
+	clip->addObject(&model);
+	clip->putValue(TimePos(0), 0.25f, false, true);
+	clip->putValue(TimePos(10), 0.75f, false, true);
+	auto* occurrence = dynamic_cast<PatternClip*>(patternTrack.createClip(TimePos(0)));
+	QVERIFY(occurrence != nullptr);
+
+	PatternTrack::forgetPatternNumberForTest(&patternTrack);
+	QVERIFY2(!patternTrack.patternNumber().has_value(), "the fixture still has a pattern number");
+	AutomatableModel::incrementPeriodCounter();
+	song->buildAutomationRamps(TrackContainer::TrackList{&patternTrack}, TimePos(2), frames, 0);
+	QVERIFY2(model.automationRamp() == nullptr,
+		"a ramp was published for a PatternTrack with no pattern number (pattern zero in disguise)");
+}

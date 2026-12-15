@@ -76,7 +76,8 @@ shared by three walks, in the per-tick read's order:
      the newly published pattern ramps would hold flat for the rest of a
      wrap-crossing block. Gating stays on the container: a song-nested
      `PatternClip` is reached through the nested PatternStore read with no
-     splice request, so it still gets no tail (and no block ramp).
+     splice request, so it still gets no splice tail (round 2 below gives it
+     its block ramp from the build; a mid-block transport jump holds it).
 
 Realtime: nothing is built and nothing allocates — the added walks iterate
 existing track vectors by reference (`forEachRampClipInTrack`,
@@ -85,15 +86,10 @@ index), and the per-clip body keeps its fixed-capacity stack `AutomationRamp`
 and its single `RenderLock` try-lock. The null guard in
 `isPlayingAutomationTrack` is the only other behavioural touch.
 
-Deliberately not changed: a `PatternClip` occurrence nested in a song
-(Song-mode playback) still gets no ramp — it has no single block timeline
-(the pattern loops modulo its length inside the song clip), which is the
-documented limitation behind `automation.ramp_set`'s pattern refusal
-(`docs/SAMPLE-ACCURATE-AUTOMATION.md` item 2, `rampCanServe` at
-`src/core/ControlCommandsAutomationRamp.cpp:106-109`). The finding's pattern
-half is Pattern *playback*, whose timeline is the pattern loop itself.
-`automation.ramp_set`/`ramp_get` are unchanged (as in the original 4483 fix),
-as is MidiClip playback (no global walk, matching `processAutomations`).
+Deliberately not changed in round 1 (closed in round 2, below): a
+`PatternClip` occurrence nested in a song still got no ramp, and
+`automation.ramp_set` refused pattern clips. MidiClip playback is still
+unchanged (no global/nested walk, matching `processAutomations`).
 
 ## Regression tests
 
@@ -166,6 +162,67 @@ platform (Qt5/6-common C++20 only, no new APIs; built here with -j4).
 | same ctest — **PASSES** | 0 | test-8-restored.log |
 | family ctest (7 tests, restored tree) | 0 | test-9-family-restored.log |
 
+## Round 2 — review checkpoint (nested walk, wrap knots, surface contract)
+
+Round 1 was sent back for three gaps; round 2 closes them on top of it,
+keeping the verified global + Pattern-mode walks above unchanged.
+
+- **(A) Song-nested walk** (`src/core/Song.cpp`, `publishNestedPatternRamps`):
+  in `buildAutomationRamps`' track-list walk, at each `PatternTrack`'s turn
+  (song container only — not Pattern or MidiClip playback), every
+  `PatternClip` occurrence overlapping the block publishes its pattern's
+  store clips at `patIndex * ticksPerBar + min(blockStart - occurrence.start,
+  occurrence.length) % patternLengthTicks` — exactly the per-tick nested
+  addressing in `src/core/TrackContainer.cpp:612-614`. `patIndex` comes from
+  `patternNumber()` (nullopt publishes nothing, cluster 5212 parity); a store
+  track with `patIndex >= numOfClips` is skipped; overlapping is the
+  span-touch test the gather uses. It runs after the global pre-walk, so
+  precedence on a shared model matches the gather order.
+- **(B) Wrap-aware knots** (`src/core/AutomationClip.cpp`, `include/AutomationClip.h`):
+  `writeBlockRamp` computes the pattern length in ticks once when
+  `isInPattern()` (clipNum from `startPosition() / ticksPerBar`, length via
+  `Engine::patternStore()->lengthOfPattern`, guarded > 0) and passes it to
+  `addRampKnot`, which reduces the knot modulo that length — a block crossing
+  a nested (or Pattern-mode) wrap steps to the curve start instead of holding
+  the last node. The transport jump splice for seeks/play-position wraps is
+  unchanged and still rides the song/global/Pattern-playback reads.
+- **(C) Surface contract flipped**: `rampCanServe` is now `sampleAccurate()`
+  alone (`src/core/ControlCommandsAutomationRamp.cpp`), and the `isInPattern`
+  `ramp_set` refusal is removed, so `sample`/`block` for a pattern clip both
+  go through the changed/journal path. Moved together in this commit:
+  `SampleAccurateAutomationTest::aPatternClipReportsAndAcceptsBlockMode`
+  (rewritten: pattern clip reports `sample`, a `block` request changes with
+  one checkpoint, `control.undo` restores `sample`), `docs/SAMPLE-ACCURATE-AUTOMATION.md`
+  item 2, `docs/KNOWN-LIMITATIONS.md` (both places), `docs/FEATURE-LIST-0.3.0.md`
+  row 9, the manual paragraph, the item-2 comment in
+  `src/core/ControlReversibilityTableAutomationRamp.cpp` (comment only — the
+  row's class/reason/mechanism strings are untouched, so no canary moves),
+  `docs/AUTOMATION-MODES.md`'s superseded note, the pinned statements in
+  `tests/automation-docs-agree.py` (including its self-test control), and the
+  comment in `tests/CMakeLists.txt`.
+- **(D) Registration**: reason lines added to `tests/upstream-modifications.txt`
+  for `AutomationClip.cpp`, `AutomationClip.h`, `ControlCommandsAutomationRamp.cpp`
+  and the new `Song.cpp` walk; the three new test slots reuse
+  `AutomationPreFirstValueTestParts1.h` — no new files.
+
+New regression slots (all in Parts1.h, declarations in the host test): the
+nested positive (+ wrap leg), the direct wrap-knot slot, and the
+no-pattern-number sibling. Round-2 commands (logs in the same log folder;
+numbering restarted for this round):
+
+| command | EXIT | log |
+|---|---|---|
+| `cmake --build build --target AutomationPreFirstValueTest SampleAccurateAutomationTest -j4` (tests first) | 0 | build-1-red.log |
+| `ctest -R 'AutomationPreFirstValueTest\|SampleAccurateAutomationTest'` — **RED**: nested `'ramp != nullptr' returned FALSE`, wrap frame 62 reads 0.75, pattern mode reported `"block"` vs expected `"sample"` | 8 | test-1-red.log |
+| `cmake --build build --target zene AutomationPreFirstValueTest SampleAccurateAutomationTest -j4` (with fix) | 0 | build-2-green.log |
+| `ctest -R 'AutomationPreFirstValueTest\|SampleAccurateAutomationTest\|AutomationRampJumpTest\|AutomationRampSeekTest\|AutomationDocsAgree'` — 6/6 pass | 0 | test-2-green.log |
+| 4b: `git diff -- <5 product files> > logs/fix.patch && git apply -R logs/fix.patch`; rebuild targets | 0 / 0 | build-3-reverted.log |
+| 4b ctest (reverted) — **FAILS**: same three assertions as RED | 8 | test-3-reverted.log |
+| 4b: `git apply logs/fix.patch`; rebuild `zene` + targets | 0 / 0 | build-4-restored.log |
+| 4b ctest (restored) — 6/6 pass | 0 | test-4-restored.log |
+| `ctest -R 'Automation'` — 25/25 pass (family targets built first, build-5) | 0 | test-6-automation-family.log |
+| `python3 …/feature_check.py <worktree>` — RESULT: PASS, all 8 rows | 0 | feature-check-1.log |
+
 ## Self-check
 
 - **Fails without the fix, passes with it.** RED (tests before product):
@@ -208,6 +265,31 @@ platform (Qt5/6-common C++20 only, no new APIs; built here with -j4).
   model write outside the existing ramp publish); `ramp_set`'s checkpoint
   behaviour is untouched, and the save/reload slot in the same test file
   still passes in every GREEN run.
+- **Round 2 (submit-check ASK items, with evidence).** Fails without / passes
+  with: RED test-1-red.log EXIT=8, 4b reverted test-3-reverted.log EXIT=8
+  (nested nullptr, wrap frame reads 0.75, surface reports `block`), restored
+  test-4-restored.log EXIT=0. Deterministic: direct `buildAutomationRamps` /
+  `writeBlockRamp` seams, injected constant curves and tick positions, an
+  explicit 900 BPM tempo guard and `incrementPeriodCounter()` — no wall
+  clock, sleeps, threads or races. At the cause and complete: (A) nested
+  walk mirrors `TrackContainer.cpp:612-614` addressing and the gather's
+  span/mute tests, gated to the song container like the global walk, after
+  the global pre-walk; siblings `publishPatternStoreRamps`,
+  `fillAutomatedValuesSpliced` and the jump splice are untouched and still
+  pass (`AutomationRampJumpTest`/`SeekTest` in the 6/6 and 25/25 runs).
+  (B) `addRampKnot` has exactly one caller (`writeBlockRamp`, all four knot
+  sites pass the length); non-pattern clips keep the old clamp, and a
+  missing/zero pattern length keeps the old unreduced read. (C)
+  `rampCanServe`'s three callers (ramp_get mode, sample_accurate_count,
+  ramp_set before-state) all read the one predicate; no command, schema or
+  reversibility row string changed (comment only in the reversibility
+  table), so `ControlCommandsSnapshot` still passes (test-7-control.log).
+  No collateral damage: no serialization change — a saved
+  `sample_accurate="1"` pattern clip's file bytes are identical, it simply
+  renders at the precision it always declared; no new limit (pattern length
+  guarded > 0, out-of-range pattern index skipped, missing number publishes
+  nothing); projects with no nested/sample pattern clips pay only the extra
+  track type tests. The 25-test Automation family passes (test-6).
 - **Realtime.** The added walks iterate existing vectors by reference, take
   each publishing clip's existing try-lock once, and copy the fixed-capacity
   ramp — no allocation, free, lock-wait or log on the audio thread.
@@ -237,14 +319,19 @@ platform (Qt5/6-common C++20 only, no new APIs; built here with -j4).
 
 ## Other findings
 
-- `docs/SAMPLE-ACCURATE-AUTOMATION.md` item 2 still says a pattern clip
-  "always renders at block precision". Since the original 4483 fix (and
-  this port) Pattern *playback* publishes its ramp; the sentence remains
-  true for song-nested pattern playback and for the `ramp_set` refusal
-  contract, which `tests/automation-docs-agree.py` pins verbatim. Rewording
-  the docs to qualify Pattern playback is a separate docs change, not done
-  here so the pinned gate wording does not move in a bug-fix commit.
-- Song-mode nested `PatternClip` occurrences still publish no ramp (see
-  "Deliberately not changed"). If that path is ever to be sample-accurate
-  it needs its own block-timeline design (modulo pattern loop inside a
-  song clip); it is out of this finding's scope, as it was in the original.
+- (Closed in round 2) the former findings here — the stale pattern-precision
+  docs sentence and the unpublished song-nested `PatternClip` ramp — are
+  fixed above; the docs and the gate's pinned phrases moved together.
+- Known remaining limit, documented in `docs/SAMPLE-ACCURATE-AUTOMATION.md`
+  item 2: a mid-block transport jump (seek or song loop wrap landing inside
+  the block) holds a song-nested pattern clip's ramp for the rest of that
+  block, because the jump splice does not reach the nested PatternStore read
+  under an occurrence. The block itself (including a crossing of the nested
+  pattern wrap with no transport jump) is exact.
+- `ControlReversibilityTranscript` fails in this environment for an
+  unrelated reason, seen twice (test-7-control.log, test-8-rerun):
+  "section E could not run: plugin.list offered no 'amplifier' device" —
+  the transcript's own log shows `plugin.list` offering only the builtin
+  Delay effect. No plugin code is touched by this change; the amplifier
+  device is absent from this build. `ControlCommandsSnapshot` passes in the
+  same run.

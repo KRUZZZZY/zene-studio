@@ -88,24 +88,24 @@ QString modeName(bool sampleAccurate)
 	return sampleAccurate ? QStringLiteral("sample") : QStringLiteral("block");
 }
 
-/*! Whether a RAMP can serve this clip at all - the mode the engine really renders, as opposed
- *  to what the clip's own flag says.
+/*! Whether a RAMP can serve this clip - the mode the engine really renders.
  *
- *  A clip in a PATTERN is never sample-accurate. Its automation is re-read against the
- *  pattern's own tick grid, and the only producer of ramps is Song::buildAutomationRamps(),
- *  which walks the track list it is handed and keeps Automation/HiddenAutomation tracks of
- *  the SONG; a pattern's automation track lives in the pattern store, so it never reaches that
- *  loop and no ramp is ever published for its targets. The clip's own flag can still read On
- *  there, twice over: R1.2 resolves `RampSetting::Default` to ON for a Linear or CubicHermite
- *  clip (include/AutomationClip.h:332-339), and a project file's `sample_accurate` attribute
- *  loads as an explicit On whatever holds the clip (src/core/AutomationClip.cpp:1296-1297).
+ *  Cluster 4483: `Song::buildAutomationRamps()` publishes a ramp for every container the
+ *  per-tick read resolves - the song's tracks, its hidden global automation track, the active
+ *  pattern's PatternStore clips in Pattern playback, and a song-nested PatternClip
+ *  occurrence's pattern clips at their nested (occurrence-relative, modulo-pattern-length)
+ *  addressing - and `AutomationClip::writeBlockRamp()` reduces a pattern clip's knots modulo
+ *  its pattern length. A clip in a pattern therefore renders at sample precision exactly
+ *  when `sampleAccurate()` says so (R1.2's Default resolution, or an explicit On from a
+ *  project file's `sample_accurate` attribute or a prior ramp_set), with no pattern
+ *  exclusion.
  *
  *  Resolved in ONE place, so automation.ramp_get's entry, its sample_accurate_count and
  *  automation.ramp_set's before-state cannot disagree with each other or with the engine.
  */
 bool rampCanServe(const AutomationClip* clip)
 {
-	return !clip->isInPattern() && clip->sampleAccurate();
+	return clip->sampleAccurate();
 }
 
 /*! One parameter's line: the mode the ramp can serve for the clip, and what the audio thread
@@ -126,8 +126,8 @@ QJsonObject rampStateJson(const QString& targetId, const AutomationParameter& pa
 	entry.insert(QStringLiteral("parameter"), parameter.id());
 	entry.insert(QStringLiteral("clip"), clip->name());
 	entry.insert(QStringLiteral("clip_type"), clip->nodeName());
-	// The mode the ENGINE has for this clip: a pattern clip is block-rendered whatever its
-	// flag says, and reporting the flag there named a mode no caller could take back.
+	// The mode the ENGINE has for this clip (rampCanServe - a pattern clip included since
+	// cluster 4483, whose publish reaches the pattern containers too).
 	entry.insert(QStringLiteral("mode"), modeName(rampCanServe(clip)));
 	// R1.2: whether the mode was set on this clip or is the default for its progression.
 	entry.insert(QStringLiteral("mode_source"), clip->rampSetting() == AutomationClip::RampSetting::Default
@@ -166,20 +166,10 @@ ControlResult automationRampSet(const QJsonObject& args)
 			QStringLiteral("mode must be 'sample' or 'block', not '%1'").arg(mode));
 	}
 	if (control::automationClipIsUnsaved(clip)) { return control::unsavedAutomationClipRefusal(parameter.id()); }
-	/*! Only the request that CANNOT work is refused here. A pattern clip is block-rendered by
-	 *  construction (rampCanServe), so `mode:"block"` asks for the mode it is already in: it
-	 *  falls through to the `changed` test below and is answered "nothing to change" - the
-	 *  state a client has to be able to reach, and one that records no checkpoint and so
-	 *  consumes no undo step. Turning sample accuracy ON for a pattern clip is the refusal
-	 *  docs/KNOWN-LIMITATIONS.md documents, and it keeps its typed error. */
-	if (mode == QStringLiteral("sample") && clip->isInPattern())
-	{
-		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("%1 lives in a pattern clip: a pattern's automation is re-read "
-				"against the pattern's own tick grid, so the clip has no single block timeline "
-				"to ramp over and always renders at block precision - its sample accuracy "
-				"cannot be turned on (docs/KNOWN-LIMITATIONS.md).").arg(parameter.id()));
-	}
+	// No pattern refusal (cluster 4483, round 2): a pattern clip's ramp is published like any
+	// clip's (Pattern playback's store walk, or the song-nested occurrence walk), so both
+	// modes go through the changed/journal path below - `block` from a sample-accurate
+	// pattern clip is a real change with a checkpoint, and `sample` likewise.
 	if (!clip->hasAutomation())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
@@ -231,8 +221,8 @@ ControlResult automationRampSet(const QJsonObject& args)
 
 /*! automation.ramp_get - the read half: every automation clip in the project,
  *  per parameter it drives, the mode the ramp can serve for that clip (a clip in
- *  a pattern is block-rendered, whatever its flag says) and the ramp the audio
- *  thread published for it.
+ *  a pattern included - cluster 4483 publishes its ramp too) and the ramp the
+ *  audio thread published for it.
  *
  *  THE ENUMERATION IS THE CLIPS, not the holder track's device chain. A clip
  *  can sit on any automation track the engine plays: a regular AutomationTrack
