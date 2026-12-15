@@ -531,6 +531,38 @@ private slots:
 		QVERIFY(!fold->isChecked());
 	}
 
+	//! Cluster 1546 (ported by 1546-port): the Used fold leaves no row for a pitch the clip does not play
+	//! yet, so a new pitch cannot be pointed at. The rows follow the clip: a note added at a new pitch -
+	//! note.add, the command Step input, Record and the socket all run - gains its row in the same pass
+	//! (MidiClip::dataChanged -> NoteEditor::refresh -> NoteGrid::setUsedKeys), and the canvas hits it there.
+	void theUsedFoldFollowsANoteAtANewPitch()
+	{
+		NoteGrid& g = m_editor->state().grid;
+		QVERIFY(clickUsedFold());
+		QCOMPARE(g.fold(), NoteFold::Used);
+		QCOMPARE(g.rowCount(), 2);    // the clip's C5 and E5, and nothing else
+		QVERIFY(g.rowOfKey(61) < 0);  // a pitch the clip does not play has no row while it does not
+		const ControlResult added = invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 61}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 12}});
+		QVERIFY(added.ok);
+		QVERIFY2(g.rowOfKey(61) >= 0, "the pitch a note was added at has no row in the Used fold");
+		QCOMPARE(g.rowCount(), 3);
+		QVERIFY2(m_editor->canvas()->noteAt(point(96, 61)) == noteAt(m_clip, 96, 61),
+			"the row the fold gained does not hit the note that put it there");
+	}
+
+	//! The other half of the claim: the fold is a toggle, so every key is one click away - the same toolbar
+	//! button unchecks (the group is ExclusiveOptional) and the grid shows all 128 rows again.
+	void theUsedFoldButtonShowsEveryKeyAgain()
+	{
+		NoteGrid& g = m_editor->state().grid;
+		QVERIFY(clickUsedFold());
+		QCOMPARE(g.rowCount(), 2);
+		QVERIFY(clickUsedFold());
+		QCOMPARE(g.fold(), NoteFold::None);
+		QCOMPARE(g.rowCount(), 128);
+	}
+
 	void theVelocityLaneDrawsAndIsOneUndo()
 	{
 		m_editor->setLane(NoteLane::Velocity);
@@ -1734,6 +1766,18 @@ private:
 		const bool saved = menu->grab().save(path);
 		menu->hide();
 		return saved;
+	}
+
+	//! A real click on the toolbar's "Fold to used keys" button: on the first call, off on the next one (the
+	//! group is ExclusiveOptional, so the checked button unchecks itself). False when the button is not there.
+	bool clickUsedFold()
+	{
+		m_editor->resize(1600, 800);  // room for the whole header, so the button is on screen
+		QCoreApplication::processEvents();  // the header's reflow
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to used keys"));
+		if (fold == nullptr || !fold->isVisible()) { return false; }
+		QTest::mouseClick(fold, Qt::LeftButton, Qt::NoModifier, fold->rect().center());
+		return true;
 	}
 
 	QPoint point(int tick, int key) const
