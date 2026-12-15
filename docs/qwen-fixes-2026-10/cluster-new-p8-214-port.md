@@ -255,21 +255,36 @@ snapshot (unchanged).
 
 ## Self-check
 
-- **Test fails without the fix, passes with it.** Round 4: seam RED EXIT=8 (`test-2-red.log`,
-  4 failures), 4b RED EXIT=8 (`test-9-red4b.log`), GREEN EXIT=0 (`test-10-green4b.log`).
-  Round 5: RED EXIT=8 (`test-5-red5.log`, new slot only) and 4b RED EXIT=8 after
-  `git apply -R` (REVERT_EXIT=0, `test-50-red4b.log`, `waveformInkColumns(atEnd) > 10`
-  FALSE), GREEN EXIT=0 after `git apply` (APPLY_EXIT=0, `test-51-green4b.log`, 3/3 family).
-- **Deterministic.** Stated counts and widget driving only; no timing/sleeps/races.
-- **Fix at the cause, complete.** Every caller checked: `setClip` (dialog ctor,
+- **The regression test FAILS with the product change reverted and PASSES with it.**
+  Round 6 (this session): `git diff 4a39f38b15 -- include/SampleThumbnail.h
+  src/gui/SampleThumbnail.cpp src/gui/SampleSelectionView.cpp > <logs>/fix.patch`
+  DIFF_EXIT=0, `git apply -R <logs>/fix.patch` REVERT_EXIT=0, `cmake --build build
+  --target zene SampleEditorDialogTest SampleEditorDocsTest SampleEditorUndoKeyTest -j4`
+  EXIT=0 (`build-6-red.log`), `ctest -R '^SampleEditor' --output-on-failure` EXIT=8
+  (`test-7-red.log`: `wideSourceCloseZoomAtEndPaintsItsWaveform` fails,
+  `waveformInkColumns(atEnd) > 10` FALSE, 42 other slots pass); `git apply <logs>/fix.patch`
+  APPLY_EXIT=0, rebuild EXIT=0 (`build-8-green.log`), ctest EXIT=0 (`test-9-green.log`,
+  3/3 tests passed). Round 4/5 evidence is in the tables above.
+- **Deterministic.** No wall-clock timing, sleeps, or races: the test states
+  `setClip(clip, kWideFrames)` (`INT_MAX + 4096` frames) over a fixed position-marked
+  buffer (silent first half, loud sine second), drives `setRange`/`zoomToSelection` and
+  `grab()` pixel reads only; no async, threads, or injected timestamps are needed.
+- **Fix at the cause, complete.** Every caller and sibling checked: `setClip` (dialog ctor,
   `sampleChanged`, `apply`/`applyMono`), all three field handlers, `zoomBy` callers
   (Ctrl+wheel, Ctrl+Plus/Minus, Zoom buttons, `window.sample_editor`), `zoomToSelection`,
-  `showAll`, the wire handler (schema unchanged). Headers and definitions changed
+  `showAll`, the wire handler (schema unchanged). `VisualizeParameters`' new `qint64
+  frameOffset`/`frameSpan` default to 0, so every other caller (TakeWaveform, SampleClipView,
+  AutomationEditor, AudioFileProcessorWaveView, SlicerTWaveform) stays on the unchanged
+  whole-rectangle path; the windowed path never reads float `sampleStart`/`sampleEnd`, and
+  the full rect still uses the old call whenever it fits. Headers and definitions changed
   together; `zene` + all three SampleEditor test targets rebuilt and run.
 - **No collateral damage.** No save format, journal, undo step or command schema changed;
   `describe()` integer fields were already unbounded and now carry 64-bit frames.
   Ordinary counts behave identically (existing slots pass unchanged). No new limit: the
-  `INT_MAX` refusal is *removed*, others' legitimate wide values are no longer rejected.
+  `INT_MAX` refusal is *removed*, others' legitimate wide values are no longer rejected;
+  ordinary widgets keep the classic `visualize` path bit for bit. Audio thread untouched
+  (diff is `src/gui/` + `include/SampleThumbnail.h` only). Old projects load/render
+  unchanged; no data format was touched.
 - **Screenshot.** Round 4 `wide-frames.png` shows the End field holding `2147487742 smp`.
   Round 5 `close-zoom-end-final.png` shows the loud sine at close zoom over the wide
   source's end and `close-zoom-start16.png` shows silence at the same zoom at its start;
