@@ -11,95 +11,109 @@ error: ambiguous overload for 'operator=' (operand types are 'QStringList'
        and '<brace-enclosed initializer list>')
 ```
 
-That defect is already repaired on this port branch. The consolidated portability
-commit `14e637c600` (`git merge-base --is-ancestor 14e637c600 HEAD` → exit **0**)
-replaced the bare braced assignment with three unambiguous operations. The current
-tree has no bare braced assignment to a `QStringList`, and the existing Qt 5
-regression probe compiles the real translation unit against Qt 5 and passes.
+The defect was already repaired on this port branch by commit `14e637c600`
+(`git merge-base --is-ancestor 14e637c600 HEAD` → exit **0**), which changed the bare
+braced assignment to three unambiguous operations. In this round the registered probe
+`tests/Qt5QStringListAssignmentCheck.py` was extended (test-only change) with a
+port-specific source assertion over `anUnparsableDocumentDoesNotShiftTheOthers()` and a
+function-shaped self-test fixture pair.
 
 ## Code evidence
 
-* `tests/src/core/ImportTrackIoTest.cpp:412` — `anUnparsableDocumentDoesNotShiftTheOthers()`.
-* `tests/src/core/ImportTrackIoTest.cpp:415` — the historical assignment is now
-  `plan.documents.clear(); plan.documents.append(UnparsableTrack);` and the next line
-  appends `trackDocument(Lead)`. No braced-init-list reaches `QStringList::operator=`.
-* `git show 14e637c600 -- tests/src/core/ImportTrackIoTest.cpp` (log `lineage-1.log`)
-  shows exactly `- plan.documents = {UnparsableTrack, trackDocument(Lead)};` becoming
-  the `.append()` form; exit **0**.
-* `tests/Qt5QStringListAssignmentCheck.py:4` — the cluster-specific probe; registered as
-  `Qt5QStringListAssignmentCheck` in `tests/CMakeLists.txt:6594`.
-* `tests/Qt5QStringListBraceCheck.py` and `tests/Qt5QStringListAssignCheck.py` also pass
-  their whole first-party source scans, so the defect is absent beyond this one site.
+* `tests/src/core/ImportTrackIoTest.cpp:474` — `anUnparsableDocumentDoesNotShiftTheOthers()`.
+* `tests/src/core/ImportTrackIoTest.cpp:477` — `plan.documents.clear();`, followed at
+  lines 478–479 by `plan.documents.append(UnparsableTrack);` and
+  `plan.documents.append(trackDocument(Lead));`. No braced-init-list reaches
+  `QStringList::operator=`.
+* `tests/src/core/ImportTrackIoTest.cpp:415` was the same `plan.documents.clear();` line
+  at the round-2 commit `29ebb41077` (the requested code-reference); the train merge
+  `e297a3cac9` shifted the function down to lines 474–489, so the current-tree
+  code-reference is line 477 (both are recorded in `proof.json`).
+* `git show 14e637c600 -- tests/src/core/ImportTrackIoTest.cpp` shows exactly
+  `- plan.documents = {UnparsableTrack, trackDocument(Lead)};` becoming the
+  `.clear()`/`.append()` form (exit **0**).
+* `tests/Qt5QStringListAssignmentCheck.py` — the cluster-specific probe, registered as
+  ctest `Qt5QStringListAssignmentCheck` at `tests/CMakeLists.txt:7909`, and listed in
+  `tests/fork-sources.txt:994`. Its new port half checks
+  `anUnparsableDocumentDoesNotShiftTheOthers()` for bare braced assignment to
+  `plan.documents`, runs its function-shaped BAD/GOOD fixture pair on every host, and
+  keeps the Qt 5 compiler probe of the real translation unit.
+* `tests/Qt5QStringListBraceCheck.py`, `tests/Qt5QStringListAssignCheck.py`,
+  `tests/Qt5QStringListSizeConstructorCheck.py` and `tests/Qt5QStringListSizeCheck.py`
+  all passed in the ctest family below (6/6).
 
 ## Commands and exit codes
 
 All commands ran in this worktree; every log is in
-`/home/kruzzzzy/.config/kads/zene/state/runs/ci-623e9e3a015cd5b1-port.r2/logs/`.
+`/home/kruzzzzy/.config/kads/zene/state/runs/ci-623e9e3a015cd5b1-port.r3/logs/`.
 
 | # | command | exit | log |
 |---|---|---|---|
-| 1 | `cmake --build build --target zene -j4` | **0** | `build-1.log` |
-| 2 | `python3 tests/Qt5QStringListAssignmentCheck.py --root . --build-dir build` | **0** (Qt 5 probe active, TU compiles) | `probe-assignment-1.log` |
-| 3 | `python3 tests/Qt5QStringListBraceCheck.py --root .` | **0** (no bare `QStringList` brace assignment) | `probe-brace-1.log` |
-| 4 | `python3 tests/Qt5QStringListAssignCheck.py --root . --build-dir build` | **0** | `probe-assign-1.log` |
-| 5 | `cmake --build build --target ImportTrackIoTest -j4` | **0** | `build-import-2.log` |
-| 6 | `cd build/tests && ctest -R 'Qt5QStringList\|^ImportTrackIoTest$' --output-on-failure` | **0** — 5/5 passed | `test-family-1.log` |
-| 7 | temporary restore of the historical line + `cmake --build build --target ImportTrackIoTest -j4` | **0** (Qt 6 accepts the bad spelling) | `build-red-3.log` |
-| 8 | `cd build/tests && ctest -R '^Qt5QStringListAssignmentCheck$' --output-on-failure` with that line restored | **8** — probe red | `test-red-2.log` |
-| 9 | revert via the inverse patch + `cmake --build build --target ImportTrackIoTest -j4` | **0** | `build-green-4.log` |
-| 10 | `cd build/tests && ctest -R 'Qt5QStringList\|^ImportTrackIoTest$' --output-on-failure` restored | **0** — 5/5 passed | `test-green-3.log` |
-| 11 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — all eight rows PASS | `feature-check-1.log`, `feature-check-2.log` |
-| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> ci-623e9e3a015cd5b1-port` | **0** — `RESULT: PASS - submit` | `submit-check-1.log`, `submit-check-2.log` |
+| 1 | `python3 tests/Qt5QStringListAssignmentCheck.py --root . --build-dir build` (branch code, green) | **0** | `probe-assignment-green-1.log` |
+| 2 | `python3 tests/Qt5QStringListAssignmentCheck.py --self-test` | **0** | `probe-self-test-1.log` |
+| 3 | historical bare-brace line temporarily restored, then `python3 tests/Qt5QStringListAssignmentCheck.py --root . --build-dir build` (red) | **1** | `probe-assignment-red-1.log` |
+| 4 | branch code restored, then `python3 tests/Qt5QStringListAssignmentCheck.py --root . --build-dir build` (green) | **0** | `probe-assignment-green-2.log` |
+| 5 | `cmake --build build --target ImportTrackIoTest -j4` | **0** | `build-import-1.log` |
+| 6 | `cd build/tests && ctest -R 'Qt5QStringList\|ImportTrackIoTest' --output-on-failure` | **0** — 6/6 passed | `test-family-1.log` |
+| 7 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — all eight rows PASS | `feature-check-1.log` |
 
-Rows 6 and 10 write `\|` only because a literal `|` would split the Markdown table; the
+Row 6 writes `\|` only because a literal `|` would split the Markdown table; the
 executed regex used `|`.
 
-The red run in step 8 produced the hosted diagnostic verbatim:
+The red run in step 3 exited **1** and reported:
 
 ```
-tests/src/core/ImportTrackIoTest.cpp:415:71: error: ambiguous overload for
-'operator=' (operand types are 'QStringList' and '<brace-enclosed initializer list>')
+port fixtures: bare-brace function rejected, clear/append function accepted
+tests/src/core/ImportTrackIoTest.cpp: anUnparsableDocumentDoesNotShiftTheOthers() assigns plan.documents a bare braced-init-list: plan.documents = {UnparsableTrack, trackDocument(Lead)};
+FAIL: a QStringList takes a braced-init-list, which Qt 5.15 finds ambiguous; assign an explicit QStringList temporary
 ```
 
-The temporary red change was not committed (`git status --short` clean afterwards).
+The temporary red change was not committed (`git diff -- tests/src/core/ImportTrackIoTest.cpp`
+was empty after restoring), and only the test probe and this report are changed by this
+unit's commit.
 
 ## Test matrix
 
 | path | coverage | result |
 |---|---|---|
-| normal build | Qt 6 `zene` and `ImportTrackIoTest` build | exit **0** (`build-1.log`, `build-import-2.log`) |
-| failure | historical ambiguous spelling restored | Qt 5 probe exit **8** (`test-red-2.log`) |
-| fixed | branch spelling (`clear()` + `append()`) | Qt 5 probe and `ImportTrackIoTest` exit **0** (`test-green-3.log`) |
-| source scan | every first-party C/C++ file for a bare `QStringList` brace assignment | exit **0** (`probe-brace-1.log`, `probe-assign-1.log`) |
-| reconfiguration | no new file, header, command or saved-data format | not applicable; no product change in this unit |
-| audio thread | no runtime code touched; the probe is a Python compile check | not applicable |
-| platform | Qt 5.15 development tree found by pkg-config; the probe rejects the BAD fixture and accepts the GOOD one | active, exit **0** (`probe-assignment-1.log`) |
+| normal build | `ImportTrackIoTest` builds | exit **0** (`build-import-1.log`) |
+| failure | historical ambiguous spelling restored | port source assertion exit **1** (`probe-assignment-red-1.log`) |
+| fixed | branch spelling (`clear()` + `append()`) | probe exit **0**, 6/6 ctest family (`probe-assignment-green-2.log`, `test-family-1.log`) |
+| self-test | function-shaped BAD fixture rejected, clear/append GOOD fixture accepted; Qt 5 BAD/GOOD compiler fixtures | exit **0** (`probe-self-test-1.log`) |
+| source scan | every first-party C/C++ file for bare `QStringList` brace assignment (ctest family) | 6/6 passed (`test-family-1.log`) |
+| reconfiguration | no new file, header, command or saved-data format | not applicable; test-only change |
+| audio thread | no runtime code touched; the probe is a Python source/compile check | not applicable |
+| platform | Qt 5.15 development tree found by pkg-config; Qt 5 rejects BAD and accepts GOOD compiler fixtures; the port source assertion runs even without Qt 5 | active, exit **0** (`probe-assignment-green-1.log`) |
 
 ## Self-check
 
 * **Regression test fails without the fix and passes with it.** With the historical
-  assignment restored, `ctest -R '^Qt5QStringListAssignmentCheck$'` exited **8**
-  (`test-red-2.log`); after restoring the branch spelling, the same probe and the
-  `ImportTrackIoTest` family exited **0** (`test-green-3.log`). No new product change
-  was made because the fix is already in the branch at `14e637c600`.
-* **Deterministic.** The probe compiles a fixed BAD/GOOD fixture pair and one fixed
-  translation unit from the recorded `compile_commands.json`; there are no sleeps,
-  wall-clock reads or concurrent state. The only inputs are pkg-config's Qt 5 flags
-  and the generated Qt 5 moc output.
+  bare-brace assignment temporarily restored, the probe exited **1**
+  (`probe-assignment-red-1.log`); after restoring the branch spelling, the same probe
+  exited **0** (`probe-assignment-green-2.log`). No product change was made in this round
+  because the fix is already in the branch at `14e637c600` (ancestor exit **0**).
+* **Deterministic.** The probe compiles fixed BAD/GOOD fixtures, checks fixed source
+  snippets with a brace-balanced parser, and compiles one fixed translation unit from the
+  recorded `compile_commands.json`; there are no sleeps, wall-clock reads or concurrent
+  state. The only external inputs are pkg-config's Qt 5 flags and the generated Qt 5 moc
+  output.
 * **Cause and siblings.** `git show 14e637c600` shows the exact ambiguous line replaced;
-  the two source-scan probes cover all first-party C/C++ files, and the only
-  `TrackPlan::documents` construction sites now use `append()` or `= {0}` on an integer
-  vector, not a `QStringList` brace assignment.
-* **No collateral damage.** This unit adds only this report. The consolidated commit
-  changes a test's list construction to the same contents, so save/load, render,
-  undo and control behaviour are unchanged; no limit or check was added.
-* **ALREADY-FIXED proof.** Current code: `tests/src/core/ImportTrackIoTest.cpp:415`;
-  history: commit `14e637c600` is an ancestor of `HEAD` (exit **0**, `lineage-1.log`).
-* **Sibling commands.** This unit's own commit adds only this report
-  (`git show --stat dfcc8de15`); no command file, command registration or
-  `ControlCommandsSnapshot` entry was added or changed by this fix. The command-file
-  changes in the branch-wide `FIX-BASE..HEAD` range are pre-existing train history, not
-  part of this unit, so the listed `app.*`/`arrangement.*` siblings cannot be affected.
+  the Qt5QStringList ctest family and source-scan probes cover all first-party C/C++ files,
+  and the only `TrackPlan::documents` construction sites now use `append()` or `= {0}` on
+  an integer vector, not a `QStringList` brace assignment.
+* **No collateral damage.** This round changes only the probe and this report. The
+  consolidated commit changes a test's list construction to the same contents, so
+  save/load, render, undo and control behaviour are unchanged; no limit or check was
+  added.
+* **ALREADY-FIXED proof.** Current code: `tests/src/core/ImportTrackIoTest.cpp:477`; the
+  requested round-2 reference `tests/src/core/ImportTrackIoTest.cpp:415` is retained in
+  `proof.json` with the line-shift note; history: commit `14e637c600` is an ancestor of
+  `HEAD` (exit **0**).
+* **Sibling commands.** This unit's commit adds only the probe extension and this report;
+  no command file, command registration or `ControlCommandsSnapshot` entry was added or
+  changed by this fix. The command-file changes in the branch-wide `FIX-BASE..HEAD` range
+  are pre-existing train history, not part of this unit, so the listed `app.*`/
+  `arrangement.*` siblings cannot be affected.
 
 ## Other findings
 
