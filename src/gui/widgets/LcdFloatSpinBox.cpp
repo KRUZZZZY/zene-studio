@@ -252,8 +252,9 @@ void LcdFloatSpinBox::wheelEvent(QWheelEvent *event)
 	}
 	else
 	{
-		if (m_pixelWheelRemainder * event->pixelDelta().y() < 0) { m_pixelWheelRemainder = 0; }
-		m_pixelWheelRemainder += event->pixelDelta().y() * (event->inverted() ? -1 : 1);
+		const int pixels = event->pixelDelta().y() * (event->inverted() ? -1 : 1);
+		if (m_pixelWheelRemainder * pixels < 0) { m_pixelWheelRemainder = 0; }
+		m_pixelWheelRemainder += pixels;
 		steps = m_pixelWheelRemainder / pixelsPerStep;
 		m_pixelWheelRemainder -= steps * pixelsPerStep;
 	}

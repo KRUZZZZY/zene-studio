@@ -826,6 +826,27 @@ private slots:
 		QVERIFY(!horizontal.isAccepted());
 	}
 
+	void invertedPixelWheelAccumulatesInBothLcds()
+	{
+		IntModel integerModel(50, 0, 100);
+		LcdSpinBox integerLcd(3, nullptr);
+		integerLcd.setModel(&integerModel);
+		FloatModel floatModel(50.f, 0.f, 100.f, 0.5f);
+		LcdFloatSpinBox floatLcd(3, 2);
+		floatLcd.setModel(&floatModel);
+		for (auto* widget : {static_cast<QWidget*>(&integerLcd), static_cast<QWidget*>(&floatLcd)})
+		{
+			for (int pixels : {4, 6})
+			{
+				QWheelEvent event(QPointF(1, 1), QPointF(1, 1), QPoint(0, pixels), QPoint(),
+					Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, true);
+				QCoreApplication::sendEvent(widget, &event);
+			}
+		}
+		QCOMPARE(integerModel.value(), 49);
+		QCOMPARE(floatModel.value(), 49.5f);
+	}
+
 	void floatPixelWheelKeepsThePositionStepChoice()
 	{
 		FloatModel model(50.f, 0.f, 100.f, 0.5f);

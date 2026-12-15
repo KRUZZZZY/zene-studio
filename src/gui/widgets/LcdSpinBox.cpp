@@ -164,8 +164,9 @@ void LcdSpinBox::wheelEvent(QWheelEvent * we)
 	}
 	else
 	{
-		if (m_pixelWheelRemainder * we->pixelDelta().y() < 0) { m_pixelWheelRemainder = 0; }
-		m_pixelWheelRemainder += we->pixelDelta().y() * (we->inverted() ? -1 : 1);
+		const int pixels = we->pixelDelta().y() * (we->inverted() ? -1 : 1);
+		if (m_pixelWheelRemainder * pixels < 0) { m_pixelWheelRemainder = 0; }
+		m_pixelWheelRemainder += pixels;
 		steps = m_pixelWheelRemainder / pixelsPerStep;
 		m_pixelWheelRemainder -= steps * pixelsPerStep;
 	}
