@@ -61,13 +61,30 @@ bool anyContains(const QStringList& haystack, const QString& needle)
 	return false;
 }
 
+/*! Whether @a path's extension is @a wanted (lowercased, without a leading dot).
+ *
+ *  QFileInfo::suffix() is only the last dot-part, so a compound preset name reads
+ *  as the plain "xml" - while the browser lists `*.cs.xml` as a preset
+ *  (browserKindForPath, BrowserCatalog.cpp). A name carrying that compound
+ *  extension therefore answers it too; every file still answers its final
+ *  dot-part, which is what `ext:xml` matched before. */
+bool extensionMatches(const QString& path, const QString& wanted)
+{
+	const QFileInfo info(path);
+	if (info.fileName().toLower().endsWith(QLatin1String(".cs.xml")) && wanted == QLatin1String("cs.xml"))
+	{
+		return true;
+	}
+	return info.suffix().toLower() == wanted;
+}
+
 //! Whether the item's @a field holds @a value (lowercased).
 bool fieldHolds(const QString& field, const QString& value, const BrowserItem& item)
 {
 	if (field == QLatin1String("name")) { return item.name.toLower().contains(value); }
 	if (field == QLatin1String("path")) { return item.path.toLower().contains(value); }
 	if (field == QLatin1String("kind")) { return browserKindName(item.kind) == value; }
-	if (field == QLatin1String("ext")) { return QFileInfo(item.path).suffix().toLower() == (value.startsWith(QLatin1Char('.')) ? value.mid(1) : value); }
+	if (field == QLatin1String("ext")) { return extensionMatches(item.path, value.startsWith(QLatin1Char('.')) ? value.mid(1) : value); }
 	for (const QString& tag : item.tags)  // tag:
 	{
 		if (tag.toLower().contains(value)) { return true; }

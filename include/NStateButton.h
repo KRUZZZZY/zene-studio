@@ -43,10 +43,7 @@ public:
 	~NStateButton() override;
 	void addState( const QPixmap & _pixmap, const QString & _tooltip = "" );
 
-	inline void setGeneralToolTip( const QString & _tooltip )
-	{
-		m_generalToolTip = _tooltip;
-	}
+	void setGeneralToolTip( const QString & _tooltip );
 
 	inline int state() const
 	{
@@ -67,6 +64,7 @@ protected:
 private:
 	void advanceState();
 	void onClicked();
+	void applyStateToolTip();
 
 	QVector<QPair<QPixmap, QString>> m_states;
 	QString m_generalToolTip;

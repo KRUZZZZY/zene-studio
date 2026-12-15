@@ -24,12 +24,14 @@
 
 #include <QtTest>
 
+#include <QAbstractItemView>
 #include <QActionGroup>
 #include <QApplication>
 #include <QComboBox>
 #include <QHash>
 #include <QImage>
 #include <QJsonArray>
+#include <QMenu>
 #include <QPainter>
 #include <QStyle>
 #include <QStyleOptionComboBox>
@@ -53,6 +55,7 @@
 #include "Shell.h"
 #include "ShellChrome.h"
 #include "ShellLayout.h"
+#include "ShellOverflow.h"
 #include "MenuTestSupport.h"
 #include "Song.h"
 #include "StepRecorderWidget.h"
@@ -83,6 +86,17 @@ QComboBox* laneChooser(NoteEditor* editor)
 		if (box->accessibleName() == NoteEditor::tr("Expression lane")) { return box; }
 	}
 	return nullptr;
+}
+
+//! The first separator of the lane chooser: the item that carries no data, so it names neither a lane's
+//! number nor a controller's id (NoteEditorToolbar::buildLaneChooser inserts two of them).
+int firstSeparator(const QComboBox* box)
+{
+	for (int i = 0; i < box->count(); ++i)
+	{
+		if (!box->itemData(i).isValid()) { return i; }
+	}
+	return -1;
 }
 
 //! The width the lane chooser draws its current name in: its style's frame, padding and arrow taken
@@ -433,6 +447,88 @@ private slots:
 		m_editor->setFold(NoteFold::None);
 		QCOMPARE(m_editor->state().grid.rowCount(), 128);
 		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	//! cluster new-p23-192: folding to the used keys of an EMPTY clip has nothing to fold to, so the grid
+	//! shows every key - and the header says so: the button unchecks itself, and the state the editor
+	//! reports is none, not a folded view of all 128 keys. Driven through the button a user clicks.
+	void foldingToTheUsedKeysOfAnEmptyClipShowsEveryKeyAndReportsNone()
+	{
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		empty->changeLength(TimePos(192));
+		m_editor->resize(1600, 800);  // room for the whole header, so the button is on screen
+		m_editor->setClip(empty);
+		QCoreApplication::processEvents();  // the header's reflow
+		NoteGrid& g = m_editor->state().grid;
+		QCOMPARE(g.rowCount(), 128);
+		QCOMPARE(g.fold(), NoteFold::None);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to used keys"));
+		QVERIFY2(fold != nullptr, "the toolbar has no Fold to used keys button");
+		QVERIFY2(fold->isVisible(), "the toolbar shows the Fold to used keys button");
+		QTest::mouseClick(fold, Qt::LeftButton, Qt::NoModifier, fold->rect().center());
+		QCOMPARE(g.rowCount(), 128);
+		QCOMPARE(g.fold(), NoteFold::None);
+		QVERIFY2(!fold->isChecked(), "the button reports no fold when every key is shown");
+		QCOMPARE(m_editor->describe().value(QStringLiteral("fold")).toString(), QStringLiteral("none"));
+		// Evidence for the report's screenshot, not an assertion: the header's own fold entries, where a
+		// narrow editor keeps them, with no fold checked.
+		const QString shot = qEnvironmentVariable("ZENE_FOLD_SHOT");
+		if (!shot.isEmpty()) { QVERIFY(saveFoldMenu(shot)); }
+		m_editor->setClip(m_clip);
+		delete empty;
+	}
+
+	void switchingToAnEmptyClipClearsTheActiveFoldButton()
+	{
+		m_editor->resize(1600, 800);
+		QCoreApplication::processEvents();
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to used keys"));
+		QVERIFY(fold != nullptr);
+		QTest::mouseClick(fold, Qt::LeftButton);
+		QVERIFY(fold->isChecked());
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Used);
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		m_editor->setClip(empty);
+		QCOMPARE(m_editor->state().grid.rowCount(), 128);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::None);
+		QVERIFY(!fold->isChecked());
+		m_editor->setClip(m_clip);
+		delete empty;
+	}
+
+	void drumFoldSurvivesWhenNamedKeysArriveAsTheClipChanges()
+	{
+		m_editor->setFold(NoteFold::Drums);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Drums);
+		const QString track = control::trackIdOf(m_track);
+		QVERIFY(invoke(QStringLiteral("key_names.preset"), {{QStringLiteral("track"), track}, {QStringLiteral("preset"), QStringLiteral("gm_drums")}}).ok);
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		m_editor->setClip(empty);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Drums);
+		QCOMPARE(m_editor->state().grid.rowCount(), 47);
+		m_editor->setClip(m_clip);
+		delete empty;
+		QVERIFY(invoke(QStringLiteral("key_names.preset"), {{QStringLiteral("track"), track}, {QStringLiteral("preset"), QStringLiteral("none")}}).ok);
+	}
+
+	void clearingTheScaleClearsTheActiveFoldButton()
+	{
+		QVERIFY(invoke(QStringLiteral("scale.set"), {{QStringLiteral("scale"), QStringLiteral("Major")}}).ok);
+		QTimer* tick = nullptr;
+		for (QTimer* timer : m_editor->findChildren<QTimer*>()) { if (timer->interval() == 33) { tick = timer; } }
+		QVERIFY(tick != nullptr);
+		QMetaObject::invokeMethod(tick, "timeout");
+		m_editor->setFold(NoteFold::Scale);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to scale"));
+		QVERIFY(fold != nullptr);
+		QVERIFY(fold->isChecked());
+		QVERIFY(invoke(QStringLiteral("scale.set"), {{QStringLiteral("scale"), QString()}}).ok);
+		QMetaObject::invokeMethod(tick, "timeout");
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::None);
+		QVERIFY(!fold->isChecked());
 	}
 
 	void theVelocityLaneDrawsAndIsOneUndo()
@@ -1457,6 +1553,57 @@ private slots:
 		thePreviewGoesWithThePointer();
 	}
 
+	//! new-p23-196: the lane chooser lists the note lanes (a number), the controllers (an id) and two
+	//! separators, which carry no data at all. A current-index change onto a separator is not a lane change:
+	//! the handler read the missing data as lane 0 and silently dropped the editor onto Velocity, taking the
+	//! open controller curve with it. Qt's own keys, wheel and mouse click skip a separator (its item is
+	//! disabled, probe new-p23-196.r1/probe-3.log), so the index is driven here the way any other client of
+	//! the widget drives it - QComboBox::setCurrentIndex, which emits the very signal the finding names.
+	void theLaneChooserIgnoresItsSeparators()
+	{
+		QComboBox* chooser = laneChooser(m_editor);
+		QVERIFY2(chooser != nullptr, "the editor has no lane chooser");
+		const int separator = firstSeparator(chooser);
+		QVERIFY2(separator > 0, "the lane chooser has no separator");
+		// A controller curve is open: the jump must not take it away.
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		QCOMPARE(chooser->currentIndex(), chooser->findData(QStringLiteral("cc:1")));
+		chooser->setCurrentIndex(separator);
+		QCOMPARE(m_editor->state().controllerLane, QStringLiteral("cc:1"));
+		QCOMPARE(chooser->currentIndex(), chooser->findData(QStringLiteral("cc:1")));  // the box goes back to it
+		// A note lane is open: the jump must not report another lane.
+		m_editor->setLane(NoteLane::Pan);
+		chooser->setCurrentIndex(separator);
+		QCOMPARE(m_editor->state().lane, NoteLane::Pan);
+		QCOMPARE(chooser->currentIndex(), chooser->findData(static_cast<int>(NoteLane::Pan)));
+		QCOMPARE(chooser->currentText(), NoteEditor::tr("Pan"));
+	}
+
+	//! The path beside the guard, unchanged by it: the keys and the wheel walk the chooser's lanes and
+	//! controller lanes in order and step over a separator instead of landing on it.
+	void theLaneChooserKeysAndWheelStepOverTheSeparators()
+	{
+		QComboBox* chooser = laneChooser(m_editor);
+		QVERIFY2(chooser != nullptr, "the editor has no lane chooser");
+		const int separator = firstSeparator(chooser);
+		QVERIFY2(separator > 0, "the lane chooser has no separator");
+		const int before = separator - 1;
+		const int after = separator + 1;
+		m_editor->setLane(static_cast<NoteLane>(chooser->itemData(before).toInt()));
+		QCOMPARE(chooser->currentIndex(), before);
+		QTest::keyClick(chooser, Qt::Key_Down);
+		QCOMPARE(chooser->currentIndex(), after);
+		QCOMPARE(m_editor->state().controllerLane, chooser->itemData(after).toString());
+		QTest::keyClick(chooser, Qt::Key_Up);
+		QCOMPARE(chooser->currentIndex(), before);
+		QCOMPARE(m_editor->state().lane, static_cast<NoteLane>(chooser->itemData(before).toInt()));
+		// One wheel notch down is one item on, never the separator.
+		const QPointF at(10.0, 10.0);
+		QWheelEvent notch(at, at, QPoint(0, 0), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(chooser, &notch);
+		QCOMPARE(chooser->currentIndex(), after);
+	}
+
 private:
 	//! Hover an empty cell inside the clip, then click it: the cell's preview pixel, the drawn note's own pixel,
 	//! and the velocity lane's picture before and with the note. The pointer rests on the cell, as in the sweep.
@@ -1571,6 +1718,22 @@ private:
 			if (button->defaultAction() != nullptr && button->defaultAction()->text() == text) { return button; }
 		}
 		return nullptr;
+	}
+
+	//! cluster new-p23-192 evidence, not an assertion: the toolbar's own More menu - which keeps the fold
+	//! entries once the editor is narrow - painted to @a path, so the report can show what they report.
+	bool saveFoldMenu(const QString& path)
+	{
+		auto* row = m_editor->findChild<ShellOverflowRow*>();
+		if (row == nullptr) { return false; }
+		m_editor->resize(520, 700);  // narrow enough that the fold buttons move into the More menu
+		QCoreApplication::processEvents();
+		QMenu* menu = row->moreButton()->menu();
+		menu->popup(m_editor->mapToGlobal(QPoint(40, 40)));
+		QCoreApplication::processEvents();
+		const bool saved = menu->grab().save(path);
+		menu->hide();
+		return saved;
 	}
 
 	QPoint point(int tick, int key) const

@@ -24,6 +24,39 @@
 
 // Complete fixture method definitions; included once after the fixture declaration.
 
+//! comp.select_group must check, on EVERY track and before changing any, that the lane's takes cover all of
+//! [begin, end). `TakeLaneModel` gets no clip list, so only the command can ask: without the check a track
+//! whose lane starts later, or has a gap in the range, is comped 'unresolved' (silent) and the caller is told
+//! the edit succeeded. comp.move_edge asks the same question with the same helper (takeReaches).
+void RecordToolsTest::aGroupedChoiceRefusesWhereATrackHasNoTakeCover() {
+	SampleTrack* kick = twoTakeTrack();
+	SampleTrack* snare = twoTakeTrack();
+	const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+	addTake(kick, 1, 0, 192);  // kick's lane 1 now covers [0, 384); snare's lane 1 still starts at 192
+	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
+	const auto select = [&](int begin, int end) {
+		return run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), begin},
+			{QStringLiteral("end"), end}, {QStringLiteral("lane"), 1}});
+	};
+	// Snare's lane 1 has no take over [0, 192): refused, no undo step, and kick (which could take it) is left alone.
+	QCOMPARE(select(0, 384).errorKind, ControlErrorKind::Refused);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	// A gap inside the range is refused too, though both ends are covered.
+	addTake(snare, 1, 0, 100);
+	QCOMPARE(select(0, 384).errorKind, ControlErrorKind::Refused);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	// Covered on both tracks, the choice is still accepted - as ONE step for both.
+	addTake(snare, 1, 100, 92);
+	QVERIFY(select(0, 384).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth + 1);
+}
+
 void RecordToolsTest::armedRoutesOnOneFilesystemUnderTwoMountPointsShareItsFreeSpace() {
 #ifdef __linux__
 	QTemporaryDir pool;
@@ -155,4 +188,33 @@ void RecordToolsTest::theTapTableAtomicsAreAlwaysLockFree() {
 	{
 		QVERIFY2(text.str().find(guard) != std::string::npos, guard);
 	}
+}
+
+void RecordToolsTest::theTapTablePutsAGoneChannelBackOnTheInput() {
+	using recordertaps::Source;
+	Mixer* const mixer = Engine::mixer();
+	QVERIFY(mixer != nullptr);
+	const auto restore = qScopeGuard([] { recordertaps::set(0, {}); });
+	// RecorderTaps.cpp:123: a Source::Channel tap naming a channel the mixer no longer has is stored as
+	// the input. The channel here is a real one, created and then deleted through the mixer, so the id is
+	// one the mixer handed out and took back - not an id no channel ever had.
+	const int doomed = mixer->createChannel();
+	const int gone = mixer->mixerChannel(doomed)->id();
+	mixer->deleteChannel(doomed);
+	recordertaps::set(0, {Source::Channel, gone, 2, 0});
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QCOMPARE(recordertaps::get(0).channelId, -1);
+	QCOMPARE(recordertaps::get(0).point, 0);
+	QVERIFY(!recordertaps::tapped(0));
+	// Selective, not a blanket refusal: a channel that is still there is still a channel tap, and when
+	// that channel goes the mixer puts the route back on the input itself (Mixer.cpp:1457 ->
+	// recordertaps::channelDeleted), the other path into the same contract.
+	const int live = mixer->createChannel();
+	const int liveId = mixer->mixerChannel(live)->id();
+	recordertaps::set(0, {Source::Channel, liveId, 2, 0});
+	QCOMPARE(recordertaps::get(0).source, Source::Channel);
+	QCOMPARE(recordertaps::get(0).channelId, liveId);
+	mixer->deleteChannel(live);
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QVERIFY(!recordertaps::tapped(0));
 }

@@ -33,10 +33,12 @@
 
 #include "GuiApplication.h"
 #include "ClipLinks.h"
+#include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClipView.h"
 #include "PatternStore.h"
 #include "PianoRoll.h"
+#include "ProjectJournal.h"
 
 
 
@@ -330,11 +332,57 @@ void MidiClip::setStep( int step, bool enabled )
 
 
 
+namespace
+{
+
+/*! One undo step for a note edit: \p clip TOGETHER with every linked peer the
+ *  mirror is about to rewrite, captured before the first write.
+ *
+ *  notesChanged() mirrors the new note list onto the peers
+ *  (ClipLinks::mirrorContent), and that call takes a checkpoint of its own for
+ *  the members it writes - a second step. One edit then cost two Ctrl+Z presses,
+ *  and the first left the edited clip ahead of its peers. docs/LINKED-CLIPS.md
+ *  states the contract: "one edit is one undo step ... checkpoint the source and
+ *  every member written as one step."
+ *
+ *  Returns the previous step serial and eviction floor for foldNoteEditStep(),
+ *  or a negative serial when there is nothing to record into. Hold eviction
+ *  until the captures are merged, including when the undo limit is one step.
+ */
+QPair<qint64, quint64> checkpointLinkedNoteEdit(MidiClip* clip)
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	if (journal == nullptr || !journal->isJournalling()) { return {-1, 0}; }
+
+	QVector<JournallingObject*> touched;
+	touched.append(clip);
+	for (MidiClip* peer : ClipLinks::contentMembersOf(clip)) { touched.append(peer); }
+
+	const qint64 mark = static_cast<qint64>(journal->topStepSerial());
+	const quint64 previousFloor = journal->holdEvictionAfter(static_cast<quint64>(mark));
+	journal->addJournalCheckPoint(touched);
+	return {mark, previousFloor};
+}
+
+//! Folds the step(s) the mirror pushed after checkpointLinkedNoteEdit() into the
+//! step that call opened, so the whole edit is one undo step.
+void foldNoteEditStep(QPair<qint64, quint64> step)
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	if (step.first < 0 || journal == nullptr) { return; }
+	journal->mergeCheckpointsSince(static_cast<quint64>(step.first));
+	journal->releaseEvictionHold(step.second);
+}
+
+} // namespace
+
+
+
 void MidiClip::reverseNotes(const NoteVector& notes)
 {
 	if (notes.empty()) { return; }
 
-	addJournalCheckPoint();
+	const auto step = checkpointLinkedNoteEdit(this);
 
 	// Find the very first start position and the very last end position of all the notes.
 	TimePos firstPos = (*std::min_element(notes.begin(), notes.end(), [](const Note* n1, const Note* n2){ return Note::lessThan(n1, n2); }))->pos();
@@ -348,6 +396,7 @@ void MidiClip::reverseNotes(const NoteVector& notes)
 
 	rearrangeAllNotes();
 	notesChanged();
+	foldNoteEditStep(step);
 }
 
 
@@ -356,7 +405,7 @@ void MidiClip::splitNotes(const NoteVector& notes, TimePos pos)
 {
 	if (notes.empty()) { return; }
 
-	addJournalCheckPoint();
+	const auto step = checkpointLinkedNoteEdit(this);
 
 	for (const auto& note : notes)
 	{
@@ -380,6 +429,7 @@ void MidiClip::splitNotes(const NoteVector& notes, TimePos pos)
 		addNote(newNote, false);
 	}
 	notesChanged();
+	foldNoteEditStep(step);
 }
 
 void MidiClip::splitNotesAlongLine(const NoteVector notes, TimePos pos1, int key1, TimePos pos2, int key2, bool deleteShortEnds)
@@ -389,7 +439,7 @@ void MidiClip::splitNotesAlongLine(const NoteVector notes, TimePos pos1, int key
 	// Don't split if the line is horitzontal
 	if (key1 == key2) { return; }
 
-	addJournalCheckPoint();
+	const auto step = checkpointLinkedNoteEdit(this);
 
 	const auto slope = 1.f * (pos2 - pos1) / (key2 - key1);
 	const auto& [minKey, maxKey] = std::minmax(key1, key2);
@@ -428,6 +478,7 @@ void MidiClip::splitNotesAlongLine(const NoteVector notes, TimePos pos1, int key
 		}
 	}
 	notesChanged();
+	foldNoteEditStep(step);
 }
 
 
@@ -621,8 +672,9 @@ MidiClip * MidiClip::adjacentMidiClipByOffset(int offset) const
 
 void MidiClip::clear()
 {
-	addJournalCheckPoint();
+	const auto step = checkpointLinkedNoteEdit(this);
 	clearNotes();
+	foldNoteEditStep(step);
 }
 
 
@@ -634,6 +686,81 @@ void MidiClip::addSteps()
 	updateLength();
 	emit dataChanged();
 }
+
+namespace
+{
+
+/*! cluster new-p17-94: the tick a clone's second half starts at - the step position of the first
+ *  step note cloneSteps() adds, one step per step. Wide arithmetic: cloneSteps() doubles m_steps
+ *  without a bound (the loader's cap allows one doubling), so this product leaves int long before
+ *  m_steps does. */
+long long secondHalfStart(int steps)
+{
+	return static_cast<long long>(steps) * TimePos::ticksPerBar() / TimePos::stepsPerBar();
+}
+
+/*! Whether this lane can be repeated into [offset, 2*offset) at all: it must carry points, every
+ *  one of them inside the first half, and every tick the repeat writes must fit a ControllerPoint -
+ *  checked here, in wide arithmetic, before anything is narrowed. A lane that already carries a
+ *  point at or past the second half's start is left exactly as it is: the first half's held or
+ *  interpolated tail runs toward that point, and every way of writing the repeat writes between
+ *  them, which would change values the first half already plays. */
+bool laneIsRepeatable(const ControllerLane& lane, long long offset)
+{
+	if (lane.points.empty()) { return false; }
+	if (lane.points.back().tick >= offset) { return false; }
+	return offset + lane.points.back().tick <= std::numeric_limits<tick_t>::max();
+}
+
+/*! Whether the repeat needs a point holding the first half's last value just before the second half.
+ *  Without it the first half's tail would slope toward the repeat's first value instead of holding,
+ *  which is the "tick 144 played 50 where it used to play 100" defect. A stepped lane (program
+ *  change) holds between its points, and a curve that starts and ends on one value slopes nowhere. */
+bool needsTailPin(const ControllerLane& lane, long long offset)
+{
+	return lane.kind != ControllerKind::ProgramChange
+		&& lane.points.front().value != lane.points.back().value
+		&& lane.points.back().tick + 1 < offset;
+}
+
+/*! The lane's points as the clip plays them after a clone: the first half untouched, then the curve
+ *  again from @a offset. The tail pin keeps every value the first half played, the boundary step
+ *  opens the repeat on the value the first half holds at tick 0 (a curve whose first point is later
+ *  is held before it), and the shifted copies carry the rest of the curve. */
+std::vector<ControllerPoint> repeatedPoints(const ControllerLane& lane, long long offset)
+{
+	std::vector<ControllerPoint> points = lane.points;
+	if (needsTailPin(lane, offset)) { points.push_back({static_cast<tick_t>(offset - 1), lane.points.back().value}); }
+	if (lane.points.front().tick > 0) { points.push_back({static_cast<tick_t>(offset), lane.points.front().value}); }
+	for (const ControllerPoint& point : lane.points)
+	{
+		points.push_back({static_cast<tick_t>(offset + point.tick), point.value});
+	}
+	return points;
+}
+
+/*! cloneSteps(): every lane the clip carries, repeated one half further along. A lane the repeat
+ *  cannot place is left alone rather than written partly. The set is built first and written after,
+ *  because setControllerPoints replaces a lane's points. */
+void repeatControllerCurves(MidiClip* clip, long long offset)
+{
+	std::vector<ControllerLane> repeated;
+	for (const ControllerLane& lane : clip->controllers().lanes())
+	{
+		if (!laneIsRepeatable(lane, offset)) { continue; }
+		ControllerLane copy;
+		copy.kind = lane.kind;
+		copy.controller = lane.controller;
+		copy.points = repeatedPoints(lane, offset);
+		repeated.push_back(std::move(copy));
+	}
+	for (const ControllerLane& lane : repeated)
+	{
+		clip->setControllerPoints(lane.kind, lane.controller, lane.points);
+	}
+}
+
+} // namespace
 
 void MidiClip::cloneSteps()
 {
@@ -652,6 +779,9 @@ void MidiClip::cloneSteps()
 			newNote->setVolume( toCopy->getVolume() );
 		}
 	}
+	// The clip's curves double with it: a lane that was not repeated held its last value in the new
+	// half while the notes above played the first half over again.
+	repeatControllerCurves(this, secondHalfStart(oldLength));
 	updateLength();
 	notesChanged();
 }

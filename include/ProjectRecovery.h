@@ -205,6 +205,27 @@ bool sameProjectPath(const QString& left, const QString& right, PathCase rule);
  */
 RecoveryDecision decideRecovery(const RecoveryInfo& recovery, const QString& projectBeingOpened);
 
+/**
+ * The paragraph the recovery dialog shows under its question, naming the project
+ * the recovery belongs to, as the rich text that dialog uses:
+ * `<p style="margin-left:6">…</p>`.
+ *
+ * A pure string function, so the paragraph the user reads is exercised headless
+ * in tests/src/core/ProjectRecoveryTest.cpp instead of only in a modal dialog.
+ *
+ * \param projectLabel the decision's projectLabel: a FILE NAME, which can hold
+ *        any character a file name can (`Rock & Roll <live>.mmp`). It is
+ *        HTML-escaped here, because the dialog's text is rich text and a name is
+ *        not markup.
+ * \param belongsToFormat the translated "Project it belongs to: %1".
+ * \param unsavedText the translated sentence shown when the project has no name.
+ *
+ * The two sentences are parameters because they are translated by the GUI; this
+ * function translates nothing.
+ */
+QString recoveryProjectParagraph(const QString& projectLabel,
+		const QString& belongsToFormat, const QString& unsavedText);
+
 } // namespace ProjectRecovery
 
 } // namespace lmms

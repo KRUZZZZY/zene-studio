@@ -115,7 +115,10 @@ Fader::Fader(FloatModel* model, const QString& name, QWidget* parent, bool model
 Fader::Fader(FloatModel* model, const QString& name, QWidget* parent, const QPixmap& knob, bool modelIsLinear) :
 	Fader(model, name, parent, modelIsLinear)
 {
+	// The knob is the handle: its size decides where the fader grabs the knob and where it draws it, so the
+	// size the delegated-to constructor took from the default knob has to follow this one (cluster new-p23-92).
 	m_knob = knob;
+	m_knobSize = embed::logicalSize(m_knob);
 }
 
 void Fader::adjust(const Qt::KeyboardModifiers & modifiers, AdjustmentDirection direction)

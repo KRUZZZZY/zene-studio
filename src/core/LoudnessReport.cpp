@@ -52,6 +52,15 @@ QString field(const char* key, const QString& value)
 	return QStringLiteral("%1 = %2").arg(QString::fromLatin1(key), -22).arg(value);
 }
 
+//! A true peak for display: two decimals, or the -inf sentinel when nothing was
+//! measured. The -70 LUFS absolute gate is a loudness gate and is not a floor
+//! for a peak - a quiet render's -85 dBTP is a measured level, not silence.
+QString formatPeak(float value)
+{
+	if (!std::isfinite(value)) { return QStringLiteral("-inf"); }
+	return QString::number(value, 'f', 2);
+}
+
 QString signedNumber(float value)
 {
 	const QString text = QString::number(value, 'f', 2);
@@ -168,7 +177,7 @@ QString LoudnessReport::summary() const
 		.arg(formatValue(integratedLufs()),
 			 QString::number(EbuR128TargetLufs, 'f', 1),
 			 formatValue(shortTermMaxLufs()),
-			 formatValue(truePeakDbtp()),
+			 formatPeak(truePeakDbtp()),
 			 verdictName(result));
 	if (result.measured)
 	{
@@ -191,7 +200,7 @@ QString LoudnessReport::reportText(const QString& sourcePath) const
 	lines << field("integrated_lufs", formatValue(integratedLufs()));
 	lines << field("short_term_max_lufs", formatValue(shortTermMaxLufs()));
 	lines << field("momentary_lufs", formatValue(momentaryLufs()));
-	lines << field("true_peak_dbtp", formatValue(truePeakDbtp()));
+	lines << field("true_peak_dbtp", formatPeak(truePeakDbtp()));
 	lines << QStringLiteral("");
 	lines << field("target", QString::fromLatin1(TargetDescription));
 	lines << field("deviation_lu", result.measured ? signedNumber(result.deviationLu)

@@ -858,7 +858,9 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
   keeps the per-tick step and a CubicHermite curve is approximated as one straight segment per tick. Each
   ramp holds **32 knots**; a block that needs more is refused the surplus knots and counts them
   (`refused_knots` in `automation.ramp_get`), never allocated for. A clip in a **pattern** has no single
-  block timeline, so `automation.ramp_set` refuses it (`Refused`). The detailed account, including the
+  block timeline, so `automation.ramp_set` refuses it (`Refused`). It refuses only the `sample` mode it
+  cannot render: a pattern clip always renders at block precision, so `automation.ramp_get` reports its
+  mode as `block` and a `block` request is answered `changed: false`. The detailed account, including the
   consumers that must ask for the per-sample buffer and the one-block transport-jump case, is
   **Sample-accurate automation (`automation.ramp_set`, `automation.ramp_get`) — feature row 9** below;
   `docs/SAMPLE-ACCURATE-AUTOMATION.md` is the design record, and `docs/AUTOMATION-MODES.md` is the dated
@@ -947,9 +949,31 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
   registered ctest `MpePlaybackTest`. That test is a measured comparison, not a smoke test: one audio block
   rendered with the expression against the same block without it, and the level has to move by the ratio the
   expression asks for.
-- **Recording is a two-track prototype.** Two input channels captured into two tracks, with the capture path
-  hardware-verified. Arbitrary input counts and input monitoring are not implemented, and the default Linux
-  ALSA backend has **no capture path at all** — recording needs JACK or SDL.
+- **Recording captures on four backends (ALSA, JACK, SDL, PortAudio), within fixed bounds.** The default Linux
+  ALSA backend **has** a capture path: `AudioAlsa` opens a second PCM on a capture thread of its own
+  (`bool AudioAlsa::openCapture()`, `std::thread(&AudioAlsa::captureLoop, this)`, `snd_pcm_readi`) and
+  publishes every block through `AudioDevice::publishCaptured` into `AudioInputPath`, which the record routes
+  read. The bounds are the engine's own: **128 capture channels** (`AudioInputPath::MaxChannels`) and
+  **64 simultaneous record routes** (`MultiTrackRecorder::MaxRoutes`). `record.input_set` refuses a channel
+  count above the maximum with a typed error rather than clamping it, `record.arm_track` refuses a route number
+  at or above the route capacity, `record.get_state` reports the route count the engine prepared, and
+  `track.set_arm` maps a track position onto that same bound;
+  `record.input_get_state` reports what the device actually granted - `capture_capable`, `capture_open`,
+  `capture_reason`, the channels and rate granted, the staged and dropped counters - instead of assuming it.
+  **JACK is a separate case:** since R2.3 (2026-09-29) its process callback interleaves every input port into
+  the same publisher, so JACK feeds the N-channel path and the capture state too, proven against a live
+  `jackd -d dummy` by `ControlJackCapture`, and JACK is still the only backend that reports real device
+  latencies. SDL and PortAudio publish their own input device; OSS, sndio and PulseAudio have no capture path.
+  The bounds themselves are held: `RecordingInputPathTest` refuses the channel and route counts at the
+  limit, `CapturePublisherTest` carries a captured block into the N-channel path and the stereo bus, and
+  `AudioAlsaCaptureErrorTest` drives the ALSA capture open path on a null device.
+  The real-interface half stays hardware-bound and unverified here: whether an interface opens, how many
+  channels it grants and whether it delivers frames is this machine's answer - reported by
+  `record.input_get_state`, never assumed.
+  *(Updated 2026-11-04, Q050-336: this bullet used to say the ALSA backend had no capture path and that
+  recording needed JACK or SDL. That was the 2026-09-19 audit's measurement, taken before the 0.3.0 capture
+  path shipped; it is superseded by the capture thread above, and `docs/CAPTURE-LIMITS.md` carries the same
+  dated correction.)*
   *(Updated 2026-09-29, R2.1: input monitoring IS implemented - `track.set_monitor off|auto|in`, reported by
   `track.get_state`. An audio track monitors its record route's input channel through its own devices and
   fader; `auto` passes while the track is armed and not playing a clip. An instrument track takes `off` or
@@ -2360,7 +2384,9 @@ all structural and all measurable through the socket:
   (`refused_knots` in `automation.ramp_get` — never an allocation), so the block interpolates over the
   knots it kept;
 * a clip **in a pattern** cannot use it at all: `automation.ramp_set` **refuses** it (`Refused`) because a
-  pattern's automation is re-read against the pattern's own tick grid and has no single block timeline;
+  pattern's automation is re-read against the pattern's own tick grid and has no single block timeline. Such
+  a clip is always rendered at block precision, so `automation.ramp_get` reports it as `block` and a `block`
+  request is answered `changed: false` — a no-op that records no checkpoint, not a second way in;
 * a transport **jump** (loop wrap or seek) that lands inside a block is read with the ramp built for that
   block's start, so the rest of that one block follows the old position's curve; the next block is exact;
 * *(Updated 2026-09-30, R1.2.)* The mode is **on by default for a clip carrying a curve** (Linear or

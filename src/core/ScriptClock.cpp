@@ -90,10 +90,16 @@ QString errorKindFor(const QString& error)
 }
 
 //! Store the first boundary strictly after a pos, or saturate at qint64's
-//! maximum and report that no later position can be represented.
+//! maximum and report that no later position can be represented. The interval
+//! index is FLOOR division: C++'s `/` truncates toward zero, which for a
+//! negative position names the interval AFTER the one the tick falls in, so a
+//! tick just below a boundary skipped it (-1 with a 192 stride lost the bar
+//! line at 0). Negative positions are otherwise first class here - consume()
+//! already measures its distance across the sign in unsigned arithmetic.
 bool nextBoundaryAfter(qint64 pos, qint64 stride, qint64* next)
 {
-	const qint64 quotient = pos / stride;
+	const qint64 truncated = pos / stride;
+	const qint64 quotient = (pos % stride != 0 && pos < 0) ? truncated - 1 : truncated;
 	if (quotient >= std::numeric_limits<qint64>::max() / stride)
 	{
 		*next = std::numeric_limits<qint64>::max();

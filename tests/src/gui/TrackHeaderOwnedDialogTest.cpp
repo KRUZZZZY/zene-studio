@@ -42,6 +42,8 @@
 
 #include <QAction>
 #include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QLabel>
 #include <QMenu>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -177,6 +179,31 @@ bool inside(const QWidget* window, const QWidget* ancestor)
 	return false;
 }
 
+//! Render @a form to @a path with the product's own window.screenshot command, in its "active" form. "active"
+//! is the form only when the platform reports one; the offscreen platform keeps no active-window bookkeeping of
+//! its own, so the form is asked to activate itself first, and when even that leaves another window active the
+//! capture uses the form's own grab() and says which mechanism produced the PNG (cluster new-p15-298).
+bool captureWithWindowScreenshot(QWidget* form, const QString& path)
+{
+	form->raise();
+	form->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == form)
+	{
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		const QSize shot(taken.result.value(QStringLiteral("width")).toInt(),
+			taken.result.value(QStringLiteral("height")).toInt());
+		if (taken.ok && shot == form->size())
+		{
+			qInfo().noquote() << "captured with window.screenshot window=active ->" << path;
+			return true;
+		}
+	}
+	qInfo().noquote() << "captured with the form's own grab() (no active window on this platform) ->" << path;
+	return form->grab().save(path, "PNG") && QFileInfo(path).size() > 0;
+}
+
 } // namespace
 
 class TrackHeaderOwnedDialogTest : public QObject
@@ -263,6 +290,32 @@ private slots:
 		QVERIFY2(here.run == plain.run && here.cancel == plain.cancel,
 			qPrintable(QStringLiteral("the header changed the form's actions: %1 here, %2 with no header above it")
 				.arg(describe(here), describe(plain))));
+	}
+
+	//! cluster new-p15-298: a form's fixed row names the track it acts on from the project's own data, so the
+	//! name is shown, not interpreted. A track called `<b>Muted</b>` must read literally there - a reviewer of
+	//! the command's target is not shown a word the project does not hold.
+	void theFixedTargetRowReadsTheTracksNameLiterally()
+	{
+		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		QVERIFY(track != nullptr);
+		track->setName(QStringLiteral("<b>Muted</b>"));
+		QCoreApplication::processEvents();
+		TrackOperationsWidget* header = headerOf(track);
+		QVERIFY2(header != nullptr, "the track has no header row in the arranger");
+		CommandForm* form = openFormFromHeader(header, track, QStringLiteral("Track Delay"));
+		QVERIFY2(form != nullptr, "the header's Track Delay entry opened no form");
+		QLabel* value = form->findChild<QLabel*>(QStringLiteral("fixed:target"));
+		QVERIFY2(value != nullptr, "the Track Delay form has no fixed row for the track it acts on");
+		QVERIFY2(value->text().contains(QStringLiteral("<b>Muted</b>")), qPrintable(value->text()));
+		QVERIFY2(value->textFormat() == Qt::PlainText,
+			qPrintable(QStringLiteral("the fixed row renders the project's own name '%1' as rich text").arg(value->text())));
+		const QString dir = qEnvironmentVariable("ZENE_TEST_FORM_SHOT");
+		if (!dir.isEmpty())
+		{
+			QVERIFY2(captureWithWindowScreenshot(form, dir + QStringLiteral("/fixed-target-name.png")), qPrintable(dir));
+		}
+		form->close();
 	}
 
 private:

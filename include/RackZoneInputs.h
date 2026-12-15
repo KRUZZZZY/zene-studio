@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "LmmsTypes.h"
+#include "RackZoneMarks.h"
 #include "SampleFrame.h"
 #include "lmms_export.h"
 
@@ -54,6 +55,10 @@ struct RackZoneNote
 	float gain = 1.0f;          //!< the velocity as a level (volume / DefaultVolume)
 	bool released = false;      //!< the note is off and in its release
 	bool sounding = true;       //!< false for an arpeggio's/chord's master note and for a muted note
+	/*! The note's own set of racks that played its sample out (@see RackZoneMarks), nullptr for a note voiced
+	 *  without one (a hand-built note in a test). The pool reads it and appends to it; the memory is the
+	 *  note's, so a held note never keeps a voice it cannot play. */
+	RackZoneMarks* marks = nullptr;
 };
 
 /*! One voice of a zone's sample: plays the decoded file from its start, linearly interpolated at the note's
@@ -92,7 +97,13 @@ struct RackZoneVoice
  *  3. the same worker ENDS the period: delivered blocks are zeroed and voices no note played are freed.
  *
  * No step allocates. The voices are a fixed pool of VoiceCount: a note that finds none free is not voiced
- * (no stealing), and says so through busyVoices().
+ * (no stealing), and says so through busyVoices(). A voice whose sample has played to its end hands itself
+ * back in that same period, and the note records the rack in its own fixed set of marks (RackZoneMarks), so
+ * a held note neither keeps a voice it cannot use nor starts the same sample a second time in that rack.
+ *
+ * The mark is keyed by (rack, note instance): a held note whose track is moved to another mixer channel is a
+ * different playback there, so the destination rack plays its own sample to its end while the rack that
+ * finished the note's sample keeps it silent, and a note that comes back to it stays silent too.
  */
 class LMMS_EXPORT RackZoneInputs
 {
@@ -124,9 +135,10 @@ public:
 	auto routes(int chain) const -> bool;
 	//! Adds @a block (frames() frames) to @a chain's input.
 	void deliver(int chain, const SampleFrame* block);
-	//! Adds @a note's voice of @a sample to @a dst (frames() frames); false when no voice is free for it, or
-	//! when the note's pitch gives no finite positive step over the sample's rate (a note that cannot advance
-	//! its voice is silence: it is not voiced and holds no voice).
+	//! Adds @a note's voice of @a sample to @a dst (frames() frames); false when no voice is free for it, when
+	//! the note's pitch gives no finite positive step over the sample's rate (a note that cannot advance
+	//! its voice is silence: it is not voiced and holds no voice), or when this pool is already one of the
+	//! racks the note marks as having played its sample out (@see RackZoneMark - the note is silence here).
 	auto playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool;
 
 	// --- audio: the worker that renders the rack ---
@@ -139,6 +151,9 @@ public:
 	//! Voices held by a note (introspection).
 	auto busyVoices() const -> int;
 
+	//! This pool's identity in a note's marks (introspection; unique for the process, never reused).
+	auto id() const -> std::uint64_t { return m_id; }
+
 private:
 	struct Block
 	{
@@ -147,10 +162,16 @@ private:
 	};
 
 	auto voiceFor(const RackZoneNote& note) -> RackZoneVoice*;
+	//! Whether this pool is one of the racks @a note marks as having played its sample out (silence here).
+	auto playedOut(const RackZoneNote& note) const -> bool;
+	//! Appends this pool to @a note's marks - the period its sample ran out here.
+	void markPlayedOut(const RackZoneNote& note);
 
 	//! Index = chain; nullptr for a chain the graph does not render.
 	std::vector<std::unique_ptr<Block>> m_blocks;
 	std::array<RackZoneVoice, VoiceCount> m_voices;
+	//! This pool's identity in a note's marks: unique for the process, so a rebuilt rack never inherits one.
+	std::uint64_t m_id = 0;
 	std::atomic_flag m_lock = ATOMIC_FLAG_INIT;
 	std::atomic<unsigned> m_period{1};
 	f_cnt_t m_frames = 0;

@@ -32,8 +32,11 @@
 #include <QtTest>
 
 #include <QAccessible>
+#include <QApplication>
+#include <QHelpEvent>
 #include <QToolBar>
 #include <QToolButton>
+#include <QToolTip>
 
 #include <memory>
 
@@ -168,7 +171,120 @@ private slots:
 		QCOMPARE(scroll->state(), start);
 	}
 
+	static QPixmap plainIcon()
+	{
+		QPixmap pixmap(16, 16);
+		pixmap.fill(Qt::gray);
+		return pixmap;
+	}
+
+	static void addStateWithToolTip(NStateButton& button, const QString& toolTip)
+	{
+		button.addState(plainIcon(), toolTip);
+	}
+
+	//! What the button shows on hover and what a screen reader announces are the same text.
+	static void checkToolTipAndName(const NStateButton& button, const QString& expected)
+	{
+		QCOMPARE(button.toolTip(), expected);
+		QCOMPARE(button.accessibleName(), expected);
+	}
+
+	//! Writes the tooltip chip the button shows now to the absolute path in ZENE_PROOF_SCREENSHOT, when that
+	//! names one. The application's tooltip is a top-level Qt::ToolTip window, which window.screenshot - it
+	//! grabs the main window, or the active one - cannot reach, so the chip is grabbed itself.
+	static void saveToolTipProof()
+	{
+		const QString path = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT");
+		if (path.isEmpty()) { return; }
+		QWidget* chip = nullptr;
+		for (QWidget* top : QApplication::topLevelWidgets())
+		{
+			if ((top->windowFlags() & Qt::WindowType_Mask) == Qt::ToolTip) { chip = top; }
+		}
+		QVERIFY2(chip != nullptr, "the button shows a tooltip chip");
+		const QPixmap image = chip->grab();
+		QVERIFY2(image.save(path, "PNG"), qPrintable(path));
+		qInfo() << "captured the hovered Loop points tooltip:" << path << image.size();
+	}
+
 private slots:
+	// The finding: a state with no tooltip of its own shows the general one, so a new general
+	// tooltip must reach the button now, not at its next state change.
+	void aGeneralToolTipChangeReachesTheCurrentState()
+	{
+		NStateButton button(nullptr);
+		addTwoStates(button);
+		QSignalSpy changed(&button, &NStateButton::changedState);
+
+		button.setGeneralToolTip(QStringLiteral("Loop points"));
+		QCOMPARE(button.state(), 0);
+		checkToolTipAndName(button, QStringLiteral("Loop points"));
+		QCOMPARE(changed.count(), 0); // nothing but the text moves
+
+		button.setGeneralToolTip(QStringLiteral("Loop points and the play range"));
+		checkToolTipAndName(button, QStringLiteral("Loop points and the play range"));
+		QCOMPARE(changed.count(), 0);
+	}
+
+	// A state's own tooltip wins, exactly as changeState() decides it: the general fallback must
+	// not overwrite it now, and a later state change must use the new fallback.
+	void aGeneralToolTipChangeKeepsAStateToolTip()
+	{
+		NStateButton button(nullptr);
+		addStateWithToolTip(button, QStringLiteral("Loop points off"));
+		addStateWithToolTip(button, QString());
+		checkToolTipAndName(button, QStringLiteral("Loop points off"));
+
+		button.setGeneralToolTip(QStringLiteral("Loop points"));
+		checkToolTipAndName(button, QStringLiteral("Loop points off"));
+
+		button.changeState(1);
+		checkToolTipAndName(button, QStringLiteral("Loop points"));
+	}
+
+	// Before the first state there is nothing to refresh: the text is kept for the state to come.
+	void aGeneralToolTipBeforeTheFirstStateIsUsedByIt()
+	{
+		NStateButton button(nullptr);
+		QCOMPARE(button.state(), -1);
+		button.setGeneralToolTip(QStringLiteral("Loop points"));
+		QCOMPARE(button.state(), -1);
+		addStateWithToolTip(button, QString());
+		checkToolTipAndName(button, QStringLiteral("Loop points"));
+	}
+
+	// Clearing the fallback leaves no stale name behind, and the state's own tooltip still wins.
+	void aClearedGeneralToolTipLeavesNoStaleName()
+	{
+		NStateButton button(nullptr);
+		addTwoStates(button);
+		button.setGeneralToolTip(QStringLiteral("Loop points"));
+		checkToolTipAndName(button, QStringLiteral("Loop points"));
+
+		button.setGeneralToolTip(QString());
+		QVERIFY(button.toolTip().isEmpty());
+		QVERIFY(button.accessibleName().isEmpty());
+	}
+
+	// The production button: the timeline's Loop points, whose two states carry no tooltip of their own.
+	void theTimelineLoopButtonFollowsAGeneralToolTipChange()
+	{
+		QCOMPARE(m_loop->state(), 0);
+		const QString hoveredBefore = m_loop->toolTip();
+		m_loop->setGeneralToolTip(QStringLiteral("Loop points of the play range"));
+		QCOMPARE(m_loop->toolTip(), QStringLiteral("Loop points of the play range"));
+		QCOMPARE(m_loop->accessibleName(), QStringLiteral("Loop points of the play range"));
+
+		// What a person sees: the application's own tooltip path for this button now shows the new text.
+		QHelpEvent help(QEvent::ToolTip, QPoint(5, 5), m_loop->mapToGlobal(QPoint(5, 5)));
+		QApplication::sendEvent(m_loop, &help);
+		QVERIFY2(hoveredBefore != QToolTip::text(), qPrintable(hoveredBefore));
+		QCOMPARE(QToolTip::text(), QStringLiteral("Loop points of the play range"));
+		saveToolTipProof();
+		QToolTip::hideText();
+	}
+
 	// The finding: QAbstractButton::click() (no mouse event) must advance the state.
 	void programmaticClickAdvancesTheState()
 	{

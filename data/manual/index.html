@@ -257,7 +257,9 @@ curve reaches the mixer, effect chains and instrument tracks at every frame insi
 clips keep their per-tick step, and a CubicHermite curve is approximated as one straight segment per tick.
 Each audio block's ramp holds 32 knots; a block that needs more has the surplus knots refused and counted
 (<code>automation.ramp_get</code> reports <code>refused_knots</code>), and a clip in a pattern is refused by
-<code>automation.ramp_set</code> because a pattern has no single block timeline. A project file's
+<code>automation.ramp_set</code> when it is asked for sample accuracy, because a pattern has no single block
+timeline: such a clip always renders at block precision, so <code>automation.ramp_get</code> reports it as
+<code>block</code> and a <code>block</code> request is answered <code>changed: false</code>. A project file's
 <code>sample_accurate</code> attribute or <code>automation.ramp_set</code> is the only way to set it; there is
 no interface toggle.</p>
 
@@ -721,6 +723,22 @@ instrument's window captures a bounded take (click again to stop, or let it reac
 so the waveform and, for SlicerT, the slices are ready to play. The take is a WAV in Recordings; one undo
 puts the sampler's previous sample back. Agents use record.sampler_capture, record.sampler_capture_stop,
 record.sampler_capture_status and record.sampler_capture_land for the same take.</p>
+<p><b>Where an audio track's input comes from, and how many inputs there are.</b> The Record menu picks which
+channel of the open input device a track records (or the master, or a mixer channel, through
+<code>record.route_source</code>). On Linux the ALSA backend captures through a capture thread of its own - a
+second device handle read with <code>snd_pcm_readi</code> and published into the engine's input path - and the JACK
+backend feeds that same input path from its process callback, one port per captured channel; the two are separate
+paths with separate setup. The device, the channel count and the two channels the stereo engine bus carries are the
+<code>audioinput</code> keys: <code>record.input_set</code> writes them (the change takes effect at the next start,
+and the reply says <code>restart_required</code>), and <code>record.input_get_state</code> reports what the device
+actually granted - <code>capture_capable</code>, <code>capture_open</code>, <code>capture_reason</code>, the
+channels and rate, and the staged and dropped frame counters - so a silent take can be traced to the device rather
+than guessed at. The bounds are the engine's own: <b>128 capture channels</b> and <b>64 simultaneous record
+routes</b>; a larger count is refused by <code>record.input_set</code> and a route number at or above the capacity
+is refused by <code>record.arm_track</code>, with a typed error rather than a silent clamp. SDL and PortAudio also
+capture their own input device; OSS, sndio and PulseAudio have no capture path. On JACK the device's real latency is
+reported, so a take is compensated by it; on ALSA, PulseAudio, PortAudio and SDL the device term reads 0, so a take
+can land late by the device's own buffering.</p>
 <p>Recording while a loop plays: every pass is its own take lane in every record mode, so no Split into Loop Passes is needed. Record Mode decides which takes are heard. <b>Overdub</b> keeps the earlier passes audible (the track's Play all takes switches on); <b>Replace</b> and <b>Keep History</b> leave only the newest pass audible, and an earlier pass can be chosen again from the take list or with <code>comp.take_select</code>. The take-lanes panel's take list and <code>comp.get_state</code> (<code>take_groups[].takes[].audible</code>) show which takes are heard. Play all takes can be switched either way afterwards with <code>comp.play_all_takes</code>.</p>
 <p>SlicerT's window has a per-slice bar between the waveform and the sample name. Slice picks one playable slice
 (slice 0 plays on the key above the base note; the base note still plays the whole sample) and the waveform shades it.
@@ -1000,7 +1018,20 @@ library's file name and the offset inside it, and an address that no listed modu
 <code>unresolved</code> - it is never dropped and never guessed. The name is a file name, not a function: the
 offset is what a maintainer resolves against this build's debug symbols. A report from an older version, or one
 without raw stack addresses, is left exactly as it was. Nothing is sent anywhere, the report is never uploaded, and no report is
-written by a run that exits normally.
+written by a run that exits normally.</p>
+
+<p><b>Reading a crash report from an agent.</b> The same context is available over the control socket and the MCP
+bridge, read-only: <code>crash.list_reports</code> lists the report with its path, size and time, and now also
+what the file says - <code>signal</code>, <code>thread_id</code>, <code>process_id</code>,
+<code>fault_address</code> and <code>program_counter</code> (as <code>0x</code> text, so a 64-bit address is not
+rounded), <code>version</code>, <code>platform</code> and <code>project</code>, a <code>frames</code> list (each with its
+<code>address</code>, and the <code>module</code> file name, <code>module_path</code> and <code>offset</code> of the listed
+module that covers it, or <code>attributed: false</code>) and the <code>modules</code> rows. The attribution is
+worked out from the report's own module rows, so it is the same before and after the next start has rewritten the
+file; <code>resolved</code> says whether that rewrite has happened. A file that is not a Zene report gives
+<code>context_parsed: false</code> and empty values. Reading changes nothing and records no undo step; a report from
+an older version simply lists fewer frames or none. Clean shutdown is unchanged: a run that exits normally still
+leaves no report and no marker.</p>
 
 <h2 id="agents">Scripts, agents and controllers</h2>
 <p>Every command is reachable over the control socket (JSON-RPC) and from the MCP bridge; Lua scripts

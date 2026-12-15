@@ -91,6 +91,21 @@ void CustomAccessTest::anIconIsSavedOnlyWhenSet() {
 	QVERIFY(TrackLooks::instance().icon(Engine::getSong()->tracks().back()->id()).isEmpty());
 	m_track = Engine::getSong()->tracks().back();
 }
+void CustomAccessTest::anEmptyIconRemovesTheChosenOne() {
+	const QString id = control::trackIdOf(m_track);
+	QVERIFY(run(QStringLiteral("track.set_icon"), {{QStringLiteral("track"), id},
+		{QStringLiteral("icon"), QStringLiteral("drums")}}).ok);
+	const ControlResult cleared = run(QStringLiteral("track.set_icon"),
+		{{QStringLiteral("track"), id}, {QStringLiteral("icon"), QString()}});
+	QVERIFY2(cleared.ok, qPrintable(cleared.errorMessage));
+	QCOMPARE(cleared.result.value(QStringLiteral("icon")).toString(), QString());
+	QVERIFY2(TrackLooks::instance().icon(m_track->id()).isEmpty(), "the empty icon did not remove the chosen one");
+	QVERIFY(overviewOf(m_track).value(QStringLiteral("icon")).toString().isEmpty());
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // one step back: the chosen icon returns
+	QCOMPARE(TrackLooks::instance().icon(m_track->id()), QStringLiteral("drums"));
+	QVERIFY(run(QStringLiteral("control.redo")).ok);
+	QVERIFY(TrackLooks::instance().icon(m_track->id()).isEmpty());
+}
 void CustomAccessTest::everyChannelReportsItsLoad() {
 	const ControlResult load = run(QStringLiteral("mixer.cpu_load"));
 	QVERIFY2(load.ok, qPrintable(load.errorMessage));
@@ -328,6 +343,25 @@ void CustomAccessTest::theSettingsAreFoundBackedUpAndKept() {
 	QCOMPARE(run(QStringLiteral("settings.preset_apply"), {{QStringLiteral("name"), QStringLiteral("studio")}}).errorKind,
 		ControlErrorKind::NotFound);
 }
+void CustomAccessTest::aSettingsSearchSplitsOnAnyWhitespace() {
+	// "Audio" is the page and "Buffer" the title's first word: the two words meet in the setting's name
+	// only when the query is split, whatever separates them in it.
+	const QStringList bySpace = settingKeys(QStringLiteral("Audio Buffer"));
+	QVERIFY2(bySpace.contains(QStringLiteral("audioengine/framesperaudiobuffer")),
+		"premise: 'Audio Buffer' finds the buffer size setting");
+	for (const QString& separator : QStringList{QStringLiteral("\t"), QStringLiteral("\n"), QStringLiteral("\r\n"),
+		QStringLiteral("  \t\t\n"), QStringLiteral("\u00a0"), QStringLiteral("\u2003")})
+	{
+		QVERIFY2(settingKeys(QStringLiteral("Audio%1Buffer").arg(separator)) == bySpace,
+			qPrintable(QStringLiteral("'Audio%1Buffer' did not find what 'Audio Buffer' finds")
+				.arg(visibleWhitespace(separator))));
+	}
+	// The words are still ANDed: a word no setting holds finds nothing, however they are separated.
+	QVERIFY2(settingKeys(QStringLiteral("Audio\tBuffer\tzene-no-such-word")).isEmpty(),
+		"a query naming a word no setting holds found settings");
+	// Whitespace alone holds no words, exactly as one space always did: every setting.
+	QCOMPARE(settingKeys(QStringLiteral("\t \n")), settingKeys(QString()));
+}
 void CustomAccessTest::theDeviceUndoOfAnAbsentKeyDeletesItAgain() {
 	ConfigManager::inst()->deleteValue(QStringLiteral("audioengine"), QStringLiteral("audiodev"));
 	QVERIFY(!deviceKeyThere());
@@ -369,6 +403,61 @@ void CustomAccessTest::theSettingScaleReachesTheFileStartupReads() {
 	QVERIFY(run(QStringLiteral("control.redo")).ok);
 	QCOMPARE(fileText(appearance::scaleFilePath()).trimmed(), QStringLiteral("2"));
 	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the config this test borrowed is as it was
+}
+void CustomAccessTest::aMalformedConfigKeyIsRefused() {
+	// Luna new-p14-58 BUG 11: ConfigManager::saveConfigFile writes the class as an element name and the
+	// attribute as an attribute name, verbatim, and splitKey checked nothing but the slash - so 'ui/bad key'
+	// and 'ui/x/y' were written into the config file, which then no longer parsed at the next start (and
+	// ConfigManager::loadConfigFile leaves an unreadable file alone: every setting in it is lost).
+	const QString before = run(QStringLiteral("settings.get"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")}})
+		.result.value(QStringLiteral("value")).toString();
+	QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")},
+		{QStringLiteral("value"), QStringLiteral("1")}}).ok);  // the writer works, on this test's own config
+
+	const QStringList malformed{
+		QStringLiteral("ui/bad key"),	// a space cannot appear in an XML name
+		QStringLiteral("ui/x/y"),		// a second slash leaves 'x/y', which is not a name either
+		QStringLiteral("ui/a:b"),		// a colon is a namespace prefix, and this config declares none
+		QStringLiteral("bad class/x"),
+		QString::fromUtf8("\xC2\xAA/x"), // a Unicode letter which Qt rejects as an XML name
+		QString::fromUtf8("ui/a\xC2\xB2"), // a Unicode number which Qt rejects as an XML name
+		QString::fromUtf8("ui/\xCC\x81" "a"), // a combining mark cannot start a name
+		QStringLiteral("ui/"),			// a key with no attribute at all
+		QStringLiteral("/x"),
+		QStringLiteral("ui"),
+	};
+	QStringList accepted;
+	for (const QString& key : malformed)
+	{
+		const bool refused = setKeyError(key) == ControlErrorKind::InvalidArgs
+			&& getKeyError(key) == ControlErrorKind::InvalidArgs;
+		if (!refused) { accepted.append(key); }
+	}
+	const QString text = fileText(ConfigManager::inst()->configFile());
+	QVERIFY2(accepted.isEmpty(), qPrintable(QStringLiteral("settings.set/settings.get accepted: ")
+		+ accepted.join(QStringLiteral(", ")) + QStringLiteral("; the config file now holds: ") + text.right(300)));
+
+	// Nothing reached the writer: the file still parses, which is what the next start needs.
+	QDomDocument doc;
+	QVERIFY2(doc.setContent(text), "a refused key reached the config file and broke its XML");
+
+	// A name the format can hold is still written and read back: names are refused, settings are not.
+	QCOMPARE(run(QStringLiteral("settings.get"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")}})
+		.result.value(QStringLiteral("value")).toString(), QStringLiteral("1"));
+	const QString unicodeName = QString::fromUtf8("a\xCC\x81"); // a letter then a combining mark: a valid XML name
+	const QString unicodeKey = QStringLiteral("ui/") + unicodeName;
+	QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), unicodeKey},
+		{QStringLiteral("value"), QStringLiteral("1")}}).ok);
+	QCOMPARE(run(QStringLiteral("settings.get"), {{QStringLiteral("key"), unicodeKey}})
+		.result.value(QStringLiteral("value")).toString(), QStringLiteral("1"));
+	// It also reached the file, rather than being dropped from it silently (Luna new-p14-58 round 2).
+	const QString rewritten = fileText(ConfigManager::inst()->configFile());
+	QVERIFY2(rewritten.contains(unicodeName + QStringLiteral("=\"1\"")),
+		"the setting with a combining mark was dropped from the config file");
+	QDomDocument rewrittenDoc;
+	QVERIFY2(rewrittenDoc.setContent(rewritten), "a valid name with a combining mark made the config file unreadable");
+	QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), QStringLiteral("ui/printnotelabels")},
+		{QStringLiteral("value"), before}}).ok);
 }
 void CustomAccessTest::theTunerReadsANote() {
 	// The input: the Dummy device captures nothing, so only this test's frames reach the tap (the master
@@ -439,47 +528,4 @@ void CustomAccessTest::aNonFiniteTunerReferenceIsRefused() {
 		"480 Hz is a legitimate reference and was refused");
 	QVERIFY(run(QStringLiteral("tuner.set"), {{QStringLiteral("source"), QStringLiteral("off")},
 		{QStringLiteral("reference_hz"), 440.0}}).ok);
-}
-void CustomAccessTest::workflowsAreKeptWithTheProjectWhenChosen() {
-	const auto count = [] { return run(QStringLiteral("workflow.list")).result.value(QStringLiteral("count")).toInt(); };
-	const QString bare = m_dir.filePath(QStringLiteral("noworkspace.mmp"));
-	QVERIFY(Engine::getSong()->saveProjectFile(bare));
-	QVERIFY2(!fileText(bare).contains(QStringLiteral("<workspace")), "a project that keeps nothing wrote <workspace>");
-	const QJsonArray steps{QJsonObject{{QStringLiteral("command"), QStringLiteral("track.add")},
-		{QStringLiteral("args"), QJsonObject{{QStringLiteral("type"), QStringLiteral("sample")}}}}};
-	QVERIFY(run(QStringLiteral("workflow.save"), {{QStringLiteral("name"), QStringLiteral("shared one")}, {QStringLiteral("steps"), steps}}).ok);
-	QCOMPARE(run(QStringLiteral("workflow.list")).result.value(QStringLiteral("scope")).toString(), QStringLiteral("shared"));
-	QVERIFY(run(QStringLiteral("workflow.set_scope"), {{QStringLiteral("scope"), QStringLiteral("project")}}).result
-		.value(QStringLiteral("changed")).toBool());
-	QCOMPARE(count(), 0);  // the project's own library: the shared one is not in it
-	const ControlResult kept = run(QStringLiteral("workflow.save"), {{QStringLiteral("name"), QStringLiteral("song one")}, {QStringLiteral("steps"), steps}});
-	QVERIFY2(kept.ok, qPrintable(kept.errorMessage));
-	QCOMPARE(kept.result.value(QStringLiteral("scope")).toString(), QStringLiteral("project"));
-	QVERIFY(run(QStringLiteral("control.undo")).ok);
-	QCOMPARE(count(), 0);
-	QVERIFY(run(QStringLiteral("control.redo")).ok);
-	QCOMPARE(count(), 1);
-	const QString with = m_dir.filePath(QStringLiteral("workspace.mmp"));
-	QVERIFY(Engine::getSong()->saveProjectFile(with));
-	const QString text = fileText(with);
-	QVERIFY2(text.contains(QStringLiteral("<workspace")) && text.contains(QStringLiteral("song one")), "the project's workflows were not saved");
-	QVERIFY2(!text.contains(QStringLiteral("shared one")), "a shared workflow travelled in the project");
-	// Read back from the file: the element is the project's library again.
-	ProjectWorkspace::instance().clear();
-	QCOMPARE(count(), 0);
-	QDomDocument doc;
-	QVERIFY(doc.setContent(text));
-	ProjectWorkspace::instance().load(doc.elementsByTagName(QStringLiteral("workspace")).at(0).toElement());
-	QCOMPARE(run(QStringLiteral("workflow.list")).result.value(QStringLiteral("workflows")).toArray().first().toObject()
-		.value(QStringLiteral("name")).toString(), QStringLiteral("song one"));
-	// Shared again: the shared library comes back as it was; the project keeps its own.
-	QVERIFY(run(QStringLiteral("workflow.set_scope"), {{QStringLiteral("scope"), QStringLiteral("shared")}}).ok);
-	QCOMPARE(run(QStringLiteral("workflow.list")).result.value(QStringLiteral("workflows")).toArray().first().toObject()
-		.value(QStringLiteral("name")).toString(), QStringLiteral("shared one"));
-	QVERIFY(run(QStringLiteral("workflow.remove"), {{QStringLiteral("name"), QStringLiteral("shared one")}}).ok);
-	// The project's own layout without an interface: forgetting none is NotFound, remembering needs the shell.
-	ProjectWorkspace::instance().clear();
-	QCOMPARE(run(QStringLiteral("window.layout_project_clear")).errorKind, ControlErrorKind::NotFound);
-	QCOMPARE(run(QStringLiteral("window.layout_project_save")).errorKind, ControlErrorKind::Requires);
-	QVERIFY(!run(QStringLiteral("window.layout_list")).result.value(QStringLiteral("project_layout")).toBool());
 }

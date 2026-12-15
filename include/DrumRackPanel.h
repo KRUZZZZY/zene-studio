@@ -36,6 +36,7 @@
 #include "lmms_export.h"
 
 class QGridLayout;
+class QCloseEvent;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -110,6 +111,8 @@ private:
 	void fillEffectsMenu(QMenu* menu, const QJsonObject& pad);
 	const std::vector<Device>& effectDevices();
 	const Row* rowAt(int pad) const;
+	//! gui-1211: hands the activation back to the window the panel belongs to (see the .cpp).
+	void closeEvent(QCloseEvent* event) override;
 
 	QString m_folderId;
 	QGridLayout* m_grid = nullptr;

@@ -201,7 +201,8 @@ public:
 	//! Reconciles a group after a take clip is removed; split fragments on the lane keep the take alive.
 	void removeTakeClip(int groupId, int laneIndex, const std::vector<Clip*>& clips);
 	//! After a project or journal load, republishes the persistent choices to clip runtime mirrors.
-	void synchronizeTakePlayback(const std::vector<Clip*>& clips) const;
+	//! A loaded choice naming a lane its group has no take on falls back to the group's newest take.
+	void synchronizeTakePlayback(const std::vector<Clip*>& clips);
 	const std::vector<TakeGroupSelection>& takeGroups() const { return m_takeGroups; }
 	int activeTakeLane(int groupId) const;
 	bool userChoseTake(int groupId) const;

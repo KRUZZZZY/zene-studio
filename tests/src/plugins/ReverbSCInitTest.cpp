@@ -170,6 +170,16 @@ class ReverbSCInitTest : public QObject
 {
 	Q_OBJECT
 private slots:
+	void failedAuxAllocationClearsSize()
+	{
+		sp_auxdata aux{};
+		aux.size = 123;
+		g_failNextAllocation = 1;
+		QCOMPARE(sp_auxdata_alloc(&aux, 64), SP_NOT_OK);
+		QVERIFY(aux.ptr == nullptr);
+		QCOMPARE(aux.size, size_t{0});
+	}
+
 	void createReportsStateAllocationFailure()
 	{
 		verifyChildRefuses("create");

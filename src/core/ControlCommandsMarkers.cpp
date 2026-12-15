@@ -86,6 +86,26 @@ ControlResult badColour(const QString& color)
 	return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'%1' is not a colour (\"#rrggbb\")").arg(color));
 }
 
+//! The same marker, field for field: what "this call changed nothing" means for one entry
+//! of the list (Marker has no operator==, and the undo step's closure compares lists).
+bool sameMarker(const Marker& a, const Marker& b)
+{
+	return a.id == b.id && a.tick == b.tick && a.name == b.name && a.color == b.color
+		&& a.action == b.action && a.args == b.args;
+}
+
+//! Two marker lists that hold the same markers in the same order: the before and after
+//! of an edit that named the values the markers already had.
+bool sameMarkers(const QVector<Marker>& a, const QVector<Marker>& b)
+{
+	if (a.size() != b.size()) { return false; }
+	for (auto x = a.cbegin(), y = b.cbegin(); x != a.cend(); ++x, ++y)
+	{
+		if (!sameMarker(*x, *y)) { return false; }
+	}
+	return true;
+}
+
 //! Run @a edit on the markers as ONE undo step that restores the list before it. Its inverse is that
 //! step (control.undo): no single marker command with arguments puts a whole list back.
 ControlResult recorded(const std::function<ControlResult()>& edit)
@@ -94,10 +114,15 @@ ControlResult recorded(const std::function<ControlResult()>& edit)
 	ControlResult result = edit();
 	if (!result.ok) { return result; }
 	const QVector<Marker> after = ProjectMarkers::instance().markers();
+	result.result.insert(QStringLiteral("markers"), listJson());
+	// An edit that named the values the marker already has changed NOTHING, so it takes no
+	// undo step and does not mark the project modified: a step here would be the top of the
+	// history, and the next control.undo would spend itself on the no-op while the real
+	// edit under it stayed applied (the rule device.mpe_set and plugin.paths_set follow).
+	if (sameMarkers(before, after)) { return result; }
 	control::addUndoStep([before] { ProjectMarkers::instance().restore(before); },
 		[after] { ProjectMarkers::instance().restore(after); });
 	Engine::getSong()->setModified();
-	result.result.insert(QStringLiteral("markers"), listJson());
 	result.result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("count"), before.size()}},
 		QStringLiteral("control.undo"), {}, true, QStringLiteral("action checkpoint: the recorded undo step puts the previous marker list back")));
 	return result;

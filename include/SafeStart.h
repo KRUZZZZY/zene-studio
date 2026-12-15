@@ -216,6 +216,10 @@ bool acknowledged();
 //! was found at beginSession(), whatever the cause - a signal, SIGKILL, a power
 //! cut.) Answerable before beginSession() too: it then means "is a marker on
 //! disk", which is the same question asked before the marker is rewritten.
+//! False when install() has not succeeded: with no marker location there is no
+//! file to read, and the safe reading of a marker this module cannot check is
+//! "did not exit cleanly" (see install(), and the failure rule in the file
+//! header comment of src/core/SafeStart.cpp).
 bool previousRunExitedCleanly();
 //! Is THIS session a safe start? True only when the previous run left a marker
 //! and no acknowledgement was consumed. This is the flag the predicate reads.
@@ -249,6 +253,16 @@ void endActivePlugin();
 ActivePlugin currentActivePlugin();
 //! Test seam for observing the real scan/instantiate instrumentation call sites.
 void setActivePluginObserverForTests(std::function<void(const ActivePlugin&)> observer);
+//! Test seam: has beginSession() run for the install context that is current
+//! now? True between beginSession() and endSession(), and false after install()
+//! on BOTH of its outcomes, because the session of a context that no longer
+//! exists must not answer for the next one (install()'s resetInstall). The
+//! public predicates cannot show the FAILED-install half of that reset: while
+//! the module is not installed previousRunExitedCleanly() is false for the
+//! install() contract, whatever this flag says. A test that has to tell "the
+//! reset ran" from "the contract answered" therefore reads the flag here - see
+//! SafeStartTest::failedInstallLeavesNoStaleSessionSnapshot (cluster 4398).
+bool sessionBegunForTests();
 
 //! RAII pair for the two calls above.
 class ActivePluginScope
@@ -288,10 +302,16 @@ ActivePlugin crashSuspect();
 bool acknowledge();
 
 //! Clear the marker now: unlink the marker and the acknowledgement, so the next
-//! launch is a normal one, and leave safe-start mode in this session, so a
-//! project loaded after this call loads its third-party plugins. The verb for
-//! "the cause is known and fixed".
-void clear();
+//! launch is a normal one, and - when both really went - leave safe-start mode
+//! in this session, so a project loaded after this call loads its third-party
+//! plugins. The verb for "the cause is known and fixed".
+//! Returns TRUE only when both files are really gone. A file that cannot be
+//! unlinked (a read-only working directory, a path something else holds) leaves
+//! the decision exactly as it was: the marker is still the signal the next
+//! launch reads, so this session STAYS in safe-start mode and the session switch
+//! keeps the value it had. A caller told false must not report the state as
+//! cleared - the next launch is still a safe one.
+bool clear();
 
 // ---------------------------------------------------------------------------
 // the load-time predicate

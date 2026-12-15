@@ -32,6 +32,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <cmath>
 #include <limits>
 
 #include "LmmsTypes.h"
@@ -188,13 +189,65 @@ private slots:
 
 		const f_cnt_t actualFrames = Controller::runningFrames();
 		const float actualTime = Controller::runningTime();
-		const float expectedTime = static_cast<float>(expectedFrames /
-			Engine::audioEngine()->outputSampleRate());
+		//! Seconds, not whole seconds: the old expectation divided two integers
+		//! before converting, which mirrored the truncation this file's two
+		//! runningTime() tests now pin down.
+		const float expectedTime = static_cast<float>(static_cast<double>(expectedFrames) /
+			static_cast<double>(Engine::audioEngine()->outputSampleRate()));
 		Controller::resetFrameCounter();
 
 		QCOMPARE(actualTime, expectedTime);
 		QCOMPARE(actualFrames, expectedFrames);
 		QCOMPARE(sizeof(Controller::runningFrames()), sizeof(f_cnt_t));
+	}
+
+	/*! One period is a fraction of a second, and runningTime() must report it:
+	 *  the frame count and the sample rate are both integral (f_cnt_t,
+	 *  sample_rate_t), so dividing them before the conversion to float rounded
+	 *  every elapsed time down to whole seconds - 0.0 for the first second,
+	 *  1.0 until the second, and so on. The clock is injected through s_periods,
+	 *  the seam the frame-width test above already uses: no wall clock and no
+	 *  sleeping. */
+	void runningTimeIsFractionalWithinTheFirstSecond()
+	{
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const double rate = Engine::audioEngine()->outputSampleRate();
+		//! A period is shorter than a second in every rate the engine accepts;
+		//! otherwise there is no truncation to make visible here.
+		QVERIFY(rate > static_cast<double>(frames));
+
+		RunningFrameCountProbeController::setPeriods(1);
+		const float onePeriod = Controller::runningTime();
+		Controller::resetFrameCounter();
+
+		const float expected = static_cast<float>(static_cast<double>(frames) / rate);
+		QVERIFY2(onePeriod > 0.0f,
+			qPrintable(QStringLiteral("a period of %1 frames at %2 Hz answers 0 s")
+				.arg(frames).arg(rate)));
+		QVERIFY2(std::fabs(onePeriod - expected) <= expected * 1e-5f,
+			qPrintable(QStringLiteral("runningTime() = %1 s, expected %2 s")
+				.arg(onePeriod).arg(expected)));
+	}
+
+	/*! The same clock a period later moves by exactly that period, not by zero
+	 *  and then by a whole second: the quantization the finding describes is
+	 *  only invisible at a one-off reading. */
+	void runningTimeAdvancesByOnePeriodNotByOneSecond()
+	{
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const double rate = Engine::audioEngine()->outputSampleRate();
+		QVERIFY(rate > static_cast<double>(frames));
+
+		RunningFrameCountProbeController::setPeriods(1);
+		const float first = Controller::runningTime();
+		RunningFrameCountProbeController::setPeriods(2);
+		const float second = Controller::runningTime();
+		Controller::resetFrameCounter();
+
+		const float step = static_cast<float>(static_cast<double>(frames) / rate);
+		QVERIFY2(std::fabs((second - first) - step) <= step * 1e-5f,
+			qPrintable(QStringLiteral("a period advanced the clock by %1 s, expected %2 s")
+				.arg(static_cast<double>(second - first)).arg(static_cast<double>(step))));
 	}
 
 	void resettingFrameCounterRefreshesControllerBuffer()
@@ -472,6 +525,50 @@ private slots:
 		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(4));
 		controller->midiPort().processInEvent(makeCc(4, 21, 64), TimePos());
 		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(4));
+	}
+
+	/*! A feedback write the port cannot carry is reported as a failure.
+	 *  MidiPort::processOutEvent() gates the write on the port's mode, so with
+	 *  the port input-only the event is dropped before the MIDI client sees
+	 *  it - the port's written counter stays put. sendFeedback() must not
+	 *  answer true for a write the port refused; the positive control below
+	 *  proves the false is that gate and not a sendFeedback() that always says
+	 *  no. */
+	void FeedbackWriteReportsFailureWhenThePortCannotSend()
+	{
+		FloatModel fader(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Fader Knob"));
+
+		// The public method on a freshly bound control: feedback was never
+		// enabled, so the port is input-only and cannot send.
+		MidiController* controller = bindThroughMidiLearn(&fader, 6, 40);
+		QVERIFY(controller != nullptr);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(0));
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(0));
+
+		// The positive control: feedback on moves the port to Duplex, and the
+		// same call now writes and says so.
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
+		const quint64 written = controller->midiPort().outputEventsWritten();
+		QVERIFY(controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+
+		// Turning feedback off gives the port its Input mode back - the
+		// reconfiguration path - and the answer follows the port back.
+		controller->setFeedbackEnabled(false);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+
+		// A port the user disabled is the same answer, and the port is left as
+		// the rest of the file expects it.
+		controller->midiPort().setMode(MidiPort::Mode::Disabled);
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+		controller->midiPort().setMode(MidiPort::Mode::Input);
 	}
 
 	/*! Mapping templates: save the project's current bindings under a name,

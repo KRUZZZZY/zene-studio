@@ -29,6 +29,8 @@
 #include <limits>
 
 #include <QCoreApplication>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QLineEdit>
 #include <QRegularExpression>
 
@@ -289,6 +291,25 @@ SampleFrameField::SampleFrameField(bool length, QWidget* parent) :
 	setAccelerated(true);
 	setCorrectionMode(QAbstractSpinBox::CorrectToPreviousValue);
 	setRange(0, 0);
+}
+
+bool SampleFrameField::event(QEvent* event)
+{
+	// gui-1202: a spin box hands the ShortcutOverride to its line edit, which claims Ctrl+Z and Ctrl+Y for its
+	// own text history. With the keyboard focus in Start, End or Length those two never reached the window's
+	// Edit > Undo / Redo, so the clip kept the edit and the editor's waveform kept the edited source. The
+	// document's history is the one that matters while a range field has the focus: decline the override here
+	// and the application shortcut takes the key.
+	if (event->type() == QEvent::ShortcutOverride)
+	{
+		auto* key = static_cast<QKeyEvent*>(event);
+		if (key->matches(QKeySequence::Undo) || key->matches(QKeySequence::Redo))
+		{
+			event->ignore();
+			return true;
+		}
+	}
+	return QSpinBox::event(event);
 }
 
 void SampleFrameField::setFormat(const samplerange::Context& context, samplerange::Unit unit)

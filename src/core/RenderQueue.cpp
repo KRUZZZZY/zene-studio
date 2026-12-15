@@ -61,6 +61,9 @@ constexpr qsizetype RenderDiagnosticLimit = 512;
 //! Where setReportProbeForTesting() puts its probe; read by reportOf() on the thread that scans the file.
 std::atomic<RenderQueue::ReportProbe> sReportProbe{nullptr};
 
+//! Where setSnapshotClockForTesting() puts its clock; nullptr means the real clock.
+std::atomic<RenderQueue::SnapshotClock> sSnapshotClock{nullptr};
+
 qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 void appendDiagnosticTail(QByteArray& output, const QByteArray& chunk)
@@ -253,6 +256,15 @@ bool conclude(RenderJob* job, bool ok, int exitCode, const QString& error)
 	return false;
 }
 
+//! What a cancelled job records as its exit code: the status of the process that was stopped - a killed
+//! child does not exit 0 - or NoProcessExitCode for a conversion, whose work is a worker of this process
+//! and has no exit status of its own. cancel() has already changed the job's state by the time its process
+//! or worker ends, so this is recorded here rather than in conclude(), which also fails the job.
+int stoppedExitCode(const RenderJob& job, int exitCode)
+{
+	return job.kind == RenderJob::Kind::Convert ? RenderJob::NoProcessExitCode : exitCode;
+}
+
 //! A job's end once its process or worker is done: its staged file is committed when it succeeded while
 //! running, dropped otherwise. A previous destination stays in place until the staged file is ready.
 //! 'true' when the job wrote its file, i.e. when its report is the only thing left to do.
@@ -264,6 +276,7 @@ bool endJob(RenderJob* job, bool ok, int exitCode, QString error)
 		if (running && ok) { error = commitStaged(*job); ok = error.isEmpty(); }
 		else { QFile::remove(stagedPath(*job)); }
 	}
+	if (!running) { job->exitCode = stoppedExitCode(*job, exitCode); }
 	const bool written = running && conclude(job, ok, exitCode, error);
 	if (job->ownsSource) { QFile::remove(job->source); }
 	return written;
@@ -331,6 +344,17 @@ QString RenderQueue::stateName(RenderJob::State state)
 void RenderQueue::setReportProbeForTesting(ReportProbe probe)
 {
 	sReportProbe.store(probe, std::memory_order_release);
+}
+
+void RenderQueue::setSnapshotClockForTesting(SnapshotClock clock)
+{
+	sSnapshotClock.store(clock, std::memory_order_release);
+}
+
+qint64 RenderQueue::snapshotClockMs()
+{
+	const RenderQueue::SnapshotClock clock = sSnapshotClock.load(std::memory_order_acquire);
+	return clock ? clock() : now();
 }
 
 int RenderQueue::add(RenderJob job)
@@ -527,6 +551,7 @@ bool RenderQueue::cancel(int id)
 
 void RenderQueue::cancelQueued(RenderJob& job)
 {
+	job.exitCode = RenderJob::NoProcessExitCode;  // dropped before its turn: no process, so no status to report
 	if (job.ownsSource) { QFile::remove(job.source); }
 	if (job.kind == RenderJob::Kind::Bounce)
 	{

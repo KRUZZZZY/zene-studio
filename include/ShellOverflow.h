@@ -36,6 +36,7 @@
 
 class QHBoxLayout;
 class QMenu;
+class QSpacerItem;
 class QToolButton;
 
 namespace lmms::gui
@@ -101,6 +102,8 @@ public:
 	//! Append @a button. A button with a lower @a keep moves into the More menu before one with a higher; among
 	//! equals, the last first.
 	void addButton(QToolButton* button, int keep = 0);
+	//! Add @a pixels between the controls. A gap is decoration: it gives way when the row is too narrow to hold it
+	//! beside the More button.
 	void addSpacing(int pixels);
 	//! Append @a widget, which stays in the row whatever its width (a combo box, a menu button that shows a word):
 	//! the row's minimum holds it, so it is never cut off.
@@ -122,11 +125,13 @@ protected:
 private:
 	//! The buttons in the order they move into the More menu.
 	QList<QToolButton*> hideOrder() const;
+	//! Lay the gaps out at the width addSpacing gave them, or collapse them when @a nominal is false.
+	void sizeGaps(bool nominal);
 
 	QHBoxLayout* m_row;
 	QList<QPair<QToolButton*, int>> m_buttons;
 	QList<QPointer<QWidget>> m_fixed;
-	int m_gaps = 0;  //!< the pixels addSpacing added
+	QList<QPair<QSpacerItem*, int>> m_gaps;  //!< the gaps addSpacing added, with their width
 	ShellOverflowButton* m_more;
 	shelloverflow::Fit m_fit = shelloverflow::Fit::Labelled;
 	bool m_labels = true;

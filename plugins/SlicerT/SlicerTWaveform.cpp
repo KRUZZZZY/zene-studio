@@ -24,6 +24,10 @@
 
 #include "SlicerTWaveform.h"
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 #include <QBitmap>
 #include <QMouseEvent>
 #include <QPainter>
@@ -38,6 +42,29 @@
 namespace lmms {
 
 namespace gui {
+
+namespace {
+
+//! Smallest allowed distance between two slice points: one sample frame (slice points are normalised to 0..1).
+float minSliceGap(std::size_t sampleFrames)
+{
+	return std::max(1.0f / static_cast<float>(std::max<std::size_t>(sampleFrames, 1)), 1e-6f);
+}
+
+//! Keeps points[index] strictly between its neighbours; a point squeezed between two already-adjacent ones stays put.
+float clampBetweenNeighbours(const std::vector<float>& points, std::size_t index, float wanted, float gap)
+{
+	const float low = points[index - 1] + gap;
+	const float high = points[index + 1] - gap;
+	return low > high ? points[index] : std::clamp(wanted, low, high);
+}
+
+bool isTooCloseToAPoint(const std::vector<float>& points, float position, float gap)
+{
+	return std::any_of(points.begin(), points.end(), [&](float point) { return std::abs(point - position) < gap; });
+}
+
+} // namespace
 
 // waveform colors
 static QColor s_emptyColor = QColor(0, 0, 0, 0);
@@ -479,10 +506,9 @@ void SlicerTWaveform::mouseMoveEvent(QMouseEvent* me)
 	case UIObjects::SlicePoint:
 		if (m_slicerTParent->m_slicePoints.size() <= 2 || m_closestSlice <= 0
 			|| static_cast<std::size_t>(m_closestSlice) >= m_slicerTParent->m_slicePoints.size() - 1) { break; }
-		m_slicerTParent->m_slicePoints.at(m_closestSlice)
-			= startFrame + normalizedClickEditor * (endFrame - startFrame);
-		m_slicerTParent->m_slicePoints.at(m_closestSlice)
-			= std::clamp(m_slicerTParent->m_slicePoints.at(m_closestSlice), 0.0f, 1.0f);
+		m_slicerTParent->m_slicePoints.at(m_closestSlice) = clampBetweenNeighbours(m_slicerTParent->m_slicePoints,
+			static_cast<std::size_t>(m_closestSlice), startFrame + normalizedClickEditor * (endFrame - startFrame),
+			minSliceGap(m_slicerTParent->m_originalSample.sampleSize()));
 		break;
 	case UIObjects::Nothing:
 		break;
@@ -506,6 +532,8 @@ void SlicerTWaveform::mouseDoubleClickEvent(QMouseEvent* me)
 
 	auto& points = m_slicerTParent->m_slicePoints;
 	std::sort(points.begin(), points.end());
+	// a boundary on top of (or within a frame of) an existing one would make a silent zero-width slice
+	if (isTooCloseToAPoint(points, slicePosition, minSliceGap(m_slicerTParent->m_originalSample.sampleSize()))) { return; }
 	const auto insertAt = std::lower_bound(points.begin(), points.end(), slicePosition);
 	const auto insertIndex = static_cast<int>(insertAt - points.begin());
 	points.insert(insertAt, slicePosition);
