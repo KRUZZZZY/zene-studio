@@ -85,20 +85,24 @@ evidence of the same defect; the final dialog-level test above is the one commit
 
 The changed entry point is the CLAP knob grid rebuilt on `parametersChanged`. The test drives
 that path itself (real dialog + real rescan) and captures the result: the driver command is
-`cd build/tests && ZENE_CLAP_KNOB_SHOT=/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-6/clap-knob-rescan.png ctest -R '^ClapEffectIntegrationTest$' -V`
+`cd build/tests && ZENE_CLAP_KNOB_SHOT=/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-6.r2/logs/clap-knob-rescan.png ctest -R '^ClapEffectIntegrationTest$' -V`
 (EXIT=0, `logs/test-6-green.log` in the new-p9-6.r2 log folder; round 1's identical capture was
 `logs/test-15-green-final.log` in new-p9-6.r1); inside the test it invokes `window.screenshot`
 (`window=active`) and, because this process has no main window, falls back to the parent
-window's `grab()` (the ArticulationMapEditorTest idiom). The captured image is committed at the
-worktree root as `clap-knob-rescan.png` (sha256 1615bf7d7fa0de85521801b9d39b7b3ab2d2cca593a652828d4013e37ee1e79e,
-regenerated this round at that path and re-verified byte-identical) — round 1's screenshot
-artifact pointed at the same filename relative to the worktree while the file lived only in the
-r1 log folder, which is what the reviewer flagged; it is now present at the named path. The image
-was opened and checked this session: it shows the rebuilt dialog reading "Gain  Drive  Tone"
-above the "Show plugin editor" button — Bypass, the removed parameter, is gone, and the two new
-knobs the rescan added are present. (An earlier capture, `logs/test-13-shot2.log`, clipped the
-grid and showed only the button; the parenting/showing in the test was fixed and the capture
-re-verified, which is the image described here.)
+window's `grab()` (the ArticulationMapEditorTest idiom). The proof manifest's screenshot artifact
+names the capture by its absolute path in this run's log folder
+(`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-6.r2/logs/clap-knob-rescan.png`, sha256
+1615bf7d7fa0de85521801b9d39b7b3ab2d2cca593a652828d4013e37ee1e79e) — the same absolute-path form
+other lanes use. Round 1 named the bare filename, which resolves against the worktree root where
+no such file existed (the reviewer's flag); an intermediate round-2 attempt committed the PNG at
+the worktree root, which tripped the `no-upstream-regression` gate ("undeclared change to
+upstream-inherited code" for an undeclared root-level file), so the capture lives in the log
+folder instead and is not committed. The image was opened and checked this session: it shows the
+rebuilt dialog reading "Gain  Drive  Tone" above the "Show plugin editor" button — Bypass, the
+removed parameter, is gone, and the two new knobs the rescan added are present. (An earlier
+capture, `logs/test-13-shot2.log`, clipped the grid and showed only the button; the
+parenting/showing in the test was fixed and the capture re-verified, which is the image described
+here.)
 
 Round 2 re-proof (same committed product/test code, run again in the r2 log folder):
 `git diff 6cea8c3756^..6cea8c3756 -- plugins/ClapEffect/ClapKnobGrid.h > .../r2/logs/fix.patch && git apply -R .../r2/logs/fix.patch` — EXIT=0;
