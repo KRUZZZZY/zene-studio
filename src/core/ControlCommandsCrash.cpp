@@ -84,6 +84,7 @@
 
 #include "ControlRegistry.h"
 
+#include "ControlCommandsCrashContext.h"
 #include "ControlVocabulary.h"
 #include "CrashReporter.h"
 
@@ -224,7 +225,15 @@ ControlResult handleListReports()
 	// nothing, and report_path below is where a crash would write one. So
 	// report_count is a count of reports, not of a path the module could use.
 	QJsonArray reports;
-	if (paths.valid && QFileInfo(wire(paths.report)).isFile()) { reports.append(fileJson(paths.report)); }
+	if (paths.valid && QFileInfo(wire(paths.report)).isFile())
+	{
+		// The entry carries the report's own context too (Q050-224.4): thread id, fault
+		// address, frames and module attribution, read from the file the handler wrote.
+		QJsonObject entry = fileJson(paths.report);
+		const QJsonObject context = crashContextJsonForFile(paths.report);
+		for (auto it = context.begin(); it != context.end(); ++it) { entry.insert(it.key(), it.value()); }
+		reports.append(entry);
+	}
 
 	QJsonObject result;
 	result.insert(QStringLiteral("installed"), crashreporter::isInstalled());
@@ -477,7 +486,9 @@ void registerCrashReporterCommands(ControlRegistry& registry)
 		cmd.group = QStringLiteral("crash");
 		cmd.verb = QStringLiteral("list_reports");
 		cmd.description = QStringLiteral("The crash reporter's state: whether it is installed, where its "
-			"report directory is, every report it holds (path, existence, size, last-written time), whether "
+			"report directory is, every report it holds (path, existence, size, last-written time, and the "
+				"crash context read from the file: signal, thread_id, fault_address, program_counter, frames "
+				"with their module attribution, the module rows, version, platform and project), whether "
 			"a report is still pending an offer, whether the offered sentinel is present, whether a session "
 			"marker says the previous run exited uncleanly, its two hard bounds, and the upload policy. "
 			"Read-only, and it answers in every configuration.");
@@ -490,6 +501,9 @@ void registerCrashReporterCommands(ControlRegistry& registry)
 			{QStringLiteral("report_path"), stringProperty()},
 			{QStringLiteral("offered_marker_path"), stringProperty()},
 			{QStringLiteral("session_marker_path"), stringProperty()},
+			// each: {path, exists, bytes, modified_unix, context_parsed, signal, signal_name,
+			// fault_address, program_counter, thread_id, process_id, time_unix, version,
+			// platform, compiler, project, frames[], frame_count, modules[], module_count, resolved}
 			{QStringLiteral("reports"), arrayProperty()},
 			{QStringLiteral("report_count"), integerProperty()},
 			{QStringLiteral("pending"), booleanProperty()},

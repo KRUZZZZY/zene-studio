@@ -44,8 +44,15 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QJsonDocument>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTabWidget>
 #include <QTextBlock>
 #include <QTextBrowser>
@@ -54,6 +61,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 
+#include "lmmsconfig.h"
 #include "Appearance.h"
 #include "CommandMetadata.h"
 #include "ConfigManager.h"
@@ -65,6 +73,11 @@
 #include "GuiTestApplication.h"
 #include "HelpCenter.h"
 #include "HelpTasks.h"
+#ifdef ZENE_TELEMETRY_ENABLED
+#include "Telemetry.h"
+#include "TelemetryConsentDialog.h"
+#include "UnattendedRun.h"
+#endif
 #include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "Shell.h"
@@ -627,6 +640,85 @@ private slots:
 		QVERIFY2(shellWindow->findChild<HelpCenter*>() == nullptr, "the refused command opened a Help window anyway");
 	}
 
+#ifdef ZENE_TELEMETRY_ENABLED
+	//! gui-1211: a visible --control-socket session is agent-driven but a person
+	//! clicked here. The registry already refuses socket callers via
+	//! `requires: human`; the direct Help-menu path must still open the screen.
+	void theTelemetryConsentScreenOpensInAnAgentInstanceOnADisplay()
+	{
+		MainWindow* shellWindow = getGUI()->mainWindow();
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		const bool display = registry->isDisplayAvailable();
+		const bool agent = isAgentInstance();
+		Telemetry::saveConsent(TelemetryConsent{});
+		registry->setHeadless(true);  // an agent instance ...
+		registry->setDisplayAvailable(true);  // ... on a platform with a display
+		setAgentInstance(true);
+		QAction* telemetry = lmms::test::menuAction(shellWindow->menuBar()->actions().last()->menu(),
+			{QStringLiteral("Telemetry - what we send...")});
+		QVERIFY2(telemetry != nullptr, "the Help menu has no Telemetry action");
+		QVERIFY(registry->command(QStringLiteral("telemetry.consent")) != nullptr);
+		closeConsentTimers(telemetry);
+		telemetry->trigger();
+		registry->setHeadless(headless);
+		registry->setDisplayAvailable(display);
+		setAgentInstance(agent);
+		QVERIFY2(m_consentSeen, "the Telemetry menu item opened no consent screen");
+		QVERIFY2(m_consentOff, "the consent screen does not show off by default");
+		QDialog* dialog = consentDialog();
+		QVERIFY2(dialog == nullptr, "the consent screen stayed open after Close");
+		QVERIFY2(QFileInfo(m_captureDir + QStringLiteral("/telemetry-consent-off.png")).size() > 0,
+			"no screenshot of the consent screen was captured");
+		const ControlResult refused = registry->invoke(QStringLiteral("telemetry.consent"));
+		QVERIFY(!refused.ok);
+		QCOMPARE(refused.errorKind, ControlErrorKind::Requires);
+	}
+
+	void theTelemetryConsentStaysRefusedWithoutADisplay()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		const bool display = registry->isDisplayAvailable();
+		const bool agent = isAgentInstance();
+		registry->setHeadless(true);
+		registry->setDisplayAvailable(false);  // no display at all
+		setAgentInstance(true);
+		const ControlResult refused = openTelemetryConsentScreen();
+		registry->setHeadless(headless);
+		registry->setDisplayAvailable(display);
+		setAgentInstance(agent);
+		QVERIFY(!refused.ok);
+		QCOMPARE(refused.errorKind, ControlErrorKind::Requires);
+		QVERIFY2(consentDialog() == nullptr, "a displayless run opened the consent screen");
+	}
+
+	//! gui-1211: on a display-less run the Help entry refuses visibly (status bar),
+	//! as dispatchShellCommand does, instead of closing the menu on nothing.
+	void theRefusedTelemetryMenuItemSaysSoOnTheStatusBar()
+	{
+		MainWindow* shellWindow = getGUI()->mainWindow();
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		const bool display = registry->isDisplayAvailable();
+		const bool agent = isAgentInstance();
+		QAction* telemetry = lmms::test::menuAction(shellWindow->menuBar()->actions().last()->menu(),
+			{QStringLiteral("Telemetry - what we send...")});
+		QVERIFY2(telemetry != nullptr, "the Help menu has no Telemetry action");
+		shellWindow->statusBar()->clearMessage();
+		registry->setHeadless(true);
+		registry->setDisplayAvailable(false);  // no display at all
+		setAgentInstance(true);
+		telemetry->trigger();
+		registry->setHeadless(headless);
+		registry->setDisplayAvailable(display);
+		setAgentInstance(agent);
+		QVERIFY2(shellWindow->statusBar()->currentMessage().contains(QStringLiteral("telemetry.consent")),
+			qPrintable(shellWindow->statusBar()->currentMessage()));
+		QVERIFY2(consentDialog() == nullptr, "a displayless run opened the consent screen");
+	}
+#endif
+
 	void appearanceIsStoredWhereMainReadsIt()
 	{
 		const ControlResult set = ControlRegistry::instance()->invoke(QStringLiteral("window.appearance"),
@@ -747,6 +839,85 @@ private:
 		return true;
 	}
 
+#ifdef ZENE_TELEMETRY_ENABLED
+	//! The consent dialog among the process's top-level windows, or nullptr. The
+	//! dialog carries no Q_OBJECT, so the match is by type-to-dialog and title.
+	QDialog* consentDialog()
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* dialog = qobject_cast<QDialog*>(widget);
+			if (dialog != nullptr && dialog->windowTitle() == QStringLiteral("Telemetry - what we send"))
+			{
+				return dialog;
+			}
+		}
+		return nullptr;
+	}
+
+	//! A checkbox of the consent screen by the start of its text, or nullptr.
+	QCheckBox* consentBox(QDialog* dialog, const QString& start) const
+	{
+		for (QCheckBox* box : dialog->findChildren<QCheckBox*>())
+		{
+			if (box->text().startsWith(start)) { return box; }
+		}
+		return nullptr;
+	}
+
+	//! The consent screen shows off by default and previews the payload as JSON.
+	bool confirmConsentOff(QDialog* dialog) const
+	{
+		QCheckBox* master = consentBox(dialog, QStringLiteral("Send anonymous"));
+		QCheckBox* hardware = consentBox(dialog, QStringLiteral("Hardware"));
+		if (master == nullptr || hardware == nullptr) { return false; }
+		if (master->isChecked() || hardware->isChecked()) { return false; }
+		auto* preview = dialog->findChild<QPlainTextEdit*>();
+		return preview != nullptr && preview->isReadOnly()
+			&& !QJsonDocument::fromJson(preview->toPlainText().toUtf8()).isNull();
+	}
+
+	//! Pre-schedule the close of the modal consent screen @a telemetry opens, so the
+	//! trigger returns: the single-shot fires inside exec()'s nested loop (the
+	//! TelemetryConsentDialogTest pattern), no sleeps or races. While the screen
+	//! is still up its off-state and payload preview are read and the screenshot
+	//! taken; the dialog itself is destroyed when exec() returns, so only the
+	//! observed results are kept.
+	void closeConsentTimers(QAction* telemetry)
+	{
+		m_consentSeen = false;
+		QTimer::singleShot(0, telemetry, [this] {
+			if (QDialog* dialog = consentDialog()) { recordConsent(dialog); }
+		});
+		QTimer::singleShot(0, telemetry, [this] {
+			QDialog* dialog = consentDialog();
+			if (dialog != nullptr)
+			{
+				recordConsent(dialog);
+				capture(*dialog, QStringLiteral("telemetry-consent-off.png"), true);
+				closeConsent(dialog);
+			}
+		});
+	}
+
+	//! Remember what the consent screen shows right now: whether it was seen at
+	//! all, and whether it shows off by default with a JSON payload preview.
+	void recordConsent(QDialog* dialog)
+	{
+		m_consentSeen = true;
+		m_consentOff = confirmConsentOff(dialog);
+	}
+
+	//! Close the consent screen without saving (its Close button).
+	void closeConsent(QDialog* dialog)
+	{
+		auto* buttons = dialog->findChild<QDialogButtonBox*>();
+		QPushButton* close = buttons != nullptr ? buttons->button(QDialogButtonBox::Close) : nullptr;
+		if (close != nullptr) { close->click(); }
+		else { dialog->close(); }
+	}
+#endif
+
 	//! The manual tab's browser (@c HelpCenter holds the manual and the command reference).
 	QTextBrowser* manualBrowser(HelpCenter& centre)
 	{
@@ -803,6 +974,8 @@ private:
 
 	QTemporaryDir m_dir;
 	QString m_captureDir;
+	bool m_consentSeen = false;
+	bool m_consentOff = false;
 };
 
 QTEST_MAIN(HelpAccessTest)

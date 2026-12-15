@@ -227,6 +227,54 @@ print("after valid=" .. tostring(fx:isValid()) .. " index=" .. fx:index()
 		// device that died with it.
 		QCOMPARE(logs.at(1), QStringLiteral("after valid=false index=-1 id=[] params=0"));
 	}
+
+	/*! A PARAMETER view kept across the removal of the channel that owned it
+	 *  (cluster new-p15-182). `fx:parameter(0)` hands the script a FloatModel
+	 *  wrapper naming one of the engine's own AutomatableModels, and removing
+	 *  the channel deletes the chain, the device and those models with it
+	 *  (Mixer::deleteChannel -> ~EffectChain -> ~Effect -> ~EffectControls).
+	 *  The wrapper must report itself invalid and read the same sentinels an
+	 *  unbound wrapper reads, not dereference the model it named: the model is
+	 *  a QObject, so the wrapper's QPointer clears in its destructor
+	 *  (include/ScriptBindings.h:150, fixed by c2653f1721 for new-p12-229).
+	 *
+	 *  The queue drains before the reads below - value() flushes it first, and
+	 *  the concatenation is evaluated left to right - so they run in the
+	 *  finding's "once the model is destroyed" state. */
+	void aParameterViewKeptAcrossItsChannelsRemovalReadsNothing()
+	{
+		const int before = static_cast<int>(Engine::mixer()->numChannels());
+		const int channel = Engine::mixer()->createChannel();
+		auto* chain = &Engine::mixer()->mixerChannel(channel)->m_fxChain;
+		chain->appendEffect(new racktest::RackParamEffect(chain));
+		const QList<AutomatableModel*> models = controlEffectParameters(chain->effects()[0]);
+		int gain = -1;
+		for (int i = 0; i < models.size(); ++i)
+		{
+			if (models.at(i)->displayName() == QLatin1String("Gain")) { gain = i; }
+		}
+		QVERIFY2(gain >= 0, "the Gain parameter is not in the list");
+
+		QStringList logs;
+		const QString error = run(QStringLiteral(R"LUA(
+local channel = zene.mixer():channel(%1)
+local id = channel:id()
+local p = channel:chain():effect(0):parameter(%2)
+print("before valid=" .. tostring(p:isValid()) .. " value=" .. p:value() .. " name=" .. p:name())
+zene.command("mixer.remove_channel", {channel = id})
+print("after value=" .. p:value() .. " valid=" .. tostring(p:isValid()) .. " name=[" .. p:name()
+    .. "] min=" .. p:minValue() .. " max=" .. p:maxValue() .. " type=" .. p:type())
+p:setValue(80)
+print("afterWrite valid=" .. tostring(p:isValid()) .. " value=" .. p:value())
+)LUA").arg(channel).arg(gain), &logs);
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		// The channel this test created is gone, so the mixer is back where it was.
+		QCOMPARE(static_cast<int>(Engine::mixer()->numChannels()), before);
+		QCOMPARE(logs.size(), 3);
+		QCOMPARE(logs.at(0), QStringLiteral("before valid=true value=50.0 name=Gain"));
+		QCOMPARE(logs.at(1), QStringLiteral("after value=0.0 valid=false name=[] min=0.0 max=0.0 type=unknown"));
+		QCOMPARE(logs.at(2), QStringLiteral("afterWrite valid=false value=0.0"));
+	}
 };
 
 QTEST_MAIN(ScriptDawEffectsTest)

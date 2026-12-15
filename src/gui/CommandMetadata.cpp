@@ -140,9 +140,9 @@ const QHash<QString, const char*>& nameOverrides()
 }
 
 /*! The few descriptions whose wording is the script's rather than a musician's: the argument key a person
- *  never types, the id of the command that follows on. The forms and the palette say these with the names
- *  the launcher's menus carry; the registry keeps its own text, which is where `control.commands_list`, MCP
- *  and the help centre still reach the key and the route. */
+ *  never types, the id of the command that follows on, the preference key it is stored under. The forms and
+ *  the palette say these with the names the launcher's menus carry; the registry keeps its own text, which is
+ *  where `control.commands_list`, MCP and the help centre still reach the key and the route. */
 const QHash<QString, const char*>& descriptionWordings()
 {
 	static const QHash<QString, const char*> wordings{
@@ -164,6 +164,11 @@ const QHash<QString, const char*>& descriptionWordings()
 			"Resize the Session View grid: a column per song track and a row per scene. Cells keep their "
 			"content and their place, new cells are empty, and a cell that is playing when the grid no longer "
 			"holds it stops. Undo reverses the resize in one step.")},
+		{QStringLiteral("arrangement.modifier_tools"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Bind a second arranger tool to a modifier key: while Alt, Ctrl or Shift is held over the arranger, "
+			"its tool is the one you name (draw, knife, select, range, audition, zoom, smart), and letting go "
+			"puts the previous tool back. An empty name unbinds the key. The bindings are remembered as a "
+			"preference, and none are bound until you set one. Reports the bindings.")},
 		{QStringLiteral("plugin.selected_load"), QT_TRANSLATE_NOOP("CommandMetadata",
 			"Load a plug-in onto what is selected: an instrument onto the selected track, or an effect onto the "
 			"selected track or mixer channel. The list beside the field is this build's own catalogue, by name, "
@@ -211,6 +216,21 @@ const QHash<QString, const char*>& descriptionWordings()
 			"refused, unless Allow feedback sends is on; when it is accepted, the reply says the loop is running "
 			"with its delay compensation suspended, and the interface warns you of the delay. Undo reverses this in "
 			"one step.")},
+		// gui-1201-session-dialog-count-in-t04: the Record menu's Count-In and Pre-Roll form. Its registry text
+		// speaks the argument keys ('count_in_bars', 'pre_roll_bars', 'mode'), the reply's wire keys
+		// ('mode_scope', 'midi_scope', 'audio_scope'), the follow-on id comp.take_select and the config file; a
+		// musician setting the count-in reads the bars, the three modes, and the undo instead.
+		{QStringLiteral("transport.record_options"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"How a recording pass starts and what it keeps. The count-in is the bars the metronome clicks before "
+			"the play position, whether or not the click is on; the pre-roll is the bars played without it, so the "
+			"transport starts that many bars early and audio is captured only from the play position. The record "
+			"mode is one choice for MIDI and audio: Overdub keeps the notes a MIDI pass plays over and mixes an "
+			"audio pass into the clip's audio, so the old audio stays audible; Replace erases what it overlaps - a "
+			"recorded note erases the notes already in the clip that it overlaps, at any pitch, keeping the clip's "
+			"controller lanes and all automation, and an audio pass replaces the clip's audio; Keep History keeps "
+			"the clip's earlier audio and the new pass as take lanes with the new pass active, so Use take in the "
+			"take lanes chooses an earlier one, and MIDI keeps its notes as Overdub does. A field you leave blank "
+			"keeps its value. A preference in the config file, not the project; Undo reverses a change in one step.")},
 	};
 	return wordings;
 }

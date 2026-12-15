@@ -127,9 +127,13 @@ private:
 
 	QGroupBox* m_fileFormatSettingsGroupBox = nullptr;
 	QFormLayout* m_fileFormatSettingsLayout = nullptr;
-	//! Dither and Resampling (makeExportQualityControls). They set the process-wide selection a
-	//! render in flight uses, so they are disabled once Start begins one.
+	//! Dither and Resampling (makeExportQualityControls). Dither sets the process-wide selection
+	//! at once; Resampling is staged in its combo and handed to the render through
+	//! exportSettings() (cluster gui-1211), so choosing it does not rebuild the retained
+	//! converter pool outside a render. Both are disabled once Start begins one.
 	QGroupBox* m_qualityControls = nullptr;
+	//! The staged Resampling choice (makeExportQualityControls). exportSettings() reads it.
+	QComboBox* m_resamplingCombo = nullptr;
 
 	QCheckBox* m_exportAsLoopBox = nullptr;
 	QCheckBox* m_exportBetweenLoopMarkersBox = nullptr;

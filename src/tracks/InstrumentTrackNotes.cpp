@@ -50,6 +50,59 @@ namespace lmms
 static_assert(std::atomic<int>::is_always_lock_free);
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
+NotePlayHandle* InstrumentTrack::anyLiveNote( int key ) const
+{
+	if( key < 0 || key >= NumKeys )
+	{
+		return nullptr;
+	}
+	for( const auto& channelNotes : m_notes )
+	{
+		if( channelNotes[key] != nullptr )
+		{
+			return channelNotes[key];
+		}
+	}
+	return nullptr;
+}
+
+// Cluster 5078: with MPE on, a message on a member channel refers to that channel's own note;
+// every other message keeps the old one-voice-per-key rule, so a note that started under MPE is
+// still found (and released) after MPE is switched off.
+NotePlayHandle* InstrumentTrack::liveNote( int channel, int key ) const
+{
+	if( key < 0 || key >= NumKeys )
+	{
+		return nullptr;
+	}
+	if( MpeExpression::isEnabled() && m_mpeExpression.isMemberChannel( channel ) )
+	{
+		return m_notes[liveRow( channel )][key];
+	}
+	return anyLiveNote( key );
+}
+
+NotePlayHandle* InstrumentTrack::playingNote( int key ) const
+{
+	return anyLiveNote( key );
+}
+
+void InstrumentTrack::forgetLiveNote( const NotePlayHandle* note )
+{
+	const int key = note->key();
+	if( key < 0 || key >= NumKeys )
+	{
+		return;
+	}
+	for( auto& channelNotes : m_notes )
+	{
+		if( channelNotes[key] == note )
+		{
+			channelNotes[key] = nullptr;
+		}
+	}
+}
+
 void InstrumentTrack::recordNoteOnActivity()
 {
 	m_noteOnGeneration.fetch_add(1, std::memory_order_relaxed);
@@ -200,14 +253,16 @@ bool InstrumentTrack::noteIsAlreadySounding(const Note& note, const MidiClip* cl
 {
 	// The handle's originating clip and the originating note's id (Note::id(), stable while the note
 	// lives): a same-key note in another overlapping clip is not this note (r2), and neither is a twin
-	// of the same key and position in this clip, which the model permits (r4). Audio thread, under
-	// play()'s tryLock: reads the handle list, allocates nothing.
+	// of the same key and position in this clip, which the model permits (r4). A clip instance is
+	// identified by its serial, since an address can be reused after the clip is deleted and note ids
+	// repeat once ProjectIds saturates (new-p15-139). Audio thread, under play()'s tryLock: reads the
+	// handle list, allocates nothing.
 	const int id = note.id();
 	for (PlayHandle* handle : Engine::audioEngine()->playHandles())
 	{
 		auto* noteHandle = dynamic_cast<NotePlayHandle*>(handle);
 		if (noteHandle == nullptr || noteHandle->instrumentTrack() != this) { continue; }
-		if (noteHandle->clip() != clip || noteHandle->sourceNoteId() != id) { continue; }
+		if (!noteHandle->originatesFrom(clip) || noteHandle->sourceNoteId() != id) { continue; }
 		// A released handle is a release tail, not the note: a loop may sound the note again over it.
 		if (noteHandle->isReleased()) { continue; }
 		return true;

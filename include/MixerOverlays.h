@@ -59,6 +59,7 @@ enum class FaderRole
 
 //! The return channel (index) the faders show sends to, or -1 for the channel faders. It is kept by the
 //! channel's stable id, so it follows that channel as others are added, deleted or moved, and ends with it.
+//! The master (index 0) is not a return: it means the channel faders, like an index no channel has.
 LMMS_EXPORT int sendsOnFaders();
 LMMS_EXPORT void setSendsOnFaders(int returnIndex);
 //! The channel indices a collapsed folder hides.

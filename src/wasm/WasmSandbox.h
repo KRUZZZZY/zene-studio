@@ -109,7 +109,9 @@ public:
 	float param(std::uint32_t index) const;
 	void setTransportState(std::int32_t state);
 
-	//! Bounded snapshot of the latest host_log() text (empty if none or contended).
+	//! Bounded snapshot of the host_log() text the most recent call passed (empty if that
+	//! call logged nothing, or if the snapshot is contended). The buffer is cleared before
+	//! every call, so text from an earlier call is never returned.
 	//! Concurrent host_log() never waits; it drops a log while this snapshot is copied.
 	std::string takeLog();
 

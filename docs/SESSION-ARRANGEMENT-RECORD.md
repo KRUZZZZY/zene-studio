@@ -121,6 +121,12 @@ fired on — not the period that noticed it.
   stop never came — and the pass that lands them would have to lose them or invent their ends.
 * The ring is **not** cleared by a reset. The performance that just ended is the thing the
   feature exists to keep, so a reset leaves it for the land pass (and the disarm path).
+* A **project close does** clear it (`Song::clearProject`, before `sessionaudio::retire()`).
+  A queued event names the closed project's grid cell, its pattern and — for an audio cell —
+  the clip the launch published, and `retire()` frees those clips one close later
+  (`include/SessionAudioCells.h`, "Lifetime"). Nothing about a closed project may stay
+  landable, so the queue goes with the project (`SessionArrangementRecorder::discard()`).
+  The armed state and the counters stay: they are the tap's, not the project's.
 
 ### The pass
 

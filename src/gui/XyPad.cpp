@@ -108,6 +108,12 @@ QPointF keyDelta(int key, double step)
 	}
 }
 
+//! Ctrl+Shift+L: the pad's editable axis list, the one key of the pad that never moves the dot.
+bool listsTheAxes(const QKeyEvent* event)
+{
+	return event->key() == Qt::Key_L && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier);
+}
+
 } // namespace
 
 XyPadArea::XyPadArea(QWidget* parent) :
@@ -137,13 +143,20 @@ QString XyPadArea::accessibleValue() const
 
 bool XyPadArea::event(QEvent* event)
 {
-	// The pad's keys are its own while it has the focus: an arrow is not a window shortcut's here.
-	if (event->type() == QEvent::ShortcutOverride && keyed(static_cast<QKeyEvent*>(event)) != m_point)
+	// The pad's keys are its own while it has the focus: an arrow or Home / End is not a window shortcut's here, even at
+	// an axis end where clamping means it can no longer move the dot. Claiming only a key that would move left the
+	// boundary keys to the window, which ran a shortcut bound to them instead of the pad consuming the key.
+	if (event->type() == QEvent::ShortcutOverride && ownsKey(static_cast<QKeyEvent*>(event)))
 	{
 		event->accept();
 		return true;
 	}
 	return QWidget::event(event);
+}
+
+bool XyPadArea::ownsKey(const QKeyEvent* event) const
+{
+	return listsTheAxes(event) || keyAxis(event) != NoAxis;
 }
 
 QPointF XyPadArea::keyed(const QKeyEvent* event) const
@@ -191,7 +204,7 @@ unsigned XyPadArea::changedAxes(QPointF next, QPointF from) const
 
 void XyPadArea::keyPressEvent(QKeyEvent* event)
 {
-	if (event->key() == Qt::Key_L && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier))
+	if (listsTheAxes(event))
 	{
 		ControlRegistry::instance()->invoke(QStringLiteral("window.item_list"), {{QStringLiteral("surface"), QStringLiteral("xy")}});
 		return;

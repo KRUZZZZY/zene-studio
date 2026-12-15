@@ -44,6 +44,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <limits>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -51,6 +53,7 @@
 #include "ClipTransients.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ControlTempoMapState.h"
 
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
@@ -77,80 +80,6 @@ QString mapMechanism()
 		"back through TempoMapPublisher::edit when the undo stack unwinds");
 }
 
-//! The global (project-wide) tempo, which is the map's out-of-range answer.
-int globalTempo(Song* song)
-{
-	return static_cast<int>(song->getTempo());
-}
-
-//! The global time signature, the map's other out-of-range answer.
-TempoMapTimeSignature globalTimeSignature(Song* song)
-{
-	return TempoMapTimeSignature{
-		song->getTimeSigModel().numeratorModel().value(),
-		song->getTimeSigModel().denominatorModel().value() };
-}
-
-QJsonObject eventState(const TempoMapEvent& event)
-{
-	QJsonObject entry;
-	entry.insert(QStringLiteral("tick"), static_cast<qint64>(event.tick));
-	entry.insert(QStringLiteral("has_tempo"), event.hasTempo);
-	entry.insert(QStringLiteral("bpm"), event.hasTempo ? event.tempo : 0);
-	entry.insert(QStringLiteral("ramp"), event.hasTempo && event.ramp);
-	entry.insert(QStringLiteral("has_time_signature"), event.hasTimeSignature);
-	entry.insert(QStringLiteral("numerator"), event.hasTimeSignature ? event.numerator : 0);
-	entry.insert(QStringLiteral("denominator"), event.hasTimeSignature ? event.denominator : 0);
-	return entry;
-}
-
-QJsonArray eventsState(const TempoMap& map)
-{
-	QJsonArray events;
-	for (const TempoMapEvent& event : map.all()) { events.append(eventState(event)); }
-	return events;
-}
-
-/*! The map AS THE TIMELINE READS IT: the stored events, what each query answers
- *  at the play head, and the two conversions that follow from it. This is the
- *  state query's payload, and it is what makes the map observable over the
- *  socket (the release contract: not drivable or observable through the socket
- *  means not in the release). */
-QJsonObject mapState(Song* song)
-{
-	const TempoMap& map = song->tempoMap().map();
-	const tick_t position = song->getPlayPos().getTicks();
-	const TempoMapTimeSignature signature =
-		map.timeSignatureAtTick(position, globalTimeSignature(song));
-
-	QJsonObject result;
-	result.insert(QStringLiteral("active"), map.active());
-	result.insert(QStringLiteral("event_count"), map.size());
-	result.insert(QStringLiteral("max_events"), TempoMap::MaxEvents);
-	result.insert(QStringLiteral("events"), eventsState(map));
-	result.insert(QStringLiteral("global_tempo"), globalTempo(song));
-	result.insert(QStringLiteral("position_ticks"), static_cast<qint64>(position));
-	// What the map answers AT THE PLAY HEAD - the global value whenever the map
-	// is inactive, empty, or has no event at or before the play head.
-	result.insert(QStringLiteral("tempo_at_position"), song->tempoAtTick(position));
-	result.insert(QStringLiteral("timesig_at_position"),
-		QStringLiteral("%1/%2").arg(signature.numerator).arg(signature.denominator));
-	// The ticks -> time conversion, read through the map (the timeline half of
-	// D11 made observable): exact at every event, continuous across it.
-	result.insert(QStringLiteral("seconds_at_position"), song->secondsAtTick(position));
-	return result;
-}
-
-//! The map as a transaction's before-state.
-QJsonObject mapPayload(const TempoMap& map)
-{
-	QJsonObject payload;
-	payload.insert(QStringLiteral("active"), map.active());
-	payload.insert(QStringLiteral("event_count"), map.size());
-	payload.insert(QStringLiteral("events"), eventsState(map));
-	return payload;
-}
-
 /*! Apply \a fn to the map and record ONE action checkpoint that puts the map
  *  captured in \a before back. False - with the map untouched - when \a fn
  *  refuses the edit, so a refusal writes nothing (SPEC A16). */
@@ -163,6 +92,16 @@ bool editMapWithUndo(Song* song, const TempoMap& before, Fn&& fn)
 		[song, before]() { song->tempoMap().edit([&before](TempoMap& map) { map = before; return true; }); },
 		[song, after]() { song->tempoMap().edit([&after](TempoMap& map) { map = after; return true; }); });
 	return true;
+}
+
+/*! True when \a args name a `ramp` with no `bpm` to move. The ramp is a property of
+ *  the tempo half (TempoMapEvent::ramp) and eventFromArgs reads it inside the `bpm`
+ *  branch, so a time-signature-only event would take the flag and store a holding
+ *  event without a word. The schema cannot say "ramp needs bpm", so the handler
+ *  refuses it here instead of dropping it silently (Luna cluster new-p11-55). */
+bool rampWithoutTempo(const QJsonObject& args)
+{
+	return args.contains(QStringLiteral("ramp")) && !args.contains(QStringLiteral("bpm"));
 }
 
 //! The event \a args describe, or false when they describe neither half.
@@ -224,7 +163,7 @@ ControlResult mutationResult(Song* song, const TempoMap& before, QJsonObject res
 	result.insert(QStringLiteral("event_count"), map.size());
 	result.insert(QStringLiteral("active"), map.active());
 	result.insert(QStringLiteral("__transaction"), control::transactionPayload(
-		mapPayload(before), inverseOp, inverseArgs, true, mapMechanism()));
+		tempoMapState::mapPayload(before), inverseOp, inverseArgs, true, mapMechanism()));
 	return ControlResult::success(result);
 }
 
@@ -261,7 +200,7 @@ void registerGetCommand(ControlRegistry& registry)
 		{QStringLiteral("seconds_at_position"), numberProperty()},
 	});
 	cmd.handler = [](const QJsonObject&) {
-		return ControlResult::success(mapState(Engine::getSong()));
+		return ControlResult::success(tempoMapState::mapState(Engine::getSong()));
 	};
 	registry.registerCommand(cmd);
 }
@@ -334,6 +273,12 @@ void registerAddCommand(ControlRegistry& registry)
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		Song* song = Engine::getSong();
+		if (rampWithoutTempo(args))
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("`ramp` needs a `bpm`: a time-signature-only event has no "
+					"tempo to move"));
+		}
 		TempoMapEvent event;
 		if (!eventFromArgs(args, &event)) { return refusalForEvent(event); }
 		if (!TempoMap::validEvent(event)) { return refusalForEvent(event); }
@@ -519,7 +464,30 @@ void registerSetActiveCommand(ControlRegistry& registry)
 //! ED-151 (0.5.0 L05): a tempo event per hit of a free performance - each kept transient is 'beats'
 //! beats after the one before, so the map's bars land on the playing. Hits closer than a 300 BPM
 //! sixteenth are taken as one.
-std::vector<TempoMapEvent> beatMapEvents(SampleClip& clip, int beats)
+//!
+//! BUG new-p15-33: the offset was added to the clip's first tick in tick_t. That first tick is a
+//! timeline position a project file chooses (`pos` -> SampleClip::loadSettings ->
+//! Clip::movePosition, which clamps at zero only), and a saved clip can put it near tick_t's
+//! maximum - or keep the clip's own origin inside the range while the first hit's source offset
+//! takes it past. Both are read WIDE (SampleClip::timelineTickAt) and added in 64-bit here, and a
+//! mapping that would leave the range is refused by name, with the tick it could not place,
+//! before anything is written.
+qint64 beatMapWideTick(qint64 first, std::size_t index, int beats, int beatTicks)
+{
+	return first + static_cast<qint64>(index) * beats * beatTicks;
+}
+
+//! Is @a tick one the tempo map can carry? Its domain starts at zero (TempoMap::validEvent).
+bool beatMapTickInRange(qint64 tick)
+{
+	return tick >= 0 && tick <= static_cast<qint64>(std::numeric_limits<tick_t>::max());
+}
+
+//! Fill @a events with the beat map of @a clip's performance; false - and @a events left empty -
+//! when a generated tick is outside the range the map can carry, with @a beyond holding that wide
+//! tick (the first hit's own tick when that already leaves the range). True with an empty
+//! @a events when the audio holds fewer than two hits.
+bool beatMapEvents(SampleClip& clip, int beats, std::vector<TempoMapEvent>& events, qint64* beyond)
 {
 	const double rate = std::max(1, clip.sample().sampleRate());
 	std::vector<f_cnt_t> hits;
@@ -527,20 +495,27 @@ std::vector<TempoMapEvent> beatMapEvents(SampleClip& clip, int beats)
 	{
 		if (hits.empty() || (frame - hits.back()) / rate >= 0.05) { hits.push_back(frame); }
 	}
-	std::vector<TempoMapEvent> events;
-	if (hits.size() < 2) { return events; }
-	const tick_t first = clip.timelinePosAt(hits.front()).getTicks();
+	events.clear();
+	if (hits.size() < 2) { return true; }
+	const qint64 first = clip.timelineTickAt(hits.front());
 	const int beatTicks = DefaultTicksPerBar / std::max(1, Engine::getSong()->getTimeSigModel().getDenominator());
 	for (std::size_t i = 0; i + 1 < hits.size() && events.size() + 1 < static_cast<std::size_t>(TempoMap::MaxEvents); ++i)
 	{
 		const double seconds = (hits[i + 1] - hits[i]) / rate;
+		const qint64 wide = beatMapWideTick(first, i, beats, beatTicks);
+		if (!beatMapTickInRange(wide))
+		{
+			*beyond = wide;
+			events.clear();
+			return false;
+		}
 		TempoMapEvent event;
-		event.tick = first + static_cast<tick_t>(i) * beats * beatTicks;
+		event.tick = static_cast<tick_t>(wide);
 		event.hasTempo = true;
 		event.tempo = std::clamp(static_cast<int>(std::lround(60.0 * beats / seconds)), TempoMapMinTempo, TempoMapMaxTempo);
 		events.push_back(event);
 	}
-	return events;
+	return true;
 }
 
 void registerFromClipCommand(ControlRegistry& registry)
@@ -563,7 +538,15 @@ void registerFromClipCommand(ControlRegistry& registry)
 		if (!control::resolveClip(args.value(QStringLiteral("clip")).toString(), &ref, &error)) { return error; }
 		auto* sample = dynamic_cast<SampleClip*>(ref.clip);
 		if (sample == nullptr) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("beat mapping reads a sample clip")); }
-		const std::vector<TempoMapEvent> events = beatMapEvents(*sample, args.value(QStringLiteral("beats")).toInt(1));
+		std::vector<TempoMapEvent> events;
+		qint64 beyond = 0;
+		if (!beatMapEvents(*sample, args.value(QStringLiteral("beats")).toInt(1), events, &beyond))
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("the beat map would run past the last tick the tempo map can carry (%1): "
+					"an event would sit at tick %2")
+					.arg(static_cast<qint64>(std::numeric_limits<tick_t>::max())).arg(beyond));
+		}
 		if (events.empty()) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("fewer than two hits in the clip's audio")); }
 		Song* song = Engine::getSong();
 		const TempoMap before = song->tempoMap().map();

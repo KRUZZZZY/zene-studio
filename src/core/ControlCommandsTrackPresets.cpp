@@ -99,6 +99,11 @@ ControlResult presetLoad(const QJsonObject& args)
 	const QString name = track->name();
 	track->loadPreset(content);
 	track->setName(name);  // a preset brings the sound, the track keeps its name
+	// A load is an edit like any other: the project has changed and has to be saved to keep it.
+	// Nothing else marks it - the checkpoint above is taken before the change and setModified()s
+	// nothing, and setName() only answers when the preset's name differs from the track's own.
+	// InstrumentTrack::replaceInstrument, the window's own path into loadPreset, marks it too.
+	Engine::getSong()->setModified();
 	QJsonObject result{{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("path"), path}};
 	// Q050-331: which of the preset's controller bindings the loaded devices carry now, and which were skipped.
 	const QList<presetbindings::Binding> saved = presetbindings::read(content);

@@ -52,6 +52,8 @@
 
 #include <cmath>
 #include <cfenv>
+#include <cstdint>
+#include <limits>
 
 #include <QDomDocument>
 #include <QJsonArray>
@@ -171,6 +173,74 @@ bool sameVelocities(const QVector<double>& a, const QVector<double>& b)
 		if (a.at(index) != b.at(index)) { return false; }
 	}
 	return true;
+}
+
+//! One direct-handler call of scale.root_set and the FP exception flags the call
+//! raised. The flags are the only place the undefined double-to-int conversion is
+//! visible: on x86-64 cvttsd2si raises FE_INVALID for a NaN and answers INT_MIN,
+//! which the range check then turns into the same typed refusal a correct guard
+//! produces - so the refusal alone would not tell the two apart.
+struct RootCall
+{
+	ControlResult result;
+	int invalidExceptions = 0;
+};
+
+//! The scale.root_set handler itself, called past schema validation: the finding's
+//! reachable path (rootArgumentSchema declares no type for a root, so a caller that
+//! hands the handler a non-finite number is not stopped before it).
+RootCall callRootSetHandler(const ControlCommand* command, double root)
+{
+	// Built BEFORE the measured window: Qt's own QJsonValue(double) raises FE_INVALID
+	// for a value its encoder cannot make an integer (measured: it does for NaN), and
+	// that is Qt's encoder, not this handler. Only the handler's work is measured.
+	const QJsonObject args{{QStringLiteral("root"), root}};
+	RootCall call;
+#if defined(__linux__) && defined(__x86_64__)
+	std::fenv_t previousEnvironment;
+	std::fegetenv(&previousEnvironment);
+	std::feclearexcept(FE_ALL_EXCEPT);
+#endif
+	call.result = command->handler(args);
+#if defined(__linux__) && defined(__x86_64__)
+	call.invalidExceptions = std::fetestexcept(FE_INVALID);
+	std::fesetenv(&previousEnvironment);
+#endif
+	return call;
+}
+
+//! The scale context as one comparable string, so a refused call is shown to have
+//! changed nothing.
+QByteArray scaleStateJson()
+{
+	return QJsonDocument(run(QStringLiteral("scale.get_state")).result)
+		.toJson(QJsonDocument::Compact);
+}
+
+//! \a root is not a key this engine can mean: the handler must refuse it typed,
+//! say that it is not a finite number, and never convert it to int on the way.
+void requireNonfiniteRootRefused(const ControlCommand* command, double root)
+{
+	const RootCall call = callRootSetHandler(command, root);
+	QVERIFY2(!call.result.ok, qPrintable(QStringLiteral("the root %1 was accepted")
+		.arg(root)));
+	QCOMPARE(call.result.errorKind, ControlErrorKind::InvalidArgs);
+	// The undefined step measured first: on Linux x86-64 a NaN that reached the
+	// cast would raise FE_INVALID here.
+	QCOMPARE(call.invalidExceptions, 0);
+	QVERIFY2(call.result.errorMessage.contains(QStringLiteral("finite")),
+		qPrintable(call.result.errorMessage));
+}
+
+//! A finite value outside the key window is still refused - and must be refused
+//! without a conversion it cannot survive, which is what the clamp is for.
+void requireFiniteRootRefused(const ControlCommand* command, double root)
+{
+	const RootCall call = callRootSetHandler(command, root);
+	QVERIFY2(!call.result.ok, qPrintable(QStringLiteral("the root %1 was accepted")
+		.arg(root)));
+	QCOMPARE(call.result.errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(call.invalidExceptions, 0);
 }
 
 } // namespace
@@ -300,6 +370,76 @@ private slots:
 		// A missing seed is refused, not defaulted.
 		const ControlResult noSeed = run(QStringLiteral("note.random_seed_set"));
 		QCOMPARE(noSeed.errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	//! Luna cluster new-p10-51: the project seed is a uint32_t. A project can carry one
+	//! above INT_MAX (NoteRandom::readProjectSeed reads the header with toUInt()) and
+	//! note.random_seed_get reports it exactly, while note.random_seed_set's schema and
+	//! handler stopped at kMaxSchemaInteger - so the setter advertised an inverse it
+	//! then refused to take back. The inverse must be reissuable, the whole engine range
+	//! must be settable, and one past it must be refused rather than truncated.
+	void aSeedAboveIntMaxComesBackThroughTheReturnedInverse()
+	{
+		Song* song = Engine::getSong();
+		const uint32_t original = song->midiSeed();
+		const uint32_t large = 3000000000u;  // above INT_MAX, inside the engine's uint32_t
+		song->setMidiSeed(large);            // the state a project's "midiseed" loads as
+
+		// The premise the finding rests on: the getter reports such a seed exactly.
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), static_cast<double>(large));
+
+		const ControlResult set = run(QStringLiteral("note.random_seed_set"),
+			QJsonObject{{QStringLiteral("seed"), 424242}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QCOMPARE(set.result.value(QStringLiteral("previous")).toDouble(),
+			static_cast<double>(large));
+
+		// The inverse the call ADVERTISED carries the previous seed; reissuing it must
+		// put that seed back instead of being refused by the setter's own schema.
+		const QJsonObject transaction = stateOf(QStringLiteral("note.random_seed_set"));
+		QVERIFY2(!transaction.isEmpty(),
+			"note.random_seed_set recorded no transaction to reissue");
+		const QJsonObject inverse = transaction.value(QStringLiteral("inverse")).toObject();
+		const QString inverseOp = inverse.value(QStringLiteral("op")).toString();
+		const QJsonObject inverseArgs = inverse.value(QStringLiteral("args")).toObject();
+		QCOMPARE(inverseArgs.value(QStringLiteral("seed")).toDouble(),
+			static_cast<double>(large));
+		const ControlResult replayed = run(inverseOp, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(QStringLiteral("the advertised inverse '%1' refused "
+			"the seed the project held: %2").arg(inverseOp, replayed.errorMessage)));
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), static_cast<double>(large));
+
+		// The whole engine range is the setter's domain, and one past it is refused with
+		// the project's seed left where it was rather than truncated to a different one.
+		const ControlResult widest = run(QStringLiteral("note.random_seed_set"),
+			QJsonObject{{QStringLiteral("seed"),
+				static_cast<double>(std::numeric_limits<uint32_t>::max())}});
+		QVERIFY2(widest.ok, qPrintable(widest.errorMessage));
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), 4294967295.0);
+		const ControlResult tooLarge = run(QStringLiteral("note.random_seed_set"),
+			QJsonObject{{QStringLiteral("seed"), 4294967296.0}});
+		QCOMPARE(tooLarge.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
+			.value(QStringLiteral("seed")).toDouble(), 4294967295.0);
+
+		// The sibling path into the same seed reader: note.randomize names the seed it
+		// rolls from, so a take rolled from a large project seed is reproducible by
+		// naming that seed. It reports the seed it used, so it has to take it back.
+		Fixture fixture;
+		QVERIFY2(makeFixture(&fixture), "could not build a track + clip fixture");
+		QVERIFY2(addRollFixtureNotes(fixture.clip), "could not add the roll fixture's notes");
+		const ControlResult named = run(QStringLiteral("note.randomize"),
+			QJsonObject{{QStringLiteral("clip"), fixture.clip},
+				{QStringLiteral("velocity_jitter"), 1.0},
+				{QStringLiteral("seed"), static_cast<double>(large)}});
+		QVERIFY2(named.ok, qPrintable(named.errorMessage));
+		QCOMPARE(named.result.value(QStringLiteral("seed")).toDouble(),
+			static_cast<double>(large));
+
+		song->setMidiSeed(original);  // leave the engine's seed as this test found it
 	}
 
 	//! W3: THE REPEATABILITY PAIR. Same seed -> identical take (exactly); different
@@ -502,6 +642,48 @@ private slots:
 		QCOMPARE(rejected.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(run(QStringLiteral("note.random_seed_get")).result
 			.value(QStringLiteral("seed")).toDouble(), previous);
+	}
+
+	//! Luna cluster new-p15-46: a non-finite root reached readScaleRoot's int cast.
+	//! std::clamp does not make a NaN finite - every comparison against a NaN is
+	//! false, so it comes back unchanged - and converting a value the int cannot
+	//! represent is undefined (C++ [conv.fpint]/1). On x86-64 the SSE conversion
+	//! answers INT_MIN and raises FE_INVALID; the range check that follows then
+	//! refused it, so the typed refusal alone hid the undefined step. The guard is
+	//! the finiteness test, which refuses the value before any conversion.
+	void nonfiniteRootIsRefusedBeforeTheIntCast()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const ControlCommand* command = registry->command(QStringLiteral("scale.root_set"));
+		QVERIFY(command != nullptr);
+		QVERIFY(static_cast<bool>(command->handler));
+		const QByteArray before = scaleStateJson();
+		const double nonfinite[] = {std::nan("0"), HUGE_VAL, -HUGE_VAL};
+		for (double root : nonfinite) { requireNonfiniteRootRefused(command, root); }
+		QCOMPARE(scaleStateJson(), before);
+	}
+
+	//! The finiteness test must not narrow the window the schema cannot describe:
+	//! 11 is still the last key, and the FINITE values outside 0..11 are refused by
+	//! the range check that was already there - bounded by the clamp, so the
+	//! conversion stays defined.
+	void finiteRootWindowIsUnchanged()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const ControlCommand* command = registry->command(QStringLiteral("scale.root_set"));
+		QVERIFY(command != nullptr);
+		QVERIFY(static_cast<bool>(command->handler));
+		const int previous = run(QStringLiteral("scale.get_state")).result
+			.value(QStringLiteral("root")).toInt();
+		const RootCall top = callRootSetHandler(command, 11.0);
+		QVERIFY2(top.result.ok, qPrintable(top.result.errorMessage));
+		QCOMPARE(top.result.result.value(QStringLiteral("root")).toInt(), 11);
+		const double refused[] = {12.0, 11.5, -0.5, 5.5, 1.0e300, -1.0e300};
+		for (double root : refused) { requireFiniteRootRefused(command, root); }
+		// A direct handler call records no step, so restoring the context this way
+		// leaves the undo journal as this test found it.
+		QVERIFY2(callRootSetHandler(command, static_cast<double>(previous)).result.ok,
+			"could not restore the scale root");
 	}
 
 	//! W5: the slide verbs, from the trap state (a note at the DEFAULT, which writes

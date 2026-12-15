@@ -111,6 +111,53 @@ void verifyImpulseResponseIsFinite(Filter& filter)
 	}
 }
 
+// With a sample rate that cannot be divided by, every filter must fall back to
+// pass-through coefficients: the output equals the input, never NaN.
+template <typename Filter>
+void verifyPassThrough(Filter& filter)
+{
+	for (int i = 0; i < 32; ++i)
+	{
+		const float input = i == 0 ? 1.0f : 0.25f;
+		const float output = filter.update(input, 0, 1.0f);
+		QVERIFY(std::isfinite(output));
+		QCOMPARE(output, input);
+	}
+}
+
+template <typename Filter>
+void verifyInvalidSampleRatesPassThrough()
+{
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float inf = std::numeric_limits<float>::infinity();
+	for (const float sampleRate : {0.0f, -48000.0f, nan, inf, -inf})
+	{
+		Filter bulk;
+		bulk.setParameters(sampleRate, 100.0f, 0.707f, 6.0f);
+		verifyPassThrough(bulk);
+
+		// The same bad rate arriving after valid settings (live reconfiguration).
+		Filter reconfigured;
+		reconfigured.setParameters(48000.0f, 100.0f, 0.707f, 6.0f);
+		reconfigured.setParameters(sampleRate, 100.0f, 0.707f, 6.0f);
+		verifyPassThrough(reconfigured);
+	}
+}
+
+template <typename Filter>
+void verifyZeroIntegerSampleRatePassThrough()
+{
+	Filter filter;
+	filter.setParameters(48000.0f, 100.0f, 0.707f, 6.0f);
+	filter.setSampleRate(0);
+	verifyPassThrough(filter);
+
+	// Recovering to a valid rate restores real filtering (not pass-through).
+	filter.setSampleRate(48000);
+	verifyImpulseResponseIsFinite(filter);
+	QVERIFY(std::abs(filter.update(1.0f, 0, 1.0f) - 1.0f) > 1.0e-3f);
+}
+
 } // namespace
 
 class EqFilterTest : public QObject
@@ -134,6 +181,8 @@ private slots:
 	void clampedFrequencyDoesNotRecalculateEveryFrame();
 	void distinctRequestsClampingToSameCutoffDoNotRecalculate();
 	void requestedFrequencyIsRetainedForLaterSampleRateChange();
+	void invalidSampleRateBypassesNonPeakFilters();
+	void zeroIntegerSampleRateBypassesNonPeakFilters();
 };
 
 void EqFilterTest::peakFilterAtNyquistProducesFiniteAudio()
@@ -378,6 +427,24 @@ void EqFilterTest::requestedFrequencyIsRetainedForLaterSampleRateChange()
 	QCOMPARE(peak.frequency(), 22050.0f * kMaxFrequencyRatio);
 	peak.setParameters(96000.0f, 30000.0f, 1.0f, 6.0f);
 	QCOMPARE(peak.frequency(), 30000.0f);
+}
+
+void EqFilterTest::invalidSampleRateBypassesNonPeakFilters()
+{
+	verifyInvalidSampleRatesPassThrough<EqHp12Filter>();
+	verifyInvalidSampleRatesPassThrough<EqLp12Filter>();
+	verifyInvalidSampleRatesPassThrough<EqLowShelfFilter>();
+	verifyInvalidSampleRatesPassThrough<EqHighShelfFilter>();
+	// The peak filter already guarded this; keep it consistent with its siblings.
+	verifyInvalidSampleRatesPassThrough<EqPeakFilter>();
+}
+
+void EqFilterTest::zeroIntegerSampleRateBypassesNonPeakFilters()
+{
+	verifyZeroIntegerSampleRatePassThrough<EqHp12Filter>();
+	verifyZeroIntegerSampleRatePassThrough<EqLp12Filter>();
+	verifyZeroIntegerSampleRatePassThrough<EqLowShelfFilter>();
+	verifyZeroIntegerSampleRatePassThrough<EqHighShelfFilter>();
 }
 
 QTEST_GUILESS_MAIN(EqFilterTest)

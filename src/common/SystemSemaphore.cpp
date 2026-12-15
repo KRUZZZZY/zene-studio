@@ -147,18 +147,35 @@ namespace {
 
 using UniqueHandle = UniqueNullableResource<HANDLE, nullptr, CloseHandle>;
 
+//! Creates a named semaphore, refusing a name another user already holds.
+/*!
+ * CreateSemaphoreA() reports the name collision through the thread's last error only in its
+ * documented case of an existing object; a call that creates a new one says nothing about that
+ * value, so a stale ERROR_ALREADY_EXISTS left by an earlier call would refuse a semaphore that
+ * was created. The error is therefore cleared before the call and read back before anything else,
+ * so only what this call reports is acted on - the same exclusivity the POSIX backend asks for
+ * with O_EXCL.
+ */
+auto createSemaphoreExclusively(const char* name, unsigned int value) -> HANDLE
+{
+	SetLastError(ERROR_SUCCESS);
+	const auto semaphore = CreateSemaphoreA(nullptr, value, std::numeric_limits<LONG>::max(), name);
+	if (semaphore == nullptr) { throwSystemError("SystemSemaphoreImpl: CreateSemaphoreA failed"); }
+	if (GetLastError() != ERROR_ALREADY_EXISTS) { return semaphore; }
+
+	CloseHandle(semaphore);
+	throw std::system_error{static_cast<int>(ERROR_ALREADY_EXISTS), std::system_category(),
+		"SystemSemaphoreImpl: CreateSemaphoreA found the name in use"};
+}
+
 } // namespace
 
 class SystemSemaphoreImpl
 {
 public:
 	SystemSemaphoreImpl(const std::string& key, unsigned int value) :
-		m_sem{CreateSemaphoreA(nullptr, value, std::numeric_limits<LONG>::max(), key.c_str())}
-	{
-		if (!m_sem || GetLastError() == ERROR_ALREADY_EXISTS) {
-			throwSystemError("SystemSemaphoreImpl: CreateSemaphoreA failed");
-		}
-	}
+		m_sem{createSemaphoreExclusively(key.c_str(), value)}
+	{}
 
 	explicit SystemSemaphoreImpl(const std::string& key) :
 		m_sem{OpenSemaphoreA(SEMAPHORE_MODIFY_STATE | SYNCHRONIZE, false, key.c_str())}

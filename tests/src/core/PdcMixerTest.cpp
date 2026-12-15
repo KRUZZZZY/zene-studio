@@ -214,6 +214,27 @@ private:
 	int m_pos = 0;
 };
 
+//! One real period of a single handle feeding mixer channel 1: the optional ramp play handle, the
+//! alignment pass, then the mixer's own start-of-period reset of the channel bus (zeroed samples,
+//! every quiet flag set) before the handle mixes into it.
+void renderChannelOnePeriod(Mixer* mixer, AudioBusHandle& handle, RampPlayHandle* ramp)
+{
+	if (ramp != nullptr) { ramp->doProcessing(); }
+	mixer->prepareMasterMix();
+	mixer->mixerChannel(1)->m_bus.silenceAllChannels();
+	handle.doProcessing();
+	AutomatableModel::incrementPeriodCounter();
+}
+
+bool anyNonZero(const SampleFrame* frames, f_cnt_t count)
+{
+	for (f_cnt_t f = 0; f < count; ++f)
+	{
+		if (frames[f][0] != 0.0f || frames[f][1] != 0.0f) { return true; }
+	}
+	return false;
+}
+
 } // namespace
 
 class PdcMixerTest : public QObject
@@ -683,6 +704,42 @@ private slots:
 			"the compensated handle path is not decisively better than the control");
 		QVERIFY2(sha256(compensated) != sha256(control),
 			"the compensated and under-reported handle renders are identical");
+	}
+
+	//! Cluster new-p17-221: a track that plays and then goes silent keeps feeding its channel from the
+	//! compensation delay line for `kLatency` more frames. AudioBusHandle::doProcessing only refreshed
+	//! the bus quiet flags while m_bufferUsage was set (before compensation), so on the silent periods
+	//! the delayed samples were mixed in under all-quiet flags and the channel's own effect (which
+	//! reads the flags) treated the input as silence.
+	void handleInputPathTailIsNotMarkedSilent()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 2) { mixer->createChannel(); }
+
+		AudioBusHandle dry{QStringLiteral("pdc-tail-dry"), false};
+		dry.setNextMixerChannel(1);
+		AudioBusHandle latent{QStringLiteral("pdc-tail-latent"), true};
+		latent.setNextMixerChannel(1);
+		EffectChain* chain = latent.effects();
+		chain->appendEffect(new LatentDelayEffect(chain, kLatency, kLatency));
+
+		RampPlayHandle ph;
+		dry.addPlayHandle(&ph);
+		for (int p = 0; p < 4; ++p) { renderChannelOnePeriod(mixer, dry, &ph); }
+		QCOMPARE(mixer->channelInputLatency(1), kLatency);
+
+		// The play handle goes away: m_bufferUsage is false from here on, the delay line still holds audio.
+		dry.removePlayHandle(&ph);
+		renderChannelOnePeriod(mixer, dry, nullptr);
+
+		MixerChannel* channel = mixer->mixerChannel(1);
+		QVERIFY2(anyNonZero(channel->m_buffer, periodFrames()),
+			"premise: the compensation delay line did not output its tail");
+		const auto& quiet = channel->m_bus.quietChannels();
+		QVERIFY2(!quiet[0] && !quiet[1],
+			"delayed audio from the compensation line was mixed under all-quiet flags");
+		evidence("PDC_TAIL quiet0=%d quiet1=%d", static_cast<int>(quiet[0]), static_cast<int>(quiet[1]));
 	}
 
 	//! C2 (mixer audit): on a compensated send the receive loop skips the

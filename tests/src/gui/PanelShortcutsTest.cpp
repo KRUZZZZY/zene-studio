@@ -135,6 +135,20 @@ QPushButton* button(CommandListDialog& dialog, const QString& text)
 	return nullptr;
 }
 
+//! The first row of @a dialog that is a menu action carrying a key: a row "Set Keys..." edits.
+int firstKeyedMenuRow(CommandListDialog& dialog)
+{
+	for (int index = 0; index < dialog.rowCount(); ++index)
+	{
+		const QJsonObject row = dialog.row(index);
+		if (row.value(QStringLiteral("scope")).toString().isEmpty() && !row.value(QStringLiteral("keys")).toString().isEmpty())
+		{
+			return index;
+		}
+	}
+	return -1;
+}
+
 /*! Bind @a id in @a scope to @a keys the way the user does: select the row in the shortcuts page,
  *  click "Set Keys...", fill the key field (and the force switch when asked) and press Run.
  *  Returns the command's result; empty args on a form that never opened. */
@@ -509,6 +523,45 @@ private slots:
 			QVERIFY(devicesSwitch->isChecked());
 		}
 		ControlRegistry::setReady(true);
+	}
+
+	/*! cluster new-p15-296: the shortcut field of the real "Set Keys..." form refuses text that names
+	 *  no key sequence, and keeps the key the field already held. The row action opens the form for
+	 *  shortcuts.set with the row's id and scope; the field is written here the way a caller's default
+	 *  or a script writes it (CommandForm::setField), because the key-capture widget itself only takes
+	 *  key presses. Text Qt cannot read used to become one null key: the field read back blank, so the
+	 *  required 'keys' argument was gone while the write had answered true.
+	 *  ZENE_SET_KEYS_FORM_SHOT names a PNG the form is grabbed into after the refused write, so the
+	 *  picture is the field's own state; it is taken before the assertions on purpose, so the evidence
+	 *  run with the fix reverted still writes the picture it then fails on. */
+	void theSetKeysFormRefusesTextThatIsNoKeySequence()
+	{
+		CommandListDialog dialog(CommandLists::shortcuts());
+		dialog.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+		const int row = firstKeyedMenuRow(dialog);
+		QVERIFY2(row >= 0, "the shortcuts list has no bound menu action for Set Keys... to edit");
+		dialog.table()->selectDataRow(row);
+		QPushButton* set = button(dialog, QStringLiteral("Set Keys..."));
+		QVERIFY2(set != nullptr, "the shortcuts list offers no Set Keys... action");
+		QTest::mouseClick(set, Qt::LeftButton);
+		CommandForm* form = nullptr;
+		for (CommandForm* candidate : dialog.findChildren<CommandForm*>())
+		{
+			if (candidate->isVisible()) { form = candidate; }
+		}
+		QVERIFY2(form != nullptr, "Set Keys... opened no command form");
+		QVERIFY2(form->setField(QStringLiteral("keys"), QStringLiteral("ctrl+shift+k")),
+			"the shortcut field refused a real key sequence");
+		const bool taken = form->setField(QStringLiteral("keys"), QStringLiteral("not a key"));
+		const QString shot = qEnvironmentVariable("ZENE_SET_KEYS_FORM_SHOT");
+		if (!shot.isEmpty()) { QVERIFY2(form->grab().save(shot), qPrintable(shot)); }
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("keys")).toString(), QStringLiteral("Ctrl+Shift+K"));  // kept, not emptied
+		QVERIFY2(!taken, "the shortcut field took text that names no key sequence");
+		form->close();
 	}
 
 private:

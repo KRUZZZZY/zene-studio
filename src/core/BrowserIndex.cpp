@@ -40,6 +40,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QSaveFile>
 #include <QSet>
 #include <QThreadPool>
@@ -131,6 +132,14 @@ BrowserIndexEntry entryFrom(const QJsonObject& o)
 	e.modifiedMs = static_cast<qint64>(o.value(QStringLiteral("m")).toDouble());
 	e.features = featuresFrom(o.value(QStringLiteral("f")).toObject());
 	return e;
+}
+
+//! Why @a document is not an index store, empty when it is one: the parse error, or that the file
+//! holds something else (a hand-edited array, a file QJsonDocument read as nothing at all).
+QString storeRefusal(const QJsonDocument& document, const QJsonParseError& parseError)
+{
+	if (parseError.error != QJsonParseError::NoError) { return parseError.errorString(); }
+	return document.isObject() ? QString() : QStringLiteral("not an index document");
 }
 
 //! What one scan carries while it walks.
@@ -356,7 +365,20 @@ void BrowserIndex::loadLocked() const
 	m_loaded = true;
 	QFile file(storePath());
 	if (!file.open(QIODevice::ReadOnly)) { return; }
-	const QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+	const QString refusal = storeRefusal(document, parseError);
+	if (!refusal.isEmpty())
+	{
+		// cluster new-p8-288: a truncated or hand-edited store is not an empty index. It is reported
+		// (Status::error, which browser.index_status carries) so the library can be rescanned - a scan
+		// writes the store afresh - instead of a whole-library search that finds nothing in an index
+		// that claims it loaded.
+		m_status.error = QStringLiteral("the index at %1 could not be read (%2); rescan the library and it is rebuilt")
+			.arg(storePath(), refusal);
+		return;
+	}
+	const QJsonObject all = document.object();
 	m_status.truncated = all.value(QStringLiteral("truncated")).toBool();
 	for (const QJsonValue& value : all.value(QStringLiteral("entries")).toArray())
 	{

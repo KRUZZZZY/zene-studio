@@ -33,6 +33,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QTemporaryDir>
+#include <QToolButton>
 
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -87,9 +88,10 @@ static void collectExpected(const QList<QAction*>& actions, const QString& paren
 	}
 }
 
-//! Does the reported surface name this action, under this whole container path?
-static bool reportHas(const QJsonArray& actions, const QString& path, const QString& text)
+//! How many reported actions carry this label under this whole container path?
+static int reportCount(const QJsonArray& actions, const QString& path, const QString& text)
 {
+	int count = 0;
 	for (const QJsonValue& value : actions)
 	{
 		const QJsonObject item = value.toObject();
@@ -97,11 +99,49 @@ static bool reportHas(const QJsonArray& actions, const QString& path, const QStr
 			&& item.value(QStringLiteral("container_path")).toString() == path
 			&& item.value(QStringLiteral("text")).toString() == text)
 		{
+			++count;
+		}
+	}
+	return count;
+}
+
+//! Does the reported surface name this action, under this whole container path?
+static bool reportHas(const QJsonArray& actions, const QString& path, const QString& text)
+{
+	return reportCount(actions, path, text) > 0;
+}
+
+//! Does any reported entry carry this object name? A toolbar button with no label must not become one.
+static bool reportHasObjectName(const QJsonArray& actions, const QString& name)
+{
+	for (const QJsonValue& value : actions)
+	{
+		if (value.toObject().value(QStringLiteral("object_name")).toString() == name)
+		{
 			return true;
 		}
 	}
 	return false;
 }
+
+//! control.surface_report reads the live window, so the GUI must be reachable for the call.
+static ControlResult surfaceReport()
+{
+	ControlRegistry* registry = ControlRegistry::instance();
+	const bool headless = registry->isHeadless();
+	registry->setHeadless(false);
+	const ControlResult report = registry->invoke(QStringLiteral("control.surface_report"));
+	registry->setHeadless(headless);
+	return report;
+}
+
+//! Removes the toolbar button a slot built when the slot ends, including on an early QVERIFY return, so
+//! the next slot reads the toolbar as the application built it.
+struct ButtonGuard
+{
+	QToolButton* button;
+	~ButtonGuard() { delete button; }
+};
 
 class AgentSurfaceReportTest : public QObject
 {
@@ -149,11 +189,7 @@ private slots:
 		}
 		QVERIFY2(nested > 0, "no nested menu action was found, so this test would pass vacuously");
 
-		ControlRegistry* registry = ControlRegistry::instance();
-		const bool headless = registry->isHeadless();
-		registry->setHeadless(false);
-		const ControlResult report = registry->invoke(QStringLiteral("control.surface_report"));
-		registry->setHeadless(headless);
+		const ControlResult report = surfaceReport();
 		QVERIFY2(report.ok, qPrintable(report.errorMessage));
 
 		const QJsonArray actions = report.result.value(QStringLiteral("actions")).toArray();
@@ -167,7 +203,97 @@ private slots:
 		}
 	}
 
+	//! new-p11-57: an icon-only toolbar button that opens a popup menu was dropped before its menu was
+	//! walked, because the button itself had no label - so every action that menu offers was missing from
+	//! the report. The button still has no label to name it by; the actions it opens are the surface.
+	void iconOnlyButtonReportsItsPopupMenu()
+	{
+		QWidget* bar = toolbarWidget();
+		QVERIFY(bar != nullptr);
+
+		QToolButton* raw = new QToolButton(bar);
+		ButtonGuard guard{raw};
+		QToolButton* button = guard.button;
+		button->setObjectName(QStringLiteral("iconOnlyPopupButton"));
+		button->setPopupMode(QToolButton::InstantPopup);
+		auto* menu = new QMenu(button);
+		menu->setObjectName(QStringLiteral("iconOnlyPopup"));
+		menu->addAction(QStringLiteral("From a template"));
+		menu->addAction(QStringLiteral("Recently opened projects"));
+		button->setMenu(menu);
+		QVERIFY(button->text().isEmpty());
+		QVERIFY(button->toolTip().isEmpty());
+
+		const ControlResult report = surfaceReport();
+		QVERIFY2(report.ok, qPrintable(report.errorMessage));
+		const QJsonArray actions = report.result.value(QStringLiteral("actions")).toArray();
+		QVERIFY2(reportHas(actions, QStringLiteral("iconOnlyPopup"), QStringLiteral("From a template")),
+			"the popup menu of an icon-only toolbar button is missing from the surface report");
+		QVERIFY2(reportHas(actions, QStringLiteral("iconOnlyPopup"), QStringLiteral("Recently opened projects")),
+			"the second popup action of an icon-only toolbar button is missing from the surface report");
+		// The button has no label, so it must not turn into a nameless entry of its own.
+		QVERIFY2(!reportHasObjectName(actions, QStringLiteral("iconOnlyPopupButton")),
+			"an unlabelled toolbar button was reported as an action of its own");
+	}
+
+	//! The menu a shell button fills as it opens is built before it is walked, also when the button has no
+	//! label, and asking twice does not report its actions twice.
+	void iconOnlyButtonBuildsItsPopupMenuFirst()
+	{
+		QWidget* bar = toolbarWidget();
+		QVERIFY(bar != nullptr);
+
+		QToolButton* raw = new QToolButton(bar);
+		ButtonGuard guard{raw};
+		QToolButton* button = guard.button;
+		button->setObjectName(QStringLiteral("iconOnlyLazyButton"));
+		button->setPopupMode(QToolButton::InstantPopup);
+		auto* menu = new QMenu(button);
+		menu->setObjectName(QStringLiteral("iconOnlyLazyPopup"));
+		QObject::connect(menu, &QMenu::aboutToShow, menu, [menu] {
+			menu->clear();
+			menu->addAction(QStringLiteral("Revisions"));
+		});
+		button->setMenu(menu);
+
+		const ControlResult first = surfaceReport();
+		QVERIFY2(first.ok, qPrintable(first.errorMessage));
+		QCOMPARE(reportCount(first.result.value(QStringLiteral("actions")).toArray(),
+			QStringLiteral("iconOnlyLazyPopup"), QStringLiteral("Revisions")), 1);
+
+		const ControlResult second = surfaceReport();
+		QVERIFY2(second.ok, qPrintable(second.errorMessage));
+		QCOMPARE(reportCount(second.result.value(QStringLiteral("actions")).toArray(),
+			QStringLiteral("iconOnlyLazyPopup"), QStringLiteral("Revisions")), 1);
+	}
+
+	//! The other side of the same branch: a button with neither a label nor a menu stays out of the report,
+	//! so the reflection does not fill up with entries that name nothing.
+	void unlabelledButtonWithoutAMenuIsNotReported()
+	{
+		QWidget* bar = toolbarWidget();
+		QVERIFY(bar != nullptr);
+
+		QToolButton* raw = new QToolButton(bar);
+		ButtonGuard guard{raw};
+		guard.button->setObjectName(QStringLiteral("iconOnlyPlainButton"));
+		QVERIFY(guard.button->menu() == nullptr);
+
+		const ControlResult report = surfaceReport();
+		QVERIFY2(report.ok, qPrintable(report.errorMessage));
+		QVERIFY2(!reportHasObjectName(report.result.value(QStringLiteral("actions")).toArray(),
+			QStringLiteral("iconOnlyPlainButton")),
+			"an unlabelled toolbar button with no menu was reported as an action of its own");
+	}
+
 private:
+	//! The strip control.surface_report walks for the toolbar (the shell's "mainToolbar" widget).
+	QWidget* toolbarWidget()
+	{
+		MainWindow* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+		return window != nullptr ? window->findChild<QWidget*>(QStringLiteral("mainToolbar")) : nullptr;
+	}
+
 	QTemporaryDir m_dir;
 };
 

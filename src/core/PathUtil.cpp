@@ -168,7 +168,14 @@ namespace lmms::PathUtil
 
 	QString toAbsolute(const QString& input, bool* error /* = nullptr*/)
 	{
-		if (input.isEmpty()) { return input; }
+		// An empty path has nothing to resolve and stays empty, so the call is not a
+		// failure. Clear the flag like every other return does, so a caller's stale
+		// value is never reported as this call's outcome.
+		if (input.isEmpty())
+		{
+			if (error) { *error = false; }
+			return input;
+		}
 
 		QString path = serializePath(input);
 		//First, do no harm to absolute paths

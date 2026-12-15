@@ -49,6 +49,7 @@
 // sandbox's int codes cannot silently drift from wasmtime's enum.
 #include <wasmtime/trap.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -295,6 +296,64 @@ private:
 	bool m_held = false;
 	bool m_released = false;
 };
+
+/*! Records the worker's parameter values at the instant a module becomes ready.
+ *
+ * The pool lane stops in the worker's readiness seam
+ * (WasmWorker::setModuleReadyTestHook) right before it publishes
+ * State::Ready, which is the last instant before the first block of the newly
+ * loaded module can be submitted. Nothing is raced: the loading thread only
+ * returns from WasmWorker::start() after that state store, so it cannot have
+ * written a parameter value yet - what the seam reads is exactly what the
+ * module's first block is handed.
+ */
+class ModuleReadyParamRecorder
+{
+public:
+	explicit ModuleReadyParamRecorder(WasmWorker& worker) :
+		m_worker(worker)
+	{
+		WasmWorker::setModuleReadyTestHook(&ModuleReadyParamRecorder::onModuleReady, this);
+	}
+
+	~ModuleReadyParamRecorder()
+	{
+		WasmWorker::setModuleReadyTestHook(nullptr, nullptr);
+	}
+
+	ModuleReadyParamRecorder(const ModuleReadyParamRecorder&) = delete;
+	ModuleReadyParamRecorder& operator=(const ModuleReadyParamRecorder&) = delete;
+
+	//! Whether the lane published a ready module while the recorder was armed.
+	bool reached() const { return m_reached.load(std::memory_order_acquire); }
+
+	//! The worker's value for parameter \p index at that instant.
+	float paramAtReady(std::uint32_t index) const
+	{
+		if (index >= m_params.size()) { return 0.0f; }
+		return m_params[index].load(std::memory_order_acquire);
+	}
+
+private:
+	static void onModuleReady(void* context)
+	{
+		auto* self = static_cast<ModuleReadyParamRecorder*>(context);
+		// Only the first readiness is recorded; a later load belongs to another
+		// test or to a re-instantiation, which changes no parameter.
+		if (self->m_reached.load(std::memory_order_relaxed)) { return; }
+		for (std::size_t i = 0; i < self->m_params.size(); ++i)
+		{
+			self->m_params[i].store(
+				self->m_worker.param(static_cast<std::uint32_t>(i)),
+				std::memory_order_relaxed);
+		}
+		self->m_reached.store(true, std::memory_order_release);
+	}
+
+	WasmWorker& m_worker;
+	std::array<std::atomic<float>, abi::maxParams> m_params{};
+	std::atomic<bool> m_reached{false};
+};
 } // namespace
 
 class WasmSandboxTest : public QObject
@@ -358,6 +417,9 @@ private slots:
 
 	// ---- cluster 5439: a zero-latency module still adds one host period ----
 	void p10_zeroLatencyModuleReportsTheHostPipelinePeriod();
+
+	// ---- cluster new-p17-201: a new module starts with the model values ----
+	void p11_moduleStartsReadyWithTheModelParameters();
 
 private:
 };
@@ -1680,6 +1742,57 @@ void WasmSandboxTest::p10_zeroLatencyModuleReportsTheHostPipelinePeriod()
 	// steady state may not move it.
 	QCOMPARE(effect->latencyFrames(), periodFrames);
 	QCOMPARE(chain.latencyFrames(), periodFrames);
+}
+
+// ---------------------------------------------------------------------------
+// Cluster new-p17-201: a freshly loaded module starts with the model values.
+//
+// The worker's parameter atomics are value-initialised to zero, while the
+// controls models default to 0.5. The controls copied their values into the
+// worker only after WasmEffect::loadModule() had returned - and that returns
+// as soon as the worker publishes State::Ready (WasmWorker::start waits for
+// nothing else). A block the audio thread submitted in between was therefore
+// processed by the module with every parameter at zero: the reference gain
+// module (out = in * param(0)) silenced it.
+//
+// The check is taken in the worker's readiness seam, on the pool lane,
+// immediately before it publishes State::Ready - the window the finding
+// describes. It is deterministic: the loading thread waits for exactly that
+// state store, so it cannot have pushed a parameter value yet, and no block
+// can be submitted before it.
+// ---------------------------------------------------------------------------
+
+void WasmSandboxTest::p11_moduleStartsReadyWithTheModelParameters()
+{
+	WasmEffect effect(nullptr, nullptr);
+	// Two values the models do not default to, so a worker left at its zero
+	// initialisation cannot pass for a seeded one.
+	effect.controls()->paramModel(0)->setValue(0.125f);
+	effect.controls()->paramModel(3)->setValue(0.75f);
+
+	ModuleReadyParamRecorder recorder(effect.worker());
+	QVERIFY2(effect.controls()->loadModule(modulePath("gain")),
+		qPrintable(effect.controls()->lastError()));
+	QVERIFY2(recorder.reached(), "the lane never published a ready module");
+
+	for (int i = 0; i < WasmEffectControls::paramCount; ++i)
+	{
+		QCOMPARE(recorder.paramAtReady(static_cast<std::uint32_t>(i)),
+			effect.controls()->paramValue(i));
+	}
+	// The neutral module parameter the gain fixture documents (0.5) has to be
+	// there too: the worker's zero must not stand in for a model default.
+	QCOMPARE(recorder.paramAtReady(1), 0.5f);
+	QVERIFY(effect.worker().isReady());
+
+	qInfo("P11 seed: at readiness param0=%.3f param1=%.3f param3=%.3f "
+		"(models: %.3f, %.3f, %.3f)",
+		static_cast<double>(recorder.paramAtReady(0)),
+		static_cast<double>(recorder.paramAtReady(1)),
+		static_cast<double>(recorder.paramAtReady(3)),
+		static_cast<double>(effect.controls()->paramValue(0)),
+		static_cast<double>(effect.controls()->paramValue(1)),
+		static_cast<double>(effect.controls()->paramValue(3)));
 }
 
 } // namespace lmms::wasm

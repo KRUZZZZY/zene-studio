@@ -105,6 +105,37 @@ QJsonObject sceneState(int scene)
 	return run(QStringLiteral("session.get_state")).result.value(QStringLiteral("scenes")).toArray().at(scene).toObject();
 }
 
+//! Column @a track's published phase ("launching", "playing", "stopping"), or empty when it is idle.
+QString columnPhase(int track)
+{
+	for (const QJsonValue& value : run(QStringLiteral("session.get_state")).result
+			.value(QStringLiteral("columns")).toArray())
+	{
+		const QJsonObject column = value.toObject();
+		if (column.value(QStringLiteral("track")).toInt() == track)
+		{
+			return column.value(QStringLiteral("phase")).toString();
+		}
+	}
+	return QString();
+}
+
+//! Drops every launched slot when a test ends - even after an early QVERIFY - and waits for the audio thread to
+//! publish no column, so a stop still pending is not the next test's state. The wait only orders the cleanup; no
+//! assertion depends on how long it takes.
+struct LaunchRestorer
+{
+	~LaunchRestorer()
+	{
+		run(QStringLiteral("session.stop_all"));
+		for (int attempt = 0; attempt < 200; ++attempt)
+		{
+			if (run(QStringLiteral("session.get_state")).result.value(QStringLiteral("columns")).toArray().isEmpty()) { return; }
+			QTest::qWait(10);
+		}
+	}
+};
+
 //! Puts the 2 x 2 grid back and empties @a slots even when a QVERIFY leaves the test early, so a failure in
 //! one test is not a failure in the next.
 struct GridRestorer
@@ -259,6 +290,124 @@ private slots:
 		QApplication::sendEvent(view.sceneButton(0), &repeat);
 		QCOMPARE(clicks.count(), 1);
 		run(QStringLiteral("session.stop_all"));
+	}
+
+	/*! cluster new-p15-201: Enter is the two halves of one press. A Gate cell launches while the key is
+	 *  down and lets go when it comes up, as it does under the mouse, so a held mode plays for the whole
+	 *  hold; one click() - a press and a release in the same event - could never hold one. Auto-repeat of
+	 *  either half is swallowed, and the mouse keeps both of its own. */
+	void enterHoldsACellUntilTheKeyComesUp()
+	{
+		// Puts the cell and the session back even when an assertion leaves the test early.
+		struct GateRestorer
+		{
+			~GateRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("gate"));
+
+		SessionGridView view;
+		view.refresh();
+		QToolButton* cell = view.cellButton(0, 0);
+		QVERIFY(cell != nullptr);
+		QSignalSpy pressed(cell, &QToolButton::pressed);
+		QSignalSpy released(cell, &QToolButton::released);
+
+		QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &down);
+		QVERIFY2(pressed.count() == 1, "one Enter press should press the cell once");
+		QVERIFY2(released.count() == 0, "the cell let go while Enter was still held: no Gate or Repeat cell can be held");
+
+		// The auto-repeat of a held key is the same press: not a second one, and never a release.
+		QKeyEvent again(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &again);
+		QCOMPARE(pressed.count(), 1);
+		QCOMPARE(released.count(), 0);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);  // held: the engine plays this column
+
+		QKeyEvent up(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &up);
+		QCOMPARE(released.count(), 1);
+		QCOMPARE(pressed.count(), 1);
+		QKeyEvent upAgain(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &upAgain);
+		QCOMPARE(released.count(), 1);  // the auto-repeat release is not a second release
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+
+		// The mouse keeps its own two halves: the other path into the same commands.
+		QTest::mousePress(cell, Qt::LeftButton);
+		QCOMPARE(pressed.count(), 2);
+		QCOMPARE(released.count(), 1);
+		QTest::mouseRelease(cell, Qt::LeftButton);
+		QCOMPARE(released.count(), 2);
+	}
+
+	/*! Cluster new-p15-201, round 2: the cell Enter pressed is the one let go, wherever the focus is by the
+	 *  time the key comes up. A release sent to whatever cell has the focus would leave the launched one
+	 *  playing for good; losing the focus, and a rebuild that replaces every button, take the key-up away
+	 *  the same way, so each of those lets go of the held cell as well - once. */
+	void enterReleasesTheHeldCellWhereverTheFocusWent()
+	{
+		// Puts the cell, the mode and the grid back even when an assertion leaves the test early.
+		struct HeldRestorer
+		{
+			~HeldRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+				run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		SessionGridView view;
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.refresh();
+		QToolButton* gate = view.cellButton(0, 0);
+		QToolButton* next = view.cellButton(1, 0);
+		QVERIFY(gate != nullptr && next != nullptr);
+		QSignalSpy gateReleased(gate, &QToolButton::released);
+		QSignalSpy nextReleased(next, &QToolButton::released);
+		QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+
+		// Held on (0,0), then Right moves the focus to (1,0): the cell that lets go is the one that launched.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QCOMPARE(gateReleased.count(), 0);
+		QTest::keyClick(gate, Qt::Key_Right);
+		QTRY_VERIFY(next->hasFocus());
+		QVERIFY2(gateReleased.count() == 1, "the cell Enter pressed was not let go when the focus moved");
+		QCOMPARE(nextReleased.count(), 0);  // the newly focused cell was never held
+		QApplication::sendEvent(next, &release);  // the real key-up lands on the cell that has the focus now
+		QCOMPARE(gateReleased.count(), 1);  // and is not a second release of the launched cell
+		QCOMPARE(nextReleased.count(), 0);  // nor a release of a cell that never launched
+
+		// Focus lost to a control outside the grid: the key-up can no longer arrive, so the held cell lets go.
+		next->setFocus();
+		QApplication::sendEvent(next, &press);
+		QCOMPARE(nextReleased.count(), 0);
+		view.sceneButton(0)->setFocus();
+		QTRY_VERIFY(view.sceneButton(0)->hasFocus());
+		QVERIFY2(nextReleased.count() == 1, "the held cell was not let go when the focus left the grid");
+
+		// A rebuild replaces every button: the held cell lets go there too, and the clip really stops.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 3}}).ok);
+		view.refresh();  // the grid is another size: rebuild
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
 	}
 
 	void theGridLaunchesAndStopsWhatTheSocketReports()
@@ -467,6 +616,58 @@ private slots:
 		QVERIFY(sessiongrid::cellMark(QStringLiteral("launching"), true) != sessiongrid::cellMark(QStringLiteral("playing"), true));
 		const int songTracks = static_cast<int>(Engine::getSong()->tracks().size());
 		QCOMPARE(sessiongrid::columnTitle(songTracks), QStringLiteral("Track %1").arg(songTracks + 1));  // no such track
+	}
+
+	//! Cluster new-p14-298: a scene whose cell is stopping is not stopped - the slot is still active until its
+	//! quantised stop fires, so the row says "stopping" and shows the same stop square its cell does.
+	void aSceneWhoseCellIsStoppingIsNotStopped()
+	{
+		using sessiongrid::SceneState;
+		const std::vector<QString> names{QStringLiteral("kick"), QString(), QStringLiteral("bass"), QString()};  // 2 x 2
+		const std::vector<QString> idle{QString(), QString()};
+		const QString stopping = QStringLiteral("stopping");
+		const QString stoppingCell = sessiongrid::cellMark(stopping, true);
+		const SceneState row = sessiongrid::sceneState(0, 2, names, {0, -1}, {stopping, QString()});
+		QVERIFY2(sessiongrid::stateText(row) == QStringLiteral("stopping"), qPrintable(sessiongrid::stateText(row)));
+		QVERIFY2(row != SceneState::Stopped, "a row whose cell is stopping is not stopped");
+		QCOMPARE(sessiongrid::sceneMark(row), stoppingCell);  // one stopping shape for the row and its cell
+		QVERIFY2(sessiongrid::sceneMark(SceneState::Stopped) != stoppingCell, "the stopped mark must not be the stopping one");
+		// The row's precedence is queued over playing over stopping over stopped.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("playing")})),
+			QStringLiteral("playing"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("launching")})),
+			QStringLiteral("queued"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {-1, -1}, idle)), QStringLiteral("stopped"));
+		// Off the grid, and a phase list shorter than the columns, read as they did.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(2, 2, names, {0, 0}, {stopping, stopping})),
+			QStringLiteral("empty"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0}, {})), QStringLiteral("empty"));
+	}
+
+	//! Cluster new-p14-298: the engine's own pending stop drives the scene button. A toggle cell launched at
+	//! once and pressed again with an eight-bar quantisation waits for that grid line with its slot still
+	//! active: the row says stopping and keeps the stop square. Only the fired stop is stopped.
+	void aSceneButtonSaysStoppingWhileItsCellWaitsToStop()
+	{
+		LaunchRestorer launched;
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("playing"), 5000);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("8_bars")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("stopping"), 5000);
+		SessionGridView view;
+		view.refresh();
+		const QString stoppingCell = sessiongrid::cellMark(QStringLiteral("stopping"), true);
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopping")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
+		QVERIFY2(view.sceneButton(0)->text().startsWith(stoppingCell), qPrintable(view.sceneButton(0)->text()));
+		QVERIFY2(view.cellButton(0, 0)->text().startsWith(stoppingCell), qPrintable(view.cellButton(0, 0)->text()));
+		run(QStringLiteral("session.stop_all"));
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QString(), 5000);
+		view.refresh();
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopped")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
 	}
 
 	//! 0.5.0 theme 14: the columns are headed by their tracks' names; the scene buttons and the filled cells carry a

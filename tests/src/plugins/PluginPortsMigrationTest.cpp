@@ -1152,6 +1152,12 @@ private slots:
 	void gigplayerForwardLoopZeroFillsShortRead();
 	void gigplayerAudioPathDoesNotAllocate();
 	void gigplayer24BitSamplePlaysAtFullScale();
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	// Built only where the gigplayer module exists and a test host can load a
+	// plugin module (see testHostCanLoadPluginModules()); here it asserts
+	// without any skip.
+	void gigplayerReportsAFileItCannotOpen();
+#endif
 	void gigplayerCallbackDoesNotWaitForAFileLoad();
 	void gigplayerKeepsEveryOverlappingNote();
 	void gigplayerPlaysMoreThan512OverlappingNotes();
@@ -1195,6 +1201,8 @@ private slots:
 	void gigOneFrameReleaseSampleIsAudible();
 	void waterfallHistoryIsCopiedUnderProcessorLocks();
 	void fastBassBoostFrequencySetterHonoursFloor();
+	void dspEffectChainComposesProvidedMonoEffects();
+	void dspEffectChainAppliesItsDefaultBypassTail();
 	void xpressiveRandomVectorRejectsOutOfRangeFloatInputs();
 	void multitapEchoRetunesAllTapsAfterSampleRateChange();
 	void multitapEchoGraphEditsAreDeferredToAudioThread();
@@ -1755,6 +1763,65 @@ void PluginPortsMigrationTest::fastBassBoostFrequencySetterHonoursFloor()
 		QVERIFY(std::isfinite(actual));
 		QCOMPARE(actual, expected);
 	}
+}
+
+void PluginPortsMigrationTest::dspEffectChainComposesProvidedMonoEffects()
+{
+	using lmms::DspEffectLibrary::Chain;
+	using lmms::DspEffectLibrary::Distortion;
+	using lmms::DspEffectLibrary::FoldbackDistortion;
+
+	// Cluster new-p12-73: Chain takes its sample type from the library. It used to
+	// require a nested FX0::sample_t that no effect in DspEffectLibrary.h declares,
+	// so instantiating it with a provided effect did not compile.
+	static_assert(std::is_same_v<Chain<Distortion>::sample_t, lmms::sample_t>,
+		"Chain must expose the library sample type");
+
+	Chain<FoldbackDistortion, Distortion> chain{FoldbackDistortion{0.0f, 2.0f}, Distortion{0.2f, 1.5f}};
+
+	const std::array<lmms::sample_t, 4> input{0.25f, -0.5f, 0.125f, 0.75f};
+	std::array<lmms::sample_t, 4> actual = input;
+	std::array<lmms::sample_t*, 4> frames{&actual[0], &actual[1], &actual[2], &actual[3]};
+	chain.process(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+
+	FoldbackDistortion referenceFoldback{0.0f, 2.0f};
+	Distortion referenceDistortion{0.2f, 1.5f};
+	for (std::size_t i = 0; i < actual.size(); ++i)
+	{
+		const lmms::sample_t expected = referenceDistortion.nextSample(referenceFoldback.nextSample(input[i]));
+		QCOMPARE(actual[i], expected);
+	}
+}
+
+void PluginPortsMigrationTest::dspEffectChainAppliesItsDefaultBypassTail()
+{
+	using lmms::DspEffectLibrary::Chain;
+	using lmms::DspEffectLibrary::Distortion;
+	using lmms::DspEffectLibrary::StereoEnhancer;
+
+	// The reported reproduction: one effect, the second slot defaulting to that
+	// effect's own bypass type.
+	static_assert(std::is_same_v<Chain<StereoEnhancer>::sample_t, lmms::sample_t>,
+		"Chain must expose the library sample type for stereo effects");
+
+	Chain<Distortion> monoChain{Distortion{0.2f, 1.5f}};
+	const lmms::sample_t monoInput = 0.25f;
+	lmms::sample_t monoSample = monoInput;
+	lmms::sample_t* monoFrames[1] = {&monoSample};
+	monoChain.process(monoFrames, 1);
+	Distortion monoReference{0.2f, 1.5f};
+	QCOMPARE(monoSample, monoReference.nextSample(monoInput));
+
+	Chain<StereoEnhancer> stereoChain{StereoEnhancer{45.0f}};
+	lmms::SampleFrame frame{0.25f, -0.5f};
+	lmms::sample_t* stereoFrames[1] = {frame.data()};
+	stereoChain.process(stereoFrames, 1);
+	lmms::sample_t expectedLeft = 0.25f;
+	lmms::sample_t expectedRight = -0.5f;
+	StereoEnhancer stereoReference{45.0f};
+	stereoReference.nextSample(expectedLeft, expectedRight);
+	QCOMPARE(frame.left(), expectedLeft);
+	QCOMPARE(frame.right(), expectedRight);
 }
 
 void PluginPortsMigrationTest::delayLfoControlDescribesItsPeriod()
@@ -3784,7 +3851,113 @@ auto writeFullScaleGig(const QString& source, const QString& target, int bitDept
 	return written;
 }
 
+/*!
+ * Writes a file whose bytes are not a GIG file at all, so libgig refuses it.
+ */
+auto writeCorruptGig(const QString& path) -> bool
+{
+	QFile file{path};
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	const QByteArray junk = QByteArrayLiteral("this is not a GIG file");
+	return file.write(junk) == junk.size();
+}
+
+/*!
+ * Loads the migrated GIG player module, keeps it loaded for the life of the
+ * test (the harness deletes \p libraries at the end) and answers its entry
+ * point, or null when the module cannot be used at all.
+ */
+auto gigplayerEntry(std::vector<QLibrary*>& libraries) -> MainFn
+{
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	if (!lib->load())
+	{
+		delete lib;
+		return nullptr;
+	}
+	libraries.push_back(lib);
+	return reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+}
+
+/*!
+ * Opens a GIG file through the instrument's own slot, exactly the way the
+ * plug-in view does when the user picks one.
+ */
+void gigplayerOpenFile(lmms::Instrument* instrument, const QString& file)
+{
+	QVERIFY(QMetaObject::invokeMethod(instrument, "openFile", Qt::DirectConnection,
+		Q_ARG(QString, file), Q_ARG(bool, true)));
+}
+
+//! The normal path: a readable GIG file opens and nothing is reported.
+void gigplayerCheckAValidFileReportsNothing(lmms::Instrument* instrument, lmms::Song* song)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, QString::fromUtf8(PART_C_GIG_FILE));
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
+}
+
+//! The failure path: a file that cannot be opened is named in the report.
+void gigplayerCheckAFileThatCannotBeOpenedIsReported(lmms::Instrument* instrument, lmms::Song* song,
+	const QString& file, const char* named)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, file);
+	QVERIFY2(song->hasErrors(), "a GIG file that cannot be opened was not reported");
+	QVERIFY2(song->errorSummary().contains(QLatin1String(named)), qPrintable(song->errorSummary()));
+}
+
+//! An instrument that names no GIG file is empty, not broken: it reports nothing.
+void gigplayerCheckAnEmptyNameReportsNothing(lmms::Instrument* instrument, lmms::Song* song)
+{
+	song->clearErrors();
+	gigplayerOpenFile(instrument, QString());
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
+}
+
 } // namespace
+
+
+//! A GIG file that cannot be opened has to be reported. The instrument looks
+//! exactly the same whether the file failed or the user simply has not picked
+//! one, so without a report a corrupt or missing file is indistinguishable
+//! from an empty instrument.
+//!
+//! Every step is a direct call, so nothing depends on a clock, a thread or a
+//! device: the tracked fixture opens silently, a corrupt file and a file that
+//! is not there each name themselves in the project's load report, an
+//! instrument with no file reports nothing, and a good file still opens after
+//! a failed one.
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+void PluginPortsMigrationTest::gigplayerReportsAFileItCannotOpen()
+{
+	lmms::Song* song = lmms::Engine::getSong();
+	QVERIFY(song != nullptr);
+
+	QTemporaryDir dir;
+	QVERIFY2(dir.isValid(), "no temporary directory for the GIG fixtures");
+	const QString corrupt = dir.filePath(QStringLiteral("corrupt.gig"));
+	QVERIFY2(writeCorruptGig(corrupt), "the corrupt GIG fixture could not be written");
+
+	const MainFn entry = gigplayerEntry(m_libraries);
+	QVERIFY2(entry != nullptr, "the migrated GIG player module did not load");
+
+	partc::prepareInstrumentEnvironment("gigplayer");
+	auto track = std::make_unique<lmms::InstrumentTrack>(song);
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track.get(), nullptr));
+	QVERIFY(instrument != nullptr);
+
+	gigplayerCheckAValidFileReportsNothing(instrument, song);
+	gigplayerCheckAFileThatCannotBeOpenedIsReported(instrument, song, corrupt, "corrupt");
+	gigplayerCheckAFileThatCannotBeOpenedIsReported(instrument, song,
+		dir.filePath(QStringLiteral("missing.gig")), "missing");
+	gigplayerCheckAnEmptyNameReportsNothing(instrument, song);
+	gigplayerCheckAValidFileReportsNothing(instrument, song);
+
+	delete instrument;
+}
+#endif
 
 
 //! The audio path of the GIG player must not touch the heap: every note is

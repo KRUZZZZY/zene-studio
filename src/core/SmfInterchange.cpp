@@ -333,6 +333,15 @@ void fillWriteReport(const QString& path, const QByteArray& bytes,
 	report->lastTick = events.empty() ? 0 : events.back().tick;
 }
 
+//! Does the export read the global tempo? Only the tick-0 seed carries it, and
+//! the seed is written only when the map is off or has no tempo at tick zero.
+bool needsGlobalTempo(const TempoMap& map)
+{
+	const std::span<const TempoMapEvent> events = map.all();
+	return !map.active() || std::none_of(events.begin(), events.end(),
+		[](const TempoMapEvent& event) { return event.tick == 0 && event.hasTempo; });
+}
+
 //! Does the export read the global metre? Only the tick-0 seed carries it, and
 //! the seed is written only when the map is off or has no metre at tick zero.
 bool needsGlobalTimeSignature(const TempoMap& map)
@@ -364,8 +373,10 @@ bool globalSeedRepresentable(const TempoMap& map, int globalTempo,
 {
 	// tempoPayload divides by the tempo: a tempo outside TempoMapMinTempo..
 	// TempoMapMaxTempo would divide by zero or write a byte triple no player
-	// reads back as the requested bpm.
-	if (globalTempo < TempoMapMinTempo || globalTempo > TempoMapMaxTempo)
+	// reads back as the requested bpm. Only the seed reads it, so a map that
+	// carries its own tempo at tick zero is not refused for a value it never uses.
+	if (needsGlobalTempo(map)
+		&& (globalTempo < TempoMapMinTempo || globalTempo > TempoMapMaxTempo))
 	{
 		if (error != nullptr)
 		{

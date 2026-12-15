@@ -451,7 +451,7 @@ void registerChordEditCommands(ControlRegistry& registry)
 		cmd.argsSchema = objectSchema({
 			{QStringLiteral("clip"), stringProperty()},
 			{QStringLiteral("window_ticks"), integerProperty(0, DefaultTicksPerBar)},
-			{QStringLiteral("min_pitch_classes"), integerProperty(1, 13)},
+			{QStringLiteral("min_pitch_classes"), integerProperty(1, MaxPitchClasses)},
 			{QStringLiteral("append"), booleanProperty()},
 		}, {QStringLiteral("clip")});
 		cmd.resultSchema = chordTrackStateSchema({

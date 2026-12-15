@@ -365,6 +365,33 @@ private slots:
 		QCOMPARE(positionNow(), stays);
 	}
 
+	//! End stops on the navigator's own last position - the span its frame is drawn against - not a bar short of it.
+	void endStopsAtTheNavigatorsEnd()
+	{
+		prepareSong();
+		QAbstractSlider* nav = navigator();
+		QVERIFY(nav != nullptr);
+		nav->setFocus();
+		scrollTo(0);
+		QVERIFY2(nav->maximum() > 2 * Bar, qPrintable(QStringLiteral("range %1 ticks").arg(nav->maximum())));
+		const int end = nav->maximum();
+		proofShot(QStringLiteral("ZENE_NAVIGATOR_SHOT_BEFORE"));  // the strip and the arranger before the key
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		proofShot(QStringLiteral("ZENE_NAVIGATOR_SHOT_AFTER"));  // and the state End leaves
+		// Pressed again it stays there: the end is derived from where the view is now.
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		// The song grows: the strip's end moves out with it, and End still reaches it.
+		clipAt(track(), 60 * Bar, Bar);
+		QCoreApplication::processEvents();
+		scrollTo(0);
+		const int grown = nav->maximum();
+		QVERIFY2(grown > end, qPrintable(QStringLiteral("range %1 ticks, was %2").arg(grown).arg(end)));
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), grown);
+	}
+
 	void theWheelZoomsAroundThePointerAndASidewaysTurnGoesOn()
 	{
 		prepareSong();
@@ -552,6 +579,15 @@ private:
 
 	int playPos() const { return static_cast<int>(Engine::getSong()->getPlayPos().getTicks()); }
 	void restorePlayPos(int ticks) { Engine::getSong()->setPlayPos(ticks); }
+
+	//! The window as the control socket's window.screenshot renders it, when a proof run names the path.
+	void proofShot(const QString& variable)
+	{
+		const QString path = qEnvironmentVariable(variable.toUtf8().constData());
+		if (path.isEmpty()) { return; }
+		const ControlResult shot = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+	}
 
 	bool focusArranger()
 	{

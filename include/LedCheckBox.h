@@ -76,6 +76,9 @@ private:
 	QString m_text;
 
 	bool m_legacyMode;
+
+	//! The colour the caller chose; the indicator is painted in it when it is on (new-p18-45).
+	LedColor m_ledColor = LedColor::Yellow;
 	
 
 	void onTextUpdated(); //!< to be called when you updated @a m_text

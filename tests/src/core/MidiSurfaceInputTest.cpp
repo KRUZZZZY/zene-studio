@@ -30,7 +30,10 @@
 
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "MidiClient.h"
 #include "MidiEvent.h"
+#include "MidiPort.h"
+#include "MidiReconnect.h"
 #include "MidiSurfaceInput.h"
 #include "RemoteControls.h"
 
@@ -78,6 +81,84 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 
 int firstCcOf(RemoteControls* remote) { return remote->state().value(QStringLiteral("first_cc")).toInt(); }
 
+//! A MIDI client a port can be pointed at (MidiPort::rebindClientForTest) that keeps every out-event it is
+//! handed, so what the remote's feedback carries is read at the MIDI client boundary the port writes to.
+class RecordingMidiClient : public MidiClient
+{
+public:
+	QList<MidiEvent> sent;
+
+	void processOutEvent(const MidiEvent& event, const TimePos&, const MidiPort*) override { sent.append(event); }
+	QStringList writablePorts() const override { return {QStringLiteral("Synth:out")}; }
+};
+
+//! The engine, that recording client and the remote's own port. The port is cut loose from the client
+//! before the client dies: the destructor body releases the surface first, so no MidiPort ever points at a
+//! freed MidiClient.
+struct RemoteFeedbackRig
+{
+	EngineForOneSlot engine;
+	RecordingMidiClient client;
+	MidiPort* port = nullptr;
+
+	~RemoteFeedbackRig() { RemoteControls::disconnect(); }
+
+	//! The port the remote surface opened for its output, found in the client's assignment memory: the
+	//! writable assignment for "Synth:out" is the remote's own port (nothing else subscribes to it).
+	void findPort()
+	{
+		MidiClient* client = Engine::audioEngine()->midiClient();
+		QVERIFY(client != nullptr);
+		for (const MidiReconnectAssignment& assignment : client->reconnect().assignments())
+		{
+			if (!assignment.readable && assignment.name == QStringLiteral("Synth:out")) { port = assignment.port; }
+		}
+	}
+};
+
+//! The channels of @a events in order, as "9 9 9 9": one digit per event, an empty list as "".
+QString channelsOf(const QList<MidiEvent>& events)
+{
+	QStringList out;
+	for (const MidiEvent& event : events) { out.append(QString::number(event.channel())); }
+	return out.join(QLatin1Char(' '));
+}
+
+//! The controller numbers of @a events in order, as "16 17 18": the page's CCs, one per knob.
+QString controllersOf(const QList<MidiEvent>& events)
+{
+	QStringList out;
+	for (const MidiEvent& event : events) { out.append(QString::number(event.controllerNumber())); }
+	return out.join(QLatin1Char(' '));
+}
+
+//! One knob turn on @a channel: decoded on the MIDI thread, then applied by the UI-thread drain seam
+//! (no timer tick, no wall-clock wait).
+void turnKnob(RemoteControls* remote, int channel, int knob = 0)
+{
+	remote->processInEvent(MidiEvent(MidiControlChange, static_cast<int8_t>(channel),
+		static_cast<int16_t>(firstCcOf(remote) + knob), 100));
+	remote->drainPending();
+}
+
+//! The project's undo depth: the number of steps a person (or a command) has put in its history.
+int undoDepth() { return run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(); }
+
+//! Show the page again, which is what sends the feedback ('page', 'page' 0 = the same page).
+bool sendPageAgain() { return run(QStringLiteral("remote.page"), {{QStringLiteral("page"), 0}}).ok; }
+
+//! Bind the remote's knobs with an output and @a extra (e.g. 'channel'), then point the surface's own port
+//! at @a rig's recording client: from here the feedback is read at the MIDI client boundary the port writes.
+bool openRemote(RemoteFeedbackRig& rig, const QJsonObject& extra = {})
+{
+	QJsonObject args{{QStringLiteral("input"), QStringLiteral("no-such-port")}, {QStringLiteral("output"), QStringLiteral("Synth:out")}};
+	for (auto it = extra.constBegin(); it != extra.constEnd(); ++it) { args.insert(it.key(), it.value()); }
+	const bool ok = run(QStringLiteral("remote.connect"), args).ok;
+	rig.findPort();
+	if (rig.port != nullptr) { rig.port->rebindClientForTest(&rig.client); }
+	return ok && rig.port != nullptr;
+}
+
 } // namespace
 
 class MidiSurfaceInputTest : public QObject
@@ -108,6 +189,12 @@ private slots:
 		QVERIFY(!surface.isOpen());
 		QVERIFY(!surface.subscribed());
 		QCOMPARE(surface.input(), QStringLiteral("no-such-port"));
+		// The remote page on top of it opens no port either, so pointing its feedback at a channel is a
+		// no-op rather than a null dereference (cluster new-p12-199).
+		RemoteControls* remote = RemoteControls::connect(QStringLiteral("no-such-port"), QStringLiteral("Synth:out"), -1, 16);
+		QVERIFY(remote != nullptr);
+		QVERIFY(!remote->isOpen());
+		RemoteControls::disconnect();
 	}
 
 	// With an engine, an input the MIDI client does not have leaves the surface open and not subscribed.
@@ -167,6 +254,80 @@ private slots:
 		QCOMPARE(eventsInAfter(119), 2);  // knob 7: the last ordinary controller
 		for (const int channelMode : {120, 123, 127}) { QCOMPARE(eventsInAfter(channelMode), 2); }
 		QCOMPARE(eventsInAfter(112), 3);  // a knob CC of the page still decodes after the ignored ones
+	}
+
+	//! Cluster new-p12-199: with 'channel' left out ("any"), the page feedback goes back on the channel the
+	//! knobs arrived on. Before the fix it went out on channel 0 whatever the controller used, and a
+	//! controller listening on its own channel ignored it.
+	void remoteFeedbackFollowsTheAnyChannelKnobTurn()
+	{
+		RemoteFeedbackRig rig;
+		QVERIFY(openRemote(rig));
+		RemoteControls* remote = RemoteControls::instance();
+		QVERIFY(remote != nullptr);
+		// No knob has arrived yet: the page still goes out on channel 0, exactly as before the fix, and it
+		// is the page's eight CCs (the default first_cc 16).
+		QVERIFY(sendPageAgain());
+		QCOMPARE(channelsOf(rig.client.sent), QStringLiteral("0 0 0 0 0 0 0 0"));
+		QCOMPARE(controllersOf(rig.client.sent), QStringLiteral("16 17 18 19 20 21 22 23"));
+		// A knob on channel 9 (a controller that is not on channel 0): the feedback follows it.
+		turnKnob(remote, 9);
+		rig.client.sent.clear();
+		QVERIFY(sendPageAgain());
+		QCOMPARE(channelsOf(rig.client.sent), QStringLiteral("9 9 9 9 9 9 9 9"));
+		// A knob from another channel is picked up by the next turn (reconfiguration of the retained one).
+		turnKnob(remote, 3, 7);
+		rig.client.sent.clear();
+		QVERIFY(sendPageAgain());
+		QCOMPARE(channelsOf(rig.client.sent), QStringLiteral("3 3 3 3 3 3 3 3"));
+	}
+
+	//! A configured 'channel' is the one the feedback goes out on, whatever channel a knob arrives on - and
+	//! the port's own out-event filter lets it through. Before the fix the port's output channel stayed at
+	//! 1, so feedback for a controller bound to channel 5 never reached the MIDI client at all.
+	void remoteFeedbackUsesTheConfiguredChannel()
+	{
+		RemoteFeedbackRig rig;
+		QVERIFY(openRemote(rig, {{QStringLiteral("channel"), 5}}));
+		QVERIFY(RemoteControls::instance() != nullptr);
+		turnKnob(RemoteControls::instance(), 9);
+		QVERIFY(sendPageAgain());
+		QCOMPARE(channelsOf(rig.client.sent), QStringLiteral("5 5 5 5 5 5 5 5"));
+		QCOMPARE(controllersOf(rig.client.sent), QStringLiteral("16 17 18 19 20 21 22 23"));
+	}
+
+	//! remote.connect is NotMutating (ControlReversibilityTableDevices.cpp:60): pointing the feedback port at
+	//! a channel is an assignment, not an edit, so binding the knobs and sending a page leaves the project's
+	//! undo history exactly as it was.
+	void remoteFeedbackLeavesTheUndoHistoryAlone()
+	{
+		RemoteFeedbackRig rig;
+		const int depthBefore = undoDepth();
+		QVERIFY(openRemote(rig, {{QStringLiteral("channel"), 5}}));
+		turnKnob(RemoteControls::instance(), 5);
+		QVERIFY(sendPageAgain());
+		QCOMPARE(static_cast<int>(rig.client.sent.size()), 8);  // the feedback did happen
+		QCOMPARE(undoDepth(), depthBefore);
+	}
+
+	//! The last wire channel, at both ends of the same cause: an any-channel turn on 15 is answered on 15,
+	//! and a configured 'channel' 15 points the port at it (m_channel + 1 == 16, the model's maximum).
+	void remoteFeedbackAtTheTopChannel()
+	{
+		{
+			RemoteFeedbackRig rig;
+			QVERIFY(openRemote(rig));
+			turnKnob(RemoteControls::instance(), 15);
+			QVERIFY(sendPageAgain());
+			QCOMPARE(channelsOf(rig.client.sent), QStringLiteral("15 15 15 15 15 15 15 15"));
+		}
+		{
+			RemoteFeedbackRig rig;
+			QVERIFY(openRemote(rig, {{QStringLiteral("channel"), 15}}));
+			turnKnob(RemoteControls::instance(), 15);
+			QVERIFY(sendPageAgain());
+			QCOMPARE(channelsOf(rig.client.sent), QStringLiteral("15 15 15 15 15 15 15 15"));
+		}
 	}
 };
 

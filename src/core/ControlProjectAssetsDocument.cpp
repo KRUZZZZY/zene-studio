@@ -285,22 +285,35 @@ bool readProjectDocument(const QString& projectPath, QDomDocument* document, QSt
 	return parseStoredDocument(projectPath, stored, compressed, document, error);
 }
 
+//! A copy of \a document without its document type declaration. The doctype is
+//! dropped by node, never by text: importing each top-level child into a fresh
+//! document keeps the xml declaration, comments and processing instructions and
+//! the element tree (CDATA included), and leaves the doctype behind.
+static QDomDocument copyWithoutDoctype(const QDomDocument& document)
+{
+	QDomDocument clean;
+	for (QDomNode node = document.firstChild(); !node.isNull(); node = node.nextSibling())
+	{
+		clean.appendChild(clean.importNode(node, true));
+	}
+	return clean;
+}
+
 QByteArray serialiseDocument(QDomDocument* document)
 {
+	QDomDocument clean;
+	const QDomDocument* source = document;
+	if (!document->doctype().name().isEmpty())
+	{
+		clean = copyWithoutDoctype(*document);
+		source = &clean;
+	}
 	QString xml;
 	{
 		QTextStream stream(&xml);
-		document->save(stream, 2);
+		source->save(stream, 2);
 	}
-	if (!xml.contains(QLatin1String("<!DOCTYPE"))) { return xml.toUtf8(); }
-	QString rebuilt;
-	const QStringList lines = xml.split(QLatin1Char('\n'));
-	for (const QString& line : lines)
-	{
-		if (line.trimmed().startsWith(QLatin1String("<!DOCTYPE"))) { continue; }
-		rebuilt += line + QLatin1Char('\n');
-	}
-	return rebuilt.toUtf8();
+	return xml.toUtf8();
 }
 
 } // namespace projectassets
