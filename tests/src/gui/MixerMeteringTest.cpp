@@ -44,11 +44,13 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
+#include <QFont>
 #include <QAccessible>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QHelpEvent>
 #include <QPainter>
 #include <QPixmap>
@@ -1195,6 +1197,59 @@ private slots:
 		QToolTip::hideText();
 		QApplication::setEffectEnabled(Qt::UI_FadeTooltip, fading);
 		QVERIFY(saved);
+	}
+
+	//! Cluster new-p17-122-port: a right-click that arrives while the left button is held must not reset the
+	//! peak. Pressing the right button is not the reset gesture; only a press causally from the left button
+	//! itself is. Sending a QMouseEvent with button=RightButton, buttons=LeftButton|RightButton exercises
+	//! the distinction directly - no wall-clock timing, sleeps or races (the event is delivered synchronously).
+	void aRightClickWhileLeftIsHeldDoesNotResetThePeak()
+	{
+		PeakIndicator indicator(nullptr);
+		const auto press = [&indicator](Qt::MouseButton button, Qt::MouseButtons buttons) {
+			QMouseEvent event(QEvent::MouseButtonPress, QPointF(2, 2), QPointF(2, 2), button, buttons, Qt::NoModifier);
+			QApplication::sendEvent(&indicator, &event);
+		};
+		indicator.updatePeak(2.0f);
+		QCOMPARE(indicator.text(), QStringLiteral("6.0"));
+		press(Qt::RightButton, Qt::LeftButton | Qt::RightButton);
+		QCOMPARE(indicator.text(), QStringLiteral("6.0"));
+		press(Qt::MiddleButton, Qt::LeftButton | Qt::MiddleButton);
+		QCOMPARE(indicator.text(), QStringLiteral("6.0"));
+		press(Qt::LeftButton, Qt::LeftButton);
+		QCOMPARE(indicator.text(), QStringLiteral("-inf"));
+		indicator.updatePeak(2.0f);
+		press(Qt::RightButton, Qt::RightButton);
+		QCOMPARE(indicator.text(), QStringLiteral("6.0"));
+		savePeakClickProof(&indicator);
+	}
+
+	//! Visual proof for the test above (MIXER_PEAK_PRESS_PROOF_PNG): the indicator's peak, the same peak
+	//! after a right-press-while-left-held (unchanged), and after a left-press (reset to -inf).
+	void savePeakClickProof(PeakIndicator* indicator)
+	{
+		const QString path = qEnvironmentVariable("MIXER_PEAK_PRESS_PROOF_PNG");
+		if (path.isEmpty()) { return; }
+		indicator->updatePeak(2.0f);
+		indicator->setFont(QFont(QStringLiteral("Sans"), 48));
+		indicator->resize(640, 200);
+		const QPixmap before = indicator->grab();
+		QMouseEvent other(QEvent::MouseButtonPress, QPointF(3, 3), QPointF(3, 3),
+			Qt::RightButton, Qt::LeftButton | Qt::RightButton, Qt::NoModifier);
+		QApplication::sendEvent(indicator, &other);
+		const QPixmap kept = indicator->grab();
+		QMouseEvent left(QEvent::MouseButtonPress, QPointF(3, 3), QPointF(3, 3),
+			Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(indicator, &left);
+		const QPixmap reset = indicator->grab();
+		QPixmap out(before.width(), before.height() + kept.height() + reset.height() + 16);
+		out.fill(Qt::black);
+		QPainter painter(&out);
+		painter.drawPixmap(0, 0, before);
+		painter.drawPixmap(0, before.height() + 8, kept);
+		painter.drawPixmap(0, before.height() + kept.height() + 16, reset);
+		painter.end();
+		QVERIFY(out.save(path, "PNG"));
 	}
 
 	//! A non-finite channel peak must not latch the strip's meter either: the strip reads on from the next finite peak.
