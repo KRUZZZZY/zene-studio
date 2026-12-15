@@ -832,7 +832,66 @@ private slots:
 		QCOMPARE(snapshot.value(QStringLiteral("previous_truncated")).toBool(), false);
 	}
 
-	private:
+	//! BUG cluster 2726: a detailed chain preset result promises the file size
+	//! AND hash (ControlChainPresetSupport.h), but only the size was reported,
+	//! so a caller could not verify the preset file's integrity from
+	//! chain.get_state or a named chain.list. The unnamed listing stays cheap.
+	void aDetailedChainPresetListingCarriesTheFileHash()
+	{
+		const QString name = QStringLiteral("ControlChainPresetTest DetailedHash");
+		QVERIFY(writePresetFile(name));
+		const QString path = controlChainPresetDir() + name + QStringLiteral(".zcp");
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::ReadOnly));
+		const QByteArray bytes = file.readAll();
+		file.close();
+		QVERIFY(!bytes.isEmpty());
+		const QString expectedHash = controlSha256OfBytes(bytes);
+
+		const ControlResult state = run(QStringLiteral("chain.get_state"),
+			QJsonObject{{QStringLiteral("name"), name}});
+		QVERIFY2(state.ok, qPrintable(state.errorMessage));
+		QCOMPARE(state.result.value(QStringLiteral("bytes")).toInt(), int(bytes.size()));
+		const QString hash = state.result.value(QStringLiteral("sha256")).toString();
+		QVERIFY2(hash == expectedHash,
+			qPrintable(QStringLiteral("chain.get_state sha256 was \"%1\", expected \"%2\"")
+				.arg(hash, expectedHash)));
+
+		const QJsonArray presets = run(QStringLiteral("chain.list"),
+			QJsonObject{{QStringLiteral("name"), name}})
+			.result.value(QStringLiteral("presets")).toArray();
+		QCOMPARE(presets.size(), 1);
+		const QJsonObject detailed = presets.first().toObject();
+		QCOMPARE(detailed.value(QStringLiteral("bytes")).toInt(), int(bytes.size()));
+		QCOMPARE(detailed.value(QStringLiteral("sha256")).toString(), expectedHash);
+
+		// The unnamed listing passes detailed=false and must stay hash-free.
+		bool found = false;
+		for (const QJsonValue& value : run(QStringLiteral("chain.list"))
+			.result.value(QStringLiteral("presets")).toArray())
+		{
+			const QJsonObject entry = value.toObject();
+			if (entry.value(QStringLiteral("name")).toString() == name)
+			{
+				found = true;
+				QVERIFY(!entry.contains(QStringLiteral("sha256")));
+				QVERIFY(!entry.contains(QStringLiteral("bytes")));
+			}
+		}
+		QVERIFY(found);
+
+		// A detailed result whose file cannot be opened omits the hash rather
+		// than reporting an empty one, as the export-preset sibling does.
+		ControlChainPreset missing;
+		missing.name = name;
+		missing.path = controlChainPresetDir() + QStringLiteral("no-such-preset.zcp");
+		QVERIFY(!controlChainPresetJson(missing, true)
+			.contains(QStringLiteral("sha256")));
+
+		QVERIFY(QFile::remove(path));
+	}
+
+private:
 	QTemporaryDir m_world;
 };
 
