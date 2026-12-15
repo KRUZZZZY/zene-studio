@@ -280,13 +280,17 @@ void FileBrowser::onSearchMatch(quint64 generation, const QString& path)
 	m_searchTreeWidget->addTopLevelItem(item);
 }
 
-void FileBrowser::onSearchStarted()
+void FileBrowser::onSearchStarted(quint64 generation)
 {
+	if (generation != m_searchGeneration) { return; }
+
 	m_searchIndicator->setRange(0, 0);
 }
 
-void FileBrowser::onSearchFinished()
+void FileBrowser::onSearchFinished(quint64 generation)
 {
+	if (generation != m_searchGeneration) { return; }
+
 	m_searchIndicator->setRange(0, 1);
 }
 

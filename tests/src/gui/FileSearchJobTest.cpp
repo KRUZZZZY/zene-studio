@@ -28,6 +28,7 @@
 #include <QCheckBox>
 #include <QFile>
 #include <QLineEdit>
+#include <QProgressBar>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -66,6 +67,24 @@ void seedPreviousResults(QTreeWidget* results)
 	results->addTopLevelItem(new QTreeWidgetItem(QStringList{QStringLiteral("stale-result.wav")}));
 }
 
+//! The search field the user types into (object name set by FileBrowser's constructor).
+QLineEdit* searchField(FileBrowser& browser)
+{
+	return browser.findChild<QLineEdit*>(QStringLiteral("browserSearch"));
+}
+
+//! The progress indicator: busy at (0,0) while a search runs, idle at (0,1) when it does not.
+QProgressBar* searchIndicator(FileBrowser& browser)
+{
+	return browser.findChild<QProgressBar*>();
+}
+
+bool indicatorIsIdle(FileBrowser& browser)
+{
+	auto* indicator = searchIndicator(browser);
+	return indicator != nullptr && indicator->minimum() == 0 && indicator->maximum() == 1;
+}
+
 } // namespace
 
 class NewSearchAfterQueuedMatch final : public QObject
@@ -93,6 +112,66 @@ private:
 	QLineEdit* m_search;
 	int m_metaCallCount = 0;
 	bool m_startedNewSearch = false;
+};
+
+//! Records the indicator range before each queued lifecycle call reaches FileBrowser, and injects a
+//! newer search at one chosen call - the synchronisation hook for the stale-lifecycle regression.
+//! @p injectAt is the 1-based queued call whose delivery the newer search precedes (1 = the first
+//! search's started, 2 = its finished); -1 never injects. Ranges are taken before the call is
+//! delivered, so entry N shows exactly the state calls 1..N-1 left behind.
+class NewSearchAtQueuedLifecycle final : public QObject
+{
+public:
+	NewSearchAtQueuedLifecycle(QLineEdit* search, QProgressBar* indicator, int injectAt,
+		QWidget* browser = nullptr, int captureAt = -1, const QString& capturePath = {})
+		: m_search(search)
+		, m_indicator(indicator)
+		, m_injectAt(injectAt)
+		, m_browser(browser)
+		, m_captureAt(captureAt)
+		, m_capturePath(capturePath)
+	{
+	}
+
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		// Only MetaCalls delivered to FileBrowser itself count; QTest's own signal waiters also
+		// post MetaCalls to their recorders and must not shift the injection point.
+		if (event->type() != QEvent::MetaCall || watched != m_browser) { return false; }
+		++m_metaCallCount;
+		m_snapshots.append({m_indicator->minimum(), m_indicator->maximum()});
+		if (m_metaCallCount == m_captureAt && m_browser != nullptr && !m_capturePath.isEmpty())
+		{
+			// No event pumping here: processEvents() would deliver the queued lifecycle calls
+			// reentrantly (out of queue order relative to this filter) and corrupt the states
+			// under test. grab() paints the shown widget synchronously instead.
+			m_browser->resize(380, 560);
+			m_browser->show();
+			m_browser->grab().save(m_capturePath, "PNG");
+		}
+		if (m_metaCallCount == m_injectAt)
+		{
+			// A direct invoke of the textEdited signal alone does not change the field's text, so
+			// the newer query is also put in the field (textChanged is not what FileBrowser hears).
+			m_search->setText(QStringLiteral("second-query"));
+			QMetaObject::invokeMethod(m_search, "textEdited", Qt::DirectConnection,
+				Q_ARG(QString, QStringLiteral("second-query")));
+		}
+		return false;
+	}
+
+	int metaCallCount() const { return m_metaCallCount; }
+	const QList<QPair<int, int>>& snapshots() const { return m_snapshots; }
+
+private:
+	QLineEdit* m_search;
+	QProgressBar* m_indicator;
+	int m_injectAt;
+	QWidget* m_browser;
+	int m_captureAt;
+	QString m_capturePath;
+	int m_metaCallCount = 0;
+	QList<QPair<int, int>> m_snapshots;
 };
 
 class FileSearchJobTest : public QObject
@@ -179,6 +258,81 @@ private slots:
 		QTRY_VERIFY(transition.startedNewSearch());
 
 		QCOMPARE(results->topLevelItemCount(), 0);
+	}
+
+	//! BUG new-p20-48: a previous search finishing after a newer one starts resets the progress
+	//! indicator to idle while the newer search is still running.
+	void staleFinishedDoesNotStopTheIndicatorOfANewerSearch()
+	{
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		// No file matches either query, so no foundMatch call interleaves with the lifecycle
+		// calls the recorder counts - the queued sequence stays started/finished only.
+
+		FileBrowser browser{FileBrowser::Type::Normal, directory.path(), FileItem::defaultFilters(),
+			QStringLiteral("Search regression"), QPixmap{}, nullptr};
+		auto* search = searchField(browser);
+		QVERIFY(search != nullptr);
+		auto* indicator = searchIndicator(browser);
+		QVERIFY(indicator != nullptr);
+		QVERIFY(indicatorIsIdle(browser));
+
+		const QString pngPath = qEnvironmentVariable("FILEBROWSER_LIFECYCLE_PROOF_PNG");
+		auto transition = NewSearchAtQueuedLifecycle{search, indicator, 2, &browser, 3, pngPath};
+		browser.installEventFilter(&transition);
+
+		QVERIFY(QMetaObject::invokeMethod(search, "textEdited", Qt::DirectConnection,
+			Q_ARG(QString, QStringLiteral("no-such-probe"))));
+
+		// The newer search's lifecycle calls must arrive (calls 3 and 4). The newer search's own
+		// started (call 3) must find the bar busy, and must leave it busy: with the fix the stale
+		// finished (call 2) is ignored.
+		QTRY_VERIFY(transition.metaCallCount() >= 4);
+		QCOMPARE(search->text(), QStringLiteral("second-query"));
+
+		const auto& snaps = transition.snapshots();
+		QVERIFY(snaps.size() >= 4);
+		QCOMPARE(snaps[0], qMakePair(0, 1));  // before #1: idle
+		QCOMPARE(snaps[1], qMakePair(0, 0));  // #1 started(gen1) left it busy
+		QCOMPARE(snaps[2], qMakePair(0, 0));  // #2 finished(gen1, stale) ignored; newer search runs
+		QCOMPARE(snaps[3], qMakePair(0, 0));  // #3 started(gen2, current) left it busy
+
+		// #4 finished(gen2, current) stops the bar once delivered (the filter saw the call
+		// before delivery, so wait on the delivered state, not on the count).
+		QTRY_VERIFY(indicatorIsIdle(browser));
+	}
+
+	//! BUG new-p20-48, normal path (guard against over-filtering): a single search with no
+	//! switch-over still switches the indicator on at started and off at finished. This passes
+	//! before and after the fix; the regression itself is the slot above, which fails without it.
+	void aSingleSearchStillDrivesTheIndicator()
+	{
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		// No file matches: see staleFinishedDoesNotStopTheIndicatorOfANewerSearch.
+
+		FileBrowser browser{FileBrowser::Type::Normal, directory.path(), FileItem::defaultFilters(),
+			QStringLiteral("Search regression"), QPixmap{}, nullptr};
+		auto* search = searchField(browser);
+		QVERIFY(search != nullptr);
+		auto* indicator = searchIndicator(browser);
+		QVERIFY(indicator != nullptr);
+		QVERIFY(indicatorIsIdle(browser));
+
+		auto recorder = NewSearchAtQueuedLifecycle{search, indicator, -1, &browser};
+		browser.installEventFilter(&recorder);
+
+		QVERIFY(QMetaObject::invokeMethod(search, "textEdited", Qt::DirectConnection,
+			Q_ARG(QString, QStringLiteral("no-such-probe"))));
+
+		// Calls: 1 = started(gen1, current) -> busy, 2 = finished(gen1, current) -> idle.
+		QTRY_VERIFY(recorder.metaCallCount() >= 2);
+		const auto& snaps = recorder.snapshots();
+		QVERIFY(snaps.size() >= 2);
+		QCOMPARE(snaps[0], qMakePair(0, 1));  // before #1: idle
+		QCOMPARE(snaps[1], qMakePair(0, 0));  // #1 started(gen1, current) left it busy
+
+		QTRY_VERIFY(indicatorIsIdle(browser));  // #2 finished(gen1, current) stopped the bar
 	}
 
 	//! BUG new-p14-110: with both content boxes unchecked there is no directory to search, so a
