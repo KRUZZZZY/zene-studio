@@ -1058,6 +1058,9 @@ src/core/ControlPathRulesTest.cpp
 	# cluster new-p15-286: the same short write for the library's index store - a save the kernel cuts
 	# short is refused, the previous index stays on disk, and the scan reports the failure.
 	src/core/BrowserIndexStoreWriteTest.cpp
+	# cluster new-p16-310: overlapping or repeated scan roots list a file once, and the scan's
+	# progress count (Status::scanned) must count it once too, not once per visit.
+	src/core/BrowserIndexScanProgressTest.cpp
 	# cluster new-p8-288: the READ side of the same store - a truncated, non-object or empty
 	# browser-index.json is reported (Status::error, browser.index_status), not read as an empty
 	# index that loaded; a rescan rebuilds it, and a valid store past MaxEntries still loads.

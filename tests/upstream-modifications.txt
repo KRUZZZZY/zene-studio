@@ -42,6 +42,10 @@ tests/CMakeLists.txt	cluster new-p8-288: register BrowserIndexErrorViewTest, the
 # an empty index; its regression binary is registered beside BrowserIndexStoreWriteTest.cpp.
 tests/CMakeLists.txt	cluster new-p8-288: register BrowserIndexLoadTest, the read side of the library index store.
 
+# cluster new-p16-310: the library index scan's progress counts each unique file once when roots
+# overlap or repeat; its regression binary is registered beside BrowserIndexLoadTest.cpp.
+tests/CMakeLists.txt	cluster new-p16-310: register BrowserIndexScanProgressTest, the scan progress count regression.
+
 # Train 48: preserve complete fixture tests across hosted platform configurations.
 tests/CMakeLists.txt	Train 48: give SfzPlayerTest its direct Abseil dependency include root and register Train48Portability compiler regressions; preserve every existing test and option.
 
