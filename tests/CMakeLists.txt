@@ -1736,6 +1736,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/MixerWindowsTest.cpp
 	# Q050-124: the bus strip's Freeze bus / Unfreeze bus entry, driven through the strip's own context menu.
 	src/gui/MixerBusFreezeMenuTest.cpp
+	# cluster new-p14-194: the strip's Color actions (Reset / Pick random) are one undo step each.
+	src/gui/MixerChannelColorUndoTest.cpp
 	# Q050-231.1: Mixer View > Masking Report... - tick, prioritise, Report; the clash and its cut, nothing written.
 	src/gui/MixerMaskingReportWindowTest.cpp
 	# Regressions for stale panner fields, route refresh, and ignored non-left clicks.
@@ -5089,6 +5091,7 @@ set_tests_properties(GraphWaveformEditorGuiTest PROPERTIES ENVIRONMENT "QT_QPA_P
 set_tests_properties(BitInvaderViewLengthTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerWindowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerBusFreezeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(MixerChannelColorUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerMaskingReportWindowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SurroundPannerTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectDeviceMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

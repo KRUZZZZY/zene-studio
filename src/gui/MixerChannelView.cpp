@@ -53,6 +53,8 @@
 #include "CommandForm.h"
 #include "ConsoleStripSection.h"
 #include "ConfigManager.h"
+#include "ControlMixerSupport.h"
+#include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "EffectRackView.h"
 #include "Fader.h"
@@ -666,11 +668,30 @@ void MixerChannelView::renameFinished()
 	updateAccessibleNames();
 }
 
-void MixerChannelView::resetColor()
+void MixerChannelView::paintColour(const std::optional<QColor>& colour)
 {
-	mixerChannel()->setColor(std::nullopt);
+	// Cluster new-p14-194: the three Color actions wrote the saved colour directly, so no undo step
+	// existed for them (the track and clip colour actions checkpoint first). One writer, recording the
+	// step on the shared journal stack by the channel's persistent id - an undo after a renumbering
+	// still names this channel - and applying through that id, so a redo is faithful. No change, no step.
+	MixerChannel* channel = mixerChannel();
+	if (channel == nullptr || channel->color() == colour) { return; }
+	const QString id = control::channelIdOf(channel);
+	const std::optional<QColor> before = channel->color();
+	const auto apply = [id](const std::optional<QColor>& value) {
+		ControlResult ignored;
+		if (MixerChannel* target = control::resolveMixerChannel(id, &ignored)) { target->setColor(value); }
+		if (Mixer* mixer = Engine::mixer()) { emit mixer->dataChanged(); }
+	};
+	control::addUndoStep([apply, before]() { apply(before); }, [apply, colour]() { apply(colour); });
+	apply(colour);
 	Engine::getSong()->setModified();
 	update();
+}
+
+void MixerChannelView::resetColor()
+{
+	paintColour(std::nullopt);
 }
 
 void MixerChannelView::selectColor()
@@ -683,18 +704,12 @@ void MixerChannelView::selectColor()
 
 	if (!newColor.isValid()) { return; }
 
-	channel->setColor(newColor);
-
-	Engine::getSong()->setModified();
-	update();
+	paintColour(newColor);
 }
 
 void MixerChannelView::randomizeColor()
 {
-	auto channel = mixerChannel();
-	channel->setColor(ColorChooser::getPalette(ColorChooser::Palette::Mixer)[fastRand(48)]);
-	Engine::getSong()->setModified();
-	update();
+	paintColour(ColorChooser::getPalette(ColorChooser::Palette::Mixer)[fastRand(48)]);
 }
 
 bool MixerChannelView::confirmRemoval(int index)
