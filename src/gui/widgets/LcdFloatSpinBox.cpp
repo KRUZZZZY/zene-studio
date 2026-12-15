@@ -232,7 +232,7 @@ void LcdFloatSpinBox::mouseReleaseEvent(QMouseEvent*)
 
 void LcdFloatSpinBox::wheelEvent(QWheelEvent *event)
 {
-	if (event->angleDelta().y() == 0)
+	if (event->angleDelta().y() == 0 && event->pixelDelta().y() == 0)
 	{
 		event->ignore();
 		return;
@@ -243,8 +243,23 @@ void LcdFloatSpinBox::wheelEvent(QWheelEvent *event)
 	else { m_intStep = false; }
 
 	event->accept();
-	const int direction = (event->angleDelta().y() > 0 ? 1 : -1) * (event->inverted() ? -1 : 1);
-	model()->setValue(model()->value() + direction * getStep());
+	constexpr int pixelsPerStep = 10;  // one discrete step per 10px of trackpad travel (new-p17-75)
+	int steps = 0;
+	if (event->angleDelta().y() != 0)
+	{
+		m_pixelWheelRemainder = 0;
+		steps = (event->angleDelta().y() > 0 ? 1 : -1) * (event->inverted() ? -1 : 1);
+	}
+	else
+	{
+		if (m_pixelWheelRemainder * event->pixelDelta().y() < 0) { m_pixelWheelRemainder = 0; }
+		m_pixelWheelRemainder += event->pixelDelta().y() * (event->inverted() ? -1 : 1);
+		steps = m_pixelWheelRemainder / pixelsPerStep;
+		m_pixelWheelRemainder -= steps * pixelsPerStep;
+	}
+	if (steps == 0) { return; }
+
+	model()->setValue(model()->value() + steps * getStep());
 	emit manualChange();
 }
 

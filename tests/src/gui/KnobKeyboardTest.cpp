@@ -768,6 +768,79 @@ private slots:
 		QVERIFY(!integerWheel.isAccepted());
 	}
 
+	//! A trackpad sends vertical pixel deltas with no angle delta: the integer LCD must
+	//! step on them (cluster new-p17-75). One step per 10 accumulated pixels, and a
+	//! reversal discards the partial carry instead of cancelling against it.
+	void pixelWheelStepsIntegerLcdSpinBox()
+	{
+		IntModel model(50, 0, 100);
+		LcdSpinBox lcd(3, nullptr);
+		lcd.setModel(&model);
+		const auto pixelWheel = [](int pixels, bool inverted) {
+			return QWheelEvent(QPointF(1, 1), QPointF(1, 1), QPoint(0, pixels), QPoint(0, 0),
+				Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, inverted);
+		};
+		QWheelEvent small = pixelWheel(4, false);
+		QCoreApplication::sendEvent(&lcd, &small);
+		QCOMPARE(model.value(), 50);
+		QVERIFY(small.isAccepted());
+		QWheelEvent remainder = pixelWheel(6, false);
+		QCoreApplication::sendEvent(&lcd, &remainder);
+		QCOMPARE(model.value(), 51);
+		QWheelEvent negative = pixelWheel(-25, false);
+		QCoreApplication::sendEvent(&lcd, &negative);
+		QCOMPARE(model.value(), 49);
+		QWheelEvent inverted = pixelWheel(10, true);
+		QCoreApplication::sendEvent(&lcd, &inverted);
+		QCOMPARE(model.value(), 48);
+		QWheelEvent horizontal(QPointF(1, 1), QPointF(1, 1), QPoint(120, 0), QPoint(0, 0),
+			Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(&lcd, &horizontal);
+		QCOMPARE(model.value(), 48);
+		QVERIFY(!horizontal.isAccepted());
+	}
+
+	//! The float LCD answers pixel-only events the same way, in its fraction half (the
+	//! event at x=1 lands in the fraction field while the unshown widget has zero width,
+	//! so one 10px carry is one model step).
+	void pixelWheelStepsFloatLcdSpinBox()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 0.5f);
+		LcdFloatSpinBox lcd(3, 2);
+		lcd.setModel(&model);
+		const auto pixelWheel = [](int pixels) {
+			return QWheelEvent(QPointF(1, 1), QPointF(1, 1), QPoint(0, pixels), QPoint(0, 0),
+				Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		};
+		QWheelEvent first = pixelWheel(10);
+		QCoreApplication::sendEvent(&lcd, &first);
+		QCOMPARE(model.value(), 50.5f);
+		QVERIFY(first.isAccepted());
+		QWheelEvent negative = pixelWheel(-10);
+		QCoreApplication::sendEvent(&lcd, &negative);
+		QCOMPARE(model.value(), 50.f);
+		QWheelEvent horizontal(QPointF(1, 1), QPointF(1, 1), QPoint(120, 0), QPoint(0, 0),
+			Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(&lcd, &horizontal);
+		QCOMPARE(model.value(), 50.f);
+		QVERIFY(!horizontal.isAccepted());
+	}
+
+	void floatPixelWheelKeepsThePositionStepChoice()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 0.5f);
+		QWidget parent;
+		LcdFloatSpinBox lcd(3, 2, QString(), &parent);
+		lcd.setModel(&model);
+		parent.show();
+		QApplication::processEvents();
+		const int wholeWidth = lcd.findChildren<LcdWidget*>().size() > 0 ? lcd.width() / 2 : 0;
+		QWheelEvent wholeWheel(QPointF(1, 1), lcd.mapToGlobal(QPoint(1, 1)), QPoint(0, 10), QPoint(0, 0),
+			Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(&lcd, &wholeWheel);
+		QCOMPARE(model.value(), wholeWidth > 1 ? 51.f : 50.5f);
+	}
+
 	void horizontalWheelEventIsIgnoredByFloatLcdSpinBox()
 	{
 		FloatModel floatModel(50.f, 0.f, 100.f, 1.f);

@@ -80,6 +80,7 @@ private:
 	int m_fieldWidth = 0;
 	bool m_mouseMoving;
 	bool m_intStep;
+	int m_pixelWheelRemainder = 0; //!< vertical pixels not yet a whole step (cluster new-p17-75)
 	QPoint m_origMousePos;
 	int m_displayOffset;
 	QString m_label;
