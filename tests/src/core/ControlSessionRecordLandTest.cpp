@@ -37,6 +37,7 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <cstddef>
 #include <tuple>
 #include <vector>
 
@@ -45,6 +46,7 @@
 #include "BrowserTestSupport.h"
 #include "Clip.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
@@ -575,6 +577,13 @@ private slots:
 		QCOMPARE(pending(), size_t{0});
 	}
 
+	//! Cluster 4930: a landing onto a row that holds no clips (a folder or neutral track,
+	//! whose createClip() answers null) is refused before the ring is consumed, and the kept
+	//! performance lands once that row carries clips. Defined in
+	//! ControlSessionRecordLandRowWithoutClipsTest.h, which carries its own evidence.
+	void landingOntoARowThatHoldsNoClipsRefusesAndKeepsTheRing();
+	void landingOntoARowThatHoldsNoClipsRefusesAndKeepsTheRing_data();
+
 	//! A start with no stop yet: the pass is refused, names what still plays, and consumes NOTHING.
 	void aStillOpenLaunchRefusesAndConsumesNothing()
 	{
@@ -658,6 +667,8 @@ private slots:
 		QVERIFY(again.errorMessage.contains(QStringLiteral("nothing has been recorded")));
 	}
 };
+
+#include "ControlSessionRecordLandRowWithoutClipsTest.h"
 
 QTEST_MAIN(ControlSessionRecordLandTest)
 #include "ControlSessionRecordLandTest.moc"
