@@ -141,6 +141,16 @@ def check_transaction(session, recorder):
                    mine and all(r.get("class") == "true_inverse" and r.get("reversible") is True for r in mine),
                    "records=%r" % [[r.get("class"), r.get("reversible")] for r in mine])
 
+    def describes(record):
+        before = record.get("before") or {}
+        return (before.get("previous_module") == "" and "target" in before and "plugin" in before
+                and (record.get("inverse") or {}).get("op") == "control.undo"
+                and "previous settings" in (record.get("mechanism") or ""))
+
+    recorder.check("wasm.device_load records its before-state and control.undo inverse",
+                   bool(mine) and all(describes(r) for r in mine),
+                   "records=%r" % [r.get("before") for r in mine])
+
 
 def run_checks(session, recorder, binary, scratch):
     check_registered(session, recorder)

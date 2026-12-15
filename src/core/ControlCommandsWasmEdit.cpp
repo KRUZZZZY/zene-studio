@@ -42,6 +42,7 @@
 #include <QJsonObject>
 
 #include "ControlDeviceSupport.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlWasmSupport.h"
@@ -377,8 +378,17 @@ ControlResult handleDeviceLoad(const QJsonObject& args)
 	addUndoStep([targetId, pluginId, before]() { restoreDevice(targetId, pluginId, before); },
 		[targetId, pluginId, after]() { restoreDevice(targetId, pluginId, after); });
 	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("target"), targetId}, {QStringLiteral("plugin"), pluginId},
-		{QStringLiteral("module"), path}, {QStringLiteral("previous_module"), previous}});
+	QJsonObject result{{QStringLiteral("target"), targetId}, {QStringLiteral("plugin"), pluginId},
+		{QStringLiteral("module"), path}, {QStringLiteral("previous_module"), previous}};
+	result.insert(QStringLiteral("__transaction"), transactionPayload(
+		QJsonObject{{QStringLiteral("target"), targetId}, {QStringLiteral("plugin"), pluginId},
+			{QStringLiteral("previous_module"), previous}},
+		QStringLiteral("control.undo"), {}, true,
+		QStringLiteral("action checkpoint: the recorded undo step restores the device's previous "
+			"settings document - its previous module, or none - and the redo the new one, each "
+			"finding the device again by its target and fx-<n> id. The module is re-instantiated "
+			"from a cold memory image, so a stateful module's own state does not come back")));
+	return ControlResult::success(result);
 }
 
 void registerWasmDeviceLoadCommand(ControlRegistry& registry)

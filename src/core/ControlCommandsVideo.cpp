@@ -42,6 +42,7 @@
 #include <QThreadPool>
 
 #include "ControlCommandDef.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlTrackCreation.h"
@@ -134,6 +135,13 @@ const VideoAttachment* namedClip(const QJsonObject& args, QString* why)
 	return clip;
 }
 
+QJsonArray clipsJson(const QVector<VideoAttachment>& clips)
+{
+	QJsonArray list;
+	for (const VideoAttachment& clip : clips) { list.append(clipJson(clip)); }
+	return list;
+}
+
 void applyClips(const QVector<VideoAttachment>& clips)
 {
 	VideoReference::instance().setClips(clips);
@@ -141,12 +149,30 @@ void applyClips(const QVector<VideoAttachment>& clips)
 }
 
 //! Put @a after in place of every clip, as one undo step; nothing when they are the same.
-void recordClips(const QVector<VideoAttachment>& after)
+//! Returns whether the list changed, so the handler carries the step's transaction record
+//! exactly when a step was left (a no-op call records nothing, as the registry's
+//! changedNothing rule reads it).
+bool recordClips(const QVector<VideoAttachment>& after)
 {
 	const QVector<VideoAttachment> before = VideoReference::instance().clips();
-	if (before == after) { return; }
+	if (before == after) { return false; }
 	applyClips(after);
 	addUndoStep([before]() { applyClips(before); }, [after]() { applyClips(after); });
+	return true;
+}
+
+//! The before-state a clip-list edit records: the whole list it replaced, ids included.
+QJsonObject clipsBefore()
+{
+	return QJsonObject{{QStringLiteral("clips"), clipsJson(VideoReference::instance().clips())}};
+}
+
+//! Attach the transaction record of a clip-list edit to @a result when it changed the list.
+void addClipTransaction(QJsonObject& result, const QJsonObject& before, bool changed)
+{
+	if (!changed) { return; }
+	result.insert(QStringLiteral("__transaction"), transactionPayload(before, QStringLiteral("control.undo"), {}, true,
+		QStringLiteral("action checkpoint: the recorded undo step puts the previous clip list back, ids included")));
 }
 
 //! The clip 'path' names, probed, at song tick 'offset' (0 when left out); a failure when the file is no video.
@@ -175,8 +201,11 @@ ControlResult attach(const QJsonObject& args)
 	VideoAttachment clip;
 	const ControlResult probed = probedClip(args, &clip);
 	if (!probed.ok) { return probed; }
-	recordClips({clip});  // the whole track becomes this one clip; undo puts every replaced clip back
-	return ControlResult::success(stateJson());
+	const QJsonObject before = clipsBefore();
+	const bool changed = recordClips({clip});  // the whole track becomes this one clip; undo puts every replaced clip back
+	QJsonObject result = stateJson();
+	addClipTransaction(result, before, changed);
+	return ControlResult::success(result);
 }
 
 ControlResult addClip(const QJsonObject& args)
@@ -186,9 +215,11 @@ ControlResult addClip(const QJsonObject& args)
 	if (!probed.ok) { return probed; }
 	QVector<VideoAttachment> after = VideoReference::instance().clips();
 	after.append(clip);  // setClips() gives it the next free id
-	recordClips(after);
+	const QJsonObject before = clipsBefore();
+	const bool changed = recordClips(after);
 	QJsonObject result = stateJson();
 	result.insert(QStringLiteral("clip"), clipJson(VideoReference::instance().clips().last()));
+	addClipTransaction(result, before, changed);
 	return ControlResult::success(result);
 }
 
@@ -209,16 +240,22 @@ ControlResult removeClip(const QJsonObject& args)
 			QStringLiteral("no video clip '%1' on the project's video track").arg(id));
 	}
 	after.erase(found);
-	recordClips(after);
-	return ControlResult::success(stateJson());
+	const QJsonObject before = clipsBefore();
+	const bool changed = recordClips(after);
+	QJsonObject result = stateJson();
+	addClipTransaction(result, before, changed);
+	return ControlResult::success(result);
 }
 
 ControlResult detach(const QJsonObject&)
 {
 	if (!VideoDecoder::available()) { return unavailable(); }
 	if (VideoReference::instance().clips().isEmpty()) { return noVideo(); }
-	recordClips({});
-	return ControlResult::success(stateJson());
+	const QJsonObject before = clipsBefore();
+	const bool changed = recordClips({});
+	QJsonObject result = stateJson();
+	addClipTransaction(result, before, changed);
+	return ControlResult::success(result);
 }
 
 ControlResult getState(const QJsonObject&)
@@ -243,8 +280,11 @@ ControlResult setOffset(const QJsonObject& args)
 			break;
 		}
 	}
-	recordClips(after);
-	return ControlResult::success(stateJson());
+	const QJsonObject before = clipsBefore();
+	const bool changed = recordClips(after);
+	QJsonObject result = stateJson();
+	addClipTransaction(result, before, changed);
+	return ControlResult::success(result);
 }
 
 //! "<video>-audio.wav" in the project's folder (the video's while the project has no file), numbered past any taken or
@@ -340,9 +380,13 @@ ControlResult extractAudio(const QJsonObject& args)
 	// The decode happens before anything is recorded: a failed one leaves the project and the journal untouched.
 	if (!extractVideoAudio(video.path, wav, &audio, &why)) { return ControlResult::failure(ControlErrorKind::Refused, why); }
 	const Track* track = landAudio(video, wav);
-	return ControlResult::success({{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("path"), audio.path},
+	QJsonObject result{{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("path"), audio.path},
 		{QStringLiteral("sample_rate"), audio.sampleRate}, {QStringLiteral("frames"), static_cast<qint64>(audio.frames)},
-		{QStringLiteral("position"), static_cast<qint64>(video.offset)}});
+		{QStringLiteral("position"), static_cast<qint64>(video.offset)}};
+	result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("clip"), video.id}},
+		QStringLiteral("control.undo"), {}, true,
+		QStringLiteral("action checkpoint: the recorded undo step removes the created track; the WAV stays on disk")));
+	return ControlResult::success(result);
 }
 
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, const QStringList& required,
