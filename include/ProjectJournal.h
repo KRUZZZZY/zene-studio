@@ -598,6 +598,21 @@ public:
 	DetachedHistory detachHistory();
 	void reattachHistory( DetachedHistory && history );
 
+	/*! Q050-044: the steps a project load put back (pushLoadedStep), lifted OFF the undo stack - what
+	 *  undoing a project.open takes away when it returns to the displaced session. Held by that step,
+	 *  so its REDO puts the opened project's own history back with the project: the redo restores a
+	 *  session, and a session's history is part of it (without it, earlier edits in the reopened
+	 *  project can no longer be undone and a save from there writes less history than the file held).
+	 *  Opaque, like DetachedHistory: only the journal reads it back. */
+	struct LoadedSteps
+	{
+		CheckPointStack steps;
+	};
+	LoadedSteps detachLoadedSteps();
+	/*! Puts \a loaded back at the BOTTOM of the undo stack, where a load leaves it: every step pushed
+	 *  since sits above it, so the stack reads exactly as the project's own history did. */
+	void reattachLoadedSteps( LoadedSteps && loaded );
+
 } ;
 
 
