@@ -479,12 +479,12 @@ bool readText(const QWidget* editor, const QString& text, const QJsonObject& spe
 
 bool writeChoice(QComboBox* box, const QJsonValue& value)
 {
-	for (int i = 0; i < box->count(); ++i)
-	{
-		const QVariant data = box->itemData(i);
-		const bool blank = !data.isValid();
-		if (blank ? value.isUndefined() || value.isNull() : data.toJsonValue() == value) { box->setCurrentIndex(i); return true; }
-	}
+	if (const int offered = box->findData(QVariant::fromValue(value)); offered >= 0) { box->setCurrentIndex(offered); return true; }
+	// No offered value matched: Undefined is the blank; Null is the blank only when the box
+	// offers no Null of its own (new-p14-452: an explicit null must not be shadowed by "(Default)").
+	if (!value.isUndefined() && !value.isNull()) { return false; }
+	const int blank = box->findData(QVariant());
+	if (blank >= 0) { box->setCurrentIndex(blank); return true; }
 	return false;
 }
 
