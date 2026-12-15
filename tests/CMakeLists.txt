@@ -2643,6 +2643,15 @@ list(APPEND LMMS_TESTS src/gui/ChannelDelayFormLifetimeTest.cpp)
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/core/PluginHostChunkingTest.cpp)
 
+# cluster new-p14-225-port: the plugin hosts write the chunking and note counters from inside
+# process() - the audio thread - through std::atomic<std::uint64_t>, which C++ does not
+# promise is lock-free. This regression holds the counters to the gate both counter families
+# now carry (include/PluginHostChunking.h, include/PluginHostNotes.h), and to their counting
+# behaviour on the normal, chunked, exhaustion and reconfiguration paths. Registered LAST for
+# the same reason as the tests above: the mechanical negative control (qwen/negctl.py) reads
+# the test NAMES out of `ctest -N`, and only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/core/PluginHostChunkingLockFreeTest.cpp)
+
 # cluster new-p16-193: RingBuffer cursor/span arithmetic must not wrap (32-bit position, summed offsets).
 list(APPEND LMMS_TESTS src/core/RingBufferCursorTest.cpp)
 

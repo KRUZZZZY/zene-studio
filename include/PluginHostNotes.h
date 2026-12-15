@@ -37,6 +37,22 @@ class ControlRegistry;
 namespace control
 {
 
+/*! The note path's lock-freedom, as a build requirement (cluster new-p14-225-port).
+ *
+ * recordPush()/recordDrop()/recordDelivered() run on the audio thread, from inside
+ * the CLAP host's process() (plugins/ClapEffect/ClapHost.cpp), and touch
+ * `std::atomic<std::uint64_t>`. C++ does NOT promise a 64-bit atomic is lock-free,
+ * so a target that would take an internal lock for it is REJECTED here, at build
+ * time, instead of locking on the audio thread. Same design and same guard as
+ * include/PluginHostChunking.h, src/core/RecorderTaps.cpp and
+ * src/core/AutomatableModel.cpp.
+ */
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+	"PluginHostNoteCounters' audio-thread event counters need an always-lock-free "
+	"64-bit atomic: this target builds std::atomic<std::uint64_t> with a lock, which "
+	"would lock on the audio thread (include/PluginHostNotes.h). Build for a 64-bit "
+	"target, or give the counters a representation that is lock-free here.");
+
 /*! What the CLAP host path's note route has been told, and what it did with
  * it.
  *
@@ -82,8 +98,9 @@ struct PluginHostNoteStats
  *
  * Main-thread side: recordLoad(), once per load(). Audio-thread side:
  * recordPush()/recordDrop()/recordDelivered()/recordPlayed() - relaxed
- * atomics, no allocation, no lock, no unbounded growth. Control-thread side:
- * read().
+ * atomics, no allocation, no lock, no unbounded growth. The lock-freedom is a
+ * BUILD requirement, not a target's habit: see the static_assert above.
+ * Control-thread side: read().
  */
 class LMMS_EXPORT PluginHostNoteCounters
 {
