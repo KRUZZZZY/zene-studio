@@ -3501,6 +3501,7 @@ tests/src/core/TrackOffsetTest.cpp
 tests/src/core/TrackPresetCommandsTest.cpp
 tests/src/core/TrackRemoveInverseTest.cpp
 tests/src/core/TrackSynthesisLoadTest.cpp
+tests/src/core/TransactionRecordBudgetTest.cpp
 tests/src/core/TunerTapTest.cpp
 tests/src/core/TwoTrackAlsaCaptureProbe.cpp
 tests/src/core/TwoTrackRecordingHarness.cpp

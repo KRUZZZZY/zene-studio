@@ -943,6 +943,9 @@ src/core/ControlPathRulesTest.cpp
 	# an engine is live must not write that id into the journal's table.
 	src/core/JournallingObjectIdReleaseTest.cpp
 	src/core/UndoBoundsTest.cpp
+	# Cluster new-p8-80-port: the transaction record's byte budget is the undo
+	# stack's own, so a record is never evicted while its step is undoable.
+	src/core/TransactionRecordBudgetTest.cpp
 	# WF-033: the undo history saved with the project - a real save -> open -> undo
 	# round trip through the control surface, checking every undo against the
 	# document before the edit (ids, automation links, plug-in data, sample refs).

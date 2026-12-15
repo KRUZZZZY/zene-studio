@@ -45,9 +45,22 @@
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
+#include "ProjectJournal.h"
 
 namespace lmms
 {
+
+// The record list and the undo stack are ONE history (cluster new-p8-80): a record may
+// outlive its step - control.undo refuses that, typed, on the record's serial - but a
+// record must never be evicted while its step is still undoable, because everything that
+// names a step names it THROUGH a record (control.undo, control.history_jump and the Undo
+// History panel's rows). A byte cap tighter than the stack's own budget does exactly that,
+// so the two budgets are held in line here rather than by convention. >= is the direction
+// that matters: a client may LOWER the stack's budget with control.set_undo_depth, and the
+// serial check keeps that safe, but the record list may not start out tighter.
+static_assert(control::MaxTransactionBytes >= ProjectJournal::DefaultMaxUndoBytes,
+	"the transaction record's byte cap must not be tighter than the undo stack's budget, or a "
+	"record is evicted while the step it describes is still undoable");
 
 int control::serialisedRecordBytes(const ControlRegistry::Transaction& tx)
 {
@@ -265,9 +278,11 @@ void ControlRegistry::recordTransaction(const Transaction& tx)
 	// recent history is never the part that is lost, and the newest record
 	// (the one control.undo reads) is always present. What happens at the cap
 	// is reported, not hidden: `control.transactions` returns `evicted`,
-	// `capped` and the retained/limit byte counts. The engine's own undo stack
-	// evicts at the same depth (ProjectJournal::MAX_UNDO_STATES = 100), so an
-	// agent never sees a record for a step it can no longer undo.
+	// `capped` and the retained/limit byte counts. BOTH caps are the engine's own
+	// (ProjectJournal::MAX_UNDO_STATES steps, ProjectJournal::DefaultMaxUndoBytes
+	// bytes - the static_assert above), so the audit record and the undo stack
+	// evict at the same point and an agent never loses the record of a step it can
+	// still undo.
 	Transaction stamped = tx;
 	stamped.bytes = control::serialisedRecordBytes(stamped);
 	// Bounded before it is retained, not by the eviction loop afterwards: the cap is the

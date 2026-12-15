@@ -432,15 +432,30 @@ private:
 
 //! Hard cap on retained transaction records. The engine's own undo depth
 //! (ProjectJournal::MAX_UNDO_STATES) is also 100, so the audit record and the
-//! undo stack evict at the same point and an agent never sees a record for a
-//! step it can no longer undo.
+//! undo stack evict at the same point (both caps - see MaxTransactionBytes
+//! below) and an agent never sees a record for a step it can no longer undo.
 constexpr int MaxTransactionRecords = 100;
-//! Hard cap on the total serialised size of the retained records. A record
-//! carries the before-state plus the inverse descriptor; the per-record
-//! before-state caps live with the commands that fill them (a device state XML
-//! is capped at 64 KiB, a track snapshot at the same). The registry enforces
-//! this total on top, so a long session cannot grow the record without bound.
-constexpr int MaxTransactionBytes = 262144;
+/*! Hard cap on the total serialised size of the retained records - the SAME
+ *  budget the engine holds the undo steps themselves to
+ *  (ProjectJournal::DefaultMaxUndoBytes, 16 MiB). The record list and the stack
+ *  are one history, and a record evicted while its step is still undoable takes
+ *  the step out of reach of everything that names steps THROUGH the records:
+ *  control.undo, control.history_jump and the Undo History panel's rows
+ *  (ControlHistoryWalk.h). A record carries the before-state plus the inverse
+ *  descriptor, and the per-record before-state caps live with the commands that
+ *  fill them (a device state XML is capped at 64 KiB, a captured track at the
+ *  same), so the full 100 records come to about 6.4 MiB: the COUNT cap is what
+ *  evicts in the shipped configuration, exactly as it is for the stack. The byte
+ *  cap stays as the memory backstop for a command whose before-state is not
+ *  capped. The earlier 256 KiB value was 64 times tighter than the stack's own
+ *  budget and evicted the fourth near-cap record while a hundred steps were
+ *  still undoable (cluster new-p8-80). A client that LOWERS the stack's budget
+ *  with control.set_undo_depth still gets the typed `step was EVICTED` refusal
+ *  rather than a record for a step it cannot undo; the direction that must never
+ *  happen - a record dropped while its step survives - is what this alignment
+ *  removes, and ControlTransactions.cpp holds the two in line with a
+ *  static_assert. */
+constexpr int MaxTransactionBytes = 16 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // The undo bound and the coalescing window (SPEC A16; task #623's "undo depth
