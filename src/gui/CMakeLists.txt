@@ -81,6 +81,8 @@ SET(LMMS_SRCS
 	gui/WorkspaceWindows.cpp
 	gui/ControlCommandsViewMemory.cpp
 	gui/ArrangerAids.cpp
+	# 0.5.0 Q050-476 / WF-109: the cross-hair guides shared by the arranger, the note editor and the automation editor.
+	gui/CrosshairGuides.cpp
 	# 0.5.0 Q050-141: a finger's tap and drag as the mouse gesture the widgets already handle.
 	gui/TouchInput.cpp
 	# 0.5.0 L14 (Q050-321.1): the fingers of a multi-touch performance surface, each an independent note.

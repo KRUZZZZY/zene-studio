@@ -35,6 +35,7 @@
 
 #include "AccessibilityReportWindow.h"
 #include "ArrangerAids.h"
+#include "CrosshairGuides.h"
 #include "Appearance.h"
 #include "CommandForm.h"
 #include "CommandLists.h"
@@ -252,7 +253,7 @@ void installWorkspaceMenus(QMenuBar* bar)
 	fillWindowMenu(menu);
 	if (QMenu* help = bar->actions().last()->menu()) { fillHelpMenu(help); }
 	if (getGUI() != nullptr && getGUI()->songEditor() != nullptr) { installArrangerAids(getGUI()->songEditor()->m_editor); }
-	showCrosshair(uistore::read(QStringLiteral("crosshair")).value(QStringLiteral("enabled")).toBool());
+	showCrosshairGuides(uistore::read(QStringLiteral("crosshair")).value(QStringLiteral("enabled")).toBool());
 	// WF-129: once the window is built, every nameless control takes the name it already carries.
 	QTimer::singleShot(0, bar->window(), [] {
 		ControlRegistry::instance()->invoke(QStringLiteral("window.accessibility_report"), {{QStringLiteral("fill"), true}});

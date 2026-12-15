@@ -2023,6 +2023,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/PianoRollRecordTest.cpp
 	# Ctrl+Z with the piano roll window active takes back a Note Tools transform (one journal step).
 	src/gui/PianoRollUndoKeyTest.cpp
+	# Q050-476 (WF-109): the cross-hair guides follow the pointer in the note and automation editors.
+	src/gui/CrosshairGuidesTest.cpp
 	# The piano view's focus handler must tolerate its model not being assigned yet.
 	src/gui/PianoViewFocusTest.cpp
 	# Q050-321.1 stage 1: the instrument window's keyboard as a multi-touch surface - concurrent
@@ -5060,6 +5062,7 @@ set_tests_properties(WorkspaceAccessTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 set_tests_properties(PianoRollBenchmarkTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PianoRollRecordTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PianoRollUndoKeyTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(CrosshairGuidesTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SampleEditorUndoKeyTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TouchInstrumentSurfaceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(StepRecorderWidgetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

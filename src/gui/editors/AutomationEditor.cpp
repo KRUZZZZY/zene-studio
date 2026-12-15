@@ -42,6 +42,8 @@
 #include "ActionGroup.h"
 #include "AutomationNode.h"
 #include "ComboBox.h"
+#include "CrosshairGuides.h"  // Q050-476 consulted (guidesShown)
+
 #include "DeprecationHelper.h"
 #include "DetuningHelper.h"
 #include "Engine.h"
@@ -153,6 +155,9 @@ AutomationEditor::AutomationEditor() :
 	setMouseTracking( true );
 	setFocusPolicy( Qt::StrongFocus );
 	setFocus();
+
+	// 0.5.0 Q050-476 / WF-109: the shared cross-hair guides follow the pointer here too.
+	installCrosshairGuides(this, QStringLiteral("automationCrosshair"));
 }
 
 
@@ -1420,7 +1425,10 @@ void AutomationEditor::paintEvent(QPaintEvent * pe )
 		m_leftRightScroll->setPageStep(l);
 	}
 
-	if (validClip() && GuiApplication::instance()->automationEditor()->m_editor->hasFocus()) { drawCross(p); }
+	// The editor's own value cross (drawCross) draws only while the editor is focused. The shared
+	// cross-hair guides (CrosshairGuides, Q050-476) follow the pointer over the whole canvas
+	// whenever view.crosshair is on; the two are independent - the tooltip value stays.
+	if (validClip() && !guidesShown() && GuiApplication::instance()->automationEditor()->m_editor->hasFocus()) { drawCross(p); }
 
 	const QPixmap* cursor = nullptr;
 	// draw current edit-mode-icon below the cursor

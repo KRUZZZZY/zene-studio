@@ -30,7 +30,8 @@
  *  - window.focus_panel (WF-132): keyboard focus to a panel, or to the next / previous open one (F6 and
  *    Shift+F6 in the Window menu), so the whole shell is reachable without a pointer;
  *  - window.accessibility_report (WF-129): the controls a screen reader cannot name, and names for them;
- *  - view.crosshair (WF-109): the arranger's cross-hair cursor (ArrangerAids.h), a preference. */
+ *  - view.crosshair (WF-109): the cross-hair cursor (CrosshairGuides.h) across the arranger, the note
+ *    editor and the automation editor, a preference. */
 
 #include <algorithm>
 #include <cmath>
@@ -41,7 +42,7 @@
 #include <QScreen>
 
 #include "AccessibilityAudit.h"
-#include "ArrangerAids.h"
+#include "CrosshairGuides.h"
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
 #include "ControlVocabulary.h"
@@ -263,7 +264,7 @@ ControlResult crosshair(const QJsonObject& args)
 	const bool wanted = args.contains(QStringLiteral("enabled")) ? args.value(QStringLiteral("enabled")).toBool() : !before;
 	return gui::uistore::write(QStringLiteral("crosshair"), {{QStringLiteral("enabled"), wanted}}, {{QStringLiteral("enabled"), wanted}},
 		{QStringLiteral("view.crosshair"), {{QStringLiteral("enabled"), before}}},
-		[] { gui::showCrosshair(gui::uistore::read(QStringLiteral("crosshair")).value(QStringLiteral("enabled")).toBool()); });
+		[] { gui::showCrosshairGuides(gui::uistore::read(QStringLiteral("crosshair")).value(QStringLiteral("enabled")).toBool()); });
 }
 
 ControlResult accessibilityReport(const QJsonObject& args)
@@ -330,8 +331,8 @@ void registerWorkspaceCommands(ControlRegistry& registry)
 		"(controls announced alike with no named group, description or role to tell them apart) - all when left out; "
 		"the reply's 'summary' counts each check's findings. Interface state."),
 		objectSchema({{QStringLiteral("fill"), booleanProperty()}, {QStringLiteral("checks"), arrayProperty()}}), accessibilityReport);
-	add(registry, "crosshair", QStringLiteral("Show a cross-hair cursor across the arranger - a vertical and a horizontal guide "
-		"through the pointer - or hide it ('enabled'; toggles when left out). A preference in the config file; one undo step."),
+	add(registry, "crosshair", QStringLiteral("Show a cross-hair cursor across the arranger, the note editor and the automation "
+		"editor - a vertical and a horizontal guide through the pointer - or hide it ('enabled'; toggles when left out). A preference in the config file; one undo step."),
 		objectSchema({{QStringLiteral("enabled"), booleanProperty()}}), crosshair, "view", true);
 	registerAccessibleEditingCommands(registry);  // 0.5.0 themes 10 and 17: window.item_list, view.announcements
 }
