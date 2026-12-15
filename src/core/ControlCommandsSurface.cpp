@@ -214,15 +214,13 @@ void collectToolButton(QToolButton* button, const QString& bar, const QString& b
 	QJsonArray& out)
 {
 	QAction* action = button->defaultAction();
+	QMenu* menu = button->menu();
 	QString text = action != nullptr ? displayText(action->text()) : QString();
 	if (text.isEmpty()) { text = displayText(button->toolTip()); }
-	if (text.isEmpty())
-	{
-		return; // a pure icon with no label is not nameable
-	}
-	QMenu* menu = button->menu();
+	// A pure icon is not nameable by itself, but the menu it opens is: those actions are part of the
+	// surface a person sees, so they are collected even when the button's own entry has to be skipped.
 	const bool container = menu != nullptr && action == nullptr && button->popupMode() == QToolButton::InstantPopup;
-	if (!container) { appendToolButtonItem(button, text, bar, barClass, out); }
+	if (!text.isEmpty() && !container) { appendToolButtonItem(button, text, bar, barClass, out); }
 	if (menu == nullptr) { return; }
 	if (container) { emit menu->aboutToShow(); }
 	collectMenu(menu, out);
