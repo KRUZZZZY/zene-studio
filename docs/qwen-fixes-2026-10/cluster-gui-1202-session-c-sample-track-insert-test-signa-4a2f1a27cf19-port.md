@@ -65,25 +65,31 @@ result shape, reversibility row, journal checkpoint or undo step changed.
 | Audio thread | none: no render/process/play/mixer code touched; string read at registration and when a GUI form is shown |
 | Platform build | Qt 5.15/6 and MSVC neutral: one `QDir`, `qgetenv`, `QStringList`, concatenated `QStringLiteral`; no Qt-6-only API, no POSIX absolute path in the test |
 
-## Commands run on this port branch (this session)
+## Commands run on this port branch (this session, after the freshen merge)
 
 `<L>` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19-port.r3/logs`.
 `<wt>` = `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19-port`.
 
+The product change is already committed in `ee54b22b14`; `fix.patch` was regenerated from that port
+commit (`ee54b22b14^..ee54b22b14`), and `git apply --check -R` exited 0, so the reverting patch targets
+the current tree exactly.
+
 | # | Command | Exit | Result / note |
 |---|---|---|---|
-| 1 | `git diff -- src/core/ControlCommandsSample.cpp tools/mcp-zene-control/zene_control/commands_snapshot.json > <L>/fix.patch` | 0 | product diff captured |
-| 2 | `git apply -R <L>/fix.patch` | 0 | product change reverted, test kept |
-| 3 | `cmake --build <wt>/build --target zene DevicePanelTest -- -j4` | 0 | reverted build (`<L>/build-1-red.log`) |
-| 4 | `cd <wt>/build/tests && ctest -R '^DevicePanelTest$' --output-on-failure` | **8** | **RED**: `0% tests passed, 1 tests failed out of 1` (`<L>/test-1-red.log`) |
-| 5 | `cd <wt>/build/tests && ./DevicePanelTest theInsertTestSignalFormReadsWithoutImplementationDetail` | **1** | **RED** assertion: `FAIL! ... 'codeInFormHelp(about->text()).isEmpty()' returned FALSE. (the help carries '::': ... Track::createClip ... SampleClip::setSampleBuffer ...)` (`<L>/test-2-red-case.log`) |
-| 6 | `git apply <L>/fix.patch` | 0 | product fix restored |
-| 7 | `cmake --build <wt>/build --target zene DevicePanelTest CommandFormTest ControlRegistryTest SampleEditorDocsTest TrackHeaderOwnedDialogTest CommandPaletteTest InstrumentSetupUiTest InspectorChannelRoutingTest -- -j4` | 0 | green build (`<L>/build-2-green.log`) |
-| 8 | `cd <wt>/build/tests && ctest -R '^DevicePanelTest$' --output-on-failure` | 0 | **GREEN**: 1/1 passed (`<L>/test-3-green.log`) |
-| 9 | `ZENE_GUI_PROOF_DIR=<wt>/tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19 ./DevicePanelTest theInsertTestSignalFormReadsWithoutImplementationDetail` | 0 | `Totals: 3 passed, 0 failed`; screenshot written (`<L>/test-4-green-case-and-shot.log`) |
-| 10 | `cd <wt>/build/tests && ctest -R '^(DevicePanelTest\|CommandFormTest\|ControlRegistryTest\|SampleEditorDocsTest\|TrackHeaderOwnedDialogTest\|CommandPaletteTest\|ControlCommandsSnapshot\|InstrumentSetupUiTest\|InspectorChannelRoutingTest)$' --output-on-failure` | 0 | 9/9 passed (`<L>/test-5-family.log`) |
-| 11 | `FEATURE_CHECK_LOG_DIR=<L>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 | 8 PASS: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity (no new item), file-length (no new item); `RESULT: PASS` (`<L>/gates-1.log`) |
-| 12 | `bash tests/evidence-gate.sh` | 0 | `15754 file(s) scanned, 0 refused`, 7 exemptions (unchanged); no log evidence committed (`<L>/evidence-gate-1.log`) |
+| 1 | `git diff ee54b22b14^ ee54b22b14 -- src/core/ControlCommandsSample.cpp tools/mcp-zene-control/zene_control/commands_snapshot.json > <L>/fix.patch` then `git apply --check -R <L>/fix.patch` | 0 / 0 | product diff captured; reverse apply cleanly checked (`<L>/fix.patch`) |
+| 2 | `git apply -R <L>/fix.patch` | 0 | product change reverted, test kept (`<L>/20-apply-reverse.log`) |
+| 3 | `cmake --build <wt>/build --target zene DevicePanelTest -- -j4` | 0 | reverted build (`<L>/21-build-red.log`) |
+| 4 | `cd <wt>/build/tests && ctest -R '^DevicePanelTest$' --output-on-failure` | **8** | **RED**: `0% tests passed, 1 tests failed out of 1` (`<L>/22-test-red.log`) |
+| 5 | `cd <wt>/build/tests && ./DevicePanelTest theInsertTestSignalFormReadsWithoutImplementationDetail` | **1** | **RED** assertion: `FAIL! ... 'codeInFormHelp(about->text()).isEmpty()' returned FALSE. (the help carries '::': ... Track::createClip ... SampleClip::setSampleBuffer ...)` (`<L>/23-test-red-case.log`) |
+| 6 | `git apply <L>/fix.patch` | 0 | product fix restored (`<L>/24-apply-restore.log`) |
+| 7 | `cmake --build <wt>/build --target zene DevicePanelTest CommandFormTest ControlRegistryTest SampleEditorDocsTest TrackHeaderOwnedDialogTest CommandPaletteTest InstrumentSetupUiTest InspectorChannelRoutingTest -- -j4` | 0 | green build (`<L>/25-build-green.log`) |
+| 8 | `cd <wt>/build/tests && ctest -R '^DevicePanelTest$' --output-on-failure` | 0 | **GREEN**: 1/1 passed (`<L>/26-test-green.log`) |
+| 9 | `ZENE_GUI_PROOF_DIR=<wt>/tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19 ./DevicePanelTest theInsertTestSignalFormReadsWithoutImplementationDetail` | 0 | `Totals: 3 passed, 0 failed`; `window.screenshot` returned `ok=false` so the case used the form's own `grab()` fallback; the PNG was regenerated byte-identical (`sha256 53d2ab3d...c92b92`) (`<L>/27-test-green-case-and-shot.log`) |
+| 10 | `cd <wt>/build/tests && ctest -R '^(DevicePanelTest\|CommandFormTest\|ControlRegistryTest\|SampleEditorDocsTest\|TrackHeaderOwnedDialogTest\|CommandPaletteTest\|ControlCommandsSnapshot\|InstrumentSetupUiTest\|InspectorChannelRoutingTest)$' --output-on-failure` | 0 | 9/9 passed (`<L>/28-test-family.log`) |
+| 11 | `FEATURE_CHECK_LOG_DIR=<L>/feature-check-r3 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | 0 | 8 PASS: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity (no new item), file-length (no new item); `RESULT: PASS` (`<L>/29-gates.log`) |
+| 12 | `bash tests/evidence-gate.sh` | 0 | `15788 file(s) scanned, 0 refused`, 7 exemptions (unchanged); only the allowed `.png` is committed under `tests/evidence/gui-1202-...`; no log evidence committed (`<L>/31-evidence-gate.log`) |
+| 13 | `bash tests/run-all-gates.sh --no-mutation` | **1** | **environment-guard failure, not a code failure**: gate 1 `build FAILED (exit 97) — bunny-guard: build a named target: cmake --build build --target <zene|SomeTest> (full builds are the parent's job)`; gate 11 standalone evidence part passes (`15788 scanned, 0 refused`) but its self-test 9 fails; gate 13 refuses `git config`/`git submodule add`; gate 14 cannot create its scratch worktree; gate 15 refuses `git config`/`git add -A`; gates 3, 4, 6, 7, 9, 10, 12 PASS; gates 2 and 5 SKIP by invocation (`<L>/30-all-gates.log`) |
+| 14 | `sha256sum <wt>/tests/evidence/gui-1202-session-c-sample-track-insert-test-signa-4a2f1a27cf19/insert-test-signal-form.png` | 0 | `53d2ab3d1fcf508d086078f185e7d33139f32296e5b094e0807c75fbccb92b92`; opened this session and checked it shows the new copy, `Insert Test Signal...`, `Undo`, `sample.edit_range`, and no `::` or document path |
 
 ## Evidence from the source branch (hashes only; logs not committed here)
 
@@ -103,9 +109,10 @@ result shape, reversibility row, journal checkpoint or undo step changed.
 
 ## Self-check (answers to submit_check's ASK items)
 
-- **Regression test FAILS reverted and PASSES restored.** Rows 1-10 above: `git apply -R` EXIT=0, rebuild
-  EXIT=0, `ctest -R '^DevicePanelTest$'` **EXIT=8** and the single case **EXIT=1** with the old description;
-  `git apply` EXIT=0, rebuild EXIT=0, same ctest **EXIT=0**, same case **EXIT=0** (`Totals: 3 passed`).
+- **Regression test FAILS reverted and PASSES restored.** Rows 1-10 above: `git apply --check -R` EXIT=0,
+  `git apply -R` EXIT=0, rebuild EXIT=0, `ctest -R '^DevicePanelTest$'` **EXIT=8** and the single case
+  **EXIT=1** with the old description; `git apply` EXIT=0, rebuild EXIT=0, same ctest **EXIT=0**, same case
+  **EXIT=0** (`Totals: 3 passed`).
 - **Deterministic.** No clock, sleep, timer, thread or event-loop wait in the new case. The seam is the real
   `QAction` the shipped menu carries; `entry->trigger()` runs `CommandRun` synchronously, constructing and
   showing the `CommandForm` inside the call. The screenshot path is behind `ZENE_GUI_PROOF_DIR` and is not an
@@ -138,9 +145,4 @@ result shape, reversibility row, journal checkpoint or undo step changed.
   different entry point, not fixed here.
 - `src/core/ControlReversibilityTableSample.cpp:52` still says "Track::createClip - it never overwrites a
   source an existing clip plays ..." in `control.transactions`/undo history text; not on this form.
-- `bash tests/run-all-gates.sh --no-mutation` was also attempted this session (EXIT=1): in this bunny lane
-  Gate 1's full build is refused by the harness guard (`build a named target: cmake --build build --target
-  <zene|SomeTest>`), and Gates 11 self-test, 13, 14 and 15 use nested git setup (`git config`, `git add -A`,
-  `git submodule add`, scratch worktree) that the lane guard refuses; those are environment limitations, not
-  code failures. The required `feature_check.py` gates (8/8 PASS) and standalone `tests/evidence-gate.sh`
-  (0 refused) pass.
+- `bash tests/run-all-gates.sh --no-mutation` was attempted again after the freshen merge (row 13, `<L>/30-all-gates.log`, EXIT=1): in this bunny lane Gate 1's full build is refused by the harness guard (`build FAILED (exit 97) — bunny-guard: build a named target: cmake --build build --target <zene|SomeTest>`), Gate 11's own evidence scan passes (`15788 file(s) scanned, 0 refused`, 7 unchanged exemptions) while its self-test 9 fails, and Gates 13, 14 and 15 use nested git setup (`git config`, `git add -A`, `git submodule add`, scratch worktree) that the lane guard refuses; those are environment limitations, not code failures. The required `feature_check.py` gates (8/8 PASS, row 11) and standalone `tests/evidence-gate.sh` (0 refused, row 12) pass.
