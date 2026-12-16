@@ -257,6 +257,47 @@ private slots:
 		engine->setMemoryBudget(ScriptEngine::DefaultMemoryBudgetBytes);
 	}
 
+	//! Port of new-p15-187: the budget check computed `live + (nsize - held)` and
+	//! compared that sum against the budget. The sum is unsigned, so a near-max
+	//! live count plus an admitted request wrapped it below the budget, the check
+	//! passed and the system allocator was handed an allocation the budget exists
+	//! to refuse; the live accounting update wrapped the same way. The existing
+	//! MaxObjectSize guard already refuses requests above PTRDIFF_MAX, so the wrap
+	//! is driven through the state's live count with a request below that limit,
+	//! and through the uncapped state whose counter the same update saturates.
+	void aLiveCountNearMaxDoesNotWrapPastTheBudget()
+	{
+		// Control: a request that fits is still admitted, so the assertions
+		// below are about the wrap and not about refusing everything.
+		ScriptMemoryState fits;
+		fits.budget = OneMiB;
+		void* const block = ScriptMemoryState::allocate(&fits, nullptr, 0, 4096);
+		QVERIFY2(block != nullptr, "a 4 KiB request under a 1 MiB budget was refused");
+		QCOMPARE(fits.live, quint64(4096));
+		QCOMPARE(fits.refused, quint64(0));
+		ScriptMemoryState::allocate(&fits, block, 4096, 0);
+
+		// Budgeted: near UINT64_MAX live plus 1024 wraps to 512, under 1 MiB.
+		ScriptMemoryState state;
+		state.budget = OneMiB;
+		const quint64 nearMax = std::numeric_limits<quint64>::max() - 511;
+		state.live = nearMax;
+		void* const wrapped = ScriptMemoryState::allocate(&state, nullptr, 0, 1024);
+		QVERIFY2(wrapped == nullptr, "the wrapping request returned a block");
+		QCOMPARE(state.refused, quint64(1));
+		QCOMPARE(state.failed, quint64(0));
+		QCOMPARE(state.live, nearMax);
+
+		// Uncapped (budget == 0): the accounting update must saturate instead of
+		// wrapping live back to a small number and reopening the budget.
+		ScriptMemoryState uncapped;
+		uncapped.live = nearMax;
+		void* const grown = ScriptMemoryState::allocate(&uncapped, nullptr, 0, 1024);
+		QVERIFY2(grown != nullptr, "an uncapped 1 KiB request was refused");
+		QCOMPARE(uncapped.live, std::numeric_limits<quint64>::max());
+		ScriptMemoryState::allocate(&uncapped, grown, 1024, 0);
+	}
+
 	//! A budget refusal and a system allocation failure reach the run as the
 	//! SAME LUA_ERRMEM with different causes, and only one of them is fixed by
 	//! raising the budget. The allocator counted both as `refused` and every

@@ -136,7 +136,7 @@ private:
 			return nullptr;
 		}
 
-		if (nsize > held && memory.budget != 0 && memory.live + (nsize - held) > memory.budget)
+		if (nsize > held && exceedsBudget(memory, held, nsize))
 		{
 			// Refused. The block Lua already holds stays valid and stays
 			// counted, so the failure leaves the state consistent for the
@@ -156,12 +156,46 @@ private:
 			++memory.failed;
 			return nullptr;
 		}
-		memory.live = memory.live - held + nsize;
+		memory.live = grownLive(memory.live, held, nsize);
 		if (memory.live > memory.peak)
 		{
 			memory.peak = memory.live;
 		}
 		return block;
+	}
+
+	//! Whether growing a block from \a held to \a nsize bytes would cross the
+	//! budget (requires \a nsize > \a held, as resizeBlock() checks). The
+	//! growth is compared against what is LEFT of the budget, never added to
+	//! \a live first: `live + growth` wraps for a near-UINT64_MAX live count,
+	//! and a wrapped sum can fall below the budget and hand an oversized
+	//! allocation to the system allocator. A disabled budget refuses nothing;
+	//! a state already over a lowered budget refuses any growth, because there
+	//! is nothing left to grow into.
+	static bool exceedsBudget(const ScriptMemoryState& memory, std::size_t held,
+			std::size_t nsize)
+	{
+		if (memory.budget == 0)
+		{
+			return false;
+		}
+		if (memory.live > memory.budget)
+		{
+			return true;
+		}
+		return nsize - held > memory.budget - memory.live;
+	}
+
+	//! The live count after \a held grows to \a nsize, saturated instead of
+	//! wrapped: an allocation that pushed the count past the largest quint64
+	//! must not wrap back to a small number and reopen the budget. With the
+	//! budget enabled exceedsBudget() makes that unreachable; `budget == 0`
+	//! disables the cap (C++ only), so the arithmetic is guarded.
+	static quint64 grownLive(quint64 live, std::size_t held, std::size_t nsize)
+	{
+		const quint64 base = live > held ? live - held : 0;
+		const quint64 room = std::numeric_limits<quint64>::max() - base;
+		return nsize > room ? std::numeric_limits<quint64>::max() : base + nsize;
 	}
 
 public:
