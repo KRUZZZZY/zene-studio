@@ -152,14 +152,22 @@ Commands and EXIT codes (logs in the run log folder
 - **Sibling commands in the command files changed:** the diff touches
   `src/core/ControlCommandsTransport.cpp` and
   `src/core/ControlReversibilityTableLive.cpp`; only the
-  `transport.set_tempo` handler and its contract row changed. All other
-  transport/track commands in that file and every other row in the live
-  reversibility table are unaffected: no other handler, mechanism, checkpoint or
-  row was edited, and the full `ReversibilityUndoTest` and
+  `transport.set_tempo` handler and its contract row changed. The sibling
+  commands named by `submit_check.py` — `automation.add_point`,
+  `automation.add_trim`, `automation.clear`, `automation.draw_shape`,
+  `automation.editor_mode`, `automation.get_state`, `automation.lane_add`,
+  `automation.lanes_set_collapsed`, `automation.last_touched`,
+  `automation.latency_compensation`, `automation.mode_set`,
+  `automation.move_point`, `automation.ramp_get`, `automation.ramp_set`,
+  `automation.record_mode_set` — are not affected: their handlers are not in
+  `ControlCommandsTransport.cpp`, their `ControlReversibilityTableLive.cpp`
+  rows were not edited, and no automation checkpoint, mechanism or table entry
+  was modified. The full `ReversibilityUndoTest` and
   `ReversibilityContractTest` families passed (test-9-family-final.log EXIT=0).
   The `transport.seek` and tempo-map siblings already use action checkpoints;
-  the automation command rows in `ControlReversibilityTableLive.cpp` are
-  unchanged and their tests behaved as before in the family run.
+  the other transport/track commands in the changed command file
+  (`transport.play`/`record`/`stop` make no undo claim, `transport.get_state`,
+  `track.list`, `track.get_state` are reads) are consistent and unchanged.
 
 ## Other findings
 
