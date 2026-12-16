@@ -112,12 +112,18 @@ PhaseLockOutput PhaseLock::relock(const PhaseLockInput& in, double target)
 	// The phase-aligned position nearest the play head: a seek lands within
 	// half a quantum of where it was asked to, on the session's grid.
 	m_offset += in.quantum * std::round((in.zeneBeat - target) / in.quantum);
-	double aligned = in.linkBeat + m_offset;
+	const double aligned = in.linkBeat + m_offset;
 	if (aligned < 0.0)
 	{
-		const double quanta = std::ceil(-aligned / in.quantum);
-		m_offset += quanta * in.quantum;
-		aligned += quanta * in.quantum;
+		// The start of the timeline: the nearest aligned position is before beat
+		// 0, where the play head cannot go (playHeadForBeat clamps there).
+		// Jumping to the next aligned position would move almost a whole
+		// quantum, so count in at the play head instead - hold until the
+		// session's phase reaches it (at most half a quantum), then lock. A
+		// re-lock never moves the play head farther than half a quantum.
+		m_locked = false;
+		m_holdAt = in.zeneBeat;
+		return PhaseLockOutput{PhaseAction::Hold, aligned, aligned - in.zeneBeat, 0.0};
 	}
 	return PhaseLockOutput{PhaseAction::Jump, aligned, target - in.zeneBeat, aligned - in.zeneBeat};
 }

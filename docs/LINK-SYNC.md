@@ -454,7 +454,12 @@ and the block is byte-identical. Engaged, a period does exactly this:
    * an error above **1/8 beat** (a seek, an xrun) re-locks to the phase-aligned
      position nearest the play head and jumps there (`Timeline::setTicks`, the
      call the loop wrap already makes on this thread). Sync switched on while the
-     song plays re-locks the same way, without a count-in.
+     song plays re-locks the same way, without a count-in - except at the start of
+     the timeline: when the nearest aligned position is before beat 0, where the
+     play head cannot go, the lock counts in at the play head instead (it holds
+     for at most half a quantum until the session's phase arrives) rather than
+     jumping forward to the next aligned position, which can be almost a whole
+     quantum away.
 
 **Measured**: `LinkPhaseLockTest::theFollowerPeriodDoesNotAllocate` runs 64
 periods of `followLinkSession()` - with a posted tempo, a start edge, a lock and a
