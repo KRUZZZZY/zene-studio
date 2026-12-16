@@ -3608,6 +3608,8 @@ tests/src/gui/NoteMelodyTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
 tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/plugins/CarlaMidiHandoffOrderTest.cpp
+tests/src/plugins/CConstTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-390-port.md
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
 tests/src/plugins/CarlaRenderBuffersTest.cpp
