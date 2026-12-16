@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -71,6 +72,31 @@ bool isOurEnvelope(const QJsonObject& object)
 			== QString::fromLatin1(link::SyncModelName);
 }
 
+/*! Who declared the tempo, and in what order: the id and the revision, read
+ *  together because they are the two fields the session's identity and its
+ *  revision order are built from.
+ *
+ *  The revision is a quint32 and travels as a JSON number. It used to be
+ *  written through a signed `int`: the first revision past 2^31-1 went out as a
+ *  negative number and every reader clamped it to zero, so the instance that had
+ *  just declared believed it held the newest revision in the session while every
+ *  peer read the OLDEST. A JSON number is exact below 2^53, so the whole quint32
+ *  travels. A value this model cannot order - negative, fractional, or past the
+ *  type - makes the announcement UNUSABLE rather than clamped, because zero is a
+ *  real revision and an older one than the sender meant. A missing field is the
+ *  model's default, revision 0. */
+bool readIdAndRevision(const QJsonObject& object, LinkPeerPacket* packet)
+{
+	packet->id = object.value(QStringLiteral("id")).toString();
+	const QJsonValue value = object.value(QStringLiteral("revision"));
+	const double revision = value.isUndefined() ? 0.0 : value.toDouble(-1.0);
+	const bool revisionIsUsable = revision >= 0.0
+		&& revision <= static_cast<double>(std::numeric_limits<quint32>::max())
+		&& std::trunc(revision) == revision;
+	packet->revision = revisionIsUsable ? static_cast<quint32>(revision) : 0;
+	return !packet->id.isEmpty() && revisionIsUsable;
+}
+
 /*! The payload, or false when it could not have been produced by this model.
  *  A missing id, a tempo outside [MinSessionTempo, MaxSessionTempo], a send
  *  time that is not a positive integer in the signed clock range, a beat that
@@ -82,10 +108,8 @@ bool readPacketFields(const QJsonObject& object, LinkPeerPacket* packet)
 {
 	LinkPeerPacket parsed;
 	parsed.model = QString::fromLatin1(link::SyncModelName);
-	parsed.id = object.value(QStringLiteral("id")).toString();
 	parsed.name = object.value(QStringLiteral("name")).toString();
-	parsed.revision = static_cast<quint32>(
-		std::max(0, object.value(QStringLiteral("revision")).toInt(0)));
+	const bool identityIsReadable = readIdAndRevision(object, &parsed);
 	parsed.revisionOwner = object.value(QStringLiteral("revision_owner")).toString();
 	parsed.tempo = object.value(QStringLiteral("tempo")).toDouble(0.0);
 	parsed.beat = object.value(QStringLiteral("beat")).toDouble(0.0);
@@ -97,7 +121,7 @@ bool readPacketFields(const QJsonObject& object, LinkPeerPacket* packet)
 	parsed.playing = object.value(QStringLiteral("playing")).toBool();
 	constexpr double SignedSentUsLimit = 9223372036854775808.0;
 	// 2^63 is the first value qint64 cannot hold.
-	const bool usable = !parsed.id.isEmpty()
+	const bool usable = identityIsReadable
 		&& parsed.tempo >= link::MinSessionTempo && parsed.tempo <= link::MaxSessionTempo
 		&& sentUs > 0.0 && sentUs < SignedSentUsLimit && std::trunc(sentUs) == sentUs
 		&& std::isfinite(parsed.beat)
@@ -120,7 +144,10 @@ QByteArray LinkSyncEngine::encodePacket(const LinkPeerPacket& packet)
 	object.insert(QStringLiteral("model"), packet.model);
 	object.insert(QStringLiteral("id"), packet.id);
 	object.insert(QStringLiteral("name"), packet.name);
-	object.insert(QStringLiteral("revision"), static_cast<int>(packet.revision));
+	// A quint32 as a JSON number: exact (below 2^53) and, below 2^31, the same
+	// bytes the signed `int` field always wrote - so an old peer still reads it.
+	// See readIdAndRevision for the range this field carries.
+	object.insert(QStringLiteral("revision"), static_cast<double>(packet.revision));
 	object.insert(QStringLiteral("revision_owner"), packet.revisionOwner);
 	object.insert(QStringLiteral("tempo"), packet.tempo);
 	object.insert(QStringLiteral("beat"), packet.beat);
