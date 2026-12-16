@@ -225,6 +225,7 @@ private slots:
 	void aChordOfMixedLengthsBecomesVoices();
 	void aHeldNoteKeepsItsLengthWhenTheChordUnderItChanges();
 	void aScoreRefusesTicksTooLargeToSnap();
+	void aScoreRefusesATimeSignatureTooLargeForTheBarLength();
 	//! The 64th grid rounds the same way on both sides of zero: a note before the clip's tick 0 used to be rounded
 	//! toward zero, off its own grid line, and drawn inside the score's first bar.
 	void aNegativeNoteKeepsItsOwnGridLine();
