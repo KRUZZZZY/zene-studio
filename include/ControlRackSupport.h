@@ -57,6 +57,16 @@ LMMS_EXPORT Rack* resolveRack(const QString& id, ControlResult* error);
 //! The channel the same id names, for the callers that need both.
 LMMS_EXPORT MixerChannel* resolveRackChannel(const QString& id, ControlResult* error);
 
+/*! The 'chain' of rack.* args as an int, and ONLY when the wire value is
+ *  exactly one. QJsonValue::toInt() answers its DEFAULT - 0 - for a fractional,
+ *  a string, a missing key or a number outside the int range, and 0 is a real
+ *  chain of every rack, so a plain toInt() turns an oversized index into a
+ *  silent edit on chain 0. One definition for the whole group: the commands
+ *  that take a numeric chain all read it here rather than narrowing a double
+ *  the handler never checked. false means "refuse it", never "use 0".
+ */
+LMMS_EXPORT bool chainArg(const QJsonObject& args, int& index);
+
 //! One macro as rack.get_state and the macro commands report it.
 LMMS_EXPORT QJsonObject macroJson(const RackMacro& macro, int index);
 //! One zone as rack.get_state and the zone commands report it.
