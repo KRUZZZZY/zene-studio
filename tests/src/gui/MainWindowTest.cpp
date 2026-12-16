@@ -28,6 +28,8 @@
 
 #include <QtTest>
 
+#include <limits>
+
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
@@ -571,6 +573,80 @@ private slots:
 	void clickingTheAutomationTabOpensTheAutomation() { clickBottomTab(QStringLiteral("automation"), QStringLiteral("automation")); }
 	void clickingThePatternEditorTabOpensThePatternEditor() { clickBottomTab(QStringLiteral("pattern"), QStringLiteral("pattern")); }
 
+	//! new-p16-102-port: the configured saveinterval is minutes in a text config, read as int
+	//! and multiplied by 60*1000 in the autoSaveTimerReset() default argument. Past 35791
+	//! minutes that product overflows int and wraps (negative, or a small positive) before the
+	//! short-time guard ever sees it, so a huge configured interval arms the timer at the
+	//! wrong period instead of the default. Clamping to the largest interval QTimer holds
+	//! keeps a large-but-legitimate interval (and every ordinary one) exactly as configured.
+	//! The timer's interval() is the observable seam; no waiting is involved.
+	void autoSaveTimerResetClampsALargeConfiguredInterval()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY(window != nullptr);
+		const auto restoreConfig = qScopeGuard([] {
+			ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("saveinterval"));
+			windowTimerRestore();
+		});
+		Q_UNUSED(restoreConfig);
+
+		const int maxExactMinutes = std::numeric_limits<int>::max() / (60 * 1000);
+		QCOMPARE(maxExactMinutes, 35791);
+
+		const auto intervalForMinutes = [window](const QString& minutes) {
+			ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("saveinterval"), minutes);
+			window->autoSaveTimerReset();
+			return window->getAutoSaveTimerInterval();
+		};
+		const auto expectIntervalForMinutes = [&intervalForMinutes](const QString& minutes, int expected) {
+			QCOMPARE(intervalForMinutes(minutes), expected);
+		};
+
+		// Normal path: an ordinary configured interval is honoured exactly.
+		expectIntervalForMinutes(QStringLiteral("5"), 5 * 60 * 1000);
+		// Boundary: the largest minutes value whose millisecond product fits int.
+		expectIntervalForMinutes(QStringLiteral("35791"), 35791 * 60 * 1000);
+		// Overflow: one past the boundary used to wrap negative and fall to the default.
+		expectIntervalForMinutes(QStringLiteral("35792"), std::numeric_limits<int>::max());
+		// Large value: still positive after wrapping, but nowhere near the configured period.
+		expectIntervalForMinutes(QStringLiteral("100000"), std::numeric_limits<int>::max());
+		// Extreme value: wraps to -60000 in int arithmetic.
+		expectIntervalForMinutes(QStringLiteral("2000000000"), std::numeric_limits<int>::max());
+	}
+
+	//! A missing or out-of-range saveinterval keeps its existing fallback to the default, and
+	//! an explicit millisecond argument is untouched by the minutes clamp.
+	void autoSaveTimerResetKeepsFallbacksAndExplicitIntervals()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY(window != nullptr);
+		const auto restoreConfig = qScopeGuard([] {
+			ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("saveinterval"));
+			windowTimerRestore();
+		});
+		Q_UNUSED(restoreConfig);
+
+		ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("saveinterval"));
+		window->autoSaveTimerReset();
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("saveinterval"), QStringLiteral("0"));
+		window->autoSaveTimerReset();
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("saveinterval"), QStringLiteral("-5"));
+		window->autoSaveTimerReset();
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		// Explicit milliseconds below the short-time floor still fall back, as before.
+		window->autoSaveTimerReset(5000);
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		// Explicit milliseconds at the clamp are honoured exactly.
+		window->autoSaveTimerReset(std::numeric_limits<int>::max());
+		QCOMPARE(window->getAutoSaveTimerInterval(), std::numeric_limits<int>::max());
+	}
+
 private:
 	//! The header button that dispatches @a command: the shell declares it on `controlCommand`.
 	static QToolButton* headerButton(const QString& command)
@@ -730,6 +806,13 @@ private:
 	}
 
 	QTemporaryDir m_home;
+	// Re-arms the window's timer with the config as the test found it (the real startup default
+	// in the test home), so the next test does not inherit a clamped interval.
+	static void windowTimerRestore()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		if (window != nullptr) { window->autoSaveTimerReset(); }
+	}
 };
 
 QTEST_MAIN(MainWindowTest)
