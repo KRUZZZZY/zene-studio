@@ -458,13 +458,14 @@ private:
 	// render owner scope is entered, so this path may not wait for the engine's model lock, and it
 	// may not reach through a note pointer the render thread can retire).
 	bool trackMpeInputEvent( const MidiEvent& event );
-	//! 0.5.0 Q050-039: the release velocity an MPE note-off carried, converted to the note's own
-	//! volume scale (Note::releaseVelocityFromMidi), or -1 when the event carries none. Pure: it
+	//! 0.5.0 Q050-039: the release velocity a note-off carried (MPE or standard MIDI,
+	//! new-p16-87), converted to the note's own volume scale
+	//! (Note::releaseVelocityFromMidi), or -1 when the event carries none. Pure: it
 	//! touches no note. The caller stores it on the note it resolves under the engine guard
-	//! (processInEvent's MidiNoteOff branch).
-	int captureMpeReleaseVelocity( const MidiEvent& event );
+	//! (processInEvent's MidiNoteOff branch), gated on that note's channel matching.
+	int captureReleaseVelocity( const MidiEvent& event );
 	//! processInEvent's note-off: resolves the live note on the event's key under the engine guard,
-	//! stores the MPE release velocity on it, releases it and drops the track's reference.
+	//! stores the release velocity on it, releases it and drops the track's reference.
 	void releaseLiveNote( const MidiEvent& event, f_cnt_t offset );
 	//! Cluster 3192: publishes channel @a channel's current expression for the render thread - one
 	//! atomic store, any thread, no lock and no note pointer.
