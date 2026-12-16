@@ -47,6 +47,7 @@
 
 #if defined(Q_OS_UNIX)
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -188,18 +189,70 @@ void ControlServer::Client::retire() const
 	if (notifier) { notifier->setEnabled(false); notifier->deleteLater(); }
 }
 
+bool ControlServer::hangupCandidate(int fd) const
+{
+#if !defined(Q_OS_UNIX)
+	Q_UNUSED(fd);
+	return false;
+#else
+	struct pollfd pfd {};
+	pfd.fd = fd;
+	pfd.events = POLLHUP | POLLERR;
+	int polled;
+	do { polled = ::poll(&pfd, 1, 0); } while (polled < 0 && errno == EINTR);
+	if (polled > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) { return true; }
+	// EOF-with-no-data portability (the pre-round-3 probe): peek 0 or a fatal
+	// error means the peer is gone; EAGAIN means nothing (yet) to read.
+	char byte = 0;
+	const ssize_t n = ::recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+	return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
+#endif
+}
+
+void ControlServer::processHungUpClient(int fd)
+{
+#if !defined(Q_OS_UNIX)
+	Q_UNUSED(fd);
+#else
+	// Loop while each pass makes progress: consumes queued bytes (buffer
+	// grows past the snapshot, or a draining chunk is eaten) or transitions
+	// normal->draining exactly once. A pass that does none of these ends the
+	// reap for this fd; a closed peer's queue is finite, so this terminates.
+	for (;;)
+	{
+		const auto it = m_clients.find(fd);
+		if (it == m_clients.end()) { return; }
+		const qsizetype bufferedBefore = it->buffer.size();
+		const bool drainingBefore = it->draining;
+		onClientReadable(fd);
+		const auto after = m_clients.find(fd);
+		if (after == m_clients.end()) { return; }
+		if (after->buffer.size() <= bufferedBefore && after->draining == drainingBefore) { return; }
+	}
+#endif
+}
+
 void ControlServer::reapHungUpClients()
 {
 #if defined(Q_OS_UNIX)
-	QList<int> closed;
-	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it)
+	// new-p20-38: a 1-byte MSG_PEEK cannot tell a hung-up peer from a live one
+	// that sent something (queued data is delivered before EOF), and feeding
+	// every client through the readable handler refreshes live idle peers'
+	// deadlines (and dispatches their queued lines) on a stranger's
+	// connection attempt. Detect first (hangupCandidate), read only
+	// candidates (processHungUpClient): complete queued lines still dispatch
+	// before the drop exactly as on the normal path, draining and over-cap
+	// tails are fully reaped within this accept activation, and live peers
+	// are never read, dispatched, or deadline-refreshed here. Snapshot the
+	// fd list: the reads can erase from m_clients.
+	QList<int> fds;
+	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it) { fds.append(it.key()); }
+	for (const int fd : fds)
 	{
-		char byte = 0;
-		const ssize_t n = ::recv(it.key(), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-		// 0: an orderly shutdown; an error other than "nothing to read yet" (or a signal): a reset peer.
-		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) { closed.append(it.key()); }
+		if (!m_clients.contains(fd)) { continue; }
+		if (!hangupCandidate(fd)) { continue; }
+		processHungUpClient(fd);
 	}
-	for (const int fd : closed) { dropClient(fd); }
 #endif
 }
 
