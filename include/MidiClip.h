@@ -89,6 +89,11 @@ public:
 	const MidiClipControllers& controllers() const { return m_controllers; }
 	//! Replace one lane's points (none removes it), with the instrument track locked.
 	void setControllerPoints(ControllerKind kind, int controller, std::vector<ControllerPoint> points);
+	//! Sync every controller lane to \a controllers, with the instrument track locked. This is
+	//! the write path the link mirror uses for a member; it does not itself mirror. A lane whose
+	//! points did not change keeps its audio-thread send cache (MidiClipControllers::syncFrom);
+	//! a changed or new lane starts with no sent value, so playback resends it.
+	void replaceControllerLanes(const MidiClipControllers& controllers);
 
 	Note * addStepNote( int step );
 	void setStep( int step, bool enabled );

@@ -558,6 +558,18 @@ void MidiClip::setControllerPoints(ControllerKind kind, int controller, std::vec
 	m_controllers.setPoints(kind, controller, std::move(points));
 	instrumentTrack()->unlock();
 	emit dataChanged();
+	// The lanes are shared content, like the notes notesChanged() mirrors: a lane
+	// edit on one member must reach the group. Mirroring is a no-op while a mirror
+	// is in flight or suspended (a load pass, a trim/split building a clone).
+	if (linkId() > 0) { ClipLinks::mirrorContent(this); }
+}
+
+void MidiClip::replaceControllerLanes(const MidiClipControllers& controllers)
+{
+	instrumentTrack()->lock();
+	m_controllers.syncFrom(controllers);
+	instrumentTrack()->unlock();
+	emit dataChanged();
 }
 
 

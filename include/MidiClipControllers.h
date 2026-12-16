@@ -108,6 +108,12 @@ public:
 	const ControllerLane* lane(ControllerKind kind, int controller) const;
 	//! Replace one lane's points (sorted and made unique per tick here); no points removes the lane.
 	void setPoints(ControllerKind kind, int controller, std::vector<ControllerPoint> points);
+	/*! Make this lane set \a other (in its order), lane by lane: a lane whose points are
+	 *  unchanged keeps its object - moved, so its audio-thread send cache survives - while a
+	 *  changed or new lane is copied (a copy resets that cache, so playback resends it) and a
+	 *  lane \a other lacks is dropped. Cluster 5138 round 2: a wholesale copy reset every
+	 *  lane's cache on every mirror, resending unchanged values (program changes included). */
+	void syncFrom(const MidiClipControllers& other);
 	void clear() { m_lanes.clear(); }
 
 	void save(QDomDocument& doc, QDomElement& clipElement) const;

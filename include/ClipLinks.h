@@ -47,9 +47,10 @@ class MidiClip;
  *    Clip::loadClipEdits) beside the take lane. There is no second registry in
  *    the project file and no pointer between clips, so a save carries the whole
  *    relation and a reload rebuilds every group from the clips themselves.
- *  - The shared fields are the note list, name and colour. Note edits mirror
- *    through mirrorContent(); name and colour setters mirror through
- *    mirrorPresentation(). Placement and playback windows remain per-instance.
+ *  - The shared fields are the note list, the controller lanes, name and
+ *    colour. Note and lane edits mirror through mirrorContent(); name and
+ *    colour setters mirror through mirrorPresentation(). Placement and
+ *    playback windows remain per-instance.
  *  - The alternative - one NoteVector aliased by N clips through a shared
  *    pointer - buys instant sharing at the cost of a load-order re-linking step
  *    (the very step a save/reload round trip has to prove), of a lifetime rule
@@ -62,8 +63,9 @@ class MidiClip;
  *    clip.link_remove or clip.link_make_unique is its own operation, never a
  *    side effect of an edit.
  *
- *  WHAT THE GROUP SHARES is its note list, name and colour. Each member keeps
- *  its own start, length, loop window, fades, gain, mute and take lane. Trims,
+ *  WHAT THE GROUP SHARES is its note list, its controller lanes, name and
+ *  colour. Each member keeps its own start, length, loop window, fades, gain,
+ *  mute and take lane. Trims,
  *  resizes and splits edit only the selected instance; a split's right piece
  *  stays linked and shows the same content through its own window.
  */
@@ -92,11 +94,18 @@ LMMS_EXPORT int allocateGroupId();
  *  so a hand-edited project file cannot crash a read. */
 LMMS_EXPORT QVector<MidiClip*> contentMembersOf(const Clip* clip);
 
-//! The content fingerprint of \p clip: its note list serialised, so two members
-//! compare equal exactly when they carry the same notes (every field a change
-//! can touch, through the same serialiser the project file uses). Empty string
-//! for a clip with no note list.
+//! The content fingerprint of \p clip: its note list and controller lanes
+//! serialised, so two members compare equal exactly when they carry the same
+//! shared content (every field a change can touch, through the same serialiser
+//! the project file uses). Empty string for a clip with no note list.
 LMMS_EXPORT QString contentFingerprint(Clip* clip);
+
+//! The note-list section of contentFingerprint() (the <note> elements only).
+LMMS_EXPORT QString notesFingerprint(Clip* clip);
+
+//! The controller-lane section of contentFingerprint() (the <controllers>
+//! element only; empty when the clip has no lanes).
+LMMS_EXPORT QString lanesFingerprint(Clip* clip);
 
 //! What mirrorContent() did.
 struct MirrorReport
