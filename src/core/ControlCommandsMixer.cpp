@@ -21,6 +21,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <memory>
+
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -285,21 +287,6 @@ void registerMixerCommands(ControlRegistry& registry)
 		cmd.handler = [](const QJsonObject&) {
 			Mixer* mixer = Engine::mixer();
 			const int before = static_cast<int>(mixer->numChannels());
-			// SPEC A16 deliverable 5: a created MixerChannel has no before-state.
-			// The mixer IS a JournallingObject, but restoring its checkpoint would
-			// destroy and recreate every channel, and a MixerView holds those
-			// pointers - the same GUI-safety reason the TrackContainer checkpoints
-			// are commented out upstream. So the inverse is the OPERATION: ONE
-			// action step deletes the channel it is about to create. A fresh
-			// channel carries only defaults, so removal restores the mixer.
-			control::addUndoStep(
-				[mixer, before]() {
-					if (static_cast<int>(mixer->numChannels()) > before)
-					{
-						mixer->deleteChannel(static_cast<int>(mixer->numChannels()) - 1);
-					}
-				},
-				[mixer]() { mixer->createChannel(); });
 			const int index = mixer->createChannel();
 			// The new channel's PERSISTENT id (MixerChannel::id()), not its
 			// index: the inverse below names the channel this command created,
@@ -307,6 +294,38 @@ void registerMixerCommands(ControlRegistry& registry)
 			// once any earlier channel is removed. Read from the object, which
 			// is alive here - the recorded undo step runs later.
 			const QString channelIdText = control::channelIdOf(mixer->mixerChannel(index));
+			// SPEC A16 deliverable 5: a created MixerChannel has no before-state.
+			// The mixer IS a JournallingObject, but restoring its checkpoint would
+			// destroy and recreate every channel, and a MixerView holds those
+			// pointers - the same GUI-safety reason the TrackContainer checkpoints
+			// are commented out upstream. So the inverse is the OPERATION: ONE
+			// action step deletes the channel it created. It identifies that
+			// channel by the persistent id above, never by position or by a
+			// channel-count comparison (cluster 5709): a channel removed or
+			// added after this command, with no undo step of its own, returns
+			// the count to its pre-add value or moves a later channel into the
+			// last slot, and either would make a count-based step leave the
+			// created channel behind or delete the wrong one. A fresh channel
+			// carries only defaults, so removal restores the mixer. The redo
+			// builds a fresh channel under a NEW id, so the id the step tracks
+			// lives in a shared cell both halves update: a second undo after a
+			// redo removes the recreated channel, not the long-gone first one.
+			auto createdId = std::make_shared<QString>(channelIdText);
+			control::addUndoStep(
+				[mixer, createdId]() {
+					if (createdId->isEmpty()) { return; }
+					ControlResult error;
+					MixerChannel* created = resolveChannel(*createdId, &error);
+					if (created != nullptr)
+					{
+						mixer->deleteChannel(created->index());
+						createdId->clear();
+					}
+				},
+				[mixer, createdId]() {
+					const int newIndex = mixer->createChannel();
+					*createdId = control::channelIdOf(mixer->mixerChannel(newIndex));
+				});
 
 			QJsonObject result;
 			result.insert(QStringLiteral("channel"), channelIdText);
