@@ -604,7 +604,9 @@ private:
 	//! Declared in every build: classes that embed this one (RemotePlugin.h) are compiled both with and without
 	//! LMMS_TESTING, and a test-only member would move their layout apart and break the vtable thunks they share.
 	//! Only pendingStamp() touches it, and only in testing builds; the value stays zero in product builds.
-	[[maybe_unused]] mutable std::atomic<std::uint64_t> m_pendingSlotReads{0};
+	//! No [[maybe_unused]] here: GCC 11 (ubuntu-22.04) warns "'maybe_unused' attribute ignored" on a
+	//! data member and -Werror=attributes makes it an error; members draw no unused warning anyway.
+	mutable std::atomic<std::uint64_t> m_pendingSlotReads{0};
 	std::atomic<std::uint32_t> m_deferredFlags{0};
 	std::array<std::uint64_t, 16> m_deferredStamp{}; //!< consumer-private; never touched by producers
 };
