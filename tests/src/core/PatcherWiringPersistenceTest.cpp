@@ -13,7 +13,10 @@
  *     its derived wiring;
  *   * a wiring with an output and no edge is the AUTHORED bypass, not the
  *     derived wiring: the chain applies it, writes it as
- *     <patchwiring output="input"/> and restores it on load.
+ *     <patchwiring output="input"/> and restores it on load;
+ *   * a patch that becomes invalid when the effect list changes falls back
+ *     to exactly the derived wiring - no partial edge it connected before
+ *     the failing edge survives into the fallback graph.
  *
  * SETUP: the chains are built from a legacy test effect (no audio-ports model),
  * so the routing graph is live. Reloading goes through Effect::instantiate by
@@ -302,6 +305,127 @@ private slots:
 		QVERIFY2(loaded.patchWiring().equals(bypassWiring()), "the restored wiring differs from the authored one");
 		QVERIFY(!loaded.patchDropped());
 		QCOMPARE(loaded.routingGraph().outputNodeId(), loaded.patchNodeId(PatchRef::input()));
+	}
+
+	//! A patch that stops fitting after the effect list changes is dropped
+	//! and the chain falls back to its derived wiring. The fallback must be
+	//! EXACTLY that derivation: wireGraph() connects the patch's first edge
+	//! (input -> effect:1, a fan-in the derivation does not have) before the
+	//! edge to the removed effect:2 fails, and that partial edge must not
+	//! survive into the derived graph the fallback builds on top of it.
+	void failedPatchFallbackLeavesNoPartialFanInEdge()
+	{
+		EffectChain chain{nullptr};
+		chain.appendEffect(new WiringPersistenceEffect(&chain));
+		chain.appendEffect(new WiringPersistenceEffect(&chain));
+		auto* removed = new WiringPersistenceEffect(&chain);
+		chain.appendEffect(removed);
+
+		PatchWiring wiring;
+		wiring.addEdge(edge(PatchRef::input(), PatchRef::effect(1)));
+		wiring.addEdge(edge(PatchRef::effect(1), PatchRef::effect(2)));
+		wiring.setOutput(PatchRef::effect(2));
+
+		QString error;
+		QVERIFY2(chain.setPatchWiring(wiring, &error), qPrintable(error));
+		QVERIFY(chain.patchActive());
+
+		chain.removeEffect(removed);
+
+		QVERIFY2(chain.routesThroughGraph(), "the fallback chain fell off its graph");
+		QVERIFY(!chain.patchActive());
+		QVERIFY(chain.patchDropped());
+		const auto& connections = chain.routingGraph().connections();
+		QCOMPARE(connections.size(), std::size_t{2});
+		const int inputId = chain.patchNodeId(PatchRef::input());
+		const int effect0Id = chain.patchNodeId(PatchRef::effect(0));
+		const int effect1Id = chain.patchNodeId(PatchRef::effect(1));
+		QVERIFY(inputId >= 0 && effect0Id >= 0 && effect1Id >= 0);
+		QCOMPARE(connections.at(0).sourceNode, inputId);
+		QCOMPARE(connections.at(0).destNode, effect0Id);
+		QCOMPARE(connections.at(1).sourceNode, effect0Id);
+		QCOMPARE(connections.at(1).destNode, effect1Id);
+		QCOMPARE(chain.routingGraph().outputNodeId(), effect1Id);
+	}
+
+	//! The same partial-edge leak, with the early edge DUPLICATING a derived
+	//! edge: input -> effect:0 connects, effect:0 -> effect:2 then fails once
+	//! effect 2 is removed, and the fallback's own input -> effect:0 is a
+	//! repeated connection the graph refuses - so without clearing the
+	//! partial edge the derived fallback fails too and the chain is left
+	//! with no graph at all instead of its derivation.
+	void failedPatchFallbackLeavesNoPartialDuplicateEdge()
+	{
+		EffectChain chain{nullptr};
+		chain.appendEffect(new WiringPersistenceEffect(&chain));
+		chain.appendEffect(new WiringPersistenceEffect(&chain));
+		auto* removed = new WiringPersistenceEffect(&chain);
+		chain.appendEffect(removed);
+
+		PatchWiring wiring;
+		wiring.addEdge(edge(PatchRef::input(), PatchRef::effect(0)));
+		wiring.addEdge(edge(PatchRef::effect(0), PatchRef::effect(2)));
+		wiring.setOutput(PatchRef::effect(2));
+
+		QString error;
+		QVERIFY2(chain.setPatchWiring(wiring, &error), qPrintable(error));
+		QVERIFY(chain.patchActive());
+
+		chain.removeEffect(removed);
+
+		QVERIFY2(chain.routesThroughGraph(), "the fallback chain fell off its graph");
+		QVERIFY(!chain.patchActive());
+		QVERIFY(chain.patchDropped());
+		const auto& connections = chain.routingGraph().connections();
+		QCOMPARE(connections.size(), std::size_t{2});
+		const int inputId = chain.patchNodeId(PatchRef::input());
+		const int effect0Id = chain.patchNodeId(PatchRef::effect(0));
+		const int effect1Id = chain.patchNodeId(PatchRef::effect(1));
+		QVERIFY(inputId >= 0 && effect0Id >= 0 && effect1Id >= 0);
+		QCOMPARE(connections.at(0).sourceNode, inputId);
+		QCOMPARE(connections.at(0).destNode, effect0Id);
+		QCOMPARE(connections.at(1).sourceNode, effect0Id);
+		QCOMPARE(connections.at(1).destNode, effect1Id);
+		QCOMPARE(chain.routingGraph().outputNodeId(), effect1Id);
+	}
+
+	//! The output-node twin of the fan-in case: every edge still connects
+	//! after effect 2 is removed, but the wiring's output (effect:2) names
+	//! no node, so wireGraph() fails AFTER connecting input -> effect:1.
+	//! That edge must be rolled back too, or the derived fallback inherits
+	//! the same stray fan-in.
+	void failedPatchFallbackLeavesNoPartialEdgeWhenOutputFails()
+	{
+		EffectChain chain{nullptr};
+		chain.appendEffect(new WiringPersistenceEffect(&chain));
+		chain.appendEffect(new WiringPersistenceEffect(&chain));
+		auto* removed = new WiringPersistenceEffect(&chain);
+		chain.appendEffect(removed);
+
+		PatchWiring wiring;
+		wiring.addEdge(edge(PatchRef::input(), PatchRef::effect(1)));
+		wiring.setOutput(PatchRef::effect(2));
+
+		QString error;
+		QVERIFY2(chain.setPatchWiring(wiring, &error), qPrintable(error));
+		QVERIFY(chain.patchActive());
+
+		chain.removeEffect(removed);
+
+		QVERIFY2(chain.routesThroughGraph(), "the fallback chain fell off its graph");
+		QVERIFY(!chain.patchActive());
+		QVERIFY(chain.patchDropped());
+		const auto& connections = chain.routingGraph().connections();
+		QCOMPARE(connections.size(), std::size_t{2});
+		const int inputId = chain.patchNodeId(PatchRef::input());
+		const int effect0Id = chain.patchNodeId(PatchRef::effect(0));
+		const int effect1Id = chain.patchNodeId(PatchRef::effect(1));
+		QVERIFY(inputId >= 0 && effect0Id >= 0 && effect1Id >= 0);
+		QCOMPARE(connections.at(0).sourceNode, inputId);
+		QCOMPARE(connections.at(0).destNode, effect0Id);
+		QCOMPARE(connections.at(1).sourceNode, effect0Id);
+		QCOMPARE(connections.at(1).destNode, effect1Id);
+		QCOMPARE(chain.routingGraph().outputNodeId(), effect1Id);
 	}
 };
 
