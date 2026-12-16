@@ -180,7 +180,8 @@ AudioInputPath::Live AudioInputPath::live()
 	// A capture thread that stopped on an unrecoverable error delivers nothing
 	// more, so the device is not open any longer, whatever the last publish said
 	// (cluster 5489). The backend publishes its own text when it closes.
-	if (const int failure = shared.captureFailure.load(std::memory_order_acquire); failure != 0 && copy.open)
+	copy.captureFailed = shared.captureFailure.load(std::memory_order_acquire);
+	if (copy.captureFailed != 0 && copy.open)
 	{
 		copy.open = false;
 		copy.channels = 0;
@@ -191,7 +192,7 @@ AudioInputPath::Live AudioInputPath::live()
 		copy.right = 1;
 		copy.sampleFormat.clear();
 		copy.reason = QStringLiteral("the capture device failed (error %1); no frames are arriving")
-			.arg(failure);
+			.arg(copy.captureFailed);
 	}
 	return copy;
 }

@@ -862,6 +862,7 @@ tests/src/core/DrumSynthTestParts1.h
 tests/src/core/DspLoadProbeTest.cpp
 tests/src/core/HardwareIoTestParts1.h
 tests/src/core/HardwareIoTestParts2.h
+tests/src/core/HardwareIoTestParts3.h
 tests/src/core/InstrumentRoutingTestParts1.h
 tests/src/core/InstrumentRoutingTestParts2.h
 tests/src/core/LinkAudioStreamTestParts1.h

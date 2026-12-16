@@ -110,6 +110,11 @@ public:
 	{
 		bool captureCapable = false;   //!< does THIS backend implement capture at all
 		bool open = false;             //!< is the capture device open
+		//! The capture thread stopped on an unrecoverable error (cluster 5489) and
+		//! no publishOpen()/publishUnavailable()/publishClosed() has cleared it
+		//! since: it delivers no more frames, so a stereo-bus route must not read
+		//! as fed from frames that arrived before the failure (cluster new-p8-78).
+		int captureFailed = 0;         //!< the backend's error code; 0 while none
 		QString device;                //!< what was opened (or attempted)
 		QString reason;                //!< why it is not open; empty while it is
 		int channels = 0;              //!< channels the device actually granted
