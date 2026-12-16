@@ -518,6 +518,13 @@ auto InstrumentLayers::liveLayersFor(const MidiEvent& event, const TimePos& time
 auto InstrumentLayers::admitLiveNoteOn(int key, std::uint32_t layers, const MidiEvent& event,
 	const TimePos& time, f_cnt_t offset) -> std::uint32_t
 {
+	// cluster new-p10-183-port: a key the track's own instrument refuses - its First/Last note, or the keymap those
+	// bounds import, the same pair InstrumentTrack::processInEvent gates the instrument with - is not the rack's
+	// to play. The route is still admitted, empty: the per-key FIFO pairs every note-off with the oldest note-on
+	// of its key (liveLayersFor: "remember even an empty route so a later off cannot consume another note's
+	// zone"), so this note's own release takes its empty route and cannot stop a note accepted later at the
+	// same key.
+	if (key < m_owner->firstKey() || key > m_owner->lastKey()) { layers = 0; }
 	while (!rememberLiveLayers(key, layers))
 	{
 		const std::uint32_t stolen = takeOldestLiveLayers(key);
