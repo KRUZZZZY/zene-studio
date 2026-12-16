@@ -60,7 +60,12 @@ namespace lmms
  *  - True peak in dBTP: 4 x over-sampling with the published order-48, 4-phase
  *    FIR interpolation filter of BS.1770-4 Annex 2. The maximum is taken over
  *    the four interpolated phases and the un-interpolated samples, so the meter
- *    can never read below the peak-sample value.
+ *    can never read below the peak-sample value. The FIR is causal (its phases
+ *    for a sample span the twelve samples ending at it), so the interpolated
+ *    peaks that depend on the final samples are only computed once later
+ *    samples arrive: a finite stream must be flushed with flushTruePeak()
+ *    (zero padding past the end) before its true peak is read, or a peak that
+ *    exists only in the final interpolated samples is missed.
  *
  * Realtime safety (program rule, AGENTS.md): every buffer is fixed-size and
  * owned by the object. processBlock()/processPlanar() allocate nothing, lock
@@ -147,6 +152,27 @@ public:
 	 */
 	void processPlanar(const sample_t* const* channels, ch_cnt_t channelCount, f_cnt_t frameCount);
 
+	/*!
+	 * Finalizes the true-peak measurement of a finite stream: computes the
+	 * interpolated peaks that depend on samples past the last fed sample,
+	 * assuming zero padding (digital silence) beyond the end, and folds them
+	 * into the reported maximum. Twelve padding samples - the FIR's tap
+	 * count - flush every phase that still touches a real sample. Loudness
+	 * is untouched: no K-weighting state, sub-block or gating value changes.
+	 *
+	 * Call it once the stream has ended, before reading truePeakDbtp() /
+	 * read() for an offline render or file measurement. It is idempotent.
+	 * Feeding another real sample afterwards discards the flushed
+	 * contribution and continues the measurement from the real delay line
+	 * (the padding never enters it), so a tentative flush can never corrupt
+	 * a stream that turns out to continue. A live/streaming meter (fed
+	 * period by period with no end) must not flush per period: until the
+	 * next sample arrives the flushed value is the hypothetical
+	 * "the stream ended just now" peak. reset() clears the contribution.
+	 * Allocates nothing.
+	 */
+	void flushTruePeak();
+
 	//! Snapshot of all four values.
 	Reading read() const;
 	//! Gated integrated loudness (LUFS-I); MinusInfinity until a block passes the absolute gate.
@@ -155,7 +181,8 @@ public:
 	float momentaryLufs() const;
 	//! Short-term loudness (LUFS-S, last 3 s); MinusInfinity until 3 s have been fed.
 	float shortTermLufs() const;
-	//! Maximum true peak (dBTP) since reset(); MinusInfinity until a block was fed.
+	//! Maximum true peak (dBTP) since reset(), including a flushed tail (see
+	//! flushTruePeak()); MinusInfinity until a block was fed.
 	float truePeakDbtp() const;
 	/*! Loudness range (LRA, LU) as EBU Tech 3342 defines it: the 10th..95th
 	 *  percentile spread of the SHORT-TERM loudness values, after the absolute
@@ -216,6 +243,10 @@ private:
 		std::array<float, TruePeakTaps> line{};
 		int writeIndex = 0;
 		double peak = 0.0;
+		//! Peak of the flushed (zero-padded) tail, set by flushTruePeak() and
+		//! discarded by the next real sample; kept apart from \c peak so the
+		//! delay line itself is never polluted by the virtual padding.
+		double flushedPeak = 0.0;
 	};
 
 	struct GatingBin
@@ -233,6 +264,9 @@ private:
 	//! Counts a finished frame; closes the 100 ms sub-block when it is due.
 	void endOfFrame();
 	void updateTruePeak(ch_cnt_t channel, sample_t value);
+	//! Largest interpolated (or raw) magnitude at the sample just written to
+	//! \p line at \p writeIndex: the four FIR phases and the sample itself.
+	static double interpolatedPeak(const std::array<float, TruePeakTaps>& line, int writeIndex, sample_t value);
 	//! Closes a 100 ms sub-block: shifts the ring and adds a gating block.
 	void closeSubBlock();
 	//! Mean square of the window of the last \p blocks sub-blocks; negative when
