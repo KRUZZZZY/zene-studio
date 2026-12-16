@@ -89,6 +89,9 @@ set(LMMS_TESTS
 	# BE its source frame for frame, at 44.1 and 48 kHz, with no alignment.
 	src/core/AudioEngineNullRenderTest.cpp
 	src/core/AudioEngineProfilerTest.cpp
+	# Cluster new-p23-89: a stalled period's percent saturates instead of
+	# overflowing to infinity in DspLoadProbe and SynthesisLoad::fold.
+	src/core/DspLoadProbeTest.cpp
 	# The flanger delay buffer is allocated as an array, so both release sites
 	# must use array delete.
 	src/core/MonoDelayTest.cpp
