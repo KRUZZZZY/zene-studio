@@ -338,6 +338,7 @@ void HostedPlugin::unload()
 	impl.needsReprepare.store(false, std::memory_order_relaxed);
 	impl.latencyChangePending.store(false, std::memory_order_relaxed);
 	impl.callbackRequested.store(false, std::memory_order_relaxed);
+	impl.forgetShownSize();  // cluster 5540: no queued resize, no shown size
 	impl.rescanFlags.store(0, std::memory_order_relaxed);
 	impl.flushRequested.store(false, std::memory_order_relaxed);
 	impl.stateDirty.store(false, std::memory_order_relaxed);
