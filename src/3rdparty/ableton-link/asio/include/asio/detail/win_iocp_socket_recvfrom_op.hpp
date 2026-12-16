@@ -91,8 +91,14 @@ public:
 
     socket_ops::complete_iocp_recvfrom(o->cancel_token_, ec);
 
-    // Record the size of the endpoint returned by the operation.
-    o->endpoint_.resize(o->endpoint_size_);
+    // Record the size of the endpoint returned by the operation. The
+    // endpoint is caller-owned, so only touch it when the operation is
+    // completing normally; on the owner-null destruction path it may
+    // already be gone.
+    if (owner)
+    {
+      o->endpoint_.resize(o->endpoint_size_);
+    }
 
     ASIO_ERROR_LOCATION(ec);
 

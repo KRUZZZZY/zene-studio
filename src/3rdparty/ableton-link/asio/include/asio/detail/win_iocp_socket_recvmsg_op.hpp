@@ -85,7 +85,14 @@ public:
 #endif // defined(ASIO_ENABLE_BUFFER_DEBUGGING)
 
     socket_ops::complete_iocp_recvmsg(o->cancel_token_, ec);
-    o->out_flags_ = 0;
+
+    // The flags are caller-owned, so only touch them when the operation is
+    // completing normally; on the owner-null destruction path they may
+    // already be gone.
+    if (owner)
+    {
+      o->out_flags_ = 0;
+    }
 
     ASIO_ERROR_LOCATION(ec);
 
