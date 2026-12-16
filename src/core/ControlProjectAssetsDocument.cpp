@@ -55,16 +55,29 @@ namespace control
 namespace projectassets
 {
 
+//! The bound every measurement in this file uses; see ControlProjectAssetsShared.h.
+qint64 documentSizeCap()
+{
+#ifdef LMMS_TESTING
+	bool ok = false;
+	const qint64 lowered = qEnvironmentVariable("ZENE_TEST_PROJECT_ASSET_DOCUMENT_BYTES")
+		.toLongLong(&ok);
+	if (ok && lowered > 0) { return lowered; }
+#endif
+	return MaxProjectAssetDocumentBytes;
+}
+
 //! The size on disk is measured BEFORE anything is read, as a first refusal. The bytes that are
 // read are capped again by readBoundedBody, because the file can change after this stat.
 // Same cap as the engine's own document recovery (MaxRecoveredDocumentBytes,
 // src/core/DataFile.cpp:202).
 bool storedSizeWithinCap(const QFileInfo& info, const QString& projectPath, ControlResult* error)
 {
-	if (info.size() <= MaxProjectAssetDocumentBytes) { return true; }
+	const qint64 cap = documentSizeCap();
+	if (info.size() <= cap) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::Refused,
 		QStringLiteral("%1 is %2 bytes, over the %3-byte limit this verb reads; it was not "
-			"loaded into memory").arg(projectPath).arg(info.size()).arg(MaxProjectAssetDocumentBytes));
+			"loaded into memory").arg(projectPath).arg(info.size()).arg(cap));
 	return false;
 }
 
@@ -74,10 +87,11 @@ bool storedSizeWithinCap(const QFileInfo& info, const QString& projectPath, Cont
 bool readBoundedBody(QFile* file, const QString& projectPath, QByteArray* body, ControlResult* error)
 {
 	constexpr qint64 chunkBytes = 1024LL * 1024LL;
+	const qint64 cap = documentSizeCap();
 	body->clear();
-	while (!file->atEnd() && body->size() <= MaxProjectAssetDocumentBytes)
+	while (!file->atEnd() && body->size() <= cap)
 	{
-		const qint64 room = MaxProjectAssetDocumentBytes + 1 - body->size();
+		const qint64 room = cap + 1 - body->size();
 		const QByteArray chunk = file->read(std::min(chunkBytes, room));
 		if (chunk.isEmpty())
 		{
@@ -87,11 +101,11 @@ bool readBoundedBody(QFile* file, const QString& projectPath, QByteArray* body, 
 		}
 		body->append(chunk);
 	}
-	if (body->size() > MaxProjectAssetDocumentBytes)
+	if (body->size() > cap)
 	{
 		*error = ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("%1 grew past the %2-byte limit while it was read; it was not loaded "
-				"into memory").arg(projectPath).arg(MaxProjectAssetDocumentBytes));
+				"into memory").arg(projectPath).arg(cap));
 		return false;
 	}
 	return true;
@@ -107,12 +121,13 @@ bool readBoundedCompressed(QFile* file, const QString& projectPath, QByteArray* 
 	const QByteArray header = file->read(4);
 	const quint32 declared = header.size() >= 4
 		? qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(header.constData())) : 0u;
-	if (declared > MaxProjectAssetDocumentBytes)
+	const qint64 cap = documentSizeCap();
+	if (declared > cap)
 	{
 		*error = ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("%1 declares %2 bytes of expanded project, over the %3-byte limit "
 				"this verb reads; it was not inflated").arg(projectPath).arg(declared)
-				.arg(MaxProjectAssetDocumentBytes));
+				.arg(cap));
 		return false;
 	}
 	if (!file->seek(0))
@@ -173,7 +188,7 @@ bool refuseOverCap(const QString& projectPath, ControlResult* error)
 {
 	*error = ControlResult::failure(ControlErrorKind::Refused,
 		QStringLiteral("%1 inflates to more than the %2-byte limit this verb reads; it was not "
-			"loaded in full").arg(projectPath).arg(MaxProjectAssetDocumentBytes));
+			"loaded in full").arg(projectPath).arg(documentSizeCap()));
 	return false;
 }
 
@@ -190,7 +205,7 @@ bool zlibAvailable(const QString& projectPath, ControlResult* error)
 	*error = ControlResult::failure(ControlErrorKind::Refused,
 		QStringLiteral("%1 is a compressed .mmpz, and this build has no zlib to inflate it under the "
 			"%2-byte limit this verb reads, so it was not read (configure with zlib available)")
-			.arg(projectPath).arg(MaxProjectAssetDocumentBytes));
+			.arg(projectPath).arg(documentSizeCap()));
 	return false;
 #endif
 }
@@ -202,7 +217,7 @@ bool inflateWithinCap(const QString& projectPath, const QByteArray& stored, QByt
 {
 	if (stored.size() < 4) { return refuseNotReadable(projectPath, error); }
 #if defined(ZENE_HAVE_ZLIB)
-	const InflateOutcome outcome = inflateBodyWithinCap(stored, xml, MaxProjectAssetDocumentBytes);
+	const InflateOutcome outcome = inflateBodyWithinCap(stored, xml, documentSizeCap());
 	if (outcome == InflateOutcome::OverCap) { return refuseOverCap(projectPath, error); }
 	return outcome == InflateOutcome::Done ? true : refuseNotReadable(projectPath, error);
 #else
