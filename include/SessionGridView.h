@@ -158,6 +158,9 @@ private:
 	bool sceneHoldsClip(int scene) const;  //!< any authored track, drawn or not, holds a clip in drawn scene @a scene
 	void paintHeaders();
 	void paintCell(int track, int scene);
+	//! The phase cell (@a track, @a scene) shows: "launching" while a launch is queued on it, else its column's phase
+	//! when it is the clip sounding on the column, else empty (new-p8-220).
+	QString cellPhase(int track, int scene) const;
 	//! Q050-493: an audio cell's playback settings off their defaults after its name ("-6.0dB +12st W128"), and in
 	//! words in its accessible name and tooltip. Called by paintCell after the cell's own text and tip.
 	void paintPlayback(QToolButton* cell, int index);
@@ -195,6 +198,7 @@ private:
 	int m_heldTrack = -1;
 	int m_heldScene = -1;
 	std::vector<int> m_playingScene;  //!< per column, from the last refresh; -1 when idle
+	std::vector<int> m_queuedScene;   //!< per authored column: a launch queued behind the sounding clip; -1 when none
 	std::vector<QString> m_phases;    //!< per column: launching, playing, stopping or empty (every authored track, cluster 5360)
 	std::vector<bool> m_sceneHasClip;  //!< per drawn scene: any authored track, drawn or not, holds a clip (cluster 5360)
 	std::vector<QString> m_playingName;  //!< per drawn track: the name of the clip it plays, even in a scene row not drawn

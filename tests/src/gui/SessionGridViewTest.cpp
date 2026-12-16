@@ -52,6 +52,8 @@
 #include <vector>
 
 #include "AccessibleWidgets.h"
+#include "AudioDevice.h"
+#include "AudioEngine.h"
 #include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -60,6 +62,7 @@
 #include "SessionGridCells.h"
 #include "SessionGridMenus.h"
 #include "SessionGridView.h"
+#include "SessionScheduler.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -120,6 +123,21 @@ QString columnPhase(int track)
 	return QString();
 }
 
+//! Column @a track's queued launch scene from session.get_state, or -1 when none.
+int queuedScene(int track)
+{
+	for (const QJsonValue& value : run(QStringLiteral("session.get_state")).result
+			.value(QStringLiteral("columns")).toArray())
+	{
+		const QJsonObject column = value.toObject();
+		if (column.value(QStringLiteral("track")).toInt() == track)
+		{
+			return column.value(QStringLiteral("queued_scene")).toInt(-1);
+		}
+	}
+	return -1;
+}
+
 //! Drops every launched slot when a test ends - even after an early QVERIFY - and waits for the audio thread to
 //! publish no column, so a stop still pending is not the next test's state. The wait only orders the cleanup; no
 //! assertion depends on how long it takes.
@@ -158,6 +176,29 @@ bool setClip(int track, int scene, const QString& name)
 		{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), name + QStringLiteral(".wav")},
 		{QStringLiteral("name"), name}}).ok;
 }
+
+//! new-p8-220: stops the audio device and renders each period by hand so a queued launch's state is fixed
+//! by period count, not wall-clock time. Puts the grid, quantisation and device back even on an early return.
+struct PeriodRestorer
+{
+	AudioEngine* engine = Engine::audioEngine();
+	std::vector<std::pair<int, int>> cells;
+	bool running = false;
+	PeriodRestorer() { running = engine->audioDev()->isRunning(); engine->audioDev()->stopProcessing(); }
+	~PeriodRestorer()
+	{
+		run(QStringLiteral("session.stop_all"));
+		render(8);
+		for (const auto& [track, scene] : cells)
+		{
+			run(QStringLiteral("session.clear_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}});
+		}
+		run(QStringLiteral("session.set_quantisation"), {{QStringLiteral("quantisation"), QStringLiteral("none")}});
+		run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}});
+		if (running && !engine->audioDev()->isRunning()) { engine->audioDev()->startProcessing(); }
+	}
+	void render(int periods) const { for (int i = 0; i < periods; ++i) { engine->renderNextPeriod(); } }
+};
 
 //! The form the cell menu's entry at @a path opens for @a slot, opened the way the menu opens it: the
 //! entry is triggered on a menu parented to @a host, so the dialog outlives the menu this function leaves.
@@ -850,6 +891,113 @@ private slots:
 
 		run(QStringLiteral("session.stop_all"));
 		QTRY_COMPARE_WITH_TIMEOUT(playingScene(DRAWN), -1, 3000);
+	}
+
+	//! new-p8-220: with a clip playing and another queued behind it on the same column, the grid paints the
+	//! audible clip as playing and the queued one as launching, and the column Stop silences the column - the
+	//! queued launch is stopped too, so it never starts. The device is stopped and the periods rendered here, so
+	//! no wall-clock time decides the outcome.
+	void aQueuedLaunchKeepsThePlayingCellAndTheColumnStopSilencesBoth()
+	{
+		PeriodRestorer periods;
+		periods.cells = {{0, 1}};
+		const SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		QVERIFY(run(QStringLiteral("session.set_quantisation"), {{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QVERIFY(run(QStringLiteral("session.stop_all")).ok);
+		for (int i = 0; i < 50 && playingScene(0) != -1; ++i) { periods.render(1); }
+		QCOMPARE(playingScene(0), -1);
+		QVERIFY(setClip(0, 1, QStringLiteral("snare")));
+
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}).ok);
+		for (int i = 0; i < 50 && playingScene(0) != 0; ++i) { periods.render(1); }
+		QCOMPARE(playingScene(0), 0);
+
+		QVERIFY(run(QStringLiteral("session.set_quantisation"), {{QStringLiteral("quantisation"), QStringLiteral("bar")}}).ok);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 1}}).ok);
+		periods.render(2);  // the next bar line is hundreds of periods away
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::LaunchPending);
+		QCOMPARE(queuedScene(0), 1);
+
+		SessionGridView view;
+		view.refresh();
+		QVERIFY(view.cellButton(0, 0)->isChecked());
+		QVERIFY(view.cellButton(0, 0)->accessibleName().endsWith(QStringLiteral("playing")));
+		QVERIFY(view.cellButton(0, 1)->accessibleName().endsWith(QStringLiteral("launching")));
+		QVERIFY(!view.cellButton(0, 1)->isChecked());
+		QVERIFY(view.sceneButton(1)->accessibleName().endsWith(QStringLiteral("queued")));
+
+		QTest::mouseClick(view.stopButton(0), Qt::LeftButton);
+		periods.render(1);
+		// The playing clip is stopped (it was launched unquantised, so its stop lands at once)...
+		QVERIFY(scheduler.slotPhase(0, 0) != SlotPhase::Playing);
+		// ...and the queued launch is withdrawn rather than left to start at its bar line.
+		QVERIFY(scheduler.slotPhase(0, 1) != SlotPhase::LaunchPending);
+		for (int i = 0; i < 4000 && (scheduler.slotPhase(0, 0) != SlotPhase::Idle
+			|| scheduler.slotPhase(0, 1) != SlotPhase::Idle); ++i) { periods.render(1); }
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Idle);
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Idle);
+		QCOMPARE(playingScene(0), -1);  // the queued clip never started
+	}
+
+	//! new-p8-220: the launcher draws 64 x 64, but the queued and sounding readings stay correct on the authored
+	//! grid beyond it - an undrawn track's queued launch marks its row, a drawn cell queued behind an undrawn
+	//! sounding scene shows launching, and the column Stop reaches both scene ids even outside the drawn rows.
+	void aQueuedLaunchBeyondTheDrawnGridStaysPublishedAndColumnStopReachesBoth()
+	{
+		constexpr int DRAWN = 64;
+		PeriodRestorer periods;
+		periods.cells = {{0, 1}, {0, DRAWN}, {DRAWN, 0}, {DRAWN, 1}};
+		QVERIFY(run(QStringLiteral("session.set_quantisation"), {{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		while (run(QStringLiteral("track.list")).result.value(QStringLiteral("count")).toInt() < DRAWN + 1)
+		{
+			QVERIFY(run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}}).ok);
+		}
+		const SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+
+		// Track 65 is not drawn: its playing clip and its queued launch still mark the drawn scene rows.
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), DRAWN + 1}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(setClip(DRAWN, 0, QStringLiteral("far")));
+		QVERIFY(setClip(DRAWN, 1, QStringLiteral("far-queued")));
+		QVERIFY(run(QStringLiteral("session.stop_all")).ok);
+		periods.render(8);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), DRAWN}, {QStringLiteral("scene"), 0}}).ok);
+		for (int i = 0; i < 50 && playingScene(DRAWN) != 0; ++i) { periods.render(1); }
+		QCOMPARE(playingScene(DRAWN), 0);
+		QVERIFY(run(QStringLiteral("session.set_quantisation"), {{QStringLiteral("quantisation"), QStringLiteral("bar")}}).ok);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), DRAWN}, {QStringLiteral("scene"), 1}}).ok);
+		periods.render(2);
+		QCOMPARE(scheduler.slotPhase(DRAWN, 1), SlotPhase::LaunchPending);
+		QCOMPARE(queuedScene(DRAWN), 1);
+		SessionGridView view;
+		view.refresh();
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("playing")), qPrintable(view.sceneButton(0)->accessibleName()));
+		QVERIFY2(view.sceneButton(1)->accessibleName().endsWith(QStringLiteral("queued")), qPrintable(view.sceneButton(1)->accessibleName()));
+		QVERIFY(!view.cellButton(0, 1)->accessibleName().endsWith(QStringLiteral("launching")));  // track 1 is idle
+
+		// Track 1 plays a scene row below the drawn 64 (scene 65), and queues a drawn one (scene 2).
+		QVERIFY(run(QStringLiteral("session.stop_all")).ok);
+		periods.render(8);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), DRAWN + 1}}).ok);
+		QVERIFY(setClip(0, 1, QStringLiteral("near")));
+		QVERIFY(setClip(0, DRAWN, QStringLiteral("deep")));
+		QVERIFY(run(QStringLiteral("session.set_quantisation"), {{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), DRAWN}}).ok);
+		for (int i = 0; i < 50 && playingScene(0) != DRAWN; ++i) { periods.render(1); }
+		QCOMPARE(playingScene(0), DRAWN);
+		QVERIFY(run(QStringLiteral("session.set_quantisation"), {{QStringLiteral("quantisation"), QStringLiteral("bar")}}).ok);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 1}}).ok);
+		periods.render(2);
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::LaunchPending);
+		QCOMPARE(queuedScene(0), 1);
+		view.refresh();
+		QVERIFY2(view.cellButton(0, 1)->accessibleName().endsWith(QStringLiteral("launching")), qPrintable(view.cellButton(0, 1)->accessibleName()));
+		QVERIFY(!view.cellButton(0, 0)->isChecked());
+		QCOMPARE(view.cellButton(0, DRAWN), nullptr);  // the sounding scene row is not drawn
+
+		QTest::mouseClick(view.stopButton(0), Qt::LeftButton);
+		periods.render(1);
+		QVERIFY(scheduler.slotPhase(0, DRAWN) != SlotPhase::Playing);  // the undrawn sounding scene was stopped
+		QVERIFY(scheduler.slotPhase(0, 1) != SlotPhase::LaunchPending);  // and the queued launch withdrawn
 	}
 
 	/*! gui-1129: an empty Session View (no columns, or no scenes) says so in a person's words, and a

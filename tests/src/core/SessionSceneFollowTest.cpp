@@ -114,6 +114,26 @@ private slots:
 		QCOMPARE(state.scene, 1);
 	}
 
+	void aQueuedLaunchKeepsThePlayingCellPublished()  // new-p8-220
+	{
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		runTo(scheduler, 0, 8);
+		QVERIFY(scheduler.requestLaunch(0, 1, LaunchMode::Trigger, LaunchQuantisation::Bar));
+		runTo(scheduler, 12, 40);
+
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::LaunchPending);
+		SessionScheduler::ColumnState state = scheduler.columnState(0);
+		QCOMPARE(state.phase, SlotPhase::Playing);  // the audible clip, not the queued one
+		QCOMPARE(state.scene, 0);
+
+		runTo(scheduler, 44, kTicksPerBar + 8);
+		state = scheduler.columnState(0);
+		QCOMPARE(state.phase, SlotPhase::Playing);
+		QCOMPARE(state.scene, 1);
+	}
+
 	void aSceneChainMovesTheWholeRowOnOneLine()
 	{
 		SessionScheduler scheduler;

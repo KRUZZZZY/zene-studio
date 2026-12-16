@@ -319,27 +319,43 @@ std::uint32_t packColumn( SlotPhase phase, int scene ) noexcept
 		: ( static_cast<std::uint32_t>( phase ) << 16 ) | ( static_cast<std::uint32_t>( scene ) & 0xffffu );
 }
 
+//! Files one slot's packed word under its column: a launch waiting for its grid line goes to
+//! @a pending (the last one wins); a Playing slot goes to @a sounding and wins over a
+//! StopPending one, which only fills an empty @a sounding.
+void filePackedSlot( SlotPhase phase, std::uint32_t value, std::uint32_t& sounding,
+	std::uint32_t& pending ) noexcept
+{
+	if( value == 0 ) { return; }
+	if( phase == SlotPhase::LaunchPending ) { pending = value; }
+	else if( phase == SlotPhase::Playing ) { sounding = value; }
+	else if( phase == SlotPhase::StopPending && sounding == 0 ) { sounding = value; }
+}
+
 } // namespace
 
 
 void SessionScheduler::publishColumns() noexcept
 {
-	std::array<std::uint32_t, PublishedColumns> packed{};
+	// A column can hold a sounding cell and a launch queued behind it (a launch at the next
+	// bar). Two words per column keep both: the low word is the clip sounding on the column
+	// (the pending launch when nothing sounds), the high word the launch queued behind the
+	// sounding clip. The grid paints the audible clip as playing and the queued one as
+	// launching, and the column Stop reaches both (new-p8-220).
+	std::array<std::uint32_t, PublishedColumns> sounding{};
+	std::array<std::uint32_t, PublishedColumns> pending{};
 	for( const auto& slot : m_active )
 	{
 		if( slot.track < 0 || slot.track >= PublishedColumns ) { continue; }
-		const std::uint32_t value = packColumn( slot.state.phase, slot.scene );
-		// A column can hold a playing cell and a pending one (a launch at the next bar):
-		// the pending one is what the grid must show as about to happen, so it wins.
-		if( value != 0 && ( packed[static_cast<std::size_t>( slot.track )] == 0
-			|| slot.state.phase == SlotPhase::LaunchPending ) )
-		{
-			packed[static_cast<std::size_t>( slot.track )] = value;
-		}
+		const auto column = static_cast<std::size_t>( slot.track );
+		filePackedSlot( slot.state.phase, packColumn( slot.state.phase, slot.scene ),
+			sounding[column], pending[column] );
 	}
-	for( std::size_t column = 0; column < packed.size(); ++column )
+	for( std::size_t column = 0; column < sounding.size(); ++column )
 	{
-		m_columnStates[column].store( packed[column], std::memory_order_relaxed );
+		const std::uint32_t low = sounding[column] != 0 ? sounding[column] : pending[column];
+		const std::uint32_t high = sounding[column] != 0 ? pending[column] : 0u;
+		m_columnStates[column].store( ( static_cast<std::uint64_t>( high ) << 32 ) | low,
+			std::memory_order_relaxed );
 	}
 }
 
@@ -348,10 +364,13 @@ SessionScheduler::ColumnState SessionScheduler::columnState( int track ) const n
 {
 	ColumnState state;
 	if( track < 0 || track >= PublishedColumns ) { return state; }
-	const std::uint32_t value = m_columnStates[static_cast<std::size_t>( track )].load( std::memory_order_relaxed );
+	const std::uint64_t word = m_columnStates[static_cast<std::size_t>( track )].load( std::memory_order_relaxed );
+	const auto value = static_cast<std::uint32_t>( word & 0xffffffffu );
+	const auto queued = static_cast<std::uint32_t>( word >> 32 );
 	if( value == 0 ) { return state; }
 	state.phase = static_cast<SlotPhase>( value >> 16 );
 	state.scene = static_cast<int>( value & 0xffffu );
+	if( queued != 0 ) { state.queuedScene = static_cast<int>( queued & 0xffffu ); }
 	return state;
 }
 
