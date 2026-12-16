@@ -131,6 +131,46 @@ worktree in the run log folder.
 
 ## Self-check
 
+Submit-check ASK items:
+
+- **Regression test fails with product change reverted and passes with it (exit codes).**
+  After `git diff -- src/core/InstrumentLayers.cpp > logs/fix.patch` (EXIT=0) and
+  `git apply -R logs/fix.patch` (EXIT=0), rebuilding `zene InstrumentLayerLiveKeyRangeTest`
+  (EXIT=0) and running `ctest -R '^InstrumentLayerLiveKeyRangeTest$' --output-on-failure`
+  gave **EXIT=8**, `test-5-red-revert.log`: failures at
+  `InstrumentLayerLiveKeyRangeTest.cpp:156` and `:231`. After `git apply logs/fix.patch`
+  (EXIT=0), rebuilding (EXIT=0), and rerunning the same ctest gave **EXIT=0**,
+  `test-6-green-restore.log`: `100% tests passed out of 1`. The original pre-fix run
+  `test-1-red.log` also gave EXIT=8 with the same two failures.
+- **Deterministic test (name seam or injected values).** No sleep, wall clock, timer or thread is
+  used: live MIDI events are injected synchronously via
+  `InstrumentTrack::processInEvent(event, TimePos(0), 0)` with fixed keys 40/41/60/72/80 and
+  fixed velocities 100/0, the range is set through the real `firstKeyModel()`/`lastKeyModel()`
+  values 0..127 or 60..72, and state is read back via `InstrumentTrack::playingNote()`
+  (`tests/src/core/InstrumentLayerLiveKeyRangeTest.cpp:107-125,149-239`). The same two cases
+  failed deterministically in `test-1-red.log` (before fix) and `test-5-red-revert.log`
+  (reverted fix), and passed in `test-2-green.log` and `test-6-green-restore.log`.
+- **Fix at the cause and complete: every caller and sibling checked.** The gate is at the route
+  admission `InstrumentLayers::admitLiveNoteOn` (`src/core/InstrumentLayers.cpp:518-534`), whose
+  only caller is `liveLayersFor`'s note-on branch (`:515`). `forwardInEvent` (`:601-605`) still
+  forwards note-offs, velocity-0 note-ons, key pressure and controllers unchanged so releases pair
+  with their original routes. `firstKey()`/`lastKey()` match the gate
+  `InstrumentTrack::processInEvent` uses at `src/tracks/InstrumentTrack.cpp:611`; the base
+  instrument's own `baseTakesNoteOn` path (`src/tracks/InstrumentTrackNotes.cpp:381`) is untouched.
+  Empty-route consumers `takeOldestLiveLayers`/`sendToLayers`/`activeLiveLayers` handle mask 0 as
+  designed. Family tests all passed 7/7 (`test-7-family-final.log`, EXIT=0).
+- **No collateral damage; old projects/data load as before; added limit does not reject legitimate
+  callers.** No save/load code or header changed; default range 0..127 leaves every key admitted;
+  only notes outside the owner's configured First/Last note get mask 0, and their note-off still
+  consumes their own route so later accepted notes of the same key still sound
+  (`aRefusedNoteKeepsItsReleaseOffALaterAcceptedNote`, `:225-239`). The described refusal limit is
+  the owner track's own existing gate, not a new global limit.
+- **ALREADY-FIXED/FALSE-POSITIVE item.** Not applicable: verdict is FIXED because the base code
+  lacked the gate (`src/core/InstrumentLayers.cpp:514-515` before this change, no
+  `firstKey`/`lastKey` use) and the regression failed on that base (`test-1-red.log`, EXIT=8).
+
+Gate rows:
+
 - `fork-sources` / `all-sources-reproduce`: PASS after staging the explicit paths; `gates-2.log`
   shows `RESULT: PASS`.
 - `no-upstream-regression`: PASS (`src/tracks/InstrumentTrack.cpp` etc. unchanged; only the
@@ -149,6 +189,8 @@ worktree in the run log folder.
   rack property list at `:4846-4848`, `RackAddChainUndoTest` property at `:4850`, new registration
   and offscreen block at `:2168` and `:4851-4854`. All target tests plus the new test registration
   are present.
+- `submit_check.py`: `submit-1.log` PASS (the followed-up report/commit change only adds these
+  self-check answers, no product code change).
 
 ## Other findings
 
