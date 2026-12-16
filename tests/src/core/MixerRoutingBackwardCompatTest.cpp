@@ -840,6 +840,80 @@ private slots:
 				.arg(static_cast<int>(mixer->mixerChannel(1)->m_sidechainSends.size()))));
 	}
 
+	// cluster new-p12-143 (port): the `mode` attribute of a <sidechain-send>
+	// names one of the four tap points (PostFader=0, PreFx=1, PreFader=2,
+	// PostFaderNoGain=3). It was read with a bare toInt(), and a failed
+	// conversion returns 0 - which IS a mode, so a malformed value passed the
+	// range check and silently moved the route's tap point instead of taking
+	// the PreFader fallback an out-of-range number gets. Everything the file
+	// STATES that is not a mode takes that fallback; a valid mode is honoured;
+	// and an element that states no mode keeps the value it has always loaded
+	// (PostFader, the enum's first value and createSidechainSend()'s default).
+	void aMalformedSidechainModeFallsBackInsteadOfBecomingPostFader()
+	{
+		struct ModeCase
+		{
+			const char* attribute;
+			SidechainTapPoint expected;
+			const char* why;
+		};
+		static const ModeCase kModes[] = {
+			{"mode=\"bad\"", SidechainTapPoint::PreFader, "a word is not a mode"},
+			{"mode=\"2x\"", SidechainTapPoint::PreFader, "trailing junk is not a mode"},
+			{"mode=\"\"", SidechainTapPoint::PreFader, "an empty attribute states no mode"},
+			{"mode=\"9\"", SidechainTapPoint::PreFader, "out of range keeps its fallback"},
+			{"mode=\"-1\"", SidechainTapPoint::PreFader, "a negative mode keeps its fallback"},
+			{"mode=\"1\"", SidechainTapPoint::PreFx, "a stated valid mode is honoured"},
+			{"mode=\"3\"", SidechainTapPoint::PostFaderNoGain, "a stated valid mode is honoured"},
+			{"", SidechainTapPoint::PostFader, "no attribute keeps the historical value"},
+		};
+		const int modeCount = static_cast<int>(sizeof(kModes) / sizeof(kModes[0]));
+
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer != nullptr);
+
+		QString xml = QStringLiteral(
+			"<mixer>"
+			"  <mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\">"
+			"    <fxchain numofeffects=\"0\" enabled=\"0\"/></mixerchannel>"
+			"  <mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Sender\">"
+			"    <fxchain numofeffects=\"0\" enabled=\"0\"/>");
+		for (int i = 0; i < modeCount; ++i)
+		{
+			xml += QStringLiteral("<sidechain-send channel=\"%1\" %2/>")
+				.arg(i + 2).arg(QString::fromLatin1(kModes[i].attribute));
+		}
+		xml += QStringLiteral("</mixerchannel>");
+		for (int i = 0; i < modeCount; ++i)
+		{
+			xml += QStringLiteral(
+				"<mixerchannel num=\"%1\" muted=\"0\" volume=\"1\" name=\"Recv\">"
+				"<fxchain numofeffects=\"0\" enabled=\"0\"/></mixerchannel>").arg(i + 2);
+		}
+		xml += QStringLiteral("</mixer>");
+
+		QDomDocument doc;
+		QDomElement root;
+		QVERIFY2(parseMixerElement(xml.toUtf8().constData(), doc, root),
+			"the sidechain mode fixture is not valid XML");
+		mixer->loadSettings(root);
+
+		for (int i = 0; i < modeCount; ++i)
+		{
+			const int receiver = i + 2;
+			MixerSidechainRoute* route = mixer->channelSidechainSend(1, receiver);
+			QVERIFY2(route != nullptr,
+				qPrintable(QString("the sidechain send 1->%1 was dropped").arg(receiver)));
+			const int loaded = static_cast<int>(route->mode());
+			const int expected = static_cast<int>(kModes[i].expected);
+			QVERIFY2(loaded == expected,
+				qPrintable(QString("send 1->%3, attribute '%1' (%2): mode loaded as %4, expected %5")
+					.arg(QString::fromLatin1(kModes[i].attribute),
+						QString::fromLatin1(kModes[i].why))
+					.arg(receiver).arg(loaded).arg(expected)));
+		}
+	}
+
 	// Luna cluster 4277: a deferred sidechain route (one that closes a cycle
 	// through a regular send) is non-gating by construction. Deferred status is
 	// inferred from the graph at creation time, but the saved <sidechain-send>
