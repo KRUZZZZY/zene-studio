@@ -28,6 +28,11 @@
 #include <atomic>
 #include <cmath>
 #include <numbers>
+#include <unordered_map>
+
+#include <QHash>
+#include <QMutex>
+#include <QPointer>
 
 #include "AutomatableModel.h"
 #include "DummyInstrument.h"
@@ -61,6 +66,74 @@ QList<AutomatableModel*> namedParameterModels(const Instrument* instrument)
 	return models;
 }
 
+/*! One instrument's parameter slots (cluster new-p14-118).
+ *
+ *  include/Instrument.h:276-277 promises that a parameter index names the same model for the
+ *  instrument's lifetime, but the walk above answers whatever the tree looks like right now. A
+ *  named model that appears under a child sitting earlier in the child order - the unnamed Model
+ *  containers an instrument keeps (InstrumentSoundShaping, EnvelopeAndLfoParameters) hold named
+ *  children, and a hosted instrument publishes its parameters after construction
+ *  (plugins/Vestige/Vestige.cpp:223-229) - takes the index of the parameter behind it, and a
+ *  destroyed parameter pulls every later one down. Both silently repoint an index a caller already
+ *  read: the Lua API (LuaInstrument) and plugin.param_get/param_set (controlInstrumentParameters)
+ *  address a parameter by nothing but this index.
+ *
+ *  The slots are that list once per instrument and only ever grow: a named model seen for the
+ *  first time is appended, and a model that was destroyed leaves its own slot empty instead of
+ *  moving its neighbours. parameterModel() answers nullptr for such a slot, which refuses the
+ *  index rather than handing back a different parameter.
+ */
+struct ParameterSlots
+{
+	QList<QPointer<AutomatableModel>> models;
+	//! Slot of each live model, so re-walking the tree costs one lookup per model.
+	QHash<const AutomatableModel*, int> indexOf;
+};
+
+struct ParameterSlotRegistry
+{
+	QMutex mutex;
+	std::unordered_map<const Instrument*, ParameterSlots> byInstrument;
+};
+
+//! Deliberately never destroyed: an instrument torn down during static teardown must not reach
+//! into a registry that the runtime has already destroyed. ~Instrument erases its own entry.
+ParameterSlotRegistry& parameterSlotRegistry()
+{
+	static ParameterSlotRegistry* const registry = new ParameterSlotRegistry;
+	return *registry;
+}
+
+//! The caller holds the registry mutex.
+QList<QPointer<AutomatableModel>>& parameterSlotsLocked(const Instrument* instrument)
+{
+	ParameterSlots& entry = parameterSlotRegistry().byInstrument[instrument];
+	for (AutomatableModel* model : namedParameterModels(instrument))
+	{
+		const auto known = entry.indexOf.constFind(model);
+		// A destroyed parameter's slot stays where it is; a new model reusing its address is a
+		// new parameter and is appended like any other.
+		if (known != entry.indexOf.constEnd() && entry.models.at(*known).data() == model) { continue; }
+		entry.indexOf.insert(model, static_cast<int>(entry.models.size()));
+		entry.models.append(model);
+	}
+	return entry.models;
+}
+
+//! The caller holds the registry mutex.
+AutomatableModel* parameterSlotLocked(const Instrument* instrument, int index)
+{
+	const QList<QPointer<AutomatableModel>>& models = parameterSlotsLocked(instrument);
+	return index < models.size() ? models.at(index).data() : nullptr;
+}
+
+void forgetParameterSlots(const Instrument* instrument)
+{
+	ParameterSlotRegistry& registry = parameterSlotRegistry();
+	QMutexLocker locker(&registry.mutex);
+	registry.byInstrument.erase(instrument);
+}
+
 } // namespace
 
 
@@ -76,6 +149,7 @@ Instrument::Instrument(InstrumentTrack * _instrument_track,
 
 Instrument::~Instrument()
 {
+	forgetParameterSlots(this);
 	emit aboutToBeDestroyed();
 	// MX-157: the latency was this instrument's; the next one on the track reports its own. The output
 	// buses (a member of the hosting class) have already taken themselves off the mixer's list.
@@ -282,7 +356,9 @@ QString Instrument::fullDisplayName() const
 
 int Instrument::parameterCount() const
 {
-	return namedParameterModels(this).size();
+	ParameterSlotRegistry& registry = parameterSlotRegistry();
+	QMutexLocker locker(&registry.mutex);
+	return static_cast<int>(parameterSlotsLocked(this).size());
 }
 
 
@@ -292,14 +368,21 @@ AutomatableModel* Instrument::parameterModel(int index) const
 	{
 		return nullptr;
 	}
-	const QList<AutomatableModel*> models = namedParameterModels(this);
-	return index < models.size() ? models.at(index) : nullptr;
+	ParameterSlotRegistry& registry = parameterSlotRegistry();
+	QMutexLocker locker(&registry.mutex);
+	return parameterSlotLocked(this, index);
 }
 
 
 QString Instrument::parameterName(int index) const
 {
-	const AutomatableModel* model = parameterModel(index);
+	if (index < 0)
+	{
+		return QString();
+	}
+	ParameterSlotRegistry& registry = parameterSlotRegistry();
+	QMutexLocker locker(&registry.mutex);
+	const AutomatableModel* model = parameterSlotLocked(this, index);
 	return model != nullptr ? model->displayName() : QString();
 }
 

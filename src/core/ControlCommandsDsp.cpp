@@ -73,7 +73,7 @@ QJsonObject chainJson(const ControlTarget& target)
 		entry.insert(QStringLiteral("display_name"),
 			QString::fromUtf8(instrument->descriptor()->displayName));
 		entry.insert(QStringLiteral("parameters"),
-			controlParameterList(controlInstrumentParameters(
+			controlParameterList(controlInstrumentParameterSlots(
 				const_cast<Instrument*>(instrument))));
 		out.insert(QStringLiteral("instrument"), entry);
 	}

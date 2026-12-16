@@ -647,6 +647,10 @@ core/ControlPathRules.cpp
 	core/ControlDeviceState.cpp
 	core/ControlDevicePlacement.cpp
 	core/ControlDeviceSupport.cpp
+	# The stable parameter slot list the indexed plugin.* / dsp.* commands resolve against
+	# (cluster new-p14-118): its own translation unit, so ControlDeviceSupport.cpp keeps room
+	# under the file-length ratchet.
+	core/ControlParameterSlots.cpp
 	# The VST3 half of the device catalogue (feature row 78, board task #668):
 	# plugin.list enumerates the VST3 host's own classes and plugin.load loads
 	# one onto a track, the same shape the LADSPA and LV2 halves have
