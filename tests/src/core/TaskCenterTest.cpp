@@ -290,6 +290,22 @@ private slots:
 		QVERIFY(observed.status.isEmpty());
 	}
 
+	void replacingATaskCancelsTheOldOne()
+	{
+		TaskCenter& tasks = TaskCenter::instance();
+		int oldCancels = 0;
+		const TaskToken oldToken = tasks.begin(&m_ownerA, 41, {QStringLiteral("index"), QStringLiteral("Old"), [&oldCancels] { ++oldCancels; }, {}, false});
+		const int oldId = tasks.idOf(&m_ownerA, 41);
+		QVERIFY(oldId > 0 && taskWithId(oldId).cancellable);
+		const TaskToken newToken = tasks.begin(&m_ownerA, 41, {QStringLiteral("index"), QStringLiteral("New"), {}, {}, false});
+		const int newId = tasks.idOf(&m_ownerA, 41); const TaskState oldState = taskWithId(oldId).state;
+		tasks.progress(oldToken, 0.9, QStringLiteral("old progress")); tasks.finish(oldToken, TaskState::Done);  // late reports must not touch the replacement
+		const TaskInfo observedNew = taskWithId(newId); tasks.finish(newToken, TaskState::Done);  // ended before the asserts
+		QCOMPARE(oldCancels, 1); QCOMPARE(oldState, TaskState::Cancelled);  // the replaced job is asked to stop, not silently dropped
+		QVERIFY(newId > 0 && newId != oldId);
+		QCOMPARE(observedNew.state, TaskState::Running); QCOMPARE(observedNew.progress, -1.0); QVERIFY(observedNew.status.isEmpty());
+	}
+
 	void cancelRunsTheJobsOwnCancel()
 	{
 		TaskCenter& tasks = TaskCenter::instance();
