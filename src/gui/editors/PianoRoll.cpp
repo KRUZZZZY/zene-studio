@@ -1884,22 +1884,31 @@ void PianoRoll::mousePressEvent(QMouseEvent * me )
 					TimePos note_pos( pos_ticks - ( quantization() / 2 ) );
 					TimePos note_len( newNoteLen() );
 
+					const InstrumentFunctionNoteStacking::Chord & chord = InstrumentFunctionNoteStacking::ChordTable::getInstance()
+						.getChordByName( m_chordModel.currentText() );
+					// if a chord is selected, create following notes in chord
+					// or arpeggio mode
+					const bool arpeggio = me->modifiers() & Qt::ShiftModifier;
+					// Slide-note draw tool. A slide note glides from the nearest PRECEDING
+					// note in the clip (include/Note.h:152-158, resolved as the note before it
+					// in playback order by src/tracks/InstrumentTrackNotes.cpp:96-101). A
+					// chord's tones all start on the drawn tick and the clip keeps the highest
+					// key first among the notes on one tick (Note::lessThan), so the note
+					// before a chord tone in playback order is a simultaneous sibling - the
+					// drawn tone, the lowest, always follows the tone above it. A chord draw is
+					// therefore regular notes, while an arpeggio's tones - each starting after
+					// the tone before it - are slides.
+					const bool slides = m_slideDrawMode && ( chord.size() <= 1 || arpeggio );
+
 					Note new_note( note_len, note_pos, key_num );
 					new_note.setSelected( true );
 					new_note.setPanning( m_lastNotePanning );
 					new_note.setVolume( m_lastNoteVolume );
-					// slide-note draw tool: newly drawn notes are slides
-					new_note.setSlide( m_slideDrawMode );
+					new_note.setSlide( slides );
 					created_new_note = m_midiClip->addNote( new_note );
-
-					const InstrumentFunctionNoteStacking::Chord & chord = InstrumentFunctionNoteStacking::ChordTable::getInstance()
-						.getChordByName( m_chordModel.currentText() );
 
 					if( ! chord.isEmpty() )
 					{
-						// if a chord is selected, create following notes in chord
-						// or arpeggio mode
-						const bool arpeggio = me->modifiers() & Qt::ShiftModifier;
 						for( int i = 1; i < chord.size(); i++ )
 						{
 							if( arpeggio )
@@ -1910,7 +1919,7 @@ void PianoRoll::mousePressEvent(QMouseEvent * me )
 							new_note.setSelected( true );
 							new_note.setPanning( m_lastNotePanning );
 							new_note.setVolume( m_lastNoteVolume );
-							new_note.setSlide( m_slideDrawMode );
+							new_note.setSlide( slides );
 							m_midiClip->addNote( new_note );
 						}
 					}
