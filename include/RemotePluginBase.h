@@ -769,19 +769,43 @@ public:
 	ReceiveResult receiveWithin( std::chrono::steady_clock::time_point _deadline,
 		std::chrono::milliseconds _progress, message & _out );
 
+	//! The main thread's pump receive: a whole message already on the socket is taken without waiting, and a frame
+	//! that has only started is finished the way receiveWithin() finishes one. Its writer may be blocked in write()
+	//! until it is read - a frame larger than the socket buffer can never be complete otherwise - so abandoning it
+	//! would stall the handshake for good. Nothing is waited for while no byte of a frame has arrived, so a pump
+	//! that finds nothing costs nothing.
+	ReceiveResult receiveStartedFrameIfAny( message & _out );
+
 #ifndef SYNC_WITH_SHM_FIFO
 	//! Reads exactly _len bytes, waiting at most _progress for each new piece and never past _total.
 	//! False if the bytes did not all arrive in time.
 	bool readExactlyWithin( void * _buf, int _len, std::chrono::milliseconds _progress,
 		std::chrono::steady_clock::time_point _total );
+	//! Reads _len bytes of a started frame's argument into _out, growing it as the bytes arrive (so a length the
+	//! peer does not back with data costs one chunk, not the whole claim), each piece within _progress.
+	bool readArgumentWithin( std::string & _out, std::size_t _len, std::chrono::milliseconds _progress,
+		std::chrono::steady_clock::time_point _total );
 	//! Finishes a frame whose first bytes are on the socket (see receiveWithin()), within StartedFrameTimeout but
 	//! never past \a _deadline: a short query must not be stretched to the started-frame bound.
 	ReceiveResult receiveStartedFrame( std::chrono::steady_clock::time_point _deadline,
 		std::chrono::milliseconds _progress, message & _out );
+	//! Gives up on a started frame that will not be finished: reports the connection lost, and ends the socket so a
+	//! peer blocked in write() is woken instead of waiting for a read that will never come.
+	ReceiveResult abandonStartedFrame();
+	//! Ends the connection's socket (see abandonStartedFrame()). A socket this side only marks invalid stays open,
+	//! which leaves a peer that is blocked in write() waiting for room that will never come.
+	void shutDownConnection();
 #endif
 
 	//! The whole of a started frame must arrive within this (on top of the per-piece bound of receiveWithin()).
 	static constexpr std::chrono::milliseconds StartedFrameTimeout{2000};
+
+#ifndef SYNC_WITH_SHM_FIFO
+	//! The largest frame a started-frame receive streams into a message. It bounds a length prefix the peer cannot
+	//! back with data, it is not a transport limit: a started frame is no longer limited by the peek window, because
+	//! it is read in chunks as it arrives. A frame that arrives whole is still read by receiveMessage(), as before.
+	static constexpr std::size_t MaxStartedFrameBytes = std::size_t{32} << 20;
+#endif
 #endif // BUILD_REMOTE_PLUGIN_CLIENT
 
 	//! Writes the tail of an earlier partial non-blocking send, if there is one, without blocking.
@@ -937,7 +961,11 @@ public:
 	{
 		Complete,   //!< the whole message is already in the socket, so receiveMessage() will not block
 		Incomplete, //!< more bytes must still arrive
-		Unusable    //!< the peer closed the connection, or the message is larger than the peek window
+		//! The frame has started but is larger than the peek window, so the look cannot size it. A bounded receive
+		//! (the audio thread) cannot read it and gives up; the main thread's receives stream it
+		//! (receiveStartedFrame()), so a legitimately large message is read rather than refused.
+		Oversized,
+		Unusable    //!< the peer closed the connection, or the message is malformed
 	};
 
 	//! Looks at the next message without consuming it. The audio thread calls receiveMessage() only after
@@ -973,12 +1001,12 @@ public:
 		std::size_t offset = 8;
 		for (std::int32_t i = 0; i < count; ++i)
 		{
-			if (offset + sizeof(std::int32_t) > windowBytes) { return Framing::Unusable; }
+			if (offset + sizeof(std::int32_t) > windowBytes) { return Framing::Oversized; }
 			if (offset + sizeof(std::int32_t) > size) { return Framing::Incomplete; }
 			const std::int32_t length = int32At(offset);
 			if (length < 0) { return Framing::Unusable; }
 			offset += sizeof(std::int32_t) + static_cast<std::size_t>(length);
-			if (offset > windowBytes) { return Framing::Unusable; }
+			if (offset > windowBytes) { return Framing::Oversized; }
 			if (offset > size) { return Framing::Incomplete; }
 		}
 		m_peekedFrameBytes = offset;
