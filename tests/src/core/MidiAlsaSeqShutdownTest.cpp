@@ -53,6 +53,14 @@ std::atomic<int> g_notesOut{0};
 std::atomic<int> g_notesOffOut{0};
 std::atomic<bool> g_workerRunningAtClose{false};
 const QThread* g_client = nullptr;
+// cluster new-p18-53: the fake get_any_port_info below probes the sequencer mutex
+// from inside the lookup (tryLock succeeds only when nobody holds it), so a lookup
+// that runs without the mutex is counted, deterministically, with no contender race.
+std::atomic<lmms::MidiAlsaSeq*> g_probeClient{nullptr};
+std::atomic<bool> g_probeLookup{false};
+std::atomic<int> g_lookups{0};
+std::atomic<int> g_unlockedLookups{0};
+QSemaphore g_lookupDone;
 
 auto fakeHandle()
 {
@@ -74,6 +82,11 @@ void resetSequencer()
 	g_notesOffOut = 0;
 	g_workerRunningAtClose = false;
 	g_client = nullptr;
+	g_probeClient = nullptr;
+	g_probeLookup = false;
+	g_lookups = 0;
+	g_unlockedLookups = 0;
+	while( g_lookupDone.tryAcquire( 1, 0 ) ) {}
 }
 
 //! Hands the worker a note-on addressed to a port, waking it the way a device would.
@@ -85,6 +98,21 @@ void queueNoteOn(int destPort)
 	ev.source.port = 200;
 	ev.data.note.note = 60;
 	ev.data.note.velocity = 100;
+	{
+		const std::lock_guard<std::mutex> lock(g_eventsMutex);
+		g_events.push_back(ev);
+	}
+	const char wake = 1;
+	QCOMPARE(::write(g_eventPipe[1], &wake, 1), ssize_t{1});
+}
+
+//! Hands the worker one clock pulse from client 77 port 3, waking it as a device would.
+void queueClock()
+{
+	snd_seq_event_t ev{};
+	ev.type = SND_SEQ_EVENT_CLOCK;
+	ev.source.client = 77;
+	ev.source.port = 3;
 	{
 		const std::lock_guard<std::mutex> lock(g_eventsMutex);
 		g_events.push_back(ev);
@@ -172,6 +200,36 @@ int snd_seq_event_output(snd_seq_t*, snd_seq_event_t* event)
 	++g_notesOut;
 	if (event->type == SND_SEQ_EVENT_NOTEOFF) { ++g_notesOffOut; }
 	return 1;
+}
+
+//! cluster new-p18-53: probes the sequencer mutex from inside the port lookup the
+//! product's portName() helper performs, then answers with a fixed name.
+int snd_seq_get_any_port_info(snd_seq_t*, int client, int port, snd_seq_port_info_t* info)
+{
+	if( g_probeLookup.load() )
+	{
+		++g_lookups;
+		if( auto* probeClient = g_probeClient.load() )
+		{
+			if( probeClient->seqMutexForTesting().tryLock() )
+			{
+				++g_unlockedLookups;
+				probeClient->seqMutexForTesting().unlock();
+			}
+		}
+		g_lookupDone.release();
+	}
+	snd_seq_port_info_set_client( info, client );
+	snd_seq_port_info_set_port( info, port );
+	snd_seq_port_info_set_name( info, "ClockSrc" );
+	return 0;
+}
+
+int snd_seq_get_any_client_info(snd_seq_t*, int client, snd_seq_client_info_t* info)
+{
+	snd_seq_client_info_set_client( info, client );
+	snd_seq_client_info_set_name( info, "ClockClient" );
+	return 0;
 }
 
 } // extern "C"
@@ -393,6 +451,47 @@ private slots:
 		QCOMPARE(processor.calls.load(), 1);
 		QCOMPARE(g_closeCalls.load(), 1);
 		QVERIFY(!g_workerRunningAtClose.load());
+	}
+
+	//! cluster new-p18-53: an incoming clock pulse resolves its sender through the
+	//! shared sequencer handle on the worker thread; every other user of that handle
+	//! (event input, the port-list timer, port management) holds m_seqMutex, and the
+	//! lookup must too. The fake lookup probes the mutex from inside the call, so
+	//! this proves the held state at the lookup itself - no contender timing needed.
+	void clockSenderLookupRunsUnderTheSequencerMutex()
+	{
+		lmms::Engine::init(true);
+		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+		lmms::MidiAlsaSeq client;
+		g_client = &client;
+		g_probeClient.store(&client);
+		g_probeLookup = true;
+		queueClock();
+		QVERIFY(g_lookupDone.tryAcquire(1, 5000));
+		QCOMPARE(g_lookups.load(), 1);
+		QCOMPARE(g_unlockedLookups.load(), 0);
+		g_probeLookup = false;
+	}
+
+	//! cluster new-p18-53, the sibling lookup: sourcePortName() resolves an event's
+	//! sender through the same helper and the same handle, so it must hold the same
+	//! mutex. It also pins the resolved name's vocabulary.
+	void sourcePortNameLookupRunsUnderTheSequencerMutex()
+	{
+		lmms::Engine::init(true);
+		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+		lmms::MidiAlsaSeq client;
+		g_client = &client;
+		g_probeClient.store(&client);
+		g_probeLookup = true;
+		snd_seq_addr_t addr{};
+		addr.client = 77;
+		addr.port = 3;
+		const lmms::MidiEvent event(lmms::MidiNoteOn, 0, 60, 100, &addr);
+		QCOMPARE(client.sourcePortName(event), QStringLiteral("77:3 ClockClient:ClockSrc"));
+		QCOMPARE(g_lookups.load(), 1);
+		QCOMPARE(g_unlockedLookups.load(), 0);
+		g_probeLookup = false;
 	}
 };
 
