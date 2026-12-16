@@ -4666,3 +4666,7 @@ include/StemSeparation/StemResultRetention.h
 src/core/StemResultRetention.cpp
 tests/src/core/StemResultRetentionTest.cpp
 docs/qwen-fixes-2026-10/cluster-5399.md
+# cluster new-p10-197 (2026-12): huge/NaN LADSPA integer-port metadata clamped before float-to-int conversion (fork-NEW regression test).
+tests/src/plugins/LadspaControlIntBoundsTest.cpp
+# cluster new-p10-197 (2026-12): huge/NaN LADSPA integer-port metadata conversion report.
+docs/qwen-fixes-2026-10/cluster-new-p10-197.md
