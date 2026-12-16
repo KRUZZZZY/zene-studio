@@ -28,6 +28,7 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "AutomatableModel.h"
 #include "ControlDeviceMoves.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
@@ -353,6 +354,158 @@ private slots:
 		journal->setJournalling(wasJournalling);
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY(!wrapped.ok);
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
+	}
+
+	//! A recreation whose undo step the journal refuses (it is not journalling) is no recreation: a device put on
+	//! the chain with no recorded inverse could never be taken off with control.undo (new-p22-94). The recreate
+	//! reports the refusal in its error, returns no ids, and the chain is left exactly as it was, with nothing
+	//! queued for deletion. The amplifier fixture keeps only itself.
+	void recreateDevicesRollsBackWhenTheJournalRefusesTheStep()
+	{
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		EffectChain* original = chain(target);
+		QVERIFY(original != nullptr);
+		const Effect* source = original->effects().front();
+		const QString state = controlEffectStateXml(const_cast<Effect*>(source));
+		QVERIFY(!state.isEmpty());
+		QCOMPARE(original->effects().size(), std::size_t{1});
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		ControlResult error;
+		const QJsonArray ids = control::recreateDevices(original, {state}, -1, &error);
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(ids.isEmpty(), "a refused recreation reported device ids");
+		QVERIFY2(!error.ok, "a refused recreation left no error for the caller");
+		QCOMPARE(original->effects().size(), std::size_t{1});
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! A recorded recreation still lands: its undo takes the recreated device out again (the refusal path above
+	//! must not turn the helper into a permanent no-op).
+	void recreateDevicesRecordsItsUndoStep()
+	{
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		EffectChain* original = chain(target);
+		QVERIFY(original != nullptr);
+		const Effect* source = original->effects().front();
+		const QString state = controlEffectStateXml(const_cast<Effect*>(source));
+		QVERIFY(!state.isEmpty());
+		ControlResult error;
+		const QJsonArray ids = control::recreateDevices(original, {state}, -1, &error);
+		QCOMPARE(ids.size(), 1);
+		QCOMPARE(original->effects().size(), std::size_t{2});
+		Engine::projectJournal()->undo();
+		QCOMPARE(original->effects().size(), std::size_t{1});
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+		Engine::projectJournal()->redo();
+		QCOMPARE(original->effects().size(), std::size_t{2});
+	}
+
+	//! plugin.copy / chain.copy over a destination whose recreation the journal refuses: the copy reports nothing
+	//! copied and the destination chain is left as it was (the device stays on the source; nothing lands on the
+	//! destination with no inverse) (new-p22-94).
+	void copyLeavesTheDestinationWhenTheRecreationCannotBeRecorded()
+	{
+		const QString source = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		const QString target = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}})
+			.result.value(QStringLiteral("track")).toString();
+		const QString plugin = load(source, QStringLiteral("amplifier"));
+		QVERIFY2(!plugin.isEmpty(), "the amplifier fixture must be built");
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(false);
+		const ControlResult copied = run(QStringLiteral("plugin.copy"), {{QStringLiteral("target"), source},
+			{QStringLiteral("to"), target}, {QStringLiteral("plugin"), plugin}});
+		journal->setJournalling(wasJournalling);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(!copied.ok, "plugin.copy reported success over a copy with no recorded inverse");
+		QCOMPARE(names(target), QStringList{});
+		QCOMPARE(names(source), QStringList{QStringLiteral("amplifier")});
+	}
+
+	//! rack.wrap with journalling ON whose RECREATION step the journal refuses (the removal step recorded; the
+	//! recreation's step refused via the one-shot structural seam): the reply is the refusal, the registry rolls
+	//! the merged step back — the removed device is recreated on the channel chain by that rollback, the new
+	//! chain and the selection are restored, and no step is stranded on the stack. (The whole-journal-off case
+	//! above, rackWrapLeavesTheChannelWhenTheRemovalCannotBeRecorded, proves the removal path; this one proves
+	//! the recreation path, which un-journalling cannot reach.) (new-p22-94 round 3)
+	void rackWrapReportsRefusalWhenTheRecreationCannotBeRecorded()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString target = control::channelIdOf(channel);
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		QPointer<Effect> original = chain(target)->effects().front();
+		QVERIFY(!original.isNull());
+		const int chainsBefore = channel->m_rack.chainCount();
+		const int selectedBefore = channel->m_rack.selectedChain();
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal->isJournalling());
+		const int depthBefore = journal->undoDepth();
+		// Let the one removal step record; refuse the recreation's structural step (one-shot, self-disarming).
+		control::setStructuralRefusalForTest(1);
+		const auto seamGuard = qScopeGuard([] { control::setStructuralRefusalForTest(-1); });
+		const ControlResult wrapped = run(QStringLiteral("rack.wrap"), {{QStringLiteral("channel"), target}});
+		control::setStructuralRefusalForTest(-1);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(!wrapped.ok, "rack.wrap reported success over a recreation with no recorded inverse");
+		QVERIFY2(wrapped.errorMessage.contains(QStringLiteral("not recording")), qPrintable(wrapped.errorMessage));
+		QVERIFY2(original.isNull(), "the original device was not removed (the removal never recorded)");
+		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
+		QCOMPARE(channel->m_rack.selectedChain(), selectedBefore);
+		QCOMPARE(journal->undoDepth(), depthBefore);
+	}
+
+	//! rack.wrap whose recreation fails for an ordinary reason (the audio engine refuses the recreated device's
+	//! model registration — the attach seam in ScriptDawModelRegistrationTest — NOT a journal refusal): the reply
+	//! is the documented partial result ('stopped' + 'not_wrapped'), the recorded removal step stays on the stack,
+	//! and once registration works again control.undo honestly puts the removed device back. A false journal
+	//! refusal here would return failure, so the registry rolls the step back and discards it; with registration
+	//! still failing the rollback's own restore fails too, and the removed device is lost (new-p22-94 round 2).
+	//!
+	//! The deferred-registration scope is held across the call for one reason: with the failure seam on, a model
+	//! constructed outside a deferred scope THROWS (AutomatableModel.cpp:170) — and rack.wrap constructs the new
+	//! chain's models before it recreates. Under deferral construction does not register (and cannot throw); the
+	//! seam then bites only where the recreation explicitly registers the device's models at attach, which is the
+	//! failure under test. The seam is switched off before the undo, so the recovery is real.
+	void rackWrapKeepsThePartialResultWhenRecreationFailsOrdinary()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString target = control::channelIdOf(channel);
+		QVERIFY(!load(target, QStringLiteral("amplifier")).isEmpty());
+		const int chainsBefore = channel->m_rack.chainCount();
+		AudioEngine* audioEngine = Engine::audioEngine();
+		const uint64_t failuresBefore = audioEngine->automatableModelRegistrationFailures();
+		ControlResult wrapped;
+		{
+			const DeferredModelRegistrationScope deferred;
+			audioEngine->setAutomatableModelRegistrationFailureForTest(true);
+			const auto registrationSeam = qScopeGuard([audioEngine] {
+				 audioEngine->setAutomatableModelRegistrationFailureForTest(false);
+			 });
+			wrapped = run(QStringLiteral("rack.wrap"), {{QStringLiteral("channel"), target}});
+			audioEngine->setAutomatableModelRegistrationFailureForTest(false);
+		}
+		QVERIFY2(audioEngine->automatableModelRegistrationFailures() > failuresBefore,
+			"the recreation never reached the registration failure this case is about");
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(wrapped.ok, qPrintable(wrapped.errorMessage));
+		QVERIFY(wrapped.result.contains(QStringLiteral("stopped")));
+		QCOMPARE(wrapped.result.value(QStringLiteral("not_wrapped")).toInt(), 1);
+		QCOMPARE(names(target), QStringList{});
+		QCOMPARE(channel->m_rack.chainCount(), chainsBefore + 1);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
 		QCOMPARE(channel->m_rack.chainCount(), chainsBefore);
 	}

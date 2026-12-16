@@ -228,8 +228,12 @@ ControlResult chainCopy(const QJsonObject& args)
 		}
 		ControlResult why;
 		const QJsonArray ids = recreateDevices(destinationResolver(oneArgs), states, -1, &why);
-		// A device that could not be recreated stops the copy there; what was copied stays, and says so.
-		return Copied{ids, ids.size() != states.size() ? why.errorMessage : QString()};
+		// A device that could not be recreated stops the copy there; what was copied stays, and says so. The
+		// stopped reason falls back when the recreate reported no reason of its own (new-p22-94).
+		const QString stopped = ids.size() != states.size()
+			? (why.errorMessage.isEmpty() ? QStringLiteral("the devices were not all copied") : why.errorMessage)
+			: QString();
+		return Copied{ids, stopped};
 	}, QStringLiteral("action checkpoint: the recorded undo step takes the copies out and (with 'replace') recreates the devices "
 		"that were there, at their slots")));
 }

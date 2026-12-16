@@ -45,14 +45,30 @@ namespace control
 /*! 0.5.0 L10: the moves plugin.copy, chain.copy and rack.wrap share. Every helper records its own
  *  inverse (the registry merges a command's steps into one undo step), so a command composes them. */
 
+//! How a recreateDevices call ended, TYPED so a caller branches on kind and never on the error's words
+//! (new-p22-94 rounds 2-3): Recorded — every named device was recreated and the step recording them landed
+//! (or there was nothing to recreate); PartialFailure — a device could not be recreated (the first such stops
+//! the rest), and what WAS made is recorded, so the caller's recorded steps stay its inverse; JournalRefused
+//! — the devices were made but the journal would not record their step, so they were taken back off and
+//! nothing is returned: there is no inverse, and the caller must not claim one.
+enum class RecreationOutcome
+{
+	Recorded,
+	PartialFailure,
+	JournalRefused,
+};
+
 //! Recreate each settings document in @a states on @a chain from slot @a position on (negative:
 //! appended), recording one step that takes them out again. The fx-<n> of each; stops at the first
-//! device that cannot be recreated (@a error says why).
-LMMS_EXPORT QJsonArray recreateDevices(EffectChain* chain, const QStringList& states, int position, ControlResult* error);
+//! device that cannot be recreated (@a error says why). When the journal refuses to record the step, nothing
+//! is recreated: the devices are taken back off, no ids are returned, and @a error says the journal is not
+//! recording (new-p22-94). @a outcome, when given, says which of the three endings this was.
+LMMS_EXPORT QJsonArray recreateDevices(EffectChain* chain, const QStringList& states, int position, ControlResult* error,
+	RecreationOutcome* outcome = nullptr);
 //! The same for a chain that an undo may delete and its redo create again (a rack chain): @a chainOf
 //! finds it each time, so the recorded step never holds a pointer to a chain that is gone.
 LMMS_EXPORT QJsonArray recreateDevices(const std::function<EffectChain*()>& chainOf, const QStringList& states, int position,
-	ControlResult* error);
+	ControlResult* error, RecreationOutcome* outcome = nullptr);
 
 //! Whether each of @a effects can be recorded for an undo (its settings document is in bounds).
 LMMS_EXPORT bool devicesRecordable(const std::vector<Effect*>& effects);
