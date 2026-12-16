@@ -46,6 +46,30 @@ no main-thread wait runs. At the fork base it read a message only when the whole
 - No control command, model, save format or undo change; nothing added on the audio thread. The audio-thread
   bounded receive still gives up on a frame it cannot peek whole.
 
+## Round 4: SIGPIPE on a disconnected socket write
+
+The reviewer's focused CTest exposed a second existing product defect: the handshake fix still used the inherited
+socket `write()` path (`include/RemotePluginBase.h:1177-1203`). That path called `::write(m_socket, ...)` at the
+old line 1173 without `MSG_NOSIGNAL`/`SO_NOSIGPIPE`. Writing to a client socket after the client exited (for
+example `reinitializationSurvivesTheExitOfTheRealFirstClient` at `RemotePluginAudioPortsTest.cpp:2001`) therefore
+raised SIGPIPE and terminated the host process by default.
+
+Fix at the cause in `include/RemotePluginBase.h`:
+
+- `:1069-1078` adds `prepareSocketForWrites()`, which sets `SO_NOSIGPIPE` on BSD/macOS platforms that have no
+  per-send `MSG_NOSIGNAL`.
+- `:1091` calls it once when a connection is accepted/replaced (`replaceConnection()`), so the non-blocking
+  `sendFrameNonBlocking()` / `writeTailLocked()` paths already carrying `MSG_NOSIGNAL` also have the socket option
+  on BSD/macOS.
+- `:1177-1203` makes `write()` use `::send(m_socket, buf, remaining, flags)` with `MSG_NOSIGNAL` where defined
+  (and calls `prepareSocketForWrites()` before sending), while keeping `-1`/`0` handling that invalidates the
+  connection on a lost peer. Nothing changes on the audio thread; no control/model/save/undo change.
+
+Regression: `RemotePluginAudioPortsTest::disconnectedSocketWriteDoesNotRaiseSigPipe`
+(`tests/src/core/RemotePluginHandshakePumpTestParts.h:339`): a socketpair peer is closed, a temporary SIGPIPE
+handler records delivery without killing the test process, and `TestRemotePluginBase::sendMessage()` writes to the
+disconnected socket. It asserts no SIGPIPE was delivered and that the connection was invalidated.
+
 ## Test matrix
 
 | path | expectation | regression |
@@ -55,6 +79,7 @@ no main-thread wait runs. At the fork base it read a message only when the whole
 | exhaustion / deadline | rest never arrives: gives up at the started-frame bound, connection lost and plugin failed, no hang | `deferredPumpGivesUpOnAStartedFrameThatStalls` (`:174`) |
 | large frame | a frame larger than the peek window is streamed and the following `IdInitDone` stays in sync | `deferredPumpFinishesAFrameLargerThanThePeekWindow` (`:208`) |
 | blocked writer | full peer buffer / no room: abandonment ends the socket (peer sees POLLERR/POLLHUP) and plugin fails | `deferredPumpWakesABlockedWriterAndFailsTheHandshake` (`:261`) |
+| disconnected socket | writing to a closed peer raises no SIGPIPE and still marks the transport invalid | `disconnectedSocketWriteDoesNotRaiseSigPipe` (`:339`) |
 | audio thread | nothing added; bounded receive still refuses Oversized | existing `RemotePluginAudioPortsTest` cases + `RemotePluginShmFifoTest` / compile checks |
 | platforms | socket path under `#ifndef SYNC_WITH_SHM_FIFO`; FIFO branch still defined | `RemotePluginAudioPortsShmCompileCheck`, `RemotePluginShmFifoCompileCheck` |
 
@@ -109,6 +134,61 @@ ctest family from `build/tests`:
     CMAKE_GENERATOR=Ninja ctest -R RemotePlugin --output-on-failure -j1 > .../logs/test-family-3.log 2>&1; echo EXIT=$?
     EXIT=0    # 6/6 passed: RemotePluginAudioPortsTest 32.19s, RemotePluginClientE2ETest 11.38s, RemotePluginShmFifoTest, RemotePluginShmFifoAppleMacroProbeCompile, RemotePluginShmUnusedHelperCheck, RemotePluginShmFifoQtUsageCheck
 
+Round 4 SIGPIPE regression and focused CTest verification:
+
+    cmake --build build --target zene RemotePluginAudioPortsTest -j4 > .../logs/build-red-1.log 2>&1; echo EXIT=$?
+    EXIT=0
+    cd build/tests && ./RemotePluginAudioPortsTest disconnectedSocketWriteDoesNotRaiseSigPipe \
+        > .../logs/red-sigpipe-1.log 2>&1; echo EXIT=$?
+    EXIT=1    # g_sigPipeRaised == 0 failed: writing to a disconnected socket raised SIGPIPE
+
+    cmake --build build --target zene RemotePluginAudioPortsTest RemotePluginShmFifoTest \
+        RemotePluginAudioPortsShmCompileCheck RemotePluginShmFifoCompileCheck RemotePluginClientE2ETest -j4 \
+        > .../logs/build-green-1.log 2>&1; echo EXIT=$?
+    EXIT=0
+    ./RemotePluginAudioPortsTest disconnectedSocketWriteDoesNotRaiseSigPipe \
+        deferredPumpFinishesAStartedFrame deferredPumpGivesUpOnAStartedFrameThatStalls \
+        deferredPumpFinishesAFrameLargerThanThePeekWindow deferredPumpWakesABlockedWriterAndFailsTheHandshake \
+        deferredPumpTakesACompleteMessageWithoutWaiting > .../logs/green-1.log 2>&1; echo EXIT=$?
+    EXIT=0    # 8 passed, 0 failed
+
+4b reverse-apply proof for the SIGPIPE product change:
+
+    git diff -- include/RemotePluginBase.h > .../logs/fix.patch \
+        && git apply -R .../logs/fix.patch; echo APPLY_REVERSE_EXIT=$?
+    APPLY_REVERSE_EXIT=0
+    cmake --build build --target zene RemotePluginAudioPortsTest -j4 > .../logs/build-reverted-1.log 2>&1; echo EXIT=$?
+    EXIT=0
+    ./RemotePluginAudioPortsTest disconnectedSocketWriteDoesNotRaiseSigPipe \
+        > .../logs/red-reverted-1.log 2>&1; echo EXIT=$?
+    EXIT=1    # same SIGPIPE failure with product change reversed
+    git apply .../logs/fix.patch; echo APPLY_EXIT=$?
+    APPLY_EXIT=0
+    cmake --build build --target zene RemotePluginAudioPortsTest RemotePluginShmFifoTest \
+        RemotePluginAudioPortsShmCompileCheck RemotePluginShmFifoCompileCheck RemotePluginClientE2ETest -j4 \
+        > .../logs/build-restored-1.log 2>&1; echo EXIT=$?
+    EXIT=0
+    ./RemotePluginAudioPortsTest disconnectedSocketWriteDoesNotRaiseSigPipe \
+        deferredPumpFinishesAStartedFrame deferredPumpGivesUpOnAStartedFrameThatStalls \
+        deferredPumpFinishesAFrameLargerThanThePeekWindow deferredPumpWakesABlockedWriterAndFailsTheHandshake \
+        deferredPumpTakesACompleteMessageWithoutWaiting > .../logs/green-restored-1.log 2>&1; echo EXIT=$?
+    EXIT=0
+
+Focused reinitialization/handshake verification:
+
+    cd build/tests && for i in $(seq 1 10); do ./RemotePluginAudioPortsTest \
+        reinitializedInstanceSpeaksToItsReplacementClient \
+        reinitializationSurvivesTheExitOfTheRealFirstClient clientConnectingToAnExistingBlockIsToldItsKey \
+        disconnectedSocketWriteDoesNotRaiseSigPipe >> .../logs/focused-reinit-10x.log 2>&1; \
+        echo ITER_$i=$?; done
+    ITER_1..ITER_10: each EXIT=0
+    ctest -R '^RemotePluginAudioPortsTest$' --output-on-failure > .../logs/focused-ctest-1.log 2>&1; echo EXIT=$?
+    EXIT=0
+    ctest -R '^RemotePluginAudioPortsTest$' --output-on-failure > .../logs/focused-ctest-2.log 2>&1; echo EXIT=$?
+    EXIT=0
+    CMAKE_GENERATOR=Ninja ctest -R RemotePlugin --output-on-failure -j1 > .../logs/test-family-1.log 2>&1; echo EXIT=$?
+    EXIT=0    # 6/6 passed
+
 Gates:
 
     python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
@@ -134,8 +214,13 @@ Gates:
   permissive than the old 1 MiB peek limit for all frames the main thread reads; whole frames were and remain
   handled by `receiveMessage()`. No save format, setting or undo state changed. The audio thread was not touched:
   no allocation, lock, wait, I/O or signal added there; its bounded receive still refuses unpeekable frames.
+- **Round 4 SIGPIPE regression.** RED: `red-sigpipe-1.log` EXIT=1 (`g_sigPipeRaised == 0` failed with SIGPIPE
+  delivered); after the product change GREEN: `green-1.log` EXIT=0 (8 passed). 4b reverted with `fix.patch`:
+  `red-reverted-1.log` EXIT=1; restored: `green-restored-1.log` EXIT=0. The test installs a temporary SIGPIPE
+  handler so the red run fails deterministically instead of terminating the test process.
 - **Verdict evidence.** REAL at the fork base, with `src/core/RemotePlugin.cpp:943-982`,
-  `include/RemotePluginBase.h:946-1014` and `:1140-1160` cited above; not an ALREADY-FIXED or FALSE-POSITIVE case.
+  `include/RemotePluginBase.h:946-1014`, `:1140-1160` and the SIGPIPE path `include/RemotePluginBase.h:1177-1203`
+  cited above; not an ALREADY-FIXED or FALSE-POSITIVE case.
 
 ## Other findings
 

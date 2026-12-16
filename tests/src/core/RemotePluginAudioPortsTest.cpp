@@ -2039,6 +2039,7 @@ private slots:
 	void deferredPumpFinishesAFrameLargerThanThePeekWindow();
 	void deferredPumpWakesABlockedWriterAndFailsTheHandshake();
 	void deferredPumpTakesACompleteMessageWithoutWaiting();
+	void disconnectedSocketWriteDoesNotRaiseSigPipe();
 #endif
 
 private:

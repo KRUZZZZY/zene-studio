@@ -27,9 +27,12 @@
 
 #ifndef SYNC_WITH_SHM_FIFO
 #include <poll.h>
+#include <signal.h>
 
 namespace remote_plugin_handshake_pump_test
 {
+volatile sig_atomic_t g_sigPipeRaised = 0;
+void recordSigPipe(int) { g_sigPipeRaised = 1; }
 
 //! A RemotePlugin whose socket-side waits a test drives without the wall clock (cluster new-p12-211): the
 //! handshake pump's receive asks waitForMessageReadable() for each piece of a frame that has started, and the
@@ -328,6 +331,35 @@ inline void RemotePluginAudioPortsTest::deferredPumpTakesACompleteMessageWithout
 
 	::close(sockets[1]);
 	::close(sockets[0]);
+}
+
+//! A write to a socket whose peer is gone must fail as a lost connection, not raise SIGPIPE and terminate
+//! the host. The handler observes the signal without killing the test process: before the fix the write
+//! delivers SIGPIPE, after it MSG_NOSIGNAL/SO_NOSIGPIPE suppresses it and the connection is still invalidated.
+inline void RemotePluginAudioPortsTest::disconnectedSocketWriteDoesNotRaiseSigPipe()
+{
+	int sockets[2];
+	QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	QVERIFY(::close(sockets[1]) == 0);
+
+	struct sigaction action{};
+	action.sa_handler = recordSigPipe;
+	sigemptyset(&action.sa_mask);
+	struct sigaction previous{};
+	QVERIFY(::sigaction(SIGPIPE, &action, &previous) == 0);
+	g_sigPipeRaised = 0;
+
+	bool invalid = false;
+	{
+		TestRemotePluginBase sender{sockets[0]};
+		sender.sendMessage(RemotePluginBase::message(IdSyncKey).addString("closed"));
+		invalid = sender.isInvalid();
+	}
+	::sigaction(SIGPIPE, &previous, nullptr);
+
+	QVERIFY2(g_sigPipeRaised == 0,
+		"writing to a disconnected socket raised SIGPIPE, which terminates the host by default");
+	QVERIFY2(invalid, "the failed write to a disconnected socket did not mark the connection invalid");
 }
 
 #endif // SYNC_WITH_SHM_FIFO

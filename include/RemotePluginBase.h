@@ -1064,6 +1064,19 @@ protected:
 
 
 #ifndef SYNC_WITH_SHM_FIFO
+	//! Stops a write to a disconnected peer from raising SIGPIPE where the platform has no per-send
+	//! MSG_NOSIGNAL and relies on the SO_NOSIGPIPE socket option instead (BSD/macOS).
+	inline void prepareSocketForWrites()
+	{
+#if defined(SO_NOSIGPIPE) && !defined(MSG_NOSIGNAL)
+		if (m_socket >= 0)
+		{
+			const int on = 1;
+			::setsockopt(m_socket, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+		}
+#endif
+	}
+
 	//! Starts the connection that replaces \a _previousSocket: the old connection is closed instead of left
 	//! to leak, and the state it left behind is dropped. A connection that was lost is invalid from then on
 	//! and every send on it is discarded (see write()), so a client that takes the old one's place would
@@ -1075,6 +1088,7 @@ protected:
 	{
 		if( _previousSocket != -1 && _previousSocket != m_socket ) { ::close( _previousSocket ); }
 		m_invalid.store( false, std::memory_order_relaxed );
+		prepareSocketForWrites();
 		// The frame the old connection left half written, and the frame this reader peeked at, are its
 		// bytes: the new client must not receive a fragment of them.
 		m_txTailOffset = 0;
@@ -1166,11 +1180,16 @@ private:
 		{
 			return;
 		}
+		prepareSocketForWrites();
 		const char * buf = (const char *) _buf;
 		int remaining = _len;
 		while ( remaining )
 		{
-			ssize_t nwritten = ::write( m_socket, buf, remaining );
+			int flags = 0;
+#ifdef MSG_NOSIGNAL
+			flags |= MSG_NOSIGNAL;
+#endif
+			ssize_t nwritten = ::send( m_socket, buf, remaining, flags );
 			switch ( nwritten )
 			{
 				case -1:
