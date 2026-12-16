@@ -50,6 +50,16 @@ public:
 	{
 	}
 
+	//! Severs a still-connected RemotePlugin from this controller (see
+	//! RemotePlugin::detachAudioPortsController()). A plug-in can outlive
+	//! the effect that owns these ports - the VST2 control dialog holds its
+	//! plug-in in a QSharedPointer - so the plug-in must learn of the
+	//! controller's death here, at the one point both lifetimes meet,
+	//! instead of dereferencing a dangling pointer in its own destructor
+	//! or a later UI/settings operation (cluster new-p15-239). Defined in
+	//! RemotePlugin.cpp, where RemotePlugin is complete.
+	virtual ~RemotePluginAudioPortsController();
+
 	//! Connects RemotePlugin's buffers to the audio ports; Call after buffers are created
 	void connectBuffers(RemotePlugin* buffers)
 	{
