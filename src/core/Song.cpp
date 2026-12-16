@@ -132,6 +132,35 @@ void setTempoMapMemoBoundaryHookForTest(void (*hook)(Song*)) noexcept
 }
 #endif
 
+namespace
+{
+
+//! The modulation layer's song seconds at the play head (cluster 4481-port):
+//! with a tempo map in force, the pinned map's INTEGRATED seconds (its
+//! secondsAtTick) plus the frame offset inside the tick, all divided by the
+//! block's rate; without one (empty, inactive, or a pinned read that lost
+//! every attempt to a publication), the exact legacy whole-span product the
+//! modulation path has always used. The division stays with the caller, who
+//! divides by baseSampleRate. Bounded and allocation-free: three pinned
+//! attempts at most, no lock, no copy of the map (include/TempoMap.h:355).
+//! Realtime-safe on the audio thread.
+double modulationSecondsAtPlayHead(const TempoMapPublisher& tempoMap, int globalTempo,
+	tick_t tick, double frameOffset, double framesPerTick, sample_rate_t rate)
+{
+	double seconds = static_cast<double>(tick) * framesPerTick / static_cast<double>(rate);
+	const bool pinned = tempoMap.withRealtimeMap([&](const TempoMap& map) {
+		if (map.active() && !map.empty())
+		{
+			seconds = map.secondsAtTick(tick, globalTempo)
+				+ frameOffset / static_cast<double>(rate);
+		}
+	});
+	(void)pinned;
+	return seconds;
+}
+
+} // namespace
+
 static quint64 nextDocumentIdentity()
 {
 	return s_nextDocumentIdentity.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -1758,16 +1787,24 @@ void Song::processModulation()
 	const ModulationAudioView view = m_modulationLayer.snapshot();
 	if( !view.active() ) { return; }
 
-	// The modulator runs on WALL-CLOCK seconds measured at the play head, so it
-	// follows the timeline (including a tempo map's own rate) rather than the
-	// transport's musical position: a rate in Hz means Hz. The float cast is
-	// widened before the divide because f_cnt_t is 32-bit.
+	// The modulator runs on seconds measured at the play head, so a rate in
+	// Hz means Hz. With a tempo map in force those seconds are the map's
+	// integrated seconds at the tick (cluster 4481-port): the whole-span
+	// product below would reprice every tick before a tempo change at the
+	// rate now in force and jump the LFO phase at the change. followTempoMap()
+	// pinned and applied this block's rate just above (processNextBuffer), so
+	// this block's own frames-per-tick scalar and the pinned map agree,
+	// except for the one block in which a publication lands between the two
+	// pins: that block keeps the last applied rate's seconds. The float cast
+	// is widened before the divide because f_cnt_t is 32-bit.
 	const sample_rate_t rate = Engine::audioEngine()->baseSampleRate();
 	if( rate == 0 ) { return; }
-	const double frames = static_cast<double>( getPlayPos().getTicks() )
-		* static_cast<double>( Engine::framesPerTick() );
+	const double seconds = modulationSecondsAtPlayHead( m_tempoMap,
+		static_cast<int>( m_tempoModel.value() ), getPlayPos().getTicks(),
+		static_cast<double>( getTimeline().frameOffset() ),
+		static_cast<double>( Engine::framesPerTick() ), rate );
 	// R1.3: the block's size and rate, so a per-sample route can spread its knots across it.
-	applyModulationBlock( m_modulationLayer, view, frames / static_cast<double>( rate ),
+	applyModulationBlock( m_modulationLayer, view, seconds,
 		ModulationBlock{ Engine::audioEngine()->framesPerPeriod(), rate } );
 }
 
