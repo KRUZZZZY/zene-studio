@@ -32,6 +32,7 @@
 
 #include <QCoreApplication>
 #include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QKeyEvent>
@@ -41,6 +42,7 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPointer>
+#include <QApplication>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -69,6 +71,13 @@ using namespace lmms::gui;
 
 namespace
 {
+
+//! QDragMoveEvent/QDragEnterEvent position: QPointF on Qt >= 6.12, QPoint on Qt 5.15 - 6.11 (cluster new-p9-420).
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+using DragPos = QPointF;
+#else
+using DragPos = QPoint;
+#endif
 
 ControlResult run(const QString& id, const QJsonObject& args = QJsonObject())
 {
@@ -723,20 +732,66 @@ private slots:
 		QMimeData mime;
 		mime.setUrls({QUrl::fromLocalFile(file)});
 
-		QDragEnterEvent enter(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragEnterEvent enter(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &enter);
 		QVERIFY(enter.isAccepted());
 		QCOMPARE(view.dropPreviewCell(), 0);
 		QVERIFY2(cell->text().contains(QStringLiteral("Replace kick")), qPrintable(cell->text()));
 		QVERIFY2(view.statusLine().contains(QStringLiteral("replace kick")), qPrintable(view.statusLine()));
+
+		// Cluster new-p9-420: the pointer moving over the cell (DragMove) must be accepted and keep the preview,
+		// or Qt can cancel the drag the DragEnter accepted.
+		QDragMoveEvent move(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(cell, &move);
+		QVERIFY2(move.isAccepted(), "DragMove over a valid audio file must be accepted");
+		QCOMPARE(view.dropPreviewCell(), 0);
+		QVERIFY2(cell->text().contains(QStringLiteral("Replace kick")), qPrintable(cell->text()));
+
+		// A DragMove carrying a non-audio file is not accepted and clears the preview.
+		QMimeData invalidMime;
+		invalidMime.setUrls({QUrl::fromLocalFile(dir.filePath(QStringLiteral("notes.txt")))});
+		QFile textFile(dir.filePath(QStringLiteral("notes.txt")));
+		QVERIFY(textFile.open(QIODevice::WriteOnly));
+		textFile.close();
+		QDragMoveEvent invalidMove(DragPos(4, 4), Qt::CopyAction, &invalidMime, Qt::LeftButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(cell, &invalidMove);
+		QVERIFY(!invalidMove.isAccepted());
+		QCOMPARE(view.dropPreviewCell(), -1);
+
+		QDragMoveEvent moveAgain(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(cell, &moveAgain);
+		QVERIFY(moveAgain.isAccepted());
+		QCOMPARE(view.dropPreviewCell(), 0);
+
 		view.refresh();  // the timer's redraw keeps the preview
 		QVERIFY(cell->text().contains(QStringLiteral("Replace kick")));
+
+		// GUI harness capture (cluster new-p9-420): the cell showing the replace preview after the DragMove.
+		{
+			const QString shot = QString::fromLocal8Bit(qgetenv("ZENE_SESSION_DROP_SHOT"));
+			if (!shot.isEmpty())
+			{
+				view.resize(1100, 700);
+				view.show();
+				view.raise();
+				view.activateWindow();
+				QCoreApplication::processEvents();
+				const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+					{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+				const bool windowShot = taken.ok && QApplication::activeWindow() == &view;
+				qInfo().noquote() << "captured the session grid drop preview"
+					<< (windowShot ? QStringLiteral("with window.screenshot window=active:") : QStringLiteral("with QWidget::grab() (window.screenshot unavailable):"))
+					<< shot;
+				QVERIFY2(windowShot ? true : view.grab().save(shot, "PNG"), "drop preview screenshot must be written");
+			}
+		}
+
 		QDragLeaveEvent leave;
 		QCoreApplication::sendEvent(cell, &leave);
 		QCOMPARE(view.dropPreviewCell(), -1);
 		QVERIFY(!cell->text().contains(QStringLiteral("Replace")));
 
-		QDragEnterEvent again(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QDragEnterEvent again(DragPos(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &again);
 		QDropEvent drop(QPointF(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
 		QCoreApplication::sendEvent(cell, &drop);

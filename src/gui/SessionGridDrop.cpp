@@ -30,6 +30,7 @@
 #include <algorithm>
 
 #include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QLabel>
@@ -101,12 +102,14 @@ bool SessionGridView::dropOnCell(QToolButton* cell, QEvent* event)
 		previewDrop(-1, QString());
 		return true;
 	}
-	if (event->type() == QEvent::DragEnter)
+	if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove)
 	{
 		// Only a drag a cell can take is accepted, so anything else shows the no-drop cursor from the start.
-		auto* enter = static_cast<QDragEnterEvent*>(event);
-		const QString file = droppedAudio(enter);
-		if (!file.isEmpty()) { enter->acceptProposedAction(); }
+		// DragMove (cluster new-p9-420): accepted too and the preview refreshed, or the button's default
+		// handler ignores the move and Qt can cancel the drag the DragEnter accepted.
+		auto* drag = static_cast<QDragMoveEvent*>(event);
+		const QString file = droppedAudio(drag);
+		if (!file.isEmpty()) { drag->acceptProposedAction(); }
 		previewDrop(file.isEmpty() ? -1 : index, file);
 		return true;
 	}
