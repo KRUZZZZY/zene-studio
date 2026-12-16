@@ -246,6 +246,46 @@ QJsonObject tapJson(int route, const recordertaps::Tap& tap)
 	return out;
 }
 
+//! Whether @a first and @a second describe the same tap.
+bool sameTap(const recordertaps::Tap& first, const recordertaps::Tap& second)
+{
+	return first.source == second.source && first.channelId == second.channelId
+		&& first.point == second.point && first.side == second.side;
+}
+
+//! Applies the fields @a args carries to @a tap (a call without 'source'): 'side' to any tap,
+//! 'channel' and 'tap' only while it takes a channel - the other sources have neither. False,
+//! with @a error set and @a tap unchanged, when a field does not fit the tap or the channel does
+//! not exist.
+bool adjustTap(const QJsonObject& args, recordertaps::Tap* tap, ControlResult* error)
+{
+	recordertaps::Tap next = *tap;
+	const bool wantsChannel = args.contains(QStringLiteral("channel"));
+	const bool wantsPoint = args.contains(QStringLiteral("tap"));
+	if ((wantsChannel || wantsPoint) && next.source != recordertaps::Source::Channel)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'channel' and 'tap' are for a channel tap: set 'source' to 'channel'"));
+		return false;
+	}
+	if (args.contains(QStringLiteral("side")))
+	{
+		next.side = args.value(QStringLiteral("side")).toString() == QLatin1String("right") ? 1 : 0;
+	}
+	if (wantsPoint)
+	{
+		next.point = std::max(0, static_cast<int>(tapNames().indexOf(args.value(QStringLiteral("tap")).toString())));
+	}
+	if (wantsChannel)
+	{
+		MixerChannel* channel = resolveMixerChannel(args.value(QStringLiteral("channel")).toString(), error);
+		if (channel == nullptr) { return false; }
+		next.channelId = channel->id();
+	}
+	*tap = next;
+	return true;
+}
+
 ControlResult routeSource(const QJsonObject& args)
 {
 	const int route = args.value(QStringLiteral("route")).toInt(-1);
@@ -254,7 +294,20 @@ ControlResult routeSource(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'route' is a record route (record.get_state lists them)"));
 	}
 	const recordertaps::Tap before = recordertaps::get(route);
-	if (!args.contains(QStringLiteral("source"))) { return ControlResult::success(tapJson(route, before)); }
+	if (!args.contains(QStringLiteral("source")))
+	{
+		// No source: a report, or the fields the current tap can take changed in place. The tap is
+		// kept whole, so the source, channel and side not named stay as they are.
+		recordertaps::Tap tap = before;
+		ControlResult error;
+		if (!adjustTap(args, &tap, &error)) { return error; }
+		if (!sameTap(tap, before))
+		{
+			recordertaps::set(route, tap);
+			addUndoStep([route, before]() { recordertaps::set(route, before); }, [route, tap]() { recordertaps::set(route, tap); });
+		}
+		return ControlResult::success(tapJson(route, tap));
+	}
 	recordertaps::Tap tap;
 	tap.source = static_cast<recordertaps::Source>(std::max(0, static_cast<int>(sourceNames().indexOf(args.value(QStringLiteral("source")).toString()))));
 	tap.side = args.value(QStringLiteral("side")).toString() == QLatin1String("right") ? 1 : 0;
