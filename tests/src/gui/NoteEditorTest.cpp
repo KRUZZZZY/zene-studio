@@ -791,6 +791,76 @@ private slots:
 		QVERIFY(m_editor->state().grid.pixelsPerTick() > zoomBefore);
 	}
 
+	void aTrackpadWheelDrivesEveryBranchPixelOnly()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		const QPointF at(100.0, 100.0);
+		NoteGrid& g = m_editor->state().grid;
+		// Shift+wheel scrolls sideways: a pixel-only vertical delta must move scrollTicks, not nothing.
+		g.setScrollTicks(100);
+		QWheelEvent shiftWheel(at, at, QPoint(0, 60), QPoint(0, 0), Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &shiftWheel);
+		QVERIFY(g.scrollTicks() < 100);
+		// A sideways two-finger trackpad swipe sends pixelDelta.x() only: it must scroll sideways too.
+		g.setScrollTicks(100);
+		QWheelEvent sideWheel(at, at, QPoint(60, 0), QPoint(0, 0), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &sideWheel);
+		QVERIFY(g.scrollTicks() < 100);
+		// Alt+wheel off a note resizes the rows in the direction wheeled: positive pixels grow them.
+		const int rowsBefore = g.rowHeight();
+		const QPointF offNote(300.0, 100.0);
+		QWheelEvent altWheel(offNote, offNote, QPoint(0, 60), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &altWheel);
+		QCOMPARE(g.rowHeight(), rowsBefore + 1);
+		QWheelEvent altWheelBack(offNote, offNote, QPoint(0, -60), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &altWheelBack);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+		// Alt+wheel over a note edits its velocity: 120 pixels is one notch, as 120 angle units are.
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		const QPointF onNote(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		QWheelEvent noteWheel(onNote, onNote, QPoint(0, 120), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &noteWheel);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+		// Optional evidence capture (repo pattern): after ten more Alt pixel wheels the rows stand
+		// taller, the state this test drove; the product's window.screenshot renders it when asked.
+		const QString shot = qEnvironmentVariable("ZENE_CLUSTER_4308_SCREENSHOT");
+		if (!shot.isEmpty())
+		{
+			for (int i = 0; i < 10; ++i)
+			{
+				QWheelEvent grow(offNote, offNote, QPoint(0, 60), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+				QCoreApplication::sendEvent(canvas, &grow);
+			}
+			g.setScrollTicks(0);
+			g.setScrollY(std::max(0, g.rowOfKey(64) * g.rowHeight()));
+			m_editor->activateWindow();
+			QCoreApplication::processEvents();
+			const ControlResult taken = invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+			if (!taken.ok) { QVERIFY(m_editor->grab().save(shot, "PNG")); }
+		}
+	}
+
+	void aZeroDeltaScrollPhaseWheelDoesNotShrinkRows()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		NoteGrid& g = m_editor->state().grid;
+		// Trackpads bracket a scroll gesture with ScrollBegin/ScrollEnd events that carry no delta
+		// at all: off a note with Alt held they must be no-ops, not a row-height step down.
+		const int rowsBefore = g.rowHeight();
+		const QPointF offNote(300.0, 100.0);
+		QWheelEvent begin(offNote, offNote, QPoint(0, 0), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::ScrollBegin, false);
+		QCoreApplication::sendEvent(canvas, &begin);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+		QWheelEvent end(offNote, offNote, QPoint(0, 0), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::ScrollEnd, false);
+		QCoreApplication::sendEvent(canvas, &end);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+	}
+
 	void aRightClickOnAKeyDoesNotAuditionIt()
 	{
 		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
