@@ -237,6 +237,32 @@ void NotePlaybackTest::chaseSoundsANotePlaybackStartsInside() {
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QVERIFY(!MidiPlayback::instance().chase());
 }
+void NotePlaybackTest::chasedNoteFollowsTheChordAtThePlayhead() {
+	// Key 61 (C#) snaps to 60 under C major (sounding at the note's onset, tick 0) and to 62
+	// under G major (sounding at tick 240, where playback seeks into the sustained note).
+	oneNote(61, 384);
+	Song* song = Engine::getSong();
+	QVERIFY(song != nullptr);
+	ChordEvent cMajor;
+	cMajor.pos = 0;
+	cMajor.length = 192;
+	cMajor.root = 0;
+	QVERIFY(song->chordTrack().set(cMajor));
+	ChordEvent gMajor;
+	gMajor.pos = 192;
+	gMajor.length = 192;
+	gMajor.root = 7;
+	QVERIFY(song->chordTrack().set(gMajor));
+	QVERIFY(song->chordTrack().setFollow(m_track->id(), ChordFollowMode::Chord));
+	QVERIFY(run(QStringLiteral("transport.midi_options"), {{QStringLiteral("chase"), true}}).ok);
+	const QList<int> atStart = playFrom(0);
+	const QList<int> chased = playFrom(240);
+	song->chordTrack().clear();
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QVERIFY(!MidiPlayback::instance().chase());
+	QCOMPARE(atStart, (QList<int>{60}));
+	QCOMPARE(chased, (QList<int>{62}));
+}
 void NotePlaybackTest::swingDelaysTheOffBeatsOnly() {
 	MidiPlayback& playback = MidiPlayback::instance();
 	QCOMPARE(playback.delayFrames(12, 100.f, 48000), f_cnt_t{0});
