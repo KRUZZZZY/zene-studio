@@ -4686,3 +4686,6 @@ tests/src/core/MidiWinMMSubscriptionRefreshTest.h
 # cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions (fake client, real ports).
 tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-180.md
+# cluster new-p16-101: LocklessAllocator blockIndex validates integer address ranges before computing an offset (fork-NEW regression).
+tests/src/core/LocklessAllocatorPointerTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-101-port.md
