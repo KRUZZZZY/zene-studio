@@ -236,13 +236,20 @@ struct DawProjectMixerChannel
 	bool mute = false;
 	double volume = 1.0;     //!< linear, 0..2
 	int audioChannels = 2;
+	//! The pan the DOCUMENT declared, normalized 0..1 (0.5 = centre). A fact about
+	//! the file: the session path leaves hasPan false because the writer emits no
+	//! strip <Pan> (LOSSY #6). The apply path uses it to put a strip back at the
+	//! centre when the document says so; an off-centre declaration is counted lost.
+	double pan = 0.5;
+	bool hasPan = false;
 	int index = -1;          //!< the LMMS MixerChannel index this came from
 
 	bool operator==(const DawProjectMixerChannel& other) const
 	{
 		return id == other.id && name == other.name && role == other.role && solo == other.solo
 			&& mute == other.mute && volume == other.volume
-			&& audioChannels == other.audioChannels;
+			&& audioChannels == other.audioChannels
+			&& pan == other.pan && hasPan == other.hasPan;
 	}
 	bool operator!=(const DawProjectMixerChannel& other) const { return !(*this == other); }
 };
@@ -356,7 +363,9 @@ struct DawProjectLossReport
 	int unmappedTrackTypes = 0;
 	//! Folder tracks written as a flat track: the relation is not carried.
 	int folderChildrenLost = 0;
-	//! Tracks whose type has no panning model, so no <Pan> was written.
+	//! A pan the conversion did not take: on export, a track whose type has no
+	//! panning model, so no <Pan> was written; on import, a mixer strip's <Pan> off
+	//! centre, which the strip cannot be given (a declared centre is applied).
 	int panNotWritten = 0;
 	//! Mixer routes other than "everything to master", not carried.
 	int routingLost = 0;

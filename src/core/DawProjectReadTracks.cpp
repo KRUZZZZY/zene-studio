@@ -595,6 +595,15 @@ void parseMixerChannel(QXmlStreamReader& reader, ReadState& state)
 	channel.mute = values.mute;
 	channel.volume = values.volume;
 	channel.audioChannels = values.audioChannels;
+	channel.hasPan = values.hasPan;
+	channel.pan = values.pan;
+	// Every declared <Pan> is accounted for, never silently dropped: the centre (0.5)
+	// is the one value the strip's own model means exactly (MixerChannel::m_panModel
+	// is 0 at the centre, include/Mixer.h:129-134), so the apply path puts the strip
+	// there - which is what resets a strip a previous session left off centre - and it
+	// is not a loss. Any other value needs the balance conversion LOSSY #6 does not
+	// carry, so it is counted instead of applied.
+	if (values.hasPan && values.pan != 0.5) { state.report->loss.panNotWritten++; }
 	state.model->mixerChannels.append(channel);
 }
 

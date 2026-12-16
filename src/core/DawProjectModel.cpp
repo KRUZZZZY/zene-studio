@@ -331,9 +331,10 @@ QString dawProjectModelDigest(const DawProjectModel& model)
 	{
 		const DawProjectMixerChannel& channel = model.mixerChannels[index];
 		lines << QStringLiteral("mixer %1 id=%2 name=%3 role=%4 solo=%5 volume=%6 mute=%7 "
-			"audio=%8").arg(index).arg(channel.id, channel.name, channel.role)
+			"audio=%8 pan=%9").arg(index).arg(channel.id, channel.name, channel.role)
 			.arg(channel.solo ? 1 : 0).arg(value(channel.volume))
-			.arg(channel.mute ? 1 : 0).arg(channel.audioChannels);
+			.arg(channel.mute ? 1 : 0).arg(channel.audioChannels)
+			.arg(channel.hasPan ? value(channel.pan) : QStringLiteral("absent"));
 	}
 	for (int index = 0; index < model.tracks.size(); index++)
 	{
@@ -442,7 +443,9 @@ QJsonObject dawProjectModelJson(const DawProjectModel& model)
 			{QStringLiteral("solo"), channel.solo},
 			{QStringLiteral("mute"), channel.mute},
 			{QStringLiteral("volume"), channel.volume},
-			{QStringLiteral("audio_channels"), channel.audioChannels}});
+			{QStringLiteral("audio_channels"), channel.audioChannels},
+			{QStringLiteral("has_pan"), channel.hasPan},
+			{QStringLiteral("pan"), channel.pan}});
 	}
 	root.insert(QStringLiteral("mixer_channels"), mixers);
 
