@@ -140,7 +140,10 @@ tick_t keyboardAnchor(SongEditor* editor)
 	if (selectionSpan(editor, &begin, &end)) { return begin + (end - begin) / 2; }
 	bool shown = false;
 	const tick_t at = playhead(editor, &shown);
-	return shown ? at : editor->currentPosition().getTicks() + visibleTicks(editor) / 2;
+	if (shown) { return at; }
+	// The view's middle, saturated at the maximum tick: a view starting there has no tick past it.
+	const qint64 middle = static_cast<qint64>(editor->currentPosition().getTicks()) + visibleTicks(editor) / 2;
+	return static_cast<tick_t>(std::min<qint64>(middle, std::numeric_limits<tick_t>::max()));
 }
 
 void keepInPlace(SongEditor* editor, tick_t anchor, double ppbBefore, tick_t startBefore)

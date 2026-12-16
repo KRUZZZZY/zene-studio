@@ -448,3 +448,30 @@ void ArrangerTimelineTest::aRulerLaneClickAtTheTickLimitNamesTheChordThere()
 	QTest::mouseClick(lanes, Qt::LeftButton, Qt::NoModifier, at);
 	QCOMPARE(Engine::getSong()->getPlayPos().getTicks(), lastBarLine);
 }
+
+void ArrangerTimelineTest::aZoomSpanAtTheMaximumTickDoesNotWrap() {
+	const tick_t maxTick = std::numeric_limits<tick_t>::max();
+	const tick_t lastBarLine = (maxTick / Bar) * Bar;
+	clipAt(m_track, lastBarLine - Bar, Bar);
+	QCOMPARE(Engine::getSong()->length(), maxTick / Bar);
+
+	// Normal path: an ordinary span still fits and scrolls to its start.
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 4 * Bar}}).ok);
+	QCOMPARE(m_editor->currentPosition().getTicks(), 0);
+
+	// The span at the maximum tick: its one-tick floor must not wrap negative. A wrapped span
+	// has no width, so the fit divides by it and lands at the minimum zoom; a one-tick span at
+	// the end fits at the maximum zoom, scrolled to the scrollbar's last position.
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("start"), maxTick}, {QStringLiteral("end"), maxTick}}).ok);
+	QCOMPARE(m_editor->currentPosition().getTicks(), m_editor->horizontalScroll()->maximum());
+	QCOMPARE(m_editor->pixelsPerBar(), 400);
+	// What the span left on screen, for a human to see (the TouchLayoutTest convention). Taken
+	// after the zoom, before this case ends; reads state only, no effect on the assertions above.
+	const QString evidence = qEnvironmentVariable("ZENE_EVIDENCE_DIR");
+	if (!evidence.isEmpty())
+	{
+		QCoreApplication::processEvents();
+		QVERIFY2(m_editor->grab().save(evidence + QStringLiteral("/arranger-zoom-span-max-tick.png"), "PNG"),
+			qPrintable(evidence + QStringLiteral("/arranger-zoom-span-max-tick.png")));
+	}
+}
