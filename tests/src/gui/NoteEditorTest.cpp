@@ -1437,6 +1437,62 @@ private slots:
 		QVERIFY(noteAt(m_clip, 192, 64) != nullptr);
 	}
 
+	//! new-p8-172: with nothing selected the Notes menu acts on the whole clip
+	//! ("Acting on all %n note(s)"), so Edit > Delete must be enabled and delete
+	//! every note of the clip as one undo step - not be disabled over an empty
+	//! selection, as Copy/Cut/Duplicate already follow that scope.
+	void theEditDeleteDeletesEveryNoteWhenNothingIsSelected()
+	{
+		for (const Note* note : m_clip->notes()) { QVERIFY(!note->selected()); }
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* editEntry = test::menuAction(menu, {QStringLiteral("Edit")});
+		QVERIFY(editEntry != nullptr && editEntry->menu() != nullptr);
+		saveGrooveEvidence(editEntry->menu(), m_editor);
+		QAction* del = editDeleteAction(menu);
+		QVERIFY2(del != nullptr, "Notes > Edit has no Delete (note.remove_many) action");
+		QVERIFY2(del->isEnabled(), "Edit > Delete is disabled when nothing is selected, though the menu acts on all 2 notes");
+		del->trigger();
+		QCOMPARE(m_clip->notes().size(), std::size_t{0});
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	//! new-p8-172 sibling: with a selection, Edit > Delete deletes only the
+	//! selected notes - the clip fallback must not widen it beyond the scope.
+	void theEditDeleteDeletesOnlyTheSelectedNotes()
+	{
+		select({m_clip->notes()[0]});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* del = editDeleteAction(menu);
+		QVERIFY2(del != nullptr, "Notes > Edit has no Delete (note.remove_many) action");
+		QVERIFY2(del->isEnabled(), "Edit > Delete is disabled with a note selected");
+		del->trigger();
+		QCOMPARE(m_clip->notes().size(), std::size_t{1});
+		QVERIFY2(noteAt(m_clip, 192, 64) != nullptr, "the unselected note was deleted by a selection-scoped Delete");
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	//! new-p8-172 exhaustion: in an empty clip there is nothing in any scope,
+	//! so Edit > Delete stays disabled.
+	void theEditDeleteIsDisabledInAnEmptyClip()
+	{
+		QJsonArray ids;
+		for (const Note* note : m_clip->notes()) { ids.append(control::noteIdOf(note)); }
+		QVERIFY(invoke(QStringLiteral("note.remove_many"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)}, {QStringLiteral("notes"), ids}}).ok);
+		QCOMPARE(m_clip->notes().size(), std::size_t{0});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* del = editDeleteAction(menu);
+		QVERIFY2(del != nullptr, "Notes > Edit has no Delete (note.remove_many) action");
+		QVERIFY2(!del->isEnabled(), "Edit > Delete is enabled in an empty clip");
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
 	//! gui-1211: a groove extracted by name appears by name in the Notes menu's Groove
 	//! submenu, and choosing it there applies it (one undo step). The source is swung
 	//! (every second 1/16 late by 4 ticks) so the extracted offsets are nonzero - a
@@ -1595,6 +1651,16 @@ private:
 			if (step.value(QStringLiteral("slot")).toInt() == slot) { return step; }
 		}
 		return {};
+	}
+
+	//! The Notes > Edit > Delete action (note.remove_many) in a filled Notes menu, by its command id.
+	QAction* editDeleteAction(QMenu* menu) const
+	{
+		for (QAction* action : test::leafActions(menu))
+		{
+			if (action->property("controlCommand").toString() == QStringLiteral("note.remove_many")) { return action; }
+		}
+		return nullptr;
 	}
 
 private slots:
