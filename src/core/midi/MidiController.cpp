@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 #include <QDomElement>
 
@@ -35,14 +36,69 @@
 namespace lmms
 {
 
+namespace
+{
+
+//! The test seam's state (see MidiController::armTestSeam): the point a test
+//! armed, and 0 idle / 1 a thread waiting there / 2 released by the test.
+std::atomic<int> s_seamPoint{static_cast<int>(MidiController::SeamPoint::Off)};
+std::atomic<int> s_seamState{0};
+
+} // namespace
+
+
+void MidiController::armTestSeam( SeamPoint point )
+{
+	s_seamState.store( 0, std::memory_order_release );
+	s_seamPoint.store( static_cast<int>( point ), std::memory_order_release );
+}
+
+
+void MidiController::releaseTestSeam()
+{
+	s_seamState.store( 2, std::memory_order_release );
+}
+
+
+int MidiController::testSeamState()
+{
+	return s_seamState.load( std::memory_order_acquire );
+}
+
+
+void MidiController::reachTestSeam( SeamPoint point )
+{
+	if( s_seamPoint.load( std::memory_order_acquire ) != static_cast<int>( point ) )
+	{
+		return;
+	}
+	s_seamState.store( 1, std::memory_order_release );
+	// A spin BUDGET, not a clock: a test that never releases cannot hang the suite
+	// for ever, and a released seam leaves this at its first check.
+	for( long spin = 0; spin < 100000000L; ++spin )
+	{
+		if( s_seamState.load( std::memory_order_acquire ) != 1 )
+		{
+			break;
+		}
+		std::this_thread::yield();
+	}
+	s_seamPoint.store( static_cast<int>( SeamPoint::Off ), std::memory_order_release );
+}
+
 
 MidiController::MidiController( Model * _parent ) :
 	Controller( ControllerType::Midi, _parent, tr( "MIDI Controller" ) ),
 	MidiEventProcessor(),
 	m_midiPort( tr( "unnamed_midi_controller" ), Engine::audioEngine()->midiClient(), this, this, MidiPort::Mode::Input ),
-	m_values( pack( ValuePair{ 0.0f, 0.0f } ) )
+	m_values( pack( ValuePair{ 0.0f, 0.0f } ) ),
+	m_settings( packSettings( Settings{} ) )
 {
-	static_assert( std::atomic<std::uint64_t>::is_always_lock_free, "the render thread must never take a lock for this" );
+	// Both words are read and written by the MIDI input thread as well as the
+	// render and control threads (see MidiController.h), and neither may take a
+	// lock to do it.
+	static_assert( std::atomic<std::uint64_t>::is_always_lock_free,
+		"the render and MIDI input threads must never take a lock for this" );
 	setSampleExact( true );
 	connect( &m_midiPort, SIGNAL(modeChanged()),
 			this, SLOT(updateName()));
@@ -90,11 +146,21 @@ void MidiController::processInEvent(const MidiEvent& event, const TimePos& time,
 			if (m_midiPort.inputController() == controllerNum &&
 				(m_midiPort.inputChannel() == event.channel() + 1 || m_midiPort.inputChannel() == 0))
 			{
-				unsigned char val = event.controllerValue();
+				const unsigned char val = event.controllerValue();
 				const float incoming = static_cast<float>(val) / 127.0f;
 
-				if (m_softTakeoverEnabled && !m_softTakeoverCaptured
-					&& !softTakeoverCapturedBy(incoming))
+				// ONE read of the shared state, at entry: the control thread
+				// rewrites it (a GUI toggle, controller.soft_takeover /
+				// controller.feedback, a template, a project load) while this event
+				// is in flight on this thread. The target comes from the same word
+				// as the gate it is judged against, so an event that read the old
+				// state can never capture a gate re-armed for a new target
+				// (cluster 5137).
+				const Settings settings = currentSettings();
+				reachTestSeam(SeamPoint::AfterSettingsRead);
+
+				if (settings.softTakeoverEnabled && !settings.captured
+					&& !softTakeoverCapturedBy(val))
 				{
 					// Ignore: the hardware has not yet reached the stored value.
 					break;
@@ -105,7 +171,7 @@ void MidiController::processInEvent(const MidiEvent& event, const TimePos& time,
 					std::memory_order_acq_rel, std::memory_order_acquire ) ) {}
 				emit valueChanged();
 
-				if (m_feedbackEnabled)
+				if (settings.feedbackEnabled)
 				{
 					sendFeedback();
 				}
@@ -123,96 +189,126 @@ void MidiController::processOutEvent(const MidiEvent& event, const TimePos& time
 	m_midiPort.processOutEvent(event, time, offset);
 }
 
-bool MidiController::softTakeoverCapturedBy(float value)
+MidiController::Settings MidiController::feedRaw(const Settings& settings, std::uint8_t raw) noexcept
 {
+	// The sample this event carries and the one it is compared against are both
+	// control-change values, so the same k/127 the state keeps them as.
+	const float value = static_cast<float>(raw) / 127.0f;
+	const float previous = static_cast<float>(settings.previousRaw) / 127.0f;
+	const float target = settings.softTakeoverTarget;
+
 	// At the target: within one MIDI step, since a knob cannot be placed on an
 	// arbitrary stored value and refusing this step would mean a surface that
 	// never takes over.
-	const float epsilon = 1.0f / 127.0f;
-	const bool atTarget = std::abs(value - m_softTakeoverTarget) <= epsilon;
+	const bool atTarget = std::abs(value - target) <= (1.0f / 127.0f);
 
-	// Crossing: the hardware has been SEEN to pass the target. m_haveRawSample
-	// is false for the first value after arming, which can be at the target but
-	// has not crossed it - so the last value (the one the MODEL accepted,
-	// stale until capture) is not what this compares against.
-	const bool crossed = m_haveRawSample &&
-		((m_previousRawValue <= m_softTakeoverTarget && value >= m_softTakeoverTarget) ||
-		 (m_previousRawValue >= m_softTakeoverTarget && value <= m_softTakeoverTarget));
+	// Crossing: the hardware has been SEEN to pass the target. haveRawSample is
+	// false for the first value after arming, which can be at the target but has
+	// not crossed it - so the last value (the one the MODEL accepted, stale until
+	// capture) is not what this compares against.
+	const bool crossed = settings.haveRawSample &&
+		((previous <= target && value >= target) || (previous >= target && value <= target));
 
+	Settings next = settings;
 	// The hardware moved, whether or not the model followed it: that is the
 	// sample the next event is compared against.
-	m_previousRawValue = value;
-	m_haveRawSample = true;
-
-	if (atTarget || crossed)
-	{
-		m_softTakeoverCaptured = true;
-		return true;
-	}
-	return false;
+	next.previousRaw = raw;
+	next.haveRawSample = true;
+	next.captured = settings.captured || atTarget || crossed;
+	return next;
 }
+
+
+MidiController::Settings MidiController::rearmed(const Settings& settings) noexcept
+{
+	Settings next = settings;
+	next.previousRaw = 0;
+	next.haveRawSample = false;
+	next.captured = false;
+	return next;
+}
+
+
+bool MidiController::softTakeoverCapturedBy(std::uint8_t raw)
+{
+	// One compare-exchange over the whole state, target included: the decision is
+	// made from the value that lands, so it can never mix the target of one
+	// arming with the gate of another (cluster 5137).
+	std::uint64_t bits = m_settings.load(std::memory_order_acquire);
+	for (;;)
+	{
+		const Settings next = feedRaw(unpackSettings(bits), raw);
+		if (m_settings.compare_exchange_weak(bits, packSettings(next),
+			std::memory_order_acq_rel, std::memory_order_acquire))
+		{
+			return next.captured;
+		}
+	}
+}
+
 
 void MidiController::setSoftTakeoverEnabled(bool enabled)
 {
-	m_softTakeoverEnabled = enabled;
-	if (!enabled)
+	rewriteSettings([enabled](const Settings& current)
 	{
-		rearmSoftTakeover();
-	}
+		Settings next = current;
+		next.softTakeoverEnabled = enabled;
+		// Disarming forgets the crossing history; arming keeps whatever the gate
+		// has (it can only have been captured while armed).
+		return enabled ? next : rearmed(next);
+	});
 }
 
 void MidiController::setSoftTakeoverTarget(float target)
 {
-	m_softTakeoverTarget = std::clamp(target, 0.0f, 1.0f);
-	rearmSoftTakeover();
+	const float clamped = std::clamp(target, 0.0f, 1.0f);
+	rewriteSettings([clamped](const Settings& current)
+	{
+		// ONE rewrite: the new target and the cleared history are published
+		// together, so no event can see the new target with the old history - or
+		// arm against the target it replaced.
+		Settings next = rearmed(current);
+		next.softTakeoverTarget = clamped;
+		return next;
+	});
 }
 
 void MidiController::resetSoftTakeover()
 {
-	rearmSoftTakeover();
+	rewriteSettings([](const Settings& current) { return rearmed(current); });
 }
 
 void MidiController::setFeedbackEnabled(bool enabled)
 {
-	m_feedbackEnabled = enabled;
 	if (!enabled)
 	{
-		// Give back exactly what enabling feedback borrowed, so an input-only
-		// control does not stay exposed as an output on a channel the user
-		// never chose - and does not save those settings.
-		if (m_tookOverPortMode)
+		// Publish "off" in the settings word, then close the port's own feedback
+		// gate. The port's mode, channels and subscriptions are NOT touched either
+		// way: a toggle used to move the port to Duplex and back while the MIDI
+		// input thread read its mode (cluster 5137), so the toggle now owns two
+		// atomic words and nothing else. An event already past its settings read
+		// can still reach sendFeedback(); the closed gate makes that write a no-op.
+		rewriteSettings([](const Settings& current)
 		{
-			m_midiPort.setMode(m_modeBeforeFeedback);
-			m_tookOverPortMode = false;
-		}
-		if (m_tookOverPortChannel)
-		{
-			m_midiPort.setOutputChannel(m_outputChannelBeforeFeedback);
-			m_tookOverPortChannel = false;
-		}
+			Settings next = current;
+			next.feedbackEnabled = false;
+			return next;
+		});
+		m_midiPort.setFeedbackWriteEnabled(false);
 		return;
 	}
 
-	// A port that is not output-enabled cannot carry the write, and
-	// MidiPort::processOutEvent gates on the port's output CHANNEL: a feedback
-	// event written on the channel this control transmits on would be filtered
-	// out as "not the channel the user selected" against any other setting. So
-	// point the output channel at the channel this control receives on, which is
-	// the channel the hardware listens to for its own control's lamp.
-	if (!m_midiPort.isOutputEnabled())
+	reachTestSeam(SeamPoint::FeedbackEnable);
+	// Open the port's feedback gate (and, the first time, ask the client for an
+	// output side) BEFORE publishing "on": an event that sees feedback on can then
+	// always be honoured, so no lamp update is lost between the flag and the gate.
+	m_midiPort.setFeedbackWriteEnabled(true);
+	rewriteSettings([](const Settings& current)
 	{
-		// Remember it only if feedback is the one doing it: a port the user
-		// already made Duplex is not theirs to have undone.
-		m_modeBeforeFeedback = m_midiPort.mode();
-		m_tookOverPortMode = true;
-		m_midiPort.setMode(MidiPort::Mode::Duplex);
-	}
-	if (m_midiPort.inputChannel() > 0 && m_midiPort.outputChannel() != m_midiPort.inputChannel())
-	{
-		m_outputChannelBeforeFeedback = m_midiPort.outputChannel();
-		m_tookOverPortChannel = true;
-		m_midiPort.setOutputChannel(m_midiPort.inputChannel());
-	}
+		Settings next = current;
+		next.feedbackEnabled = true;
+		return next;
+	});
 	sendFeedback();
 }
 
@@ -234,10 +330,14 @@ bool MidiController::sendFeedback()
 	if (!m_midiPort.isOutputEnabled()) { return false; }
 
 	// "MIDI chX ctrlY" is a 1-based channel; a MidiEvent carries the wire
-	// channel, so it is one lower. realOutputChannel() is the same byte for a
-	// port whose output channel was pointed at this control's channel above.
-	const int channel = m_midiPort.realOutputChannel();
-	processOutEvent(MidiEvent(MidiControlChange, channel, controller, feedbackByte()),
+	// channel, so it is one lower. The hardware listens on the channel this
+	// control receives on for its own lamp; an omni control (input channel 0)
+	// has no such channel, so it falls back to the port's output channel. The
+	// channel is chosen here and carried by the event, so the port's output
+	// channel is never rewritten for it.
+	const int inputChannel = m_midiPort.inputChannel();
+	const int channel = inputChannel > 0 ? inputChannel - 1 : m_midiPort.realOutputChannel();
+	m_midiPort.writeFeedback(MidiEvent(MidiControlChange, channel, controller, feedbackByte()),
 		TimePos());
 
 	// The port handed it to the MIDI client, which is the event its own
@@ -264,27 +364,35 @@ void MidiController::saveSettings( QDomDocument & _doc, QDomElement & _this )
 {
 	Controller::saveSettings( _doc, _this );
 	m_midiPort.saveSettings( _doc, _this );
-	_this.setAttribute("softtakeover", m_softTakeoverEnabled ? "1" : "0");
+	// ONE read: the three attributes describe one state, not three reads that a
+	// control-thread toggle could land between.
+	const Settings settings = currentSettings();
+	_this.setAttribute("softtakeover", settings.softTakeoverEnabled ? "1" : "0");
 	// The target is project state too: restoring only the flag would reopen a
 	// control with a target of 0.0, which captures on the very first
 	// control-change - the one thing soft takeover exists to prevent.
-	_this.setAttribute("softtakeovertarget", QString::number(m_softTakeoverTarget, 'f', 6));
-	_this.setAttribute("feedback", m_feedbackEnabled ? "1" : "0");
-	if (m_tookOverPortMode)
+	_this.setAttribute("softtakeovertarget", QString::number(settings.softTakeoverTarget, 'f', 6));
+	_this.setAttribute("feedback", settings.feedbackEnabled ? "1" : "0");
+}
+
+
+
+void MidiController::releaseLegacyFeedbackBorrow(const QDomElement& element)
+{
+	// Projects saved before feedback stopped borrowing the port carry what it had
+	// borrowed. The borrowed output channel was saved as the port's own, so it is
+	// given back HERE, once, if the port still holds exactly the borrowed value (a
+	// channel the user changed since is theirs and stays). The borrowed MODE was
+	// never persisted - MidiPort saves its readable/writable models, which the
+	// borrow did not touch - so there is nothing to give back for it, and the
+	// attribute is simply not carried forward: saveSettings no longer writes either.
+	if (!element.hasAttribute("feedbackoutputchannelbefore")) { return; }
+	bool valid = false;
+	const int channel = element.attribute("feedbackoutputchannelbefore").toInt(&valid);
+	if (valid && channel >= 0 && channel <= MidiChannelCount
+		&& m_midiPort.inputChannel() > 0 && m_midiPort.outputChannel() == m_midiPort.inputChannel())
 	{
-		_this.setAttribute("feedbackmodebefore", QString::number(static_cast<int>(m_modeBeforeFeedback)));
-	}
-	else
-	{
-		_this.removeAttribute("feedbackmodebefore");
-	}
-	if (m_tookOverPortChannel)
-	{
-		_this.setAttribute("feedbackoutputchannelbefore", QString::number(m_outputChannelBeforeFeedback));
-	}
-	else
-	{
-		_this.removeAttribute("feedbackoutputchannelbefore");
+		m_midiPort.setOutputChannel(channel);
 	}
 }
 
@@ -295,37 +403,24 @@ void MidiController::loadSettings( const QDomElement & _this )
 	Controller::loadSettings( _this );
 
 	m_midiPort.loadSettings( _this );
-	m_softTakeoverEnabled = (_this.attribute("softtakeover", "0") == "1");
+	const bool softTakeover = _this.attribute("softtakeover", "0") == "1";
 	// A project saved before the target was persisted carries no attribute: it
 	// then keeps the default 0.0, as before.
-	m_softTakeoverTarget = std::clamp(
+	const float target = std::clamp(
 		_this.attribute("softtakeovertarget", "0").toFloat(), 0.0f, 1.0f);
-	// A freshly loaded control has not been captured by anything yet.
-	rearmSoftTakeover();
-	m_feedbackEnabled = (_this.attribute("feedback", "0") == "1");
-	m_tookOverPortMode = false;
-	if (_this.hasAttribute("feedbackmodebefore"))
+	const bool feedback = _this.attribute("feedback", "0") == "1";
+	// ONE publication, with the crossing history cleared: a freshly loaded
+	// control has not been captured by anything yet.
+	rewriteSettings([softTakeover, target, feedback](const Settings& current)
 	{
-		bool validMode = false;
-		const int mode = _this.attribute("feedbackmodebefore").toInt(&validMode);
-		if (validMode && mode >= static_cast<int>(MidiPort::Mode::Disabled)
-			&& mode <= static_cast<int>(MidiPort::Mode::Duplex))
-		{
-			m_modeBeforeFeedback = static_cast<MidiPort::Mode>(mode);
-			m_tookOverPortMode = true;
-		}
-	}
-	m_tookOverPortChannel = false;
-	if (_this.hasAttribute("feedbackoutputchannelbefore"))
-	{
-		bool validChannel = false;
-		const int channel = _this.attribute("feedbackoutputchannelbefore").toInt(&validChannel);
-		if (validChannel && channel >= 0 && channel <= MidiChannelCount)
-		{
-			m_outputChannelBeforeFeedback = channel;
-			m_tookOverPortChannel = true;
-		}
-	}
+		Settings next = rearmed(current);
+		next.softTakeoverEnabled = softTakeover;
+		next.softTakeoverTarget = target;
+		next.feedbackEnabled = feedback;
+		return next;
+	});
+	m_midiPort.setFeedbackWriteEnabled(feedback);
+	releaseLegacyFeedbackBorrow(_this);
 	updateName();
 }
 

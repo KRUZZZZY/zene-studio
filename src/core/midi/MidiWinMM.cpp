@@ -100,7 +100,7 @@ void MidiWinMM::applyPortMode( MidiPort* port )
 		}
 	}
 
-	if( !port->isOutputEnabled() )
+	if( !port->isOutputCapable() )
 	{
 		m_output.applyPortMode( port, false );
 	}
