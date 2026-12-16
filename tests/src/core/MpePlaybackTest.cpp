@@ -386,7 +386,7 @@ private slots:
 		QCOMPARE( m_track->midiPort()->baseVelocity(), MidiMaxVelocity / 2 );
 
 		// What the capture stores for a note-off velocity of 96 at base
-		// velocity 63 (InstrumentTrack::captureMpeReleaseVelocity ->
+		// velocity 63 (InstrumentTrack::captureReleaseVelocity ->
 		// Note::releaseVelocityFromMidi): 96 * 100 / 63 = 152.38, rounded.
 		constexpr int kReleaseVelocity = 96;
 		constexpr int kStored = 152;
