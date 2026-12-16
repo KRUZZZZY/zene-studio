@@ -477,6 +477,84 @@ private slots:
 		QCOMPARE(m_clip->notes()[0]->key(), 72);
 	}
 
+	//! Luna cluster new-p16-23 (BUG 6): readBound clamps a filter bound with
+	//! static_cast<T>(std::clamp(v, double(lowest), double(max))). The finding says
+	//! double(max) can round up to 2147483648.0, so clamping and casting back is
+	//! out of range. That is true for float, not double: a double has a 53-bit
+	//! significand, so every int32/uint8 value is exact, including INT_MAX
+	//! (2147483647.0) and INT_MIN (-2147483648.0). The clamp bound IS INT_MAX, so
+	//! a bound of 2147483648.0 or larger clamps to INT_MAX and casts back in
+	//! range - under UBSan float-cast-overflow too. The types readBound is
+	//! instantiated with are only int (key), volume_t (velocity) and tick_t
+	//! (position, length), so no out-of-range conversion occurs. This slot
+	//! pins the clamp-not-reject contract at the INT_MAX boundary for every
+	//! bound type, so a future change that rejects or overflows breaks it.
+	void aHugeFilterBoundClampsToTheTypeMaximumAndStillMatches()
+	{
+		// (a) key_max just past INT_MAX clamps to INT_MAX, so every note matches
+		//     (keys are 60, 61, 67) and remove takes them all.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("key_max"), 2147483648.0}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (b) the same at 1e300: still clamped to INT_MAX, not an UB cast.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("key_max"), 1e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (c) key_min past INT_MAX alone clamps to INT_MAX, which is above the
+		//     default maxKey (127), so the range is empty and refused intact.
+		freshClip();
+		const QStringList beforeC = noteIds();
+		QCOMPARE(transform({{QStringLiteral("key_min"), 2147483648.0}}, "remove"), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), beforeC);
+
+		// (d) below INT_MIN clamps to INT_MIN, which is below the default minKey
+		//     (0), so the range is empty and refused intact - the mirror of (c).
+		freshClip();
+		const QStringList beforeD = noteIds();
+		QCOMPARE(transform({{QStringLiteral("key_max"), -2147483649.0}}, "remove"), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), beforeD);
+
+		// (e) velocity is volume_t (uint8_t, max 255): 1e300 clamps to 255 and
+		//     matches every note (velocities 100, 40, 160).
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("velocity_max"), 1e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (f) a velocity min of 256 clamps to 255, above the default maxVelocity
+		//     (MaxVolume = 200), so the range is empty and refused intact.
+		freshClip();
+		const QStringList beforeF = noteIds();
+		QCOMPARE(transform({{QStringLiteral("velocity_min"), 256.0}}, "remove"), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), beforeF);
+
+		// (g) position and length are tick_t (int32_t): past INT_MAX clamps and
+		//     matches.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("position_max"), 2147483648.0},
+			{QStringLiteral("length_max"), 1e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (h) a lone position min past INT_MAX clamps to INT_MAX, the default
+		//     maxPos, so the range is [INT_MAX, INT_MAX] - not empty, matches
+		//     nothing, takes no notes and is not an error.
+		freshClip();
+		const QStringList beforeH = noteIds();
+		QCOMPARE(transform({{QStringLiteral("position_min"), 2147483648.0}}, "remove"), ControlErrorKind::None);
+		QCOMPARE(noteIds(), beforeH);
+
+		// (i) select_where reads the same bounds through filterFrom, so the
+		//     huge key_max selects everything there too.
+		freshClip();
+		const ControlResult selected = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_max"), 2147483648.0}}}});
+		QVERIFY2(selected.ok, qPrintable(selected.errorMessage));
+		QCOMPARE(selected.result.value(QStringLiteral("matched")).toInt(), 3);
+		QVERIFY(std::all_of(m_clip->notes().cbegin(), m_clip->notes().cend(),
+			[](const Note* note) { return note->selected(); }));
+	}
+
 	//! Luna cluster 3898: note.select_where wrote the notes' selection flags but not the
 	//! selection index store control::selectNotes owns, which note.select writes as well - so
 	//! the store still reported the selection note.select had made before.
