@@ -1112,6 +1112,28 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{2});
 	}
 
+	void aSparsePaintStrokeWithOneTickCellsAtFarZoomPaintsEveryTickItCrosses()
+	{
+		m_editor->setTool(NoteTool::Paint);
+		m_editor->setGridTicks(1);
+		m_editor->setZoom(0.02);  // the minimum zoom: one tick is 0.02 px, far narrower than two pixels
+		QCOMPARE(m_editor->state().gridTicks, 1);
+		const int y = point(300, 62).y();
+		const QPoint from(6, y);     // tick 300
+		const QPoint move(7, y);     // tick 350
+		const QPoint release(8, y);  // tick 400: a two-pixel drag spanning 100 one-tick cells
+		QTest::mousePress(m_editor->canvas(), Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(m_editor->canvas(), move);
+		QTest::mouseRelease(m_editor->canvas(), Qt::LeftButton, Qt::NoModifier, release);
+		for (int tick = 300; tick <= 400; ++tick)
+		{
+			QVERIFY2(noteAt(m_clip, tick, 62) != nullptr, qPrintable(QStringLiteral("no painted note at tick %1").arg(tick)));
+		}
+		QCOMPARE(m_clip->notes().size(), std::size_t{103});
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
 	void aSparseVerticalPaintStrokeInOneColumnPaintsEveryKeyRowItCrosses()
 	{
 		m_editor->setTool(NoteTool::Paint);
