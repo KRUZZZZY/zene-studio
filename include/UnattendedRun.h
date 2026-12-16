@@ -24,6 +24,8 @@
 #ifndef LMMS_UNATTENDED_RUN_H
 #define LMMS_UNATTENDED_RUN_H
 
+#include <QByteArray>
+
 #include "lmms_export.h"
 
 namespace lmms
@@ -55,6 +57,32 @@ LMMS_EXPORT bool isUnattendedRun();
 //! agent instance on a real display can open a non-modal window (the Help Center); `human` is what keeps a
 //! modal screen away from an agent.
 LMMS_EXPORT bool hasDisplay();
+
+//! What the headless control-socket start-up decision reads: whether
+//! `--control-socket` was given, the display environment and the Qt
+//! platform the user named (environment, or `-platform`/`--platform`).
+struct ControlSocketStartup
+{
+	bool controlSocketGiven = false;
+	QByteArray qpaPlatform;      //!< QT_QPA_PLATFORM as the user left it
+	QByteArray display;          //!< DISPLAY (X11)
+	QByteArray waylandDisplay;   //!< WAYLAND_DISPLAY
+	QByteArray platformArgument; //!< the `-platform` value, empty when none was given
+};
+
+//! The start-up inputs of this process: its environment and @a argv.
+LMMS_EXPORT ControlSocketStartup currentControlSocketStartup(int argc, const char* const* argv);
+
+//! Whether a `--control-socket` start described by @a startup has no display
+//! to build a GUI on: the socket was given, no displayless Qt platform was
+//! named (offscreen/minimal/vnc start fine, as a GUI), and neither DISPLAY
+//! nor WAYLAND_DISPLAY is set. Pure.
+LMMS_EXPORT bool decideControlSocketHeadless(const ControlSocketStartup& startup);
+
+//! The same decision for this process, from its environment and @a argv.
+//! False where a GUI needs no display environment (Windows, macOS): there a
+//! visible GUI started with `--control-socket` stays a visible GUI.
+LMMS_EXPORT bool controlSocketStartsHeadless(int argc, const char* const* argv);
 
 } // namespace lmms
 

@@ -4699,3 +4699,7 @@ tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-180.md
 # cluster 4801 (2026-12): modulator.remove reports a replayable control.undo inverse restoring the captured modulator and routes.
 docs/qwen-fixes-2026-10/cluster-4801.md
+# cluster 502 (2026-12): a --control-socket start with no display goes core-only instead of constructing the GUI (which aborts on xcb/wayland before the socket option is parsed).
+tests/control-headless-socket.py
+tests/src/core/UnattendedRunTest.cpp
+docs/qwen-fixes-2026-10/cluster-502.md
