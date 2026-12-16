@@ -164,11 +164,26 @@ public:
 		connect(m_filter, &QLineEdit::textChanged, m_proxy, &QSortFilterProxyModel::setFilterFixedString);
 		connect(m_view, &QTableView::activated, this, [this](const QModelIndex& at) { send(m_proxy->mapToSource(at)); });
 		fill();
+		// Sends, taps, enables, names and the channel set itself also change away from this window - a
+		// command, a script, the mixer UI, an undo - and those paths share no one signal (a route's amount
+		// model here, a plain pre-fader flag there, a name written straight into the channel), so the open
+		// matrix re-reads on a tick, as MixerView's strips and the surround panner already do. fill() keeps
+		// the model (and with it the selection and scroll) put while the read is unchanged.
+		auto* refresh = new QTimer(this);
+		refresh->setObjectName(QStringLiteral("routingMatrixRefresh"));
+		refresh->setInterval(500);
+		connect(refresh, &QTimer::timeout, this, [this] { fill(); });
+		refresh->start();
 		resize(640, 420);
 	}
 
+	//! Re-read the routing now (raising an open matrix asks for this, rather than the tick's wait).
+	void refresh() { fill(); }
+
 private:
-	//! A failed read says so and keeps the matrix last read, rather than showing an empty project.
+	//! A failed read says so and keeps the matrix last read, rather than showing an empty project. An
+	//! unchanged read (the tick finds nothing made elsewhere) leaves the model put, so the selection,
+	//! the scroll and the filter survive the tick; only a changed read resets it.
 	void fill()
 	{
 		const ControlResult matrix = ControlRegistry::instance()->invoke(QStringLiteral("routing.matrix"));
@@ -185,6 +200,9 @@ private:
 		{
 			types << mixerstripinfo::typeName(mixerstripinfo::describe(*Engine::mixer(), i, context).type);
 		}
+		if (channels == m_channels && types == m_types) { return; }
+		m_channels = channels;
+		m_types = types;
 		m_model->setChannels(channels, types);
 	}
 
@@ -203,6 +221,8 @@ private:
 	QTableView* m_view;
 	RoutingMatrixModel* m_model;
 	QSortFilterProxyModel* m_proxy;
+	QJsonArray m_channels;   //!< the read the model shows; the tick compares against it
+	QStringList m_types;     //!< its channels' types, which the read does not carry
 };
 
 QPointer<QDialog> s_matrix;
@@ -212,7 +232,9 @@ QPointer<QDialog> s_matrix;
 void showRoutingMatrix()
 {
 	// It belongs to the main window, not to a menu: a strip's context menu is deleted as soon as it closes.
+	// s_matrix only ever holds a RoutingMatrixWindow, so the raise re-reads through a plain cast.
 	if (s_matrix.isNull()) { s_matrix = new RoutingMatrixWindow(getGUI() != nullptr ? getGUI()->mainWindow() : nullptr); }
+	else { static_cast<RoutingMatrixWindow*>(s_matrix.data())->refresh(); }
 	s_matrix->show();
 	s_matrix->raise();
 	s_matrix->activateWindow();
