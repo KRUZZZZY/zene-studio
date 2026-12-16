@@ -71,17 +71,26 @@ namespace
 
 // sessionBlockXml / restoreSessionBlock live in ControlCommandsSessionShared.h (0.5.0 L02: capture_to_slot uses them too).
 
-/*! Records the edit as ONE action checkpoint on the engine's own ProjectJournal
- *  and returns the A16 transaction payload for the command's result. The step is
- *  on the journal on purpose: an agent's control.undo and a user's Ctrl+Z must be
- *  the same history, so the recorded inverse is a real undo step and not a
- *  private stack. `applies: journal` is explicit rather than implied, so the
- *  record cannot be read as naming a command that would restore it. */
-QJsonObject recordSessionEdit(const QString& captured, const QJsonObject& before,
+/*! Records the edit as ONE action checkpoint on the engine's own ProjectJournal, and fills
+ *  @a result with the A16 transaction payload for the command's reply - nothing when the edit
+ *  changed no block (see the no-op rule inside). The step is on the journal on purpose: an
+ *  agent's control.undo and a user's Ctrl+Z must be the same history, so the recorded inverse
+ *  is a real undo step and not a private stack. `applies: journal` is explicit rather than
+ *  implied, so the record cannot be read as naming a command that would restore it. */
+void recordSessionEdit(QJsonObject& result, const QString& captured, const QJsonObject& before,
 	const QString& what)
 {
 	// Called once the edit is made, so the block now is what a redo puts back (a step without one is a silently dropped redo).
 	const QString edited = Engine::getSong() != nullptr ? sessionBlockXml(Engine::getSong()->sessionModel()) : QString();
+	// An edit that changed no block is no edit: a step that puts back what is already there sits
+	// ON TOP of the last real change, so the next control.undo spends itself on it while the edit
+	// the caller meant to take back stays applied - and the project is marked unsaved although
+	// nothing was touched. The note edits ask the same question before they checkpoint
+	// (NoteNoOpEditUndoStepTest); this is the one seam every <session> block edit passes
+	// (cluster new-p11-50-port). Nothing to sync either: the grid the launcher would be told about is
+	// the one it already has, and no `__transaction` is inserted, so the control surface records
+	// no inverse for a change that did not happen.
+	if (captured == edited) { return; }
 	// Every closure resolves the Song when it RUNS, the same way the block restore does, so a
 	// step never marks one Song while restoring into another. The restore marks the song too:
 	// an undo leaves the same dirty state the edit set, not the flag of an undone edit.
@@ -103,11 +112,11 @@ QJsonObject recordSessionEdit(const QString& captured, const QJsonObject& before
 	// The inverse is the journal step just pushed: no registered command replays a
 	// <session> block, so control.undo reaches it through the journal (it checks
 	// inverse.applies for "command" and finds none) and the op names it (E19).
-	return control::transactionPayload(before,
+	result.insert(QStringLiteral("__transaction"), control::transactionPayload(before,
 		QStringLiteral("control.undo"),
 		QJsonObject(), true,
 		QStringLiteral("ProjectJournal (action checkpoint): one control.undo or Ctrl+Z restores the "
-			"captured <session> block (%1)").arg(what));
+			"captured <session> block (%1)").arg(what)));
 }
 
 //! Captures the block, for a command that is about to edit it.
@@ -339,8 +348,8 @@ void registerSessionSetGrid(ControlRegistry& registry)
 		model->setSceneCount(args.value(QStringLiteral("scenes")).toInt());
 		QJsonObject result;
 		result.insert(QStringLiteral("grid"), gridState(*model, clipSlots(*model)));
-		result.insert(QStringLiteral("__transaction"),
-			recordSessionEdit(captured, before, QStringLiteral("the previous grid dimensions")));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous grid dimensions"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(grid);
@@ -374,8 +383,8 @@ void registerSessionSetQuantisation(ControlRegistry& registry)
 		QJsonObject result;
 		result.insert(QStringLiteral("quantisation"),
 			quantisationName(model->globalLaunchQuantisation()));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the previous global launch quantisation")));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous global launch quantisation"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(quantisation);
@@ -465,8 +474,7 @@ void registerSessionSetScene(ControlRegistry& registry)
 		applySceneEdits(sceneModel, args, chain);
 		QJsonObject result;
 		result.insert(QStringLiteral("scene"), sceneState(index, sceneModel));
-		result.insert(QStringLiteral("__transaction"),
-			recordSessionEdit(captured, before, QStringLiteral("the previous scene settings")));
+		recordSessionEdit(result, captured, before, QStringLiteral("the previous scene settings"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(scene);
@@ -529,8 +537,8 @@ void registerSessionSetSlot(ControlRegistry& registry)
 		if (chain) { target.setFollowActions(*chain); }
 		QJsonObject result;
 		result.insert(QStringLiteral("slot"), clipSlotState(track, scene, target));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene)));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(slot);
@@ -567,8 +575,8 @@ void registerSessionClearSlot(ControlRegistry& registry)
 		target.clear();
 		QJsonObject result;
 		result.insert(QStringLiteral("slot"), clipSlotState(track, scene, target));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene)));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(clearSlot);
@@ -598,8 +606,7 @@ void registerSessionClear(ControlRegistry& registry)
 		model->clear();
 		QJsonObject result;
 		result.insert(QStringLiteral("grid"), gridState(*model, clipSlots(*model)));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the whole grid")));
+		recordSessionEdit(result, captured, before, QStringLiteral("the whole grid"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(clear);
