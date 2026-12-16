@@ -577,6 +577,17 @@ private slots:
 	 *  real file and removes it again in cleanupTestCase(). */
 	void TemplatesSaveListReadAndApply()
 	{
+		// The template store hangs off the working directory, which can sit on a
+		// read-only mount; keep this case's template in a directory of its own and
+		// put the previous one back on every return path (the ControlChainPresetTest
+		// pattern for the stores beside it).
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
 		ControllerSurface& surface = ControllerSurface::instance();
 		surface.removeTemplate(kTemplate); // a leftover from an interrupted run
 
