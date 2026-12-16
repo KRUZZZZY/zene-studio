@@ -352,7 +352,35 @@ private slots:
 		const auto out = lock.step(at(3.0, 16.3));
 		QCOMPARE(out.action, PhaseAction::Jump);
 		QCOMPARE(out.targetBeat, 15.0);
+		QCOMPARE(out.moveBeats, -1.3);
 		QCOMPARE(lock.offset(), 12.0);
+	}
+
+	/*! At the start of the timeline the phase-aligned position nearest the play
+	 *  head can be before beat 0, where the play head cannot go. Jumping to the
+	 *  next aligned position would move almost a whole quantum, so the lock
+	 *  counts in at the play head instead: it holds until the session's phase
+	 *  reaches it (at most half a quantum), then locks. quantum 4, session at 3,
+	 *  play head at 0: the nearest aligned target is -1, not 3. */
+	void aReLockAtTheTimelineStartHoldsInsteadOfSkippingAQuantum()
+	{
+		PhaseLock lock;
+		const auto first = lock.step(at(3.0, 0.0));   // sync on while playing, at beat 0
+		QCOMPARE(first.action, PhaseAction::Hold);
+		QCOMPARE(first.targetBeat, -1.0);
+		QCOMPARE(first.moveBeats, 0.0);
+		QVERIFY(!lock.locked());
+
+		// Still held while the session's phase is behind the play head.
+		const auto mid = lock.step(at(3.5, 0.0));
+		QCOMPARE(mid.action, PhaseAction::Hold);
+		QCOMPARE(mid.moveBeats, 0.0);
+
+		// The session's phase reaches the play head: lock and play from beat 0.
+		const auto released = lock.step(at(4.0, 0.0));
+		QCOMPARE(released.action, PhaseAction::Nudge);
+		QCOMPARE(released.moveBeats, 0.0);
+		QVERIFY(lock.locked());
 	}
 
 	//! Sync switched on while the song plays at beat 5 and the session reads

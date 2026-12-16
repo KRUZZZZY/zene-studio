@@ -22,14 +22,19 @@
  *        Link's "quantized launch" (Link.hpp requestBeatAtTime), the count-in a
  *        Link app performs when started on its own.
  *  - Armed WITHOUT a start (sync switched on while the song already plays):
- *    no count-in; the lock re-locks in place (the Jump below).
+ *    no count-in; the lock re-locks in place (the Jump below) - except at the
+ *    start of the timeline, where it counts in at the play head instead.
  *  - LOCKED, each period nudges the play head toward the target by at most
  *    MaxNudgeFraction of the period - a bounded rate correction that absorbs the
  *    engine running at a whole-number tempo while the session runs at a
  *    fractional one, and the drift between the sound card's clock and Link's.
  *  - An error above JumpBeats (a seek, an xrun, a peer that re-mapped the grid)
  *    re-locks to the phase-aligned position NEAREST the play head (at most half
- *    a quantum away) and jumps there.
+ *    a quantum away) and jumps there. At the start of the timeline, where that
+ *    nearest position lies before beat 0, the lock counts in at the play head
+ *    instead (at most half a quantum): it holds until the session's phase
+ *    reaches the play head, then locks, so a re-lock never skips forward to the
+ *    next aligned position (which can be almost a whole quantum away).
  *  - The one place a beat becomes a play-head position is playHeadForBeat() at the
  *    bottom: a Link beat is a double from the peer, so that is also the one place
  *    the tick type's own range is decided.
@@ -84,7 +89,7 @@ enum class PhaseAction
 struct PhaseLockOutput
 {
 	PhaseAction action = PhaseAction::Nudge;
-	double targetBeat = 0.0;   //!< where the session says the play head belongs
+	double targetBeat = 0.0;   //!< where the session says the play head belongs (may be < 0 during a start-of-timeline count-in)
 	double errorBeats = 0.0;   //!< target - play head, before the action
 	double moveBeats = 0.0;    //!< what to add to the play head
 };
