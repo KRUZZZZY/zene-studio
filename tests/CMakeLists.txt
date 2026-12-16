@@ -1219,6 +1219,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/NoteEditingCommandsTest.cpp
 	# Luna cluster 5429: a <key-names> <key> element without a numeric key attribute is skipped, not key 0.
 	src/core/TrackKeyNamesLoadTest.cpp
+	# Luna cluster new-p14-351: a pattern-store track's chosen icon is saved with the project, a ghost track's is not.
+	src/core/TrackLooksPatternStoreTest.cpp
 	# 0.5.0 L07: note.edit's range validation - a note may not end past MaxSongLength.
 	src/core/NoteEditRangeTest.cpp
 	# Malformed and overflowing note keys must survive the extended note-range upgrade unchanged.

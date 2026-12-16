@@ -3524,6 +3524,7 @@ tests/src/core/TimelineTest.cpp
 tests/src/core/TrackFolderNoChannelTestSupport.h
 tests/src/core/TrackFolderTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
+tests/src/core/TrackLooksPatternStoreTest.cpp
 tests/src/core/TrackOffsetTest.cpp
 tests/src/core/TrackPresetCommandsTest.cpp
 tests/src/core/TrackRemoveInverseTest.cpp
