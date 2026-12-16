@@ -262,7 +262,11 @@ auto load(const QString& modulePath, Library& library, Status& status) -> bool
 	auto opened = open(modulePath, status);
 	if (!opened.isOpen()) { return false; }
 	library.module = std::move(opened);
-	library.pathUtf8 = QFile::encodeName(modulePath);
+	// UTF-8, NOT QFile::encodeName(): the latter is the platform's local 8-bit
+	// encoding, which on a Windows code page is not UTF-8, so a module path outside
+	// the code page reached the plug-in mangled while LoadLibraryW() opened the file
+	// correctly. clap_entry.init() takes a UTF-8 path on every platform.
+	library.pathUtf8 = modulePath.toUtf8();
 
 	const auto* entry = static_cast<const clap_plugin_entry_t*>(library.module.symbol("clap_entry"));
 	if (!entry)

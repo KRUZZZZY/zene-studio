@@ -929,6 +929,7 @@ include/StemSeparation/ExternalProcessStemSeparator.h
 include/StemSeparation/OnnxRuntimeStemSeparator.h
 include/StemSeparation/StemJobManager.h
 include/StemSeparation/StemModelStore.h
+include/StemSeparation/StemResultRetention.h
 include/StemSeparation/StemSeparator.h
 include/StemSeparation/StemTrackBuilder.h
 include/StemSeparation/StemTypes.h
@@ -2365,6 +2366,7 @@ src/core/SongUndoSnapshot.cpp
 src/core/StemJobManager.cpp
 src/core/StemModelStore.cpp
 src/core/StemPythonDiscovery.cpp
+src/core/StemResultRetention.cpp
 src/core/StemTrackBuilder.cpp
 src/core/StepRecorder.cpp
 src/core/StripMeters.cpp
@@ -2878,6 +2880,7 @@ tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
+tests/src/core/AbletonLinkZeroProgressWriteTest.cpp
 tests/src/core/AllocationProbe.cpp
 tests/src/core/AllocationProbe.h
 tests/src/core/AllocationProbeTest.cpp
@@ -2932,6 +2935,7 @@ tests/src/core/AutomatableModelTest.cpp
 tests/src/core/AutomationClipTransformTangentTestSupport.h
 tests/src/core/AutomationLaneChildrenTest.cpp
 tests/src/core/AutomationLanesTest.cpp
+tests/src/core/AutomationLatencyRefreshTest.cpp
 tests/src/core/AutomationModesTest.cpp
 tests/src/core/AutomationPreFirstValueTest.cpp
 tests/src/core/AutomationPrepassProofTest.cpp
@@ -3120,6 +3124,7 @@ tests/src/core/ExportNoiseShaperTest.cpp
 tests/src/core/ExportWavDitherInterleavedTest.h
 tests/src/core/ExportWavDitherTest.cpp
 tests/src/core/ExportWavWriteErrorTest.cpp
+tests/src/core/ExternalMidiDeviceMidiOutRetentionTest.h
 tests/src/core/ExternalMidiDeviceTest.cpp
 tests/src/core/FileSizeLimitTestSupport.h
 tests/src/core/FreezeRegionRepairTest.cpp
@@ -3174,6 +3179,7 @@ tests/src/core/LinkAudioStreamTestSupport.h
 tests/src/core/LinkEnginePhaseTest.cpp
 tests/src/core/LinkPhaseLockTest.cpp
 tests/src/core/LinkRealtimeProbe.h
+tests/src/core/LinkRevisionRangeTest.cpp
 tests/src/core/LinkTransportEdgeTest.cpp
 tests/src/core/LinkTransportProbeTestSupport.h
 tests/src/core/LinkedClipEditsTest.cpp
@@ -3186,6 +3192,7 @@ tests/src/core/LoudnessReportTest.cpp
 tests/src/core/LufsMeterTest.cpp
 tests/src/core/Lv2MidiHandoffTest.cpp
 tests/src/core/Lv2StateTest.cpp
+tests/src/core/Lv2WorkerResponseTest.cpp
 tests/src/core/MainCliStartupTest.cpp
 tests/src/core/MallocWatch.h
 tests/src/core/MasteringRunReportTest.cpp
@@ -3343,6 +3350,7 @@ tests/src/core/ProvenanceTargetTest.h
 tests/src/core/ProvenanceValueShapeTest.cpp
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/PunchWindowTest.cpp
+tests/src/core/RackAddChainUndoTest.cpp
 tests/src/core/RackMacrosTest.cpp
 tests/src/core/RackMacrosTestParts1.h
 tests/src/core/RackMacrosTestParts2.h
@@ -3387,6 +3395,7 @@ tests/src/core/ReversibilityTestSupport.h
 tests/src/core/ReversibilityUndoDeviceTest.cpp
 tests/src/core/ReversibilityUndoTest.cpp
 tests/src/core/RevisionRestoreCreatedFileUndoTest.cpp
+tests/src/core/RevisionTimelineGitTimeoutTest.cpp
 tests/src/core/RevisionTimelineTest.cpp
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
@@ -3437,6 +3446,7 @@ tests/src/core/SessionAudioCellPlaybackTest.cpp
 tests/src/core/SessionAudioRecordTest.cpp
 tests/src/core/SessionAudioRecorderTest.cpp
 tests/src/core/SessionCheckpointBudgetTest.cpp
+tests/src/core/SessionCheckpointRedoTest.cpp
 tests/src/core/SessionCheckpointTest.cpp
 tests/src/core/SessionCommandArgsTest.cpp
 tests/src/core/SessionFollowTest.cpp
@@ -3471,6 +3481,7 @@ tests/src/core/StemModelStoreTest.cpp
 tests/src/core/StemPythonDiscoveryServiceTest.cpp
 tests/src/core/StemPythonDiscoveryTest.cpp
 tests/src/core/StemQualityTest.cpp
+tests/src/core/StemResultRetentionTest.cpp
 tests/src/core/StemSplitPipelineTest.cpp
 tests/src/core/StereoDelay.cpp
 tests/src/core/StripMeterModeTest.cpp
@@ -3484,6 +3495,8 @@ tests/src/core/TakeLaneCompTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TakeLaneTestSupport.h
 tests/src/core/TapTempoTest.cpp
+tests/src/core/TaskCenterCallbackGateTest.cpp
+tests/src/core/TaskCenterOwnerLifetimeTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/TelemetryTest.cpp
 tests/src/core/TelemetryTransportTest.cpp
@@ -3855,6 +3868,7 @@ tests/src/plugins/DispersionNonFiniteTest.cpp
 tests/src/plugins/DynamicsProcessorSampleRateHandoffTest.cpp
 tests/src/plugins/EqFilterTest.cpp
 tests/src/plugins/EqPeakHandoffTest.cpp
+tests/src/plugins/EqPeakLifetimeTest.cpp
 tests/src/plugins/ExprSynthAllocationTest.cpp
 tests/src/plugins/ExprSynthTest.cpp
 tests/src/plugins/FakeHostModule.cpp
@@ -3866,6 +3880,7 @@ tests/src/plugins/HistoricalBufferResizeTest.cpp
 tests/src/plugins/HydrogenImportLocalFileMngTest.cpp
 tests/src/plugins/LadspaChannelCountFixture.cpp
 tests/src/plugins/LadspaChannelCountsTest.cpp
+tests/src/plugins/LadspaControlIntBoundsTest.cpp
 tests/src/plugins/LadspaGlobalLinkTest.cpp
 tests/src/plugins/Lb302FilterMailboxTest.cpp
 tests/src/plugins/Lb302NotePathTest.cpp
@@ -3938,6 +3953,7 @@ tests/src/plugins/VibedSubBaseRateTest.cpp
 tests/src/plugins/VibedWaveformHandoffTest.cpp
 tests/src/plugins/VibratingStringTest.cpp
 tests/src/plugins/Vst3BusMapTest.cpp
+tests/src/plugins/Vst3ChunkProbeState.h
 tests/src/plugins/Vst3ChunkProbeTest.cpp
 tests/src/plugins/Vst3EditorTest.cpp
 tests/src/plugins/Vst3EffectIntegrationTest.cpp
@@ -3945,6 +3961,7 @@ tests/src/plugins/Vst3HostTest.cpp
 tests/src/plugins/Vst3InstrumentFixtureProbe.cpp
 tests/src/plugins/Vst3InstrumentIntegrationTest.cpp
 tests/src/plugins/Vst3InstrumentTest.cpp
+tests/src/plugins/Vst3String128Test.cpp
 tests/src/plugins/VstEffectControlsTest.cpp
 tests/src/plugins/WatsynParamHandoffTest.cpp
 tests/src/plugins/WatsynSelectedGraphTest.cpp

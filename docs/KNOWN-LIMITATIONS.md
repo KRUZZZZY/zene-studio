@@ -1382,11 +1382,17 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   - Between a plug-in's change and the next poll the alignment is the old one (up to 100 ms for CLAP and
     VST3, 500 ms for LV2); a change is a step, not a cross-fade, as every PDC change is here.
   - An instrument latency above the delay lines' capacity (`LatencyCompensation::MaxFrames`, 16384
-    frames) is clamped like a chain's, and the published total says so, but no warning is logged for an
-    instrument (the once-only warning lives in `EffectChain::refreshLatency`, which an instrument is not
+    frames) is clamped like a chain's - the paths that have to wait for the instrument are delayed by at
+    most the capacity, and `pdc.report`'s `delay_line_clamped` says so - but the instrument's own path
+    still arrives at its full latency, so the published total reports that later onset. *(Corrected
+    2026-12, cluster new-p8-167: the total used to be capped at 16384 and so understated the graph by the
+    clamped-away remainder; the clamp shortens the delay a path is given, never the latency a path
+    already has.)* No warning is logged for an instrument (the once-only warning lives in
+    `EffectChain::refreshLatency`, which an instrument is not
     part of). *(Measured 2026-10-19, Q050-169: `InstrumentLatencyPdcTest::instrumentLatencyAboveTheCapacityIsClampedAndDiagnosed`
-    reports 17000 frames, sees the reference delayed by only 16384 and `pdc.report`'s `delay_line_clamped`
-    set, with no capacity warning.)*
+    reports `OverCapacityLatency` frames (20000), sees the reference delayed by only 16384 and `pdc.report`'s
+    `delay_line_clamped` set, with no capacity warning; re-measured 2026-12, cluster new-p8-167: the published
+    total is that later onset, 20000.)*
   - Only the native CLAP, VST3 and LV2 instrument hosts report, so those three are the supported
     instrument hosts for delay compensation. Built-in instruments report 0 (none is latent). The
     out-of-process, VST2 (Vestige) and Carla paths are unsupported for delay compensation, not for
@@ -2519,15 +2525,24 @@ What it is bounded by, stated rather than measured-away (every number below was 
 
 ## An interrupted save is recovered the next time you open the file — and says so (ARCH-4 S5)
 
-A save writes `<project>.new` first and only then, atomically, replaces `<project>`. If the app dies between
-those two steps (a crash, a kill, a power cut) the completed `.new` used to be orphaned forever — the save you
-asked for sat beside your project and was never opened. The next time you open that file this build now
-**adopts** a complete `<project>.new` (it is the newer save, so it replaces the file) or **deletes** a truncated
-one, and prints exactly one report line to the log/stderr either way — `Recovered interrupted save: … adopted
-as …` or `Discarded incomplete … left by an interrupted save of …`. This is a **log line, not a dialog**: a
+A save writes `<project>.zene-new` first (`DataFile::pendingWritePath`, the one spelling of that name) and only
+then, atomically, replaces `<project>`. If the app dies between those two steps (a crash, a kill, a power cut) the
+completed staged save used to be orphaned forever — the save you asked for sat beside your project and was never
+opened. The next time you open that file this build now **adopts** a complete `<project>.zene-new` (it is the newer
+save, so it replaces the file) or **deletes** a truncated one, and prints exactly one report line to the log/stderr
+either way — `Recovered interrupted save: … adopted as …` or `Discarded incomplete … left by an interrupted save of
+…`. Adoption is refused, with both files left in place, when the project is newer than the staged save or holds a
+document of another type, because that save was not this project's. This is a **log line, not a dialog**: a
 graphical user only sees it if they look at the console/log, there is no prompt asking whether to adopt, and
-adopting **overwrites** the file that was already there — so a `.new` you meant to throw away is recovered, not
-ignored. (Adds the `fsync`-before-rename durability step on POSIX; on Windows the file-buffer flush is left to
+adopting **overwrites** the file that was already there — so a `.zene-new` you meant to throw away is recovered,
+not ignored.
+
+`<project>.new` is **not** that name, and this build never adopts it and never deletes it. It is a name users and
+other tools write — a note, an export, another application's temp — so its bytes say nothing about who wrote it.
+An earlier build decided what a `.new` meant from its contents alone and removed it when it did not parse as a
+complete project, which deleted a user's `<project>.new` note on the next open. Now a `.new` beside the project
+only produces one report line naming both files, and recovering it is a rename you do by hand if it is the newer
+save. (Adds the `fsync`-before-rename durability step on POSIX; on Windows the file-buffer flush is left to
 `QSaveFile::commit()` and no explicit `FlushFileBuffers` is issued, so a power cut there is not covered by this
 guarantee. The `complete="1"` index marker the same spec section sketches is *not* implemented — it belongs to
 `<z:index>`/`DocumentIndex`, which this slice is scoped out of.)

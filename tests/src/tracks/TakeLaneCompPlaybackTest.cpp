@@ -142,6 +142,47 @@ QList<int> playFrom(InstrumentTrack* track, int tick)
 	for (int period = 0; period < 64 && !noteKeys(track).isEmpty(); ++period) { Engine::audioEngine()->renderNextPeriod(); }
 	return keys;
 }
+
+//! Cluster new-p12-220: a composite as wide as the authoring paths allow - @a laneCount lanes over
+//! @a segmentCount one-tick segments that cycle the lanes before the last one, whose ONLY segment is the
+//! final one. Nothing merges (neighbouring segments take different lanes), so the composite keeps every
+//! segment, and the last lane is the ordered scan's worst case: it is named by the final segment only.
+void buildWideComposite(TakeLaneModel& comp, int laneCount, int segmentCount)
+{
+	for (int lane = 0; lane < laneCount; ++lane) { QVERIFY(comp.addLane() >= 0); }
+	for (int i = 0; i < segmentCount; ++i)
+	{
+		const int lane = i + 1 < segmentCount ? i % (laneCount - 1) : laneCount - 1;
+		QVERIFY2(comp.selectSegment(i, i + 1, lane),
+			qPrintable(QStringLiteral("the composite refused span %1 on lane %2").arg(i).arg(lane)));
+	}
+}
+
+//! The answer the render path used to compute: walk the composite and stop at the first segment naming
+//! @a laneIndex. The reference this cluster's index has to agree with.
+bool orderedScanNamesLane(const TakeLaneModel& comp, int laneIndex)
+{
+	for (const TakeLaneSegment& seg : comp.segments())
+	{
+		if (seg.laneIndex == laneIndex) { return true; }
+	}
+	return false;
+}
+
+//! Every lane index the model can be asked about (including ones it never handed out) answers exactly
+//! as the ordered scan does.
+void verifyLookupMatchesScan(const TakeLaneModel& comp, int laneCount)
+{
+	for (int lane = -1; lane <= laneCount + 1; ++lane)
+	{
+		int probes = 0;
+		const bool named = comp.laneInComposite(lane, &probes);
+		QVERIFY2(named == orderedScanNamesLane(comp, lane),
+			qPrintable(QStringLiteral("laneInComposite(%1) answers %2, the composite names it %3")
+				.arg(lane).arg(named).arg(!named)));
+		QVERIFY(probes >= 0);
+	}
+}
 } // namespace
 
 class TakeLaneCompPlaybackTest : public QObject
@@ -901,6 +942,108 @@ private slots:
 		const std::array<SampleFrame, 512> segmentedMid = firstPeriod(take, mid);
 		QVERIFY2(segmentedMid[0][0] > 0.49f,
 			qPrintable(QStringLiteral("a segmented comp fades in at a mid-clip start: %1").arg(segmentedMid[0][0])));
+	}
+
+	//! Cluster new-p12-220: the render callback's "is this take's lane comped" question must cost a
+	//! bounded number of steps. SampleTrack::play() used to answer it by walking every segment of the
+	//! composite, and the segment count has no fixed bound (a project load keeps every valid segment),
+	//! so the callback's work grew with the comp. TakeLaneModel::laneInComposite() answers it from the
+	//! published per-lane index: a binary search over the lanes the composite names, whatever the
+	//! segment count. No timing decides anything - the seam counts the lookup's steps.
+	void compositeLaneLookupStaysBounded()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		buildWideComposite(comp, 32, 2048);
+		QCOMPARE(comp.segments().size(), std::size_t{2048});
+
+		// ceil(log2(32 distinct lanes)) = 5 steps; the walk took up to one step per segment.
+		constexpr int bound = 6;
+		int probes = 0;
+		QVERIFY2(comp.laneInComposite(31, &probes),
+			"the last lane of a wide composite is not reported as comped");
+		std::printf("COMP_LOOKUP_EVIDENCE segments=%zu last-lane probes=%d bound=%d\n",
+			comp.segments().size(), probes, bound);
+		QVERIFY2(probes <= bound, qPrintable(QStringLiteral(
+			"naming the last lane cost %1 lookup steps over %2 segments, bound %3")
+			.arg(probes).arg(comp.segments().size()).arg(bound)));
+
+		// A lane index the track never handed out is answered, not walked to the end for.
+		QVERIFY(!comp.laneInComposite(32, &probes));
+		QVERIFY2(probes <= bound, qPrintable(QStringLiteral(
+			"an absent lane cost %1 lookup steps, bound %2").arg(probes).arg(bound)));
+	}
+
+	//! The same bound on the path the finding names: SampleTrack::play() asks the model once per MUTED
+	//! clip it schedules (namedByComposite), and the counter stays under the lane bound with a
+	//! 2048-segment composite - while the take is still admitted, so the answer did not change.
+	void playbackAnswersTheCompositeInBoundedSteps()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		buildWideComposite(comp, 32, 2048);
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 31);
+		take->setMuted(true);
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		SampleTrack::resetCompositeLaneLookupProbes();
+		QVERIFY2(track.play(TimePos(0), frames, 0, -1),
+			"a muted take the composite names must still be scheduled");
+		const auto probes = SampleTrack::compositeLaneLookupProbes();
+		std::printf("COMP_LOOKUP_PATH_EVIDENCE segments=%zu scheduled-clip probes=%llu\n",
+			comp.segments().size(), static_cast<unsigned long long>(probes));
+		QVERIFY2(probes <= 6, qPrintable(QStringLiteral(
+			"scheduling one clip cost %1 lookup steps over %2 segments, bound 6")
+			.arg(probes).arg(comp.segments().size())));
+		track.updateClips();
+	}
+
+	//! The published index has to follow every write to the composite - a stale index would admit or
+	//! silence the wrong take, which is worse than the walk. Each edit is checked against the scan.
+	void theCompositeLaneIndexFollowsPaintAndRemoval()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		for (int lane = 0; lane < 3; ++lane) { QVERIFY(comp.addLane() >= 0); }
+		QVERIFY(comp.selectSegment(0, 100, 0));
+		QVERIFY(comp.selectSegment(100, 200, 1));
+		verifyLookupMatchesScan(comp, 3);
+		QVERIFY(!comp.laneInComposite(2));
+
+		// Painting lane 2 over lane 1's range stops the composite naming lane 1 anywhere.
+		QVERIFY(comp.selectSegment(100, 200, 2));
+		verifyLookupMatchesScan(comp, 3);
+		QVERIFY(comp.laneInComposite(2));
+		QVERIFY2(!comp.laneInComposite(1), "a painted-over lane is still reported as comped");
+
+		// A removed lane's spans fall back to the base lane, and the index forgets the lane.
+		QVERIFY(comp.removeLane(2));
+		verifyLookupMatchesScan(comp, 3);
+		QVERIFY2(!comp.laneInComposite(2), "a removed lane is still reported as comped");
+	}
+
+	//! The remaining writers of the composite - rebuild(), a save/load round trip and clear() - leave
+	//! the index agreeing with the composite they wrote.
+	void theCompositeLaneIndexFollowsRebuildLoadAndClear()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		for (int lane = 0; lane < 3; ++lane) { QVERIFY(comp.addLane() >= 0); }
+		QVERIFY(comp.selectSegment(150, 250, 2));
+		QVERIFY(comp.rebuild(0, 300) >= 0);
+		verifyLookupMatchesScan(comp, 3);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		doc.appendChild(element);
+		comp.saveSettings(doc, element);
+		TakeLaneModel reloaded;
+		reloaded.loadSettings(element);
+		verifyLookupMatchesScan(reloaded, 3);
+		QVERIFY(reloaded.laneInComposite(2));
+
+		reloaded.clear();
+		verifyLookupMatchesScan(reloaded, 3);
+		QVERIFY2(!reloaded.laneInComposite(2), "clear() left a lane in the published index");
 	}
 
 private:

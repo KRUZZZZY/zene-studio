@@ -79,6 +79,26 @@ namespace {
 
 namespace lmms::gui {
 
+namespace {
+	//!< Returns the smallest and the largest sample value within the channel-interleaved frames [beginIndex, endIndex).
+	std::pair<sample_t, sample_t> peakOfFrameRange(const SampleFrame* frames, size_t beginIndex, size_t endIndex)
+	{
+		if (beginIndex >= endIndex) { return {0, 0}; }
+
+		auto minPeak = std::min(frames[beginIndex].left(), frames[beginIndex].right());
+		auto maxPeak = std::max(frames[beginIndex].left(), frames[beginIndex].right());
+
+		for (auto index = beginIndex + 1; index < endIndex; ++index)
+		{
+			const auto& frame = frames[index];
+			minPeak = std::min(minPeak, std::min(frame.left(), frame.right()));
+			maxPeak = std::max(maxPeak, std::max(frame.left(), frame.right()));
+		}
+
+		return {minPeak, maxPeak};
+	}
+}
+
 SampleThumbnail::Thumbnail::Thumbnail(std::vector<Peak> peaks, double samplesPerPeak)
 	: m_peaks(std::move(peaks))
 	, m_samplesPerPeak(samplesPerPeak)
@@ -203,17 +223,20 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 		else
 		{
 			const auto beginIndex = std::clamp<size_t>(std::floor(i * finerThumbnailScaleFactor), 0, finerThumbnailWidth - 1);
-			const auto endIndex = std::clamp<size_t>(std::ceil((i + 1) * finerThumbnailScaleFactor), 0, finerThumbnailWidth - 1);
+			// The range is half-open, so the original-buffer end may reach the frame count: capping it at the last
+			// index left the sample's final frame out of the last column.
+			const auto endIndex = std::clamp<size_t>(std::ceil((i + 1) * finerThumbnailScaleFactor), 0,
+				useOriginalBuffer ? finerThumbnailWidth : finerThumbnailWidth - 1);
 
 			auto minPeak = 0.f;
 			auto maxPeak = 0.f;
 
 			if (useOriginalBuffer)
 			{
-				const auto flatBuffer = m_buffer->data()->data();
-				const auto [min, max] = std::minmax_element(flatBuffer + beginIndex, flatBuffer + endIndex);
-				minPeak = *min;
-				maxPeak = *max;
+				// The source is the original buffer: index it by frame so every channel of every frame is aggregated.
+				const auto [min, max] = peakOfFrameRange(m_buffer->data(), beginIndex, endIndex);
+				minPeak = min;
+				maxPeak = max;
 			}
 			else
 			{

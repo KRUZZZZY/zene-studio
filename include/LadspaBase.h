@@ -26,6 +26,9 @@
 #ifndef LMMS_LADSPA_BASE_H
 #define LMMS_LADSPA_BASE_H
 
+#include <cmath>
+#include <limits>
+
 #include <QRegularExpression>
 
 #include "LadspaManager.h"
@@ -56,6 +59,28 @@ using control_count_t = int;
 inline control_count_t controlCountOf( qsizetype _portCount )
 {
 	return static_cast<control_count_t>( _portCount );
+}
+
+//! LADSPA integer-port datum to int, without undefined behaviour: a plugin
+//! hint (or a setValue caller) may supply NaN or a magnitude outside the int
+//! range, and a float-to-int conversion of either is UB. NaN becomes 0 and
+//! out-of-range values (+/-infinity included) clamp to the int ends; the
+//! model then clamps the result into the port's own range as before.
+inline int ladspaDataToInt( LADSPA_Data _value )
+{
+	if( std::isnan( _value ) )
+	{
+		return 0;
+	}
+	if( _value >= 2147483648.0f )
+	{
+		return std::numeric_limits<int>::max();
+	}
+	if( _value <= -2147483648.0f )
+	{
+		return std::numeric_limits<int>::min();
+	}
+	return static_cast<int>( _value );
 }
 
 //! This struct is used to hold port descriptions internally

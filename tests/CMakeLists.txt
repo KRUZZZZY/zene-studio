@@ -321,6 +321,12 @@ src/core/ControlPathRulesTest.cpp
 	# the model's own arithmetic - the revision total order and the phase a
 	# peer's announcement implies. docs/LINK-SYNC.md.
 	src/core/ControlLinkCommandsTest.cpp
+	# The revision field's range and the counter behind it, split out of the
+	# binary above for the file-length ratchet (Gate 7): a revision past 2^31
+	# crosses the wire intact, the field refuses what it cannot represent
+	# instead of clamping it to zero, and the counter saturates rather than
+	# wrapping (cluster 5094).
+	src/core/LinkRevisionRangeTest.cpp
 	# The project-asset reference group (feature row 38: project collection /
 	# archive, hashing, relink): the three ids with their schemas and their
 	# mutating flags, the three A16 contract rows, the missing-asset DETECTION
@@ -825,6 +831,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ProjectVersionTest.cpp
 	src/core/RackMacrosTest.cpp
 	src/core/RackTest.cpp
+	# cluster new-p21-53: rack.add_chain's undo removes the chain that call created, not the rack's newest.
+	src/core/RackAddChainUndoTest.cpp
 	src/core/RackZonesTest.cpp
 	# 0.5.0 E20/E38: rack zones route notes to their chain; a zone's sample plays.
 	src/core/RackZoneRoutingTest.cpp
@@ -918,6 +926,13 @@ src/core/ControlPathRulesTest.cpp
 	# the restore wrote, and leaves a newer file at the path in place. Its own file
 	# so RevisionTimelineTest does not grow past the file-length ratchet.
 	src/core/RevisionRestoreCreatedFileUndoTest.cpp
+	# Luna cluster 5291: a `git` child gets ONE deadline, not one per wait. The
+	# seam supplies the program, the clock and a witness for the budget each wait
+	# is handed, so "a child that spent most of the bound starting" is a number
+	# this test chooses instead of 2.5 s it sleeps for - and the stand-in `git` is
+	# this executable itself, so the case needs neither a repository nor the
+	# machine's git.
+	src/core/RevisionTimelineGitTimeoutTest.cpp
 	# ARCH-4 S1b: the elements a loader did not claim, kept verbatim so that
 	# opening and re-saving cannot destroy them (SPEC-ARCH-4 1.6.1). The
 	# mechanism's own slots are unit-level; the owed proof is the integration
@@ -960,6 +975,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/SessionCheckpointTest.cpp
 	# Q050-044 round 2: both retained checkpoint snapshots count toward the byte cap.
 	src/core/SessionCheckpointBudgetTest.cpp
+	# new-p14-297: the REDO half of the same step - undoing a project.open takes the opened
+	# project's loaded history off the journal, and its redo puts that history back with the
+	# project. Its own file because SessionCheckpointTest.cpp is at the 500-code-line ratchet.
+	src/core/SessionCheckpointRedoTest.cpp
 	src/core/TakeLaneCompTest.cpp
 	# The take lanes' own half of the comping tests (the composite half stays
 	# in TakeLaneCompTest.cpp); the fixtures both halves use are in
@@ -1027,6 +1046,14 @@ src/core/ControlPathRulesTest.cpp
 	src/core/HardwareOutputBusTest.cpp
 	# 0.5.0 theme 24: the task area's reporting API and task.* commands
 	src/core/TaskCenterTest.cpp
+	# cluster new-p9-464: an owner destroyed on its own worker forgets its jobs there, and the callbacks those jobs
+	# handed in capture the owner - they must be uncallable before forget() returns. Split out of TaskCenterTest.cpp
+	# to keep that file under the file-length ratchet.
+	src/core/TaskCenterOwnerLifetimeTest.cpp
+	# cluster new-p9-464: a callback that ends its own task is still behind a gate forget() waits on, read through
+	# TaskCenter::callbacksKeptForTesting(). A separate file: it needs that seam, which the reversal of the fix
+	# removes, and the behavioural half above must stay buildable without the fix.
+	src/core/TaskCenterCallbackGateTest.cpp
 	# Destroying a pool drains tasks already queued behind a running task.
 	src/core/ThreadPoolTest.cpp
 	# 0.5.0 F7: surround channels, the surround panner, the downmix
@@ -1348,6 +1375,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ModulatorToolsTest.cpp
 	# 0.5.0 W3 engine: latency-compensated automation, post-fader inserts, receives, pre-fades.
 	src/core/W3EngineTest.cpp
+	# cluster new-p17-228: a clip that arrives - created with its target, or cloned - is read compensated
+	# from its first block instead of from the next latency poll. A separate target because W3EngineTest.cpp
+	# sits at the file-length ratchet's 500-code-line limit.
+	src/core/AutomationLatencyRefreshTest.cpp
 	# 0.5.0 ED-029 / ED-028: an audio clip's content looped and rotated inside the clip, on rendered PCM.
 	src/core/AudioClipLoopTest.cpp
 	# 0.5.0 L05: fade shapes and handles, automatic and range fades, splits, slices, beat mapping.
@@ -2164,6 +2195,9 @@ list(APPEND LMMS_TESTS src/core/TakeGroupIdReservationTest.cpp)
 IF(LMMS_HAVE_STEM_SPLIT)
 	LIST(APPEND LMMS_TESTS
 		src/core/StemJobManagerTest.cpp
+		# cluster 5399: the bound on the finished stem buffers a manager keeps, in its
+		# own binary for the file-length ratchet.
+		src/core/StemResultRetentionTest.cpp
 		# Q050-010: a stem job's mix is decoded and resampled on the worker, not before submit.
 		src/core/StemJobLoaderTest.cpp
 		src/core/StemModelStoreTest.cpp
@@ -2226,6 +2260,11 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# specialisation (the header is asio's, so the test needs ableton_link's
 		# include directories and ASIO_STANDALONE definitions).
 		src/core/AbletonLinkWorkDispatcherTest.cpp
+		# The vendored asio's synchronous write loops (asio::write, asio::write_at)
+		# against a peer that reports zero bytes with no error (new-p16-270): the
+		# loop must stop, as the asynchronous twins already do, and a write that
+		# makes progress must still complete.
+		src/core/AbletonLinkZeroProgressWriteTest.cpp
 		# Link's asio Context stopped from a handler running on its own worker
 		# (new-p10-26): no self-join, and the worker is still joined afterwards.
 		# It opens no socket, so it may run beside the other tests.
@@ -2586,6 +2625,14 @@ list(APPEND LMMS_TESTS src/core/SurroundDevicePathTest.cpp)
 # death by SIGSEGV. The other three launch sites are covered by the source gate
 # tests/worker-altstack-registration-check.py.
 list(APPEND LMMS_TESTS src/core/WorkerAltStackTest.cpp)
+# cluster new-p20-63: an LV2 worker reply is one record - a length header plus
+# its payload - and emitResponses() runs on the audio thread (Lv2Proc::run()),
+# so a header that the producer cannot complete, or one whose payload is not all
+# in the ring buffer yet, must never become a work_response() call with stale
+# bytes. Built only when the build has LV2, because Lv2Worker.h itself is.
+if(LMMS_HAVE_LV2)
+	list(APPEND LMMS_TESTS src/core/Lv2WorkerResponseTest.cpp)
+endif()
 # Q050-224.2: the crash report's RAW context - a real fault's report carries the
 # thread id, the faulting address, the PC and a bounded sequence of frame
 # addresses in its own binary (CrashReporterTest.cpp is an inherited file and
@@ -2708,6 +2755,12 @@ list(APPEND LMMS_TESTS src/gui/LedCheckBoxColorTest.cpp)
 # The same cluster's GUI capture harness: the shell's Inspector, one click on the channel's own Mono LED, the
 # main window rendered by the product's window.screenshot command before and after.
 list(APPEND LMMS_TESTS src/gui/LedCheckBoxColorCaptureTest.cpp)
+
+# cluster new-p10-197: huge/NaN integer-port metadata was cast to int unchecked
+# in LadspaControl. Registered LAST for the same reason as the tests above: the
+# mechanical negative control (qwen/negctl.py) reads the test NAMES out of
+# `ctest -N`, and only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/plugins/LadspaControlIntBoundsTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -3221,6 +3274,11 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 
 	target_compile_features(${LMMS_TEST_NAME} PRIVATE cxx_std_20)
+	if(LMMS_TEST_NAME STREQUAL "RevisionTimelineGitTimeoutTest")
+		# The seam it drives (cluster 5291) lives in the timeline's git half,
+		# a src/core header no include/ header names.
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/src/core")
+	endif()
 	if(LMMS_TEST_NAME STREQUAL "PatmanLoadTest")
 		target_sources(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/Patman/Patman.cpp
@@ -4773,6 +4831,8 @@ set_tests_properties(ScriptDawBindingTest ScriptDawRemovalUndoTest ScriptDawMode
 set_tests_properties(RackMacrosTest RackZonesTest RackZoneRoutingTest InstrumentRoutingTest InstrumentLayersCommandsTest
 	InstrumentLayerZonePublishTest InstrumentLatencyPdcTest LayerRoutedBusMixTest InstrumentLowLatencyMonitorTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p21-53: the add-chain undo test builds the same full Engine and Mixer.
+set_tests_properties(RackAddChainUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The #602 modulation layer's two tests build a full Engine, a real Mixer and a
 # rack chain, and drive the layer's own save/load, so they need the headless Qt
@@ -4823,6 +4883,11 @@ set_tests_properties(SessionCheckpointTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 set_tests_properties(SessionCheckpointBudgetTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 300)
+# SessionCheckpointRedoTest (Q050-044, new-p14-297) builds the same full Engine and drives
+# project.save / project.open / control.undo / control.redo around a SAVED undo history.
+set_tests_properties(SessionCheckpointRedoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 # TakeLaneCompTest (comping: the composite and the comp.* command surface, task
@@ -6638,6 +6703,39 @@ target_compile_definitions(EqPeakHandoffTest PRIVATE
 )
 add_dependencies(EqPeakHandoffTest delay)
 
+# Regression test for cluster new-p21-150: EqFader reads the peak meters of the
+# effect controls on MainWindow::periodicUpdate, and the dialog that hosts the
+# fader belongs to the GUI shell, so the controls object can be destroyed with the
+# dialog still open. The widget itself cannot be built here (its constructor asks
+# getGUI()->mainWindow()), so - like EqPeakHandoffTest for this widget's handoff -
+# the test pins the lifetime tie: the controls object is a constructor argument,
+# and the timer slot checks it before touching the meters. Header-only target;
+# EqFader.h is listed so AUTOMOC emits its metaobject.
+add_executable(EqPeakLifetimeTest
+	src/plugins/EqPeakLifetimeTest.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Eq/EqFader.h
+)
+add_test(NAME EqPeakLifetimeTest COMMAND EqPeakLifetimeTest)
+set_tests_properties(EqPeakLifetimeTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(EqPeakLifetimeTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	${CMAKE_SOURCE_DIR}/plugins/Eq
+)
+target_static_libraries(EqPeakLifetimeTest PRIVATE lmmsobjs)
+target_link_libraries(EqPeakLifetimeTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(EqPeakLifetimeTest PRIVATE cxx_std_20)
+target_compile_definitions(EqPeakLifetimeTest PRIVATE
+	LMMS_TESTING
+	PLUGIN_NAME=eq
+	# Compile-in, not a module: keep the generated export macros empty so the
+	# header links into the test binary on every platform.
+	PLUGIN_STATIC_DEFINE
+)
+
 if(WANT_WASM)
 	# Gate tests for the WASM DSP sandbox. Kept out of LMMS_TESTS so the
 	# pre-existing suite is byte-for-byte unchanged when WANT_WASM=OFF.
@@ -7014,7 +7112,11 @@ if(TARGET lmms_clap)
 		lmms_clap
 		${CMAKE_DL_LIBS}
 	)
+	# cluster 5542: the loader's own source, so the test can assert the encoding the
+	# plug-in-visible module path is built with (testEntryPathIsEncodedAsUtf8). The
+	# same pattern as COLLAB_HOST_SOURCE_PATH below.
 	target_compile_definitions(ClapLoaderErrorTest PRIVATE
+		CLAP_LOADER_SOURCE_PATH="${CMAKE_SOURCE_DIR}/plugins/ClapEffect/ClapLoader.cpp"
 		CLAP_TEST_PLUGIN_PATH="$<TARGET_FILE:clap-test-gain>"
 		CLAP_TEST_BROKEN_NO_SYMBOL_PATH="$<TARGET_FILE:clap-test-broken-no-symbol>"
 		CLAP_TEST_BROKEN_OLD_VERSION_PATH="$<TARGET_FILE:clap-test-broken-old-version>"
@@ -7257,6 +7359,29 @@ if(TARGET lmms_vst3_sdk)
 		lmms_vst3_sdk
 	)
 
+	# The host's String128 -> QString conversion (Vst3HostInternals.h), the one both host
+	# translation units use for the fixed 128-unit strings a plug-in fills in. It compiles no
+	# host source: the conversion is inline in that header, so the test drives it directly with
+	# a buffer a real plug-in would have to be built to produce.
+	add_executable(Vst3String128Test
+		src/plugins/Vst3String128Test.cpp
+	)
+	add_test(NAME Vst3String128Test COMMAND Vst3String128Test)
+	# The header reaches the generated export header through the host's own headers.
+	target_compile_definitions(Vst3String128Test PRIVATE LMMS_STATIC_DEFINE)
+	target_include_directories(Vst3String128Test PRIVATE
+		${CMAKE_BINARY_DIR}
+		${CMAKE_BINARY_DIR}/src
+		${CMAKE_SOURCE_DIR}/include
+		${LMMS_VST3_EFFECT_DIR}
+	)
+	target_compile_features(Vst3String128Test PRIVATE cxx_std_20)
+	target_link_libraries(Vst3String128Test PRIVATE
+		${QT_LIBRARIES}
+		${QT_QTTEST_LIBRARY}
+		lmms_vst3_sdk
+	)
+
 	# Host-level proof: it compiles the shipped host sources itself, exactly as
 	# ClapHostTest does for the CLAP host, and loads the fixture bundle.
 	add_executable(Vst3HostTest
@@ -7397,8 +7522,13 @@ if(TARGET lmms_vst3_sdk)
 		PLUGIN_STATIC_DEFINE
 		PLUGIN_NAME=vst3effect
 		VST3_TEST_PLUGIN_PATH="${LMMS_VST3_TEST_EFFECT_BUNDLE_DIR}"
+		# Cluster 5458: the transport-position case needs a plug-in that reports the
+		# ProcessContext the host handed it, which the SDK's sample effect cannot - the
+		# in-tree chunk-probe fixture can (its transport witness, state blob version 2).
+		VST3_CHUNK_PROBE_PATH="${LMMS_VST3_CHUNK_PROBE_BUNDLE_DIR}"
 	)
 	add_dependencies(Vst3EffectIntegrationTest vst3-test-effect)
+	add_dependencies(Vst3EffectIntegrationTest vst3-chunk-probe)
 endif()
 
 # Q050-267.1: the Zene Rack product VST3 bundle, opened by the SDK's own
@@ -8174,6 +8304,10 @@ if(TARGET lmms_vst3_sdk)
 				VST3_INSTRUMENT_PLUGIN_PATH="$<TARGET_FILE:vst3instrument>"
 				VST3_INSTRUMENT_PLUGIN_DIR="$<TARGET_FILE_DIR:vst3instrument>"
 				VST3_TEST_INSTRUMENT_BUNDLE="${LMMS_VST3_TEST_BUNDLE_DIR}"
+				# The EFFECT class a project can name as an instrument (cluster new-p17-199): the
+				# instrument host must say why such a track has no usable instrument. It is the
+				# same SDK sample Vst3HostTest and Vst3EffectIntegrationTest host.
+				VST3_TEST_EFFECT_BUNDLE="${LMMS_VST3_TEST_EFFECT_BUNDLE_DIR}"
 			)
 			# The module resolves LMMS core symbols from the host process, exactly
 			# like the real lmms binary (src/CMakeLists.txt sets ENABLE_EXPORTS ON)
@@ -8182,7 +8316,8 @@ if(TARGET lmms_vst3_sdk)
 				ENABLE_EXPORTS ON)
 			add_dependencies(Vst3InstrumentIntegrationTest
 				vst3instrument
-				vst3-test-instrument)
+				vst3-test-instrument
+				vst3-test-effect)
 			# 0.5.0 MX-094: the effect host opens the fixture's editor at the device's zoom.
 			if(TARGET vst3effect)
 				add_dependencies(Vst3InstrumentIntegrationTest vst3effect)
@@ -10275,8 +10410,10 @@ set_tests_properties(SampleClipStretchTest SampleClipRubberBandTest RubberBandPo
 # test proves THAT model - its packet codec, revision order and peer table - and those
 # assertions mean nothing for the real Ableton Link backend, which became the default
 # when the library was vendored (WF-051). The Ableton backend has its own proof:
-# AbletonLinkSessionTest and AbletonLinkInteropTest below.
-set_tests_properties(ControlLinkCommandsTest PROPERTIES
+# AbletonLinkSessionTest and AbletonLinkInteropTest below. LinkRevisionRangeTest is
+# the companion binary the file-length ratchet moved the revision-range cases into:
+# same model, same pin.
+set_tests_properties(ControlLinkCommandsTest LinkRevisionRangeTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ZENE_LINK_BACKEND=zene-link-style")
 # Ableton Link joins the multicast group 224.76.78.75:20808, which is shared state by
 # design: a Link participant in a concurrently running test is a legitimate peer, so
@@ -10295,6 +10432,9 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	target_include_directories(AbletonLinkEsp32RunnerTest PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}/src/core/esp32-freertos-host")
 	target_link_libraries(AbletonLinkWorkDispatcherTest PRIVATE ableton_link)
+	# The synchronous write loops are asio's too: same include directories and
+	# ASIO_STANDALONE definitions as the dispatcher test.
+	target_link_libraries(AbletonLinkZeroProgressWriteTest PRIVATE ableton_link)
 	# Context.hpp is Link's own header: the test needs ableton_link's include
 	# directories and ASIO_STANDALONE definitions, like the dispatcher test.
 	target_link_libraries(AbletonLinkContextStopTest PRIVATE ableton_link)

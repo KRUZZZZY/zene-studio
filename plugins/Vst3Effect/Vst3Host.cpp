@@ -116,7 +116,7 @@ void clearCallerOutputs(float* const* outputs, int count, int frames)
 
 auto fromString128(const String128 text) -> QString
 {
-	return QString::fromUtf16(reinterpret_cast<const char16_t*>(text)).trimmed();
+	return string128ToQString(text).trimmed();
 }
 
 /**
@@ -538,12 +538,15 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 		return refuse(error, "failed to allocate VST3 host buffers");
 	}
 
-	// Transport state is reported per block through setTransportPlaying() and
-	// setTempo(); until then no state flag is valid.
+	// Transport state is reported per block through setTransportPlaying(), setTempo() and
+	// setTransportPosition(); until then no state flag is valid and the sample-time fields are
+	// numbered from this activation.
 	d.context = ProcessContext{};
 	d.context.sampleRate = sampleRate;
 	d.context.state = 0;
 	d.continuousSamples = 0;
+	d.projectTimeSamples = 0;
+	d.projectTimeValid = false;
 
 	d.sampleRate = sampleRate;
 	d.maxBlockSize = maxBlockSize;
@@ -602,6 +605,20 @@ void HostedPlugin::setTransportPlaying(bool playing)
 	auto& state = m_impl->context.state;
 	if (playing) { state |= static_cast<uint32>(ProcessContext::kPlaying); }
 	else { state &= ~static_cast<uint32>(ProcessContext::kPlaying); }
+}
+
+void HostedPlugin::setTransportPosition(std::int64_t projectTimeSamples)
+{
+	auto& d = *m_impl;
+	d.projectTimeSamples = projectTimeSamples;
+	d.projectTimeValid = true;
+	// kContTimeValid is deliberately NOT set (cluster 5458 round 2). This host has one clock - the
+	// project timeline, which follows the loop - and VST3's continousTimeSamples is "project time,
+	// without loop" (ivstprocesscontext.h:127). Copying the looping position into it and calling it
+	// valid would hand a plug-in a clock that jumps BACKWARDS at a loop wrap. The field is optional,
+	// so it keeps the host's own frame count and stays unmarked; a host that can supply an unwrapped
+	// clock is the one that should set this flag.
+	d.context.state &= ~static_cast<uint32>(ProcessContext::kContTimeValid);
 }
 
 void HostedPlugin::process(const float* const* inputs, float* const* outputs,
@@ -706,8 +723,16 @@ void HostedPlugin::Impl::runChunk(const float* const* inputs, float* const* outp
 
 	// 3. the chunk itself
 	processData.numSamples = chunk;
+	// projectTimeSamples is the project's own position when the host reported one: each chunk
+	// carries the position of its FIRST frame, so a plug-in that renders a request in pieces still
+	// knows where every piece sits on the timeline. Without a reported position the request is
+	// numbered from prepare(), which is all this host can say (cluster 5458).
+	context.projectTimeSamples = projectTimeValid ? projectTimeSamples + offset : continuousSamples;
+	// continousTimeSamples keeps the host's own count - the frames this activation has rendered -
+	// and is NOT advertised as valid, because that field means project time without the loop's
+	// jumps and this value is neither (see setTransportPosition()). It is what the host has always
+	// put there, so nothing that read it before reads a different shape now.
 	context.continousTimeSamples = continuousSamples;
-	context.projectTimeSamples = continuousSamples;
 	continuousSamples += chunk;
 
 	outputEvents.clear();

@@ -273,22 +273,15 @@ void MidiPort::saveSettings( QDomDocument& doc, QDomElement& thisElement )
 		thisElement.setAttribute( "inports", rp );
 	}
 
-	if( isOutputEnabled() )
+	// The destinations are written whether the output is on or off: switching it off keeps them (track.midi_out,
+	// device.external_set's 'enabled' false), so a project saved then - and an undo step of the track journal,
+	// which snapshots this element - must carry them. While it is off the map holds none of them; the port's own
+	// record of the choice is m_writablePortsBeforeOff. A port that keeps none writes the attribute only while it
+	// is on, exactly as before, so a project that never switched the output off saves the same bytes it did.
+	const QStringList destinations = isOutputEnabled() ? selectedWritablePorts() : m_writablePortsBeforeOff;
+	if( isOutputEnabled() || !destinations.isEmpty() )
 	{
-		QString wp;
-		for( Map::ConstIterator it = m_writablePorts.begin(); it != m_writablePorts.end(); ++it )
-		{
-			if( it.value() )
-			{
-				wp += it.key() + ",";
-			}
-		}
-		// cut off comma
-		if( wp.length() > 0 )
-		{
-			wp.truncate( wp.length() - 1 );
-		}
-		thisElement.setAttribute( "outports", wp );
+		thisElement.setAttribute( "outports", destinations.join( ',' ) );
 	}
 }
 
@@ -366,6 +359,17 @@ void MidiPort::loadSettings( const QDomElement& thisElement )
 		}
 		emit writablePortsChanged();
 	}
+	else
+	{
+		// Switched off: the file's destinations are the ones it was set to, kept for the next enable and NOT
+		// subscribed now (subscribing would switch the output on). A file that lists none keeps none - a project
+		// saved before a disabled output carried its destinations loads exactly as it did.
+		m_writablePortsBeforeOff.clear();
+		for( const QString& port : thisElement.attribute( "outports" ).split( ',' ) )
+		{
+			if( !port.isEmpty() && !m_writablePortsBeforeOff.contains( port ) ) { m_writablePortsBeforeOff.append( port ); }
+		}
+	}
 	// Send after restoring the subscriptions: a backend that writes synchronously would otherwise
 	// deliver an undo's patch to the port that was active before the restore.
 	if( patchBefore[0] != outputBankMsb() || patchBefore[1] != outputBankLsb() || patchBefore[2] != outputProgram() )
@@ -426,6 +430,9 @@ void MidiPort::subscribeWritablePort( const QString& port, bool subscribe )
 	// make sure, MIDI-port is configured for output
 	if( subscribe == true && !isOutputEnabled() )
 	{
+		// A destination named while the output is off replaces what it was set to when it was switched
+		// off: switching it on here must not subscribe the old ones as well (restoreWritablePorts).
+		m_writablePortsBeforeOff.clear();
 		m_writableModel.setValue( true );
 	}
 	m_midiClient->subscribeWritablePort( this, port, subscribe );
@@ -446,6 +453,59 @@ void MidiPort::subscribeWritablePort( const QString& port, bool subscribe )
 
 
 
+QStringList MidiPort::selectedWritablePorts() const
+{
+	QStringList selected;
+	for( Map::ConstIterator it = m_writablePorts.begin(); it != m_writablePorts.end(); ++it )
+	{
+		if( it.value() ) { selected.append( it.key() ); }
+	}
+	return selected;
+}
+
+
+
+
+void MidiPort::withdrawWritablePorts( bool wasEnabled )
+{
+	const QStringList selected = selectedWritablePorts();
+	// 'enabled' false stops the output, it does not forget the ports it was set to (track.midi_out).
+	// Only the switch OFF captures them: an update while it is already off (the input side changing)
+	// must not overwrite them with the emptied map.
+	if( wasEnabled ) { m_writablePortsBeforeOff = selected; }
+	for( const QString& port : selected ) { subscribeWritablePort( port, false ); }
+}
+
+
+
+
+void MidiPort::restoreWritablePorts()
+{
+	const QStringList kept = m_writablePortsBeforeOff;
+	m_writablePortsBeforeOff.clear();
+	// The client re-created its own output port when the mode changed (MidiAlsaSeq::applyPortMode
+	// deletes it while the output is off), so its subscriptions have to be made again - for the ports
+	// it still offers: a device that went away while the output was off is not subscribed in its absence.
+	const QStringList offered = m_midiClient->writablePorts();
+	for( const QString& port : kept )
+	{
+		if( offered.contains( port ) ) { subscribeWritablePort( port, true ); }
+	}
+}
+
+
+
+
+void MidiPort::clearWritablePorts()
+{
+	m_writablePortsBeforeOff.clear();
+	for( const QString& port : selectedWritablePorts() ) { subscribeWritablePort( port, false ); }
+	setWritable( false );
+}
+
+
+
+
 void MidiPort::updateMidiPortMode()
 {
 	// this small lookup-table makes everything easier
@@ -454,6 +514,7 @@ void MidiPort::updateMidiPortMode()
 		{ Mode::Disabled, Mode::Output },
 		{ Mode::Input, Mode::Duplex }
 	} ;
+	const bool wasWriting = isOutputEnabled();
 	setMode( modeTable[m_readableModel.value()][m_writableModel.value()] );
 
 	// check whether we have to dis-check items in connection-menu
@@ -469,17 +530,8 @@ void MidiPort::updateMidiPortMode()
 		}
 	}
 
-	if( !isOutputEnabled() )
-	{
-		for( Map::ConstIterator it = m_writablePorts.begin(); it != m_writablePorts.end(); ++it )
-		{
-			// subscribed?
-			if( it.value() )
-			{
-				subscribeWritablePort( it.key(), false );
-			}
-		}
-	}
+	if( !isOutputEnabled() ) { withdrawWritablePorts( wasWriting ); }
+	else if( !wasWriting ) { restoreWritablePorts(); }
 
 	emit readablePortsChanged();
 	emit writablePortsChanged();

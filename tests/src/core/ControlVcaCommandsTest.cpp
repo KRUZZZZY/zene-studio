@@ -660,6 +660,106 @@ private slots:
 			.arg(after.size()));
 	}
 
+	//! BUG 11 (cluster new-p21-82): `vca.remove`'s restore re-creates the group
+	//! with its recorded id, and silently does nothing when that id is taken.
+	//! Automatic allocation picked the lowest unused id, so a group created
+	//! after the remove (here through the Mixer API directly - the unjournalled
+	//! seam loadSettings and tests also use, so no undo step sits above the
+	//! remove) reused the removed group's id and the undo lost the group.
+	//! Allocation must never reuse an id within a group set's lifetime.
+	void undoingRemoveAfterInterveningCreateRestoresTheGroup()
+	{
+		clearGroups();
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer != nullptr);
+		const QString group = createGroup(QStringLiteral("Original"));
+		QVERIFY(!group.isEmpty());
+		QVERIFY(run(QStringLiteral("vca.assign"), {{QStringLiteral("group"), group},
+			{QStringLiteral("channel"), channelId(1)}}).ok);
+		QVERIFY(run(QStringLiteral("vca.set_gain"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("gain"), 0.5}}).ok);
+		const int originalId = group.mid(QStringLiteral("vca-").size()).toInt();
+		QVERIFY(run(QStringLiteral("vca.remove"),
+			{{QStringLiteral("group"), group}}).ok);
+
+		VcaGroup* intervening = mixer->createVcaGroup(QStringLiteral("Intervening"));
+		QVERIFY(intervening != nullptr);
+		QVERIFY2(intervening->id() != originalId,
+			"automatic allocation reused the removed group's id");
+		const int interveningId = intervening->id();
+
+		REV_UNDO_OR_FAIL();
+		const ControlResult restored = run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), group}});
+		QVERIFY2(restored.ok, qPrintable(restored.errorMessage));
+		QCOMPARE(restored.result.value(QStringLiteral("name")).toString(),
+			QStringLiteral("Original"));
+		QCOMPARE(restored.result.value(QStringLiteral("volume")).toDouble(), 0.5);
+		QCOMPARE(restored.result.value(QStringLiteral("member_count")).toInt(), 1);
+		QCOMPARE(static_cast<double>(mixer->mixerChannel(1)->vcaGain()), 0.5);
+		QVERIFY(mixer->vcaGroup(interveningId) != nullptr);
+		QCOMPARE(mixer->vcaGroup(interveningId)->name(), QStringLiteral("Intervening"));
+
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), group}}).errorKind, ControlErrorKind::NotFound);
+		QVERIFY(mixer->vcaGroup(interveningId) != nullptr);
+		QVERIFY(mixer->deleteVcaGroup(interveningId));
+		evidence(QStringLiteral("intervening_create=1 id_not_reused=1 undo_restored=1 "
+			"redo_removed_restored_only=1"));
+	}
+
+	//! BUG 11, the explicit-id half: when the recorded id is already held (an
+	//! explicit create, as a project load makes), the restore must not silently
+	//! no-op - it restores the snapshot under a fresh id, leaves the holder
+	//! alone, and the redo deletes the restored group, not the holder.
+	void undoingRemoveWhenItsIdIsTakenRestoresUnderAFreshId()
+	{
+		clearGroups();
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer != nullptr);
+		const QString group = createGroup(QStringLiteral("Taken original"));
+		QVERIFY(!group.isEmpty());
+		QVERIFY(run(QStringLiteral("vca.assign"), {{QStringLiteral("group"), group},
+			{QStringLiteral("channel"), channelId(1)}}).ok);
+		QVERIFY(run(QStringLiteral("vca.set_gain"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("gain"), 0.75}}).ok);
+		const int originalId = group.mid(QStringLiteral("vca-").size()).toInt();
+		QVERIFY(run(QStringLiteral("vca.remove"),
+			{{QStringLiteral("group"), group}}).ok);
+
+		VcaGroup* holder = mixer->createVcaGroup(QStringLiteral("Holder"), originalId);
+		QVERIFY(holder != nullptr);
+
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(static_cast<int>(mixer->vcaGroups().size()), 2);
+		QVERIFY(mixer->vcaGroup(originalId) != nullptr);
+		QCOMPARE(mixer->vcaGroup(originalId)->name(), QStringLiteral("Holder"));
+		VcaGroup* restoredGroup = nullptr;
+		for (VcaGroup* candidate : mixer->vcaGroups())
+		{
+			if (candidate->name() == QStringLiteral("Taken original"))
+			{
+				restoredGroup = candidate;
+			}
+		}
+		QVERIFY(restoredGroup != nullptr);
+		QVERIFY(restoredGroup->id() != originalId);
+		QVERIFY(restoredGroup->vcaModel()->value() == 0.75f);
+		QCOMPARE(static_cast<int>(restoredGroup->members().size()), 1);
+		const int restoredId = restoredGroup->id();
+
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(mixer->vcaGroup(restoredId), static_cast<VcaGroup*>(nullptr));
+		QVERIFY(mixer->vcaGroup(originalId) != nullptr);
+		QCOMPARE(mixer->vcaGroup(originalId)->name(), QStringLiteral("Holder"));
+		QVERIFY(mixer->deleteVcaGroup(originalId));
+		evidence(QStringLiteral("id_taken_explicit=1 undo_restored_fresh_id=1 "
+			"redo_deleted_restored_not_holder=1"));
+	}
+
 	//! Undoing `vca.unassign` restores a SHARED membership: a channel assigned
 	//! with `also:true` lives in two groups, and the undo has to put it back
 	//! with that same multiple-membership mode. Re-adding it single-valued asks

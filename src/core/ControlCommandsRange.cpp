@@ -385,6 +385,9 @@ struct Audition
 	bool active = false;
 	bool wasPlaying = false;
 	tick_t returnTo = 0;
+	//! BUG 15: the document the audition started in. The Song object survives a project replacement, so its
+	//! address cannot tell two documents apart - its identity can, and an audition belongs to exactly one.
+	quint64 documentIdentity = 0;
 	QVector<QPair<QPointer<Track>, bool>> muted;  //!< each silenced track and its own mute before
 };
 Audition g_audition;
@@ -422,7 +425,7 @@ ControlResult auditionStart(const QJsonObject& args)
 	Track* solo = args.contains(QStringLiteral("track")) ? resolveTrack(args.value(QStringLiteral("track")).toString(), &error) : nullptr;
 	if (args.contains(QStringLiteral("track")) && solo == nullptr) { return error; }
 	if (g_audition.active) { auditionStop({}); }  // only once the new one is known to start
-	g_audition = {true, song->isPlaying(), song->getPlayPos().getTicks(), {}};
+	g_audition = {true, song->isPlaying(), song->getPlayPos().getTicks(), song->documentIdentity(), {}};
 	const int silenced = solo != nullptr ? silenceAllBut(solo) : 0;
 	song->setPlayPos(args.value(QStringLiteral("position")).toInt(), Song::PlayMode::Song);
 	if (!song->isPlaying()) { song->playSong(); }
@@ -433,6 +436,15 @@ ControlResult auditionStop(const QJsonObject&)
 {
 	if (!g_audition.active) { return ControlResult::success({{QStringLiteral("auditioning"), false}}); }
 	Song* song = Engine::getSong();
+	// BUG 15: a load replaced the document this audition belongs to. The tracks it silenced went with that
+	// document and the position it would put back names a timeline that no longer exists, so the audition
+	// ENDS here: the project that replaced it keeps its own transport (and its own mutes) instead of being
+	// stopped or moved by a gesture it never saw - whichever document is current when the stop arrives.
+	if (song == nullptr || song->documentIdentity() != g_audition.documentIdentity)
+	{
+		g_audition = {};
+		return ControlResult::success({{QStringLiteral("auditioning"), false}});
+	}
 	if (!g_audition.wasPlaying) { song->stop(); }
 	for (const auto& [track, wasMuted] : g_audition.muted)
 	{

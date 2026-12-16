@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QDomDocument>
 #include <QDomElement>
@@ -293,7 +294,11 @@ void TempoMap::segmentForSeconds(double seconds, int globalTempo, tick_t* cursor
 
 tick_t TempoMap::tickAtSeconds(double seconds, int globalTempo) const
 {
-	if (seconds <= 0.0) { return 0; }
+	// A non-finite duration is not a duration: no tick's elapsed time compares
+	// <= NaN and no tick is an infinite distance away, so there is nothing to
+	// invert - and converting it below would be undefined. Refused the same way
+	// a non-positive duration already is.
+	if (!std::isfinite(seconds) || seconds <= 0.0) { return 0; }
 	tick_t cursor = 0;
 	double elapsed = 0.0;
 	double bpm = globalTempo;
@@ -303,7 +308,13 @@ tick_t TempoMap::tickAtSeconds(double seconds, int globalTempo) const
 	// The closed form can be one tick out at a segment boundary (a division and
 	// a truncation), so it is corrected against the exact forward function
 	// instead of being trusted. At most ONE step either way.
-	const tick_t estimate = cursor + static_cast<tick_t>(segmentTicks(bpm, slope, seconds - elapsed));
+	const double remaining = segmentTicks(bpm, slope, seconds - elapsed);
+	// A duration past the last tick the type can address has no tick to convert
+	// to - `static_cast` is undefined there. Its answer is the type's own last
+	// tick, which is also what keeps the `estimate + 1` below inside the range.
+	const tick_t lastTick = std::numeric_limits<tick_t>::max();
+	if (!(remaining < static_cast<double>(lastTick - cursor))) { return lastTick; }
+	const tick_t estimate = cursor + static_cast<tick_t>(remaining);
 	if (estimate > 0 && secondsAtTick(estimate, globalTempo) > seconds) { return estimate - 1; }
 	if (secondsAtTick(estimate + 1, globalTempo) <= seconds) { return estimate + 1; }
 	return estimate;

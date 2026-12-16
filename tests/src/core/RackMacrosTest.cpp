@@ -49,6 +49,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include "AllocationProbe.h"
@@ -125,6 +126,13 @@ private slots:
 	//! maximum for every macro value. A project that is inside the contract
 	//! loads exactly as it did.
 	void aProjectLoadedMacroIsValidated();
+
+	//! Luna cluster 3396: a target whose `chain`, `effect`, `low`, `high` or
+	//! `curve` attribute is there but does not READ as a number is dropped, not
+	//! loaded as 0 - QString::toInt answers 0 for an unreadable value AND for an
+	//! overflow, and chain 0 / effect 0 is the channel's own first device,
+	//! a parameter the project never named.
+	void aMalformedTargetNumberIsNotReadAsZero();
 
 	//! With macros and zones configured the rack's own process() allocates
 	//! nothing: a macro is not on the audio path, and a zone's routing (0.5.0

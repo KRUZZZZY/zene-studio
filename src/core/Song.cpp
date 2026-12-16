@@ -523,13 +523,26 @@ void Song::processNextBuffer()
 		return verdict != LinkPeriod::Hold;
 	};
 
-	// If nothing is playing, there is nothing to do (the Link follower still sees the stop)
-	if (!m_playing) { followLink(false); return; }
+	const auto publishProjectFrame = [this] {
+		Engine::audioEngine()->publishPeriodStartProjectFrame(*this);
+	};
+
+	// The engine still processes plug-ins on stopped renders, including after a seek.
+	if (!m_playing)
+	{
+		followLink(false);
+		publishProjectFrame();
+		return;
+	}
 
 	// The tempo map, if one is in force, sets the frame/tick rate this block
 	// runs at - BEFORE the value is captured below (docs/TEMPO-MAP.md section 4).
 	followTempoMap();
-	if (!followLink(!m_exporting && m_playMode == PlayMode::Song)) { return; }
+	if (!followLink(!m_exporting && m_playMode == PlayMode::Song))
+	{
+		publishProjectFrame();
+		return;
+	}
 
 	// The modulation layer (#602, docs/MODULATION.md): one pass per block,
 	// reading the publisher's lock-free snapshot. It returns before copying
@@ -585,6 +598,7 @@ void Song::processNextBuffer()
 			break;
 
 		default:
+			publishProjectFrame();
 			return;
 	}
 
@@ -685,9 +699,8 @@ void Song::processNextBuffer()
 
 		if (frameOffsetInPeriod == 0)
 		{
-			// First frame of buffer: update VST sync position.
-			// This must be done after we've corrected the frame/tick count,
-			// but before actually playing any frames.
+			// The first sample is resolved after tick normalization and loop handling.
+			publishProjectFrame();
 			m_vstSyncController.setAbsolutePosition(getPlayPos().getTicks()
 				+ timeline.frameOffset() / static_cast<double>(framesPerTick));
 			m_vstSyncController.update();
@@ -1526,13 +1539,51 @@ void Song::stopExport()
 
 
 
+namespace
+{
+
+/*! ONE journal checkpoint covering every track a bar insert or remove will move
+ *  (finding cluster 1720: the FIXME this replaces).
+ *
+ *  `insertBar()` and `removeBar()` called `track->addJournalCheckPoint()` inside
+ *  their per-track loop, so a bar operation across N tracks pushed N undo steps:
+ *  one Ctrl+Z reversed only the LAST track's clips and every other track needed
+ *  a press of its own. The affected tracks are captured as ONE checkpoint here,
+ *  before any of them moves - so what it restores is the state before the whole
+ *  operation - through the primitive that exists for it
+ *  (ProjectJournal::addJournalCheckPoint(QVector), include/ProjectJournal.h), and
+ *  one undo puts every track's clips back.
+ *
+ *  Two conditions are kept from the per-track call, so the step is taken for
+ *  exactly the tracks it used to be taken for: a track with no clips has nothing
+ *  to put back, and a track that is not journalling (a preset preview's own
+ *  track) is not captured. The journal refuses an empty list, so a bar operation
+ *  over a project with no clips still leaves no step.
+ *
+ *  The control thread only - this serialises tracks, the same work the per-track
+ *  checkpoint did - and never the audio thread.
+ */
+void checkpointTracksForBarEdit(const TrackContainer::TrackList& tracks)
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	if (journal == nullptr) { return; }
+	QVector<JournallingObject*> affected;
+	for (Track* track : tracks)
+	{
+		if (track->numOfClips() > 0 && track->isJournalling()) { affected.append(track); }
+	}
+	journal->addJournalCheckPoint(affected);
+}
+
+} // namespace
+
+
 void Song::insertBar()
 {
 	m_tracksMutex.lockForRead();
+	checkpointTracksForBarEdit(tracks());
 	for (Track* track: tracks())
 	{
-		// FIXME journal batch of tracks instead of each track individually
-		if (track->numOfClips() > 0) { track->addJournalCheckPoint(); }
 		track->insertBar(getPlayPos(PlayMode::Song));
 	}
 	m_tracksMutex.unlock();
@@ -1544,10 +1595,9 @@ void Song::insertBar()
 void Song::removeBar()
 {
 	m_tracksMutex.lockForRead();
+	checkpointTracksForBarEdit(tracks());
 	for (Track* track: tracks())
 	{
-		// FIXME journal batch of tracks instead of each track individually
-		if (track->numOfClips() > 0) { track->addJournalCheckPoint(); }
 		track->removeBar(getPlayPos(PlayMode::Song));
 	}
 	m_tracksMutex.unlock();
@@ -2211,7 +2261,10 @@ void Song::createNewProject()
 
 void Song::createNewProjectFromTemplate( const QString & templ )
 {
-	loadProject( templ );
+	// The load's own answer (new-p12-258): a CANCELLED load also leaves an editable,
+	// clean project behind (a new one), so only a REFUSAL - which leaves the PREVIOUS
+	// project loaded - skips the drain below.
+	const LoadResult loaded = loadProject( templ );
 	// clear file-name so that user doesn't overwrite template when
 	// saving...
 	m_oldFileName = "";
@@ -2225,7 +2278,7 @@ void Song::createNewProjectFromTemplate( const QString & templ )
 	// Ctrl+N then Ctrl+O prompted to save it. Drain it now and reset the flag,
 	// as the fallback path in createNewProject() does. A refused load leaves the
 	// PREVIOUS project loaded, whose unsaved edits must keep their marker.
-	if( !m_loadRefusal.isEmpty() ) { return; }
+	if( loaded == LoadResult::Refused ) { return; }
 	QCoreApplication::sendPostedEvents();
 	setModified(false);
 }
@@ -2275,8 +2328,11 @@ void repairDuplicateNoteIds( const TrackContainer::TrackList& loaded )
 // loaded (SPEC-ARCH-4 1.4, ARCH-4 S2b): their bytes are removed before anything
 // parses them, and what was removed becomes this session's notLoadedSections() -
 // which makes the session read-only (see saveProjectFile). An empty list is an
-// ordinary, whole load.
-void Song::loadProject( const QString & fileName, const QStringList & skipSections )
+// ordinary, whole load. The answer is what became of the file (new-p12-258): a load
+// can be REFUSED - the previous project stays - or CANCELLED, and the two used to be
+// indistinguishable to a caller that only asked loadRefusal(), which a cancelled load
+// has nothing to fill.
+Song::LoadResult Song::loadProject( const QString & fileName, const QStringList & skipSections )
 {
 	using gui::getGUI;
 
@@ -2358,7 +2414,7 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 		// run), so restoring the two flags restores exactly its state.
 		m_loadingProject = false;
 		Engine::projectJournal()->setJournalling( true );
-		return;
+		return LoadResult::Refused;
 	}
 
 	m_oldFileName = m_fileName;
@@ -2603,11 +2659,16 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 
 	emit projectLoaded();
 
+	// The Cancel button stopped the load (TrackContainer::restoreState named the
+	// tracks it never reached, loadingCancelled() set the flag). What this session
+	// holds now is a NEW, default project, and `m_loadRefusal` stays empty because
+	// nothing was wrong with the file - which is why the outcome is reported here
+	// and not left to be inferred from the absence of a refusal (new-p12-258).
 	if( isCancelled() )
 	{
 		m_isCancelled = false;
 		createNewProject();
-		return;
+		return LoadResult::Cancelled;
 	}
 
 	if ( hasErrors())
@@ -2638,6 +2699,7 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 	updateLength();
 	setModified(false);
 	m_loadOnLaunch = false;
+	return LoadResult::Accepted;
 }
 
 

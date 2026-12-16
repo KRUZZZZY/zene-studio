@@ -1681,6 +1681,59 @@ private slots:
 			"the automation refusal does not identify its unknown time unit");
 	}
 
+	//! Cluster new-p8-110: a `timeUnit` a top-level <Lanes> declares holds for the
+	//! timelines INSIDE that Lanes. It used to stay in state after the element
+	//! closed, so the sibling timeline that follows was read in a unit nobody
+	//! declared for it: a <TempoAutomation> declaring none, beside a seconds
+	//! <Lanes>, was refused as a seconds timeline and its points were dropped.
+	void aLanesTimeUnitDoesNotLeakIntoASiblingAutomation()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Arrangement><Lanes timeUnit=\"seconds\"/><TempoAutomation>"
+			"<RealPoint time=\"1.5\" value=\"120\"/></TempoAutomation></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error),
+			qPrintable(QStringLiteral("the unit the sibling <Lanes> declared was applied to a "
+				"<TempoAutomation> that declares none: %1").arg(error)));
+		QCOMPARE(model.tempoPoints.size(), 1);
+		QVERIFY2(std::fabs(model.tempoPoints[0].time - 1.5) < 1e-9,
+			"the automation point's beat time did not survive the read");
+		QCOMPARE(model.tempoPoints[0].value, 120.0);
+	}
+
+	//! The same leak one element over: a second top-level <Lanes> that declares no
+	//! unit used to inherit the first one's, so the notes inside it were refused
+	//! for a unit the document never gave them.
+	void aLanesTimeUnitDoesNotLeakIntoASiblingLanes()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"milliseconds\"/>"
+			"<Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"4\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error),
+			qPrintable(QStringLiteral("the unit the first <Lanes> declared was applied to the "
+				"second, which declares none: %1").arg(error)));
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), 1);
+		QCOMPARE(model.tracks[0].clips[0].notes.size(), 1);
+		QCOMPARE(report.noteCount, 1);
+	}
+
 	//! Luna cluster 5064: an automation point's time is a beat like any other, so
 	//! it goes through the same bounded tick conversion - and is counted in
 	//! `rounded_times` when it is not on the 48-tick grid - instead of being kept
@@ -2759,6 +2812,58 @@ void readerRefusesATimelineEndpointPastTheTickRange()
 		&uncarriedModel, &uncarriedReport, &error), qPrintable(error));
 	QCOMPARE(uncarriedModel.tracks[0].clips.size(), 0);
 	QCOMPARE(uncarriedReport.loss.automationClipsSkipped, 1);
+}
+
+//! Cluster new-p8-116: a skipped clip is counted once, classified by its content
+//! elements (<Audio> vs <Points>), never by whether its name is empty and never
+//! once per unsupported child element.
+void skippedClipsAreCountedOnceByContentNotName()
+{
+	struct SkippedClipCase
+	{
+		const char* label;
+		const char* trackContentType;
+		QByteArray clipAttributes;
+		QByteArray clipBody;
+		int audio;
+		int automation;
+		int clips;
+	};
+	const QByteArray notes = "<Notes><Note time=\"0\" duration=\"1\" channel=\"0\" "
+		"key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray named = "time=\"0\" duration=\"2\" name=\"loop\"";
+	const QByteArray unnamed = "time=\"0\" duration=\"2\"";
+	const QList<SkippedClipCase> cases = {
+		{ "named audio clip", "notes", named, "<Audio></Audio>", 1, 0, 0 },
+		{ "unnamed audio clip", "notes", unnamed, "<Audio></Audio>", 1, 0, 0 },
+		{ "audio clip with two media children", "notes", named,
+			"<Audio></Audio><Warps></Warps>", 1, 0, 0 },
+		{ "named points clip", "notes", named, "<Points></Points>", 0, 1, 0 },
+		{ "unnamed points clip", "notes", unnamed, "<Points></Points>", 0, 1, 0 },
+		{ "named empty clip on a notes track", "notes", named, "", 0, 1, 0 },
+		{ "unnamed empty clip on an audio track", "audio", unnamed, "", 1, 0, 0 },
+		{ "notes clip carrying audio", "notes", named, notes + "<Audio></Audio>", 1, 0, 1 },
+	};
+	for (const SkippedClipCase& testCase : cases)
+	{
+		const QByteArray document = QByteArray("<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"") + testCase.trackContentType
+			+ "\"><Channel id=\"c1\"/></Track></Structure><Arrangement><Lanes>"
+			"<Lanes track=\"t1\"><Clips><Clip " + testCase.clipAttributes + ">"
+			+ testCase.clipBody
+			+ "</Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(document, &model, &report, &error),
+			qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(testCase.label), error)));
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), testCase.clips);
+		QCOMPARE(report.loss.audioClipsSkipped, testCase.audio);
+		QCOMPARE(report.loss.automationClipsSkipped, testCase.automation);
+	}
 }
 
 /*! Cluster new-p16-51: the reader holds a clip's or note's start and duration to tick_t one value

@@ -80,10 +80,12 @@ LocklessAllocator::LocklessAllocator( size_t nmemb, size_t size )
 	m_freeState = new std::atomic_int[m_freeStateSets];
 	std::fill(m_freeState, m_freeState + m_freeStateSets, 0);
 
+	m_blockState = new std::atomic_int[m_capacity];
+	std::fill(m_blockState, m_blockState + m_capacity, BlockFree);
+
 	m_available = m_capacity;
 	m_startIndex = 0;
 }
-
 
 
 
@@ -97,6 +99,7 @@ LocklessAllocator::~LocklessAllocator()
 
 	delete[] m_pool;
 	delete[] m_freeState;
+	delete[] m_blockState;
 }
 
 
@@ -146,8 +149,12 @@ void * LocklessAllocator::alloc()
 			if (m_freeState[set].compare_exchange_weak(freeState,
 							freeState | 1 << bit ) )
 			{
-				return m_pool + ( SIZEOF_SET * set + bit )
-								* m_elementSize;
+				const size_t index = SIZEOF_SET * set + bit;
+				// The bit is taken before the ownership word says "in use": a
+				// stale free of this block is then rejected by that word, never
+				// by the bit, so it cannot unpick the new owner.
+				m_blockState[index].store( BlockInUse );
+				return m_pool + index * m_elementSize;
 			}
 		}
 	}
@@ -158,28 +165,101 @@ void * LocklessAllocator::alloc()
 
 void LocklessAllocator::free( void * ptr )
 {
-	ptrdiff_t diff = (char *)ptr - m_pool;
-	if( diff < 0 || diff % m_elementSize )
+	size_t index = 0;
+	if( !blockIndex( ptr, index ) )
 	{
-invalid:
 		fprintf( stderr, "LocklessAllocator: Invalid pointer\n" );
 		return;
 	}
-	size_t offset = diff / m_elementSize;
-	if( offset >= m_capacity )
-	{
-		goto invalid;
-	}
-	size_t set = offset / SIZEOF_SET;
-	int bit = offset % SIZEOF_SET;
-	int mask = 1 << bit;
-	int prevState = m_freeState[set].fetch_and(~mask);
-	if ( !( prevState & mask ) )
+	int expected = BlockInUse;
+	if ( !m_blockState[index].compare_exchange_strong(expected, BlockFree) )
 	{
 		fprintf( stderr, "LocklessAllocator: Block not in use\n" );
 		return;
 	}
+	releaseBlock( index );
+}
+
+
+// A free that has to destroy the block's object first runs in two steps, so the
+// destructor only ever sees a block this caller owns and the block cannot be
+// handed to alloc() while that destructor runs: claimFree() takes the ownership
+// (in use -> destroying), the caller destroys, finishFree() releases it.
+//
+// The ownership is one word per block on purpose. The first shape of this fix
+// kept an in-use bitmap and a claim bitmap apart, and finishFree() had to clear
+// two words in some order: whichever order it chose, one of the two states was
+// briefly wrong, and a block reused in that gap met the previous owner's claim,
+// which rejected the new owner's valid free and leaked the block. One
+// compare-exchange per transition leaves no such gap: the block only becomes
+// allocatable after its ownership is free again.
+bool LocklessAllocator::claimFree( void * ptr )
+{
+	size_t index = 0;
+	if( !blockIndex( ptr, index ) )
+	{
+		fprintf( stderr, "LocklessAllocator: Invalid pointer\n" );
+		return false;
+	}
+	int expected = BlockInUse;
+	if ( m_blockState[index].compare_exchange_strong(expected, BlockDestroying) )
+	{
+		return true;
+	}
+	if ( expected == BlockFree )
+	{
+		fprintf( stderr, "LocklessAllocator: Block not in use\n" );
+	}
+	// else: another free of this block is still destroying its object.
+	return false;
+}
+
+
+void LocklessAllocator::finishFree( void * ptr )
+{
+	size_t index = 0;
+	if( !blockIndex( ptr, index ) )
+	{
+		return;
+	}
+	int expected = BlockDestroying;
+	if ( !m_blockState[index].compare_exchange_strong(expected, BlockFree) )
+	{
+		return;
+	}
+	if ( m_releaseStepHook != nullptr )
+	{
+		m_releaseStepHook( *this, ptr );
+	}
+	releaseBlock( index );
+}
+
+
+void LocklessAllocator::releaseBlock( size_t index )
+{
+	size_t set = index / SIZEOF_SET;
+	int mask = 1 << ( index % SIZEOF_SET );
+	// Last step, on purpose: the block becomes allocatable only once its
+	// ownership is free, so a new owner never meets the previous owner's claim.
+	m_freeState[set].fetch_and(~mask);
 	++m_available;
+}
+
+
+bool LocklessAllocator::blockIndex( const void * ptr, size_t & index ) const
+{
+	ptrdiff_t diff = (const char *)ptr - m_pool;
+	if( diff < 0 || diff % (ptrdiff_t)m_elementSize )
+	{
+		return false;
+	}
+	size_t offset = (size_t)diff / m_elementSize;
+	if( offset >= m_capacity )
+	{
+		return false;
+	}
+	index = offset;
+	return true;
 }
 
 

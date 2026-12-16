@@ -38,6 +38,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <span>
 
@@ -183,11 +184,22 @@ SampleClip* resolveSampleClip(const QJsonObject& args, ClipRef* ref, ControlResu
 	return clip;
 }
 
+//! A marker field is a whole number, because both destinations are integers:
+//! sourceFrame is an f_cnt_t and offsetTicks a tick_t. A JSON number is a double,
+//! so a fraction would be truncated into a marker the caller did not ask for.
+//! NaN fails the comparison, which is the other value the casts below cannot take.
+static bool isWholeNumber(const QJsonValue& value)
+{
+	if (!value.isDouble()) { return false; }
+	const double number = value.toDouble();
+	return number == std::floor(number);
+}
+
 //! A marker offset is a tick_t (int32). A JSON number outside that range cannot be cast to
 //! it (a double-to-int conversion out of range is undefined behaviour), so refuse it first.
 static bool offsetIsTickRange(const QJsonValue& offset)
 {
-	if (!offset.isDouble()) { return false; }
+	if (!isWholeNumber(offset)) { return false; }
 	const double ticks = offset.toDouble();
 	return ticks >= static_cast<double>(std::numeric_limits<tick_t>::min())
 		&& ticks <= static_cast<double>(std::numeric_limits<tick_t>::max());
@@ -206,7 +218,7 @@ bool readMarker(const QJsonValue& value, WarpMarker* marker, ControlResult* erro
 	const QJsonValue frameValue = object.value(QStringLiteral("source_frame"));
 	const QJsonValue offsetValue = object.value(QStringLiteral("offset_ticks"));
 	const double sourceFrame = frameValue.toDouble(-1.0);
-	if (!frameValue.isDouble() || sourceFrame < 0.0
+	if (!isWholeNumber(frameValue) || sourceFrame < 0.0
 		|| sourceFrame > static_cast<double>(MaxSchemaInteger) || !offsetIsTickRange(offsetValue))
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,

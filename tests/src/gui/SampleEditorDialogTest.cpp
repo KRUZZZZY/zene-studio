@@ -327,6 +327,67 @@ private slots:
 		QVERIFY(!bounds.contains("finerThumbnail->"));
 	}
 
+	void originalBufferFallbackAggregatesEveryInterleavedChannel()
+	{
+		std::vector<SampleFrame> frames(100);
+		std::fill(frames.begin(), frames.begin() + 50, SampleFrame(0.5f, 0.5f));
+		std::fill(frames.begin() + 50, frames.end(), SampleFrame(-0.5f, -0.5f));
+		const Sample sample{std::make_shared<SampleBuffer>(frames.data(), frames.size(), Rate)};
+		const SampleThumbnail thumbnail{sample};
+		QImage image(21, 20, QImage::Format_ARGB32_Premultiplied);
+		image.fill(Qt::transparent);
+		QPainter painter(&image);
+		painter.setPen(QPen(Qt::white, 3));
+		thumbnail.visualize({.sampleRect = image.rect()}, painter);
+		painter.end();
+
+		// Past the finest cached thumbnail the original buffer is read as frames: column 10 spans frames 47..52,
+		// which straddle the sign change, so both halves of the interleaved sample must reach the waveform.
+		QCOMPARE(image.pixelColor(10, 6), QColor(Qt::white));
+		QCOMPARE(image.pixelColor(10, 14), QColor(Qt::white));
+	}
+
+	void originalBufferFallbackKeepsFirstFrameLargerChannelPeak()
+	{
+		// At 25 pixels a 100-frame sample has exactly four frames per column, so column 10 is frames 40..43 and
+		// its neighbours (frames 36..39 and 44..47) are silent. Frame 40 has unequal channels; its larger value is the
+		// column's positive peak, and the later frames stay below it, so only the first frame can supply that peak.
+		std::vector<SampleFrame> frames(100);
+		frames[40] = SampleFrame(0.8f, 0.2f);
+		std::fill(frames.begin() + 41, frames.begin() + 44, SampleFrame(-0.5f, -0.5f));
+		const Sample sample{std::make_shared<SampleBuffer>(frames.data(), frames.size(), Rate)};
+		const SampleThumbnail thumbnail{sample};
+		QImage image(25, 40, QImage::Format_ARGB32_Premultiplied);
+		image.fill(Qt::transparent);
+		QPainter painter(&image);
+		painter.setPen(QPen(Qt::white, 3));
+		thumbnail.visualize({.sampleRect = image.rect()}, painter);
+		painter.end();
+
+		// Column 10 runs from +0.8 (row 3) down to -0.5 (row 29); both extremes must reach the waveform.
+		QCOMPARE(image.pixelColor(10, 3), QColor(Qt::white));
+		QCOMPARE(image.pixelColor(10, 29), QColor(Qt::white));
+	}
+
+	void originalBufferFallbackReachesTheSamplesFinalFrame()
+	{
+		// At 25 pixels a 100-frame sample has exactly four frames per column, so the last column is frames 96..99 and
+		// only the sample's final frame carries a peak. Nothing else can supply that column's maximum.
+		std::vector<SampleFrame> frames(100);
+		frames.back() = SampleFrame(0.8f, 0.8f);
+		const Sample sample{std::make_shared<SampleBuffer>(frames.data(), frames.size(), Rate)};
+		const SampleThumbnail thumbnail{sample};
+		QImage image(25, 40, QImage::Format_ARGB32_Premultiplied);
+		image.fill(Qt::transparent);
+		QPainter painter(&image);
+		painter.setPen(QPen(Qt::white, 3));
+		thumbnail.visualize({.sampleRect = image.rect()}, painter);
+		painter.end();
+
+		// The last column must reach +0.8 at row 3 instead of stopping at the zero line.
+		QCOMPARE(image.pixelColor(24, 3), QColor(Qt::white));
+	}
+
 	void textReadsAndTypesInEachUnit()
 	{
 		const samplerange::Context ctx{Rate, 0};

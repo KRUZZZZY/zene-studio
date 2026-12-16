@@ -73,6 +73,7 @@ class SampleBuffer;
 class SamplePlayHandle;
 class Track;
 class AutomatableModel;
+class Song;
 
 constexpr f_cnt_t MINIMUM_BUFFER_SIZE = 32;
 constexpr f_cnt_t DEFAULT_BUFFER_SIZE = 256;
@@ -396,6 +397,12 @@ public:
 
 	//! Q050-074.1: how many periods the engine has started rendering - the clock SynthesisLoad::percent() reads.
 	std::uint64_t renderedPeriods() const noexcept { return m_renderedPeriods.load(std::memory_order_relaxed); }
+	//! Project sample position of the period's first frame, or the arrangement cursor while stopped.
+	//! Song publishes it before the render jobs start, after resolving tick and loop boundaries.
+	std::int64_t periodStartProjectFrame() const noexcept
+	{
+		return m_periodStartProjectFrame.load(std::memory_order_relaxed);
+	}
 	//! Q050-074.1: the render periods that missed their deadline, at their song positions (not backend xruns).
 	const LatePeriodLog& latePeriods() const noexcept { return m_latePeriods; }
 	//! gui-1211: the kernel thread id of the thread that rendered the last period (0 before the first), for
@@ -811,6 +818,7 @@ private:
 	MidiClient * tryMidiClients();
 
 	void renderStageNoteSetup();
+	void publishPeriodStartProjectFrame(Song& song) noexcept;
 	void renderStageInstruments();
 	void renderStageEffects();
 	void renderStageMix();
@@ -929,6 +937,8 @@ private:
 	std::atomic<int> m_renderThreadId{0};      //!< gui-1211: the kernel thread id of whoever rendered last (0: none yet)
 	//! Q050-074.1: the same start as a song tick (the late-period mark's position).
 	tick_t m_periodStartTick = 0;
+	//! The first frame on the arrangement timeline, integrated through the tempo map for plug-in transport.
+	std::atomic<std::int64_t> m_periodStartProjectFrame{0};
 
 	//! Retrospective AUDIO capture (feature row 16). Its ring is allocated in
 	//! this object's constructor - i.e. off the audio thread - and the audio
@@ -1025,6 +1035,7 @@ private:
 	friend class AudioBusHandle;
 	friend class AudioEngineWorkerThread;
 	friend class ProjectRenderer;
+	friend class Song;
 } ;
 
 } // namespace lmms

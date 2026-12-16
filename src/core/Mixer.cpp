@@ -1292,11 +1292,16 @@ VcaGroup* Mixer::createVcaGroup(const QString& name, int id)
 {
 	if (id < 0)
 	{
-		// Lowest unused id, so ids stay small and a round trip through the
-		// project file re-creates the same ones.
-		id = 0;
+		// The next never-reused id (new-p21-82): the lowest-unused scan
+		// handed a removed group's id to the next new group, so undoing
+		// that remove afterwards re-created nothing - the id was taken.
+		// Explicit ids (a load, an undo restore) still work as before and
+		// advance the counter past themselves; the counter restarts only
+		// with the group set in clearVcaGroups().
+		id = m_nextVcaGroupId;
 		while (vcaGroup(id) != nullptr)
 		{
+			if (id == std::numeric_limits<int>::max()) { return nullptr; }
 			++id;
 		}
 	}
@@ -1307,6 +1312,10 @@ VcaGroup* Mixer::createVcaGroup(const QString& name, int id)
 
 	auto group = new VcaGroup(this, id, name.isEmpty() ? tr("VCA %1").arg(id) : name);
 	m_vcaGroups.push_back(group);
+	if (id >= m_nextVcaGroupId && id != std::numeric_limits<int>::max())
+	{
+		m_nextVcaGroupId = id + 1;
+	}
 	return group;
 }
 
@@ -1369,6 +1378,10 @@ void Mixer::clearVcaGroups()
 		delete group;
 	}
 	m_vcaGroups.clear();
+	// A fresh group set is a fresh id space - the boundary a project load
+	// crosses through clear(), where no undo snapshot of the old set is
+	// live any more. Within a set, ids are never reused (see above).
+	m_nextVcaGroupId = 0;
 	refreshGroups();
 }
 
@@ -2511,15 +2524,19 @@ void Mixer::updateLatencyCompensation()
 		+ std::max(0, m_mixerChannels[0]->m_postInserts.chain().latencyFrames())  // 0.5.0 MX-082
 		+ hardwareio::insertLatency( *m_mixerChannels[0] );
 	const int alignment = m_latencyInputScratch[0];
-	// The alignment point is realised by delaying the earlier paths; no path
-	// can be delayed by more than the ring capacity, so a clamped alignment
-	// cannot be honoured. Publish what the graph can actually apply, keeping
-	// the master chain's own (always applied) latency on top. At or below the
-	// cap this is the exact requested value.
+	// The alignment point is realised by DELAYING the earlier paths; the path
+	// that is already that late needs no delay, so no clamp can move it. A
+	// clamped edge therefore arrives EARLY (its own latency plus the applied
+	// cap, short of the alignment) and shortens no path: the graph's latency
+	// is the LAST path to arrive, which is the alignment point itself,
+	// keeping the master chain's own (always applied) latency on top.
+	// Publishing min(alignment, cap) understated that by the clamped-away
+	// remainder - a path that reports more than the cap really arrives at its
+	// own figure while the report said only the cap - and the number is what a
+	// null test's shift and a render's skip are set from. `clamped` stays the
+	// mixer's own verdict on the delays the graph could not apply.
 	m_latencyCompensationClamped.store(clamped, std::memory_order_relaxed);
-	m_totalLatencyFrames.store(
-		(clamped ? std::min(alignment, cap) : alignment) + masterChain,
-		std::memory_order_relaxed);
+	m_totalLatencyFrames.store(alignment + masterChain, std::memory_order_relaxed);
 }
 
 
@@ -3213,7 +3230,8 @@ void Mixer::loadSettings( const QDomElement & _this )
 		}
 
 		// An id the file recorded is preserved (so a group keeps its identity
-		// across a round trip); a file without one gets the lowest free id.
+		// across a round trip); a file without one (or with a duplicate)
+		// gets a fresh, never-reused id.
 		const QString idAttr = groupDom.attribute( "id" );
 		const QString name = groupDom.attribute( "name" );
 		const int requestedId = idAttr.isEmpty() ? -1 : idAttr.toInt();

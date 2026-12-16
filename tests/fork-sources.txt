@@ -42,6 +42,10 @@
 # to the base - the regression for the control selection store keeping the selected notes' ids
 # - so it belongs in this manifest. Its entry is emitted in the sorted source list below; no
 # other entry changed.
+# cluster new-p9-464: tests/src/core/TaskCenterOwnerLifetimeTest.cpp is fork-NEW - the regression for an owner
+# destroyed on its own worker (TaskCenter::forget off the main thread) whose job callbacks still captured it. It
+# sits in sorted place before tests/src/core/TaskCenterTest.cpp, split out of it to keep that file under the
+# file-length ratchet, and it is also registered in tests/all-sources.txt.
 # 2026-10-29 (Q050-217.2, cluster MIDI workflow bindings): tests/src/core/MidiWorkflowBindingsTest.cpp and
 # tests/src/gui/MidiWorkflowBindingsGuiTest.cpp are fork-NEW test sources for the stage - a note and a CC bound
 # to a saved workflow run it through workflow.run, read back, survive a config reload and follow the library in
@@ -866,6 +870,9 @@ tests/src/core/ProjectContainerSaveTestParts1.h
 tests/src/core/ProjectContainerSaveTestParts2.h
 tests/src/core/RackMacrosTestParts1.h
 tests/src/core/RackMacrosTestParts2.h
+# cluster new-p21-53: rack.add_chain's undo removes the chain that call created, not the rack's newest.
+tests/src/core/RackAddChainUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p21-53.md
 # RecordToolsTest fixtures use an existing recovery directory and a live mixer channel.
 tests/src/core/RecordToolsTestParts1.h
 tests/src/core/RecordToolsTestParts2.h
@@ -2824,6 +2831,9 @@ tests/session_api_proof_rows.py
 tests/src/core/AuComponentTest.cpp
 tests/src/core/ControlEventHubTest.cpp
 tests/src/core/DrumRackPadsTest.cpp
+# cluster 1213: the save/open and undo half of the MIDI-out port-retention regression, split out to keep
+# ExternalMidiDeviceTest.cpp inside the 500-code-line ratchet (the assertions are unchanged).
+tests/src/core/ExternalMidiDeviceMidiOutRetentionTest.h
 tests/src/core/ExternalMidiDeviceTest.cpp
 tests/src/gui/AuHostingTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp
@@ -2844,6 +2854,9 @@ tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+# cluster new-p16-270 (2026-11): the vendored asio's synchronous asio::write and asio::write_at
+# loops stop when a peer reports zero bytes with no error, as their asynchronous twins already do.
+tests/src/core/AbletonLinkZeroProgressWriteTest.cpp
 tests/src/core/win32-iphlpapi-host/iphlpapi.h
 tests/src/core/win32-iphlpapi-host/winsock2.h
 tests/src/core/win32-iphlpapi-host/ws2tcpip.h
@@ -3050,12 +3063,16 @@ tests/src/core/LinkPhaseLockTest.cpp
 tests/src/core/LinkRealtimeProbe.h
 tests/src/core/LinkTransportEdgeTest.cpp
 tests/src/core/LinkTransportProbeTestSupport.h
+tests/src/core/LinkRevisionRangeTest.cpp
 tests/src/core/LinkedClipEditsTest.cpp
 tests/src/core/LinkedClipGroupEditsTest.cpp
 tests/src/core/LinkedModelGroupsTest.cpp
 tests/src/core/LufsMeterTest.cpp
 tests/src/core/Lv2MidiHandoffTest.cpp
 tests/src/core/Lv2StateTest.cpp
+# cluster new-p20-63: tests/src/core/Lv2WorkerResponseTest.cpp is fork-NEW - the
+# regression for an LV2 worker reply being read before its payload is written.
+tests/src/core/Lv2WorkerResponseTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
@@ -3267,6 +3284,8 @@ tests/src/core/SurroundTest.cpp
 tests/src/core/TakeGroupIdReservationTest.cpp
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TapTempoTest.cpp
+tests/src/core/TaskCenterCallbackGateTest.cpp
+tests/src/core/TaskCenterOwnerLifetimeTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp
 tests/src/core/ThreadPoolTest.cpp
@@ -3596,6 +3615,7 @@ tests/src/core/MissingDevicesRound2Test.cpp
 tests/src/plugins/MissingDevicesNoEntryModule.cpp
 tests/src/core/SessionCheckpointTest.cpp
 tests/src/core/SessionCheckpointBudgetTest.cpp
+tests/src/core/SessionCheckpointRedoTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-101.md
 tests/src/gui/LfoGraphTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-344.md
@@ -4635,3 +4655,23 @@ tests/src/core/DawProjectMixerRoleImportTest.cpp
 # captured with the edited clip instead of in a second step.
 tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p20-71.md
+# cluster new-p17-228: a new or cloned automation clip publishes its upstream latency on arrival, so it is read
+# compensated from its first block instead of from the next poll. Separate target: W3EngineTest.cpp is at the
+# file-length ratchet limit.
+tests/src/core/AutomationLatencyRefreshTest.cpp
+# cluster 5399 (2026-12): a long-lived StemJobManager kept every completed job's four stem buffers for its
+# whole life, so repeated splits grew the process with every job. The manager now retains a bounded set of
+# finished results (the newest always) and a swept job still answers its state; the bound lives in its own
+# translation unit for the file-length ratchet, with a companion regression test beside StemJobManagerTest.
+include/StemSeparation/StemResultRetention.h
+src/core/StemResultRetention.cpp
+tests/src/core/StemResultRetentionTest.cpp
+docs/qwen-fixes-2026-10/cluster-5399.md
+# cluster new-p10-197 (2026-12): huge/NaN LADSPA integer-port metadata clamped before float-to-int conversion (fork-NEW regression test).
+tests/src/plugins/LadspaControlIntBoundsTest.cpp
+# cluster new-p10-197 (2026-12): huge/NaN LADSPA integer-port metadata conversion report.
+docs/qwen-fixes-2026-10/cluster-new-p10-197.md
+# cluster new-p17-204 (2026-12): ALREADY-FIXED report for saved base64 wave fields fed to fixed-size graphs without a length check (Q050-486).
+docs/qwen-fixes-2026-10/cluster-new-p17-204.md
+# cluster new-p14-242 (2026-11): the retro audio ring published the overrun count after the frame snapshot.
+docs/qwen-fixes-2026-10/cluster-new-p14-242.md

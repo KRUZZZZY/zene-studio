@@ -215,6 +215,9 @@ private:
 	int32 mRingPos;
 	float mRing[2][kMaxLatency];
 	long mGestureSeen = 0;
+	const bool mProbeTransport = std::getenv ("VST3_TEST_INSTRUMENT_TRANSPORT_PROBE") != nullptr;
+	int64 mProjectSample = -1;
+	uint32 mTransportFlags = 0;
 };
 
 //------------------------------------------------------------------------
@@ -500,6 +503,12 @@ tresult PLUGIN_API TestInstrument::process (ProcessData& data)
 		return kResultOk;
 	}
 
+	if (data.processContext)
+	{
+		mProjectSample = data.processContext->projectTimeSamples;
+		mTransportFlags = data.processContext->state;
+	}
+
 	const int32 numSamples = data.numSamples;
 	const int32 numEvents = data.inputEvents != nullptr ? data.inputEvents->getEventCount () : 0;
 
@@ -611,7 +620,13 @@ tresult PLUGIN_API TestInstrument::setState (IBStream* state)
 
 tresult PLUGIN_API TestInstrument::getState (IBStream* state)
 {
-	return writeState (mLevel, state);
+	const auto result = writeState (mLevel, state);
+	if (result != kResultOk || !mProbeTransport) { return result; }
+
+	// Append the observation only for the transport test. The fixture's
+	// ordinary component state and editor state retain their original layout.
+	if (state->write (&mProjectSample, sizeof (mProjectSample)) != kResultOk) { return kResultFalse; }
+	return state->write (&mTransportFlags, sizeof (mTransportFlags));
 }
 
 tresult PLUGIN_API TestInstrument::setEditorState (IBStream* state)

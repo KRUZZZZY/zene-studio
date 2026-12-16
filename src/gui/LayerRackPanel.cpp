@@ -153,9 +153,15 @@ QWidget* LayerRackPanel::openLayer(int layer)
 	auto* column = new QVBoxLayout(window);
 	column->setContentsMargins(0, 0, 0, 0);
 	column->addWidget(instrument->createView(window));
-	// The window goes with the layer: removing it (here or from the socket) deletes the instrument.
+	// The window goes with the layer: removing it (here or from the socket) destroys the instrument, and that
+	// destruction is the only notice this window gets. Connect to the instrument's own aboutToBeDestroyed, which
+	// InstrumentTrack::destroyInstrument() emits BEFORE it deletes the instrument (the modulation layer retires
+	// its per-voice target from the same signal, ModulationLayerPublisher) - so the view is torn down while the
+	// instrument, and every handle it owns, are still valid. A view uses them in its own destructor:
+	// CarlaInstrumentView::~CarlaInstrumentView hands its fHandle back to the plug-in and
+	// ManageVestigeInstrumentView::~ManageVestigeInstrumentView reads and writes m_vi.
 	const QPointer<QWidget> guarded = window;
-	connect(instrument, &QObject::destroyed, window, [guarded] { delete guarded.data(); });
+	connect(instrument, &Instrument::aboutToBeDestroyed, window, [guarded] { delete guarded.data(); });
 	window->show();
 	return window;
 }

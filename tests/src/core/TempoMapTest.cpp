@@ -54,6 +54,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -62,6 +63,7 @@
 
 #include "AudioEngine.h"
 #include "Engine.h"
+#include "MusicalTime.h"
 #include "Song.h"
 #include "TempoMap.h"
 #include "TimePos.h"
@@ -393,6 +395,63 @@ private slots:
 			QCOMPARE(map.tickAtFrame(static_cast<f_cnt_t>(std::ceil(frames)), rate, kGlobalTempo()),
 				tick);
 		}
+	}
+
+	//! BUG 5409: a non-finite or past-the-end duration reached the inverse's
+	//! `static_cast<tick_t>` and its `estimate + 1`, and both are undefined
+	//! outside the tick type's range. A duration that is not a number is refused
+	//! (0, the answer the non-positive branch gives) and one past the last tick
+	//! saturates to it, so every answer is a tick and no arithmetic leaves the
+	//! range on the way there.
+	void aNonFiniteOrHugeDurationCannotOverflowTheInverse()
+	{
+		const tick_t lastTick = std::numeric_limits<tick_t>::max();
+		const TempoMap map = threeEventMap();
+		const TempoMap empty;
+
+		// NON-FINITE: no tick's elapsed time compares <= NaN, and no tick is an
+		// infinite distance away, so this is the same refusal a negative duration
+		// gets - which itself must not change.
+		QCOMPARE(map.tickAtSeconds(-1.0, kGlobalTempo()), 0);
+		QCOMPARE(map.tickAtSeconds(std::numeric_limits<double>::quiet_NaN(), kGlobalTempo()), 0);
+		QCOMPARE(map.tickAtSeconds(-std::numeric_limits<double>::infinity(), kGlobalTempo()), 0);
+		QCOMPARE(map.tickAtSeconds(std::numeric_limits<double>::infinity(), kGlobalTempo()), 0);
+		QCOMPARE(empty.tickAtSeconds(std::numeric_limits<double>::quiet_NaN(), kGlobalTempo()), 0);
+
+		// PAST THE END: the largest tick whose elapsed time is <= the duration is
+		// the last tick the type can address, not a wrapped negative one. The
+		// event map and the global-tempo (empty) map take different branches of
+		// the same closed form, and a frames count of f_cnt_t's maximum is the
+		// sibling entry point a caller really can hand 4.2e14 seconds through.
+		QCOMPARE(map.tickAtSeconds(1e12, kGlobalTempo()), lastTick);
+		QCOMPARE(empty.tickAtSeconds(1e12, kGlobalTempo()), lastTick);
+		QCOMPARE(map.tickAtFrame(std::numeric_limits<f_cnt_t>::max(), engineSampleRate(), kGlobalTempo()),
+			lastTick);
+
+		// THE TOP EXACTLY: this is the second symptom the finding names - the
+		// inverse of the last tick's own elapsed time formed `estimate + 1` at the
+		// last tick, where that addition overflows.
+		const double atLastTick = map.secondsAtTick(lastTick, kGlobalTempo());
+		QVERIFY2(atLastTick > map.secondsAtTick(768, kGlobalTempo()),
+			"the last tick is not past the map's last event");
+		QCOMPARE(map.tickAtSeconds(atLastTick, kGlobalTempo()), lastTick);
+		QCOMPARE(map.tickAtSeconds(atLastTick + 1.0, kGlobalTempo()), lastTick);
+
+		// NO COLLATERAL DAMAGE: an ordinary duration still inverts exactly, so the
+		// refusal and the saturation changed nothing inside the range.
+		QCOMPARE(map.tickAtSeconds(map.secondsAtTick(768, kGlobalTempo()), kGlobalTempo()), 768);
+		QCOMPARE(empty.tickAtSeconds(empty.secondsAtTick(1000, kGlobalTempo()), kGlobalTempo()), 1000);
+
+		// THE CALLER THAT INVERTS A TYPED TIME: now that the inverse is total, a
+		// typed time past the timeline would come back as the saturated last tick
+		// and read as a legal - enormous - length. It is refused, as a time before
+		// the origin already was; an ordinary typed time still parses.
+		tick_t length = 0;
+		QVERIFY(!musicaltime::lengthFromText(QStringLiteral("999999999s"), &length, 0,
+			musicaltime::Format::Time));
+		QVERIFY(musicaltime::lengthFromText(QStringLiteral("0:08.250"), &length, 0,
+			musicaltime::Format::Time));
+		QVERIFY(length > 0);
 	}
 
 	//! (4) The map REACHES THE TIMING PATH. `Engine::framesPerTick()` is the

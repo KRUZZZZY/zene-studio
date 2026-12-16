@@ -123,13 +123,9 @@ void selectPort(MidiPort* midi, const QString& port)
 	midi->setWritable(true);
 }
 
+//! 'enabled' false: the output stops and the port it sends to is kept, so 'enabled' true tells the gear again.
 void stopOutput(MidiPort* midi)
 {
-	const MidiPort::Map writable = midi->writablePorts();
-	for (auto it = writable.constBegin(); it != writable.constEnd(); ++it)
-	{
-		if (it.value()) { midi->subscribeWritablePort(it.key(), false); }
-	}
 	midi->setWritable(false);
 }
 
@@ -300,7 +296,8 @@ ControlResult presetRecall(const QJsonObject& args)
 	const bool portKnown = preset.port.isEmpty() || portExists(midi, preset.port);
 
 	track->addJournalCheckPoint();
-	if (preset.port.isEmpty()) { stopOutput(midi); }
+	// A preset that names no port leaves the device with no destination: clearing, not just switching off.
+	if (preset.port.isEmpty()) { midi->clearWritablePorts(); }
 	else if (portKnown) { selectPort(midi, preset.port); }
 	midi->setOutputChannel(preset.channel);
 	// forced: recalling a preset tells the gear its patch, also when the values were already what the preset holds

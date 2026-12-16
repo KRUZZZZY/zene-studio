@@ -42,7 +42,13 @@
 #include "AudioEngine.h"
 #include "BufferManager.h"
 #include "Engine.h"
+#include "Instrument.h"
+// Cluster 2268: the CC-rack regression installs an in-process instrument probe and switches the
+// track's own MIDI CC rack on, both of which are the track's private state (the same access
+// tests/src/core/InstrumentRoutingTest.cpp takes for its probe).
+#define private public
 #include "InstrumentTrack.h"
+#undef private
 #include "Midi.h"
 #include "MidiEvent.h"
 #include "MpeExpression.h"
@@ -52,6 +58,112 @@
 #include "RealtimeScope.h"
 #include "Song.h"
 #include "Track.h"
+
+namespace
+{
+
+const lmms::Plugin::Descriptor s_midiRecordingProbeDescriptor{
+	"midirecordingprobe", "MIDI recording probe", "Test probe",
+	"Zene Studio test suite", 0x0100, lmms::Plugin::Type::Instrument, nullptr, nullptr, nullptr};
+
+//! Cluster 2268: what a track handed its instrument, event by event. A CC74 the track's own MIDI
+//! CC rack sends is meant for the instrument; one an MPE controller sends on a member channel is
+//! the sounding note's timbre and never reaches it.
+class MidiRecordingProbe final : public lmms::Instrument
+{
+public:
+	explicit MidiRecordingProbe(lmms::InstrumentTrack* track) :
+		Instrument(track, &s_midiRecordingProbeDescriptor)
+	{
+	}
+
+	QString nodeName() const override { return QStringLiteral("midirecordingprobe"); }
+	void saveSettings(QDomDocument&, QDomElement&) override {}
+	void loadSettings(const QDomElement&) override {}
+	lmms::gui::PluginView* instantiateView(QWidget*) override { return nullptr; }
+
+	bool handleMidiEvent(const lmms::MidiEvent& event, const lmms::TimePos&, lmms::f_cnt_t) override
+	{
+		m_events.push_back(event);
+		return true;
+	}
+
+	const std::vector<lmms::MidiEvent>& events() const { return m_events; }
+
+protected:
+	void playNoteImpl(lmms::NotePlayHandle*, std::span<lmms::SampleFrame>) override {}
+
+private:
+	std::vector<lmms::MidiEvent> m_events;
+};
+
+//! Swaps a recording probe in for the track's own instrument for the length of one slot, so the
+//! assertions are about what the track SENT rather than what the real plugin does with it.
+class MidiRecordingProbeInstall
+{
+public:
+	explicit MidiRecordingProbeInstall(lmms::InstrumentTrack& track) :
+		m_track(track), m_original(track.m_instrument), m_probe(new MidiRecordingProbe(&track))
+	{
+		m_track.m_instrument = m_probe;
+	}
+	~MidiRecordingProbeInstall()
+	{
+		m_track.m_instrument = m_original;
+		delete m_probe;
+	}
+	MidiRecordingProbeInstall(const MidiRecordingProbeInstall&) = delete;
+	MidiRecordingProbeInstall& operator=(const MidiRecordingProbeInstall&) = delete;
+
+	const MidiRecordingProbe& probe() const { return *m_probe; }
+
+private:
+	lmms::InstrumentTrack& m_track;
+	lmms::Instrument* m_original;
+	MidiRecordingProbe* m_probe;
+};
+
+//! How many of the probe's events are a control change on @a controller.
+int controlChangeCount(const MidiRecordingProbe& probe, int controller)
+{
+	const auto& events = probe.events();
+	return static_cast<int>(std::count_if(events.begin(), events.end(),
+		[controller](const lmms::MidiEvent& event)
+		{
+			return event.type() == lmms::MidiControlChange
+				&& event.controllerNumber() == controller;
+		}));
+}
+
+//! The last control change on @a controller the probe saw, or nullptr when it saw none.
+const lmms::MidiEvent* lastControlChange(const MidiRecordingProbe& probe, int controller)
+{
+	const auto& events = probe.events();
+	for (auto it = events.rbegin(); it != events.rend(); ++it)
+	{
+		if (it->type() == lmms::MidiControlChange && it->controllerNumber() == controller)
+		{
+			return &*it;
+		}
+	}
+	return nullptr;
+}
+
+//! The value of the last control change on @a controller the probe saw, or -1 when it saw none.
+int lastControlChangeValue(const MidiRecordingProbe& probe, int controller)
+{
+	const lmms::MidiEvent* const event = lastControlChange(probe, controller);
+	return event == nullptr ? -1 : static_cast<int>(event->controllerValue());
+}
+
+//! The channel of the last control change on @a controller the probe saw, or -1 when it saw none.
+int lastControlChangeChannel(const MidiRecordingProbe& probe, int controller)
+{
+	const lmms::MidiEvent* const event = lastControlChange(probe, controller);
+	return event == nullptr ? -1 : static_cast<int>(event->channel());
+}
+
+} // namespace
 
 class MpeInputPathTest : public QObject
 {
@@ -737,6 +849,86 @@ private slots:
 		QCOMPARE( waitersSeen, 0 );
 		QVERIFY( track->playingNote( kNeverHeldKey ) == nullptr );
 		QVERIFY( track->playingNote( kReleasedKey ) == nullptr );
+
+		MpeExpression::setEnabled( false );
+		song->clearProject();
+	}
+
+	//! Cluster 2268: MPE capture belongs to the live controller. The track's own MIDI CC rack
+	//! sends its knobs as INTERNAL events (processCCEvent -> processInEvent with
+	//! MidiEvent::Source::Internal, src/tracks/InstrumentTrack.cpp:346-359) precisely so the
+	//! instrument - and the project export - receive them. On a member channel the capture took
+	//! a CC74 as the sounding note's timbre and returned before the instrument, so the rack knob
+	//! never arrived. It is captured only for external input now.
+	void internalCc74OnAMemberChannelStillReachesTheInstrument()
+	{
+		using namespace lmms;
+
+		Song* song = Engine::getSong();
+		song->clearProject();
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create( Track::Type::Instrument, song ) );
+		QVERIFY( track != nullptr );
+		// The rack sends on the port's real output channel (processCCEvent), so point that at a
+		// member channel: wire channel 1, the MPE master being 0.
+		track->midiPort()->setOutputChannel( 2 );
+		MpeExpression::setEnabled( true );
+		std::vector<SampleFrame> period( Engine::audioEngine()->framesPerPeriod(),
+			SampleFrame( 0.f, 0.f ) );
+
+		{
+			MidiRecordingProbeInstall probe( *track );
+
+			// (a) The controller's own CC74 on the member channel IS the note's timbre: captured,
+			// and not handed to the instrument. The baseline the rack blocks are measured against.
+			track->processInEvent( MidiEvent( MidiControlChange, 1, MpeTimbreController, 32 ) );
+			QCOMPARE( track->mpeExpression().current( 1 ).timbre, 32 );
+			QCOMPARE( controlChangeCount( probe.probe(), MpeTimbreController ), 0 );
+
+			// (b) The rack's own knob on the same channel. The instrument must be handed it, and
+			// the capture - the per-note timbre the controller owns - must not move.
+			track->m_midiCCEnable->setValue( true );
+			const int beforeRackKnob = controlChangeCount( probe.probe(), MpeTimbreController );
+			track->midiCCModel( MpeTimbreController )->setValue( 64 );
+			QCOMPARE( controlChangeCount( probe.probe(), MpeTimbreController ),
+				beforeRackKnob + 1 );
+			QCOMPARE( lastControlChangeValue( probe.probe(), MpeTimbreController ), 64 );
+			QCOMPARE( lastControlChangeChannel( probe.probe(), MpeTimbreController ), 1 );
+			const MidiEvent* const delivered = lastControlChange( probe.probe(), MpeTimbreController );
+			QVERIFY( delivered != nullptr );
+			QVERIFY( delivered->source() == MidiEvent::Source::Internal );
+			QCOMPARE( track->mpeExpression().current( 1 ).timbre, 32 );
+
+			// ... and a rack knob that is not the timbre controller was never captured at all.
+			track->midiCCModel( 1 )->setValue( 20 );
+			QCOMPARE( controlChangeCount( probe.probe(), 1 ), 1 );
+			QCOMPARE( lastControlChangeValue( probe.probe(), 1 ), 20 );
+
+			// (c) A note the controller holds on that channel is not re-stamped by the rack knob:
+			// it keeps the timbre the controller sent for it, before and after a render period.
+			track->processInEvent( MidiEvent( MidiNoteOn, 1, 60, 100 ) );
+			NotePlayHandle* const note = track->playingNote( 60 );
+			QVERIFY( note != nullptr );
+			QCOMPARE( note->mpeTimbre(), 32 );
+			const int whileHeld = controlChangeCount( probe.probe(), MpeTimbreController );
+			track->midiCCModel( MpeTimbreController )->setValue( 5 );
+			QCOMPARE( controlChangeCount( probe.probe(), MpeTimbreController ), whileHeld + 1 );
+			QCOMPARE( lastControlChangeValue( probe.probe(), MpeTimbreController ), 5 );
+			renderOnePeriodOf( note, period );
+			QCOMPARE( note->mpeTimbre(), 32 );
+			QCOMPARE( track->mpeExpression().current( 1 ).timbre, 32 );
+			track->processInEvent( MidiEvent( MidiNoteOff, 1, 60, 0 ) );
+
+			// (d) The master channel is not a member channel, so the rack knob there was always
+			// handed to the instrument: the fix leaves that path exactly as it was.
+			track->midiPort()->setOutputChannel( 1 );
+			const int beforeMasterKnob = controlChangeCount( probe.probe(), MpeTimbreController );
+			track->midiCCModel( MpeTimbreController )->setValue( 9 );
+			QCOMPARE( controlChangeCount( probe.probe(), MpeTimbreController ),
+				beforeMasterKnob + 1 );
+			QCOMPARE( lastControlChangeValue( probe.probe(), MpeTimbreController ), 9 );
+			QCOMPARE( lastControlChangeChannel( probe.probe(), MpeTimbreController ), 0 );
+		}
 
 		MpeExpression::setEnabled( false );
 		song->clearProject();
