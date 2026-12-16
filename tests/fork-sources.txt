@@ -4718,3 +4718,5 @@ docs/qwen-fixes-2026-10/cluster-502.md
 # the bus.create sibling), driven through the registry and unwound through ProjectJournal.
 tests/src/core/MixerAddChannelUndoTest.cpp
 docs/qwen-fixes-2026-10/cluster-5709.md
+# cluster new-p14-77 (2026-12): multi-track arrangement-record landing is one composite undo step (already fixed by new-p12-44; report + regression case in existing Undo test binary).
+docs/qwen-fixes-2026-10/cluster-new-p14-77.md
