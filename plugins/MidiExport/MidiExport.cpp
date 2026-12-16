@@ -336,7 +336,9 @@ void MidiExport::writeConductor(MTrack &mtrack, int globalTempo)
 	const auto events = interchange::exportEvents(song->tempoMap().map(), globalTempo, signature, nullptr);
 	for (const auto& event : events)
 	{
-		const uint32_t tick = uint32_t(event.tick) * interchange::SmfTicksPerLmmsTick;
+		// 64-bit for the same reason as the note ticks: a 32-bit scale wrapped a long position,
+		// and the conductor track then carried a different tempo position.
+		const uint64_t tick = uint64_t(qint64(event.tick) * interchange::SmfTicksPerLmmsTick);
 		if (event.hasTimeSignature) { mtrack.addTimeSignature(event.numerator, event.denominator, tick); }
 		if (event.hasTempo) { mtrack.addTempo(event.tempo, tick); }
 	}
@@ -349,9 +351,13 @@ void MidiExport::writeMidiClipToTrack(MTrack &mtrack, MidiNoteVector &nv)
 	for (const auto& note : nv)
 	{
 		// LMMS ticks are 1/48 beat, the file's are 1/480: exact integer scaling, no rounding.
-		constexpr uint32_t scale = interchange::SmfTicksPerLmmsTick;
-		mtrack.addNoteTicks(note.pitch, note.volume, uint32_t(note.time) * scale,
-			uint32_t(note.time + note.duration) * scale);
+		// The scale is 64-bit: a 32-bit one WRAPPED a long position (a tick past 429,496,729
+		// times ten is not representable), and the track writer then saw a different, smaller
+		// position. The writer refuses the position it cannot record instead.
+		constexpr uint64_t scale = interchange::SmfTicksPerLmmsTick;
+		const uint64_t start = uint64_t(qint64(note.time) * scale);
+		const uint64_t end = uint64_t(qint64(note.time) + note.duration) * scale;
+		mtrack.addNoteTicks(note.pitch, note.volume, start, end);
 	}
 }
 

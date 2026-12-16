@@ -1463,6 +1463,10 @@ src/core/ControlPathRulesTest.cpp
 	# have to state another metre. Its own executable: the writer cases check exact bytes and
 	# the export cases drive project.export_midi, and MidiExportTest.cpp is at the file cap.
 	src/core/MidiExportTimeSignatureTest.cpp
+	# Cluster new-p9-274: long MIDI delta times and positions are refused by the export writer,
+	# not written as five-byte VLQs or wrapped through a 32-bit tick scale. Its own executable:
+	# MidiExportTest.cpp is at the file cap.
+	src/core/MidiExportRangeTest.cpp
 	# DAWproject import / export (feature row 37): the round trip that compares
 	# the MODEL - tracks, clips, notes, mixer channels, tempo map - rather than
 	# the file or its hash. A separate executable so the file stays inside the
@@ -3706,6 +3710,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "W3EngineTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTimeSignatureTest"
+		OR LMMS_TEST_NAME STREQUAL "MidiExportRangeTest"
 		# 0.5.0 wave 2: layers and parts load a real instrument; the reference project copies a real effect.
 		OR LMMS_TEST_NAME STREQUAL "InstrumentLayersCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "InstrumentLayerZonePublishTest"
@@ -4013,7 +4018,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 
 	# Q050-020: the MIDI export test loads the midiexport module through the plug-in factory.
 	# Cluster new-p15-124: its time-signature half drives project.export_midi the same way.
-	if(LMMS_TEST_NAME STREQUAL "MidiExportTest" OR LMMS_TEST_NAME STREQUAL "MidiExportTimeSignatureTest")
+	if(LMMS_TEST_NAME STREQUAL "MidiExportTest" OR LMMS_TEST_NAME STREQUAL "MidiExportTimeSignatureTest"
+		OR LMMS_TEST_NAME STREQUAL "MidiExportRangeTest")
 		add_dependencies(${LMMS_TEST_NAME} midiexport)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
