@@ -46,6 +46,7 @@ constexpr int QuietPollMicroseconds = 200;
 #ifdef LMMS_TESTING
 std::atomic<int> nextQuietWaitResultForTesting{-1};
 std::atomic<MasterLoudnessFeedHook> feedHookForTesting{nullptr};
+std::atomic<MasterLoudnessSnapshotHook> snapshotHookForTesting{nullptr};
 #endif
 
 } // namespace
@@ -59,6 +60,11 @@ void setMasterLoudnessTapNextQuietWaitResultForTesting(bool quiet) noexcept
 void setMasterLoudnessTapFeedHookForTesting(MasterLoudnessFeedHook hook) noexcept
 {
 	feedHookForTesting.store(hook, std::memory_order_relaxed);
+}
+
+void setMasterLoudnessTapSnapshotHookForTesting(MasterLoudnessSnapshotHook hook) noexcept
+{
+	snapshotHookForTesting.store(hook, std::memory_order_relaxed);
 }
 #endif
 
@@ -114,6 +120,10 @@ bool MasterLoudnessTap::reset() noexcept
 //! only two, and both wait first).
 void MasterLoudnessTap::clearMeasurement() noexcept
 {
+	// Seqlock: odd while the fields below are being replaced, even again after.
+	// A snapshot that starts or ends inside this batch retries instead of mixing
+	// the reset counters with the loudness of the measurement being dropped.
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 	m_meter.reset();
 	m_publishedSubBlocks = 0;
 	m_shortTermMax = LufsMeter::MinusInfinity;
@@ -127,6 +137,7 @@ void MasterLoudnessTap::clearMeasurement() noexcept
 	m_loudnessRangeLu.store(LufsMeter::MinusInfinity, std::memory_order_relaxed);
 	m_peakToLoudnessRatioDb.store(LufsMeter::MinusInfinity, std::memory_order_relaxed);
 	m_samplePeak.store(0.f, std::memory_order_relaxed);
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 }
 
 void MasterLoudnessTap::feed(const SampleFrame* frames, f_cnt_t frameCount) noexcept
@@ -172,9 +183,15 @@ void MasterLoudnessTap::feed(const SampleFrame* frames, f_cnt_t frameCount) noex
 	// nothing. There is no copy of the audio anywhere in this path.
 	m_meter.processBlock(frames, frameCount);
 
+	// Seqlock batch: the counters and publish()'s stores below are one snapshot
+	// generation. Two seq_cst increments, nothing else - no allocation, lock,
+	// wait or log, so feed() stays realtime-safe; the reader that finds the
+	// sequence odd (or changed across its read) is on a control thread and retries.
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 	m_blocksFed.fetch_add(1, std::memory_order_relaxed);
 	m_framesFed.fetch_add(frameCount, std::memory_order_relaxed);
 	publish();
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 
 	m_writing.store(false, std::memory_order_release);
 	m_inFlight.fetch_sub(1, std::memory_order_release);
@@ -242,21 +259,42 @@ bool MasterLoudnessTap::waitForQuiet() noexcept
 
 MasterLoudnessTap::Snapshot MasterLoudnessTap::snapshot() const noexcept
 {
-	Snapshot out;
-	out.enabled = m_enabled.load(std::memory_order_acquire);
-	out.sampleRate = m_meter.sampleRate();
-	out.channels = m_meter.channelCount();
-	out.blocksFed = m_blocksFed.load(std::memory_order_relaxed);
-	out.framesFed = m_framesFed.load(std::memory_order_relaxed);
-	out.integratedLufs = m_integratedLufs.load(std::memory_order_relaxed);
-	out.momentaryLufs = m_momentaryLufs.load(std::memory_order_relaxed);
-	out.shortTermLufs = m_shortTermLufs.load(std::memory_order_relaxed);
-	out.shortTermMaxLufs = m_shortTermMaxLufs.load(std::memory_order_relaxed);
-	out.truePeakDbtp = m_truePeakDbtp.load(std::memory_order_relaxed);
-	out.loudnessRangeLu = m_loudnessRangeLu.load(std::memory_order_relaxed);
-	out.peakToLoudnessRatioDb = m_peakToLoudnessRatioDb.load(std::memory_order_relaxed);
-	out.samplePeak = m_samplePeak.load(std::memory_order_relaxed);
-	return out;
+	// Seqlock read: accept the fields only if no publish/clear batch was in flight
+	// at the start (odd sequence) or landed during the read (changed sequence).
+	// A batch is a few stores on another thread, so a retry is immediate; yield
+	// while a writer is mid-batch rather than busy-spinning against it. The
+	// seq_cst fences keep the field loads between the two sequence loads.
+	for (;;)
+	{
+		const std::uint64_t sequence = m_publishSequence.load(std::memory_order_seq_cst);
+		if ((sequence & 1u) != 0)
+		{
+			std::this_thread::yield();
+			continue;
+		}
+		std::atomic_thread_fence(std::memory_order_seq_cst);
+
+		Snapshot out;
+		out.enabled = m_enabled.load(std::memory_order_acquire);
+		out.sampleRate = m_meter.sampleRate();
+		out.channels = m_meter.channelCount();
+		out.blocksFed = m_blocksFed.load(std::memory_order_relaxed);
+		out.framesFed = m_framesFed.load(std::memory_order_relaxed);
+#ifdef LMMS_TESTING
+		if (MasterLoudnessSnapshotHook hook = snapshotHookForTesting.load(std::memory_order_relaxed)) { hook(); }
+#endif
+		out.integratedLufs = m_integratedLufs.load(std::memory_order_relaxed);
+		out.momentaryLufs = m_momentaryLufs.load(std::memory_order_relaxed);
+		out.shortTermLufs = m_shortTermLufs.load(std::memory_order_relaxed);
+		out.shortTermMaxLufs = m_shortTermMaxLufs.load(std::memory_order_relaxed);
+		out.truePeakDbtp = m_truePeakDbtp.load(std::memory_order_relaxed);
+		out.loudnessRangeLu = m_loudnessRangeLu.load(std::memory_order_relaxed);
+		out.peakToLoudnessRatioDb = m_peakToLoudnessRatioDb.load(std::memory_order_relaxed);
+		out.samplePeak = m_samplePeak.load(std::memory_order_relaxed);
+
+		std::atomic_thread_fence(std::memory_order_seq_cst);
+		if (m_publishSequence.load(std::memory_order_seq_cst) == sequence) { return out; }
+	}
 }
 
 } // namespace lmms
