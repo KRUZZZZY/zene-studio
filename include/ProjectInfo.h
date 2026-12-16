@@ -57,7 +57,8 @@ public:
 	//! Set (or with an empty value, clear) one field; false for a name that is not a field.
 	bool setField(const QString& name, const QString& value);
 	const QHash<QString, QString>& fields() const { return m_fields; }
-	void setFields(const QHash<QString, QString>& fields) { m_fields = fields; }
+	//! Replace all fields through setField(): unknown names are dropped, empty values clear, oversized truncated.
+	void setFields(const QHash<QString, QString>& fields);
 
 	QString documentType() const { return m_type; }
 	//! False (and unchanged) for a name that is not a document type.

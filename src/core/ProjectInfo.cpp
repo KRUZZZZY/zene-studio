@@ -87,6 +87,16 @@ bool ProjectInfo::setField(const QString& name, const QString& value)
 	return true;
 }
 
+void ProjectInfo::setFields(const QHash<QString, QString>& fields)
+{
+	// Replace the fields only (never the document type, as clear() would): routing every
+	// entry through setField() drops unknown names, clears empty values and truncates
+	// oversized ones, so a bulk set cannot persist state save() would silently lose.
+	const auto input = fields; // The argument may alias m_fields via fields().
+	m_fields.clear();
+	for (auto it = input.constBegin(); it != input.constEnd(); ++it) { setField(it.key(), it.value()); }
+}
+
 bool ProjectInfo::setDocumentType(const QString& type)
 {
 	if (!documentTypes().contains(type)) { return false; }
