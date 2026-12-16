@@ -836,6 +836,7 @@ src/core/TakeLaneLookup.cpp
 src/wasm/WasmSandboxInternals.h
 src/wasm/WasmSandboxModules.cpp
 tests/src/core/ArrangeToolsTestParts1.h
+tests/src/core/ArrangeToolsTestParts2.h
 tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
 tests/src/core/CompSlipNonFiniteScaleTest.cpp
@@ -863,6 +864,7 @@ tests/src/core/DspLoadProbeTest.cpp
 tests/src/core/HardwareIoTestParts1.h
 tests/src/core/HardwareIoTestParts2.h
 tests/src/core/HardwareIoTestParts3.h
+tests/src/core/HardwareIoTestRouting.h
 tests/src/core/InstrumentRoutingTestParts1.h
 tests/src/core/InstrumentRoutingTestParts2.h
 tests/src/core/LinkAudioStreamTestParts1.h
@@ -2928,6 +2930,7 @@ tests/src/core/BounceInPlaceTest.cpp
 tests/src/core/BounceOutputsTest.cpp
 tests/src/core/BounceMixerDependencyTest.cpp
 tests/src/core/BrowserCatalogQueryTest.cpp
+tests/src/core/BrowserCatalogQueryTestParts.h
 tests/src/core/BrowserTempoKeyTest.cpp
 tests/src/core/AutomationThinTest.cpp
 tests/src/core/BandLimitedWaveTest.cpp
@@ -3225,6 +3228,7 @@ tests/src/core/RecordRouteSourceTest.cpp
 tests/src/core/RecordToolsNoEngineTest.cpp
 tests/src/core/RecordToolsTest.cpp
 tests/src/core/RecordingPassTest.cpp
+tests/src/core/RecordingPassTestParts.h
 # cluster new-p16-96: a lost learned note-off must not stick the next Gate press (BUG 10);
 # the companion split of RecordingPassTest.cpp at the file-length gate.
 tests/src/core/RecordingPassGateReleaseTest.cpp
@@ -3569,6 +3573,7 @@ tests/src/gui/AgentSurfaceReportTest.cpp
 tests/src/gui/ProjectContainerSaveAsGuiTest.cpp
 tests/src/gui/ShortcutsCommandsTest.cpp
 tests/src/gui/MainWindowTest.cpp
+tests/src/gui/MainWindowTestParts.h
 tests/src/gui/MasteringReleaseGuiTest.cpp
 tests/src/gui/MasteringChoicesGuiTest.cpp
 tests/src/gui/LivecodePanelTest.cpp

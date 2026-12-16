@@ -2894,6 +2894,7 @@ tests/src/core/AppearanceStartupTest.cpp
 tests/src/core/ArmedTrackRecordClipTest.cpp
 tests/src/core/ArrangeToolsTest.cpp
 tests/src/core/ArrangeToolsTestParts1.h
+tests/src/core/ArrangeToolsTestParts2.h
 tests/src/core/ArrangementModesTest.cpp
 tests/src/core/ArrangingCatchUpTest.cpp
 tests/src/core/ArrangingSpacerReferenceTest.cpp
@@ -2964,6 +2965,7 @@ tests/src/core/BounceInPlaceTest.cpp
 tests/src/core/BounceMixerDependencyTest.cpp
 tests/src/core/BounceOutputsTest.cpp
 tests/src/core/BrowserCatalogQueryTest.cpp
+tests/src/core/BrowserCatalogQueryTestParts.h
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
@@ -3151,6 +3153,7 @@ tests/src/core/HardwareIoTest.cpp
 tests/src/core/HardwareIoTestParts1.h
 tests/src/core/HardwareIoTestParts2.h
 tests/src/core/HardwareIoTestParts3.h
+tests/src/core/HardwareIoTestRouting.h
 tests/src/core/HardwareOutputBusTest.cpp
 tests/src/core/HybridTrackInstrumentRoleTest.cpp
 tests/src/core/HybridTrackRoundTripTest.cpp
@@ -3398,6 +3401,7 @@ tests/src/core/RecordingInputPathTest.cpp
 tests/src/core/RecordingLatencyTest.cpp
 tests/src/core/RecordingPassGateReleaseTest.cpp
 tests/src/core/RecordingPassTest.cpp
+tests/src/core/RecordingPassTestParts.h
 tests/src/core/RecordingRealtimeTest.cpp
 tests/src/core/RelativePathsTest.cpp
 tests/src/core/RemoteFeedbackRangeTest.cpp
@@ -3717,6 +3721,7 @@ tests/src/gui/Lv2ViewBaseLifetimeTest.cpp
 tests/src/gui/MainWindowGeometryTest.cpp
 tests/src/gui/MainWindowScreenFitTest.cpp
 tests/src/gui/MainWindowTest.cpp
+tests/src/gui/MainWindowTestParts.h
 tests/src/gui/MasteringChoicesGuiTest.cpp
 tests/src/gui/MasteringReleaseGuiTest.cpp
 tests/src/gui/MenuRefusalNoticeTest.cpp

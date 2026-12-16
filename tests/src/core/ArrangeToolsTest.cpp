@@ -258,6 +258,7 @@ private:
 };
 
 #include "ArrangeToolsTestParts1.h"
+#include "ArrangeToolsTestParts2.h"
 
 QTEST_MAIN(ArrangeToolsTest)
 #include "ArrangeToolsTest.moc"
