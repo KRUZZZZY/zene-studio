@@ -29,6 +29,7 @@
 #include <QScopeGuard>
 #include <QStringList>
 
+#include <algorithm>
 #include <atomic>
 #include <future>
 #include <thread>
@@ -52,7 +53,29 @@ namespace
 
 QString qstr(const char* text) { return QString::fromUtf8(text); }
 
+//! True when this build lists a loadable amplifier module, the device the
+//! registration-handoff cases below drive.
+bool amplifierLoadable()
+{
+	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
+	for (const ControlDeviceEntry& entry : catalogue)
+	{
+		if (entry.name == QStringLiteral("amplifier") && entry.loadable) { return true; }
+	}
+	return false;
+}
+
 } // namespace
+
+//! attachRecordedDevice() is defined in ControlStructuralSupport.cpp (in
+//! lmms::control) without a header declaration: it is the second half of
+//! recreateEffectFromState(), exercised here directly so a model can be
+//! registered before the attach starts. Tests link the lmmsobjs objects
+//! directly, so this declaration links the definition as written.
+namespace lmms::control
+{
+bool attachRecordedDevice(EffectChain* chain, Effect* effect, int index);
+} // namespace lmms::control
 
 class ScriptDawModelRegistrationTest : public QObject
 {
@@ -212,6 +235,81 @@ private slots:
 		ScriptEngine::instance()->takeLogMessages();
 	}
 
+	/*! When an attach fails part-way, only the models THIS attach registered
+	 *  may be unregistered: a model that was already registered before the
+	 *  attach started keeps its registration. The failure is injected
+	 *  deterministically: the attach thread's first registration attempt is
+	 *  signalled before it blocks on the change lock held by the holder
+	 *  thread (its failure check has already passed), and the holder turns
+	 *  the failure seam on while that attempt is blocked, so the NEXT model
+	 *  is the one that fails. */
+	void attachFailureKeepsModelsRegisteredBeforeTheAttach()
+	{
+		QVERIFY(amplifierLoadable());
+		Mixer* mixer = Engine::mixer();
+		const int index = mixer->createChannel();
+		EffectChain* chain = &mixer->mixerChannel(index)->m_fxChain;
+		Effect* original = Effect::instantiate(QStringLiteral("amplifier"), chain, nullptr);
+		QVERIFY(original != nullptr);
+		{
+			const auto changes = Engine::audioEngine()->requestChangesGuard();
+			chain->appendEffect(original);
+		}
+		const QString xml = controlEffectStateXml(original);
+		QVERIFY(!xml.isEmpty());
+
+		Effect* detached = control::instantiateRecordedDevice(chain, xml);
+		QVERIFY(detached != nullptr);
+		const QList<AutomatableModel*> models = detached->findChildren<AutomatableModel*>(
+			QString(), Qt::FindChildrenRecursively);
+		QVERIFY(models.size() >= 2);
+		AutomatableModel* preRegistered = models.at(0);
+		AutomatableModel* registeredByAttach = models.at(1);
+
+		AudioEngine* audioEngine = Engine::audioEngine();
+		QVERIFY(audioEngine->registerAutomatableModel(preRegistered));
+		QVERIFY(preRegistered->isRegisteredWithAudioEngine());
+		QVERIFY(!registeredByAttach->isRegisteredWithAudioEngine());
+
+		control::clearStructuralRestoreFailure();
+		std::atomic<int> attachAttempt{0};
+		std::promise<void> lockHeld;
+		std::thread holder([&] {
+			audioEngine->requestChangeInModel();
+			lockHeld.set_value();
+			while (attachAttempt.load(std::memory_order_acquire) == 0)
+			{
+				std::this_thread::yield();
+			}
+			audioEngine->setAutomatableModelRegistrationFailureForTest(true);
+			audioEngine->doneChangeInModel();
+		});
+		lockHeld.get_future().wait();
+		audioEngine->setAutomatableModelRegistrationAttemptStateForTest(&attachAttempt);
+		bool attached = true;
+		std::thread attachThread([&] {
+			attached = control::attachRecordedDevice(chain, detached, 1);
+		});
+		holder.join();
+		attachThread.join();
+		audioEngine->setAutomatableModelRegistrationAttemptStateForTest(nullptr);
+		audioEngine->setAutomatableModelRegistrationFailureForTest(false);
+
+		// Recorded before the failed device's deleteLater() is flushed.
+		const bool preRegisteredKept = preRegistered->isRegisteredWithAudioEngine();
+		const bool attachRegistrationCleaned = !registeredByAttach->isRegisteredWithAudioEngine();
+		const auto& attachedEffects = chain->effects();
+		const bool notAttached = std::find(attachedEffects.begin(), attachedEffects.end(), detached) == attachedEffects.end();
+		QCoreApplication::processEvents();
+
+		QVERIFY(!attached);
+		QCOMPARE(preRegisteredKept, true);
+		QVERIFY(attachRegistrationCleaned);
+		QVERIFY(notAttached);
+
+		mixer->deleteChannel(index);
+		ScriptEngine::instance()->takeLogMessages();
+	}
 
 };
 

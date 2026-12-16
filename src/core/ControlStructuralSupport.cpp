@@ -512,6 +512,7 @@ bool attachRecordedDevice(EffectChain* chain, Effect* effect, int index)
 	// device joins a chain from here on.
 	const QList<AutomatableModel*> models = effect->findChildren<AutomatableModel*>(
 		QString(), Qt::FindChildrenRecursively);
+	QList<AutomatableModel*> registeredByThisAttach;
 	for (AutomatableModel* model : models)
 	{
 		if (!model->isRegisteredWithAudioEngine())
@@ -519,13 +520,12 @@ bool attachRecordedDevice(EffectChain* chain, Effect* effect, int index)
 			if (!Engine::audioEngine()->registerAutomatableModel(model))
 			{
 				// A later model may fail after earlier ones were published. Remove
-				// every published model before discarding the unattached device.
-				for (AutomatableModel* registeredModel : models)
+				// only the models THIS attach published before discarding the
+				// unattached device: a model that was already registered when
+				// the attach started (skipped above) keeps its registration.
+				for (AutomatableModel* registeredModel : registeredByThisAttach)
 				{
-					if (registeredModel->isRegisteredWithAudioEngine())
-					{
-						Engine::audioEngine()->unregisterAutomatableModel(registeredModel);
-					}
+					Engine::audioEngine()->unregisterAutomatableModel(registeredModel);
 				}
 				effect->deleteLater();
 				restoreFailed(ControlErrorKind::Refused,
@@ -533,6 +533,7 @@ bool attachRecordedDevice(EffectChain* chain, Effect* effect, int index)
 						"so the structural restore was not applied"));
 				return false;
 			}
+			registeredByThisAttach.append(model);
 		}
 	}
 	// The only change to the chain, and the only part that needs the audio change
