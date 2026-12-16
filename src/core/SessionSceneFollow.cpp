@@ -258,11 +258,26 @@ const FollowPlan* SessionScheduler::dueScenePlan( const SessionClockContext& ctx
 }
 
 
+namespace
+{
+
+//! Playing, or stop scheduled but not yet fired: the clip still sounds.
+bool slotStillSounds( SlotPhase phase ) noexcept
+{
+	return phase == SlotPhase::Playing || phase == SlotPhase::StopPending;
+}
+
+} // namespace
+
+
 bool SessionScheduler::rowPlaying( int scene ) const noexcept
 {
+	// StopPending still sounds the row - its stop has not fired yet (the same
+	// active reading trackIsSessionActive() publishes) - so a row of only
+	// stop-pending columns is still a row left playing, not an abandoned one.
 	for( const auto& slot : m_active )
 	{
-		if( slot.track >= 0 && slot.scene == scene && slot.state.phase == SlotPhase::Playing ) { return true; }
+		if( slot.track >= 0 && slot.scene == scene && slotStillSounds( slot.state.phase ) ) { return true; }
 	}
 	return false;
 }
@@ -308,7 +323,11 @@ bool SessionScheduler::applySceneFireToSlot( ActiveSlot& slot, const FollowFire&
 	else
 	{
 		// PlayAgain: the same playback continues, so Arrangement Record records
-		// nothing (the cells' Restart rule, SessionFollow.cpp).
+		// nothing (the cells' Restart rule, SessionFollow.cpp). A stop-pending
+		// column's scheduled stop is cancelled by the restart: back to Playing
+		// with no pending transition left to fire underneath it.
+		slot.state.phase = SlotPhase::Playing;
+		slot.state.pendingTick = 0;
 		++slot.state.startCount;
 	}
 	slot.state.startedTick = firedAt;
@@ -325,7 +344,9 @@ void SessionScheduler::applySceneFire( const FollowFire& fire, tick_t firedAt,
 	const int row = m_activeScene;
 	for( auto& slot : m_active )
 	{
-		if( slot.track < 0 || slot.scene != row || slot.state.phase != SlotPhase::Playing ) { continue; }
+		// StopPending columns still sound the row, so the fire moves them with
+		// the rest rather than leaving the row split across two scenes.
+		if( slot.track < 0 || slot.scene != row || !slotStillSounds( slot.state.phase ) ) { continue; }
 		if( !applySceneFireToSlot( slot, fire, firedAt ) ) { continue; }
 		m_launches.fetch_add( 1, std::memory_order_relaxed );
 		publishStart( firedAt, ctx.positionTicks );
