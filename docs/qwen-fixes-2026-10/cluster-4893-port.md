@@ -130,7 +130,23 @@ update; transaction `command=record.journal_update`, `inverse.op=control.undo`) 
    PASS (`gates-1.log`, EXIT=0), including complexity and file-length with no new item.
 8. **Reported inverse is executable.** `transactionPayload(..., "control.undo", ...)` at
    `src/core/ControlCommandsRecording.cpp:292`; test asserts `inverse.op == control.undo` at
-   `tests/src/core/JournalBeginGuardTest.cpp:436-438`.
+   `tests/src/core/JournalBeginGuardTest.cpp:436-438`. (Verdict is FIXED, not ALREADY-FIXED or
+   FALSE-POSITIVE; the REAL evidence is above.)
+9. **Sibling commands in changed command files.** `src/core/ControlCommandsRecording.cpp` holds
+   only the `record.journal_begin` / `record.journal_update` / `record.journal_finish` handlers;
+   `journal_begin` (:91-221) and `journal_finish` (:304-331) were not changed, and only
+   `journal_update` (:237-299) changes its inverse mechanism. The `browser.*` commands
+   (`browser.browse`, `browser.categories`, `browser.category.clear`, `browser.category.set`,
+   `browser.collection_remove`, `browser.collection_run`, `browser.collection_save`,
+   `browser.collections`, `browser.history`, `browser.history_go`, `browser.index_query`,
+   `browser.index_status`, `browser.load`, `browser.peaks`, `browser.peaks_start`) live in
+   separate browser command files not touched here; in
+   `tools/mcp-zene-control/zene_control/commands_snapshot.json` only the `record.journal_update`
+   description line (:26649) changed, and `ControlCommandsSnapshot` passed (`test-5-family.log`,
+   EXIT=0), proving the command id surface is unchanged.
+10. **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+    /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-4893-port 4893-port`
+    returned `RESULT: PASS - submit`, EXIT=0 (`logs/submit-check-1.log`).
 
 ## Other findings
 
