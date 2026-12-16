@@ -215,6 +215,22 @@ MidiAlsaSeq::MidiAlsaSeq() :
 	if( pipe( m_pipe ) == -1 )
 	{
 		qCritical( "MidiAlsaSeq: pipe failed: %s", strerror( errno ) );
+		// No worker will ever run, so release everything acquired above, like
+		// the other partial-startup failures: stop the port-list timer and the
+		// tempo connection before they can touch the closed handle, then
+		// stop/free the started queue and close the sequencer. The factory
+		// already drops a client that is not running.
+		m_pipe[0] = m_pipe[1] = -1;
+		m_portListUpdateTimer.stop();
+		disconnect( Engine::getSong(), SIGNAL(tempoChanged(lmms::bpm_t)),
+				this, SLOT(changeQueueTempo(lmms::bpm_t)) );
+		snd_seq_stop_queue( m_seqHandle, m_queueID, nullptr );
+		snd_seq_free_queue( m_seqHandle, m_queueID );
+		snd_seq_close( m_seqHandle );
+		m_queueID = -1;
+		m_seqHandle = nullptr;
+		m_readablePorts.clear();
+		m_writablePorts.clear();
 		return;
 	}
 	// Cluster 5129: the write end is written from the audio path (processOutEvent), so it must never block.
@@ -232,7 +248,7 @@ MidiAlsaSeq::MidiAlsaSeq(PipeOnlyForTesting) :
 	m_quit(false),
 	m_portListUpdateTimer(this)
 {
-	if (pipe(m_pipe) == -1) { return; }
+	if (pipe(m_pipe) == -1) { m_pipe[0] = m_pipe[1] = -1; return; }
 	for (const int fd : m_pipe)
 	{
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
@@ -458,14 +474,26 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command, Sc
 	// methods of MIDI-port - it's a mess...
 	auto p = const_cast<MidiPort*>(port);
 
-	int sourcePort = -1;
-	{
-		QMutexLocker locker( &m_seqMutex );
-		const auto it = m_portIDs.constFind( p );
-		if( it == m_portIDs.cend() ) { return; }
-		sourcePort = it.value()[1] != -1 ? it.value()[1] : it.value()[0];
-	}
+	// new-p15-114: the mutex is held from this lookup through
+	// snd_seq_event_output below. removePort() and applyPortMode() delete
+	// the ALSA port under the same mutex, so with the lock dropped in
+	// between a removal could free (and ALSA reuse) the id this event is
+	// then submitted from - losing the event to a dead port, or sending
+	// it from another port altogether. Holding it here serializes the
+	// submission against the deletion: the event leaves from the live
+	// port, or the port is already gone and the event is dropped above.
+	QMutexLocker locker( &m_seqMutex );
+	const auto it = m_portIDs.constFind( p );
+	if( it == m_portIDs.cend() ) { return; }
+	const int sourcePort = it.value()[1] != -1 ? it.value()[1] : it.value()[0];
 	if( sourcePort < 0 ) { return; }
+
+#ifdef LMMS_TESTING
+	if( m_afterPortLookupHookForTesting != nullptr )
+	{
+		m_afterPortLookupHookForTesting();
+	}
+#endif
 
 	snd_seq_event_t ev;
 	snd_seq_ev_clear( &ev );
@@ -588,7 +616,7 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command, Sc
 			return;
 	}
 
-	QMutexLocker locker( &m_seqMutex );
+	// The mutex taken at the lookup above is still held: see there.
 	if( int err = snd_seq_event_output( m_seqHandle, &ev ); err < 0 )
 	{
 		qCritical( "MidiAlsaSeq: cannot queue outbound MIDI event: %s", snd_strerror( err ) );
@@ -760,6 +788,9 @@ QString MidiAlsaSeq::sourcePortName( const MidiEvent & _event ) const
 	if( _event.sourcePort() )
 	{
 		const auto addr = static_cast<const snd_seq_addr_t*>(_event.sourcePort());
+		// cluster new-p18-53: the lookup uses the shared handle, which every other
+		// user serializes on m_seqMutex; the const method locks the mutable mutex.
+		QMutexLocker locker( &m_seqMutex );
 		return portName( m_seqHandle, addr );
 	}
 	return MidiClient::sourcePortName( _event );
@@ -869,7 +900,10 @@ void MidiAlsaSeq::subscribeWritablePort( MidiPort * _port,
  *  reader thread, the one thread that may call this - does, which is what makes
  *  an unguarded cache correct here. A cached name therefore survives a device
  *  being renumbered while Zene runs: the follower's lock then drops on its own
- *  after lock_timeout_ms, which is stated in docs/KNOWN-LIMITATIONS.md. */
+ *  after lock_timeout_ms, which is stated in docs/KNOWN-LIMITATIONS.md.
+ *  The caller holds m_seqMutex around the call (cluster new-p18-53): resolving a
+ *  name queries the shared handle, which the port-list timer and the port
+ *  management methods use under that mutex. */
 static QString clockSenderName( snd_seq_t * seq, const snd_seq_addr_t & addr )
 {
 	static thread_local bool resolved = false;
@@ -919,11 +953,17 @@ static quint32 sequencerClockValue( const snd_seq_event_t* ev, MidiClockMessage 
 void MidiAlsaSeq::run()
 {
 	// watch the pipe and sequencer input events
-	int pollfd_count = snd_seq_poll_descriptors_count( m_seqHandle,
-								POLLIN );
-	auto pollfd_set = new struct pollfd[pollfd_count + 1];
-	snd_seq_poll_descriptors( m_seqHandle, pollfd_set + 1, pollfd_count,
-								POLLIN );
+	// cluster new-p18-53: these queries use the shared handle too, so they take
+	// the same mutex as every other handle user (the port-list timer can be due
+	// while this thread is starting).
+	int pollfd_count;
+	struct pollfd * pollfd_set = nullptr;
+	{
+		QMutexLocker locker( &m_seqMutex );
+		pollfd_count = snd_seq_poll_descriptors_count( m_seqHandle, POLLIN );
+		pollfd_set = new struct pollfd[pollfd_count + 1];
+		snd_seq_poll_descriptors( m_seqHandle, pollfd_set + 1, pollfd_count, POLLIN );
+	}
 	pollfd_set[0].fd = m_pipe[0];
 	pollfd_set[0].events = POLLIN;
 	++pollfd_count;
@@ -1015,9 +1055,18 @@ void MidiAlsaSeq::run()
 				const MidiClockMessage clockMessage = sequencerClockMessage( ev );
 				if( clockMessage != MidiClockMessage::None )
 				{
+					// cluster new-p18-53: resolving the sender queries the shared
+					// handle, so it runs under m_seqMutex like the port-list timer
+					// and port management. The lock is released before the dispatch:
+					// dispatch may re-enter port management (see the batch comment).
+					QString senderName;
+					{
+						QMutexLocker locker( &m_seqMutex );
+						senderName = clockSenderName( m_seqHandle, ev->source );
+					}
 					MidiClock::instance()->handleInputMessage( clockMessage,
 						sequencerClockValue( ev, clockMessage ), MidiClock::nowNs(),
-						clockSenderName( m_seqHandle, ev->source ) );
+						senderName );
 					continue;
 				}
 			}
@@ -1046,14 +1095,17 @@ void MidiAlsaSeq::run()
 			// every received event is recorded once, here - above the destination-port
 			// lookup's `continue` below and above the event-type switch - so an event
 			// addressed to a port this client does not know is captured too. The
-			// sequencer's own time stamp is the tick and the resolved source address is
-			// the source port. While nothing is armed this costs one relaxed atomic
-			// load per event: the guard is outside, so the mapping below is not even
-			// evaluated.
+			// sequencer's own time stamp is the tick, and the source is the sender's
+			// whole (client, port) address: ports are numbered per client, so the port
+			// alone named several sources (cluster new-p14-243). While nothing is armed
+			// this costs one relaxed atomic load per event: the guard is outside, so the
+			// mapping below is not even evaluated.
 			if( m_retroCapture.isArmed() )
 			{
 				m_retroCapture.capture( retroCaptureEvent( ev, source ),
-						ev->time.tick, ev->source.port );
+						ev->time.tick, RetroMidiSource{ RetroMidiBackend::AlsaSequencer,
+								static_cast<std::uint16_t>( ev->source.client ),
+								static_cast<std::uint16_t>( ev->source.port ) } );
 			}
 
 			if( dest == nullptr )

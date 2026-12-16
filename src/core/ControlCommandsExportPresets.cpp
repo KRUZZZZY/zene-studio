@@ -106,6 +106,23 @@ QJsonObject activeSettingsJson()
 	return out;
 }
 
+/*! Whether \a requested - a store key, empty for the render path's own defaults -
+ *  already IS the selection in force: the same key AND the same settings.
+ *
+ *  The KEY is compared as well as the values, because two stored presets may name
+ *  identical settings and applying the other one still moves `applied_preset` (the
+ *  name the export dialog's picker shows). The values are the three scalars PLUS
+ *  the format and the channel mode, because those are what the dialog puts back on
+ *  an apply: a preset that only moved the channel mode is still an edit.
+ */
+bool sameSelection(const QString& activeName, const ControlExportPreset& active,
+	const QString& requested, const ControlExportPreset& preset)
+{
+	return activeName == requested && active.sampleRate == preset.sampleRate
+		&& active.bitDepth == preset.bitDepth && active.stereoMode == preset.stereoMode
+		&& active.format == preset.format && active.channels == preset.channels;
+}
+
 /*! The recorded inverse of a store write: a document this command created is
  *  REMOVED, one it replaced gets its previous bytes back; the redo half re-writes
  *  what this command wrote (the chain-preset store's rule).
@@ -373,39 +390,54 @@ void registerExportPresetApply(ControlRegistry& registry)
 			ControlExportPresetSettings::setActive(preset);
 		}
 
+		// An apply of the selection ALREADY in force is not an edit: nothing the
+		// render path or the export dialog reads has moved. It records no undo
+		// step and describes no transaction, the rule the store already follows
+		// for chain.rename onto the current name (cluster new-p17-8). The step it
+		// used to record was a no-op on the stack: the caller's next control.undo
+		// spent itself restoring the selection it already had, so the REAL apply
+		// below it needed a second one.
+		const bool changed = !sameSelection(previous, before, requested, preset);
+
 		// The inverse is a recorded undo STEP, the mechanism export.set_dither
 		// uses beside this one for the same reason: the selection is a
 		// process-wide scalar the project's journal does not carry. It carries
 		// the previous settings BY VALUE, so a preset removed between the apply
 		// and the undo still comes back on control.undo.
-		ControlExportPreset previousSettings = before;
-		previousSettings.name = previous;
-		addUndoStep(
-			[previousSettings, previous]() {
-				if (previous.isEmpty()) { ControlExportPresetSettings::clear(); }
-				else { ControlExportPresetSettings::setActive(previousSettings); }
-			},
-			[preset, requested]() {
-				if (requested.isEmpty()) { ControlExportPresetSettings::clear(); }
-				else { ControlExportPresetSettings::setActive(preset); }
-			});
+		if (changed)
+		{
+			ControlExportPreset previousSettings = before;
+			previousSettings.name = previous;
+			addUndoStep(
+				[previousSettings, previous]() {
+					if (previous.isEmpty()) { ControlExportPresetSettings::clear(); }
+					else { ControlExportPresetSettings::setActive(previousSettings); }
+				},
+				[preset, requested]() {
+					if (requested.isEmpty()) { ControlExportPresetSettings::clear(); }
+					else { ControlExportPresetSettings::setActive(preset); }
+				});
+		}
 
 		QJsonObject result = activeSettingsJson();
 		result.insert(QStringLiteral("name"), requested);
 		result.insert(QStringLiteral("path"), requested.isEmpty() ? QString() : preset.path);
 		result.insert(QStringLiteral("previous_preset"), previous);
 		result.insert(QStringLiteral("previous"), controlExportPresetJson(before, false));
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(QJsonObject{{QStringLiteral("preset"), previous},
-					{QStringLiteral("settings"), controlExportPresetJson(before, false)}},
-				QStringLiteral("export.preset_apply"),
-				QJsonObject{{QStringLiteral("name"), previous},
-					{QStringLiteral("note"), QStringLiteral("an empty name is the render path's "
-						"own defaults, so the inverse of the FIRST apply is the revert call")}},
-				true,
-				QStringLiteral("action checkpoint: the recorded step restores the selection this "
-					"command replaced - the preset that was applied before it, or the defaults "
-					"when none was")));
+		if (changed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(QJsonObject{{QStringLiteral("preset"), previous},
+						{QStringLiteral("settings"), controlExportPresetJson(before, false)}},
+					QStringLiteral("export.preset_apply"),
+					QJsonObject{{QStringLiteral("name"), previous},
+						{QStringLiteral("note"), QStringLiteral("an empty name is the render path's "
+							"own defaults, so the inverse of the FIRST apply is the revert call")}},
+					true,
+					QStringLiteral("action checkpoint: the recorded step restores the selection this "
+						"command replaced - the preset that was applied before it, or the defaults "
+						"when none was")));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

@@ -287,6 +287,41 @@ void NotePlaybackTest::monstroRandomLfoAtLowSampleRateRenders() {
 	}
 	Engine::getSong()->clearProject();
 }
+void NotePlaybackTest::monstroReportsConfiguredReleaseTime() {
+	// The release knob is a duration in milliseconds, but the synth keeps the
+	// per-sample increment 1 / (ms / 1000) / rate for its envelope. Reporting the
+	// increment as the duration gave the 1.5 ms floor for a 4000 ms release, and
+	// the note handle then ended 1.5 ms after note-off, cutting the release tail
+	// (NotePlayHandle::actualReleaseFramesToDo -> InstrumentSoundShaping::releaseFrames
+	// -> Instrument::desiredReleaseFrames).
+	Engine::getSong()->clearProject();
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	QVERIFY(track != nullptr);
+	Instrument* instrument = track->loadInstrument(QStringLiteral("monstro"));
+	QVERIFY(instrument != nullptr);
+
+	const auto setRelease = [instrument](float env1Ms, float env2Ms) {
+		QDomDocument document;
+		QDomElement settings = document.createElement(QStringLiteral("monstro"));
+		settings.setAttribute(QStringLiteral("e1rel"), env1Ms);
+		settings.setAttribute(QStringLiteral("e2rel"), env2Ms);
+		instrument->restoreState(settings);
+	};
+
+	// normal path: the configured duration, not the per-sample increment
+	setRelease(4000.f, 250.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 4000.f);
+	// either envelope can be the longer one
+	setRelease(250.f, 4000.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 4000.f);
+	// reconfiguration after the first load is picked up
+	setRelease(1234.f, 0.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 1234.f);
+	// the zero release keeps the short floor that avoids a click
+	setRelease(0.f, 0.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 1.5f);
+	Engine::getSong()->clearProject();
+}
 void NotePlaybackTest::repeatsSoundAsMoreHits() {
 	Note* note = oneNote();
 	QVERIFY(run(QStringLiteral("note.edit"), edit(note, {{QStringLiteral("repeats"), 3}})).ok);

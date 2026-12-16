@@ -515,7 +515,16 @@ void Lv2Proc::initPlugin()
 
 void Lv2Proc::shutdownPlugin()
 {
+	// The worker thread runs the plug-in's work(), which may touch the instance and the
+	// ports it was connected to. Join it before any of them is freed: member destruction
+	// alone would free m_ports (and m_workLock) first, since both are declared after
+	// m_worker (cluster new-p21-231).
+	m_worker.reset();
+
 	lilv_instance_deactivate(m_instance);
+#ifdef LMMS_TESTING
+	workerAliveAtInstanceFreeForTest = m_worker.has_value();
+#endif
 	lilv_instance_free(m_instance);
 	m_instance = nullptr;
 

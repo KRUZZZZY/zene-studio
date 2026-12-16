@@ -62,9 +62,9 @@ namespace lmms::gui
  *
  *  0.5.0 THEME 14 (DESIGN-DECISIONS.md; Bitwig's launcher is the model). Each column is headed by its track's name
  *  (numbered when it has none); each filled cell and each scene button carries a play mark whose shape says its state
- *  (SessionGridCells.h), and a scene's mark is its row's state - playing, queued, stopped or empty (empty also in
- *  italics). A cell's tooltip and accessible description say what launching it replaces in its track. An audio file
- *  dragged over a filled cell marks it "Replace" (a dashed outline and the text, so not by colour alone) and the
+ *  (SessionGridCells.h), and a scene's mark is its row's state - playing, queued, stopping, stopped or empty (empty
+ *  also in italics). A cell's tooltip and accessible description say what launching it replaces in its track. An audio
+ *  file dragged over a filled cell marks it "Replace" (a dashed outline and the text, so not by colour alone) and the
  *  status line says what the drop will replace; the drop is one session.set_slot - one undo step - and afterwards the
  *  status line says what it replaced, beside an Undo Replace button (control.undo, refused when something else was
  *  edited since). Direct replace with Undo, no confirmation: the research's industry default (theme14.md).
@@ -118,6 +118,8 @@ private:
 	//! After a button's command: keep a refusal in the status line until an action succeeds, then redraw.
 	void report(const ControlResult& result);
 	void launchCell(int track, int scene);
+	//! WF-063: the release half of a cell press (session.release_slot); a refusal is reported like a press's.
+	void releaseCell(int track, int scene);
 	//! 0.5.0 L02 (WF-053): an audio file dropped on a cell (from the browser or the desktop) becomes its
 	//! clip - session.set_slot - and true when @a event was a drag or drop this handled (SessionGridDrop.cpp).
 	//! 0.5.0 theme 14: a drag over a cell previews the drop, and a drop that replaced a clip says so.
@@ -130,6 +132,9 @@ private:
 	void undoReplace();
 	//! control.undo_depth's depth and evictions: what the Undo Replace button checks nothing has moved since.
 	QJsonObject undoMark() const;
+	//! The journal's newest step serial (0 without a journal): the drop step's stable identity, which a
+	//! depth can repeat after an undo and a fresh edit but a serial never does (SessionGridDrop.cpp).
+	quint64 topUndoSerial() const;
 	void stopColumn(int track);
 	QToolButton* makeButton(const QString& command);
 	//! A launcher button's real hit rectangle for the workspace in force (tokens::tapTargetSize).
@@ -176,6 +181,7 @@ private:
 	QToolButton* m_gridButton = nullptr;
 	QToolButton* m_undoReplace = nullptr;  //!< shown after a drop replaced a clip, until the next action
 	QJsonObject m_undoAt;                  //!< undoMark() just after that drop
+	quint64 m_undoSerial = 0;              //!< topUndoSerial() just after that drop: the step Undo Replace may undo
 	QString m_notice;          //!< the last button command's refusal, until one succeeds
 	QJsonArray m_slots;        //!< session.get_state's slots, from the last refresh
 	QJsonArray m_sceneStates;  //!< and its scenes

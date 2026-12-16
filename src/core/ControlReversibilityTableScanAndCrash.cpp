@@ -225,8 +225,9 @@ const ReversibilityRow kScanAndCrashRows[] = {
 		"changed nothing",
 		""),
 	R("crash.disable", RC::Snapshot, true,
-		"disarming restores the default disposition for exactly the signals "
-		"install() claimed; the set itself is not state any command of this "
+		"disarming restores the disposition in place before install() for "
+		"exactly the signals install() claimed (the default disposition where "
+		"none had been installed); the set itself is not state any command of this "
 		"engine reconstructs, and no checkpoint can hold a disposition",
 		"snapshot: the recorded inverse is the paired COMMAND crash.enable "
 		"(applies=command) with the report directory captured BEFORE the write. "

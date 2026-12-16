@@ -60,7 +60,9 @@ QString fileSha256(const QString& path)
 }
 
 //! Where @a source's copy goes in @a folder: its own file name, or `name (2).ext` ... when a
-//! DIFFERENT file holds the name. A file with the same content is reused, not copied again.
+//! DIFFERENT file holds the name. A file with the same content is reused, not copied again -
+//! but only when BOTH hashes are known: fileSha256() answers an empty string for a file it
+//! cannot read, and two files nobody could read are not the same content.
 QString destinationFor(const QDir& folder, const QString& source, const QString& sha256)
 {
 	const QFileInfo info(source);
@@ -69,19 +71,41 @@ QString destinationFor(const QDir& folder, const QString& source, const QString&
 		const QString name = n == 1 ? info.fileName()
 			: QStringLiteral("%1 (%2).%3").arg(info.completeBaseName()).arg(n).arg(info.suffix());
 		const QString candidate = folder.filePath(name);
-		if (!QFileInfo::exists(candidate) || fileSha256(candidate) == sha256) { return candidate; }
+		if (!QFileInfo::exists(candidate)) { return candidate; }
+		const QString existing = fileSha256(candidate);
+		if (!sha256.isEmpty() && !existing.isEmpty() && existing == sha256) { return candidate; }
 	}
 	return QString();
 }
 
-//! @a path with every symlink on it resolved: the canonical path when the file exists, the
-//! absolute one when it does not (nothing to resolve yet). Both sides of a containment check
-//! go through this, so a link cannot spell a path inside the project and lead elsewhere.
+//! The deepest ancestor of @a path that is on disk, or @a path itself when all of it is.
+QString deepestExistingPath(const QString& path)
+{
+	QString candidate = path;
+	while (!QFileInfo::exists(candidate))
+	{
+		const QString parent = QFileInfo(candidate).absolutePath();
+		if (parent == candidate) { break; }  // the root: nothing further to drop
+		candidate = parent;
+	}
+	return candidate;
+}
+
+//! @a path, cleaned, with every symlink on it resolved: the canonical path when the file is
+//! there, and otherwise the canonical path of the deepest part that is, with the rest appended.
+//! Both sides of a containment check go through this, so a link cannot spell a path inside the
+//! project and lead elsewhere - including a link in a component the caller only NAMES, like the
+//! `alias` of `alias/new`, which the file system would follow once the folder is made.
 QString resolvedPath(const QString& path)
 {
 	const QFileInfo info(path);
+	const QString absolute = QDir::cleanPath(info.absoluteFilePath());
 	const QString canonical = info.canonicalFilePath();
-	return canonical.isEmpty() ? info.absoluteFilePath() : canonical;
+	if (!canonical.isEmpty()) { return canonical; }
+	const QString existing = deepestExistingPath(absolute);
+	if (existing == absolute) { return absolute; }
+	return QDir(QFileInfo(existing).canonicalFilePath())
+		.filePath(QDir(existing).relativeFilePath(absolute));
 }
 
 //! Whether @a path really lies inside @a folder, symlinks followed rather than trusted.
@@ -97,9 +121,38 @@ bool mediaFolderIsContained(const QString& folderPath, const QDir& projectDir, Q
 {
 	if (insideFolder(folderPath, projectDir)) { return true; }
 	*why = QStringLiteral("'%1' resolves to '%2', which is outside the project's folder '%3'")
-		.arg(QDir(projectDir).relativeFilePath(folderPath), QFileInfo(folderPath).canonicalFilePath(),
-			QFileInfo(projectDir.absolutePath()).canonicalFilePath());
+		.arg(QDir(projectDir).relativeFilePath(folderPath), resolvedPath(folderPath),
+			resolvedPath(projectDir.absolutePath()));
 	return false;
+}
+
+/*! The folder a collection writes into: @a folderName inside @a projectDir, made when it is not
+ *  there yet. Containment is proved on the RESOLVED path BEFORE anything is created - a name
+ *  whose existing part leads out of the project (`alias/new`, where `alias` is a link elsewhere)
+ *  must not leave a folder behind on a call that goes on to refuse - and proved again afterwards,
+ *  because the folder just made is the one the copies go into. */
+bool mediaFolderFor(const QDir& projectDir, const QString& folderName, QDir* folder, ControlResult* error)
+{
+	const QString target = QDir::cleanPath(projectDir.filePath(folderName));
+	QString why;
+	if (!mediaFolderIsContained(target, projectDir, &why))
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused, why);
+		return false;
+	}
+	if (!projectDir.mkpath(folderName))
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("cannot create '%1'").arg(folderName));
+		return false;
+	}
+	if (!mediaFolderIsContained(target, projectDir, &why))
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused, why);
+		return false;
+	}
+	*folder = QDir(target);
+	return true;
 }
 
 //! Copy one reference's file and point the project at the copy; false (with @a why) when either
@@ -321,16 +374,8 @@ ControlResult collectMedia(const QJsonObject& args)
 	QByteArray previous;
 	if (!controlReadFileBytes(project, &previous, &error,
 		ControlFileReadPurpose::ProjectDocument)) { return error; }
-	if (!projectDir.mkpath(folderName))
-	{
-		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("cannot create '%1'").arg(folderName));
-	}
-	const QDir folder(projectDir.filePath(folderName));
-	QString escaped;
-	if (!mediaFolderIsContained(folder.absolutePath(), projectDir, &escaped))
-	{
-		return ControlResult::failure(ControlErrorKind::Refused, escaped);
-	}
+	QDir folder;
+	if (!mediaFolderFor(projectDir, folderName, &folder, &error)) { return error; }
 	QJsonArray copied;
 	QJsonArray failed;
 	collectAll(project, projectDir, folder, scan, &copied, &failed);
@@ -360,18 +405,8 @@ bool collectProjectMediaInto(const QString& project, const QString& folderName, 
 	const QDir projectDir = QFileInfo(project).absoluteDir();
 	ProjectAssetScan scan;
 	if (!controlHashProjectAssets(project, &scan, error)) { return false; }
-	if (!projectDir.mkpath(folderName))
-	{
-		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("cannot create '%1'").arg(folderName));
-		return false;
-	}
-	const QDir folder(projectDir.filePath(folderName));
-	QString escaped;
-	if (!mediaFolderIsContained(folder.absolutePath(), projectDir, &escaped))
-	{
-		*error = ControlResult::failure(ControlErrorKind::Refused, escaped);
-		return false;
-	}
+	QDir folder;
+	if (!mediaFolderFor(projectDir, folderName, &folder, error)) { return false; }
 	collectAll(project, projectDir, folder, scan, copied, failed);
 	*missing = scan.missingCount();
 	return true;

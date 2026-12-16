@@ -306,6 +306,70 @@ private slots:
 		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore + 1);
 	}
 
+	//! A coalesced run keeps the survivor step's serial and discards the merged
+	//! calls' serials, so the retained steps around it have a serial gap
+	//! (cluster review-dc59c5200: the review asked for real redo/coalescing
+	//! regression; redo and branch are covered above, this drives coalescing
+	//! through the panel). A jump to the coalesced row must undo exactly the
+	//! retained steps from that row up, not the serial difference -- which
+	//! would take the step below the run as well.
+	void aJumpToACoalescedRowCountsRetainedStepsNotSerialGaps()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(registry != nullptr && journal != nullptr);
+		const auto invoke = [registry](const QString& id, const QJsonObject& args = {}) {
+			return registry->invoke(id, args);
+		};
+		const auto addTrack = [&invoke] {
+			return invoke(QStringLiteral("track.add"),
+				{{QStringLiteral("type"), QStringLiteral("sample")}}).ok;
+		};
+		const int tracksBefore = static_cast<int>(Engine::getSong()->tracks().size());
+		const int depthBefore = journal->undoDepth();
+		const int windowBefore = registry->coalesceWindowMs();
+
+		// A wide window makes the two volume sets one step: the second call's
+		// step merges into the first's (survivor serial kept), so the serials
+		// around the run gap by one.
+		QVERIFY(invoke(QStringLiteral("control.set_undo_coalescing"),
+			{{QStringLiteral("window_ms"), 60000}}).ok);
+		QVERIFY(addTrack());  // the step below the coalesced row
+		QVERIFY(invoke(QStringLiteral("mixer.set_volume"),
+			{{QStringLiteral("channel"), QStringLiteral("ch-1")}, {QStringLiteral("volume"), 0.11}}).ok);
+		QVERIFY(invoke(QStringLiteral("mixer.set_volume"),
+			{{QStringLiteral("channel"), QStringLiteral("ch-1")}, {QStringLiteral("volume"), 0.22}}).ok);
+		QVERIFY(addTrack());  // a step above the coalesced run
+		QCOMPARE(journal->undoDepth(), depthBefore + 3);  // below, volume run, above
+		QVERIFY(invoke(QStringLiteral("control.set_undo_coalescing"),
+			{{QStringLiteral("window_ms"), windowBefore}}).ok);
+
+		UndoHistoryPanel panel;
+		QListWidget* list = panel.findChild<QListWidget*>();
+		QPushButton* back = buttonFor(panel, "control.history_jump");
+		QVERIFY(list != nullptr && back != nullptr);
+		// Rows newest first: the track above the run, the coalesced volume row
+		// ("Set Volume (x2, one step)"), then the track below it.
+		QVERIFY2(list->count() >= 3, qPrintable(rowTexts(panel).join(QStringLiteral(" | "))));
+		QVERIFY2(list->item(1)->text().contains(QStringLiteral("(x2, one step)")),
+			qPrintable(list->item(1)->text()));
+		const qlonglong coalescedSerial = list->item(1)->data(Qt::UserRole).toLongLong();
+		const qlonglong topSerial = static_cast<qlonglong>(journal->topStepSerial());
+		// The gap is real: the serial difference to the top overstates the
+		// retained steps from the coalesced row by the merged calls' serials.
+		QVERIFY2(topSerial - coalescedSerial + 1 > 2,
+			QStringLiteral("serials %1..%2 show no gap").arg(coalescedSerial).arg(topSerial).toLatin1());
+
+		list->setCurrentRow(1);
+		QTest::mouseClick(back, Qt::LeftButton);
+		QCOMPARE(journal->undoDepth(), depthBefore + 1);  // only the step below the run is left
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore + 1);
+		// The resulting state, rendered by the product's own screenshot command.
+		QVERIFY2(capturePanel(&panel, QDir::current().filePath(
+			QStringLiteral("review-dc59c5200-undo-history-after-coalesced-jump.png"))),
+			"the panel could not be captured");
+	}
+
 	void theLimitsRowSetsTheCapsAndTheMergeWindow()
 	{
 		UndoHistoryPanel panel;

@@ -49,7 +49,11 @@ constexpr double TicksPerBeat = DefaultTicksPerBar / 4.0;
 double PhaseLock::signedDistance(double a, double b, double period)
 {
 	if (!(period > 0.0)) { return a - b; }
-	return a - b - period * std::floor((a - b) / period + 0.5);
+	// a - b - period * ceil((a - b) / period - 0.5) puts an exact half-period
+	// difference on the POSITIVE boundary, which is the interval
+	// include/LinkPhaseLock.h states; floor(x + 0.5) put it on the negative one.
+	// LinkSyncEngine::signedPhaseDifference (src/core/LinkSync.cpp) is the same rule.
+	return a - b - period * std::ceil((a - b) / period - 0.5);
 }
 
 double PhaseLock::nextPhaseMatch(double fromBeat, double beat, double period)

@@ -42,9 +42,24 @@
 #include <QDir>
 #include <QFile>
 #include <QMutex>
+
+#include <atomic>
 #include <QMutexLocker>
 #include <QProcess>
 #include <QTemporaryDir>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
+//! glibc's own malloc counter (mallinfo2, glibc 2.33) is what makes the
+//! print() leak measurable from inside the process: a buffer whose destructor
+//! never ran stays in `uordblks`/`hblkhd`. No other allocator the tests run on
+//! exposes such a number, so the leak half of the regression is glibc-only; the
+//! contract half (the raise still fails the run) holds everywhere.
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+#define LMMS_TEST_HAVE_MALLOC_COUNTER 1
+#endif
 
 #include "Engine.h"
 #include "ScriptApiVersion.h"
@@ -136,6 +151,72 @@ bool createDirectoryLink(const QString& target, const QString& link)
 #else
 	return QFile::link(target, link);
 #endif
+}
+
+/*! \brief Bytes the process's allocator holds in use right now.
+ *
+ *  A block whose destructor never ran is still counted here: `uordblks` is the
+ *  heap space malloc handed out and never took back, `hblkhd` the same for
+ *  mmapped blocks. Returns -1 where no such counter exists (see
+ *  LMMS_TEST_HAVE_MALLOC_COUNTER).
+ */
+long long heapInUseBytes()
+{
+#ifdef LMMS_TEST_HAVE_MALLOC_COUNTER
+	const struct mallinfo2 info = mallinfo2();
+	return static_cast<long long>(info.uordblks) + static_cast<long long>(info.hblkhd);
+#else
+	return -1;
+#endif
+}
+
+//! Length of the first argument the failing print assembles before the raise.
+constexpr int kFailingPrintPayloadChars = 8192;
+//! Failing prints driven inside one measurement window.
+constexpr int kFailingPrintRuns = 32;
+/*! Heap growth one window may leave behind.
+ *
+ *  One stranded message buffer is already 16 KiB (the payload is UTF-16), so a
+ *  window that keeps even four of them crosses 64 KiB; the limit leaves the
+ *  allocator's own bookkeeping room below the 512 KiB a leak of all 32 runs
+ *  costs.
+ */
+constexpr long long kFailingPrintGrowthLimit = 128 * 1024;
+
+/*! \brief The print that must not strand the line it was assembling.
+ *
+ *  The first argument is long, so the message owns a heap buffer; the second
+ *  argument's `__tostring` raises, so the conversion never returns.
+ */
+QString failingTostringPrintScript()
+{
+	return QStringLiteral("print(string.rep('x', %1), setmetatable({}, "
+			"{__tostring = function() error('tostring-failed') end}))")
+			.arg(kFailingPrintPayloadChars);
+}
+
+/*! \brief Drives \a runs failing prints and returns the heap growth they left.
+ *
+ *  Two runs warm the window up first: the worker thread's allocator arena, the
+ *  engine's retained error string and the console's capture buffer each
+ *  allocate once, and none of that is the leak being measured.
+ */
+long long heapGrowthAcrossFailingPrints(int runs)
+{
+	using namespace lmms;
+	auto* engine = ScriptEngine::instance();
+	for (int i = 0; i < 2; ++i)
+	{
+		QString warmUpError;
+		engine->runString(failingTostringPrintScript(), &warmUpError);
+	}
+	const long long before = heapInUseBytes();
+	for (int i = 0; i < runs; ++i)
+	{
+		QString error;
+		engine->runString(failingTostringPrintScript(), &error);
+	}
+	return heapInUseBytes() - before;
 }
 
 } // namespace
@@ -296,6 +377,58 @@ assert(string.match(lmms.version(), '^%3%.%4$') ~= nil, 'version is not major.mi
 		QVERIFY2(captured.contains(QStringLiteral("muted-line")), qPrintable(captured.join('|')));
 	}
 
+	/*! The capture limit is the console's limit too: once the buffer has had to
+	 *  drop a line, nothing more is streamed. Otherwise the flood the limit
+	 *  exists to stop still reaches Qt's message handler, line by line.
+	 *
+	 *  Both halves of the output are counted - the installed message handler and
+	 *  the engine's own `logged` signal - so a fix cannot cover only one.
+	 */
+	void streamedOutputStopsAtTheCaptureLimit()
+	{
+		using namespace lmms;
+		LogCapture capture;
+		// DirectConnection runs the slot where logMessage() runs, the script
+		// worker, so the counter is atomic.
+		std::atomic<int> signalled{0};
+		const auto connection = QObject::connect(ScriptEngine::instance(), &ScriptEngine::logged,
+			ScriptEngine::instance(), [&signalled](const QString&) { signalled.fetch_add(1); },
+			Qt::DirectConnection);
+
+		// Far more lines than the capture holds, so the notice is reached inside
+		// the run and what follows it is the output a stream must drop.
+		QString error;
+		const auto result = ScriptEngine::instance()->runString(
+			QStringLiteral("for i = 1, 5000 do print('line ' .. i) end"), &error);
+		const QStringList captured = ScriptEngine::instance()->takeLogMessages();
+		// A new run resets the budget, so streaming has to come back.
+		QString freshError;
+		const auto fresh = ScriptEngine::instance()->runString(
+			QStringLiteral("print('streaming resumed')"), &freshError);
+		QObject::disconnect(connection);
+
+		QVERIFY2(result == ScriptEngine::RunResult::Ok, qPrintable(error));
+		QVERIFY2(fresh == ScriptEngine::RunResult::Ok, qPrintable(freshError));
+		// Premise: the limit really was reached - the buffer ends with the notice.
+		QVERIFY2(!captured.isEmpty()
+				&& captured.last() == ScriptConsole::CaptureBuffer::truncationNotice(),
+			qPrintable(captured.join('|')));
+
+		QStringList console;
+		for (const QString& message : capture.messages())
+		{
+			if (message.startsWith(QStringLiteral("lua: "))) { console << message; }
+		}
+		// Every retained line was streamed as it was appended, so was the line
+		// whose append produced the notice instead, and the fresh run's one.
+		const int expected = static_cast<int>(captured.size()) + 2;
+		QCOMPARE(static_cast<int>(console.size()), expected);
+		QCOMPARE(signalled.load(), expected);
+		QCOMPARE(static_cast<int>(console.count(QStringLiteral("lua: ")
+				+ ScriptConsole::CaptureBuffer::truncationNotice())), 1);
+		QCOMPARE(console.last(), QStringLiteral("lua: streaming resumed"));
+	}
+
 	// -----------------------------------------------------------------------
 	// 3. Negative control: a failing script never takes the DAW with it
 	// -----------------------------------------------------------------------
@@ -383,6 +516,55 @@ assert(string.match(lmms.version(), '^%3%.%4$') ~= nil, 'version is not major.mi
 		const QStringList captured = engine->takeLogMessages();
 		QVERIFY2(captured.contains(QStringLiteral("reached before failure")), qPrintable(captured.join('|')));
 		QVERIFY2(captured.contains(error), qPrintable(captured.join('|')));
+	}
+
+	/*! A `__tostring` that raises while print() is assembling its line must not
+	 *  strand the line's storage.
+	 *
+	 *  `luaL_tolstring` runs the metamethod unprotected, so the raise is a Lua
+	 *  longjmp out of print() past the live QString - and a longjmp runs no C++
+	 *  destructor, so the message's buffer stayed allocated for the life of the
+	 *  process. The fix converts under a protected call, returns the raise to
+	 *  print(), and re-raises it only once the QString is gone.
+	 *
+	 *  Both halves are asserted, because a "fix" that swallowed the error would
+	 *  pass the second one alone: the run must still fail with the
+	 *  metamethod's error, and the heap must not grow by the message.
+	 */
+	void aFailingTostringStrandsNoPrintBuffer()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+
+		// (a) the raise still reaches the script, exactly as before the fix
+		QString error;
+		QCOMPARE(int(engine->runString(failingTostringPrintScript(), &error)),
+			int(ScriptEngine::RunResult::ScriptError));
+		QVERIFY2(error.contains(QStringLiteral("tostring-failed")), qPrintable(error));
+		const QStringList failedRun = engine->takeLogMessages();
+		QVERIFY2(!failedRun.join(QLatin1Char('\n')).contains(QString(64, QLatin1Char('x'))),
+			"a print that raised must not log the half-built line");
+
+		// (b) a `__tostring` that works still prints: the protected conversion
+		// may not change what print() does on the path that succeeds.
+		error.clear();
+		QCOMPARE(int(engine->runString(QStringLiteral(
+				"print(setmetatable({}, {__tostring = function() return 'well-behaved-tostring' end}))"),
+				&error)), int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QCOMPARE(engine->takeLogMessages(), QStringList{QStringLiteral("well-behaved-tostring")});
+
+		// (c) the storage: the runs leave no message buffer behind
+#ifdef LMMS_TEST_HAVE_MALLOC_COUNTER
+		const long long growth = heapGrowthAcrossFailingPrints(kFailingPrintRuns);
+		qInfo("heap growth across %d failing prints: %lld bytes (limit %lld)",
+			kFailingPrintRuns, growth, kFailingPrintGrowthLimit);
+		QVERIFY2(growth < kFailingPrintGrowthLimit,
+			qPrintable(QStringLiteral("%1 failing prints grew the heap by %2 bytes "
+				"(limit %3); each message owns a %4-character buffer that must not "
+				"outlive the raise").arg(kFailingPrintRuns).arg(growth)
+				.arg(kFailingPrintGrowthLimit).arg(kFailingPrintPayloadChars)));
+#endif
 	}
 
 	// -----------------------------------------------------------------------

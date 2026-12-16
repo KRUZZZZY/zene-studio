@@ -24,7 +24,9 @@
 
 #include "Lv2Worker.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cstring>
 
 #include "AudioEngineWorkerThread.h"
 #include "CrashReporter.h"
@@ -66,6 +68,27 @@ struct QueuedWorkScope
 	QueuedWorkScope(const QueuedWorkScope&) = delete;
 	QueuedWorkScope& operator=(const QueuedWorkScope&) = delete;
 };
+
+//! Copies @a count bytes out of a ring-buffer read/peak sequence to @a dest,
+//! following the wrap at the buffer end.
+//! The vendored seq_base::copy() sizes its first segment with
+//! ringbuffer.cpp's read_space_1(), which returns the whole range whenever
+//! read_ptr + range does not overflow and never clamps at the buffer end, so a
+//! sequence that wraps is read past the data it holds and its wrapped part is
+//! never read. A sequence already exposes both ends - second_half_ptr() is the
+//! start of the ring and first_half_ptr() the read position - and the reader
+//! knows the ring length, so both runs are copied here exactly.
+template<typename Sequence>
+void copySequence(const Sequence& seq, std::size_t count, std::size_t ringSize,
+	char* dest)
+{
+	const char* const ringStart = seq.second_half_ptr();
+	const std::size_t offset =
+		static_cast<std::size_t>(seq.first_half_ptr() - ringStart);
+	const std::size_t firstRun = std::min(count, ringSize - offset);
+	std::memcpy(dest, ringStart + offset, firstRun);
+	if(firstRun < count) { std::memcpy(dest + firstRun, ringStart, count - firstRun); }
+}
 
 } // namespace
 
@@ -164,6 +187,14 @@ LV2_Worker_Status Lv2Worker::respond(uint32_t size, const void* data)
 {
 	if(s_inlineWorkDepth == 0)
 	{
+		// A reply is one record: a size header followed by exactly that many
+		// payload bytes. The header and the payload are queued with separate
+		// writes (and a record that wraps the buffer end is published by the
+		// ring buffer in two halves), so emitResponses() must tolerate the
+		// moment in which only part of a record is there - but a record the
+		// producer cannot complete must never be queued at all, because nothing
+		// would ever complete it.
+		if(size && !data) { return LV2_WORKER_ERR_UNKNOWN; }
 		if(m_responses.free() < sizeof(size) + size)
 		{
 			return LV2_WORKER_ERR_NO_SPACE;
@@ -171,7 +202,7 @@ LV2_Worker_Status Lv2Worker::respond(uint32_t size, const void* data)
 		else
 		{
 			m_responses.write((const char*)&size, sizeof(size));
-			if(size && data) { m_responses.write((const char*)data, size); }
+			if(size) { m_responses.write((const char*)data, size); }
 		}
 	}
 	else
@@ -182,6 +213,15 @@ LV2_Worker_Status Lv2Worker::respond(uint32_t size, const void* data)
 	}
 	return LV2_WORKER_SUCCESS;
 }
+
+
+#ifdef LMMS_TESTING
+bool Lv2Worker::queueResponseBytesForTesting(const char* bytes, std::size_t count)
+{
+	if(m_responses.free() < count) { return false; }
+	return m_responses.write(bytes, count) == count;
+}
+#endif
 
 
 
@@ -198,10 +238,18 @@ void Lv2Worker::workerFunc()
 		const std::size_t readSpace = m_requestsReader.read_space();
 		if (readSpace <= sizeof(size)) { continue; } // (should not happen)
 
-		m_requestsReader.read(sizeof(size)).copy((char*)&size, sizeof(size));
+		// Same record layout as a reply, and the same wrap at the buffer end.
+		const std::size_t ringSize = m_requestsReader.get_size();
+		copySequence(m_requestsReader.peak(sizeof(size)), sizeof(size),
+			ringSize, (char*)&size);
 		assert(size <= readSpace - sizeof(size));
 		if(size > buf.size()) { buf.resize(size); }
-		if(size) { m_requestsReader.read(size).copy(buf.data(), size); }
+		m_requestsReader.read(sizeof(size));
+		if(size)
+		{
+			const auto payload = m_requestsReader.read(size);
+			copySequence(payload, size, ringSize, buf.data());
+		}
 
 		assert(m_handle);
 		assert(m_interface);
@@ -261,16 +309,33 @@ LV2_Worker_Status Lv2Worker::scheduleWork(uint32_t size, const void *data)
 // Let the audio thread read incoming worker responses, and process it
 void Lv2Worker::emitResponses()
 {
-	std::size_t read_space = m_responsesReader.read_space();
-	uint32_t size;
-	while (read_space > sizeof(size))
+	// A reply is one record: a size header followed by that many payload bytes.
+	// respond() queues the two pieces with separate writes and the ring buffer
+	// publishes a record that wraps in two halves, so the header can be visible
+	// while its payload is not all there yet. Consume a record only once its
+	// whole declared payload has been published: read earlier, the plug-in gets
+	// stale bytes, and consuming the header before its payload would also leave
+	// the read pointer in the middle of a record.
+	const std::size_t ringSize = m_responsesReader.get_size();
+	assert(m_handle);
+	assert(m_interface);
+	for (;;)
 	{
-		assert(m_handle);
-		assert(m_interface);
-		m_responsesReader.read(sizeof(size)).copy((char*)&size, sizeof(size));
-		if(size) { m_responsesReader.read(size).copy(m_response.data(), size); }
+		uint32_t size = 0;
+		const std::size_t readSpace = m_responsesReader.read_space();
+		if (readSpace < sizeof(size)) { break; }
+		copySequence(m_responsesReader.peak(sizeof(size)), sizeof(size),
+			ringSize, (char*)&size);
+		if (readSpace < sizeof(size) + size) { break; }
+
+		// Consuming sequences advance the read pointer when they go out of scope.
+		m_responsesReader.read(sizeof(size));
+		if(size)
+		{
+			const auto payload = m_responsesReader.read(size);
+			copySequence(payload, size, ringSize, m_response.data());
+		}
 		m_interface->work_response(m_handle, size, m_response.data());
-		read_space -= sizeof(size) + size;
 	}
 }
 

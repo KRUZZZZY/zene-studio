@@ -346,6 +346,17 @@ void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume
 
 void silenceMeters(MixerChannel& channel)
 {
+	// The post-fader peak the GUI consumes each tick (MixerView::updateFaders) and its speech
+	// twin: an unmuted silent period republishes 0 every period (updateChannelMeters), so the
+	// GUI's -1 (consumed) decay path can fall. A muted worker never republishes, so silence
+	// here must - otherwise the bars freeze at the last unmuted level (gui-1211). The held
+	// pre-fader peak and the clip latch stay: detectors, cleared by mixer.clear_clips.
+	channel.m_peakLeft = 0.f;
+	channel.m_peakRight = 0.f;
+	channel.m_speechPeakLeft.set(0.f);
+	channel.m_speechPeakRight.set(0.f);
+	channel.m_preMeterLeft.set(0.f);
+	channel.m_preMeterRight.set(0.f);
 	channel.m_rmsLeft.set(0.f);
 	channel.m_rmsRight.set(0.f);
 	channel.m_livePeakLeft.set(0.f);
@@ -464,12 +475,17 @@ void Mixer::applyAdditiveSolo()
 	// when the last solo goes.
 	std::vector<MixerChannel*> soloed;
 	// Luna cluster 1523: a channel solo now owns the mute state.
+	// cluster new-p15-130: a group solo owned it until now, so restore its
+	// saved mutes before activateSolo() overwrites them (toggledSolo()
+	// already ended the group solo on the way here; this covers the direct
+	// callers such as Mixer::deleteChannel).
+	const bool groupSoloActive = m_soloingGroup != nullptr;
 	m_soloingGroup = nullptr;
 	for (MixerChannel* channel : m_mixerChannels)
 	{
 		if (channel->m_soloModel.value()) { soloed.push_back(channel); }
 	}
-	if (m_lastSoloed != -1) { deactivateSolo(); }
+	if (m_lastSoloed != -1 || groupSoloActive) { deactivateSolo(); }
 	if (soloed.empty())
 	{
 		m_lastSoloed = -1;

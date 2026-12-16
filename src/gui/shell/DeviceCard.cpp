@@ -175,9 +175,24 @@ QToolButton* actionsButton(DeviceCard* card, QWidget* parent)
 	actions->setMinimumSize(tokens::targetSize(), tokens::targetSize());
 	actions->setPopupMode(QToolButton::InstantPopup);
 	auto* menu = new QMenu(actions);
-	QObject::connect(menu, &QMenu::aboutToShow, menu, [menu, card] {
+	QObject::connect(menu, &QMenu::aboutToShow, menu, [menu, card = QPointer<DeviceCard>(card)] {
 		menu->clear();
-		fillDeviceActionMenu(menu, card);  // built as it opens: the bypass check and the move ends are current
+		if (!card.isNull()) { fillDeviceActionMenu(menu, card.data()); }  // built as it opens: the bypass check and the move ends are current
+		// Let go of the menu before it runs, as the card's right-click menu is: an entry (Remove) retires
+		// the card, and a menu still the button's child would be taken with it mid-popup. Filled while
+		// still the button's child, so its entries name the button as their dialogs' widget.
+		menu->setParent(nullptr);
+	});
+	QObject::connect(menu, &QMenu::aboutToHide, menu, [menu, actions = QPointer<QToolButton>(actions)] {
+		// The popup is over: a menu whose button is gone has no owner left to take it, so it deletes
+		// itself; a live button takes it back, so a hidden menu dies with its button as before.
+		if (!actions.isNull()) { menu->setParent(actions.data()); }
+		else { menu->deleteLater(); }
+	});
+	QObject::connect(actions, &QObject::destroyed, menu, [menu] {
+		// No hide follows a menu filled by hand (aboutToShow without a popup): it stays detached, so
+		// the gone button must let it go here. A visible menu is left to its aboutToHide above.
+		if (menu->parent() == nullptr && !menu->isVisible()) { menu->deleteLater(); }
 	});
 	actions->setMenu(menu);
 	return actions;

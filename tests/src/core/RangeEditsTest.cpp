@@ -29,14 +29,19 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <memory>
+#include <vector>
 
 #include "ArrangementEdits.h"
 #include "Clip.h"
 #include "MidiClip.h"
+#include "ProjectJournal.h"
+#include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "EditLocks.h"
 #include "Engine.h"
 #include "Song.h"
 #include "TakeLane.h"
@@ -61,6 +66,18 @@ QList<QPair<int, int>> spans(Track* track)
 	for (Clip* clip : track->getClips()) { out.append({clip->startPosition().getTicks(), clip->endPosition().getTicks()}); }
 	std::sort(out.begin(), out.end());
 	return out;
+}
+
+//! A sample clip over one second of real audio at 44.1 kHz: the warp arithmetic scales a RATE, so a
+//! clip with no source rate could not tell a tempo leader from a project follower.
+SampleClip* sampleClipWithSound(SampleTrack* track)
+{
+	auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+	if (clip == nullptr) { return nullptr; }
+	std::vector<SampleFrame> frames(44100, SampleFrame(0.0f, 0.0f));
+	clip->setSampleBuffer(std::make_shared<SampleBuffer>(frames.data(), frames.size(), 44100));
+	clip->changeLength(TimePos(Bar));
+	return clip;
 }
 
 } // namespace
@@ -137,6 +154,25 @@ private slots:
 		QCOMPARE(spans(other), (QList<QPair<int, int>>{{3 * Bar, 4 * Bar}}));
 	}
 
+	//! Cluster 2068: with ripple 'all' the covered tracks and the rippled others are ONE checkpoint, so a
+	//! single control.undo puts both back (it used to restore only the others, leaving the cut gone).
+	void rippleAllDeleteIsOneUndoStep()
+	{
+		Track* other = Track::create(Track::Type::Instrument, Engine::getSong());
+		Clip* clip = other->createClip(TimePos(3 * Bar));
+		clip->changeLength(TimePos(Bar));
+		clip->setAutoResize(false);
+		arrangement::Modes ripple = arrangement::modes();
+		ripple.ripple = arrangement::Ripple::All;
+		arrangement::setModes(ripple);
+		QVERIFY(run(QStringLiteral("range.delete")).ok);
+		QCOMPARE(spans(m_track), (QList<QPair<int, int>>{{0, Bar}, {Bar, 2 * Bar}}));
+		QCOMPARE(spans(other), (QList<QPair<int, int>>{{2 * Bar, 3 * Bar}}));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(spans(m_track), (QList<QPair<int, int>>{{0, 3 * Bar}}));
+		QCOMPARE(spans(other), (QList<QPair<int, int>>{{3 * Bar, 4 * Bar}}));
+	}
+
 	void cropAndInsertTime()
 	{
 		QVERIFY(run(QStringLiteral("range.crop")).ok);
@@ -192,6 +228,24 @@ private slots:
 		QCOMPARE(pasted->takeGroupId(), 0);
 		QCOMPARE(pasted->laneIndex(), 0);
 		QCOMPARE(pasted->activeTakeLane(), -1);
+	}
+
+	//! Luna cluster 2910: a duplicate refused for a locked track must not replace the clipboard
+	//! copied earlier - duplicate copies into the clipboard before the lock check, so without
+	//! preserving it the refused call silently swaps in the refused range's clips.
+	void refusedDuplicateKeepsTheClipboard()
+	{
+		QVERIFY(run(QStringLiteral("range.split")).ok);
+		QCOMPARE(run(QStringLiteral("range.copy")).result.value(QStringLiteral("copied")).toInt(), 1);
+		QVERIFY(run(QStringLiteral("range.set"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 3 * Bar},
+			{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(m_track)}}}).ok);
+		EditLocks::instance().setTrackLocked(m_track->id(), true);
+		const ControlResult refused = run(QStringLiteral("range.duplicate"));
+		EditLocks::instance().setTrackLocked(m_track->id(), false);
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(run(QStringLiteral("range.get")).result.value(QStringLiteral("clipboard")).toInt(), 1);
+		QVERIFY(run(QStringLiteral("range.paste"), {{QStringLiteral("position"), 5 * Bar}}).ok);
+		QCOMPARE(spans(m_track), (QList<QPair<int, int>>{{0, Bar}, {Bar, 2 * Bar}, {2 * Bar, 3 * Bar}, {5 * Bar, 6 * Bar}}));
 	}
 
 	void withoutARangeTheEditsAreRefused()
@@ -255,6 +309,63 @@ private slots:
 		QCOMPARE(sample->warpTempoMode(), WarpTempoMode::SourceTempo);
 		QVERIFY(qFuzzyCompare(sample->sourceTempo(), static_cast<float>(Engine::getSong()->getTempo() * 2)));
 		QCOMPARE(sample->length().getTicks(), 2 * Bar);
+	}
+
+	//! Luna cluster new-p17-274: 'factor' 1 asks for no time scaling, so clip.time_scale must change
+	//! nothing - least of all a project-tempo sample clip's warp mode, which is what decides how the
+	//! clip answers the NEXT song-tempo change. A twin that was never scaled is the control.
+	void timeScaleByOneLeavesASampleClipFollowingTheProject()
+	{
+		Engine::getSong()->setTempo(120);
+		auto* scaled = sampleClipWithSound(new SampleTrack(Engine::getSong()));
+		auto* twin = sampleClipWithSound(new SampleTrack(Engine::getSong()));
+		QVERIFY(scaled != nullptr && twin != nullptr);
+		const float sourceTempo = scaled->sourceTempo();
+		const bool autoResize = scaled->getAutoResize();
+		const int undoSteps = Engine::projectJournal()->undoDepth();
+		QVERIFY2(scaled->rendersLinearly(), "the fixture clip does not start on the linear render path");
+
+		const ControlResult identity = run(QStringLiteral("clip.time_scale"),
+			{{QStringLiteral("clip"), control::clipIdOf(scaled)}, {QStringLiteral("factor"), 1.0}});
+		QVERIFY2(identity.ok, qPrintable(identity.errorMessage));
+		QCOMPARE(identity.result.value(QStringLiteral("length")).toInt(), Bar);
+		QVERIFY2(!identity.result.contains(QStringLiteral("__transaction")),
+			"a scale that changed nothing recorded a transaction to replay");
+
+		// The clip is exactly as it was: same warp mode, source tempo, render path, length, auto-resize.
+		QCOMPARE(scaled->warpTempoMode(), WarpTempoMode::FollowProject);
+		QCOMPARE(scaled->sourceTempo(), sourceTempo);
+		QVERIFY2(scaled->rendersLinearly(), "scaling by 1 left the clip on the warped render path");
+		QCOMPARE(scaled->length().getTicks(), Bar);
+		QCOMPARE(scaled->getAutoResize(), autoResize);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), undoSteps);
+
+		// The finding's "when": a later song-tempo change reaches both clips the same way. A clip
+		// switched to SourceTempo answers it at 90/120 of the follower's rate instead.
+		Engine::getSong()->setTempo(90);
+		QCOMPARE(scaled->clipFramesPerTick(), twin->clipFramesPerTick());
+		QCOMPARE(scaled->sampleLength().getTicks(), twin->sampleLength().getTicks());
+	}
+
+	//! The same identity for the other clip type: factor 1 must not move a note, turn auto-resize off,
+	//! or leave an undo step behind.
+	void timeScaleByOneLeavesAMidiClipUntouched()
+	{
+		auto* midi = dynamic_cast<MidiClip*>(m_track->getClips().front());
+		QVERIFY(midi != nullptr);
+		midi->addNote(Note(TimePos(48), TimePos(96), 60), false);
+		const bool autoResize = midi->getAutoResize();
+		const int undoSteps = Engine::projectJournal()->undoDepth();
+		const ControlResult identity = run(QStringLiteral("clip.time_scale"),
+			{{QStringLiteral("clip"), control::clipIdOf(midi)}, {QStringLiteral("factor"), 1.0}});
+		QVERIFY2(identity.ok, qPrintable(identity.errorMessage));
+		QCOMPARE(midi->notes().size(), 1);
+		// Note(length, pos, key): the note starts at tick 96 and is 48 long, where addNote's false left it.
+		QCOMPARE(midi->notes().front()->pos().getTicks(), 96);
+		QCOMPARE(midi->notes().front()->length().getTicks(), 48);
+		QCOMPARE(midi->length().getTicks(), 3 * Bar);
+		QCOMPARE(midi->getAutoResize(), autoResize);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), undoSteps);
 	}
 
 	//! ED-031: range.consolidate runs clip.consolidate on the covered SAMPLE tracks only.

@@ -60,6 +60,7 @@
 #include "SessionGridCells.h"
 #include "SessionGridMenus.h"
 #include "SessionGridView.h"
+#include "SessionScheduler.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -104,6 +105,37 @@ QJsonObject sceneState(int scene)
 {
 	return run(QStringLiteral("session.get_state")).result.value(QStringLiteral("scenes")).toArray().at(scene).toObject();
 }
+
+//! Column @a track's published phase ("launching", "playing", "stopping"), or empty when it is idle.
+QString columnPhase(int track)
+{
+	for (const QJsonValue& value : run(QStringLiteral("session.get_state")).result
+			.value(QStringLiteral("columns")).toArray())
+	{
+		const QJsonObject column = value.toObject();
+		if (column.value(QStringLiteral("track")).toInt() == track)
+		{
+			return column.value(QStringLiteral("phase")).toString();
+		}
+	}
+	return QString();
+}
+
+//! Drops every launched slot when a test ends - even after an early QVERIFY - and waits for the audio thread to
+//! publish no column, so a stop still pending is not the next test's state. The wait only orders the cleanup; no
+//! assertion depends on how long it takes.
+struct LaunchRestorer
+{
+	~LaunchRestorer()
+	{
+		run(QStringLiteral("session.stop_all"));
+		for (int attempt = 0; attempt < 200; ++attempt)
+		{
+			if (run(QStringLiteral("session.get_state")).result.value(QStringLiteral("columns")).toArray().isEmpty()) { return; }
+			QTest::qWait(10);
+		}
+	}
+};
 
 //! Puts the 2 x 2 grid back and empties @a slots even when a QVERIFY leaves the test early, so a failure in
 //! one test is not a failure in the next.
@@ -587,6 +619,58 @@ private slots:
 		QCOMPARE(sessiongrid::columnTitle(songTracks), QStringLiteral("Track %1").arg(songTracks + 1));  // no such track
 	}
 
+	//! Cluster new-p14-298: a scene whose cell is stopping is not stopped - the slot is still active until its
+	//! quantised stop fires, so the row says "stopping" and shows the same stop square its cell does.
+	void aSceneWhoseCellIsStoppingIsNotStopped()
+	{
+		using sessiongrid::SceneState;
+		const std::vector<QString> names{QStringLiteral("kick"), QString(), QStringLiteral("bass"), QString()};  // 2 x 2
+		const std::vector<QString> idle{QString(), QString()};
+		const QString stopping = QStringLiteral("stopping");
+		const QString stoppingCell = sessiongrid::cellMark(stopping, true);
+		const SceneState row = sessiongrid::sceneState(0, 2, names, {0, -1}, {stopping, QString()});
+		QVERIFY2(sessiongrid::stateText(row) == QStringLiteral("stopping"), qPrintable(sessiongrid::stateText(row)));
+		QVERIFY2(row != SceneState::Stopped, "a row whose cell is stopping is not stopped");
+		QCOMPARE(sessiongrid::sceneMark(row), stoppingCell);  // one stopping shape for the row and its cell
+		QVERIFY2(sessiongrid::sceneMark(SceneState::Stopped) != stoppingCell, "the stopped mark must not be the stopping one");
+		// The row's precedence is queued over playing over stopping over stopped.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("playing")})),
+			QStringLiteral("playing"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("launching")})),
+			QStringLiteral("queued"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {-1, -1}, idle)), QStringLiteral("stopped"));
+		// Off the grid, and a phase list shorter than the columns, read as they did.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(2, 2, names, {0, 0}, {stopping, stopping})),
+			QStringLiteral("empty"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0}, {})), QStringLiteral("empty"));
+	}
+
+	//! Cluster new-p14-298: the engine's own pending stop drives the scene button. A toggle cell launched at
+	//! once and pressed again with an eight-bar quantisation waits for that grid line with its slot still
+	//! active: the row says stopping and keeps the stop square. Only the fired stop is stopped.
+	void aSceneButtonSaysStoppingWhileItsCellWaitsToStop()
+	{
+		LaunchRestorer launched;
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("playing"), 5000);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("8_bars")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("stopping"), 5000);
+		SessionGridView view;
+		view.refresh();
+		const QString stoppingCell = sessiongrid::cellMark(QStringLiteral("stopping"), true);
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopping")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
+		QVERIFY2(view.sceneButton(0)->text().startsWith(stoppingCell), qPrintable(view.sceneButton(0)->text()));
+		QVERIFY2(view.cellButton(0, 0)->text().startsWith(stoppingCell), qPrintable(view.cellButton(0, 0)->text()));
+		run(QStringLiteral("session.stop_all"));
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QString(), 5000);
+		view.refresh();
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopped")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
+	}
+
 	//! 0.5.0 theme 14: the columns are headed by their tracks' names; the scene buttons and the filled cells carry a
 	//! play mark and say their state; a cell in a playing column says what launching it replaces.
 	void theColumnsAreNamedAndTheScenesShowTheirState()
@@ -665,6 +749,55 @@ private slots:
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("name")).toString(), QStringLiteral("kick"));
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("source")).toString(), QStringLiteral("kick.wav"));
 		QVERIFY(view.undoReplaceButton()->isHidden());
+	}
+
+	/*! new-p8-218: Undo Replace must refuse when the drop was undone and a different edit brings the undo
+	 *  depth back to the marked value. Depth and evictions alone repeat in that shape, so the button has to
+	 *  name the drop's own step: after Edit > Undo took the drop back and a new edit pushed a fresh step in
+	 *  its place, clicking Undo Replace must refuse ("Something else changed") and leave the new edit
+	 *  standing, instead of unwinding it. */
+	void undoReplaceRefusesWhenADepthRepeatHidesANewerEdit()
+	{
+		GridRestorer restore{{{1, 1}}};
+		QTemporaryDir dir;
+		const QString file = dir.filePath(QStringLiteral("snare.wav"));
+		QFile audio(file);
+		QVERIFY(audio.open(QIODevice::WriteOnly));
+		audio.close();
+		SessionGridView view;
+		view.refresh();
+		QToolButton* cell = view.cellButton(0, 0);  // holds kick
+		QMimeData mime;
+		mime.setUrls({QUrl::fromLocalFile(file)});
+		QDragEnterEvent enter(QPoint(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(cell, &enter);
+		QDropEvent drop(QPointF(4, 4), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+		QCoreApplication::sendEvent(cell, &drop);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("name")).toString(), QStringLiteral("snare"));
+		QVERIFY(!view.undoReplaceButton()->isHidden());
+		const QJsonObject marked = run(QStringLiteral("control.undo_depth")).result;
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // Edit > Undo: the drop is already undone
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("name")).toString(), QStringLiteral("kick"));
+		QVERIFY(setClip(1, 1, QStringLiteral("hat")));  // a later edit: depth returns to the marked value
+		const QJsonObject repeated = run(QStringLiteral("control.undo_depth")).result;
+		QCOMPARE(repeated.value(QStringLiteral("depth")), marked.value(QStringLiteral("depth")));
+		QCOMPARE(repeated.value(QStringLiteral("evicted")), marked.value(QStringLiteral("evicted")));
+
+		QTest::mouseClick(view.undoReplaceButton(), Qt::LeftButton);
+		QCOMPARE(slotState(1, 1).value(QStringLiteral("name")).toString(), QStringLiteral("hat"));  // not unwound
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("name")).toString(), QStringLiteral("kick"));
+		QVERIFY(view.undoReplaceButton()->isHidden());
+		QVERIFY2(view.statusLine().contains(QStringLiteral("Something else changed after the drop")),
+			qPrintable(view.statusLine()));
+		// The refusal as the grid shows it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_UNDO_REPLACE_REFUSAL_SHOT");
+		if (!shot.isEmpty())
+		{
+			view.show();
+			view.resize(1400, 800);
+			QVERIFY(QTest::qWaitForWindowExposed(&view));
+			QVERIFY2(view.grab().save(shot), qPrintable(shot));
+		}
 	}
 
 	//! Q050-489: Clear Cell on a PLAYING cell stops it - the launcher follows the grid - and the undo puts the clip
@@ -813,6 +946,59 @@ private slots:
 		view.refresh();
 		QTest::mouseClick(view.cellButton(1, 1), Qt::LeftButton);
 		QVERIFY2(!view.statusLine().contains(QStringLiteral("no clip to launch")), qPrintable(view.statusLine()));
+	}
+
+	/*! new-p9-424: releasing a cell whose session.release_slot is refused (the bounded scheduler
+	 *  queue is full) must show that refusal in the status line, like every other grid action,
+	 *  instead of discarding the result and leaving a held Gate/Repeat clip sounding silently.
+	 *  The dummy device is stopped so nothing drains the queue (SessionAudioRecordTest's fixture
+	 *  does the same); the press enqueues first, the queue is filled synchronously, then the
+	 *  release is sent. Cleanup restarts the device and stops the clip before the assertion is
+	 *  read, so a failure here cannot strand a full queue or a stopped device for the next test. */
+	void aRefusedReleaseIsShownInTheStatusLine()
+	{
+		bool restarted = false;
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		const auto restartDevice = qScopeGuard([&restarted] {
+			if (!restarted) { Engine::audioEngine()->audioDev()->startProcessing(); }
+		});
+		GridRestorer restore{};
+		restore.cells.push_back({1, 1});
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(setClip(1, 1, QStringLiteral("snare")));
+		SessionGridView view;
+		view.refresh();
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		SessionClockContext clock;
+		clock.ticksPerBar = 192;
+		clock.framesPerTick = 4.0f;
+		clock.transportRunning = true;
+		scheduler.processAudio(clock, 16);  // no queued leftover may refuse the press below
+		QToolButton* cell = view.cellButton(1, 1);
+		QVERIFY(cell != nullptr);
+		QTest::mousePress(cell, Qt::LeftButton);  // the press half: launch_slot enqueues and succeeds
+		while (scheduler.commandQueueSpace() > 0)
+		{
+			QVERIFY(scheduler.requestStop(999, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		}
+		const std::uint64_t dropped = scheduler.droppedCommands();
+		QTest::mouseRelease(cell, Qt::LeftButton);  // the release half: queue full, so it is refused
+		const QString line = view.statusLine();
+		// For the evidence run that asks for it, not an assertion: the grid with the refusal in its
+		// status line, as the release left it (the pattern ZENE_GRID_SIZE_DIALOG_SHOT uses).
+		const QString shot = qEnvironmentVariable("ZENE_REFUSED_RELEASE_SHOT");
+		if (!shot.isEmpty())
+		{
+			view.resize(720, 420);
+			QVERIFY2(view.grab().save(shot), qPrintable(shot));
+		}
+		const bool releaseWasDropped = scheduler.droppedCommands() > dropped;
+		restarted = true;
+		Engine::audioEngine()->audioDev()->startProcessing();
+		QVERIFY(run(QStringLiteral("session.stop_all")).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(1), -1, 3000);
+		QVERIFY(releaseWasDropped);
+		QVERIFY2(line.contains(QStringLiteral("the session command queue is full")), qPrintable(line));
 	}
 
 	/*! gui-1129: the Grid Size... dialog names itself in words - its title says Grid Size - and it does

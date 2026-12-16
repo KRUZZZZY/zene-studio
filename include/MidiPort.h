@@ -31,6 +31,7 @@
 #include <QString>
 #include <QList>
 #include <QMap>
+#include <QStringList>
 #include <QVector>
 
 #include "Midi.h"
@@ -152,6 +153,20 @@ public:
 		return outputChannel() ? outputChannel() - 1 : 0;
 	}
 
+	/*! Points the channel the port's OUT-events carry at a channel a controller surface answers on
+	 *  (cluster new-p12-199): 1..16 is one channel, 0 keeps every channel ("--"). processOutEvent()
+	 *  hands the client only an event whose channel is this one (or any of them, at 0), so a surface
+	 *  that answers a controller on the channel its knobs came in on has to point this here first, or
+	 *  the write is filtered out and the controller hears nothing.
+	 *
+	 *  An ASSIGNMENT, not an edit: no journal checkpoint, like the readable/writable flags below. The
+	 *  callers are the session-only ports MidiSurfaceInput::open() builds for a surface (no project
+	 *  holds one), where an undo step would sit in the history changing nothing. */
+	void pointOutputChannelAt( int oneBased )
+	{
+		m_outputChannelModel.setValue( oneBased, false, false );
+	}
+
 	void processInEvent( const MidiEvent& event, const TimePos& time = TimePos() );
 	//! @a offset: frames into the engine period the event was produced at (0.5.0 W4), for a client
 	//! that places events inside its cycle (MidiClient::processOutEventAt).
@@ -190,6 +205,10 @@ public:
 
 	void subscribeReadablePort( const QString& port, bool subscribe = true );
 	void subscribeWritablePort( const QString& port, bool subscribe = true );
+	/*! Switches the output off and FORGETS the ports it was set to - a device preset that names no port.
+	 *  Switching the output off (setWritable(false)) keeps them instead: switching it back on subscribes
+	 *  them again, so disabling MIDI output does not silently empty it (track.midi_out). */
+	void clearWritablePorts();
 
 	const Map& readablePorts() const
 	{
@@ -239,6 +258,17 @@ private:
 
 	Map m_readablePorts;
 	Map m_writablePorts;
+
+	//! The destinations the output was set to when it was switched off: switching it back on subscribes
+	//! them again. Disabling the output stops the events, it does not forget the ports.
+	QStringList m_writablePortsBeforeOff;
+
+	//! The ports this port currently sends to (the writable map's true entries).
+	QStringList selectedWritablePorts() const;
+	//! The output was switched off: with @a wasEnabled, keep the destinations it had, then withdraw them.
+	void withdrawWritablePorts( bool wasEnabled );
+	//! The output was switched back on: subscribe the destinations it kept.
+	void restoreWritablePorts();
 
 	QVector<DevicePreset> m_devicePresets;
 	bool m_patchBatch = false;  //!< setOutputPatch() is applying: the models' changes do not send on their own

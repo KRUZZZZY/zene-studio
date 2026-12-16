@@ -103,6 +103,12 @@ std::size_t ringStorageSize(std::size_t frames)
 	return frames * static_cast<std::size_t>(AudioChannels);
 }
 
+#ifdef LMMS_TESTING
+//! The fill probe (see AudioRing::setFillProbeForTest in the header). Test builds only: a plain
+//! pointer test, so it allocates nothing, locks nothing and is null in the product.
+void (*s_fillProbeForTest)(AudioRing*) = nullptr;
+#endif
+
 } // namespace
 
 std::size_t encodeAudioPacket(const AudioPacketHeader& header, const float* interleaved,
@@ -192,12 +198,26 @@ AudioRing::AudioRing(std::size_t capacityFrames)
 {
 }
 
+#ifdef LMMS_TESTING
+void AudioRing::setFillProbeForTest(void (*probe)(AudioRing*))
+{
+	s_fillProbeForTest = probe;
+}
+#endif
+
 std::size_t AudioRing::fill() const
 {
 	// Load the tail first: head only grows, so head - tail can never read negative.
 	const std::size_t tail = m_tail.load(std::memory_order_acquire);
+#ifdef LMMS_TESTING
+	// The probe's window: a test moves the consumer's tail and the producer's head in it.
+	if (s_fillProbeForTest != nullptr) { s_fillProbeForTest(const_cast<AudioRing*>(this)); }
+#endif
 	const std::size_t head = m_head.load(std::memory_order_acquire);
-	return head - tail;
+	// The two loads are not a transaction: the consumer may advance the tail and the producer the head
+	// between them, so their difference can be larger than the ring can hold at any one instant. Report at
+	// most the capacity - the tail is loaded first, so the difference cannot be negative.
+	return std::min(head - tail, m_capacity);
 }
 
 std::size_t AudioRing::write(const float* interleaved, std::size_t frames)

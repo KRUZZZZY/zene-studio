@@ -30,6 +30,7 @@
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QTimer>
@@ -38,6 +39,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTextStream>
+#include <QThread>
 #include <QUrl>
 
 #ifdef LMMS_BUILD_WIN32
@@ -59,6 +61,7 @@
 #endif
 
 #include <csignal>  // To register the signal handler
+#include <cstdlib>  // std::getenv (the GUI-exit test seam below)
 
 #include "MainApplication.h"
 #include "CrashReporter.h"
@@ -70,6 +73,8 @@
 #include "DataFile.h"
 #include "NotePlayHandle.h"
 #include "embed.h"
+#include "AudioDevice.h"
+#include "AudioEngine.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "Hardware.h"
@@ -166,6 +171,42 @@ static void binaryStdout()
 #else
 static inline void binaryStdout() {}
 #endif
+
+
+/*! GUI-exit test seam (ControlAbsentSocket): when ZENE_GUI_EXIT_SEAM_DIR is set
+ *  to a directory, pause here - the caller places this immediately AFTER
+ *  Engine::stopAudioEngine() and BEFORE `delete app` in main()'s GUI exit path -
+ *  record whether the audio device was still running at this exact point in
+ *  <dir>/after-audio-stop, and wait until <dir>/release appears (bounded at
+ *  120 s so a died test driver cannot park a real shutdown forever). Unset, this
+ *  is a single getenv at process exit and nothing else. The test reads the
+ *  record while the process is paused at this synchronisation point, which
+ *  makes the audio-stop ordering a deterministic assertion instead of a
+ *  teardown race that only sometimes crashes. Runs on the main thread during
+ *  shutdown; nothing here runs on the audio thread. */
+static void pauseAtGuiExitSeam()
+{
+	const char * seamDir = std::getenv( "ZENE_GUI_EXIT_SEAM_DIR" );
+	if( seamDir == nullptr || seamDir[0] == '\0' )
+	{
+		return;
+	}
+	const QString dir = QString::fromLocal8Bit( seamDir );
+	lmms::AudioEngine * engine = lmms::Engine::audioEngine();
+	const bool audioRunning = engine != nullptr && engine->audioDev() != nullptr &&
+			engine->audioDev()->isRunning();
+	QFile marker( dir + "/after-audio-stop" );
+	if( marker.open( QIODevice::WriteOnly | QIODevice::Text ) )
+	{
+		marker.write( audioRunning ? "audio-device-running=1\n" : "audio-device-running=0\n" );
+		marker.close();
+	}
+	const QString release = dir + "/release";
+	for( int waitedMs = 0; waitedMs < 120000 && !QFile::exists( release ); waitedMs += 5 )
+	{
+		QThread::msleep( 5 );
+	}
+}
 
 
 inline void loadTranslation( const QString & tname,
@@ -273,10 +314,9 @@ void printHelp()
 		"          Default: j\n"
 		"  -o, --output <path>            Render into <path>\n"
 		"          For \"render\", provide a file path\n"
-		"          For \"rendertracks\", provide a directory path\n"
+		"          For \"rendertracks\", provide a directory path (required)\n"
 		"          For \"exportstems\", provide a directory path (required)\n"
 		"          If not specified, render will overwrite the input file\n"
-		"          For \"rendertracks\", this might be required\n"
 		"      --tail-bars <bars>         Bars rendered past the project end so an\n"
 		"          effect tail is not truncated. Default: 1 (the whole-project\n"
 		"          render's convention). \"exportstems\" only.\n"
@@ -502,6 +542,55 @@ void offerPendingCrashReport()
 // is not grown by a second copy. Behaviour is unchanged.
 
 
+// Cluster 502: the project a headless control-socket instance starts with.
+// The caller has already run Engine::init( true ), so this is the same load
+// the --run-script branch does, plus the GUI branch's unattended recovery
+// default: an explicit file wins, then an import, then the recovery file
+// THIS session owns (nobody can answer the recovery prompt here, so take
+// its default answer and say so), else a new project from the template.
+// The GUI's "open last project" preference is deliberately not read: a
+// socket instance starts the project it was asked for, deterministically.
+static void loadHeadlessControlProject( const QString & fileToLoad,
+	const QString & fileToImport, bool exitAfterImport )
+{
+	if( !fileToLoad.isEmpty() )
+	{
+		lmms::Engine::getSong()->loadProject( fileToLoad );
+		lmms::crashreporter::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		lmms::safestart::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		return;
+	}
+	if( !fileToImport.isEmpty() )
+	{
+		lmms::ImportFilter::import( fileToImport, lmms::Engine::getSong() );
+		if( exitAfterImport )
+		{
+			QTimer::singleShot( 0, qApp, &QCoreApplication::quit );
+		}
+		return;
+	}
+	const QString recoveryFile = lmms::ConfigManager::inst()->recoveryFile();
+	const lmms::ProjectRecovery::RecoveryDecision recoveryDecision =
+			lmms::ProjectRecovery::decideRecovery(
+				lmms::ProjectRecovery::readRecoveryInfo( recoveryFile ), fileToLoad );
+	if( recoveryDecision.offered() )
+	{
+		lmms::Engine::getSong()->loadProject( recoveryFile );
+		lmms::crashreporter::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		lmms::safestart::setProjectPath(
+			lmms::Engine::getSong()->projectFileName().toStdString() );
+		fprintf( stderr, "main: unattended run: recovering %s without the "
+			"\"Project recovery\" prompt (the prompt's default answer)\n",
+			qPrintable( recoveryFile ) );
+		return;
+	}
+	lmms::Engine::getSong()->createNewProject();
+}
+
+
 int main( int argc, char * * argv )
 {
 	using namespace lmms;
@@ -554,6 +643,11 @@ int main( int argc, char * * argv )
 	// named it differently (outputSpecified / outputGiven); merge train 3C keeps
 	// this single name so there is one place that sets it.
 	bool outputGiven = false;
+	// Cluster 502: whether a headless --control-socket start (no display to
+	// build a GUI on) forces the core-only application below. Decided after
+	// the first scan, before any application exists.
+	bool controlSocketGiven = false;
+	bool headlessControlSocket = false;
 	// Carries the exit code of whichever headless action ran - the Lua script or
 	// the mastering job. The process returns it in place of the event loop's.
 	int headlessExitCode = EXIT_SUCCESS;
@@ -608,6 +702,19 @@ int main( int argc, char * * argv )
 			// Scripts always run headless; the script's LuaLog output goes to
 			// stdout and the process exit code reports success.
 			coreOnly = true;
+		}
+		else if (arg == "--control-socket")
+		{
+			// Cluster 502: noted in THIS stage because it chooses the
+			// application type below, before the socket option is parsed
+			// in stage two. The value is consumed so a path that reads
+			// like an action keyword is not taken for that action.
+			// Whether it also starts WITHOUT the GUI (no display to
+			// build one on) is decided just before the application is
+			// constructed, from the environment - see
+			// decideControlSocketHeadless in UnattendedRun.
+			controlSocketGiven = true;
+			if (i + 1 < argc) { ++i; }
 		}
 		else if (arg == "--report")
 		{
@@ -756,6 +863,23 @@ int main( int argc, char * * argv )
 		return EXIT_FAILURE;
 	}
 
+	// Cluster 502: `--control-socket` on a machine with no display must not
+	// construct the GUI. MainApplication is a QApplication, and on the
+	// xcb/wayland platform with neither DISPLAY nor WAYLAND_DISPLAY set Qt
+	// aborts ("could not connect to display") at its construction - before
+	// stage two parses the socket option, so the socket never becomes
+	// usable. A named displayless platform (offscreen/minimal/vnc) and a
+	// present display both keep the GUI start exactly as before; only the
+	// no-display socket start goes core-only, like render/--run-script.
+	if( controlSocketGiven && lmms::controlSocketStartsHeadless( argc, argv ) )
+	{
+		headlessControlSocket = true;
+		coreOnly = true;
+		lmms::setAgentInstance( true );
+		fprintf( stderr, "control socket: no display detected; starting "
+			"without a GUI (core only) so the socket can be served headlessly\n" );
+	}
+
 	// 0.5.0 L14 (WF-131): the interface scale the user chose; Qt reads it only before the application exists.
 	if (!coreOnly) { lmms::appearance::applyStoredScale(configFile); }
 	// Q050-502: plug-in editors embed only in X11 windows, so a Wayland desktop runs the GUI on XWayland
@@ -882,7 +1006,7 @@ int main( int argc, char * * argv )
 			// and an empty document is not a document: refusing here is what
 			// keeps a corrupt or truncated file from reading as a successful
 			// dump of an empty project.
-			const QString d = qUncompress( stored );
+			const QByteArray d = qUncompress( stored );
 			if( d.isEmpty() )
 			{
 				fprintf( stderr, "dump: %s is not a compressed project document\n",
@@ -890,7 +1014,13 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			binaryStdout();
-			printf( "%s\n", d.toUtf8().constData() );
+			// The document IS the output: the bytes are written as they are and
+			// nothing is appended to them. printf("%s\n") added a newline of its
+			// own, so `--compress` then `--dump` returned one byte more than it
+			// was given and the v1 round trip was not the identity (cluster
+			// new-p12-122). A document that ends in '\n' keeps that '\n' because
+			// it is one of the document's bytes, not one the writer adds.
+			fwrite( d.constData(), sizeof( char ), d.size(), stdout );
 
 			return EXIT_SUCCESS;
 		}
@@ -914,6 +1044,20 @@ int main( int argc, char * * argv )
 				return EXIT_FAILURE;
 			}
 			const QByteArray stored = f.readAll();
+			// cluster new-p12-123: a zero-byte input is the same empty document a
+			// failed read would have left behind, and the sibling `--dump` refuses
+			// one by design - qUncompress() answers an empty string both for an
+			// empty document and for a payload it cannot decode, so the reader
+			// cannot tell a legitimate one apart (the `--dump` branch above). Framing it
+			// here wrote a four-byte stream nothing in this build reads back
+			// (measured 2026-12-04: stdout 4 bytes, exit 0; `--dump` on it exit 1),
+			// so the writer refuses first, like the container refusal below.
+			if( stored.isEmpty() )
+			{
+				fprintf( stderr, "compress: %s is empty; there is no project "
+					"document to frame.\n", argv[i] );
+				return EXIT_FAILURE;
+			}
 			if( lmms::projectcontainer::isContainer( stored ) )
 			{
 				// Compressing a v2 container wraps a ZIP inside v1's qCompress
@@ -1333,6 +1477,20 @@ int main( int argc, char * * argv )
 			}
 
 			controlSocket = QString::fromLocal8Bit( argv[i] );
+			// An empty path is this option's MISSING value, not "no socket
+			// requested": the flag below turns agent mode on, and the server is
+			// created only for a non-empty path, so accepting one would leave an
+			// instance that believes it is agent-driven with no socket to drive
+			// it. Printed directly, like the --report refusal above and the
+			// listen failure below: usageError()'s qCritical is swallowed where
+			// Qt logs to the journal instead of stderr, and a refusal the caller
+			// cannot see is the defect this check exists to end.
+			if( controlSocket.isEmpty() )
+			{
+				fprintf( stderr, "\nNo control socket path specified.\n\nTry \"%s --help\" for "
+					"more information.\n\n", argv[0] );
+				return EXIT_FAILURE;
+			}
 			// Mark the whole process as agent-driven before the GUI or the
 			// engine exists: from here on no modal dialog may be opened, and
 			// the commands that raise one answer with a typed result instead
@@ -1372,6 +1530,17 @@ int main( int argc, char * * argv )
 	if( mastering && !outputGiven )
 	{
 		return usageError( "No output directory specified for master (use -o)" );
+	}
+
+	// A per-track render is several files too, written INTO a directory. Without
+	// -o the project's own path stood in for that directory, so the render asked
+	// for "<project>.mmp/<n>_<track>.wav" and died on the write error instead of
+	// saying what was missing. Refused here, with master's rule and at master's
+	// place: before a project is loaded and before any session marker is armed.
+	if( renderTracks && !outputGiven )
+	{
+		fprintf( stderr, "No output directory specified for rendertracks (use -o).\n" );
+		return EXIT_FAILURE;
 	}
 
 	// A surround export is one whole-project file: per-track renders, stems and the mastering
@@ -1685,6 +1854,20 @@ int main( int argc, char * * argv )
 
 		QTimer::singleShot( 0, qApp, &QCoreApplication::quit );
 	}
+	else if( headlessControlSocket )
+	{
+		// Cluster 502: a --control-socket start with no display to build
+		// a GUI on. coreOnly already made the application a
+		// QCoreApplication above; here the engine starts core-only
+		// (the Dummy devices, as render/--run-script) instead of
+		// GuiApplication, and serves project commands over the socket
+		// that is already listening. Interface commands refuse typed
+		// ("requires an interface") through their own guards.
+		Engine::init( true );
+		destroyEngine = true;
+
+		loadHeadlessControlProject( fileToLoad, fileToImport, exitAfterImport );
+	}
 	else // otherwise, start the GUI
 	{
 		using namespace lmms::gui;
@@ -1762,12 +1945,10 @@ int main( int argc, char * * argv )
 			QMessageBox mb;
 			mb.setWindowTitle( MainWindow::tr( "Project recovery" ) );
 			// Name the project the recovery actually belongs to. Upstream's dialog
-			// says "the project of this session", which a user cannot check.
-			QString const recoveredProject =
-				recoveryDecision.projectLabel.isEmpty()
-					? MainWindow::tr( "It is a project that has not been saved yet." )
-					: MainWindow::tr( "Project it belongs to: %1" )
-						.arg( recoveryDecision.projectLabel );
+			// says "the project of this session", which a user cannot check. The
+			// paragraph is built by ProjectRecovery::recoveryProjectParagraph,
+			// which treats the label as the file name it is rather than as markup
+			// in the dialog's rich text.
 			mb.setText( QString(
 				"<html>"
 				"<p style=\"margin-left:6\">%1</p>"
@@ -1793,8 +1974,11 @@ int main( int argc, char * * argv )
 				MainWindow::tr( "Discard" ),
 				MainWindow::tr( "Launch a default session and delete "
 					"the restored files. This is not reversible." )
-							) + QStringLiteral( "<p style=\"margin-left:6\">%1</p>" )
-							.arg( recoveredProject ) );
+							) + ProjectRecovery::recoveryProjectParagraph(
+								recoveryDecision.projectLabel,
+								MainWindow::tr( "Project it belongs to: %1" ),
+								MainWindow::tr( "It is a project that has not "
+									"been saved yet." ) ) );
 
 			mb.setIcon( QMessageBox::Warning );
 			mb.setWindowIcon( embed::getIconPixmap( "icon_small" ) );
@@ -1885,6 +2069,55 @@ int main( int argc, char * * argv )
 				crashreporter::endSession();
 				safestart::endSession();
 				return EXIT_SUCCESS;
+			}
+		}
+		// Safe start (cluster gui-1211): this launch runs safe, so the project
+		// it loads is the one the crashed session had open - the marker's
+		// project (include/SafeStart.h: "loads the project with THIRD-PARTY
+		// PLUGIN INSTANCES SKIPPED"). The open-last-project preference must
+		// not gate it: with the preference off the crashed session's project
+		// was named in the notice and then a default project opened instead.
+		// An explicit file, an import, a queued file and an offered recovery
+		// all outrank it (they are the branches above and in the condition),
+		// and a marker naming a missing file or a template falls through to
+		// the preference exactly as the recent-projects branch does. An
+		// acknowledged crash is not a safe start, so it never forces the
+		// reopen.
+		else if( safestart::safeStartActive() &&
+			!safestart::lastSession().projectPath.empty() &&
+			!recoveryFilePresent )
+		{
+			const QString crashedProject = QString::fromStdString(
+				safestart::lastSession().projectPath );
+			const QFileInfo crashedFile( crashedProject );
+
+			if( crashedFile.exists() &&
+				crashedFile.suffix().toLower() != "mpt" )
+			{
+				Engine::getSong()->loadProject( crashedProject );
+			}
+			else if( ConfigManager::inst()->
+					value( "app", "openlastproject" ).toInt() &&
+				!ConfigManager::inst()->
+					recentlyOpenedProjects().isEmpty() )
+			{
+				QString f = ConfigManager::inst()->
+						recentlyOpenedProjects().first();
+				QFileInfo recentFile( f );
+
+				if ( recentFile.exists() &&
+					recentFile.suffix().toLower() != "mpt" )
+				{
+					Engine::getSong()->loadProject( f );
+				}
+				else
+				{
+					Engine::getSong()->createNewProject();
+				}
+			}
+			else
+			{
+				Engine::getSong()->createNewProject();
 			}
 		}
 		// If enabled, open last project if there is one. Else, create
@@ -1984,10 +2217,16 @@ int main( int argc, char * * argv )
 	// AudioEngineWorkerThread::workerThreads while the render thread was iterating
 	// it in drainDeferredPlayHandleEdits() -> SIGSEGV in
 	// QArrayDataPointer::reallocateAndGrow, fault_addr=0, exit status -11 and a
-	// crash report after a clean "Shutting down..." (measured: 2 of 8
-	// ControlAbsentSocket runs, 5 of 5 with MALLOC_PERTURB_=165; gdb showed the
-	// main thread already inside libc exit()).
+	// crash report after a clean "Shutting down..." (measured intermittently:
+	// 2 of 8 ControlAbsentSocket runs, and only 1 of 5 in a later ctest round
+	// despite MALLOC_PERTURB_=165 - which is why the pauseAtGuiExitSeam
+	// synchronisation point below, not the crash, is the regression check;
+	// gdb showed the main thread already inside libc exit()).
 	Engine::stopAudioEngine();
+
+	// ControlAbsentSocket seam: paused here (only when armed by the test) the
+	// audio-stop ordering above can be inspected deterministically.
+	pauseAtGuiExitSeam();
 
 	delete app;
 

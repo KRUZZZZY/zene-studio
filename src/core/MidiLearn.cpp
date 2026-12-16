@@ -30,6 +30,7 @@
 #include "AutomatableModel.h"
 #include "ControllerConnection.h"
 #include "Engine.h"
+#include "Midi.h"
 #include "MidiController.h"
 #include "MidiEvent.h"
 #include "MidiPort.h"
@@ -68,8 +69,13 @@ constexpr unsigned kControllerShift = 10;
 constexpr std::uint64_t kControllerMask = 0xFFFFull << kControllerShift;
 constexpr std::uint64_t kPayloadMask = kChannelMask | kControllerMask;
 constexpr std::uint64_t kGenerationUnit = 1ull << 32;
-constexpr int kMaxChannel = 0xFF;
-constexpr int kMaxController = 0xFFFF;
+// The ranges a MIDI message can carry, not the width of the payload fields above: a zero-based
+// channel is 0..15 (MidiPort stores it 1-based, where 0 means "any channel") and a controller
+// number is 0..127. A wider guard would turn -1 into "any channel" and clamp 16 onto another
+// channel when the port installs it.
+constexpr int kMinChannel = 1;
+constexpr int kMaxChannel = MidiChannelCount;
+constexpr int kMaxController = MidiControllerCount - 1;
 } // namespace
 
 
@@ -196,7 +202,7 @@ void MidiLearn::requestBinding(int channel, int controllerNum, std::uint64_t see
 	{
 		return;  // a request is already waiting (the first one wins), or the learn is no longer armed
 	}
-	if (channel < 0 || channel > kMaxChannel || controllerNum < 0 || controllerNum > kMaxController)
+	if (channel < kMinChannel || channel > kMaxChannel || controllerNum < 0 || controllerNum > kMaxController)
 	{
 		return;  // not a value a MIDI message can carry; nothing to bind
 	}
@@ -230,9 +236,18 @@ bool MidiLearn::handleMidiEvent(const MidiEvent& event)
 	}
 
 	// MidiPort input channels are 1-based, with 0 meaning "any channel"; bind to
-	// the channel the controller actually transmitted on.
-	const int channel = event.channel() + 1;
+	// the channel the controller actually transmitted on. A message carries a
+	// zero-based channel 0..15, so anything else is not a channel at all:
+	// converting it would turn -1 into 0 ("any channel") and 16 into a channel
+	// the port clamps onto another one. Drop it and leave the learn armed for
+	// the next control-change a wire can carry.
+	const int midiChannel = event.channel();
 	const int controllerNum = event.controllerNumber();
+	if (midiChannel < 0 || midiChannel >= MidiChannelCount)
+	{
+		return false;
+	}
+	const int channel = midiChannel + 1;
 
 	if (onGuiThread())
 	{

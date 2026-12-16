@@ -52,6 +52,13 @@ namespace lmms
 
 ControlRegistry* ControlRegistry::s_instance = nullptr;
 bool ControlRegistry::s_ready = false;
+int ControlRegistry::s_undoReplayDepth = 0;
+
+ControlRegistry::UndoReplayScope::UndoReplayScope() { ++s_undoReplayDepth; }
+
+ControlRegistry::UndoReplayScope::~UndoReplayScope() { --s_undoReplayDepth; }
+
+bool ControlRegistry::undoReplayActive() { return s_undoReplayDepth > 0; }
 
 constexpr int ControlProtocolVersion = 1;
 
@@ -314,11 +321,25 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 namespace
 {
 
+//! Whether a snapshot-class reply says the change did NOT happen, in one of the two words a handler uses for it:
+//! `changed: false` (the general one, BUG 12) or `removed: false` (a delete's own word - controller.template_delete
+//! answers it for a name the store does not hold, Luna cluster 2772). A non-boolean `removed` is a name or a count,
+//! not a no-op report, so it is ignored.
+bool snapshotReportsNoChange(const QJsonObject& reply)
+{
+	const QJsonValue changed = reply.value(QStringLiteral("changed"));
+	if (changed.isBool() && !changed.toBool()) { return true; }
+	const QJsonValue removed = reply.value(QStringLiteral("removed"));
+	return removed.isBool() && !removed.toBool();
+}
+
 //! A true-inverse command leaves a journal step - or, for one with its own mechanism, a transaction payload - whenever it
 //! changes something, so a call that left neither changed nothing (a report-only call, a value it already had) and is
 //! no transaction and no macro step (review W3-batchA #4, #8).
 //! A snapshot command that replies changed:false is the same case (BUG 12): a value it already has leaves nothing to
-//! snapshot, and a record for it would be a reversible no-op on top of the last real change.
+//! snapshot, and a record for it would be a reversible no-op on top of the last real change. A snapshot DELETE that
+//! replies removed:false is that same case in the delete family's own word (Luna cluster 2772): no file or event was
+//! removed, so there is nothing to snapshot either.
 bool changedNothing(bool journalled, quint64 step, const QString& commandId, const ControlResult& result)
 {
 	if (step != 0 || result.result.contains(QStringLiteral("__transaction"))) { return false; }
@@ -326,8 +347,7 @@ bool changedNothing(bool journalled, quint64 step, const QString& commandId, con
 	if (row == nullptr) { return false; }
 	if (row->cls == control::ReversibilityClass::Snapshot)
 	{
-		const QJsonValue changed = result.result.value(QStringLiteral("changed"));
-		return changed.isBool() && !changed.toBool();
+		return snapshotReportsNoChange(result.result);
 	}
 	return journalled && row->cls == control::ReversibilityClass::TrueInverse;
 }
@@ -381,11 +401,13 @@ bool recordsItsOwnStep(bool mutating, bool changed, bool enclosedByMutating)
 	return mutating && changed && !enclosedByMutating;
 }
 
-/*! Whether a nested call's own record is folded into an enclosing mutating step while
- *  carrying a descriptor that step does not keep. */
-bool foldsIntoEnclosingStep(bool mutating, bool changed, bool enclosedByMutating, const QJsonObject& result)
+/*! Whether a nested call's change is folded into an enclosing mutating step. Every changed
+ *  nested mutation counts, descriptor or not (cluster new-p20-30): a changed child with no
+ *  descriptor still changed the project inside the outer step, so the outer inverse cannot
+ *  claim to reverse it unless it explicitly covers nested changes. */
+bool foldsIntoEnclosingStep(bool mutating, bool changed, bool enclosedByMutating)
 {
-	return mutating && changed && enclosedByMutating && result.contains(QStringLiteral("__transaction"));
+	return mutating && changed && enclosedByMutating;
 }
 
 //! A script can return an error after it has changed the project and kept its whole-session undo step.
@@ -444,10 +466,18 @@ void markFoldedNestedChanges(ControlResult* result, int folded, int foldedBefore
 	// A whole-session checkpoint (script.run, Q050-044) restores everything its nested commands did.
 	if (descriptor.value(QStringLiteral("covers_nested")).toBool(false)) { return; }
 	const QString prior = descriptor.value(QStringLiteral("mechanism")).toString();
+	const QString foldedNote = QStringLiteral("a command this call ran inside itself changed the "
+		"project and its own inverse is not part of this record, so this step is not reported as reversible");
 	descriptor.insert(QStringLiteral("reversible"), false);
-	descriptor.insert(QStringLiteral("mechanism"), QStringLiteral("a command this call ran inside itself changed the "
-		"project and its own inverse is not part of this record, so this step is not reported as reversible")
+	descriptor.insert(QStringLiteral("mechanism"), foldedNote
 		+ (prior.isEmpty() ? QString() : QStringLiteral(" (") + prior + QStringLiteral(")")));
+	// When the outer handler supplied no descriptor, stamp one so recordTransactionOf records
+	// irreversible rather than re-deriving a journalled-true_inverse claim that covers this step.
+	if (descriptor.isEmpty())
+	{
+		descriptor.insert(QStringLiteral("before"), QJsonObject());
+		descriptor.insert(QStringLiteral("inverse"), QJsonObject());
+	}
 	result->result.insert(QStringLiteral("__transaction"), descriptor);
 }
 
@@ -576,7 +606,7 @@ void ControlRegistry::recordCall(const QString& commandId, const QJsonObject& ar
 	bool coalesced, quint64 step, bool mutating, bool changed, bool enclosedByMutating, bool enclosedByWrapper,
 	int foldedBefore)
 {
-	m_foldedNestedRecords += static_cast<int>(foldsIntoEnclosingStep(mutating, changed, enclosedByMutating, result->result));
+	m_foldedNestedRecords += static_cast<int>(foldsIntoEnclosingStep(mutating, changed, enclosedByMutating));
 	const bool ownStep = recordsItsOwnStep(mutating, changed, enclosedByMutating);
 	// A recorded call that produced NO journal step breaks a coalescing run: its record is not a step the run
 	// can extend, so the next press must open its own step and record (a call that records nothing leaves the

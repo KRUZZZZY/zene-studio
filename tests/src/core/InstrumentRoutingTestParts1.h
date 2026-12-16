@@ -168,9 +168,9 @@ void InstrumentRoutingTest::outputBusesRouteAndDeliver() {
 	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
 	PlanarBlock block(frames);
 	silenceChannel(target.index);
-	buses.deliver(block.pointers, 4, frames, true);
+	buses.deliver(block.pointers, 4, frames, 0.0f);
 	QVERIFY(!Engine::mixer()->mixerChannel(target.index)->m_hasInput);  // muted: nothing delivered
-	buses.deliver(block.pointers, 4, frames, false);
+	buses.deliver(block.pointers, 4, frames, 1.0f);
 	const MixerChannel* channel = Engine::mixer()->mixerChannel(target.index);
 	QVERIFY(channel->m_hasInput);
 	QCOMPARE(channel->m_buffer[frames - 1][0], 0.5f);
@@ -201,11 +201,11 @@ void InstrumentRoutingTest::outputBusReroutedDelayLineStartsEmpty() {
 	std::fill(quiet.data[3].begin(), quiet.data[3].end(), 0.0f);
 
 	QVERIFY(buses.route(1, target.id));
-	buses.deliver(loud.pointers, 4, frames, false);  // the loud block now sits in the delay line
+	buses.deliver(loud.pointers, 4, frames, 1.0f);  // the loud block now sits in the delay line
 	QVERIFY(buses.route(1, -1));                     // unrouted: the line must not keep it
 	QVERIFY(buses.route(1, target.id));
 	silenceChannel(target.index);
-	buses.deliver(quiet.pointers, 4, frames, false);
+	buses.deliver(quiet.pointers, 4, frames, 1.0f);
 
 	const MixerChannel* channel = Engine::mixer()->mixerChannel(target.index);
 	QCOMPARE(channel->m_buffer[frames - 1][0], 0.0f);  // stale loud audio would emerge here

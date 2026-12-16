@@ -76,14 +76,21 @@ inline QString fromUtf8OrEmpty(const char* text)
  * Two shapes cannot be rebuilt from JSON and must always take the loading
  * path: a descriptor whose sub-plugin enumeration is a virtual call into the
  * library (SubPluginFeatures), and a descriptor whose logo is a compiled-in
- * XPM (there is no name to look up). Everything else - the native LMMS
- * plugins - is plain data: strings, a version, a type, a pixmap name.
+ * XPM (there is no name to look up). A record without a name/displayName or
+ * without a concrete Plugin::Type cannot be rebuilt faithfully either (the
+ * JSON reader drops such records; this is the same rule for a record that
+ * reached the cache without passing through it) and takes the loading path.
+ * Everything else - the native LMMS plugins - is plain data: strings, a
+ * version, a type, a pixmap name.
  */
 inline bool cacheRecordServes(const PluginScanRecord& record)
 {
 	if (record.status != PluginScanRecord::Status::HasDescriptor) { return false; }
 	if (record.hasSubPluginFeatures) { return false; }
 	if (record.logoHasInlinePixmap) { return false; }
+	if (record.name.isEmpty() || record.displayName.isEmpty()) { return false; }
+	if (record.type < static_cast<int>(Plugin::Type::Instrument)
+		|| record.type > static_cast<int>(Plugin::Type::Other)) { return false; }
 	return true;
 }
 
@@ -190,10 +197,18 @@ inline PluginLoadOutcome loadPluginDescriptor(const QFileInfo& file)
 	return outcome;
 }
 
-//! What the remembered record says this run should do with one candidate.
+/*!
+ * What the remembered record says this run should do with one candidate.
+ * A remembered load failure is never trusted: the fingerprint (path, size,
+ * mtime) says nothing about the cause, and a missing dependency that was
+ * installed or a permission that was fixed leaves the plugin file untouched.
+ * The failing dlopen is repeated every scan instead; a load that hangs is the
+ * quarantine list's job, not this cache's.
+ */
 inline ScanPlan planForCandidate(const PluginScanRecord* record)
 {
 	if (record == nullptr) { return ScanPlan::Load; }
+	if (record->status == PluginScanRecord::Status::LoadFailed) { return ScanPlan::Load; }
 	if (record->status != PluginScanRecord::Status::HasDescriptor) { return ScanPlan::Skip; }
 	return cacheRecordServes(*record) ? ScanPlan::Serve : ScanPlan::Load;
 }
@@ -206,7 +221,7 @@ inline ScanPlan planForCandidate(const PluginScanRecord* record)
  */
 inline void planPluginScan(const QSet<QFileInfo>& files, const PluginScanCache& cache,
 	QHash<QString, ScanPlan>& plans, QSet<QFileInfo>& toLoad,
-	PluginFactory::ScanStats& stats, QHash<QString, QString>& errors)
+	PluginFactory::ScanStats& stats)
 {
 	for (const QFileInfo& file : files)
 	{
@@ -220,12 +235,6 @@ inline void planPluginScan(const QSet<QFileInfo>& files, const PluginScanCache& 
 			break;
 		case ScanPlan::Skip:
 			stats.negativeFromCache++;
-			if (record != nullptr && record->status == PluginScanRecord::Status::LoadFailed)
-			{
-				// Same error text the failed load produced last time, so
-				// Plugin::instantiate() still explains itself.
-				errors[file.baseName()] = record->error;
-			}
 			break;
 		case ScanPlan::Load:
 			stats.scanned++;

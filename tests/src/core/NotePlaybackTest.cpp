@@ -61,6 +61,7 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "ChordTrack.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
@@ -464,6 +465,9 @@ private slots:
 
 	void monstroRandomLfoAtLowSampleRateRenders();
 
+	//! Cluster new-p9-296: the release knob is a duration in ms; the instrument reports it as one.
+	void monstroReportsConfiguredReleaseTime();
+
 	void repeatsSoundAsMoreHits();
 
 	//! Q050-294.1: the step view's ratchet and chance are PLAYED, not display values. note.step_set writes the same
@@ -528,6 +532,10 @@ private slots:
 
 	void chaseSoundsANotePlaybackStartsInside();
 
+	//! new-p17-68: a chased note sounds from the playhead, so chord follow reads the chord at the
+	//! playhead (the tick playback seeks to), not the chord at the note's original onset.
+	void chasedNoteFollowsTheChordAtThePlayhead();
+
 	void swingDelaysTheOffBeatsOnly();
 
 	void perNoteLyricsRequireText();
@@ -551,6 +559,9 @@ private slots:
 	//! swing to give, and a negative delay must never reach the unsigned result: at full swing,
 	//! -1 frame per tick used to come back as -9 frames, which is 2^64 - 9 frames.
 	void delayFramesStaysAFrameCount();
+
+	//! A non-default swing grid persists even at zero swing; the default state does not persist.
+	void nonDefaultSwingGridPersistsAtZeroSwing();
 
 	void swingRejectsValuesJustAboveMaximum();
 

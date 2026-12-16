@@ -38,6 +38,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMimeData>
+#include <QPointer>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -575,6 +576,10 @@ private slots:
 
 	//! The other two file-drop routes into a locked track: onto one of its clips, and onto its header.
 	void aFileDroppedOnALockedTracksClipOrHeaderMakesNoClip();
+
+	//! cluster new-p21-110: guard for the PatternStore view-found removal path (its body is in
+	//! ArrangerFileDropTestParts1.h, with the new-p14-350 locked-track cases).
+	void undoingAPatternEditorCopyWithAViewRemovesTheTrackFromTheStore();
 
 private:
 	QTemporaryDir m_home;

@@ -101,7 +101,11 @@ void ControlRegistry::extendForMergedStep(const NestedRecord& child, const Contr
 	stamped.command = child.command;
 	stamped.reversible = recorded.value(QStringLiteral("reversible")).toBool(false);
 	stampContract(child.command, &stamped);
-	const bool reversible = stamped.reversible && child.step != 0;
+	// new-p14-68: payload-less fallback, as in recordTransactionOf (ControlRegistry.cpp:632): a
+	// true_inverse child that left a journal step is reversed by that step, payload or not.
+	const bool journalled = recorded.isEmpty() && child.step != 0
+		&& stamped.cls == QLatin1String("true_inverse");
+	const bool reversible = (stamped.reversible || journalled) && child.step != 0;
 	Transaction& top = m_transactions.last();
 	const int previousBytes = top.bytes;
 	// The run's record now covers the nested call too: its class is the weaker of the two, and it is not
@@ -138,7 +142,11 @@ void ControlRegistry::recordAggregate(const QString& wrapperId, const ControlRes
 		stamped.command = child.command;
 		stamped.reversible = recorded.value(QStringLiteral("reversible")).toBool(false);
 		stampContract(child.command, &stamped);
-		const bool reversible = stamped.reversible && child.step != 0;
+		// new-p14-68: payload-less fallback, as in recordTransactionOf (ControlRegistry.cpp:632): a
+		// true_inverse child that left a journal step is reversed by that step, payload or not.
+		const bool journalled = recorded.isEmpty() && child.step != 0
+			&& stamped.cls == QLatin1String("true_inverse");
+		const bool reversible = (stamped.reversible || journalled) && child.step != 0;
 		everyChildReversible = everyChildReversible && reversible;
 		classes.append(stamped.cls);
 		children.append(QJsonObject{{QStringLiteral("command"), child.command}, {QStringLiteral("class"), stamped.cls},

@@ -38,6 +38,7 @@
 #include "MpeSynthExpression.h"
 #include "Note.h"
 #include "PlayHandle.h"
+#include "RackZoneMarks.h"
 #include "Track.h"
 
 class QReadWriteLock;
@@ -50,7 +51,6 @@ class MidiClip;
 class NotePlayHandle;
 
 using NotePlayHandleList = QList<NotePlayHandle*>;
-using ConstNotePlayHandleList = QList<const NotePlayHandle*>;
 
 class LMMS_EXPORT NotePlayHandle : public PlayHandle, public Note
 {
@@ -228,6 +228,15 @@ public:
 		return m_generation;
 	}
 
+	/*! The racks that have played THIS note instance's zone sample to its end (RackZoneMark): a fixed set, so
+	 *  the memory ends with the note instead of taking one of a rack's voices. Read and appended on the audio
+	 *  thread by RackZoneInputs, empty again in every new note instance - a pooled handle is constructed
+	 *  afresh, which is a different note. */
+	auto rackZoneMarks() -> RackZoneMarks&
+	{
+		return m_rackZoneMarks;
+	}
+
 	/*! Returns volume level at given frame (envelope/LFO) */
 	float volumeLevel( const f_cnt_t frame );
 
@@ -312,11 +321,6 @@ public:
 	    belonging to this instrument track - used by arpeggiator.
 	    Ignores child note-play-handles, returns -1 when called on one */
 	int index() const;
-
-	/*! Returns list of note-play-handles belonging to given instrument track.
-	    If allPlayHandles = true, also released note-play-handles and children
-	    are returned */
-	static ConstNotePlayHandleList nphsOfInstrumentTrack( const InstrumentTrack* Track, bool allPlayHandles = false );
 
 	/*! Returns whether given NotePlayHandle instance is equal to *this */
 	bool operator==( const NotePlayHandle & _nph ) const;
@@ -492,6 +496,7 @@ private:
 	bool m_releaseStarted;
 	bool m_hasMidiNote;
 	std::atomic_bool m_baseInstrumentNoteAccepted{true};
+	RackZoneMarks m_rackZoneMarks;				// racks that played this note's zone sample out
 	bool m_hasParent;						// indicates whether note has parent
 	NotePlayHandle * m_parent;			// parent note
 	bool m_hadChildren;

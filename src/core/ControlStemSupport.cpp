@@ -95,6 +95,14 @@ bool isTerminal(StemJobManager::State state)
 		|| state == StemJobManager::State::Failed;
 }
 
+/*! The answer for a job that completed but whose buffers the engine has given back
+ *  to stay inside its retention bounds (StemJobManager.h; cluster 5399). */
+QString releasedResultText(int jobId)
+{
+	return QStringLiteral("stem job %1 completed, but its stem buffers have since been released to keep the "
+		"engine's retained results bounded: split the source again to get its four stems").arg(jobId);
+}
+
 /*! Writes \a buffer as float32 RIFF/WAVE. The buffer IS the interleaved stereo
  *  stream: SampleFrame is two sample_t (float) with no padding
  *  (include/SampleFrame.h:50-53, include/LmmsTypes.h:39), which the static
@@ -279,12 +287,7 @@ public:
 
 	bool cancel(int jobId, QJsonObject* job, QString* error)
 	{
-		if (!m_jobs.contains(jobId))
-		{
-			*error = QStringLiteral("no stem job with id %1 was issued by this instance "
-				"(stem.job_status lists the ones that were)").arg(jobId);
-			return false;
-		}
+		if (!requireJob(jobId, error)) { return false; }
 		const auto state = m_manager.state(jobId);
 		if (isTerminal(state))
 		{
@@ -302,12 +305,7 @@ public:
 	 *  only difference is that the caller wants the audio, not files. */
 	bool takeResult(int jobId, StemSet* stems, QString* error)
 	{
-		if (!m_jobs.contains(jobId))
-		{
-			*error = QStringLiteral("no stem job with id %1 was issued by this instance "
-				"(stem.job_status lists the ones that were)").arg(jobId);
-			return false;
-		}
+		if (!requireJob(jobId, error)) { return false; }
 		const auto state = m_manager.state(jobId);
 		if (state != StemJobManager::State::Completed)
 		{
@@ -316,18 +314,15 @@ public:
 				"error is in it when it failed)").arg(jobId).arg(stateName(state));
 			return false;
 		}
-		*stems = m_manager.result(jobId);
+		const StemSet stored = m_manager.result(jobId);
+		if (stored[0] == nullptr) { *error = releasedResultText(jobId); return false; }
+		*stems = stored;
 		return true;
 	}
 
 	bool writeResult(int jobId, const QString& directory, QJsonObject* result, QString* error)
 	{
-		if (!m_jobs.contains(jobId))
-		{
-			*error = QStringLiteral("no stem job with id %1 was issued by this instance "
-				"(stem.job_status lists the ones that were)").arg(jobId);
-			return false;
-		}
+		if (!requireJob(jobId, error)) { return false; }
 		const auto state = m_manager.state(jobId);
 		if (state != StemJobManager::State::Completed)
 		{
@@ -337,6 +332,8 @@ public:
 			return false;
 		}
 		const StemSet stems = m_manager.result(jobId);
+		// cluster 5399: a COMPLETED job can have no buffers left; say that, not a missing stem.
+		if (stems[0] == nullptr) { *error = releasedResultText(jobId); return false; }
 		QDir().mkpath(directory);
 		if (!QFileInfo(directory).isDir())
 		{
@@ -345,20 +342,25 @@ public:
 		}
 
 		const JobRecord record = m_jobs.value(jobId);
+		for (int i = 0; i < NumStems; ++i)
+		{
+			if (stems[static_cast<size_t>(i)] == nullptr)
+			{
+				*error = QStringLiteral("stem job %1 has no '%2' stem")
+					.arg(jobId).arg(QString::fromLatin1(stemName(static_cast<Stem>(i))));
+				return false;
+			}
+		}
+		// All four files are published as one set (stemWriteStemSet), never one by one.
+		if (!stemWriteStemSet(stems, record.sampleRate, directory, error))
+		{
+			return false;
+		}
 		QJsonArray files;
 		for (int i = 0; i < NumStems; ++i)
 		{
 			const QString name = QString::fromLatin1(stemName(static_cast<Stem>(i)));
-			if (stems[static_cast<size_t>(i)] == nullptr)
-			{
-				*error = QStringLiteral("stem job %1 has no '%2' stem").arg(jobId).arg(name);
-				return false;
-			}
 			const QString path = QDir(directory).filePath(name + QStringLiteral(".wav"));
-			if (!stemWriteWavFile(path, *stems[static_cast<size_t>(i)], record.sampleRate, error))
-			{
-				return false;
-			}
 			QJsonObject entry;
 			entry.insert(QStringLiteral("name"), QFileInfo(path).fileName());
 			entry.insert(QStringLiteral("stem"), name);
@@ -385,6 +387,14 @@ public:
 	}
 
 private:
+	bool requireJob(int jobId, QString* error) const
+	{
+		if (has(jobId)) { return true; }
+		*error = QStringLiteral("no stem job with id %1 was issued by this instance "
+			"(stem.job_status lists the ones that were)").arg(jobId);
+		return false;
+	}
+
 	/*! True when the only thing between the backend and a run is the default
 	 *  model, and a job may fetch it: the model is absent, the default spec is
 	 *  pinned, LMMS_STEM_MODEL does not name its own file (an explicit path is

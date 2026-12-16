@@ -24,6 +24,7 @@
 #include "SessionCheckpoint.h"
 
 #include <functional>
+#include <utility>
 
 #include <QDomDocument>
 #include <QDomElement>
@@ -63,6 +64,14 @@ bool restoreCheckpointSession(Song* song, const QByteArray& snapshot, const QStr
 	return restored;
 }
 
+//! The history the opened project was opened with, held between the step's undo (which takes it off
+//! the stack) and its redo (which puts it back with the project). One holder per step, so a second
+//! undo/redo cycle of the same step replaces what it holds rather than doubling it.
+struct HeldHistory
+{
+	ProjectJournal::LoadedSteps steps;
+};
+
 //! The undo step restores the pre-action session; redo restores the captured post-action session.
 //! \a fileStep, when given, is the file change the same step undoes and redoes with it.
 void pushRestoreStep(SessionCheckpoint& checkpoint, bool discardLoadedSteps,
@@ -75,20 +84,29 @@ void pushRestoreStep(SessionCheckpoint& checkpoint, bool discardLoadedSteps,
 	const QString fileBefore = checkpoint.fileBefore;
 	const QStringList skippedBefore = checkpoint.skippedBefore;
 	const bool containerBefore = checkpoint.containerV2Before;
+	const std::shared_ptr<HeldHistory> held = std::make_shared<HeldHistory>();
 
-	std::function<void()> undo = [before, fileBefore, skippedBefore, containerBefore, discardLoadedSteps, fileUndo]() {
+	std::function<void()> undo = [before, fileBefore, skippedBefore, containerBefore, held, discardLoadedSteps, fileUndo]() {
 		if (fileUndo) { fileUndo(); }
 		Song* song = Engine::getSong();
 		restoreCheckpointSession(song, *before, fileBefore, skippedBefore, containerBefore);
-		// An opened project's history is that project's, not the displaced session's.
+		// An opened project's history is that project's, not the displaced session's: it comes off the
+		// stack here (one more undo would otherwise reach into the other project) and this step's redo
+		// puts it back with the project it belongs to.
 		if (discardLoadedSteps)
 		{
-			if (ProjectJournal* journal = Engine::projectJournal()) { journal->discardLoadedSteps(); }
+			if (ProjectJournal* journal = Engine::projectJournal()) { held->steps = journal->detachLoadedSteps(); }
 		}
 	};
-	std::function<void()> redo = [after, fileAfter, skippedAfter, containerAfter, fileRedo]() {
-		restoreCheckpointSession(Engine::getSong(), *after, fileAfter, skippedAfter, containerAfter);
+	std::function<void()> redo = [after, fileAfter, skippedAfter, containerAfter, held, fileRedo]() {
+		const bool restored = restoreCheckpointSession(Engine::getSong(), *after, fileAfter, skippedAfter, containerAfter);
 		if (fileRedo) { fileRedo(); }
+		// The session is the opened project again, so its own history comes back with it - for nothing
+		// when the load was refused (the session is not that project) or the project had no history.
+		if (restored && !held->steps.steps.isEmpty())
+		{
+			if (ProjectJournal* journal = Engine::projectJournal()) { journal->reattachLoadedSteps(std::move(held->steps)); }
+		}
 	};
 	addStructuralUndoStep(std::move(undo), std::move(redo), checkpoint.retainedBytes);
 }
@@ -266,8 +284,12 @@ bool loadProjectWithCheckpoint(const QString& path, const QStringList& skipSecti
 	}
 
 	Song* song = Engine::getSong();
-	song->loadProject(path, skipSections);
-	const bool checkpointReady = !taken.taken() || !song->loadRefusal().isEmpty()
+	// The load's own answer (new-p12-258). A REFUSAL leaves the previous session loaded, so
+	// there is nothing to keep for redo; a CANCELLED load does replace it with a new project,
+	// so the displaced session is still kept - exactly what this did when it read the absence
+	// of a refusal, now said in the load's terms.
+	const Song::LoadResult loaded = song->loadProject(path, skipSections);
+	const bool checkpointReady = !taken.taken() || loaded == Song::LoadResult::Refused
 		|| pushLoadedSessionForRedo(&taken, song, refusal);
 	if (checkpoint != nullptr) { *checkpoint = taken; }
 	return checkpointReady;
@@ -291,8 +313,10 @@ bool reloadProjectWithFileStep(const QString& path, const SessionFileStep& step,
 		return true;
 	}
 	Song* song = Engine::getSong();
-	song->loadProject(path, QStringList());
-	if (!song->loadRefusal().isEmpty()) { *note = song->loadRefusal(); }
+	// Same reading as loadProjectWithCheckpoint(): only a REFUSAL is the load's refusal
+	// (new-p12-258); a cancelled load still gets its redo step.
+	const Song::LoadResult loaded = song->loadProject(path, QStringList());
+	if (loaded == Song::LoadResult::Refused) { *note = song->loadRefusal(); }
 	else { pushLoadedSessionForRedo(&taken, song, note, &step); }
 	if (checkpoint != nullptr) { *checkpoint = taken; }
 	return true;

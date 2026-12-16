@@ -249,16 +249,25 @@ void registerTransportCommands(ControlRegistry& registry)
 			result.insert(QStringLiteral("position_ticks"), static_cast<qint64>(song->getPlayPos().getTicks()));
 			QJsonObject before;
 			before.insert(QStringLiteral("position_ticks"), previous);
-			QJsonObject inverse;
-			inverse.insert(QStringLiteral("op"), QStringLiteral("transport.seek"));
-			inverse.insert(QStringLiteral("args"), QJsonObject{{QStringLiteral("ticks"), previous}});
+			before.insert(QStringLiteral("song_position_ticks"), previousSong);
+			before.insert(QStringLiteral("stopped_position_ticks"), previousStopped);
 			QJsonObject transaction;
 			transaction.insert(QStringLiteral("before"), before);
-			transaction.insert(QStringLiteral("inverse"), inverse);
+			// A stopped seek moves BOTH the stopped timeline and the Song timeline
+			// (setTransportPosition above), so no single transport.seek replay can
+			// restore both prior positions when they differ: it sets both to the
+			// one tick it carries. The recorded action step restores each one
+			// separately, so the reported inverse is control.undo - the same
+			// shape ControlCommandsViewMemory.cpp reports for its list edits.
+			transaction.insert(QStringLiteral("inverse"),
+				QJsonObject{{QStringLiteral("op"), QStringLiteral("control.undo")},
+					{QStringLiteral("args"), QJsonObject()}});
 			transaction.insert(QStringLiteral("reversible"), true);
 			transaction.insert(QStringLiteral("mechanism"),
 				QStringLiteral("action checkpoint: the play head is not a JournallingObject, so the "
-					"recorded undo step calls Song::setPlayPos with the previous tick"));
+					"recorded undo step calls Song::setPlayPos with each previous tick (the stopped "
+					"and Song positions a stopped seek moved, or the position of the play mode the "
+					"seek ran in)"));
 			result.insert(QStringLiteral("__transaction"), transaction);
 			return ControlResult::success(result);
 		};

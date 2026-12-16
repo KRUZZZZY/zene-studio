@@ -106,9 +106,12 @@ int allocateGroupId()
 {
 	// The project-scoped counter, so a group number is never handed out twice in
 	// one document and never reused after a reload (the counter rides the
-	// project's own `next-id` attribute). Never 0: 0 is "unlinked".
-	const int id = ProjectIds::allocate();
-	return id > 0 ? id : 1;
+	// project's own `next-id` attribute). Never 0: 0 is "unlinked". Skip it by
+	// allocating again so the remapped value is consumed too: returning 1 for
+	// an allocated 0 would hand 1 out again to the next group.
+	int id = ProjectIds::allocate();
+	while (id <= 0) { id = ProjectIds::allocate(); }
+	return id;
 }
 
 QVector<MidiClip*> contentMembersOf(const Clip* clip)

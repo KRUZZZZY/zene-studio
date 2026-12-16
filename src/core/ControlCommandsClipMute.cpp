@@ -109,6 +109,21 @@ void registerClipSetMute(ControlRegistry& registry)
 			return error;
 		}
 		const bool previous = ref.clip->isMuted();
+		const bool wanted = args.value(QStringLiteral("muted")).toBool();
+		// A request for the mute the clip ALREADY carries changes nothing, so it must
+		// record nothing: the registry writes a record for every call whose result
+		// carries a transaction, and a record with no journal step under it is what the
+		// next control.undo meets first - it refuses 'irreversible' and the real edit
+		// before it stays. The reply is the unchanged state (the same keys the change
+		// path answers with), so a client cannot tell the two apart by the shape of the
+		// answer - only by the flag it reports. clip.set_record's guard is the same.
+		if (wanted == previous)
+		{
+			QJsonObject unchanged;
+			unchanged.insert(QStringLiteral("clip"), id);
+			unchanged.insert(QStringLiteral("muted"), previous);
+			return ControlResult::success(unchanged);
+		}
 		QJsonObject before;
 		before.insert(QStringLiteral("clip"), id);
 		before.insert(QStringLiteral("muted"), previous);
@@ -116,7 +131,7 @@ void registerClipSetMute(ControlRegistry& registry)
 		// The muted model of a Clip is a BoolModel, i.e. a JournallingObject: its
 		// setValue is ONE journal checkpoint, the same mechanism the track's mute
 		// (track.set_mute) and the GUI's own toggle reverse through.
-		ref.clip->setMuted(args.value(QStringLiteral("muted")).toBool());
+		ref.clip->setMuted(wanted);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("clip"), id);

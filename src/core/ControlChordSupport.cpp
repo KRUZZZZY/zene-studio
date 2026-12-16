@@ -307,8 +307,8 @@ bool readDetectOptions(const QJsonObject& args, ChordDetect::DetectOptions* out,
 	tick_t minClasses = 2;
 	if (!readOptionalTicks(args, QStringLiteral("window_ticks"), 0, DefaultTicksPerBar, &window,
 			error)
-		|| !readOptionalTicks(args, QStringLiteral("min_pitch_classes"), 1, 13, &minClasses,
-			error))
+		|| !readOptionalTicks(args, QStringLiteral("min_pitch_classes"), 1, MaxPitchClasses,
+			&minClasses, error))
 	{
 		return false;
 	}

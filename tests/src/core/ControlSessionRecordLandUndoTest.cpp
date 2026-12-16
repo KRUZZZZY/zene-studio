@@ -80,6 +80,7 @@ class ControlSessionRecordLandUndoTest : public QObject
 
 	Song* m_song = nullptr;
 	Track* m_first = nullptr;
+	Track* m_second = nullptr;
 
 private slots:
 	void initTestCase()
@@ -95,11 +96,13 @@ private slots:
 		Engine::destroy();
 	}
 
-	//! One song track, a 2x2 session grid with a MIDI cell on (0,0), and an armed, empty ring.
+	//! Two instrument song tracks (plus the pattern track the pattern-0 slot needs), a 2x2
+	//! session grid with a MIDI cell on (0,0), and an armed, empty ring.
 	void init()
 	{
 		m_song->clearProject();
 		m_first = Track::create(Track::Type::Instrument, m_song);
+		m_second = Track::create(Track::Type::Instrument, m_song);
 		QVERIFY(Track::create(Track::Type::Pattern, m_song) != nullptr);
 		QVERIFY(run(QStringLiteral("session.set_grid"),
 			{{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
@@ -215,6 +218,80 @@ private slots:
 		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
 		QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(), "nothing was undone");
 		QCOMPARE(m_first->getClips().size(), size_t{0});
+	}
+
+	/*! Cluster new-p14-77: a pass spanning TWO tracks is still ONE undo step.
+	 *
+	 *  With the bound at ONE step the stack keeps a single checkpoint, so a
+	 *  pass that checkpoints per touched track keeps only the LAST track's
+	 *  checkpoint - and one control.undo then restores only that track while
+	 *  the other track keeps its landed clip. One composite checkpoint over
+	 *  every touched track makes one undo take the whole pass back (and one
+	 *  redo brings both clips back).
+	 */
+	void oneUndoTakesEveryTrackOfAMultiTrackPassBackEvenAtTheUndoCap()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		QVERIFY(journal->setMaxUndoStates(1));
+
+		QVERIFY(recorder().recordStart(0, 0, 0));
+		QVERIFY(recorder().recordStop(0, 0, 96));
+		QVERIFY(recorder().recordStart(1, 0, 48));
+		QVERIFY(recorder().recordStop(1, 0, 144));
+
+		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
+		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
+		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 2);
+		QCOMPARE(m_first->getClips().size(), size_t{1});
+		QCOMPARE(m_second->getClips().size(), size_t{1});
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(), "nothing was undone");
+		// ONE undo takes BOTH tracks' clips back - the pass is one step,
+		// not one per touched track.
+		QCOMPARE(m_first->getClips().size(), size_t{0});
+		QCOMPARE(m_second->getClips().size(), size_t{0});
+
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(m_first->getClips().size(), size_t{1});
+		QCOMPARE(m_second->getClips().size(), size_t{1});
+	}
+
+	//! Cap-bound, multi-track: the pass pushes ONE checkpoint, so at the
+	//! stack's bound it evicts ONE older step - not one per touched track.
+	void aMultiTrackPassAtTheUndoCapIsStillOneUndo()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const int cap = journal->maxUndoStates();
+		for (int guard = 0; guard < cap + 8 && journal->undoDepth() < cap; ++guard)
+		{
+			m_first->addJournalCheckPoint();
+		}
+		QCOMPARE(journal->undoDepth(), cap);
+		const int evictedBefore = journal->evictedSteps();
+
+		QVERIFY(recorder().recordStart(0, 0, 0));
+		QVERIFY(recorder().recordStop(0, 0, 96));
+		QVERIFY(recorder().recordStart(1, 0, 48));
+		QVERIFY(recorder().recordStop(1, 0, 144));
+
+		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
+		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
+		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 2);
+		QCOMPARE(m_first->getClips().size(), size_t{1});
+		QCOMPARE(m_second->getClips().size(), size_t{1});
+		// One pass, one checkpoint: exactly one eviction at the cap,
+		// not one per touched track.
+		QCOMPARE(journal->evictedSteps() - evictedBefore, 1);
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(), "nothing was undone");
+		QCOMPARE(m_first->getClips().size(), size_t{0});
+		QCOMPARE(m_second->getClips().size(), size_t{0});
 	}
 };
 

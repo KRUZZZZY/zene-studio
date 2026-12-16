@@ -102,11 +102,7 @@ ClapEffect::ClapEffect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 	else
 	{
 		applyLayout();
-
-		if (auto* engine = Engine::audioEngine())
-		{
-			m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error);
-		}
+		prepareForEngine();
 		cacheLatency();
 	}
 
@@ -119,6 +115,7 @@ ClapEffect::ClapEffect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 bool ClapEffect::openNativeEditor(QString* error)
 {
 	m_plugin.setEditorScale(deviceOptions().editorScale);  // 0.5.0 L10 (MX-094)
+	m_plugin.setEditorResizeHandler([this](int width, int height) { return m_editor.resizeView(width, height); });
 	return m_editor.open(gui::PluginNativeEditor::Hooks{
 		[this](void* parent, QString* why) { return m_plugin.openEditor(parent, why); },
 		[this] { m_plugin.closeEditor(); },
@@ -150,6 +147,26 @@ void ClapEffect::applyLayout()
 	m_appliedLayout = m_plugin.layoutRevision();
 }
 
+void ClapEffect::prepareForEngine()
+{
+	auto* engine = Engine::audioEngine();
+	if (engine == nullptr)
+	{
+		m_prepareError = QStringLiteral("no audio engine");
+		return;
+	}
+	QString error;
+	if (m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
+	{
+		m_prepareError.clear();
+		return;
+	}
+	// cluster new-p17-248: a plug-in that loaded but cannot be prepared (it refused activate()) does not
+	// process audio; the reason is kept for the controls instead of being dropped.
+	m_prepareError = error.isEmpty() ? QStringLiteral("the CLAP plug-in could not be prepared") : error;
+	qWarning() << "CLAP: prepare failed:" << m_prepareError;
+}
+
 void ClapEffect::reprepare()
 {
 	if (auto* engine = Engine::audioEngine())
@@ -158,13 +175,13 @@ void ClapEffect::reprepare()
 		// plug-in itself): the audio thread is held off while its buffers are rebuilt (review
 		// L01-1 #3).
 		engine->requestChangeInModel();
-		QString error;
-		if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
-		{
-			qWarning() << "CLAP: re-prepare failed:" << error;
-		}
+		prepareForEngine();
 		if (m_plugin.layoutRevision() != m_appliedLayout) { applyLayout(); }
 		engine->doneChangeInModel();
+	}
+	else
+	{
+		prepareForEngine();
 	}
 	m_needsReprepare.store(false, std::memory_order_relaxed);
 	cacheLatency();

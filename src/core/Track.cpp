@@ -97,6 +97,10 @@ constexpr TrackRestoreRule TRACK_RESTORE_SCHEMA[] = {
 	{ "visible", "1" },  // absent => visible
 	{ "autolanes", "0" }, // absent => this track's automation lanes are shown
 	{ "mixlink", "-1" }, // absent => no mixer channel was made for this track (Q050-212)
+	// Cluster new-p9-488: the two LOOKS. An empty fallback is a value the field
+	// does not have at all (no colour), never an empty string written to it.
+	{ "trackheight", "-1" }, // absent => never resized: the constructor's own value, which getHeight() reports as DEFAULT_TRACK_HEIGHT
+	{ "color", "" }, // absent => no colour of its own
 };
 
 //! Test seam for FrozenTakeHandoffTest; null in product use.
@@ -418,8 +422,12 @@ void Track::updateFrozenVoiceCapacity(bool loopEnabled, tick_t loopBegin, tick_t
 		// A pass may start at take start before the loop is first reached, then
 		// one starts on every loop. Use the full take duration for the bound so
 		// the first pass is included even when the loop starts near take end.
-		const auto takeTicks = static_cast<std::uint64_t>(m_frozen.endTicks - m_frozen.startTicks);
-		const auto loopTicks = static_cast<std::uint64_t>(loopEnd - loopBegin);
+		// Both spans are taken wide: two valid tick_t endpoints (INT32_MIN..INT32_MAX) are 2^32 - 1 ticks
+		// apart, which a tick_t subtraction overflows. The guards above make each difference positive.
+		const auto takeTicks = static_cast<std::uint64_t>(
+			static_cast<std::int64_t>(m_frozen.endTicks) - static_cast<std::int64_t>(m_frozen.startTicks));
+		const auto loopTicks = static_cast<std::uint64_t>(
+			static_cast<std::int64_t>(loopEnd) - static_cast<std::int64_t>(loopBegin));
 		const auto required = std::max<std::uint64_t>(8, (takeTicks - 1) / loopTicks + 1);
 		capacity = static_cast<std::uint16_t>(std::min<std::uint64_t>(required,
 			AudioEngine::FrozenSampleVoicePoolCapacity));
@@ -834,8 +842,11 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 	// SPEC-ARCH-4 1.6.1: the track's own unclaimed children, put back after
 	// everything this build writes, exactly as the clips above. Nothing is
 	// appended for a track whose load claimed every child, so a project this
-	// build understands completely still round-trips unchanged.
-	reemitUnclaimed( m_unclaimedChildren, doc, element );
+	// build understands completely still round-trips unchanged. Child order
+	// inside a <track> carries no meaning (children are claimed by name and
+	// clips by their position attributes), so the recorded sibling positions
+	// are deliberately not honoured here: false.
+	reemitUnclaimed( m_unclaimedChildren, doc, element, false );
 
 	// ARCH-4 S3 (SPEC-ARCH-4 1.5 R4): the revision pair, stamped LAST - after
 	// the clips and the unclaimed children above - so the fingerprint
@@ -921,9 +932,25 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		loadFrozenTake(element);
 	}
 
-	if (element.hasAttribute("color"))
+	// Reset-on-absence for the colour (SPEC-ARCH-4 1.7 R6, the `color` row of
+	// TRACK_RESTORE_SCHEMA above): a checkpoint saved before this track was
+	// coloured carries no attribute, so the restore takes the colour OFF the
+	// object instead of keeping the one it held. Not for a preset - a track
+	// preset writes `color` only when the track it was taken from had one, and
+	// loading a preset has always left the target track's own colour alone when
+	// the preset names none, the same exception the frozen take's reset takes
+	// above for Cluster 5412.
+	const QString storedColor = element.attribute( "color",
+		trackRestoreDefault( "color" ) );
+	if (!storedColor.isEmpty())
 	{
-		setColor(QColor{element.attribute("color")});
+		setColor(QColor{storedColor});
+	}
+	else if (!presetMode && m_color.has_value())
+	{
+		// Only when there is something to take off: setColor() emits
+		// colorChanged(), and a load into a fresh track has no colour to clear.
+		setColor(std::nullopt);
 	}
 
 	if (presetMode)
@@ -984,6 +1011,14 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// adjustments out of audio traversal; project loading can nest this guard.
 	auto guard = Engine::audioEngine()->requestChangesGuard();
 	deleteClips();
+
+	// The audition is monitoring state, never carried by a file or a checkpoint
+	// (include/TakeLane.h): a journal restore must leave it exactly as it was,
+	// or undoing a comp edit silently exits the audition. A project load needs
+	// no care - clearProject() has already replaced the tracks - so only the
+	// <journaldata> parent (the rule TrackContainer::loadSettings uses) opts in.
+	const bool journalRestore = element.parentNode().nodeName() == QLatin1String("journaldata");
+	const int auditionLane = journalRestore ? m_takeLanes.auditionLane() : -1;
 
 	// Reset-on-absence for the take lanes: a track element with no <takelanes>
 	// child empties the model rather than inheriting whatever it held before
@@ -1053,11 +1088,17 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		unmuteFrozenClips(parseMutedClipsAttribute(element.attribute(QStringLiteral("frozenMuted"))), m_clips);
 	}
 
-	int storedHeight = element.attribute( "trackheight" ).toInt();
-	if( storedHeight >= MINIMAL_TRACK_HEIGHT )
-	{
-		m_height = storedHeight;
-	}
+	// Reset-on-absence for the height (SPEC-ARCH-4 1.7 R6, the `trackheight`
+	// row of TRACK_RESTORE_SCHEMA above): a checkpoint saved before this track
+	// was resized carries no attribute, so the restore takes the resize back
+	// instead of keeping the height the object held. The default is the value
+	// the constructor installs, which getHeight() reports as
+	// DEFAULT_TRACK_HEIGHT and saveTrack() therefore writes no attribute for -
+	// a re-save of such a track gains no byte. A value below
+	// MINIMAL_TRACK_HEIGHT is one this build never writes; getHeight() reports
+	// it as that same default height.
+	m_height = element.attribute( "trackheight",
+		trackRestoreDefault( "trackheight" ) ).toInt();
 
 	// The folder relation and the visibility flag (docs/TRACK-FOLDER-DESIGN.md
 	// sections 4.3/4.4; owner items 3+20+21): both reset on absence - the rule
@@ -1103,6 +1144,15 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// Clip attributes name their take groups; the model carries each group's
 	// active lane. Publish after both halves have been read on this track.
 	m_takeLanes.synchronizeTakePlayback( m_clips );
+
+	// The checkpoint restored the lanes it carried, and the audition it never
+	// carried survives only while the lane it named still exists: an undo that
+	// takes the lane away ends the audition with it, rather than leaving a
+	// monitoring lane no take can match.
+	if (journalRestore && m_takeLanes.hasLane(auditionLane))
+	{
+		m_takeLanes.setAuditionLane(auditionLane);
+	}
 }
 
 void Track::savePreset(QDomDocument & doc, QDomElement & element)

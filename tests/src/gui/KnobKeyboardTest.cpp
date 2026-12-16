@@ -38,15 +38,21 @@
 
 #include <QAccessible>
 #include <QApplication>
+#include <QColor>
+#include <QDir>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QHelpEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QPainter>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QStringList>
 #include <QPixmap>
+#include <QTemporaryDir>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -76,6 +82,7 @@
 #include "LcdWidget.h"
 #include "LedCheckBox.h"
 #include "LfoController.h"
+#include "ProjectJournal.h"
 #include "TempoSyncBarModelEditor.h"
 #include "TempoSyncKnob.h"
 #include "TempoSyncKnobModel.h"
@@ -136,6 +143,40 @@ protected:
 
 private:
 	int m_paintCount = 0;
+};
+
+//! A parent that draws the line a Draggable's model value maps to (pointA 20, pointB 80, value 50 -> y 50),
+//! so a capture of the window shows whether the handle sits on it and at which size it is drawn.
+class ValueLineBoard final : public QWidget
+{
+public:
+	using QWidget::QWidget;
+
+protected:
+	void paintEvent(QPaintEvent*) override
+	{
+		QPainter painter(this);
+		painter.fillRect(rect(), QColor(32, 34, 40));
+		painter.setPen(QColor(120, 200, 150));
+		painter.drawLine(8, 50, width() - 8, 50);
+		painter.setPen(QColor(210, 210, 210));
+		painter.drawText(8, 14, QStringLiteral("model value 50 -> y 50"));
+		painter.drawText(8, 96, QStringLiteral("left: built 10x10   right: replaced 10x30"));
+	}
+};
+
+//! A box layout that counts how often it is asked to lay out, which is what a changed size hint must cause.
+class CountingLayout final : public QVBoxLayout
+{
+public:
+	int runs = 0;
+
+protected:
+	void setGeometry(const QRect& rect) override
+	{
+		++runs;
+		QVBoxLayout::setGeometry(rect);
+	}
 };
 
 //! A layout that reports a null item at index 0 below its count, which QLayout::itemAt allows ("must return nullptr").
@@ -462,6 +503,131 @@ private slots:
 		QCOMPARE(model.value(), 50.f);
 	}
 
+	//! Cluster new-p12-74 (BUG 15): a replacement pixmap of a different size must leave the handle on the
+	//! model value - the widget is the pixmap's size, re-centred on the value at once, and a later value
+	//! change still centres on the new size. setPixmap() used to only paint the new pixmap.
+	void changingADraggablesPixmapRecentersTheHandle()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		draggable.resize(draggable.sizeHint());  // the owner gives it its size hint, as a layout would
+		QCOMPARE(draggable.pos().y(), 45);  // 20 + (80 - 20) * 0.5 = 50, less half of the 10 px handle
+
+		draggable.setPixmap(QPixmap(10, 30));
+		QCOMPARE(draggable.sizeHint(), QSize(10, 30));
+		QCOMPARE(draggable.size(), QSize(10, 30));  // it paints into rect(): the rect follows the pixmap
+		QCOMPARE(draggable.pos().y(), 35);  // still centred on 50
+		QCOMPARE(draggable.pos().y() + draggable.height() / 2, 50);
+
+		model.setValue(100.f);
+		QCOMPARE(draggable.pos().y(), 65);  // 80, less half of the taller handle
+		QCOMPARE(draggable.pos().y() + draggable.height() / 2, 80);
+	}
+
+	//! The size hint is the pixmap's size, so the layout that owns the handle has to hear about a
+	//! replacement: it lays out again and the handle takes the new size with no other event.
+	void changingADraggablesPixmapRenotifiesItsLayout()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		auto* layout = new CountingLayout;
+		parent.setLayout(layout);
+		layout->setContentsMargins(0, 0, 0, 0);
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		layout->addWidget(&draggable, 0, Qt::AlignTop);  // a panel keeps the handle at its size hint
+		parent.resize(120, 200);
+		parent.show();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+		const int runsBefore = layout->runs;
+		QVERIFY2(runsBefore > 0, "the layout never laid the handle out");
+
+		draggable.setPixmap(QPixmap(10, 30));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+		QVERIFY2(layout->runs > runsBefore, "the replacement pixmap did not notify the layout");
+		QCOMPARE(draggable.sizeHint(), QSize(10, 30));
+		QCOMPARE(draggable.height(), draggable.sizeHint().height());  // the row it was given follows
+	}
+
+	//! The other direction sits on the value line too: a wider replacement is centred by its width, and
+	//! the handle's row is left alone.
+	void changingAHorizontalDraggablesPixmapRecentersTheHandle()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Horizontal,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		draggable.move(45, 7);
+		draggable.resize(draggable.sizeHint());
+
+		draggable.setPixmap(QPixmap(30, 10));
+		QCOMPARE(draggable.size(), QSize(30, 10));
+		QCOMPARE(draggable.pos(), QPoint(35, 7));  // centred on 50, the row untouched
+	}
+
+	//! The failure path: an empty pixmap is a legal replacement - there is no half-height to subtract, so
+	//! the handle lands on the value and a real pixmap restores the offset. The default-value pixmap only
+	//! changes the paint, so it must not move or resize the handle.
+	void anEmptyPixmapLeavesTheHandleOnTheValue()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		draggable.resize(draggable.sizeHint());
+
+		draggable.setPixmap(QPixmap());
+		QCOMPARE(draggable.sizeHint(), QSize(0, 0));
+		QCOMPARE(draggable.size(), QSize(0, 0));
+		QCOMPARE(draggable.pos().y(), 50);  // no half-height to subtract
+
+		draggable.setPixmap(QPixmap(10, 30));
+		QCOMPARE(draggable.pos(), QPoint(0, 35));
+
+		draggable.setDefaultValPixmap(QPixmap(10, 10), 50.f);
+		QCOMPARE(draggable.pos(), QPoint(0, 35));
+		QCOMPARE(draggable.size(), QSize(10, 30));  // paint-only: the geometry stays the handle's
+	}
+
+	//! This suite's GUI artifact for the fix: two handles for the same model value in the window they sit
+	//! in - the left one with the pixmap it was built with, the right one after a taller replacement - each
+	//! drawn at its own pixmap's size and centred on the line the value maps to. Captured with
+	//! QWidget::grab(): window.screenshot needs a main window, and this suite starts no GuiApplication.
+	void aReplacedPixmapIsDrawnOnTheValueAtItsOwnSize()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		ValueLineBoard board;
+		board.resize(240, 100);
+		QPixmap built(10, 10);
+		built.fill(QColor(90, 160, 240));
+		QPixmap taller(10, 30);
+		taller.fill(QColor(120, 200, 150));
+		Draggable unchanged(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, built, 20, 80, &board);
+		unchanged.move(40, unchanged.y());
+		Draggable replaced(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, built, 20, 80, &board);
+		replaced.move(140, replaced.y());
+		unchanged.resize(unchanged.sizeHint());  // the owner's sizing, as a layout would do it
+		replaced.resize(replaced.sizeHint());
+
+		replaced.setPixmap(taller);
+		board.show();
+		QCoreApplication::processEvents();
+
+		QCOMPARE(unchanged.pos(), QPoint(40, 45));
+		QCOMPARE(unchanged.pos().y() + unchanged.height() / 2, 50);
+		QCOMPARE(replaced.pos(), QPoint(140, 35));
+		QCOMPARE(replaced.size(), QSize(10, 30));
+		QCOMPARE(replaced.pos().y() + replaced.height() / 2, 50);
+		const QString path = capturePath(QStringLiteral("draggable-pixmap-swap.png"));
+		QVERIFY2(!path.isEmpty() && board.grab().save(path, "PNG") && QFileInfo(path).size() > 0,
+			qPrintable(path));
+		qInfo().noquote() << "captured the replaced handle with QWidget::grab() ->" << path;
+	}
+
 	void theKeysStepAndJumpLikeASlider()
 	{
 		FloatModel model(50.f, 0.f, 100.f, 1.f, nullptr, QStringLiteral("Cutoff"));
@@ -490,6 +656,65 @@ private slots:
 		QTest::keyClick(&knob, Qt::Key_Space);
 		QCOMPARE(parent.keys, QList<int>{Qt::Key_Space});  // not taken: the transport still has it
 		QCOMPARE(model.value(), 99.f);
+	}
+
+	//! cluster 1405: a keyboard edit is one undo step. FloatModelEditorBase::keyPressEvent
+	//! steps through AutomatableModel::setValue()/incValue(), which checkpoints before
+	//! writing (the journal default), so each press - arrow, Page, Home, End - pushes
+	//! exactly one journal step and Undo walks them back one at a time. A press that
+	//! cannot change the value (already at the maximum) pushes none, and neither does
+	//! a key the knob does not take (Space).
+	void keyboardEditsAreUndoableOneStepEach()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f, nullptr, QStringLiteral("Cutoff"));
+		KeyCatcher parent;
+		Knob knob(KnobType::Bright26, &parent);
+		knob.setModel(&model);
+		parent.show();
+		knob.setFocus();
+
+		auto* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(true);
+		const QScopeGuard restoreJournalling([journal, wasJournalling] { journal->setJournalling(wasJournalling); });
+		const int depth = journal->undoDepth();
+
+		QTest::keyClick(&knob, Qt::Key_Up);
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), depth + 1);
+		QTest::keyClick(&knob, Qt::Key_PageUp);
+		QCOMPARE(model.value(), 61.f);
+		QCOMPARE(journal->undoDepth(), depth + 2);
+		QTest::keyClick(&knob, Qt::Key_Home);
+		QCOMPARE(model.value(), 0.f);
+		QCOMPARE(journal->undoDepth(), depth + 3);
+		QTest::keyClick(&knob, Qt::Key_End);
+		QCOMPARE(model.value(), 100.f);
+		QCOMPARE(journal->undoDepth(), depth + 4);
+
+		QTest::keyClick(&knob, Qt::Key_Up);  // at the maximum: no change, no step
+		QCOMPARE(model.value(), 100.f);
+		QCOMPARE(journal->undoDepth(), depth + 4);
+		QTest::keyClick(&knob, Qt::Key_Space);  // not the knob's key: passes on
+		QCOMPARE(journal->undoDepth(), depth + 4);
+
+		journal->undo();  // End
+		QCOMPARE(model.value(), 0.f);
+		journal->undo();  // Home
+		QCOMPARE(model.value(), 61.f);
+		journal->undo();  // PageUp
+		QCOMPARE(model.value(), 51.f);
+		journal->undo();  // Up
+		QCOMPARE(model.value(), 50.f);
+		QCOMPARE(journal->undoDepth(), depth);
+
+		journal->redo();  // Up again
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), depth + 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+		QCOMPARE(journal->undoDepth(), depth);
 	}
 
 	void lcdFloatWheelHonorsInvertedDirection()
@@ -1129,7 +1354,64 @@ private slots:
 		QVERIFY(!readout->isVisible());
 	}
 
+	//! The QPixmap overload's knob is the handle: its height decides where a press grabs the knob instead of setting
+	//! the level. A 100 px knob grabs at a y that the default 30 px knob and a short 8 px one leave below them, so a
+	//! constructor that never takes the pixmap's size (m_knobSize kept at the default) grabs nowhere (new-p23-92).
+	void aCustomKnobPixmapSizesTheFadersHandle()
+	{
+		const QPoint press(10, 95);  // near the bottom of the 116 px fader, inside a 100 px knob
+		QPixmap tallKnob(12, 100);
+		tallKnob.fill(Qt::white);
+		QPixmap shortKnob(12, 8);
+		shortKnob.fill(Qt::white);
+
+		FloatModel tallLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Tall"));
+		FloatModel shortLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Short"));
+		FloatModel plainLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Plain"));
+		QWidget window;
+		auto* tall = new Fader(&tallLevel, QStringLiteral("Tall"), &window, tallKnob);
+		auto* shortFader = new Fader(&shortLevel, QStringLiteral("Short"), &window, shortKnob);
+		auto* plain = new Fader(&plainLevel, QStringLiteral("Plain"), &window);
+		int x = 0;
+		for (Fader* fader : {tall, shortFader, plain})
+		{
+			fader->setGeometry(x, 0, 23, 116);
+			x += 30;
+		}
+		window.resize(x, 116);
+		window.show();
+		QApplication::processEvents();
+
+		QTest::mousePress(tall, Qt::LeftButton, Qt::NoModifier, press);
+		QTest::mouseRelease(tall, Qt::LeftButton, Qt::NoModifier, press);
+		QCOMPARE(tallLevel.value(), 1.f);  // on the knob: the press grabs it and only a drag moves the value
+
+		for (Fader* fader : {shortFader, plain})
+		{
+			QTest::mousePress(fader, Qt::LeftButton, Qt::NoModifier, press);
+			QTest::mouseRelease(fader, Qt::LeftButton, Qt::NoModifier, press);
+		}
+		QVERIFY2(shortLevel.value() < 1.f, "a press below the short knob sets the level");
+		QVERIFY2(plainLevel.value() < 1.f, "the default knob still leaves this press below it");
+
+		// The evidence picture for proof.json, enlarged 4x and taken only when the harness asks for it.
+		if (const QByteArray shot = qgetenv("ZENE_TEST_FADER_SHOT"); !shot.isEmpty())
+		{
+			window.grab().scaled(window.width() * 4, window.height() * 4).save(QString::fromLocal8Bit(shot));
+		}
+	}
+
 private:
+	//! Where this suite writes its capture PNG: $QWEN_CAPTURE_DIR, the run's log folder as the other GUI
+	//! tests use, or a throwaway directory when it is unset.
+	QString capturePath(const QString& name)
+	{
+		QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (dir.isEmpty()) { dir = m_captureDir.path(); }
+		if (dir.isEmpty() || !QDir().mkpath(dir)) { return QString(); }
+		return dir + QLatin1Char('/') + name;
+	}
+
 	static SimpleTextFloat* visibleTextFloat()
 	{
 		for (QWidget* widget : QApplication::topLevelWidgets())
@@ -1141,6 +1423,8 @@ private:
 	}
 
 	static QString readoutText(SimpleTextFloat* readout) { return readout->findChild<QLabel*>()->text(); }
+
+	QTemporaryDir m_captureDir;
 };
 
 QTEST_MAIN(KnobKeyboardTest)

@@ -262,9 +262,22 @@ void Xpressive::loadSettings(const QDomElement & _this) {
 
 	// A waveform is only replaced by exactly one finite float per graph point; a missing,
 	// truncated or nonfinite attribute keeps the graph's current samples (Q050-486).
-	waveform::loadGraph(_this, QStringLiteral("W1sample"), m_rawgraphW1, QStringLiteral("Xpressive"));
-	waveform::loadGraph(_this, QStringLiteral("W2sample"), m_rawgraphW2, QStringLiteral("Xpressive"));
-	waveform::loadGraph(_this, QStringLiteral("W3sample"), m_rawgraphW3, QStringLiteral("Xpressive"));
+	// This is a full settings load, though: it has already replaced every expression
+	// and knob model above, so a refused waveform must fall back to the default
+	// (silence) rather than keep the instance's earlier custom waveform, which the
+	// smoothing copy below would otherwise resurrect (cluster new-p15-244).
+	if (waveform::loadGraph(_this, QStringLiteral("W1sample"), m_rawgraphW1, QStringLiteral("Xpressive")) != waveform::DecodeStatus::Ok)
+	{
+		m_rawgraphW1.clear();
+	}
+	if (waveform::loadGraph(_this, QStringLiteral("W2sample"), m_rawgraphW2, QStringLiteral("Xpressive")) != waveform::DecodeStatus::Ok)
+	{
+		m_rawgraphW2.clear();
+	}
+	if (waveform::loadGraph(_this, QStringLiteral("W3sample"), m_rawgraphW3, QStringLiteral("Xpressive")) != waveform::DecodeStatus::Ok)
+	{
+		m_rawgraphW3.clear();
+	}
 
 	smooth(m_smoothW1.value(),&m_rawgraphW1,&m_graphW1);
 	smooth(m_smoothW2.value(),&m_rawgraphW2,&m_graphW2);

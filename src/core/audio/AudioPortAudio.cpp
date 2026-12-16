@@ -201,6 +201,11 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	successful = true;
 	setSampleRate(sampleRate);
 	setChannels(outputDeviceChannels);
+	// new-p10-491-port: an input-only stream (null output parameter) passes a null
+	// output buffer to the callback. Size the discard buffer here, off the audio
+	// thread, so the callback renders into it instead of dereferencing null.
+	m_inputOnly = outputParametersPtr == nullptr;
+	if (m_inputOnly) { m_discardOutput.assign(static_cast<std::size_t>(framesPerBuffer * outputDeviceChannels), 0.f); }
 	// R2.3: the input stream was opened and its block discarded; it now reaches the engine
 	// through the shared capture publisher.
 	m_inputChannels = inputParametersPtr != nullptr ? inputDeviceChannels : 0;
@@ -246,15 +251,20 @@ int AudioPortAudio::processCallback(const void* input, void* output, unsigned lo
 	crashreporter::installAlternateStackForCurrentThread();
 	const auto device = static_cast<AudioPortAudio*>(userData);
 	const auto channels = device->channels();
-	const auto outputBuffer = reinterpret_cast<float*>(output);
+	// new-p10-491-port: an input-only stream passes a null output buffer. Render into
+	// the pre-sized discard buffer instead, so the engine still advances and its
+	// capture staging is drained; nothing here allocates or can exceed the sizing.
+	const auto outputBuffer = output != nullptr ? reinterpret_cast<float*>(output) : device->m_discardOutput.data();
+	const auto outputSamples = output != nullptr ? frameCount * channels
+		: static_cast<unsigned long>(device->m_discardOutput.size());
 
 	if (!device->isRunning())
 	{
-		std::fill_n(outputBuffer, frameCount * channels, 0.f);
+		if (outputBuffer != nullptr) { std::fill_n(outputBuffer, outputSamples, 0.f); }
 		return paComplete;
 	}
 
-	device->audioEngine()->renderNextBuffer({outputBuffer, channels, frameCount});
+	device->audioEngine()->renderNextBuffer({outputBuffer, channels, static_cast<f_cnt_t>(frameCount)});
 	// After the render, as JACK does: this block is read by the next one (the staging term
 	// AudioEngine::recordingLatencyFrames counts).
 	if (input != nullptr && device->m_inputChannels > 0)

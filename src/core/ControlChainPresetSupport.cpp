@@ -377,20 +377,20 @@ bool controlChainPresetEntry(const ControlChainPresetDevice& device, ControlDevi
 	ControlChainPresetDevice identity = device;
 	if (identity.plugin.isEmpty() && !controlChainPresetIdentity(&identity, error)) { return false; }
 
-	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
-	for (int i = 0; i < catalogue.size(); ++i)
+	// The dev-<n> a reply names is the entry's own stable number, never its
+	// position in this discovery (cluster new-p9-80).
+	for (const ControlDeviceEntry& candidate : controlDeviceCatalogue())
 	{
-		const ControlDeviceEntry& candidate = catalogue.at(i);
 		if (!entryMatchesIdentity(candidate, identity)) { continue; }
 		if (!candidate.loadable)
 		{
 			*error = ControlResult::failure(ControlErrorKind::Refused,
 				QStringLiteral("this build lists device '%1' (dev-%2) but cannot load it, so the "
-					"preset device cannot be recreated").arg(candidate.name).arg(i));
+					"preset device cannot be recreated").arg(candidate.name).arg(candidate.number));
 			return false;
 		}
 		*entry = candidate;
-		*index = i;
+		*index = candidate.number;
 		return true;
 	}
 

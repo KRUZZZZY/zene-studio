@@ -305,7 +305,12 @@ int NoteLaneView::valueAtY(int y) const
 {
 	const NoteLaneSpec spec = notelanes::spec(m_state.lane);
 	const double low = centred(spec) ? -spec.drawRange / 2.0 : spec.minimum;
-	const double t = 1.0 - std::clamp(y, 2, height() - 3) / static_cast<double>(height());
+	// The head and foot padding (2 and 3 rows) needs five rows to sit in, and a height of zero cannot divide:
+	// a shorter lane - collapsed, or not yet given its height - reads across the rows it has.
+	const int h = std::max(1, height());
+	const int top = height() >= 5 ? 2 : 0;
+	const int bottom = height() >= 5 ? h - 3 : h - 1;
+	const double t = 1.0 - std::clamp(y, top, bottom) / static_cast<double>(h);
 	return notelanes::clamp(m_state.lane, static_cast<int>(std::lround(low + t * spec.drawRange)));
 }
 
@@ -350,10 +355,14 @@ void NoteLaneView::mouseMoveEvent(QMouseEvent* event)
 	else { update(); }  // the readout follows the pointer
 }
 
-void NoteLaneView::mouseReleaseEvent(QMouseEvent*)
+void NoteLaneView::mouseReleaseEvent(QMouseEvent* event)
 {
 	if (!m_drawing) { return; }
 	m_drawing = false;
+	// The release closes the last segment: a final move coalesced away leaves the stems between
+	// the last drawn point and the release point - and the one released on - still to take.
+	drawAlong(m_drawAt, event->pos());
+	m_drawAt = event->pos();
 	commit();
 }
 

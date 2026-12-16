@@ -23,15 +23,20 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <thread>
 #include <vector>
 
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTimer>
 
+#include "BrowserTestSupport.h"
+#include "ControlStemSource.h"
 #include "SampleBuffer.h"
 #include "SampleFrame.h"
 #include "StemSeparation/StemJobManager.h"
@@ -44,6 +49,33 @@ namespace
 std::shared_ptr<const SampleBuffer> makeMix()
 {
 	return std::make_shared<const SampleBuffer>(std::vector<SampleFrame>(256, SampleFrame(0.5f, -0.5f)), StemModelSampleRate);
+}
+
+//! A 48 kHz stereo source of 0.1 s: silent but for one burst, so a conversion that drops the audio is visible.
+QString writeFortyEightKilohertzSource(QTemporaryDir& dir, int* frames)
+{
+	const QString path = dir.filePath(QStringLiteral("mix-48k.wav"));
+	browserfixture::WaveSpec spec;
+	spec.sampleRate = 48000;
+	spec.channels = 2;
+	spec.frames = 4800;
+	spec.burstStartFrame = 1024;
+	spec.burstFrames = 64;
+	spec.title.clear();
+	*frames = spec.frames;
+	return browserfixture::writeWave(path, spec) ? path : QString();
+}
+
+//! The largest absolute sample in @a buffer: proof the audio survived the conversion.
+float loudestSample(const SampleBuffer& buffer)
+{
+	float peak = 0.0f;
+	for (SampleBuffer::size_type i = 0; i < buffer.size(); ++i)
+	{
+		peak = std::max(peak, std::abs(buffer.data()[i].left()));
+		peak = std::max(peak, std::abs(buffer.data()[i].right()));
+	}
+	return peak;
 }
 
 //! How many times any FakeSeparator was asked to separate: a cancelled loader must leave it at zero.
@@ -147,6 +179,34 @@ private slots:
 	{
 		StemJobManager manager;
 		QCOMPARE(manager.submitFrom(StemJobManager::MixLoader(), StemModelSampleRate, 1024), -1);
+	}
+
+	/*! cluster 4961: `stem.job_start` promises to resample a source at another rate to the model's
+	 *  44100 Hz, and the loader it hands StemJobManager (ControlStemSupport.cpp:236) is where that
+	 *  happens. A 48 kHz stereo file must come back at 44100 with its length and its audio; the
+	 *  pre-E27 refusal returned nullptr with "needs 44100 Hz input" instead. */
+	void testAJobSourceAtAnotherRateIsResampledNotRefused()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		int frames = 0;
+		const QString source = writeFortyEightKilohertzSource(dir, &frames);
+		QVERIFY2(!source.isEmpty(), "the 48 kHz fixture could not be written");
+
+		qint64 headerFrames = 0;
+		int headerRate = 0;
+		QString error;
+		QVERIFY2(control::stemSourceLength(source, &headerFrames, &headerRate, &error), qPrintable(error));
+		QCOMPARE(static_cast<int>(headerFrames), frames);
+		QCOMPARE(headerRate, 48000);
+		QCOMPARE(control::stemFramesAtModelRate(headerFrames, headerRate), 4410);
+
+		std::atomic<bool> cancelled{false};
+		const auto decoded = control::stemDecodeAtModelRate(source, cancelled, &error);
+		QVERIFY2(decoded != nullptr, qPrintable(error));
+		QCOMPARE(static_cast<int>(decoded->sampleRate()), StemModelSampleRate);
+		QCOMPARE(static_cast<int>(decoded->size()), 4410);
+		QVERIFY2(loudestSample(*decoded) > 0.2f, "the resampled source lost its audio");
 	}
 
 };

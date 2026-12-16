@@ -175,6 +175,11 @@ public:
 	 *  bus indexes - and re-reads the layout. GUI thread, and only while not prepared (VST3 activates
 	 *  buses on an inactive component). False when the component refuses one. */
 	auto activateOutputBuses(int upTo) -> bool;
+	/*! Switches output bus @a bus off again - the undo of a route that activated it, cluster new-p8-90 -
+	 *  and re-reads the layout. GUI thread, and only while not prepared (like activateOutputBuses). Any bus
+	 *  can go off, whatever later buses are active: the undo restores the activation from before the route.
+	 *  True when the bus is off already; false when the component refuses or the bus does not exist. */
+	auto deactivateOutputBuses(int bus) -> bool;
 	/*! 0.5.0 MX-120: reads the note-expression types the plug-in declares on its event input bus
 	 *  (INoteExpressionController, channel 0). GUI thread; none when it has no such controller. */
 	void refreshNoteExpressions();
@@ -242,6 +247,27 @@ public:
 
 	void setTempo(double bpm);
 	void setTransportPlaying(bool playing);
+	//! Audio thread. Where the block being rendered starts on the project timeline, in frames -
+	//! not a count of the frames this host has processed.
+	/**
+	 * VST3 reads ProcessContext::projectTimeSamples as the project's own position, and the
+	 * interface documents it as ALWAYS valid (ivstprocesscontext.h:124), so this is the one field
+	 * this call fills: the position of the block's first frame, which the engine captured before the
+	 * song advanced for the period. Without it the field carried the host's own counter - the frames
+	 * processed since prepare(), reset by every prepare() - so a transport-synced plug-in was told a
+	 * position unrelated to the song (cluster 5458).
+	 *
+	 * ProcessContext::continousTimeSamples is NOT filled from it and kContTimeValid is NOT set: that
+	 * field means "project time, without loop" (ivstprocesscontext.h:127), and this host has one
+	 * clock - the project timeline, which follows the loop - so a plug-in trusting the flag would
+	 * see the continuous clock jump BACKWARDS at a loop wrap. The optional field keeps the host's own
+	 * frame count, exactly as it always did, and stays unmarked.
+	 *
+	 * The value is only used until the next prepare(): a re-prepared plug-in is not handed the
+	 * position of the activation before it. A host that never calls this keeps the old behaviour -
+	 * projectTimeSamples carries the counter too - and sets no sample-time validity flag.
+	 */
+	void setTransportPosition(std::int64_t projectTimeSamples);
 
 	//! Audio thread. `inputs`/`outputs` hold `numInputs`/`numOutputs` planar
 	//! channels of `frames` samples each.

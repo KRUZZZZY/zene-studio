@@ -153,8 +153,14 @@ void MidiClientRaw::parseData( const unsigned char c )
 	{
 		if( c == MidiSystemReset )
 		{
+			/* System Reset is a real-time message too (cluster new-p18-55):
+			 * dispatch it like the clock family below and leave the running
+			 * status untouched, exactly as the rule at the top of this
+			 * function states. Clearing m_status here discarded the next
+			 * running-status message (and aborted a message the reset was
+			 * interleaved into) while every other real-time byte resumed
+			 * the surrounding message. */
 			m_midiParseData.m_midiEvent.setType( MidiSystemReset );
-			m_midiParseData.m_status = 0;
 			processParsedEvent();
 			return;
 		}
@@ -314,9 +320,11 @@ void MidiClientRaw::processParsedEvent()
 	// the same event set as MIDI learn on this path - every parsed event, before the
 	// per-port loop, so an event no port is subscribed to is still recorded. A raw
 	// client has no tick of its own, so the engine's per-period transport tick is
-	// the stamp, and it has no source-port id. The guard is outside capture() so
-	// that while nothing is armed this is one relaxed atomic load per event and the
-	// tick load is not even evaluated.
+	// the stamp, and it has no ALSA address either: its source identity is the
+	// default one (backend Raw, client 0, port 0), which no sequencer address can
+	// equal (cluster new-p14-243). The guard is outside capture() so that while
+	// nothing is armed this is one relaxed atomic load per event and the tick load
+	// is not even evaluated.
 	if (m_retroCapture.isArmed())
 	{
 		m_retroCapture.capture(m_midiParseData.m_midiEvent, RetroMidiCapture::publishedTick());

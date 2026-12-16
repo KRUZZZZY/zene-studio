@@ -33,6 +33,7 @@
 #include <memory>
 
 #include "ConfigManager.h"
+#include "MidiAppleFullName.h"
 #include "MidiPort.h"
 #include "Note.h"
 
@@ -635,11 +636,11 @@ char * MidiApple::getFullName(MIDIEndpointRef &endpoint_ref)
 	MIDIEntityGetDevice(entity, &device);
 	char * deviceName = getName(device);
 	char * endPointName = getName(endpoint_ref);
-	qDebug("device name='%s' endpoint name='%s'",deviceName,endPointName);
-	size_t deviceNameLen = deviceName == nullptr ? 0 : strlen(deviceName);
-	size_t endPointNameLen = endPointName == nullptr ? 0 : strlen(endPointName);
-	char * fullName = (char *)malloc(deviceNameLen + endPointNameLen + 2);
-	std::snprintf(fullName, deviceNameLen + endPointNameLen + 2, "%s:%s", deviceName,endPointName);
+	// getName() returns null for an endpoint or device CoreMIDI can no longer name.
+	qDebug("device name='%s' endpoint name='%s'",
+		deviceName == nullptr ? "" : deviceName,
+		endPointName == nullptr ? "" : endPointName);
+	char * fullName = midiAppleFullName(deviceName, endPointName);
 	if (deviceName != nullptr) { free(deviceName); }
 	if (endPointName != nullptr) { free(endPointName); }
 	return fullName;

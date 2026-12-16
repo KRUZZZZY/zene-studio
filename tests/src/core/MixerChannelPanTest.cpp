@@ -243,6 +243,42 @@ private slots:
 		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
 		QCOMPARE(pan().value(), 0.0f);
 	}
+
+	//! cluster new-p9-44: a pan/fader checkpoint cannot outlive the channel that owns it. The journal keeps a
+	//! checkpoint as the model's ID plus its serialised XML (ProjectJournal.h, SavedObject), never as a
+	//! pointer, and the model's destructor releases that ID (JournallingObject.cpp, freeID). Deleting the
+	//! channel therefore makes the recorded ID resolve to nothing - and the earlier pan change cannot be
+	//! replayed onto a freed model behind the caller's back: mixer.remove_channel is irreversible, and
+	//! control.undo refuses it typed instead of unwinding an older step.
+	void aRemovedChannelsPanCheckpointResolvesToNothing()
+	{
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= kChannel) { mixer->createChannel(); }
+		ProjectJournal* journal = Engine::projectJournal();
+		journal->clearJournal();
+		ControlRegistry* registry = ControlRegistry::instance();
+
+		// An edit on the pan of a channel that is then removed - the finding's "change a channel model".
+		const int victim = static_cast<int>(mixer->createChannel());
+		const QString victimId = QStringLiteral("ch-%1").arg(mixer->mixerChannel(victim)->id());
+		const jo_id_t panId = mixer->mixerChannel(victim)->m_panModel.id();
+		const ControlResult set = registry->invoke(QStringLiteral("mixer.set_pan"),
+			QJsonObject{{QStringLiteral("channel"), victimId}, {QStringLiteral("pan"), -0.5}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		// Registered while it lives, so the check below is not vacuous.
+		QVERIFY(journal->journallingObject(panId) != nullptr);
+
+		const ControlResult removed = registry->invoke(QStringLiteral("mixer.remove_channel"),
+			QJsonObject{{QStringLiteral("channel"), victimId}});
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+
+		QVERIFY2(journal->journallingObject(panId) == nullptr,
+			"the journal still resolves a deleted channel's pan id to an object");
+		// One undo, on the command path: a typed refusal, never an older step unwound.
+		const ControlResult refused = registry->invoke(QStringLiteral("control.undo"));
+		QVERIFY2(!refused.ok, "control.undo claimed an inverse for an irreversible channel removal");
+		QVERIFY(refused.errorKind == ControlErrorKind::Irreversible);
+	}
 };
 
 QTEST_GUILESS_MAIN(MixerChannelPanTest)

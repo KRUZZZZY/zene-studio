@@ -43,8 +43,8 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
-#include <QStringList>
 #include <QVector>
 
 #include "Clip.h"
@@ -166,11 +166,25 @@ inline QJsonObject groupState(const QVector<Clip*>& members)
 //! The members of \p clip's group, \p clip included, or empty when unlinked.
 inline QVector<Clip*> groupOf(const Clip* clip) { return ClipLinks::groupOf(clip); }
 
-/*! Reads the `clips` argument: an array of clip ids, non-empty, no duplicates.
- *  Refuses typed and leaves \p out untouched otherwise - the list is read into a
- *  local and handed over only once every entry has passed, so a refusal after a
- *  valid prefix (a duplicate, a non-string) cannot leave a half-read list in a
- *  vector the caller reuses. */
+/*! The most clip ids one `clips` argument may name.
+ *
+ *  The ids are the only per-entry work in this reader that a client can amplify:
+ *  the wire's request-line cap (ControlServer::MaxRequestLineBytes, 1 MiB) still
+ *  fits tens of thousands of short ids into ONE request. A link group is what one
+ *  undo step then has to cover, and no project is worked in groups anywhere near
+ *  this size, so the reader refuses past it instead of doing unbounded work for a
+ *  single request. */
+constexpr int MaxClipListIds = 4096;
+
+/*! Reads the `clips` argument: an array of clip ids, non-empty, no duplicates,
+ *  at most MaxClipListIds entries. Refuses typed and leaves \p out untouched
+ *  otherwise - the list is read into a local and handed over only once every
+ *  entry has passed, so a refusal after a valid prefix (a duplicate, a
+ *  non-string) cannot leave a half-read list in a vector the caller reuses.
+ *
+ *  The ids already read are held in a set, so the duplicate test costs the same
+ *  for the last id as for the first; a scan of a sequence they were appended to
+ *  is quadratic in the list length, which one request can make very long. */
 inline bool readClipList(const QJsonObject& args, QVector<QString>* out, ControlResult* error)
 {
 	const QJsonValue value = args.value(QStringLiteral("clips"));
@@ -187,8 +201,16 @@ inline bool readClipList(const QJsonObject& args, QVector<QString>* out, Control
 			QStringLiteral("'clips' is empty: a link needs at least one other clip"));
 		return false;
 	}
-	QStringList seen;
+	if (array.size() > MaxClipListIds)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'clips' names %1 clips: a link takes at most %2")
+				.arg(static_cast<int>(array.size())).arg(MaxClipListIds));
+		return false;
+	}
+	QSet<QString> seen;
 	QVector<QString> parsed;
+	parsed.reserve(array.size());
 	for (const QJsonValue& entry : array)
 	{
 		if (!entry.isString())
@@ -204,7 +226,7 @@ inline bool readClipList(const QJsonObject& args, QVector<QString>* out, Control
 				QStringLiteral("'clips' names '%1' twice").arg(id));
 			return false;
 		}
-		seen.append(id);
+		seen.insert(id);
 		parsed.append(id);
 	}
 	*out = parsed;

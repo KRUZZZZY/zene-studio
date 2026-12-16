@@ -72,6 +72,19 @@ using namespace readdetail;
 namespace
 {
 
+//! Leaves the caller's report describing the read that was ASKED FOR when it fails: `ok` false,
+//! the refusal verbatim, and whatever @a collected had recorded before the read gave up (the
+//! container's counts and deviations, the parser's). A caller that keeps one report across files
+//! would otherwise read a refusal while the report still described the file before it.
+void fillRefusalReport(DawProjectReadReport* report, const DawProjectReadReport& collected,
+	const QString& error)
+{
+	if (report == nullptr) { return; }
+	*report = collected;
+	report->ok = false;
+	report->error = error;
+}
+
 //! True when @a tempo is one the engine accepts (NaN is not: both comparisons fail); otherwise
 //! false with state.error naming it - a <Tempo> and a tempo automation point alike.
 bool tempoAccepted(double tempo, ReadState& state)
@@ -126,9 +139,10 @@ bool pointTime(const QXmlStreamAttributes& attributes, ReadState& state, double*
 }
 
 //! The unit in force for a WHOLE <TempoAutomation> element: its own `timeUnit`
-//! when it declares one, else the one the enclosing lanes left in state. False -
-//! with state.error set - for any effective unit besides beats. Seconds require
-//! a tempo-curve conversion this module will not guess; other units are unsupported.
+//! when it declares one, else the document's own (beats) - a sibling <Lanes>
+//! that declares a unit does not reach it. False - with state.error set - for
+//! any effective unit besides beats. Seconds require a tempo-curve conversion
+//! this module will not guess; other units are unsupported.
 bool automationUnitAccepted(QXmlStreamReader& reader, ReadState& state, const QString& element)
 {
 	QString unit = attribute(reader.attributes(), QStringLiteral("timeUnit"));
@@ -343,9 +357,15 @@ bool parseDocument(QXmlStreamReader& reader, ReadState& state)
 				const auto child = reader.name();  // QStringRef on Qt 5, QStringView on Qt 6
 				if (child == QLatin1String("Lanes"))
 				{
+					// The unit this Lanes declares holds for the timelines INSIDE it, as
+					// parseNestedLanes does for a nested one: a sibling of this element - the
+					// next <Lanes>, a <TempoAutomation> - is not enclosed by it and keeps the
+					// document's own unit.
+					const QString savedUnit = state.timeUnit;
 					const QString unit = attribute(reader.attributes(), QStringLiteral("timeUnit"));
 					if (!unit.isEmpty()) { state.timeUnit = unit; }
 					parseLanes(reader, state);
+					state.timeUnit = savedUnit;
 				}
 				else if (child == QLatin1String("TempoAutomation")
 					|| child == QLatin1String("TimeSignatureAutomation"))
@@ -400,21 +420,19 @@ bool dawProjectModelFromXml(const QByteArray& xml, DawProjectModel* model,
 	QXmlStreamReader reader(xml);
 	if (!parseDocument(reader, state))
 	{
-		if (error)
-		{
-			*error = !state.error.isEmpty()
-				? state.error
-				: QStringLiteral("the document could not be parsed: %1").arg(reader.errorString());
-		}
+		const QString refusal = !state.error.isEmpty()
+			? state.error
+			: QStringLiteral("the document could not be parsed: %1").arg(reader.errorString());
+		fillRefusalReport(report, local, refusal);
+		if (error) { *error = refusal; }
 		return false;
 	}
 	if (reader.hasError())
 	{
-		if (error)
-		{
-			*error = QStringLiteral("the document could not be parsed: %1")
-				.arg(reader.errorString());
-		}
+		const QString refusal = QStringLiteral("the document could not be parsed: %1")
+			.arg(reader.errorString());
+		fillRefusalReport(report, local, refusal);
+		if (error) { *error = refusal; }
 		return false;
 	}
 
@@ -565,6 +583,12 @@ bool readDawProject(const QString& path, DawProjectModel* model, DawProjectReadR
 		QString::fromLatin1(DawProjectMetaDataEntry)};
 	if (!dawProjectZipReadTolerant(path, &entries, &zip, &zipError, DawProjectZipLimits(), wanted))
 	{
+		// The report describes THIS attempt, so the refusal replaces whatever an earlier file
+		// left in it. The zip reader records nothing when it refuses, so its own counts and
+		// deviations are the empty ones - never the previous container's.
+		DawProjectReadReport refused;
+		fillContainerCounts(zip, &refused);
+		fillRefusalReport(report, refused, zipError);
 		if (error) { *error = zipError; }
 		return false;
 	}

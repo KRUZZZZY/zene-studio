@@ -71,6 +71,7 @@ NotePlayHandle::NotePlayHandle( InstrumentTrack* instrumentTrack,
 	m_releaseStarted( false ),
 	m_hasMidiNote( false ),
 	m_baseInstrumentNoteAccepted( true ),
+	m_rackZoneMarks(),
 	m_hasParent( parent != nullptr  ),
 	m_parent( parent ),
 	m_hadChildren( false ),
@@ -163,10 +164,7 @@ NotePlayHandle::~NotePlayHandle()
 		m_instrumentTrack->deleteNotePluginData( this );
 	}
 
-	if( m_instrumentTrack->m_notes[key()] == this )
-	{
-		m_instrumentTrack->m_notes[key()] = nullptr;
-	}
+	m_instrumentTrack->forgetLiveNote( this );
 
 	m_subNotes.clear();
 
@@ -612,24 +610,6 @@ int NotePlayHandle::index() const
 	return -1;
 }
 
-
-
-
-ConstNotePlayHandleList NotePlayHandle::nphsOfInstrumentTrack( const InstrumentTrack * _it, bool _all_ph )
-{
-	const PlayHandleList & playHandles = Engine::audioEngine()->playHandles();
-	ConstNotePlayHandleList cnphv;
-
-	for (const auto& playHandle : playHandles)
-	{
-		const auto nph = dynamic_cast<const NotePlayHandle*>(playHandle);
-		if( nph != nullptr && nph->m_instrumentTrack == _it && ( ( nph->isReleased() == false && nph->hasParent() == false ) || _all_ph == true ) )
-		{
-			cnphv.push_back( nph );
-		}
-	}
-	return cnphv;
-}
 
 
 

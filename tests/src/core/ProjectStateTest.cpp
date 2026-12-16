@@ -28,6 +28,7 @@
 
 #include <QtTest>
 
+#include <QDebug>
 #include <QDomDocument>
 #include <QJsonArray>
 
@@ -75,6 +76,23 @@ void verifyLastUndoTransaction(const QString& command)
 
 //! The send from channel 1 to channel 2 (channel 1 also sends to the master).
 FloatModel* sendLevel() { return control::findMixerRoute(1, 2)->amount(); }
+
+QStringList& capturedWarnings()
+{
+	static QStringList warnings;
+	return warnings;
+}
+
+void captureWarnings(QtMsgType type, const QMessageLogContext&, const QString& message)
+{
+	if (type == QtWarningMsg) { capturedWarnings() << message; }
+}
+
+//! Leaves the singleton empty even when an assertion returns from the test early.
+struct ClearSnapshotsOnExit
+{
+	~ClearSnapshotsOnExit() { MixerSnapshots::instance().clear(); }
+};
 
 } // namespace
 
@@ -275,6 +293,34 @@ private slots:
 		MixerSnapshots::instance().clear();
 	}
 
+	//! A project carrying more snapshots than the store keeps loads the first MaxSnapshots and says so,
+	//! instead of dropping the rest without a word (a later save would lose them for good).
+	void overLimitSnapshotLoadIsReported()
+	{
+		ClearSnapshotsOnExit clearOnExit;
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer-snapshots"));
+		doc.appendChild(root);
+		for (int i = 0; i <= MixerSnapshots::MaxSnapshots; ++i)
+		{
+			QDomElement snapshot = doc.createElement(QStringLiteral("snapshot"));
+			snapshot.setAttribute(QStringLiteral("name"), QStringLiteral("Over %1").arg(i));
+			root.appendChild(snapshot);
+		}
+
+		capturedWarnings().clear();
+		QtMessageHandler previous = qInstallMessageHandler(&captureWarnings);
+		MixerSnapshots::instance().load(root);
+		qInstallMessageHandler(previous);
+
+		QCOMPARE(MixerSnapshots::instance().snapshots().size(), static_cast<std::size_t>(MixerSnapshots::MaxSnapshots));
+		QVERIFY(MixerSnapshots::instance().find(QStringLiteral("Over 0")) != nullptr);
+		QVERIFY(MixerSnapshots::instance().find(QStringLiteral("Over %1").arg(MixerSnapshots::MaxSnapshots)) == nullptr);
+		const QString reported = capturedWarnings().join(QLatin1Char('\n'));
+		QVERIFY2(reported.contains(QStringLiteral("MixerSnapshots")), qPrintable(reported));
+		QVERIFY2(reported.contains(QStringLiteral("left out")), qPrintable(reported));
+	}
+
 	//! A non-finite downmix coefficient in the project XML must not reach a matrix.
 	void nonFiniteDownmixSettingsAreIgnored()
 	{
@@ -364,6 +410,45 @@ private slots:
 		ProjectInfo::instance().load(element);
 		QCOMPARE(ProjectInfo::instance().field(QStringLiteral("title")), QStringLiteral("Night Drive"));
 		ProjectInfo::instance().clear();
+	}
+
+	//! setFields must apply the same validation as setField: unknown names dropped, empty values
+	//! clear, oversized values truncated, and an unknown-only bulk set persists nothing.
+	void setFieldsFiltersUnknownAndTruncates()
+	{
+		ProjectInfo& info = ProjectInfo::instance();
+		info.clear();
+		info.setFields({{QStringLiteral("unknown"), QStringLiteral("x")}});
+		QVERIFY(info.fields().isEmpty());
+		QVERIFY(!info.shouldPersist());
+
+		const QString oversized(ProjectInfo::MaxFieldLength + 10, QLatin1Char('a'));
+		info.setFields({{QStringLiteral("title"), oversized}, {QStringLiteral("unknown"), QStringLiteral("x")},
+			{QStringLiteral("artist"), QStringLiteral("")}, {QStringLiteral("album"), QStringLiteral("Keep")}});
+		QCOMPARE(info.field(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+		QCOMPARE(info.field(QStringLiteral("title")), QString(ProjectInfo::MaxFieldLength, QLatin1Char('a')));
+		QCOMPARE(info.field(QStringLiteral("album")), QStringLiteral("Keep"));
+		QVERIFY(!info.fields().contains(QStringLiteral("unknown")));
+		QVERIFY(!info.fields().contains(QStringLiteral("artist")));
+		QVERIFY(info.shouldPersist());
+		info.setFields(info.fields());
+		QCOMPARE(info.field(QStringLiteral("album")), QStringLiteral("Keep"));
+		QCOMPARE(info.field(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("song"));
+		info.save(doc, root);
+		const QDomElement element = root.firstChildElement(QStringLiteral("project-info"));
+		QCOMPARE(element.attribute(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+		QVERIFY(!element.hasAttribute(QStringLiteral("unknown")));
+
+		// A bulk replace touches only the fields, never the document type.
+		QVERIFY(info.setDocumentType(QStringLiteral("mastering")));
+		info.setFields({});
+		QVERIFY(info.fields().isEmpty());
+		QCOMPARE(info.documentType(), QStringLiteral("mastering"));
+		info.clear();
+		QCOMPARE(info.documentType(), QStringLiteral("production"));
 	}
 
 	void aLockedTrackRefusesEdits()

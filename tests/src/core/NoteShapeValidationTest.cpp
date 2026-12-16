@@ -41,6 +41,8 @@
  *  used to clamp a note's START to MaxSongLength without looking at the note's LENGTH and
  *  so could write a note ENDING past it (cluster new-p8-32). */
 
+#include <limits>
+
 #include <QtTest>
 
 #include <QJsonArray>
@@ -115,6 +117,35 @@ private:
 		return ids;
 	}
 
+	//! An entry note.add_many takes, with @a field set to @a value: the four fields an entry reads
+	//! are filled in first, so the field under test is the only difference.
+	static QJsonObject entryWith(const QString& field, const QJsonValue& value)
+	{
+		QJsonObject entry{{QStringLiteral("key"), 60}, {QStringLiteral("position"), 0},
+			{QStringLiteral("length"), 120}, {QStringLiteral("velocity"), 100}};
+		entry.insert(field, value);
+		return entry;
+	}
+
+	//! The error kind one note.add_many of @a entries raises; None when it was accepted.
+	ControlErrorKind addMany(const QJsonArray& entries)
+	{
+		const ControlResult result = run(QStringLiteral("note.add_many"),
+			{{QStringLiteral("clip"), clip()}, {QStringLiteral("notes"), entries}});
+		return result.ok ? ControlErrorKind::None : result.errorKind;
+	}
+
+	//! The velocity of the note at @a key, or -1 when the clip has none: the clip keeps its notes
+	//! sorted by position, so an added note is not simply the last one.
+	int volumeOfKey(int key) const
+	{
+		for (const Note* note : m_clip->notes())
+		{
+			if (note->key() == key) { return static_cast<int>(note->getVolume()); }
+		}
+		return -1;
+	}
+
 private slots:
 	void initTestCase()
 	{
@@ -155,6 +186,39 @@ private slots:
 			"a note ending exactly at the song limit must still be addable");
 		const Note* added = m_clip->notes().back();
 		QCOMPARE(added->pos().getTicks() + added->length().getTicks(), static_cast<int>(MaxSongLength));
+	}
+
+	//! Luna finding new-p18-2 (BUG 8): an entry field the entry does not read was dropped, so
+	//! {key, position, length, velocitiy} was accepted and the note added at the default velocity.
+	//! note.add refuses a field it does not take (its objectSchema has additionalProperties false);
+	//! an add_many entry has to refuse one too, and add nothing.
+	void addManyRefusesAnUnknownEntryField()
+	{
+		freshClip();
+		const QStringList before = noteIds();
+
+		// (a) the finding's entry: refused, and no note added at the default velocity.
+		QCOMPARE(addMany(QJsonArray{entryWith(QStringLiteral("velocitiy"), 20)}), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), before);
+
+		// (b) the check is on the key, not on one spelling: another name for a field an entry
+		//     already carries, and fields of the note that an entry does not carry at all.
+		for (const char* field : {"keys", "pos", "lengths", "vel", "velocities", "pan", "selected", "clip"})
+		{
+			QVERIFY2(addMany(QJsonArray{entryWith(QLatin1String(field), 1)}) == ControlErrorKind::InvalidArgs, field);
+		}
+		// ...one bad entry refuses the whole batch, as a bad value does.
+		QCOMPARE(addMany(QJsonArray{entryWith(QStringLiteral("key"), 62), entryWith(QStringLiteral("velocitiy"), 20)}),
+			ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), before);
+
+		// (c) the four fields an entry reads are accepted, with 'velocity' given and left out.
+		QCOMPARE(addMany(QJsonArray{entryWith(QStringLiteral("key"), 64)}), ControlErrorKind::None);
+		QCOMPARE(volumeOfKey(64), 100);
+		QCOMPARE(addMany(QJsonArray{QJsonObject{{QStringLiteral("key"), 65}, {QStringLiteral("position"), 0},
+			{QStringLiteral("length"), 120}}}), ControlErrorKind::None);
+		QCOMPARE(volumeOfKey(65), static_cast<int>(DefaultVolume));
+		QCOMPARE(noteIds().size(), before.size() + 2);
 	}
 
 	void scaleRefusesANoteEndingPastTheSongLimit()
@@ -347,6 +411,52 @@ private slots:
 		QCOMPARE(noteIds(), QStringList{before.at(1)});
 	}
 
+	//! Luna finding new-p19-9 (BUG 13): readBound held a bound to being a whole number with
+	//! v != std::floor(v), and std::floor of +/-infinity is +/-infinity - so an infinite bound passed
+	//! that test, std::clamp then turned it into the range's endpoint, and the filter was accepted as
+	//! an extreme bound the caller never asked for: 'action: remove' deleted every note. A non-finite
+	//! bound is refused, as the non-finite 'amount' of a device randomise already is.
+	void aNonFiniteFilterBoundIsRefusedNotClamped()
+	{
+		const double infinity = std::numeric_limits<double>::infinity();
+		// The OUTWARD side of each range: before the fix each one was clamped to the endpoint it
+		// names, so the filter matched every note of the clip.
+		const QVector<QPair<QString, QJsonValue>> outward{
+			{QStringLiteral("key_min"), -infinity}, {QStringLiteral("key_max"), infinity},
+			{QStringLiteral("velocity_min"), -infinity}, {QStringLiteral("velocity_max"), infinity},
+			{QStringLiteral("position_min"), -infinity}, {QStringLiteral("position_max"), infinity},
+			{QStringLiteral("length_min"), -infinity}, {QStringLiteral("length_max"), infinity}};
+
+		// (a) transform_where refuses every one of them, and removes no note.
+		for (const auto& bound : outward)
+		{
+			freshClip();
+			const QStringList before = noteIds();
+			const QJsonObject filter{{bound.first, bound.second}};
+			QVERIFY2(transform(filter, "remove") == ControlErrorKind::InvalidArgs,
+				qPrintable(QStringLiteral("%1: a non-finite bound is refused, not clamped").arg(bound.first)));
+			QCOMPARE(noteIds(), before);
+		}
+
+		// (b) select_where reads the same filter through filterFrom, so it refuses them too.
+		freshClip();
+		const ControlResult selected = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_max"), infinity}}}});
+		QVERIFY(!selected.ok);
+		QCOMPARE(selected.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(std::none_of(m_clip->notes().cbegin(), m_clip->notes().cend(), [](const Note* note) { return note->selected(); }));
+
+		// (c) a FINITE bound beyond the type's range is still held to the endpoint, as before: key_max
+		//     1e300 matches every note and 'remove' takes all three. Only non-finite values are refused.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("key_max"), 1.0e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(m_clip->notes().empty());
+
+		// (d) NaN was refused by the old test as well (no comparison with NaN holds) and stays refused.
+		QCOMPARE(transform({{QStringLiteral("key_max"), std::numeric_limits<double>::quiet_NaN()}}, "remove"),
+			ControlErrorKind::InvalidArgs);
+	}
+
 	//! Luna cluster 2877: 'amount' carried no bound, so a value outside int was narrowed to 0
 	//! by toInt() and the transform silently did nothing.
 	void aTransformAmountMustBeAWholeNumberTheHandlerCanHold()
@@ -365,6 +475,84 @@ private slots:
 		// (c) a legal amount still transposes - the refusal is on the value, not the verb.
 		QCOMPARE(transform({}, "transpose", 12), ControlErrorKind::None);
 		QCOMPARE(m_clip->notes()[0]->key(), 72);
+	}
+
+	//! Luna cluster new-p16-23 (BUG 6): readBound clamps a filter bound with
+	//! static_cast<T>(std::clamp(v, double(lowest), double(max))). The finding says
+	//! double(max) can round up to 2147483648.0, so clamping and casting back is
+	//! out of range. That is true for float, not double: a double has a 53-bit
+	//! significand, so every int32/uint8 value is exact, including INT_MAX
+	//! (2147483647.0) and INT_MIN (-2147483648.0). The clamp bound IS INT_MAX, so
+	//! a bound of 2147483648.0 or larger clamps to INT_MAX and casts back in
+	//! range - under UBSan float-cast-overflow too. The types readBound is
+	//! instantiated with are only int (key), volume_t (velocity) and tick_t
+	//! (position, length), so no out-of-range conversion occurs. This slot
+	//! pins the clamp-not-reject contract at the INT_MAX boundary for every
+	//! bound type, so a future change that rejects or overflows breaks it.
+	void aHugeFilterBoundClampsToTheTypeMaximumAndStillMatches()
+	{
+		// (a) key_max just past INT_MAX clamps to INT_MAX, so every note matches
+		//     (keys are 60, 61, 67) and remove takes them all.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("key_max"), 2147483648.0}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (b) the same at 1e300: still clamped to INT_MAX, not an UB cast.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("key_max"), 1e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (c) key_min past INT_MAX alone clamps to INT_MAX, which is above the
+		//     default maxKey (127), so the range is empty and refused intact.
+		freshClip();
+		const QStringList beforeC = noteIds();
+		QCOMPARE(transform({{QStringLiteral("key_min"), 2147483648.0}}, "remove"), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), beforeC);
+
+		// (d) below INT_MIN clamps to INT_MIN, which is below the default minKey
+		//     (0), so the range is empty and refused intact - the mirror of (c).
+		freshClip();
+		const QStringList beforeD = noteIds();
+		QCOMPARE(transform({{QStringLiteral("key_max"), -2147483649.0}}, "remove"), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), beforeD);
+
+		// (e) velocity is volume_t (uint8_t, max 255): 1e300 clamps to 255 and
+		//     matches every note (velocities 100, 40, 160).
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("velocity_max"), 1e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (f) a velocity min of 256 clamps to 255, above the default maxVelocity
+		//     (MaxVolume = 200), so the range is empty and refused intact.
+		freshClip();
+		const QStringList beforeF = noteIds();
+		QCOMPARE(transform({{QStringLiteral("velocity_min"), 256.0}}, "remove"), ControlErrorKind::InvalidArgs);
+		QCOMPARE(noteIds(), beforeF);
+
+		// (g) position and length are tick_t (int32_t): past INT_MAX clamps and
+		//     matches.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("position_max"), 2147483648.0},
+			{QStringLiteral("length_max"), 1e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(noteIds().isEmpty());
+
+		// (h) a lone position min past INT_MAX clamps to INT_MAX, the default
+		//     maxPos, so the range is [INT_MAX, INT_MAX] - not empty, matches
+		//     nothing, takes no notes and is not an error.
+		freshClip();
+		const QStringList beforeH = noteIds();
+		QCOMPARE(transform({{QStringLiteral("position_min"), 2147483648.0}}, "remove"), ControlErrorKind::None);
+		QCOMPARE(noteIds(), beforeH);
+
+		// (i) select_where reads the same bounds through filterFrom, so the
+		//     huge key_max selects everything there too.
+		freshClip();
+		const ControlResult selected = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_max"), 2147483648.0}}}});
+		QVERIFY2(selected.ok, qPrintable(selected.errorMessage));
+		QCOMPARE(selected.result.value(QStringLiteral("matched")).toInt(), 3);
+		QVERIFY(std::all_of(m_clip->notes().cbegin(), m_clip->notes().cend(),
+			[](const Note* note) { return note->selected(); }));
 	}
 
 	//! Luna cluster 3898: note.select_where wrote the notes' selection flags but not the

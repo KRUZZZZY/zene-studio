@@ -42,6 +42,7 @@ constexpr quint8 PcpResponseBit = 0x80;
 constexpr quint8 TcpProtocol = 6;
 constexpr int PcpHeaderBytes = 24;
 constexpr int PcpMapBytes = 36;
+constexpr int RtfUp = 0x1;
 constexpr int RtfGateway = 0x2;
 
 struct IPv4Subnet
@@ -122,7 +123,7 @@ bool decodePmpPayload(PmpReply& reply, const QByteArray& bytes)
 	return true;
 }
 
-//! One /proc/net/route row's gateway when it is a default route, with its metric.
+//! One /proc/net/route row's gateway when it is a default route that is up, with its metric.
 bool defaultRouteOf(const QList<QByteArray>& fields, quint32* gateway, int* metric)
 {
 	if (fields.size() < 7 || fields.at(1) != "00000000") { return false; }
@@ -130,7 +131,9 @@ bool defaultRouteOf(const QList<QByteArray>& fields, quint32* gateway, int* metr
 	bool gatewayOk = false;
 	const int flags = fields.at(3).toInt(&flagsOk, 16);
 	const quint32 raw = fields.at(2).toUInt(&gatewayOk, 16);
-	if (!flagsOk || !gatewayOk || (flags & RtfGateway) == 0 || raw == 0) { return false; }
+	// A route on an interface that is down keeps RTF_GATEWAY but loses RTF_UP: it cannot carry the
+	// requests, so it must not win on metric over a default route that is up.
+	if (!flagsOk || !gatewayOk || (flags & (RtfUp | RtfGateway)) != (RtfUp | RtfGateway) || raw == 0) { return false; }
 	// The kernel prints the address in host byte order of a little-endian struct: byte 0 is the first octet.
 	*gateway = ((raw & 0xff) << 24) | ((raw & 0xff00) << 8) | ((raw >> 8) & 0xff00) | (raw >> 24);
 	*metric = fields.at(6).toInt();
@@ -162,6 +165,9 @@ struct DescriptionScan
 void finishService(DescriptionScan& scan)
 {
 	if (!isWanService(scan.currentType)) { return; }
+	// A service without a <controlURL> cannot be addressed: resolving the empty relative URL yields the
+	// description itself, so the SOAP requests would go to rootDesc.xml instead of the connection service.
+	if (scan.currentControl.isEmpty()) { return; }
 	// WANIPConnection wins over WANPPPConnection; otherwise the first one found is kept.
 	const bool better = !scan.best.serviceType.contains(QLatin1String("WANIPConnection"));
 	if (scan.best.serviceType.isEmpty() || (better && scan.currentType.contains(QLatin1String("WANIPConnection"))))
@@ -309,7 +315,7 @@ IgdService parseIgdDescription(const QByteArray& xml, const QUrl& location)
 		if (token == QXmlStreamReader::StartElement) { scanElement(reader, scan); }
 		else if (token == QXmlStreamReader::EndElement && reader.name() == QLatin1String("service")) { finishService(scan); }
 	}
-	if (scan.best.serviceType.isEmpty()) { return IgdService(); }
+	if (scan.best.serviceType.isEmpty() || scan.bestControl.isEmpty()) { return IgdService(); }
 	const QUrl base = scan.urlBase.isEmpty() ? location : QUrl(scan.urlBase);
 	const QUrl controlUrl = base.resolved(QUrl(scan.bestControl));
 	if (!isRouterHttpUrl(controlUrl, location)) { return IgdService(); }

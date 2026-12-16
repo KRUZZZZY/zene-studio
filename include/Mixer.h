@@ -646,13 +646,15 @@ public:
 	void masterMix( SampleFrame* _buf );
 
 	//! PDC (#605): total latency from a source entering the mixer to the
-	//! master output. A null test shifts its dry reference by this amount.
-	//! When a requested alignment exceeds what the delay lines can apply
-	//! (LatencyCompensation::MaxFrames) the value is clamped to that bound, so
-	//! it never advertises a compensation the graph cannot honour; the
+	//! master output - the LAST path to arrive, i.e. the master channel's
+	//! alignment point plus its own always-applied chain. A compensation delay
+	//! above what the delay lines can apply (LatencyCompensation::MaxFrames) is
+	//! clamped, which makes THAT path arrive EARLY and never lengthens the
+	//! graph, so the total stays the alignment point: it is the alignment that
+	//! limits what the graph can honour, not the graph's latency
+	//! (latencyCompensationClamped() is the report of the clamped delays). The
 	//! exceeding chain reports the shortfall once on the control thread
-	//! (EffectChain::refreshLatency). At or below the bound this is the exact
-	//! requested value.
+	//! (EffectChain::refreshLatency).
 	int totalLatencyFrames() const
 	{
 		return m_totalLatencyFrames.load(std::memory_order_relaxed);
@@ -799,8 +801,10 @@ public:
 
 	// ---- VCA / mix-and-edit groups (#622) ----
 
-	//! Create a group. `id` < 0 picks the lowest unused id (the normal path);
-	//! a project load passes the id the file recorded.
+	//! Create a group. `id` < 0 picks the next never-reused id (the normal
+	//! path, cluster new-p21-82: a reused id would collide with a removed
+	//! group's recorded undo snapshot); a project load passes the id the
+	//! file recorded, and an explicit id advances the counter past itself.
 	VcaGroup* createVcaGroup(const QString& name = QString(), int id = -1);
 	//! The group with this id, or nullptr.
 	VcaGroup* vcaGroup(int id) const;
@@ -897,6 +901,11 @@ private:
 
 	//! VCA / mix groups (#622); control thread only.
 	std::vector<VcaGroup*> m_vcaGroups;
+	//! The next automatic VCA group id. Monotonic within a group set's
+	//! lifetime (reset only by clearVcaGroups(), the fresh-mix boundary a
+	//! project load also crosses) so an id a removed group's undo snapshot
+	//! still names is never handed to a new group.
+	int m_nextVcaGroupId = 0;
 
 	//! The cycle-permitted submode (#709); control thread only - the flag a
 	//! route was CREATED under is what the workers see (MixerRoute::m_feedback).

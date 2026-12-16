@@ -372,7 +372,7 @@ private slots:
 	{
 		QDomDocument document;
 		QVERIFY( document.setContent( QStringLiteral(
-			"<zene-project version=\"31\"><head/>"
+			"<zene-project version=\"31\" xmlns:z=\"urn:zene:core:1\"><head/>"
 			"<z:index><z:section entry=\"a.xml\" digest=\"sha256:x\"/>"
 			"<z:section name=\"song\" entry=\"song.xml\" v=\"31\" digest=\"sha256:y\"/>"
 			"</z:index><song/></zene-project>" ) ) );
@@ -408,6 +408,65 @@ private slots:
 				.arg( row ) ) );
 			QVERIFY2( parseDocumentIndex( document.documentElement() ).isEmpty(), qPrintable( row ) );
 		}
+	}
+
+	//! An element spelled `z:index` is this project's index only when the `z`
+	//! prefix in scope for it is bound to the index's own namespace. A document
+	//! that uses `z` for something else carries a foreign element of the same
+	//! name, and reading its rows as sections would act on a claim the document
+	//! never made.
+	void anIndexBoundToAnotherNamespaceIsNotTheProjectsIndex()
+	{
+		QDomDocument foreign;
+		QVERIFY( foreign.setContent( QStringLiteral(
+			"<zene-project xmlns:z=\"urn:example:foreign\"><head/>"
+			"<z:index><z:section name=\"song\" entry=\"song.xml\" v=\"31\" "
+			"digest=\"sha256:y\"/></z:index><song/></zene-project>" ) ) );
+		QVERIFY2( parseDocumentIndex( foreign.documentElement() ).isEmpty(),
+			"an index bound to a foreign namespace was read as this project's" );
+
+		// An undeclared prefix is not our binding either: the writer binds `z`
+		// on the root before it writes the first row (writeDocumentIndex()).
+		QDomDocument unbound;
+		QVERIFY( unbound.setContent( QStringLiteral(
+			"<zene-project><head/>"
+			"<z:index><z:section name=\"song\" entry=\"song.xml\" v=\"31\" "
+			"digest=\"sha256:y\"/></z:index><song/></zene-project>" ) ) );
+		QVERIFY( parseDocumentIndex( unbound.documentElement() ).isEmpty() );
+	}
+
+	//! The binding is resolved where XML resolves it - the nearest declaration
+	//! in scope at the index element - so a document may declare it on the
+	//! index itself, as the container fixtures do, and a redeclaration beside
+	//! the rows is the one that governs.
+	void theIndexBindingIsResolvedInScopeAtTheIndexElement()
+	{
+		QDomDocument local;
+		QVERIFY( local.setContent( QStringLiteral(
+			"<zene-project><head/>"
+			"<z:index xmlns:z=\"urn:zene:core:1\">"
+			"<z:section name=\"song\" entry=\"song.xml\" v=\"31\" digest=\"sha256:y\"/>"
+			"</z:index><song/></zene-project>" ) ) );
+		QCOMPARE( namesOf( parseDocumentIndex( local.documentElement() ) ),
+			QStringLiteral( "song" ) );
+
+		// A nearer declaration wins in BOTH directions.
+		QDomDocument rebound;
+		QVERIFY( rebound.setContent( QStringLiteral(
+			"<zene-project xmlns:z=\"urn:example:foreign\"><head/>"
+			"<z:index xmlns:z=\"urn:zene:core:1\">"
+			"<z:section name=\"song\" entry=\"song.xml\" v=\"31\" digest=\"sha256:y\"/>"
+			"</z:index><song/></zene-project>" ) ) );
+		QCOMPARE( namesOf( parseDocumentIndex( rebound.documentElement() ) ),
+			QStringLiteral( "song" ) );
+
+		QDomDocument shadowed;
+		QVERIFY( shadowed.setContent( QStringLiteral(
+			"<zene-project xmlns:z=\"urn:zene:core:1\"><head/>"
+			"<z:index xmlns:z=\"urn:example:foreign\">"
+			"<z:section name=\"song\" entry=\"song.xml\" v=\"31\" digest=\"sha256:y\"/>"
+			"</z:index><song/></zene-project>" ) ) );
+		QVERIFY( parseDocumentIndex( shadowed.documentElement() ).isEmpty() );
 	}
 
 	// -----------------------------------------------------------------------

@@ -179,6 +179,7 @@ ClapInstrument::ClapInstrument(InstrumentTrack* parent,
 
 bool ClapInstrument::openNativeEditor(QString* error)
 {
+	m_plugin.setEditorResizeHandler([this](int width, int height) { return m_editor.resizeView(width, height); });
 	return m_editor.open(gui::PluginNativeEditor::Hooks{
 		[this](void* parent, QString* why) { return m_plugin.openEditor(parent, why); },
 		[this] { m_plugin.closeEditor(); },
@@ -279,7 +280,8 @@ bool ClapInstrument::handleMidiEvent(const MidiEvent& event, const TimePos&,
 	// the MIDI/GUI thread for live input. Nothing here allocates or locks.
 	if (!m_plugin.acceptsNotes()) { return true; }
 
-	const auto channel = static_cast<std::uint8_t>(std::clamp<int>(event.channel(), 0, 15));
+	// Not clamped: the host refuses a channel outside 0..15 rather than play it on another one.
+	const auto channel = static_cast<std::uint8_t>(event.channel());
 	// LMMS' offset is in frames from the start of the current period, which is
 	// exactly what clap_event_note's header.time means inside the block the
 	// event is delivered with.
@@ -376,7 +378,7 @@ auto ClapInstrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	}
 	// MX-114: the output ports past the main one, into the mixer channels they are routed to.
 	m_outputBuses.deliver(out.data(), static_cast<int>(out.channels()), out.frames(),
-		instrumentTrack() != nullptr && instrumentTrack()->isMuted());
+		InstrumentOutputBuses::trackGain(instrumentTrack()));
 
 	return lmms::ProcessStatus::Continue;
 }
@@ -418,7 +420,27 @@ void ClapInstrument::saveSettings(QDomDocument& doc, QDomElement& element)
 void ClapInstrument::loadSettings(const QDomElement& element)
 {
 	const auto node = element.firstChildElement(QStringLiteral("state"));
-	if (!node.isNull()) { m_plugin.loadState(QByteArray::fromBase64(node.text().toLatin1())); }
+	if (!node.isNull())
+	{
+		const bool restoredState =
+			m_plugin.loadState(QByteArray::fromBase64(node.text().toLatin1()));
+		// cluster new-p8-281 (the effect host's sibling, ClapEffectControls::loadSettings): a
+		// state the plug-in rejects is reported through the project load's error path instead
+		// of pulling the models as though the restore had succeeded. An empty element carries
+		// no bytes, so nothing can be lost and nothing is reported for it; the host's saved
+		// values below still apply either way.
+		if (!restoredState && !node.text().isEmpty())
+		{
+			if (auto* song = Engine::getSong())
+			{
+				const QString pluginName = m_plugin.classInfo().id.isEmpty()
+					? m_plugin.className() : m_plugin.classInfo().id;
+				song->collectError(tr("CLAP plug-in %1: its saved state could not be restored, so "
+					"any settings it carried are lost; the host's saved parameter values were "
+					"applied where possible.").arg(pluginName));
+			}
+		}
+	}
 	// stress-4: the host's saved values of what the plug-in's state did not bring back (none in a document
 	// written before they were saved).
 	const bool restored = m_params.restoreValues(element);

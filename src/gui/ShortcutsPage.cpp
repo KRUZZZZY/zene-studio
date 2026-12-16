@@ -31,6 +31,7 @@
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPointer>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -189,7 +190,10 @@ bool ShortcutsPage::runRow(int row)
 
 void ShortcutsPage::openRowMenu(int row, const QPoint& at)
 {
-	QMenu menu(this);
+	// A stack object must never be given a QObject parent: a parent deletes its children, and the exec()
+	// below runs a nested event loop in which this page - or the window it lives in - can be destroyed.
+	// Unparented, the menu lives exactly as long as this call (new-p9-426).
+	QMenu menu;
 	menu.setAccessibleName(tr("Shortcut actions"));
 	const QString command = row >= 0 ? m_entries.at(row).command : QString();
 	QAction* run = menu.addAction(tr("Run"));
@@ -199,7 +203,9 @@ void ShortcutsPage::openRowMenu(int row, const QPoint& at)
 	reference->setProperty("controlCommand", QStringLiteral("app.help"));
 	reference->setEnabled(!command.isEmpty());
 	m_table->addSortMenu(&menu);
+	QPointer<ShortcutsPage> guard(this);
 	const QAction* chosen = menu.exec(at);
+	if (!guard) { return; }  // the page went away with its menu open: there is nothing left to run
 	if (chosen == run) { runRow(row); }
 	else if (chosen == reference)
 	{

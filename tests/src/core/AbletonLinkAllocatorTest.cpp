@@ -1,9 +1,11 @@
 /*
  * AbletonLinkAllocatorTest.cpp - the vendored asio allocators refuse a count whose
  *                                byte size wraps, and the vendored Link header
- *                                clamps a client tempo into Link's range.
+ *                                clamps a client tempo into Link's range and
+ *                                converts a double beat count without llround's
+ *                                unspecified result.
  *
- * This file covers both vendored-Link header contracts.
+ * This file covers all three vendored-Link header contracts.
  *
  * THE CLAIM (allocators): allocate(n) on the three asio allocators that Link's asio build
  * compiles - detail::recycling_allocator, execution_context::allocator and
@@ -22,6 +24,17 @@
  * non-finite tempo must never reach the session, because a NaN tempo turns every
  * toBeats() result into NaN. The test calls clampTempo directly on a Timeline built
  * from plain values, with no clocks, threads, sockets or sleeps.
+ *
+ * THE CLAIM (Beats from a double): Beats{double} stores a microbeat count that is
+ * always defined and monotone in its argument. std::llround's result is
+ * unspecified when its argument is NaN or outside long long's range, so the
+ * conversion saturates to the nearest representable microbeat count instead: NaN
+ * stores 0, +inf and every value at or above 2^63 microbeats store INT64_MAX,
+ * -inf and every value at or below -2^63 microbeats store INT64_MIN, and every
+ * value inside the range stores exactly what llround stored before. -2^63 is
+ * representable, so it keeps INT64_MIN (llround's own result) rather than moving
+ * one microbeat towards zero. The test constructs Beats directly; no clocks,
+ * threads or sleeps.
  */
 
 #include <QtTest>
@@ -68,6 +81,15 @@ bool throwsArrayLength(Call call)
 	return false;
 }
 
+// The stored microbeat count for a floating-point beat value.
+qint64 microBeatsOf(const double beats)
+{
+	return static_cast<qint64>(Beats{beats}.microBeats());
+}
+
+constexpr qint64 kMaxMicroBeats = std::numeric_limits<std::int64_t>::max();
+constexpr qint64 kMinMicroBeats = std::numeric_limits<std::int64_t>::min();
+
 } // namespace
 
 class AbletonLinkAllocatorTest : public QObject
@@ -80,6 +102,9 @@ private slots:
 	void executionContextAllocatorRejectsWrappingCount();
 	void anyCompletionHandlerAllocatorRejectsWrappingCount();
 	void clampTempoStaysWithinTheLinkRange();
+	void beatsFromNonFiniteDoublesAreDefined();
+	void beatsFromHugeDoublesSaturate();
+	void beatsFromOrdinaryDoublesAreUnchanged();
 };
 
 void AbletonLinkAllocatorTest::recyclingAllocatorRejectsWrappingCount()
@@ -163,6 +188,88 @@ void AbletonLinkAllocatorTest::clampTempoStaysWithinTheLinkRange()
 		QCOMPARE(clamped.beatOrigin.floating(), 3.5);
 		QVERIFY(clamped.timeOrigin == timeOrigin);
 	}
+}
+
+// std::llround's result is unspecified for NaN and for both infinities, so a
+// stored value of INT64_MIN (what x86-64's cvttsd2si returns) or INT64_MAX
+// (what aarch64 saturates to) is a coin toss. The contract is defined instead.
+void AbletonLinkAllocatorTest::beatsFromNonFiniteDoublesAreDefined()
+{
+	QCOMPARE(microBeatsOf(std::numeric_limits<double>::quiet_NaN()), qint64{0});
+	QCOMPARE(microBeatsOf(std::numeric_limits<double>::infinity()), kMaxMicroBeats);
+	QCOMPARE(microBeatsOf(-std::numeric_limits<double>::infinity()), kMinMicroBeats);
+	// A saturated value at the maximum is still representable through the
+	// sign-flipping operators. (INT64_MIN has no negation in int64_t, so the
+	// minimum endpoint is only ever stored, never negated.)
+	QCOMPARE(static_cast<qint64>((-Beats{std::numeric_limits<double>::infinity()}).microBeats()),
+	         -kMaxMicroBeats);
+	// abs() of a Beats is the hidden friend in Beats.hpp, found by ADL only.
+	QCOMPARE(static_cast<qint64>(
+	             abs(Beats{std::numeric_limits<double>::infinity()}).microBeats()),
+	         kMaxMicroBeats);
+}
+
+// Finite values at or beyond the int64 microbeat range saturate instead of
+// wrapping to the "integer indefinite" value.
+void AbletonLinkAllocatorTest::beatsFromHugeDoublesSaturate()
+{
+	QCOMPARE(microBeatsOf(1e300), kMaxMicroBeats);
+	QCOMPARE(microBeatsOf(-1e300), kMinMicroBeats);
+	QCOMPARE(microBeatsOf(std::numeric_limits<double>::max()), kMaxMicroBeats);
+	QCOMPARE(microBeatsOf(std::numeric_limits<double>::lowest()), kMinMicroBeats);
+	// 9.3e12 beats is 9.3e18 microbeats: finite and far inside a double's range,
+	// but past int64's 9.223e18.
+	QCOMPARE(microBeatsOf(9.3e12), kMaxMicroBeats);
+	QCOMPARE(microBeatsOf(-9.3e12), kMinMicroBeats);
+	// The exact ends of the range: 9223372036854.775 beats is 2^63 microbeats,
+	// one above int64_t's maximum, so it saturates to the maximum; and
+	// -9223372036854.775 beats is exactly -2^63, which int64_t represents, so
+	// it keeps llround's own value.
+	QCOMPARE(microBeatsOf(9223372036854.775), kMaxMicroBeats);
+	QCOMPARE(microBeatsOf(-9223372036854.775), kMinMicroBeats);
+	// -2^63 exactly is representable, so a value below it must not come out
+	// above it: saturating to the nearest endpoint keeps the order monotone.
+	const double ordered[] = {
+		-1e300,
+		-9223372036854.775,
+		-3.5,
+		0.0,
+		3.5,
+		9223372036854.775,
+		1e300,
+	};
+	qint64 previous = kMinMicroBeats;
+	for (const double input : ordered) {
+		const qint64 stored = microBeatsOf(input);
+		QVERIFY2(stored >= previous, "the stored microbeat count must be non-decreasing");
+		previous = stored;
+	}
+	// The value a caller sees is finite and keeps its sign.
+	QVERIFY(Beats{1e300}.floating() > 0.0);
+	QVERIFY(Beats{-1e300}.floating() < 0.0);
+}
+
+// Everything inside the range keeps exactly the value llround produced before,
+// and the integer constructor is untouched.
+void AbletonLinkAllocatorTest::beatsFromOrdinaryDoublesAreUnchanged()
+{
+	QCOMPARE(microBeatsOf(0.0), qint64{0});
+	QCOMPARE(microBeatsOf(3.5), qint64{3500000});
+	QCOMPARE(microBeatsOf(-3.5), qint64{-3500000});
+	QCOMPARE(microBeatsOf(1e9), qint64{1000000000000000});
+	// llround rounds to the nearest microbeat: 0.6 up, 0.4 down.
+	QCOMPARE(microBeatsOf(0.0000006), qint64{1});
+	QCOMPARE(microBeatsOf(0.0000004), qint64{0});
+	QCOMPARE(microBeatsOf(-0.0000006), qint64{-1});
+	// Exactly -2^63 is representable and must retain llround's result.
+	QCOMPARE(microBeatsOf(-9223372036854.775), (std::numeric_limits<qint64>::min)());
+	QCOMPARE(Beats{1234.5678}.floating(), 1234.5678);
+	// The integer constructor keeps both extremes exactly as before.
+	const std::int64_t maxMicro = std::numeric_limits<std::int64_t>::max();
+	QCOMPARE(static_cast<qint64>(Beats{maxMicro}.microBeats()), kMaxMicroBeats);
+	QCOMPARE(static_cast<qint64>(Beats{-maxMicro}.microBeats()), -kMaxMicroBeats);
+	QCOMPARE(static_cast<qint64>((Beats{1.25} + Beats{0.5}).microBeats()), qint64{1750000});
+	QCOMPARE(static_cast<qint64>((Beats{1.25} - Beats{0.5}).microBeats()), qint64{750000});
 }
 
 QTEST_GUILESS_MAIN(AbletonLinkAllocatorTest)

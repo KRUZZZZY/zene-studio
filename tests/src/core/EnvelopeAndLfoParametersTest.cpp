@@ -245,6 +245,45 @@ private slots:
 		QVERIFY(parameters.getLfoUserWave() == SampleBuffer::emptyBuffer());
 	}
 
+	/*! Cluster new-p9-117: the shapes are numbered 0..Count-1, so the number of
+	 *  shapes is one past the last shape. The model's maximum was that number,
+	 *  and the maximum of a range is an accepted value: the sentinel Count
+	 *  itself could be held by the model. The renderer has no shape for it - its
+	 *  switch falls back to a sine wave - so a saved or automated Count selected
+	 *  a wave nobody chose. The range must end at the last real shape. */
+	void theLfoWaveModelRangeEndsAtTheLastShape()
+	{
+		EnvelopeAndLfoParameters parameters(0.0f, nullptr);
+		const IntModel& wave = parameters.getLfoWaveModel();
+		const int lastShape = static_cast<int>(EnvelopeAndLfoParameters::LfoShape::RandomWave);
+
+		QCOMPARE(wave.minValue(), 0);
+		QVERIFY2(wave.maxValue() == lastShape,
+			"the LFO wave model accepts a value past the last shape: the maximum "
+			"is the Count sentinel, not the last waveform");
+	}
+
+	/*! Every real shape must still load exactly as it is, and the sentinel must
+	 *  not be kept in the model: a value no button shows and the renderer renders
+	 *  as a sine wave is not a selected waveform. */
+	void theSentinelShapeIsNotKeptInTheModel()
+	{
+		EnvelopeAndLfoParameters parameters(0.0f, nullptr);
+		const int lastShape = static_cast<int>(EnvelopeAndLfoParameters::LfoShape::RandomWave);
+		const int sentinel = static_cast<int>(EnvelopeAndLfoParameters::LfoShape::Count);
+
+		for (int shape = 0; shape <= lastShape; ++shape)
+		{
+			loadSettings(parameters, false, {}, shape);
+			QCOMPARE(parameters.getLfoWaveModel().value(), shape);
+		}
+
+		loadSettings(parameters, false, {}, sentinel);
+		QVERIFY2(parameters.getLfoWaveModel().value() != sentinel,
+			"the model kept the Count sentinel, which is not a waveform");
+		QCOMPARE(parameters.getLfoWaveModel().value(), lastShape);
+	}
+
 	/*! The audio path must not wait for the publisher. The publisher is held
 	 *  at the publication point (the test seam setPublicationHook()) while the
 	 *  audio path claims the published snapshot: the claim must go through

@@ -201,7 +201,7 @@ LargeClock::LargeClock(QWidget* parent) :
 QString LargeClock::refresh()
 {
 	const Song* song = Engine::getSong();
-	const int milliseconds = song->getMilliseconds();
+	const qint64 milliseconds = song->getMilliseconds();
 	m_bars->setText(QStringLiteral("%1 . %2 . %3").arg(song->getPlayPos().getBar() + 1).arg(song->getBeat() + 1)
 		.arg(song->getBeatTicks(), 3, 10, QLatin1Char('0')));
 	m_time->setText(QStringLiteral("%1:%2.%3").arg(milliseconds / 60000).arg((milliseconds / 1000) % 60, 2, 10, QLatin1Char('0'))

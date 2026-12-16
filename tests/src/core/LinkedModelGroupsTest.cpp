@@ -48,6 +48,18 @@ private slots:
 	//! The entry is erased under the name it was registered with, even if the
 	//! model was renamed afterwards (otherwise the group keeps a dangling pointer)
 	void renamedModelIsErasedUnderRegisteredName();
+
+	//! A cleared group announces every model it drops, before the entries go
+	void clearModelsAnnouncesEveryRegisteredModel();
+
+	//! Exhaustion: one clear of many models announces each of them exactly once
+	void clearModelsAnnouncesManyModelsOnce();
+
+	//! Sibling removal path: eraseModel announces the model it drops
+	void eraseModelAnnouncesRemoval();
+
+	//! A model a listener registers while the clear announces keeps its entry
+	void modelRegisteredDuringClearSurvives();
 };
 
 
@@ -215,6 +227,127 @@ void LinkedModelGroupsTest::renamedModelIsErasedUnderRegisteredName()
 
 	QCOMPARE(log.removed.size(), 1);
 	QCOMPARE(group.modelNum(), std::size_t{0});
+}
+
+
+void LinkedModelGroupsTest::clearModelsAnnouncesEveryRegisteredModel()
+{
+	LinkedModelGroup group(nullptr);
+	RemovalLog log;
+	log.attach(group);
+
+	AutomatableModel* a = newModel();
+	AutomatableModel* b = newModel();
+	AutomatableModel* c = newModel();
+	group.addModel(a, "a");
+	group.addModel(b, "b");
+	group.addModel(c, "c");
+
+	group.clearModels();
+
+	QCOMPARE(log.removed.size(), 3);
+	QVERIFY(log.removed.at(0) == a);
+	QVERIFY(log.removed.at(1) == b);
+	QVERIFY(log.removed.at(2) == c);
+	QCOMPARE(group.modelNum(), std::size_t{0});
+	QVERIFY(!group.containsModel("a"));
+	QVERIFY(!group.containsModel("b"));
+	QVERIFY(!group.containsModel("c"));
+
+	// the clear already reported them; destroying them later reports nothing more
+	delete a;
+	delete b;
+	delete c;
+	QCOMPARE(log.removed.size(), 3);
+
+	// a second clear has nothing left to announce
+	group.clearModels();
+	QCOMPARE(log.removed.size(), 3);
+}
+
+
+void LinkedModelGroupsTest::clearModelsAnnouncesManyModelsOnce()
+{
+	LinkedModelGroup group(nullptr);
+	RemovalLog log;
+	log.attach(group);
+
+	const int count = 64;
+	QList<AutomatableModel*> models;
+	for (int i = 0; i < count; ++i)
+	{
+		auto model = newModel();
+		models.append(model);
+		group.addModel(model, QStringLiteral("m%1").arg(i));
+	}
+	QCOMPARE(group.modelNum(), static_cast<std::size_t>(count));
+
+	group.clearModels();
+
+	QCOMPARE(log.removed.size(), count);
+	QCOMPARE(group.modelNum(), std::size_t{0});
+	for (AutomatableModel* model : models) { delete model; }
+	QCOMPARE(log.removed.size(), count);
+}
+
+
+void LinkedModelGroupsTest::eraseModelAnnouncesRemoval()
+{
+	LinkedModelGroup group(nullptr);
+	RemovalLog log;
+	log.attach(group);
+
+	AutomatableModel* model = newModel();
+	group.addModel(model, "x");
+
+	QVERIFY(group.eraseModel("x"));
+
+	QCOMPARE(log.removed.size(), 1);
+	QVERIFY(log.removed.first() == model);
+	QCOMPARE(group.modelNum(), std::size_t{0});
+	QVERIFY(!group.containsModel("x"));
+
+	// a name the group does not hold removes nothing and reports nothing
+	QVERIFY(!group.eraseModel("x"));
+	QCOMPARE(log.removed.size(), 1);
+
+	delete model;
+	QCOMPARE(log.removed.size(), 1);
+}
+
+
+void LinkedModelGroupsTest::modelRegisteredDuringClearSurvives()
+{
+	LinkedModelGroup group(nullptr);
+	QList<AutomatableModel*> removed;
+	AutomatableModel* late = newModel();
+	QObject::connect(&group, &LinkedModelGroup::modelRemoved,
+		[&group, &removed, late](AutomatableModel* model){
+			removed.append(model);
+			// a listener may register a model while the clear is announcing
+			if (model->objectName() == QStringLiteral("a"))
+			{
+				group.addModel(late, "late");
+			}
+		});
+
+	AutomatableModel* first = newModel();
+	AutomatableModel* second = newModel();
+	group.addModel(first, "a");
+	group.addModel(second, "b");
+
+	group.clearModels();
+
+	// the clear announced the models it was called with, then stopped
+	QCOMPARE(removed.size(), 2);
+	QVERIFY(group.getModel("late") == late);
+	QCOMPARE(group.modelNum(), std::size_t{1});
+
+	delete late;
+	QCOMPARE(removed.size(), 3);
+	delete first;
+	delete second;
+	QCOMPARE(removed.size(), 3);
 }
 
 

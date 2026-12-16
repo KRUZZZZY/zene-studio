@@ -351,7 +351,13 @@ private slots:
 
 	void timecodeIsHoursMinutesSecondsFrames();
 
+	//! cluster new-p9-506: ceil(fps) was converted to int, which is undefined for a rate outside int's range.
+	void wildFrameRatesDoNotOverflowTimecode();
+
 	void invalidSavedDurationIsReprobed();
+
+	//! cluster new-p9-506: the loader kept any fps text, so a project could carry a rate no video can have.
+	void invalidSavedFrameRateIsNotUsed();
 
 	void negativeSubFrameTimecodeKeepsItsSign();
 
@@ -396,6 +402,11 @@ private slots:
 	//! 0.5.0 theme 24: with 'background' the decode runs on a worker listed in the task area and the reply comes at once;
 	//! the track lands when it completes, as the same ONE undo step.
 	void extractAudioInTheBackgroundLandsWhenItCompletes();
+
+	//! cluster new-p9-68: a background extraction belongs to the project that started it. Switching to another project
+	//! that carries the SAME video attachment leaves the clip check satisfied, so the landing used to add its track to
+	//! the wrong project. The switch here happens before the queued landing runs - no timing, no sleep.
+	void backgroundExtractionDoesNotLandInAnotherProject();
 
 	//! A completed background decode releases its application shutdown callback.
 	void completedBackgroundExtractionDisconnectsItsShutdownHook();

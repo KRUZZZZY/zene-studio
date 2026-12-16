@@ -39,11 +39,14 @@
 #include <QJsonArray>
 #include <QTemporaryDir>
 
+#include <cfenv>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #include "ArrangementEdits.h"
 #include "AudioEngine.h"
+#include "ConfigManager.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -88,6 +91,16 @@ float summed(SampleClip* clip, f_cnt_t frame)
 	return value[0] + value[1];
 }
 
+//! The inverse of the newest transaction, exactly as control.transactions reports it - the
+//! record a client re-issues as 'op' with 'args', not a descriptor the test builds itself.
+QJsonObject lastRecordedInverse()
+{
+	const QJsonArray records = run(QStringLiteral("control.transactions"))
+		.result.value(QStringLiteral("transactions")).toArray();
+	if (records.isEmpty()) { return QJsonObject(); }
+	return records.at(records.size() - 1).toObject().value(QStringLiteral("inverse")).toObject();
+}
+
 QStringList trackNames()
 {
 	QStringList out;
@@ -130,6 +143,8 @@ private slots:
 		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);  // the build's effects, for the reference device copy
 #endif
 		Engine::init(true);
+		ConfigManager::inst()->setWorkingDir(m_dir.path());
+		ConfigManager::inst()->createWorkingDir();
 		ControlRegistry::setReady(true);
 		m_tone = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("tone.wav")), 440.0);
 		QVERIFY(!m_tone.isEmpty());
@@ -220,6 +235,38 @@ private slots:
 		QCOMPARE(clip->startPosition().getTicks(), 0);
 	}
 
+	/*! cluster new-p11-23: the transaction's ADVERTISED inverse must restore the clip it
+	 *  recorded. A client re-issues control.transactions' newest 'inverse.args' as
+	 *  'inverse.op', and it does so while the arrangement's zero-crossing snap is ON - the
+	 *  state in which the old record ('clip.trim' with no 'zero_crossing') fell back to the
+	 *  global snap, took the frame path and moved the source window instead of restoring it. */
+	void theTrimInverseRestoresTheClipWithTheSnapOn()
+	{
+		SampleClip* clip = freshClip();
+		const int endBefore = clip->endPosition().getTicks();
+		const bool snapBefore = arrangement::modes().snapToZeroCrossings;
+		QVERIFY(run(QStringLiteral("arrangement.modes"),
+			{{QStringLiteral("snap_to_zero_crossings"), true}}).ok);
+		const ControlResult trimmed = run(QStringLiteral("clip.trim"),
+			{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("start"), 37},
+				{QStringLiteral("end"), 51}, {QStringLiteral("zero_crossing"), false}});
+		QVERIFY2(trimmed.ok, qPrintable(trimmed.errorMessage));
+		QCOMPARE(clip->startPosition().getTicks(), 37);
+		QCOMPARE(clip->sampleWindow().sourceIn, f_cnt_t{0});  // the tick path wrote no window
+		const QJsonObject inverse = lastRecordedInverse();
+		QVERIFY2(!inverse.isEmpty(), "clip.trim recorded no inverse");
+		const ControlResult restored = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(restored.ok, qPrintable(restored.errorMessage));
+		QCOMPARE(clip->startPosition().getTicks(), 0);
+		QCOMPARE(clip->endPosition().getTicks(), endBefore);
+		QCOMPARE(clip->startTimeOffset().getTicks(), 0);
+		QCOMPARE(clip->sampleWindow().sourceIn, f_cnt_t{0});
+		QCOMPARE(clip->leadFrames(), f_cnt_t{0});
+		QVERIFY(run(QStringLiteral("arrangement.modes"),
+			{{QStringLiteral("snap_to_zero_crossings"), snapBefore}}).ok);
+	}
+
 	void anEndFramesTrimWithoutAnEndIsRefused()
 	{
 		SampleClip* clip = freshClip();
@@ -295,6 +342,60 @@ private slots:
 		QCOMPARE(beyond->endPosition().getTicks(), endAtSource);  // ...and the timeline stops with it
 	}
 
+	/*! cluster new-p16-199: a head trim at a frame the clip's audio does not hold is refused - but
+	 *  the fix must refuse it BEFORE the start's tick is placed. That tick comes from a double, and a
+	 *  frame far past the source puts it outside tick_t, where the conversion is undefined: on x86-64
+	 *  it raises FE_INVALID and yields INT_MIN, on other targets any tick at all. The FP flag is the
+	 *  witness (Linux x86-64 only, as ControlNoteScaleVerbsTest does); the refusal and the untouched
+	 *  clip are checked everywhere. */
+	void aHeadTrimPastTheSourceIsRefusedBeforeTheTickIsPlaced()
+	{
+		SampleClip* clip = freshClip();
+		const auto window = clip->sampleWindow();
+		const tick_t startTick = clip->startPosition().getTicks();
+		QString why;
+#if defined(__linux__) && defined(__x86_64__)
+		std::fenv_t savedEnvironment;
+		QVERIFY(std::fegetenv(&savedEnvironment) == 0);
+		QVERIFY(std::feclearexcept(FE_ALL_EXCEPT) == 0);
+#endif
+		const bool trimmed = arrangement::trimHeadToFrame(clip, std::numeric_limits<f_cnt_t>::max(), &why);
+#if defined(__linux__) && defined(__x86_64__)
+		const int invalidExceptions = std::fetestexcept(FE_INVALID);
+		QVERIFY(std::fesetenv(&savedEnvironment) == 0);
+#endif
+		QVERIFY2(!trimmed, "the largest frame was taken as a start");
+		QVERIFY(!why.isEmpty());
+		QCOMPARE(clip->sampleWindow().sourceIn, window.sourceIn);
+		QCOMPARE(clip->sampleWindow().sourceOut, window.sourceOut);
+		QCOMPARE(clip->startPosition().getTicks(), startTick);
+		QCOMPARE(clip->leadFrames(), f_cnt_t{0});
+#if defined(__linux__) && defined(__x86_64__)
+		QVERIFY2(invalidExceptions == 0, "the refused frame's tick was converted before the range check");
+#endif
+	}
+
+	/*! The frame check that now runs first refuses nothing extra: the first frame past the window is
+	 *  refused with the reason it always gave, and a frame inside the audio still moves the start with
+	 *  the sub-tick remainder in the lead. */
+	void aHeadTrimInsideTheSourceStillMovesTheStart()
+	{
+		SampleClip* clip = freshClip();
+		const auto window = clip->sampleWindow();
+		QString why;
+		QVERIFY(!arrangement::trimHeadToFrame(clip, window.sourceOut, &why, true));
+		QVERIFY(!why.isEmpty());
+		const f_cnt_t inside = window.sourceIn + 50;
+		QVERIFY(inside < window.sourceOut);
+		QVERIFY2(arrangement::trimHeadToFrame(clip, inside, &why, true), qPrintable(why));  // checkOnly writes nothing
+		QCOMPARE(clip->sampleWindow().sourceIn, window.sourceIn);
+		QVERIFY2(arrangement::trimHeadToFrame(clip, inside, &why), qPrintable(why));
+		QCOMPARE(clip->sampleWindow().sourceIn, inside);
+		QCOMPARE(clip->sampleWindow().sourceOut, window.sourceOut);
+		QVERIFY(clip->leadFrames() > 0);
+		QVERIFY(clip->leadFrames() < static_cast<f_cnt_t>(clip->clipFramesPerTick()));
+	}
+
 	void theLeadSavesLoadsAndIsResetWhenAbsent()
 	{
 		SampleClip* clip = freshClip();
@@ -339,6 +440,69 @@ private slots:
 		QCOMPARE(ProjectInfo::instance().documentType(), QStringLiteral("production"));
 		QCOMPARE(run(QStringLiteral("project.new_document"), {{QStringLiteral("type"), QStringLiteral("radio")}}).errorKind,
 			ControlErrorKind::InvalidArgs);
+	}
+
+	//! new-p8-16 BUG 20: a built-in recipe rebuilt on the default template retained
+	//! that template's mixer channels and master devices - a mastering document
+	//! kept the user's extra channels and gained the recipe chain on top of the
+	//! template's own master FX, a live document kept them all. The recipe's own
+	//! baseline is a clean mixer: master only, with exactly the recipe's devices.
+	void builtInRecipesStartFromACleanMixer()
+	{
+		// The build's effects must exist for the polluted template and the recipe
+		// chain to load at all. Required, not optional: without the amplifier
+		// module this slot cannot prove the reset, so it fails rather than
+		// passing vacuously (round-1 review: test-proves-nothing).
+		EffectChain& master = Engine::mixer()->mixerChannel(0)->m_fxChain;
+		Effect* probe = Effect::instantiate(QStringLiteral("amplifier"), &master, nullptr);
+		const bool withPlugins = probe != nullptr && probe->isOkay();
+		delete probe;
+		QVERIFY2(withPlugins, "the amplifier fixture must load for this regression test");
+
+		// Pollute the USER default template: an extra mixer channel plus a device
+		// on the master, then save it as what project.new starts from.
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{1});
+		Engine::mixer()->createChannel();
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{2});
+		Engine::mixer()->mixerChannel(0)->m_fxChain.appendEffect(
+			Effect::instantiate(QStringLiteral("amplifier"), &master, nullptr));
+		QCOMPARE(Engine::mixer()->mixerChannel(0)->m_fxChain.effects().size(), std::size_t{1});
+		const QString polluted = QDir(m_dir.path()).filePath(QStringLiteral("polluted-default.mpt"));
+		QVERIFY(Engine::getSong()->saveProjectFile(polluted));
+		const QString userDefault = ConfigManager::inst()->userTemplateDir() + QStringLiteral("default.mpt");
+		QVERIFY(QDir().mkpath(QFileInfo(userDefault).absolutePath()));
+		QVERIFY(QFile::copy(polluted, userDefault));
+
+		// Production IS the default template: it keeps the polluted mixer as saved.
+		const ControlResult production = run(QStringLiteral("project.new_document"),
+			{{QStringLiteral("type"), QStringLiteral("production")}});
+		QVERIFY2(production.ok, qPrintable(production.errorMessage));
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{2});
+		QVERIFY(!Engine::mixer()->mixerChannel(0)->m_fxChain.effects().empty());
+
+		// Mastering is a built-in recipe: clean mixer, exactly its own devices.
+		// Unconditional (round-1 review): the chain holds every recipe device
+		// the build loaded - 4 minus the ones the result itself reports in
+		// missing_devices - and never the polluted template's amplifier.
+		const ControlResult mastering = run(QStringLiteral("project.new_document"),
+			{{QStringLiteral("type"), QStringLiteral("mastering")}});
+		QVERIFY2(mastering.ok, qPrintable(mastering.errorMessage));
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{1});
+		const int missingCount = mastering.result.value(QStringLiteral("missing_devices")).toArray().size();
+		QCOMPARE(Engine::mixer()->mixerChannel(0)->m_fxChain.effects().size(),
+			static_cast<std::size_t>(4 - missingCount));
+
+		// Live is a built-in recipe with no master devices: clean mixer, none.
+		const ControlResult live = run(QStringLiteral("project.new_document"),
+			{{QStringLiteral("type"), QStringLiteral("live")}});
+		QVERIFY2(live.ok, qPrintable(live.errorMessage));
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{1});
+		QVERIFY(Engine::mixer()->mixerChannel(0)->m_fxChain.effects().empty());
+
+		// Restore production-as-default for whatever runs after this slot.
+		QVERIFY(QFile::remove(userDefault));
+		QVERIFY(run(QStringLiteral("project.new_document"), {{QStringLiteral("type"), QStringLiteral("production")}}).ok);
 	}
 
 	void queuedInstrumentHandlesAreRemovedBeforeTheirTrackCanDie()

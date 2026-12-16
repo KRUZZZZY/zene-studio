@@ -1,4 +1,5 @@
 # Sources added by this fork on top of upstream master 4e677cb6c6ab.
+# Train 77: tests/src/core/ControlLinkCommandsTestParts.h holds unchanged test slot definitions split to stay within the file-length limit.
 #
 # The entry list below is the byte-exact output of the command under "Regenerate with".
 # 2026-09-16 (030/ratchet-decision): the manifest's own verify step below was run and did NOT
@@ -41,6 +42,10 @@
 # to the base - the regression for the control selection store keeping the selected notes' ids
 # - so it belongs in this manifest. Its entry is emitted in the sorted source list below; no
 # other entry changed.
+# cluster new-p9-464: tests/src/core/TaskCenterOwnerLifetimeTest.cpp is fork-NEW - the regression for an owner
+# destroyed on its own worker (TaskCenter::forget off the main thread) whose job callbacks still captured it. It
+# sits in sorted place before tests/src/core/TaskCenterTest.cpp, split out of it to keep that file under the
+# file-length ratchet, and it is also registered in tests/all-sources.txt.
 # 2026-10-29 (Q050-217.2, cluster MIDI workflow bindings): tests/src/core/MidiWorkflowBindingsTest.cpp and
 # tests/src/gui/MidiWorkflowBindingsGuiTest.cpp are fork-NEW test sources for the stage - a note and a CC bound
 # to a saved workflow run it through workflow.run, read back, survive a config reload and follow the library in
@@ -58,6 +63,14 @@
 # (src/core/ControlCommandsNoteStepInput.cpp), the editor's MIDI/computer-key step entry
 # (src/gui/noteeditor/NoteStepInput.cpp) and its regression test (tests/src/gui/NoteEditorStepInputTest.cpp).
 # Emitted in the sorted source list below; no other entry changed.
+# 2026-11-30 (cluster new-p8-288): tests/src/core/BrowserIndexLoadTest.cpp is fork-NEW - the read side of
+# the library index store: a truncated, non-object or empty browser-index.json is reported through
+# Status::error instead of being read as an empty index that loaded, and a rescan rebuilds it. Emitted in
+# the source list below beside BrowserIndexStoreWriteTest.cpp (the write side); no other entry changed.
+# 2026-11-30 (cluster new-p8-288, round 2): tests/src/gui/BrowserIndexErrorViewTest.cpp is fork-NEW - the
+# Search view shows the library index's own error (a damaged browser-index.json is reported on the scan
+# line beside Rescan Library instead of "No library index yet"), and the same poll shows the index once the
+# store is readable again. Emitted beside BrowserTempoKeyGuiTest.cpp; no other entry changed.
 # 2026-11-26 (Q050-211, round 2): three fork-NEW sources for live recording in the note editor - the take
 # state and its one undo step (include/ControlNoteRecord.h, src/core/ControlNoteRecord.cpp) and the
 # note.record_on / note.record_off / note.record_end commands (src/core/ControlCommandsNoteRecord.cpp).
@@ -70,6 +83,28 @@
 # on a pipe it could not create, then a retried listen() assigned over the joinable std::thread and called
 # std::terminate). It is under include/, so the recipe below derives it with no pathspec change; the entry
 # is emitted in the sorted source list and no other entry changed.
+# 2026-11-29 (cluster new-p12-261): tests/src/core/ThreadableJobStateTest.cpp is fork-NEW - the regression for a
+# job whose doProcessing() threw staying InProgress, where no later process() call can claim it. Emitted in the
+# sorted source list below; no other entry changed.
+# 2026-11-29 (cluster new-p12-135): include/MidiAppleFullName.h enters the list - the platform-neutral
+# "device:endpoint" formatting that MidiApple::getFullName() used to inline in the Apple-only translation
+# unit, so the portable MIDI test suite can reach it. It is under include/, so the recipe below derives it
+# with no pathspec change; the entry is emitted in the sorted source list and no other entry changed.
+# 2026-11-30 (cluster new-p21-105): include/NamedPipeWrite.h enters the list - the chunked write loop of the
+# Windows control transport (ControlServerWin32::writeAll), portable so a POSIX host can drive it. BUG 6: a
+# chunk that completed with ZERO bytes added nothing to the offset, so the same range was re-offered for
+# ever; the loop is now the part a test drives, and a zero-byte completion ends the write as a stall. It is
+# under include/, so the recipe below derives it with no pathspec change; the entry is emitted in the sorted
+# source list and no other entry changed.
+# 2026-11-30 (cluster new-p17-98): tests/src/core/MidiClockExpiryTest.cpp is fork-NEW - the regression for
+# the MIDI clock lock timeout belonging to the pulse WINDOW and not to the lock: a stream that stopped
+# before it locked kept its old timestamps, so a resumed device measured across the pause and needed an
+# extra quarter note to lock. Its own binary because MidiClockTest.cpp, which covers the same tracker's
+# rate arithmetic, is at the file-length ratchet (500 of 500 code lines). No other entry changed.
+# 2026-12-11 (cluster new-p15-114): tests/src/core/MidiAlsaSeqPortReuseTest.cpp is fork-NEW - the regression
+# for a queued ALSA output event whose port is removed between the source-port lookup and
+# snd_seq_event_output being submitted from a freed or reused ALSA port id. The recipe below derives it
+# with no pathspec change; the entry is emitted in the sorted source list and no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -142,7 +177,7 @@
 #     tests/src/core/AafImportTest.cpp tests/src/core/ArrangeToolsTest.cpp tests/src/core/ArrangementModesTest.cpp \
 #     tests/src/core/ArrangingCatchUpTest.cpp tests/src/core/AudioAnalysisTest.cpp tests/src/core/AudioAutomationToolsTest.cpp \
 #     tests/src/core/AudioBurstSupport.h tests/src/core/AudioEditingTest.cpp tests/src/core/AutomationClipTransformTangentTestSupport.h \
-#     tests/src/core/AutomationLanesTest.cpp tests/src/core/ClipGainEnvelopeTest.cpp tests/src/core/ClipJoinRippleTest.cpp \
+#     tests/src/core/ControlLinkCommandsTestParts.h tests/src/core/AutomationLanesTest.cpp tests/src/core/ClipGainEnvelopeTest.cpp tests/src/core/ClipJoinRippleTest.cpp \
 #     tests/src/core/ClipTransposeTest.cpp tests/src/core/CollabPolicyTest.cpp tests/src/core/CollabTransportTest.cpp \
 #     tests/src/core/CustomAccessTest.cpp tests/src/core/DeviceCopyTest.cpp tests/src/core/DeviceDspTest.cpp \
 #     tests/src/core/DeviceToolsTest.cpp tests/src/core/HardwareIoTest.cpp tests/src/core/InstrumentLayersCommandsTest.cpp \
@@ -153,7 +188,7 @@
 #     tests/src/core/MpscQueueTest.cpp tests/src/core/NoteCurvesAcrossTest.cpp tests/src/core/NoteEditRangeTest.cpp \
 #     tests/src/core/NoteEditingCommandsTest.cpp tests/src/core/NotePlaybackTest.cpp tests/src/core/NoteShapeValidationTest.cpp \
 #     tests/src/core/NoteToolsTest.cpp tests/src/core/PortMappingCodecTest.cpp tests/src/core/ProjectMarkersTest.cpp \
-#     tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
+#     tests/src/core/ProjectToolsTestParts.h tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
 #     tests/src/core/RangeEditsTest.cpp tests/src/core/RealtimeSnapshotTest.cpp tests/src/core/RecordToolsTest.cpp \
 #     tests/src/core/RecordingPassTest.cpp tests/src/core/SampleBufferResampleTest.cpp tests/src/core/ScriptCommandBridgeTest.cpp \
 #     tests/src/core/SessionPerformTest.cpp tests/src/core/SidechainInputsTest.cpp tests/src/core/SurroundTest.cpp \
@@ -245,7 +280,7 @@
 #          tests/src/core/AafImportTest.cpp tests/src/core/ArrangeToolsTest.cpp tests/src/core/ArrangementModesTest.cpp \
 #          tests/src/core/ArrangingCatchUpTest.cpp tests/src/core/AudioAnalysisTest.cpp tests/src/core/AudioAutomationToolsTest.cpp \
 #          tests/src/core/AudioBurstSupport.h tests/src/core/AudioEditingTest.cpp tests/src/core/AutomationClipTransformTangentTestSupport.h \
-#          tests/src/core/AutomationLanesTest.cpp tests/src/core/ClipGainEnvelopeTest.cpp tests/src/core/ClipJoinRippleTest.cpp \
+#          tests/src/core/ControlLinkCommandsTestParts.h tests/src/core/AutomationLanesTest.cpp tests/src/core/ClipGainEnvelopeTest.cpp tests/src/core/ClipJoinRippleTest.cpp \
 #          tests/src/core/ClipTransposeTest.cpp tests/src/core/CollabPolicyTest.cpp tests/src/core/CollabTransportTest.cpp \
 #          tests/src/core/CustomAccessTest.cpp tests/src/core/DeviceCopyTest.cpp tests/src/core/DeviceDspTest.cpp \
 #          tests/src/core/DeviceToolsTest.cpp tests/src/core/HardwareIoTest.cpp tests/src/core/InstrumentLayersCommandsTest.cpp \
@@ -256,7 +291,7 @@
 #          tests/src/core/MpscQueueTest.cpp tests/src/core/NoteCurvesAcrossTest.cpp tests/src/core/NoteEditRangeTest.cpp \
 #          tests/src/core/NoteEditingCommandsTest.cpp tests/src/core/NotePlaybackTest.cpp tests/src/core/NoteShapeValidationTest.cpp \
 #          tests/src/core/NoteToolsTest.cpp tests/src/core/PortMappingCodecTest.cpp tests/src/core/ProjectMarkersTest.cpp \
-#          tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
+#          tests/src/core/ProjectToolsTestParts.h tests/src/core/ProjectStateTest.cpp tests/src/core/ProjectToolsTest.cpp tests/src/core/RackZoneRoutingTest.cpp \
 #          tests/src/core/RangeEditsTest.cpp tests/src/core/RealtimeSnapshotTest.cpp tests/src/core/RecordToolsTest.cpp \
 #          tests/src/core/RecordingPassTest.cpp tests/src/core/SampleBufferResampleTest.cpp tests/src/core/ScriptCommandBridgeTest.cpp \
 #          tests/src/core/SessionPerformTest.cpp tests/src/core/SidechainInputsTest.cpp tests/src/core/SurroundTest.cpp \
@@ -794,6 +829,7 @@ docs/qwen-fixes-2026-10/sol-train-29-ci-registration-rebase.md
 docs/qwen-fixes-2026-10/sol-train-29-file-length.md
 plugins/Vst3Effect/Vst3HostParameters.cpp
 src/core/ControlRegistryShutdown.cpp
+src/core/CrashReporterContext.cpp
 src/core/CrashReporterModules.cpp
 src/core/TakeLanePersistence.cpp
 src/core/TakeLaneLookup.cpp
@@ -802,6 +838,7 @@ src/wasm/WasmSandboxModules.cpp
 tests/src/core/ArrangeToolsTestParts1.h
 tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
+tests/src/core/CompSlipNonFiniteScaleTest.cpp
 tests/src/core/ControlAutomationScriptTestParts1.h
 tests/src/core/ControlAutomationScriptTestParts2.h
 tests/src/core/ControlDeviceCatalogueTestParts1.h
@@ -811,6 +848,7 @@ tests/src/core/ControlEditCommandsTestParts2.h
 tests/src/core/ControlPathRulesTest.cpp
 tests/src/core/ControlShutdownHookTestParts1.h
 tests/src/core/ControlShutdownHookTestParts2.h
+tests/src/core/CrashReporterContextTest.cpp
 tests/src/core/CrashReporterModulesTest.cpp
 tests/src/core/CustomAccessTestParts1.h
 tests/src/core/CustomAccessTestParts2.h
@@ -821,6 +859,7 @@ tests/src/core/DeviceDspTestParts2.h
 tests/src/core/DeviceDspTestParts3.h
 tests/src/core/DeviceToolsTestParts1.h
 tests/src/core/DrumSynthTestParts1.h
+tests/src/core/DspLoadProbeTest.cpp
 tests/src/core/HardwareIoTestParts1.h
 tests/src/core/HardwareIoTestParts2.h
 tests/src/core/InstrumentRoutingTestParts1.h
@@ -830,12 +869,16 @@ tests/src/core/LinkAudioStreamTestParts2.h
 tests/src/core/LinkAudioStreamTestParts3.h
 # cluster 5701: meter.measure_file refuses a short file read.
 tests/src/core/MeterMeasureFileShortReadTest.cpp
+tests/src/core/MidiAlsaSeqPortReuseTest.cpp
 tests/src/core/NotePlaybackTestParts1.h
 tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/ProjectContainerSaveTestParts1.h
 tests/src/core/ProjectContainerSaveTestParts2.h
 tests/src/core/RackMacrosTestParts1.h
 tests/src/core/RackMacrosTestParts2.h
+# cluster new-p21-53: rack.add_chain's undo removes the chain that call created, not the rack's newest.
+tests/src/core/RackAddChainUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p21-53.md
 # RecordToolsTest fixtures use an existing recovery directory and a live mixer channel.
 tests/src/core/RecordToolsTestParts1.h
 tests/src/core/RecordToolsTestParts2.h
@@ -843,7 +886,9 @@ docs/qwen-fixes-2026-10/train-56-record-tools.md
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
+tests/src/core/RingBufferCursorTest.cpp
 tests/src/core/SamplePlayHandleRetireTest.cpp
+tests/src/core/TrackRemoveInverseTest.cpp
 tests/src/core/UpnpMapperFakeRouterTestParts1.h
 tests/src/core/VideoTrackTestParts1.h
 tests/src/core/VideoTrackTestParts2.h
@@ -1145,6 +1190,7 @@ include/ControlChordSupport.h
 include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
 include/ControlCommandDef.h
+include/ControlCommandsCrashContext.h
 include/ControlCompSupport.h
 include/ControlCues.h
 include/ControlDetectSupport.h
@@ -1191,6 +1237,7 @@ include/ControllerSurface.h
 include/ControllerTemplateMenu.h
 include/CrashReportMenu.h
 include/CrashReporter.h
+include/CrashReporterContext.h
 include/CrashReporterFormat.h
 include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
@@ -1284,6 +1331,7 @@ include/McuProtocol.h
 include/McuSurface.h
 include/MenuBarExtras.h
 include/MetronomeOptions.h
+include/MidiAppleFullName.h
 include/MidiClipControllers.h
 include/MidiClock.h
 include/MidiClockMenu.h
@@ -1330,6 +1378,7 @@ include/MpeSynthExpression.h
 include/MpscQueue.h
 include/MultiTrackRecorder.h
 include/MusicalTime.h
+include/NamedPipeWrite.h
 include/NamespaceRegistry.h
 include/NoteBackgroundAudio.h
 include/NoteCanvas.h
@@ -1390,6 +1439,7 @@ include/RackNodes.h
 include/RackSplit.h
 include/RackZoneFeed.h
 include/RackZoneInputs.h
+include/RackZoneMarks.h
 include/RackZones.h
 include/RealtimeExport.h
 include/RealtimeMemory.h
@@ -1415,6 +1465,7 @@ include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
 include/RevisionComparisonText.h
 include/RevisionTimeline.h
+include/RingBufferCursor.h
 include/RoutingChainNodes.h
 include/RoutingGraph.h
 include/RoutingNode.h
@@ -1441,6 +1492,7 @@ include/ScriptEngine.h
 include/ScriptImport.h
 include/ScriptLuaQtTypes.h
 include/ScriptMemoryBudget.h
+include/ScriptMidiOut.h
 include/ScriptPackage.h
 include/SessionArrangementRecorder.h
 include/SessionAudioBake.h
@@ -1808,6 +1860,7 @@ src/core/ControlCommandsControllerConvert.cpp
 src/core/ControlCommandsControllerMap.cpp
 src/core/ControlCommandsControllerTemplates.cpp
 src/core/ControlCommandsCrash.cpp
+src/core/ControlCommandsCrashContext.cpp
 src/core/ControlCommandsCrashControl.cpp
 src/core/ControlCommandsCueMix.cpp
 src/core/ControlCommandsDawProject.cpp
@@ -2114,6 +2167,8 @@ src/core/ControlStemSource.cpp
 src/core/ControlStemSupport.cpp
 src/core/ControlStemWav.cpp
 src/core/ControlStructuralSupport.cpp
+src/core/ControlTempoMapState.cpp
+src/core/ControlTempoMapState.h
 src/core/ControlTrackCreation.cpp
 src/core/ControlTrackRouting.cpp
 src/core/ControlTransactions.cpp
@@ -2299,6 +2354,7 @@ src/core/ScriptEngine.cpp
 src/core/ScriptEngineAsync.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
+src/core/ScriptMidiOut.cpp
 src/core/ScriptPackage.cpp
 src/core/SessionAudioBake.cpp
 src/core/SessionAudioCells.cpp
@@ -2701,6 +2757,9 @@ tests/control_socket_flows.py
 tests/control_clock_capture_checks.py
 tests/control_socket_harness.py
 tests/control_vendor_libs.py
+# cluster 4953: the wasm.list root-fixture half of tests/control-wasm-sandbox.py, split out so
+# neither file passes the code-line target (the transcript was at 540 with it inline).
+tests/control_wasm_unlistable_root.py
 # Q050-145: product-new static documentation gate - re-verifies the README's
 # current no-tier/no-activation wording against LICENSE.txt and the narrowed
 # product-source search on every run (ctest DocPricingModelGate).
@@ -2709,6 +2768,10 @@ tests/exprtk.hpp
 # cluster ci-v041-6: checks include/fenv.h takes no #include_next under cl.exe's
 # predefines (MSVC C1021), by preprocessing it with the host GCC/Clang (ctest FenvShimMsvcInclude).
 tests/fenv-shim-msvc-check.py
+# cluster new-p12-85: checks the Darwin feenableexcept/fedisableexcept polyfills
+# in include/fenv.h keep the scratch fenv_t per call (concurrent threads), by
+# compiling the real shim against a fake Darwin <fenv.h> (ctest FenvShimThreadSafe).
+tests/fenv-shim-threadsafe-check.py
 tests/freeze_bounce_evidence.py
 tests/golden_audio_lib.py
 tests/golden_audio_record.py
@@ -2778,6 +2841,9 @@ tests/session_api_proof_rows.py
 tests/src/core/AuComponentTest.cpp
 tests/src/core/ControlEventHubTest.cpp
 tests/src/core/DrumRackPadsTest.cpp
+# cluster 1213: the save/open and undo half of the MIDI-out port-retention regression, split out to keep
+# ExternalMidiDeviceTest.cpp inside the 500-code-line ratchet (the assertions are unchanged).
+tests/src/core/ExternalMidiDeviceMidiOutRetentionTest.h
 tests/src/core/ExternalMidiDeviceTest.cpp
 tests/src/gui/AuHostingTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp
@@ -2792,11 +2858,22 @@ tests/stem-availability-docs-gate.py
 tests/src/core/AafImportOverflowTest.cpp
 tests/src/core/AafImportTest.cpp
 tests/src/core/AbletonLinkAllocatorTest.cpp
+tests/src/core/AbletonLinkBufferRegistrationTest.cpp
 tests/src/core/AbletonLinkContextStopTest.cpp
+tests/src/core/AbletonLinkFdSetAdapterTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
+tests/src/core/AbletonLinkIoUringCancellationTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+# cluster new-p16-270 (2026-11): the vendored asio's synchronous asio::write and asio::write_at
+# loops stop when a peer reports zero bytes with no error, as their asynchronous twins already do.
+tests/src/core/AbletonLinkZeroProgressWriteTest.cpp
+tests/src/core/AbletonLinkIocpRecvOpTest.cpp
+tests/src/core/AbletonLinkSessionTest.cpp
+tests/src/core/AbletonLinkWorkDispatcherTest.cpp
+tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+tests/src/core/win32-iocp-host/iocp_windows_stub.hpp
 tests/src/core/win32-iphlpapi-host/iphlpapi.h
 tests/src/core/win32-iphlpapi-host/winsock2.h
 tests/src/core/win32-iphlpapi-host/ws2tcpip.h
@@ -2813,6 +2890,7 @@ tests/src/core/AudioAlsaSuspendShutdownTest.cpp
 tests/src/core/AudioAlsaWriteTest.cpp
 tests/src/core/AudioAnalysisTest.cpp
 tests/src/core/PeakJobsTest.cpp
+tests/src/core/StemModelDownloadTaskTest.cpp
 tests/src/core/PitchTrackCmndBoundary.h
 tests/src/core/PitchTrackShortClipTest.cpp
 tests/src/core/AudioAutomationToolsTest.cpp
@@ -2838,10 +2916,13 @@ tests/src/core/AutomationLaneChildrenTest.cpp
 tests/src/core/AutomationLanesTest.cpp
 tests/src/core/AutomationRenderAllocationTest.cpp
 tests/src/core/AutomationScratchWorkTest.cpp
+tests/src/core/AutomationShapeCurveTest.cpp
 tests/src/core/AutomationWriteToEndTest.cpp
 tests/src/core/BiquadSectionTest.cpp
+tests/src/core/BlockPacer.h
 tests/src/core/BounceInPlaceTest.cpp
 tests/src/core/BounceOutputsTest.cpp
+tests/src/core/BounceMixerDependencyTest.cpp
 tests/src/core/BrowserCatalogQueryTest.cpp
 tests/src/core/BrowserTempoKeyTest.cpp
 tests/src/core/AutomationThinTest.cpp
@@ -2849,8 +2930,10 @@ tests/src/core/BandLimitedWaveTest.cpp
 tests/src/core/BasicFiltersSampleRateTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
+tests/src/core/BrowserIndexLoadTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserPreviewWindowTest.cpp
+tests/src/core/BrowserSearchTest.cpp
 tests/src/core/BrowserTestSupport.h
 tests/src/core/ClipEditsTest.cpp
 tests/src/core/ClipGainEnvelopeTest.cpp
@@ -2871,6 +2954,8 @@ tests/src/core/ControlTrackRouteNoSongTest.cpp
 tests/src/core/ControlBounceSupportTest.cpp
 tests/src/core/ControlBounceRenderTest.cpp
 tests/src/core/ControlBrowserCommandsTest.cpp
+tests/src/core/ControlRenderFrameCountTest.cpp
+tests/src/core/ControlBrowserTagUndoTest.cpp
 tests/src/core/ControlCrashAcknowledgeTest.cpp
 
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-absent-socket.py tests/control-export-settings.py tests/control-freeze-commands-transcript.py tests/control-headless-no-audio-device.py tests/freeze_bounce_evidence.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_instance_diagnosis.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/render-software-tag.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-track-folder.py tests/control-retro-capture.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-session-api-proof.py ; \
@@ -2884,17 +2969,28 @@ tests/src/core/ControlCrashAcknowledgeTest.cpp
 
 tests/src/core/ControlDeviceCatalogueTest.cpp
 tests/src/core/ControlEditCommandsTest.cpp
+tests/src/core/ControlEffectStateIdentityTest.cpp
 tests/src/core/ControlHostedDeviceCatalogueTest.cpp
 tests/src/core/ControlLinkCommandsTest.cpp
+tests/src/core/ControlLinkCommandsTestParts.h
 tests/src/core/ControlMidiReconnectSharedTest.cpp
+tests/src/core/ControlPluginBusActivationTest.cpp
 tests/src/core/ControlPluginBusesTest.cpp
 # Template save undo/redo coverage for default, named, and new templates.
 tests/src/core/ControlProjectTemplateTest.cpp
 tests/src/core/ControlRecordingRoutesTest.cpp
 tests/src/core/ControlRegistryDisplayTest.cpp
 tests/src/core/ControlRoomTest.cpp
+# cluster 4999: the command-count ratchet in the configuration every lane builds,
+# with its measured figure in one header both registry tests share.
+tests/src/core/ControlRegistryCommandCount.h
+tests/src/core/ControlRegistryCommandCountTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlSuccessPathsTest.cpp
+# cluster new-p21-52 (2026-11): the mmpz-git conflict count - 0 for the driver's "none marked"
+# exit, N when the report names N, and -1 (unknown) instead of a clamped 0 for a conflicted exit
+# whose report names no number (fork-NEW regression, fake driver via MMPZ_GIT_TOOL).
+tests/src/core/ControlProjectMmpzGitTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
 tests/src/core/ControlSessionRecordLandPatternTest.cpp
 tests/src/core/ControlSessionRecordLandTest.cpp
@@ -2902,8 +2998,12 @@ tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
 tests/src/core/ControlSampleGenerateArgsTest.cpp
+tests/src/core/ControlSampleCropWindowTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlRegistryNestingTest.cpp
+# cluster new-p22-103: the wrapper-records regression is a companion file, assertions unchanged
+# (file-length ratchet).
+tests/src/core/ControlRegistryWrapperRecordsTest.h
 tests/src/core/ControlRegistryObserverTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
@@ -2911,6 +3011,10 @@ tests/src/core/ControlServerDrainTest.cpp
 tests/src/core/ControlSurfaceReferenceTest.cpp
 tests/src/core/ControlStemExportTest.cpp
 tests/src/core/ControlStemWavTest.cpp
+# cluster new-p17-36: the save-time self-link regressions, split out of ControlBounceRenderTest.cpp to keep
+# that file inside the 500-line ratchet; assertions and fixtures unchanged by the split.
+tests/src/core/ControlSubprojectSaveTest.h
+docs/qwen-fixes-2026-10/cluster-new-p17-36.md
 tests/src/core/ControlVerbInverseTest.cpp
 tests/src/core/ControlViewMemoryNoSongTest.cpp
 tests/src/core/ControlWarpCommandsTest.cpp
@@ -2938,6 +3042,7 @@ docs/qwen-fixes-2026-10/sol-train-62-file-length-3145.md
 # cluster new-p12-317: WAV export write/close failure reporting (device, render, RenderManager).
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
+tests/src/core/FrozenTakeCapacityTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
 tests/src/core/FrozenTakeWindowBoundsTest.cpp
@@ -2949,6 +3054,7 @@ tests/src/core/ImportTrackIoTest.cpp
 tests/src/core/InputChannelMeterTest.cpp
 tests/src/core/InputMeterTest.cpp
 tests/src/core/InstrumentLatencyPdcTest.cpp
+tests/src/core/LayerRoutedBusMixTest.cpp
 tests/src/core/InstrumentLowLatencyMonitorTest.cpp
 # cluster new-p8-127 (2026-10-07): import journalling exception regression and throwing importer fixture.
 tests/src/core/ImportFilterTest.cpp
@@ -2957,6 +3063,7 @@ tests/src/core/InstrumentLayerZonePublishTest.cpp
 tests/src/core/InstrumentNoteOffProbe.h
 tests/src/core/InstrumentRoutingTest.cpp
 tests/src/core/JournalBeginGuardTest.cpp
+tests/src/core/JournallingObjectIdReleaseTest.cpp
 tests/src/core/JournallingObjectRestoreTest.cpp
 tests/src/core/LadspaManagerTest.cpp
 tests/src/core/LadspaPortCountFixture.cpp
@@ -2972,33 +3079,56 @@ tests/src/core/TrackPresetCommandsTest.cpp
 tests/src/core/LinkAudioCodecTest.cpp
 tests/src/core/LinkAudioStreamTest.cpp
 tests/src/core/LinkAudioStreamTestSupport.h
+tests/src/core/LinkEnginePhaseTest.cpp
 tests/src/core/LinkPhaseLockTest.cpp
 tests/src/core/LinkRealtimeProbe.h
+tests/src/core/LinkTransportEdgeTest.cpp
+tests/src/core/LinkTransportProbeTestSupport.h
+tests/src/core/LinkRevisionRangeTest.cpp
 tests/src/core/LinkedClipEditsTest.cpp
 tests/src/core/LinkedClipGroupEditsTest.cpp
 tests/src/core/LinkedModelGroupsTest.cpp
 tests/src/core/LufsMeterTest.cpp
 tests/src/core/Lv2MidiHandoffTest.cpp
 tests/src/core/Lv2StateTest.cpp
+# cluster new-p20-63: tests/src/core/Lv2WorkerResponseTest.cpp is fork-NEW - the
+# regression for an LV2 worker reply being read before its payload is written.
+tests/src/core/Lv2WorkerResponseTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
+# cluster new-p14-160: a valid render shorter than the 400 ms gating block is a
+# delivered candidate with an unavailable (null) loudness, not a failed run.
+tests/src/core/MasteringShortSourceTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-160.md
 # cluster 4056 (BUG 8): the mastering undo reports a removal or write-back it could not
 # complete, instead of answering "undone" over the files it left on disk.
 tests/src/core/MasteringUndoFailureTest.cpp
+# cluster new-p10-74 (2026-11): a completed mastering.run's replaced_count counts the prior .wav
+# files the run actually wrote, not every .wav the output directory held (fork-NEW regression).
+tests/src/core/MasteringRunReportTest.cpp
 tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
+tests/src/core/MidiClockExpiryTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiExportTest.cpp
 # MIDI export write-failure test: scoped POSIX file-size limit helper.
 tests/src/core/FileSizeLimitTestSupport.h
+# MIDI export test: the test's own SMF reader (extracted so MidiExportTest stays under the file-length cap).
+tests/src/core/MidiExportTestSupport.h
 docs/qwen-fixes-2026-10/sol-train-58-midi-export-length.md
+tests/src/core/MidiExportTimeSignatureTest.cpp
 tests/src/core/MidiInputTransformTest.cpp
 tests/src/core/MidiJackOutScheduleTest.cpp
 tests/src/core/MidiSndioTest.cpp
 tests/src/core/MidiOssTest.cpp
+# Cluster new-p9-279: the three raw-MIDI workers are woken and joined on close, never
+# terminated; the file guards each case with its backend macro.
+tests/src/core/MidiWorkerShutdownTest.cpp
 tests/src/core/MidiCommandBindingsTest.cpp
+tests/src/core/MidiCommandBindingsTestParts.h
+tests/src/core/MidiBindingUndoTest.cpp
 tests/src/core/MidiLearnTest.cpp
 tests/src/core/MidiLearnThreadTest.cpp
 tests/src/core/MidiSurfaceInputTest.cpp
@@ -3033,17 +3163,21 @@ tests/src/core/NoteNoOpEditUndoStepTest.cpp
 tests/src/core/NotePlaybackTest.cpp
 tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
+tests/src/core/NoteSlicePitchCurveTest.h
 tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
+tests/src/core/NoteToolsTimingTest.cpp
 tests/src/core/NoteToolsValidationTest.cpp
 tests/src/core/OutOfProcessHostClientLoopTest.cpp
 tests/src/core/OutOfProcessHostSupport.h
 tests/src/core/OutOfProcessHostTest.cpp
+tests/src/core/OutOfProcessRestartStaleDeviceTest.cpp
 tests/src/core/PartialLoadTest.cpp
 tests/src/core/PatcherWiringPersistenceTest.cpp
 tests/src/core/PhaseScopeTapTest.cpp
 tests/src/core/PluginHostMetadataTest.cpp
 tests/src/core/PortMappingCodecTest.cpp
+tests/src/core/PortMappingGrantTest.h
 tests/src/core/PortMappingOrchestratorTest.cpp
 tests/src/core/ProjectContainerEntriesTest.cpp
 tests/src/core/ProjectContainerSaveTest.cpp
@@ -3056,6 +3190,7 @@ tests/src/core/ProjectRevisionRestoreStagingTest.cpp
 tests/src/core/ProjectSectionTest.cpp
 tests/src/core/ProjectStateTest.cpp
 tests/src/core/ProjectToolsTest.cpp
+tests/src/core/ProjectToolsTestParts.h
 
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-absent-socket.py tests/control-export-settings.py tests/control-freeze-commands-transcript.py tests/control-headless-no-audio-device.py tests/freeze_bounce_evidence.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_instance_diagnosis.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/render-software-tag.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-track-folder.py tests/control-retro-capture.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-detect-commands.py tests/control-session-api-proof.py ; \
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-headless-no-audio-device.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/control-export-settings.py tests/control-commands-snapshot.py tests/control-wasm-sandbox.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-retro-capture.py tests/control-clock-commands.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-detect-commands.py tests/control-session-api-proof.py ; \
@@ -3067,6 +3202,10 @@ tests/src/core/ProjectToolsTest.cpp
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-headless-no-audio-device.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-link-sync.py tests/control-link-interop.py tests/link_sync_evidence.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/control-export-settings.py tests/control-commands-snapshot.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-retro-capture.py tests/control-clock-commands.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-detect-commands.py tests/control-session-api-proof.py ; \
 
 tests/src/core/ProvenanceSectionTest.cpp
+tests/src/core/ProvenanceValueShapeTest.cpp
+# Cluster new-p10-324: the provenance target must come from an address field, not from a track NAME
+# that merely spells one. Split into a companion header so ProvenanceSectionTest.cpp keeps its measured length.
+tests/src/core/ProvenanceTargetTest.h
 tests/src/core/ProvenanceVersionTest.cpp
 tests/src/core/RackMacrosTest.cpp
 tests/src/core/RackTestSupport.h
@@ -3077,9 +3216,13 @@ tests/src/core/RangeEditsTest.cpp
 tests/src/core/RealtimeMemoryTest.cpp
 tests/src/core/RealtimeSnapshotTest.cpp
 tests/src/core/ReceiverEffectTest.cpp
+tests/src/core/RecordRouteSourceTest.cpp
 tests/src/core/RecordToolsNoEngineTest.cpp
 tests/src/core/RecordToolsTest.cpp
 tests/src/core/RecordingPassTest.cpp
+# cluster new-p16-96: a lost learned note-off must not stick the next Gate press (BUG 10);
+# the companion split of RecordingPassTest.cpp at the file-length gate.
+tests/src/core/RecordingPassGateReleaseTest.cpp
 tests/src/core/RemotePluginShmFifoTest.cpp
 
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-absent-socket.py tests/control-export-settings.py tests/control-freeze-commands-transcript.py tests/control-headless-no-audio-device.py tests/freeze_bounce_evidence.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_instance_diagnosis.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/render-software-tag.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-track-folder.py tests/control-retro-capture.py tests/control-chain-presets.py tests/control-render-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-stem-commands.py tests/stem_commands_lib.py tests/control-pitch-stretch-transcript.py tests/control-session-api-proof.py ; \
@@ -3100,6 +3243,7 @@ tests/src/core/ReversibilityUndoDeviceTest.cpp
 tests/src/core/ReversibilityUndoTest.cpp
 tests/src/core/RevisionRestoreCreatedFileUndoTest.cpp
 tests/src/core/RevisionTimelineTest.cpp
+tests/src/core/RoutingGraphLiveReferenceGuardTest.cpp
 tests/src/core/RoutingGraphScheduleTest.cpp
 tests/src/core/SampleBufferNoEngineTest.cpp
 tests/src/core/SampleBufferResampleTest.cpp
@@ -3123,6 +3267,7 @@ tests/src/core/ScriptDawPairReservationTest.cpp
 # script command queue must refuse an edit and say so, not drop it in silence.
 tests/src/core/ScriptDawQueueFullTest.cpp
 tests/src/core/ScriptImportTest.cpp
+tests/src/core/ScriptMidiOutTest.cpp
 tests/src/core/SessionCommandArgsTest.cpp
 tests/src/core/ScriptDawRemovalUndoTest.cpp
 tests/src/core/SessionModelTest.cpp
@@ -3170,11 +3315,18 @@ tests/src/core/StereoDelay.cpp
 tests/src/core/StripMeterModeTest.cpp
 tests/src/core/SurroundTest.cpp
 tests/src/core/TakeGroupIdReservationTest.cpp
+# cluster new-p11-31: zero-downmix-gain replay regression (separate test binary so
+# SurroundTest.cpp keeps every assertion it had at the file-length ratchet).
+tests/src/core/SurroundDownmixZeroGainTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p11-31.md
 tests/src/core/TakeLaneTest.cpp
 tests/src/core/TapTempoTest.cpp
+tests/src/core/TaskCenterCallbackGateTest.cpp
+tests/src/core/TaskCenterOwnerLifetimeTest.cpp
 tests/src/core/TaskCenterTest.cpp
 tests/src/core/ThrowingImportFilterPlugin.cpp
 tests/src/core/ThreadPoolTest.cpp
+tests/src/core/ThreadableJobStateTest.cpp
 tests/src/core/TrackFolderNoChannelTestSupport.h
 # 2026-09-22 (040/arch4-s4, ARCH-4 slice S4): tests/src/core/WriteRefusalGateTest.cpp
 # enters the list - the write-refusal gate (SPEC-ARCH-4 1.7 Requirement 6): a text scan
@@ -3194,6 +3346,8 @@ tests/src/core/UnmuteChaseTest.cpp
 tests/src/core/UpnpMapperFakeRouterTest.cpp
 tests/src/core/UpgradeExtendedNoteRangeTest.cpp
 tests/src/core/VideoAudioNameTest.cpp
+# cluster new-p16-258 (BUG 17): a frame's display width, stretched by its sample aspect ratio, cannot overflow.
+tests/src/core/VideoDecoderDisplayTest.cpp
 tests/src/core/VideoFfmpegTest.cpp
 tests/src/core/VideoTestClip.h
 tests/src/core/VideoTestClipTest.cpp
@@ -3215,7 +3369,12 @@ tests/src/tracks/HeadlessGuiGuardTest.cpp
 # reserved on the control thread, and the MPE expression a live note plays with is one atomic
 # snapshot. One file, three slots.
 tests/src/tracks/InstrumentTrackRenderPathTest.cpp
+# cluster new-p12-95: the instrument play handle processes its track's queued notes before the
+# instrument's own stream without collecting them into a heap list on the audio thread; its own
+# target because InstrumentTrackRenderPathTest.cpp is at Gate 7's 500-code-line limit.
+tests/src/tracks/InstrumentPlayHandleTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
+tests/src/gui/BrowserIndexErrorViewTest.cpp
 tests/src/gui/MidiCommandBindingsGuiTest.cpp
 tests/src/gui/ModulatorPanelTest.cpp
 tests/src/plugins/CarlaParamFloatModelTest.cpp
@@ -3223,6 +3382,8 @@ tests/src/plugins/CarlaParamFloatModelTest.cpp
 tests/src/plugins/ClapInstrumentViewTest.cpp
 # cluster new-p15-293: direct fixture regressions for CLAP instrument state, event counts and reactivation.
 tests/src/plugins/ClapTestInstrumentUnitTest.cpp
+# cluster new-p17-248: refused-activation status regression, split from ClapEffectIntegrationTest.cpp.
+tests/src/plugins/ClapEffectPrepareErrorTest.h
 tests/src/gui/DelayControlsDialog.h
 tests/src/gui/EqFader.h
 tests/src/gui/TrackAddRoutingTest.cpp
@@ -3231,8 +3392,15 @@ tests/src/gui/TrackRouteDropTest.cpp
 # after the engine drops its handle instead of asking the deleted engine to remove it (fork-NEW).
 tests/src/gui/FileBrowserPreviewTeardownTest.cpp
 tests/src/gui/StemSplitBackgroundTest.cpp
+# cluster new-p17-244 (2026-11): the browser waveform covers the whole file across the whole width - the
+# thumbnail command and the WaveformPreview widget on a frame count that is not a multiple of the buckets.
+tests/src/gui/WaveformWidthGuiTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
 tests/src/gui/XyPadPairTest.cpp
+# cluster new-p9-544 (2026-12-04): tests/src/gui/XyPadWindowShortcutTest.cpp - the fork-NEW regression for the XY
+# pad claiming its own keys (arrows, Home / End, Ctrl+Shift+L) at an axis end over a window shortcut, split out of
+# XyPadPairTest.cpp so that file stays inside the file-length ratchet it already sits under.
+tests/src/gui/XyPadWindowShortcutTest.cpp
 tests/src/plugins/HydrogenImportLocalFileMngTest.cpp
 tests/src/plugins/ZynNoteOffTest.cpp
 tests/src/plugins/ReverbSCRawProcessingTest.cpp
@@ -3255,6 +3423,8 @@ tests/src/gui/PianoViewFocusTest.cpp
 # 2026-10-16 (cluster Q050-179): the Rec left readout's regression test is a fork-new GUI test,
 # named by hand as its neighbour above (the current core-test keep-list does not cover tests/src/gui).
 tests/src/gui/RecordRemainingTest.cpp
+# gui-1211: the header tempo readout follows the active tempo map's tempo at the play head.
+tests/src/gui/TransportTempoReadoutTest.cpp
 # cluster new-p14-48-port-port: deterministic recovery redo failure and exact undo-depth tests.
 tests/src/gui/RecordingRecoveryMenuTest.cpp
 # 2026-10-23 (cluster Q050-146, unit Q050-094): the Record Mode menu and Rec mode readout test - a fork-new GUI test,
@@ -3267,6 +3437,8 @@ tests/src/gui/CommandPaletteFocusTest.cpp
 tests/src/gui/TaskIndicatorTest.cpp
 # 2026-10-20 (cluster Q050-141): the touch-first layout's rendered targets and touch selection.
 tests/src/gui/TouchLayoutTest.cpp
+# cluster 5054: widget geometry stays in logical pixels at a scaled display.
+tests/src/gui/DpiHelperTest.cpp
 tests/src/gui/EqCurveTest.cpp
 tests/src/plugins/EqFilterTest.cpp
 tests/src/core/PluginAudioPortsTest.cpp
@@ -3287,6 +3459,8 @@ tests/src/gui/ArticulationMapEditorTest.cpp
 tests/src/plugins/ExprSynthTest.cpp
 # BUG 16 (new-p10-136): file manager discovery falls back when the MIME query returns nothing.
 tests/src/gui/FileRevealerTest.cpp
+# cluster new-p9-398: a claimed Rubber Band voice outlives its pool.
+tests/src/tracks/RubberBandPoolLifetimeTest.cpp
 tests/src/tracks/SampleClipRubberBandTest.cpp
 # Q050-036: the specified warp mode set - selection through the command, one
 # deterministic render per mode, and a project-file round trip across clips.
@@ -3304,6 +3478,10 @@ tests/src/plugins/Sf2PlayerRealtimeTest.cpp
 # plugin module and the helpers that read the player back) lives in its own header, so that the
 # test file stays inside the file-length ratchet.
 tests/src/plugins/Sf2PlayerFixture.h
+# cluster new-p9-456: a layered SoundFont makes more than four voices for one note, and every one
+# of them has to follow the note's pitch; its own file because the realtime test is at the
+# file-length ratchet's limit.
+tests/src/plugins/Sf2PlayerNoteVoiceTest.cpp
 tests/src/plugins/SlicerTWaveformTest.cpp
 # Q050-016 round 2: the MPE test consumer fixture and its probe interface are fork-NEW test
 # code (the playback test's readback surface). Named in both recipe copies above because
@@ -3395,17 +3573,21 @@ tests/src/gui/MixerPinnedStripsTest.cpp
 tests/src/gui/MixerInsertLatencyTest.cpp
 tests/src/gui/RealtimeExportMenuTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp
+tests/src/gui/ChannelDelayFormLifetimeTest.cpp
 tests/src/gui/InputChannelMetersTest.cpp
 tests/src/gui/PinConnectorTest.cpp
+tests/src/gui/PatternTrackViewTeardownTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
 tests/src/gui/RackDeferredLifetimeTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
+tests/src/core/TrackLooksPatternStoreTest.cpp
 tests/src/core/TrackOffsetTest.cpp
 # cluster gui-1202-session-c-sfz-player-instrument-b01: a double click on an instrument
 # browser row loads it on a new track (the press no longer starts the drag).
 tests/src/gui/PluginBrowserRowTest.cpp
 tests/src/gui/PluginControlDialogsTest.cpp
 tests/src/gui/MixerWindowsTest.cpp
+tests/src/gui/MixerRoutingMatrixRefreshTest.cpp
 tests/src/gui/SurroundPannerTest.cpp
 tests/src/gui/EffectDeviceMenuTest.cpp
 tests/src/gui/EffectEditorTeardownTest.cpp
@@ -3425,6 +3607,9 @@ tests/src/gui/ArrangerTakePunchTest.cpp
 tests/src/gui/NoteMelodyTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
 tests/src/plugins/CarlaKnobCleanupTest.cpp
+tests/src/plugins/CarlaMidiHandoffOrderTest.cpp
+tests/src/plugins/CConstTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-390-port.md
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
 tests/src/plugins/CarlaRenderBuffersTest.cpp
@@ -3477,6 +3662,7 @@ tests/src/core/MissingDevicesRound2Test.cpp
 tests/src/plugins/MissingDevicesNoEntryModule.cpp
 tests/src/core/SessionCheckpointTest.cpp
 tests/src/core/SessionCheckpointBudgetTest.cpp
+tests/src/core/SessionCheckpointRedoTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-101.md
 tests/src/gui/LfoGraphTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-344.md
@@ -3626,6 +3812,8 @@ tests/src/plugins/SfzSimdHelperAlignmentTest.cpp
 tests/src/plugins/SfzTestSupport.h
 # cluster new-p21-182: the sfizz AVX gain kernel advances per-sample gains across vector blocks.
 tests/src/plugins/SfzSimdGainAVXTest.cpp
+# cluster new-p23-115: the sfizz AVX gain kernel keeps a misaligned gain array off the aligned load.
+tests/src/plugins/SfzSimdGainAVXAlignmentTest.cpp
 # Q050-087 (2026-10-21): the device-chain patcher canvas and its test (fork-NEW).
 include/PatcherCanvas.h
 include/PatcherGraph.h
@@ -3641,6 +3829,9 @@ tests/src/gui/MidiClockMenuTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p12-133-port-port.md
 # cluster new-p17-205: regression for Watsyn's selected oscillator graph save/load (the selgraph attribute), fork-NEW test.
 tests/src/plugins/WatsynSelectedGraphTest.cpp
+# cluster new-p17-206: regression for Watsyn's saw-wave button name - the four wave-preset buttons of the real editor
+# are announced with the waveform each draws (fork-NEW test).
+tests/src/plugins/WatsynViewNameTest.cpp
 # cluster new-p17-203: regression for Watsyn's published wavetable snapshot - a note started while a graph edit has the staging table half rewritten renders the last complete published wave (fork-NEW test).
 tests/src/plugins/WatsynWaveSnapshotTest.cpp
 # cluster new-p16-228 (2026-10): an extreme Sfxr pitch renders a bounded amount of synth per audio period, not the whole pitch ratio (fork-NEW test and its report).
@@ -3724,6 +3915,10 @@ tests/src/core/SessionMalformedAttributeTest.cpp
 # note edits skip undo checkpoints and successful mutations dirty the project.
 # This fork-NEW regression source is the proof of both rules.
 tests/src/core/ControlNoteNoOpUndoTest.cpp
+# cluster new-p22-17 (2026-10): controller.soft_takeover and controller.feedback recorded a
+# transaction and marked the project modified even when the control already held the flag and
+# target the call asked for. This fork-NEW regression source is the proof of both rules.
+tests/src/core/ControlControllerNoOpTest.cpp
 # cluster 908 (2026-10): white-box regression test for the Zyn instrument's audio path, plugin lock and MIDI hand-off (fork-NEW).
 tests/src/plugins/ZynAddSubFxInstrumentTest.cpp
 # cluster 908 (2026-10): fix and verification report for the ZynAddSubFx plugin mutex, hand-off and hosting getters.
@@ -3770,6 +3965,7 @@ docs/qwen-fixes-2026-10/cluster-new-p17-202-port.md
 docs/qwen-fixes-2026-10/cluster-5284-port-port.md
 # cluster 5564 / new-p14-454 / new-p14-455: the palette's independent menu-confirmation, fallback-warning and list-focused Shift+Enter regressions.
 tests/src/gui/CommandPaletteTest.cpp
+tests/src/gui/CommandPaletteTestSupport.h
 # cluster 5564 / new-p14-454 / new-p14-455: the combined fix report and its red/green evidence.
 docs/qwen-fixes-2026-10/cluster-5564.md
 # cluster 5110 batch (2026-10): startup-scale, dump/compress and session-marker regressions.
@@ -3819,6 +4015,9 @@ tests/src/plugins/OscilloscopeControlsPersistenceTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p23-187.md
 # Q050-288: fork-authored proof that the Sample Editor docs and agent descriptions match the GUI/registry.
 tests/src/gui/SampleEditorDocsTest.cpp
+# gui-1202: Ctrl+Z typed in a Sample Editor range field must reach Edit > Undo (one journal step) and the
+# waveform must redraw the restored source.
+tests/src/gui/SampleEditorUndoKeyTest.cpp
 tests/control-mixing-strip-features.py
 # Q050-055.1 stage 1 (2026-10-22): panel-scoped shortcuts - the four contexts' action table and key
 # router, the automation editor's edit-mode command (stage 1's one new command), the GUI test that
@@ -4438,3 +4637,127 @@ docs/qwen-fixes-2026-10/cluster-new-p16-192.md
 tests/src/core/MixerCrossfaderPositionTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p22-34.md
 docs/qwen-fixes-2026-10/cluster-new-p9-238.md
+# Q050-336 (R-recording-62): the capture docs must agree with AudioAlsa's capture thread and the
+# record commands' bounds - a docs gate that reads the code constants and the record.* sources.
+tests/alsa-capture-docs-agree.py
+# cluster new-p10-408 (2026-11): the Win32 create path of SystemSemaphore.cpp is compiled against
+# tests/win32stub/windows.h and driven on every host, so a stale ERROR_ALREADY_EXISTS left by an
+# earlier call can no longer refuse a semaphore that CreateSemaphoreA() created. Stub, regression
+# and report are fork-NEW.
+tests/src/core/Win32SemaphoreCreateTest.cpp
+tests/win32stub/windows.h
+docs/qwen-fixes-2026-10/cluster-new-p10-408.md
+docs/qwen-fixes-2026-10/cluster-testfix-RecordToolsTest-port.md
+include/ControlRestoreSteps.h
+include/ControlSessionLedger.h
+src/core/ControlRestoreSteps.cpp
+src/core/ControlSessionLedger.cpp
+tests/src/core/DeltaTapTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-114.md
+# cluster new-p16-193 (2026-12): RingBuffer cursor and span arithmetic must not wrap (size_t cursor, subtraction bounds).
+docs/qwen-fixes-2026-10/cluster-new-p16-193.md
+# cluster new-p16-340: the compressor's external sidechain key follows the mid/side detector transform - regression test (fork-NEW) and report.
+tests/src/plugins/CompressorExternalSidechainMidSideTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-340.md
+# cluster new-p11-66 (2026-11-29): a transport jump inside a block rebuilds the published automation ramps (fork-NEW regression).
+tests/src/core/AutomationRampJumpTest.cpp
+# cluster new-p11-66 (round 3): the seek regressions and the shared fixture of the automation ramp jump tests (fork-NEW).
+tests/src/core/AutomationRampJumpSupport.h
+tests/src/core/AutomationRampSeekTest.cpp
+# cluster 5078: live notes are identified by channel and key.
+tests/src/core/MpeSameKeyChannelsTest.cpp
+docs/qwen-fixes-2026-10/cluster-5078.md
+# cluster new-p10-324: the <z:change> target must come from an address field, never from a track name that spells one.
+docs/qwen-fixes-2026-10/cluster-new-p10-324.md
+# cluster new-p14-354 (2026-12): the frozen take capacity span report.
+docs/qwen-fixes-2026-10/cluster-new-p14-354.md
+# cluster new-p20-65 (BUG 9): an empty --control-socket path is refused during argument parsing instead of
+# silently skipping the server and leaving the instance in agent mode with no socket. The fork-NEW
+# regression spawns the real binary with an empty value, with no value, and with a real path.
+tests/control-socket-empty-path.py
+docs/qwen-fixes-2026-10/cluster-new-p20-65.md
+# cluster new-p10-557: a CLAP port channel count above INT_MAX is refused, not narrowed to a negative int.
+tests/src/plugins/ClapHostPortCountTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p10-557.md
+# cluster new-p18-62: the NAM harness printed its CPU spec gate as a required check ("(b) cpu spec gate ... PASS|FAIL")
+# and returns 1 for it now, as its own header already documented ("exit 0 = all checks passed, 1 = a check failed"). The
+# gate's budget comes from --cpu-gate (default 5 %, spec section 7 T2). The fork regression drives the real harness binary
+# with a gain fixture and injected budgets, so its verdict never depends on the measured cost of the machine.
+tests/src/plugins/NeuralAmpHarnessCpuGate.cpp
+docs/qwen-fixes-2026-10/cluster-new-p18-62.md
+# cluster new-p18-49: Project Tools > Document Type names each type as the interface names it
+# ("Mastering"), not by the identifier project.settings takes. Its own executable because
+# LibraryMenusTest is at the file-length ratchet.
+tests/src/gui/DocumentTypeMenuLabelsTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p18-49.md
+
+# cluster new-p18-45 (2026-12): the LED colour a caller chooses is painted - a yellow, green and red
+# LedCheckBox used to look alike (fork-NEW regression, renders the widget and reads its pixels back).
+tests/src/gui/LedCheckBoxColorTest.cpp
+tests/src/gui/LedCheckBoxColorCaptureTest.cpp
+# cluster new-p16-52 (2026-12): a DAWproject mixer channel's submix role is restored on import.
+tests/src/core/DawProjectMixerRoleImportTest.cpp
+# cluster new-p20-71: Reverse Notes / both Split tools / Clear on a linked clip are ONE undo step over
+# the whole link group (docs/LINKED-CLIPS.md, "the rules" 4); the peer state the mirror writes is
+# captured with the edited clip instead of in a second step.
+tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p20-71.md
+# cluster new-p17-228: a new or cloned automation clip publishes its upstream latency on arrival, so it is read
+# compensated from its first block instead of from the next poll. Separate target: W3EngineTest.cpp is at the
+# file-length ratchet limit.
+tests/src/core/AutomationLatencyRefreshTest.cpp
+# cluster 5399 (2026-12): a long-lived StemJobManager kept every completed job's four stem buffers for its
+# whole life, so repeated splits grew the process with every job. The manager now retains a bounded set of
+# finished results (the newest always) and a swept job still answers its state; the bound lives in its own
+# translation unit for the file-length ratchet, with a companion regression test beside StemJobManagerTest.
+include/StemSeparation/StemResultRetention.h
+src/core/StemResultRetention.cpp
+tests/src/core/StemResultRetentionTest.cpp
+docs/qwen-fixes-2026-10/cluster-5399.md
+# cluster new-p10-197 (2026-12): huge/NaN LADSPA integer-port metadata clamped before float-to-int conversion (fork-NEW regression test).
+tests/src/plugins/LadspaControlIntBoundsTest.cpp
+# cluster new-p10-197 (2026-12): huge/NaN LADSPA integer-port metadata conversion report.
+docs/qwen-fixes-2026-10/cluster-new-p10-197.md
+# cluster new-p17-204 (2026-12): ALREADY-FIXED report for saved base64 wave fields fed to fixed-size graphs without a length check (Q050-486).
+docs/qwen-fixes-2026-10/cluster-new-p17-204.md
+# cluster new-p14-242 (2026-11): the retro audio ring published the overrun count after the frame snapshot.
+docs/qwen-fixes-2026-10/cluster-new-p14-242.md
+# cluster new-p14-180: the portable device-change watch the WinMM client polls.
+include/MidiWinMMDeviceWatch.h
+# cluster new-p14-180: the portable refresh steps MidiWinMM::updateDeviceList() delegates to.
+include/MidiWinMMDeviceRefresh.h
+# cluster new-p14-180: companion cases for MidiWinMMShortMessageTest (device refresh keeps subscriptions).
+tests/src/core/MidiWinMMSubscriptionRefreshTest.h
+# cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions (fake client, real ports).
+tests/src/core/MidiWinMMDeviceRefreshTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-180.md
+# cluster 4801 (2026-12): modulator.remove reports a replayable control.undo inverse restoring the captured modulator and routes.
+docs/qwen-fixes-2026-10/cluster-4801.md
+# cluster 502 (2026-12): a --control-socket start with no display goes core-only instead of constructing the GUI (which aborts on xcb/wayland before the socket option is parsed).
+tests/control-headless-socket.py
+tests/src/core/UnattendedRunTest.cpp
+docs/qwen-fixes-2026-10/cluster-502.md
+# cluster 5709: mixer.add_channel and bus.create undo delete the channel they created, by persistent id,
+# not by channel-count comparison - an earlier/later channel changed with no undo step of its own no
+# longer leaves the created channel behind or deletes the wrong one. Fork-NEW regression:
+# MixerAddChannelUndoTest (the reported reconfiguration, the wrong-channel case, the undo/redo cycle, and
+# the bus.create sibling), driven through the registry and unwound through ProjectJournal.
+tests/src/core/MixerAddChannelUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-5709.md
+# cluster new-p14-77 (2026-12): multi-track arrangement-record landing is one composite undo step (already fixed by new-p12-44; report + regression case in existing Undo test binary).
+docs/qwen-fixes-2026-10/cluster-new-p14-77.md
+docs/qwen-fixes-2026-10/cluster-new-p23-161.md
+# cluster new-p12-252 (2026-12): the SlicerT playhead snapshot is one coherent tuple - a GUI poll landing
+# between the render thread's stores can no longer emit a new current against the previous slice's
+# start/end (fork-NEW regression, the plug-in's sources compiled into the test binary).
+tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p12-252.md
+# cluster ci-65b196d0fc091d87: GCC 11 rejects [[maybe_unused]] on the MidiHandoffQueue data member (hosted -Werror=attributes).
+tests/midi-handoff-maybe-unused-member-check.py
+docs/qwen-fixes-2026-10/cluster-ci-65b196d0fc091d87.md
+# cluster 4089: the Win32 acceptor raced closeWin32()'s clear of m_pipeName; the
+# acceptor now owns a by-value copy and close clears only after the join.
+tests/control-win32-pipe-race-check.py
+docs/qwen-fixes-2026-10/cluster-4089.md
+# cluster new-p17-219-port: a closed or unavailable capture retains no stale rate, format or bus pair - this report.
+docs/qwen-fixes-2026-10/cluster-new-p17-219-port.md

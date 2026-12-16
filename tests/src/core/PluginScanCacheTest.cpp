@@ -41,7 +41,8 @@
  *   - a warm cache serves the descriptor without loading the library, and the
  *     library still loads on first use (QLibrary::resolve)
  *   - a changed plugin file is re-scanned
- *   - a file remembered as "no plugin"/"does not load" is not opened again
+ *   - a file remembered as "no plugin" is not opened again; one that failed to
+ *     load is tried again on every scan (its cause may have been repaired)
  *   - the quarantine list hides a plugin from discovery and survives a reload
  *   - a corrupt / missing cache file degrades to a full scan, never to an
  *     empty plugin list
@@ -73,6 +74,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibrary>
 #include <QTemporaryDir>
@@ -353,6 +356,77 @@ private slots:
 		QVERIFY(empty.load());
 		QCOMPARE(empty.quarantineCount(), 0);
 	}
+	/*! A quarantine entry stored in a relative (or dotted) spelling must still
+	    match the candidate's absolute path the scan checks - the scanner asks
+	    isQuarantined(file.absoluteFilePath()), so a verbatim relative entry
+	    never matches and the quarantined plugin is scanned anyway. Covers the
+	    add, load, check and remove paths, each with a relative spelling. */
+	void testRelativeQuarantinePathsAreNormalized()
+	{
+		using namespace lmms;
+
+		const QString savedCwd = QDir::currentPath();
+		QVERIFY(QDir::setCurrent(m_cacheDir->path()));
+		struct CwdRestore
+		{
+			QString cwd;
+			~CwdRestore() { QDir::setCurrent(cwd); }
+		};
+		CwdRestore cwdRestore{savedCwd};
+
+		const QString absolutePath = m_cacheDir->filePath("libbad.so");
+
+		// Added relatively, matched absolutely.
+		{
+			PluginScanCache cache(cachePath("relative-quarantine-add"));
+			cache.addToQuarantine("libbad.so", "crashes on load");
+			QVERIFY2(cache.isQuarantined(absolutePath),
+				"a relatively-added entry must match the absolute path the scan checks");
+			QCOMPARE(cache.quarantineCount(), 1);
+			QCOMPARE(cache.quarantineEntries().first().first, absolutePath);
+			QCOMPARE(cache.quarantineReason(absolutePath), QStringLiteral("crashes on load"));
+			// A dotted spelling of the same file is the same entry, not a second one.
+			cache.addToQuarantine("./libbad.so", "a second spelling must not duplicate the entry");
+			QCOMPARE(cache.quarantineCount(), 1);
+			QVERIFY(cache.save());
+
+			PluginScanCache reloaded(cachePath("relative-quarantine-add"));
+			QVERIFY(reloaded.load());
+			QVERIFY(reloaded.isQuarantined(absolutePath));
+		}
+
+		// A hand-written cache file with a relative entry: load normalises it,
+		// and the next save stores the normalised (absolute) spelling.
+		{
+			const QString cacheFile = cachePath("relative-quarantine-legacy");
+			{
+				QFile file(cacheFile);
+				QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+				file.write(R"({"version":1,"files":[],"quarantine":[{"path":"libbad.so","reason":"hand-written entry"}]})");
+			}
+			PluginScanCache cache(cacheFile);
+			QVERIFY(cache.load());
+			QVERIFY2(cache.isQuarantined(absolutePath),
+				"a relative quarantine entry from disk must match the scanned absolute path");
+			QCOMPARE(cache.quarantineReason(absolutePath), QStringLiteral("hand-written entry"));
+			QVERIFY(cache.save());
+
+			PluginScanCache reloaded(cacheFile);
+			QVERIFY(reloaded.load());
+			QVERIFY(reloaded.isQuarantined(absolutePath));
+			QCOMPARE(reloaded.quarantineEntries().first().first, absolutePath);
+		}
+
+		// A relative lookup and removal reach the same entry.
+		{
+			PluginScanCache cache(cachePath("relative-quarantine-legacy"));
+			QVERIFY(cache.load());
+			QVERIFY(cache.isQuarantined("libbad.so"));
+			QVERIFY(cache.removeFromQuarantine("./libbad.so"));
+			QVERIFY(!cache.isQuarantined(absolutePath));
+		}
+	}
+
 	/*! The enumeration the control surface's `plugin.scan_cache_list` needs
 	    (2026-09-14): every record the cache holds, in PATH ORDER. The order is
 	    part of the answer - the hash's iteration order is unspecified, so a
@@ -562,6 +636,171 @@ private slots:
 		PluginScanCache reloaded(cacheFile);
 		QVERIFY2(reloaded.load(), "the normal cache must load");
 		QCOMPARE(reloaded.fileCount(), 1);
+	}
+
+	/*! An incomplete HasDescriptor record must be dropped (so the scan loads
+	    the file), never served as a fake descriptor with empty names or an
+	    invalid type. A record recordToJson() could have written - every
+	    descriptor field present with the right JSON type, and flags that
+	    force the loading path included - is kept, as are negative records. */
+	void testIncompleteDescriptorRecordsAreDropped()
+	{
+		using namespace lmms;
+
+		QJsonArray files;
+		files.append(validDescriptorJson(QStringLiteral("/fixture/libvalid.so")));
+		QJsonObject hostRecord = validDescriptorJson(QStringLiteral("/fixture/libhost.so"));
+		hostRecord.insert(QStringLiteral("name"), QStringLiteral("hostplug"));
+		hostRecord.insert(QStringLiteral("type"), 1);
+		hostRecord.insert(QStringLiteral("supportedFileTypes"), QStringLiteral("vst"));
+		hostRecord.insert(QStringLiteral("logoName"), QStringLiteral(""));
+		hostRecord.insert(QStringLiteral("logoHasInlinePixmap"), true);
+		hostRecord.insert(QStringLiteral("subPluginFeatures"), true);
+		files.append(hostRecord);
+		QJsonObject sparseRecord = validDescriptorJson(QStringLiteral("/fixture/libsparse.so"));
+		sparseRecord.insert(QStringLiteral("name"), QStringLiteral("sparseplug"));
+		sparseRecord.insert(QStringLiteral("description"), QStringLiteral(""));
+		sparseRecord.insert(QStringLiteral("author"), QStringLiteral(""));
+		sparseRecord.insert(QStringLiteral("logoName"), QStringLiteral(""));
+		files.append(sparseRecord);
+		files.append(QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/libnot.so")},
+			{QStringLiteral("size"), 10}, {QStringLiteral("mtime"), 20},
+			{QStringLiteral("status"), QStringLiteral("not-a-plugin")}});
+		files.append(QJsonObject{{QStringLiteral("path"), QStringLiteral("/fixture/libbroken.so")},
+			{QStringLiteral("size"), 10}, {QStringLiteral("mtime"), 20},
+			{QStringLiteral("status"), QStringLiteral("load-failed")},
+			{QStringLiteral("error"), QStringLiteral("invalid ELF header")}});
+
+		QJsonObject missing = validDescriptorJson(QStringLiteral("/fixture/libmissing.so"));
+		missing.remove(QStringLiteral("name"));
+		missing.remove(QStringLiteral("displayName"));
+		missing.remove(QStringLiteral("description"));
+		missing.remove(QStringLiteral("author"));
+		missing.remove(QStringLiteral("version"));
+		missing.remove(QStringLiteral("type"));
+		missing.remove(QStringLiteral("supportedFileTypes"));
+		missing.remove(QStringLiteral("logoName"));
+		files.append(missing);
+		QJsonObject emptyName = validDescriptorJson(QStringLiteral("/fixture/libempty-name.so"));
+		emptyName.insert(QStringLiteral("name"), QStringLiteral(""));
+		files.append(emptyName);
+		QJsonObject emptyDisplay = validDescriptorJson(QStringLiteral("/fixture/libempty-display.so"));
+		emptyDisplay.insert(QStringLiteral("displayName"), QStringLiteral(""));
+		files.append(emptyDisplay);
+		QJsonObject numericName = validDescriptorJson(QStringLiteral("/fixture/libnumeric-name.so"));
+		numericName.insert(QStringLiteral("name"), 42);
+		files.append(numericName);
+		QJsonObject stringType = validDescriptorJson(QStringLiteral("/fixture/libstring-type.so"));
+		stringType.insert(QStringLiteral("type"), QStringLiteral("0"));
+		files.append(stringType);
+		QJsonObject undefinedType = validDescriptorJson(QStringLiteral("/fixture/libundefined-type.so"));
+		undefinedType.insert(QStringLiteral("type"), 255);
+		files.append(undefinedType);
+		QJsonObject outOfRangeType = validDescriptorJson(QStringLiteral("/fixture/libhuge-type.so"));
+		outOfRangeType.insert(QStringLiteral("type"), 999);
+		files.append(outOfRangeType);
+		QJsonObject negativeType = validDescriptorJson(QStringLiteral("/fixture/libnegative-type.so"));
+		negativeType.insert(QStringLiteral("type"), -1);
+		files.append(negativeType);
+		QJsonObject fractionalVersion = validDescriptorJson(QStringLiteral("/fixture/libfractional.so"));
+		fractionalVersion.insert(QStringLiteral("version"), 1.5);
+		files.append(fractionalVersion);
+		QJsonObject stringVersion = validDescriptorJson(QStringLiteral("/fixture/libstring-version.so"));
+		stringVersion.insert(QStringLiteral("version"), QStringLiteral("256"));
+		files.append(stringVersion);
+		QJsonObject missingSub = validDescriptorJson(QStringLiteral("/fixture/libmissing-sub.so"));
+		missingSub.remove(QStringLiteral("subPluginFeatures"));
+		files.append(missingSub);
+		QJsonObject stringSub = validDescriptorJson(QStringLiteral("/fixture/libstring-sub.so"));
+		stringSub.insert(QStringLiteral("subPluginFeatures"), QStringLiteral("false"));
+		files.append(stringSub);
+		QJsonObject missingLogoFlag = validDescriptorJson(QStringLiteral("/fixture/libmissing-logo.so"));
+		missingLogoFlag.remove(QStringLiteral("logoHasInlinePixmap"));
+		files.append(missingLogoFlag);
+		QJsonObject numericSupported = validDescriptorJson(QStringLiteral("/fixture/libnumeric-supported.so"));
+		numericSupported.insert(QStringLiteral("supportedFileTypes"), 42);
+		files.append(numericSupported);
+
+		QJsonObject root;
+		root.insert(QStringLiteral("version"), 1);
+		root.insert(QStringLiteral("files"), files);
+		root.insert(QStringLiteral("quarantine"), QJsonArray());
+		const QString cacheFile = cachePath("incomplete");
+		{
+			QFile file(cacheFile);
+			QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			QCOMPARE(file.write(QJsonDocument(root).toJson()), qint64(QJsonDocument(root).toJson().size()));
+		}
+		PluginScanCache cache(cacheFile);
+		QVERIFY(cache.load());
+		QCOMPARE(cache.fileCount(), 5);
+		const PluginScanRecord* valid = cache.record(QStringLiteral("/fixture/libvalid.so"));
+		QVERIFY(valid != nullptr);
+		QCOMPARE(valid->name, QStringLiteral("validplug"));
+		QCOMPARE(valid->type, 0);
+		QVERIFY(!valid->hasSubPluginFeatures);
+		QVERIFY(cache.record(QStringLiteral("/fixture/libhost.so")) != nullptr);
+		QVERIFY(cache.record(QStringLiteral("/fixture/libsparse.so")) != nullptr);
+		QVERIFY(cache.record(QStringLiteral("/fixture/libnot.so")) != nullptr);
+		QVERIFY(cache.record(QStringLiteral("/fixture/libbroken.so")) != nullptr);
+		const QStringList dropped{QStringLiteral("/fixture/libmissing.so"),
+			QStringLiteral("/fixture/libempty-name.so"), QStringLiteral("/fixture/libempty-display.so"),
+			QStringLiteral("/fixture/libnumeric-name.so"), QStringLiteral("/fixture/libstring-type.so"),
+			QStringLiteral("/fixture/libundefined-type.so"), QStringLiteral("/fixture/libhuge-type.so"),
+			QStringLiteral("/fixture/libnegative-type.so"), QStringLiteral("/fixture/libfractional.so"),
+			QStringLiteral("/fixture/libstring-version.so"), QStringLiteral("/fixture/libmissing-sub.so"),
+			QStringLiteral("/fixture/libstring-sub.so"), QStringLiteral("/fixture/libmissing-logo.so"),
+			QStringLiteral("/fixture/libnumeric-supported.so")};
+		for (const QString& path : dropped)
+		{
+			QVERIFY2(cache.record(path) == nullptr,
+				qPrintable(QStringLiteral("incomplete record must be dropped: %1").arg(path)));
+		}
+
+		// The same malformed shape on a real module must trigger a real scan,
+		// not a fake empty descriptor: named subPluginFeatures:false, the
+		// other descriptor fields gone.
+		if (pluginModuleCopied() && testHostCanLoadPluginModules())
+		{
+			const QFileInfo module(pluginPath());
+			QJsonObject fake = validDescriptorJson(module.absoluteFilePath());
+			fake.insert(QStringLiteral("size"), double(module.size()));
+			fake.insert(QStringLiteral("mtime"), double(module.lastModified().toMSecsSinceEpoch()));
+			fake.remove(QStringLiteral("name"));
+			fake.remove(QStringLiteral("displayName"));
+			fake.remove(QStringLiteral("description"));
+			fake.remove(QStringLiteral("author"));
+			fake.remove(QStringLiteral("version"));
+			fake.remove(QStringLiteral("type"));
+			fake.remove(QStringLiteral("supportedFileTypes"));
+			fake.remove(QStringLiteral("logoName"));
+			QJsonObject fakeRoot;
+			fakeRoot.insert(QStringLiteral("version"), 1);
+			fakeRoot.insert(QStringLiteral("files"), QJsonArray{fake});
+			fakeRoot.insert(QStringLiteral("quarantine"), QJsonArray());
+			const QString fakeCache = cachePath("incomplete-scan");
+			{
+				QFile file(fakeCache);
+				QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+				file.write(QJsonDocument(fakeRoot).toJson());
+			}
+			qputenv("LMMS_PLUGIN_SCAN_CACHE", fakeCache.toLocal8Bit());
+			hideFixtureFromSearchPaths();
+			PluginFactory factory;
+			pinFixtureAndRescan(factory);
+			QCOMPARE(factory.scanStats().candidateFiles, 1);
+			QCOMPARE(factory.scanStats().scanned, 1);
+			QCOMPARE(factory.scanStats().servedFromCache, 0);
+			QVERIFY2(!factory.pluginInfo("tripleoscillator").isNull(),
+				"the real module must be scanned and discovered");
+			QCOMPARE(QString::fromUtf8(factory.pluginInfo("tripleoscillator").descriptor->displayName),
+				QStringLiteral("TripleOscillator"));
+		}
+		else
+		{
+			qWarning("plugin-scan-cache: the factory half of this case is UNEXERCISED here: %s",
+				PluginModuleHostSkipMessage);
+		}
 	}
 
 	// --- driven through PluginFactory and a real plugin module --------------
@@ -796,7 +1035,7 @@ private slots:
 		QVERIFY(clean.removeFromQuarantine(pluginPath()));
 		QVERIFY(clean.save());
 	}
-	void testKnownBadFileIsNotLoadedAgain()
+	void testFailedLoadIsRetriedOnRescan()
 	{
 		using namespace lmms;
 
@@ -820,20 +1059,21 @@ private slots:
 		QCOMPARE(first.scanStats().scanned, 2);
 		QVERIFY(!first.errorString("libnotaplugin").isEmpty());
 
-		// Second scan: the real plugin comes from the cache, the broken file is
-		// left alone - neither one is opened.
+		// Second scan: the real plugin comes from the cache; the broken file is
+		// opened again, because a remembered load failure says nothing about
+		// whether its cause (a missing dependency, a permission) is still there.
 		hideFixtureFromSearchPaths();
 		PluginFactory second;
 		pinFixtureAndRescan(second);
 		QCOMPARE(second.scanStats().candidateFiles, 2);
-		QCOMPARE(second.scanStats().scanned, 0);
+		QCOMPARE(second.scanStats().scanned, 1);
 		QCOMPARE(second.scanStats().servedFromCache, 1);
-		QCOMPARE(second.scanStats().negativeFromCache, 1);
+		QCOMPARE(second.scanStats().negativeFromCache, 0);
 		QVERIFY(!second.pluginInfo("tripleoscillator").isNull());
 		QVERIFY2(!second.errorString("libnotaplugin").isEmpty(),
-			"the remembered load failure must still explain itself");
+			"the retried load failure must still explain itself");
 
-		// A changed bad file is tried again (the fingerprint, not the name, decides).
+		// A changed bad file is tried again too.
 		QFile file(badFile);
 		QVERIFY(file.open(QIODevice::Append));
 		file.write("and now it is longer\n");
@@ -845,6 +1085,36 @@ private slots:
 		QCOMPARE(third.scanStats().scanned, 1);
 
 		QVERIFY(QFile::remove(badFile)); // leave the fixture as the other tests expect it
+	}
+	/*! The finding's scenario with nothing else in the way: a file whose load fails is
+	    unchanged on disk (same path, size, mtime), so a rescan must try the load again
+	    instead of replaying the remembered failure - the cause may have been repaired. */
+	void testUnchangedLoadFailureIsNotReplayedFromTheCache()
+	{
+		using namespace lmms;
+
+		const QString badFile = m_pluginDir->filePath("libnotaplugin.so");
+		{
+			QFile file(badFile);
+			QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			file.write("this file is not a shared object\n");
+		}
+		const QString cacheFile = cachePath("retry-failed");
+		qputenv("LMMS_PLUGIN_SCAN_CACHE", cacheFile.toLocal8Bit());
+
+		hideFixtureFromSearchPaths();
+		PluginFactory first;
+		pinFixtureAndRescan(first, cacheFile);
+		QVERIFY(!first.errorString("libnotaplugin").isEmpty());
+
+		hideFixtureFromSearchPaths();
+		PluginFactory second;
+		pinFixtureAndRescan(second);
+		QCOMPARE(second.scanStats().negativeFromCache, 0);
+		QVERIFY2(second.scanStats().scanned >= 1, "the failed file must be loaded again");
+		QVERIFY(!second.errorString("libnotaplugin").isEmpty());
+
+		QVERIFY(QFile::remove(badFile));
 	}
 	void testCacheDisabledBehavesLikeAColdCache()
 	{
@@ -1127,6 +1397,28 @@ private:
 	QString cachePath(const QString& name) const { return m_cacheDir->filePath(name + ".json"); }
 	QString pluginPath() const { return m_pluginDir->filePath(QLatin1String(moduleFileName())); }
 	bool pluginModuleCopied() const { return QFileInfo::exists(pluginPath()); }
+
+	/*! A complete HasDescriptor JSON record, exactly as recordToJson() writes
+	    one: every descriptor field present. Tests mutate copies of it. */
+	QJsonObject validDescriptorJson(const QString& path) const
+	{
+		QJsonObject obj;
+		obj.insert(QStringLiteral("path"), path);
+		obj.insert(QStringLiteral("size"), 10);
+		obj.insert(QStringLiteral("mtime"), 20);
+		obj.insert(QStringLiteral("status"), QStringLiteral("has-descriptor"));
+		obj.insert(QStringLiteral("name"), QStringLiteral("validplug"));
+		obj.insert(QStringLiteral("displayName"), QStringLiteral("Valid Plug"));
+		obj.insert(QStringLiteral("description"), QStringLiteral("a valid descriptor record"));
+		obj.insert(QStringLiteral("author"), QStringLiteral("Zene Studio test"));
+		obj.insert(QStringLiteral("version"), 256);
+		obj.insert(QStringLiteral("type"), 0);
+		obj.insert(QStringLiteral("supportedFileTypes"), QStringLiteral(""));
+		obj.insert(QStringLiteral("logoName"), QStringLiteral("validplug/logo"));
+		obj.insert(QStringLiteral("logoHasInlinePixmap"), false);
+		obj.insert(QStringLiteral("subPluginFeatures"), false);
+		return obj;
+	}
 
 	/*! A minimal record for a path that need not exist. The enumeration tests
 	 *  are about the records a cache HOLDS and the order they come back in, so

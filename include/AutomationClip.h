@@ -150,6 +150,14 @@ public:
 	using ObjectsReadProbe = void (*)(const AutomationClip*);
 	static void setObjectsReadProbeForTest(ObjectsReadProbe probe) { s_objectsReadProbe = probe; }
 	inline static ObjectsReadProbe s_objectsReadProbe = nullptr;
+	/*! Test seam: the copy constructor's read of the source's target list
+	 *  (cluster new-p15-272). The report is made on the copying thread, after
+	 *  the list has been copied, and it names the clip that was read - so a
+	 *  test can ask another thread whether that clip's mutex is held at the
+	 *  only moment that matters. Null in product use. */
+	using CopyTargetsProbe = void (*)(const AutomationClip*);
+	static void setCopyTargetsProbeForTest(CopyTargetsProbe probe) { s_copyTargetsProbe = probe; }
+	inline static CopyTargetsProbe s_copyTargetsProbe = nullptr;
 #endif
 
 	// progression-type stuff
@@ -304,6 +312,30 @@ public:
 	float valueAt( const TimePos & _time, bool * beforeFirstNode = nullptr ) const;
 	float *valuesAfter( const TimePos & _time, std::int64_t firstOffset, std::size_t count ) const;
 
+	/*! A reading of the curve: what it holds, and the rate it is changing at in curve units per tick
+	 *  (0 wherever the curve is held rather than climbing - a Discrete segment, before the first node,
+	 *  after the last one).
+	 *
+	 *  cluster new-p15-21: a curve point is a tick from its own clip's start, so the two halves of a
+	 *  cleared, cut or re-anchored curve cannot simply keep each other's points. Re-anchoring one at a
+	 *  tick needs BOTH numbers: the value to pin there, and the slope to keep the segment it was cut
+	 *  out of - which is exactly what a cubic Hermite segment needs (its tangents are a slope per tick
+	 *  over the clip's tension, so they do not change when a segment's span does). */
+	struct CurveSample
+	{
+		float value = 0.f;
+		float slope = 0.f;
+	};
+
+	/*! The curve AT clip-relative @a _time, with the rate of the segment that starts there: the value
+	 *  is valueAt()'s (a point's own in-value when it sits on the time), the slope the one that segment
+	 *  is climbing at. */
+	CurveSample sampleAt( const TimePos & _time ) const;
+
+	/*! The curve just BEFORE clip-relative @a _time: the value the segment ENDING there reaches, and
+	 *  the rate it was climbing at. Where no point sits on @a _time it equals sampleAt(). */
+	CurveSample sampleBefore( const TimePos & _time ) const;
+
 	// -----------------------------------------------------------------------
 	// Sample-accurate automation (feature-list row 9,
 	// docs/SAMPLE-ACCURATE-AUTOMATION.md).
@@ -413,10 +445,15 @@ public slots:
 	void flipX(int start = -1, int end = -1);
 
 public:
+	//! The most points one drawShape may name. A draw over more is refused whole (see drawShape).
+	static constexpr long long DrawShapeMaxPoints = 1 << 16;
+
 	//! 0.5.0 L06 (AutomationClipTransforms.cpp). ED-184: replace the points in [@a start, @a end]
 	//! with @a shape (@a cycles periods, @a low..@a high, a point every @a step ticks and one at @a end;
-	//! @a seed makes Random repeatable).
-	void drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed = 1);
+	//! @a seed makes Random repeatable). Returns false, leaving the clip unchanged, when the draw is
+	//! refused whole: an empty or inverted range, a non-positive @a step, or more than
+	//! DrawShapeMaxPoints points; true when the shape was drawn.
+	bool drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed = 1);
 	//! ED-186: the points in [@a start, @a end] rescaled about @a start in time (then shifted by
 	//! @a timeOffset) and about the range's middle in value (then shifted); how many moved.
 	int transformRange(int start, int end, double timeScale, int timeOffset, double valueScale, double valueOffset);
@@ -438,8 +475,23 @@ private:
 	void generateTangents();
 	void generateTangents(timeMap::iterator it, int numToGenerate);
 	float valueAt( timeMap::const_iterator v, std::int64_t offset ) const;
+	//! The value and the slope of the segment that starts at @a v, @a offset ticks in (valueAt()'s body).
+	CurveSample sampleSegment( timeMap::const_iterator v, std::int64_t offset ) const;
+	//! The Discrete / Linear / CubicHermite segment @a v -> @a nv at @a offset (sampleSegment()'s body).
+	CurveSample progressionSample( timeMap::const_iterator v, timeMap::const_iterator nv, std::int64_t offset,
+		std::int64_t tickSpan, ProgressionType type ) const;
+	//! sampleAt() with the lock already held.
+	CurveSample sampleAtLocked( const TimePos & _time ) const;
 	//! ED-185: a Bend segment's value (AutomationClipTransforms.cpp).
 	float bendValueAt( timeMap::const_iterator v, std::int64_t offset ) const;
+	//! ED-185: a Bend segment's slope (AutomationClipTransforms.cpp).
+	float bendSlopeAt( timeMap::const_iterator v, std::int64_t offset ) const;
+
+	/*! The copy constructor's target list: copied while @a source's clip mutex
+	 *  is held, because addObject() and removeObject() change that vector under
+	 *  the same mutex (cluster new-p15-272). A member so it can reach the
+	 *  source's lock and list. */
+	static objectVector targetListForCopy( const AutomationClip & source );
 
 	/*! Q050-037: the value the curve holds before its first node - @a target's
 	 *  authored initial value, inverse-scaled to the domain the time map stores;

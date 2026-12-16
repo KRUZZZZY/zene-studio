@@ -35,6 +35,7 @@
 #include <weak_libjack.h>
 #endif
 
+#include <QSemaphore>
 #include <QThread>
 
 #include <array>
@@ -79,6 +80,19 @@ public:
 
 #ifdef LMMS_TESTING
 	int inputReadsForTesting() const noexcept { return m_inputReadsForTesting.load(); }
+
+	/*! cluster new-p9-275: what the next construction is to take as its registered ports, in
+	 *  place of jack_port_register(), with no client opened and nothing activated, and -
+	 *  when @a audioJack is not null - as the engine's JACK device, so the shared-audio
+	 *  publication runs into a real AudioJack (which accepts the client for a test). The host may
+	 *  well run a JACK server, so a test cannot rely on registration failing; this holds both the
+	 *  "both ports exist" and the "no port yet" states on any box. One shot. */
+	static void useStandInForNextConstruction( jack_port_t* input, jack_port_t* output, AudioJack* audioJack );
+
+	/*! cluster new-p9-275: runs inside publishToAudioJack(), with the ports registered by then.
+	 *  A test records them, so restoring the early publication - the client becoming visible to
+	 *  AudioJack's process callback before its ports exist - makes the coverage fail. */
+	static void setPublicationProbeForTesting( void (*probe)( void* context, jack_port_t* input, jack_port_t* output ), void* context );
 #endif
 
 	void JackMidiWrite(jack_nframes_t nframes);
@@ -127,13 +141,24 @@ private:
 	//! The JACK process callback's bounded list, ordered by source cycle then frame.
 	std::array<midijack::OutMessage, midijack::MaxOutPerCycle> m_outCycle{};
 
+	//! cluster new-p9-275: makes this client visible to AudioJack's process callback. Both ports
+	//! must exist by the time it runs - that callback reads them from this moment on.
+	void publishToAudioJack();
+
 	void JackMidiOutEvent(uint8_t *buf, uint8_t len);
 	void lock();
 	void unlock();
 
 	void getPortInfo( const QString& sPortName, int& nClient, int& nPort );
 
+	/*! Asks the worker to leave its wait, wakes it and joins it. Idempotent, and it never
+	 *  terminates the thread: the stop event returns the wait at once, and its periodic
+	 *  timeout is the backstop (cluster new-p9-279). */
+	void stopWorker();
+
 	std::atomic<bool> m_quit;
+	//! The worker's wait. One permit wakes it: the destructor releases it.
+	QSemaphore m_stopEvent;
 
 };
 

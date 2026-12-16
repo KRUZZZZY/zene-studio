@@ -29,11 +29,14 @@
 
 #include <QPainterPath>
 
+#include <memory>
+
 #include "DesignTokens.h"
 
 #include <QFontMetrics>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QStyleOptionFrame>
 #include <QScreen>
 
@@ -51,15 +54,11 @@ const int CB_ARROW_BTN_WIDTH = 18;
 ComboBox::ComboBox( QWidget * _parent, const QString & _name ) :
 	QWidget( _parent ),
 	IntModelView( new ComboBoxModel( nullptr, QString(), true ), this ),
-	m_menu( this ),
 	m_pressed( false )
 {
 	setFixedHeight(scaledPixels(ComboBox::DEFAULT_HEIGHT));
 
 	setFont(adjustedToPixelSize(font(), DEFAULT_FONT_SIZE));
-
-	connect( &m_menu, SIGNAL(triggered(QAction*)),
-				this, SLOT(setItem(QAction*)));
 
 	setWindowTitle( _name );
 	setFocusPolicy( Qt::TabFocus );  // 0.5.0 (theme 10): Tab reaches it; a click still leaves focus where it was
@@ -144,27 +143,35 @@ void ComboBox::showMenu()
 	m_pressed = true;
 	update();
 
-	m_menu.clear();
+	// The menu runs a nested event loop, and the entry it chooses writes the model: a panel that rebuilds
+	// itself on the chosen value deletes this ComboBox, and everything it owns, before exec() returns. The
+	// menu is therefore its own object for the length of the loop - it closes when the box goes, which ends
+	// the loop - and nothing below touches the box unless it is still there.  (cluster new-p9-13)
+	QPointer<ComboBox> const self(this);
+	std::unique_ptr<QMenu> menu(new QMenu);
+	connect(menu.get(), SIGNAL(triggered(QAction*)), this, SLOT(setItem(QAction*)));
+	connect(this, &QObject::destroyed, menu.get(), [rawMenu = menu.get()] { rawMenu->close(); });
 	for( int i = 0; i < model()->size(); ++i )
 	{
-		QAction * a = m_menu.addAction( model()->itemPixmap( i ) ? model()->itemPixmap( i )->pixmap() : QPixmap(),
+		QAction * a = menu->addAction( model()->itemPixmap( i ) ? model()->itemPixmap( i )->pixmap() : QPixmap(),
 											model()->itemText( i ) );
 		a->setData( i );
-		if( i == model()->value() ) { m_menu.setActiveAction( a ); }  // the keyboard starts on the current item
+		if( i == model()->value() ) { menu->setActiveAction( a ); }  // the keyboard starts on the current item
 	}
 
 	QPoint gpos = mapToGlobal(QPoint(0, height()));
 
-	bool const menuCanBeFullyShown = screen()->geometry().contains(QRect(gpos, m_menu.sizeHint()));
+	bool const menuCanBeFullyShown = screen()->geometry().contains(QRect(gpos, menu->sizeHint()));
 	if (menuCanBeFullyShown)
 	{
-		m_menu.exec(gpos);
+		menu->exec(gpos);
 	}
 	else
 	{
-		m_menu.exec(mapToGlobal(QPoint(width(), 0)));
+		menu->exec(mapToGlobal(QPoint(width(), 0)));
 	}
 
+	if (!self) { return; }  // the chosen entry deleted this box; the menu is the only thing left to free
 	m_pressed = false;
 	update();
 }

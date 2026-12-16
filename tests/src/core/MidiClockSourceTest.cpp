@@ -65,6 +65,7 @@
 #include <cstddef>
 #include <limits>
 #include <thread>
+#include <vector>
 
 #include <QtTest>
 
@@ -79,6 +80,7 @@
 #include "MidiClock.h"
 #include "MidiClient.h"
 #include "MidiEvent.h"
+#include "RetroMidiCapture.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -321,6 +323,60 @@ private slots:
 		QCOMPARE(clock->slaveIgnoredCount(), ignoredBefore);
 	}
 
+	//! System Reset (0xFF) is a System Real-Time byte (0xF8..0xFF): like the
+	//! clock family it may stand between running-status notes or between the
+	//! bytes of one message, and it must not clear the parser's running
+	//! status (cluster new-p18-55). Before the fix the 0xFF branch of
+	//! parseData() set m_status to zero even though parseData()'s own rule
+	//! says real-time does not affect running status, so the data-only note
+	//! after the reset was discarded and a note split by the reset never
+	//! completed. This parser regression lives here rather than in
+	//! MidiClockTest - which sits at Gate 7's file-length limit already -
+	//! beside the other parseData()-driven case above, and reads the parsed
+	//! events from the retro-capture ring.
+	void systemResetBetweenRunningStatusNotesKeepsTheSecondNote()
+	{
+		NamingRawClient client;
+		client.retroCapture().arm(true);
+
+		// Note-on with an explicit status, then System Reset, then a note
+		// that relies on running status (data bytes only).
+		client.feed(0x90);
+		client.feed(0x3C);
+		client.feed(0x64);
+		client.feed(0xFF);
+		client.feed(0x3E);
+		client.feed(0x66);
+		QCOMPARE(static_cast<qulonglong>(client.retroCapture().ring().bufferedCount()),
+			static_cast<qulonglong>(2));
+
+		std::vector<RetroMidiEvent> window(2);
+		QCOMPARE(static_cast<qulonglong>(client.retroCapture().ring().copyOut(window.data(), window.size())),
+			static_cast<qulonglong>(2));
+		QCOMPARE(static_cast<unsigned>(window[1].type), static_cast<unsigned>(MidiNoteOn));
+		QCOMPARE(static_cast<unsigned>(window[1].channel), 0u);
+		QCOMPARE(static_cast<unsigned>(window[1].param1), 0x3Eu);
+		QCOMPARE(static_cast<unsigned>(window[1].param2), 0x66u);
+
+		// The same rule between the two data bytes of one message: the
+		// reset is dispatched, then the surrounding message resumes.
+		NamingRawClient split;
+		split.retroCapture().arm(true);
+		split.feed(0x90);
+		split.feed(0x3C);
+		split.feed(0xFF);
+		split.feed(0x64);
+		QCOMPARE(static_cast<qulonglong>(split.retroCapture().ring().bufferedCount()),
+			static_cast<qulonglong>(1));
+
+		std::vector<RetroMidiEvent> splitWindow(1);
+		QCOMPARE(static_cast<qulonglong>(split.retroCapture().ring().copyOut(splitWindow.data(), splitWindow.size())),
+			static_cast<qulonglong>(1));
+		QCOMPARE(static_cast<unsigned>(splitWindow[0].type), static_cast<unsigned>(MidiNoteOn));
+		QCOMPARE(static_cast<unsigned>(splitWindow[0].param1), 0x3Cu);
+		QCOMPARE(static_cast<unsigned>(splitWindow[0].param2), 0x64u);
+	}
+
 	//! THE REFUSAL. A source name the follower cannot hold whole is invalid_args,
 	/// not a truncated name: a source that silently became a different name would
 	//! follow nothing while reporting that it was following something. The refusal
@@ -537,6 +593,58 @@ private slots:
 		{
 			QCOMPARE(it.value().toDouble(), static_cast<double>(Big));
 		}
+	}
+
+	/*! BUG 2 (new-p16-116). An UNRECOGNIZED clock message is not a message, and
+	 *  nothing may be counted for it. `received()` indexed the counter array
+	 *  with whatever it was handed BEFORE it looked at the message, so the `None`
+	 *  the real byte parser forwards for 0xF9/0xFD/0xFE incremented a slot no
+	 *  reader can reach (`messageCount(None)` answers 0), and a value outside the
+	 *  enum would have written past the array. The counters are atomic members
+	 *  with no public reader for `None`, so the failure path reads them through
+	 *  the LMMS_TESTING friend seam - the same seam the INT_MAX slot above uses.
+	 *  The normal path goes through the PUBLIC accessor, so a guard that also
+	 *  stopped counting real messages cannot pass this slot. */
+	void unrecognizedClockMessageIsNotCounted()
+	{
+		MidiClockTracker tracker;
+		// The parser really does hand `None` over: every real-time byte outside
+		// the clock family maps to it.
+		QVERIFY2(midiClockMessageOfByte(0xF9) == MidiClockMessage::None,
+			"0xF9 (tick) is not a clock-family message");
+		QVERIFY2(midiClockMessageOfByte(0xFE) == MidiClockMessage::None,
+			"0xFE (active sensing) is not a clock-family message");
+
+		// NORMAL PATH: each named message counts in exactly its own slot.
+		const MidiClockMessage named[] = {MidiClockMessage::Clock, MidiClockMessage::Start,
+			MidiClockMessage::Continue, MidiClockMessage::Stop,
+			MidiClockMessage::SongPosition, MidiClockMessage::TimeCode};
+		for (MidiClockMessage message : named)
+		{
+			const std::size_t index = static_cast<std::size_t>(message);
+			const quint32 before = tracker.m_messageCounts[index].load();
+			tracker.received(message, 0, 1000);
+			QCOMPARE(tracker.m_messageCounts[index].load(), before + 1u);
+			QCOMPARE(tracker.messageCount(message), before + 1u);
+		}
+
+		// FAILURE PATH: the unrecognized message adds nothing anywhere - not to
+		// the slot it used to land in, not to any other, and not to the payload a
+		// real message carries.
+		std::array<quint32, 7> counts{};
+		for (std::size_t i = 0; i < counts.size(); ++i) { counts[i] = tracker.m_messageCounts[i].load(); }
+		const int position = tracker.lastSongPosition();
+		const int timeCode = tracker.lastTimeCode();
+		tracker.received(MidiClockMessage::None, 0x7F, 2000);
+		for (std::size_t i = 0; i < counts.size(); ++i)
+		{
+			QVERIFY2(tracker.m_messageCounts[i].load() == counts[i],
+				qPrintable(QStringLiteral("an unrecognized message was counted in slot %1")
+					.arg(static_cast<int>(i))));
+		}
+		QCOMPARE(tracker.messageCount(MidiClockMessage::None), 0u);
+		QCOMPARE(tracker.lastSongPosition(), position);
+		QCOMPARE(tracker.lastTimeCode(), timeCode);
 	}
 };
 

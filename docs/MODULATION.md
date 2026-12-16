@@ -167,6 +167,9 @@ parameter= depth=/>` per route.
   not load as an inactive modulator. `ModulationLayerTest::aMalformedBooleanIsRefused` measures it.
   A route's `channel`, `chain`, `effect` or `track` that is present and is not a number refuses its
   modulator, as a malformed boolean does; `ModulationLayerTest::aMalformedRouteAddressIsRefused` measures it.
+  A `trigger` track that is present and is not a number refuses its modulator for the same reason:
+  `toInt()` read `trigger="bad"` as `0`, and track 0 is a real track, so the modulator restarted on
+  track 0's notes. `ModulationLayerTest::aMalformedTriggerTrackIsRefused` measures it.
   The envelope's `attack` that is present and is not a **finite** number refuses its modulator the same
   way, because a failed conversion reads as 0 and an attack of 0 is an immediate peak nobody authored
   (`ModulationLayerTest::aMalformedAttackIsRefused`); a numeric one is still clamped to `0`..`1`.

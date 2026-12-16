@@ -107,15 +107,55 @@ bool isFamilyAddress(const QString& value)
 	return false;
 }
 
+//! The before-state fields that name an OBJECT, so only they may supply the
+//! target: the addresses the registry resolves an object from, plus the roles a
+//! recorded state gives the second object of a two-object edit. Each one is a
+//! field a handler fills with control::trackIdOf / clipId / noteIdOf /
+//! channelIdOf and friends, or with an address argument it already validated:
+//!   track    clip.add (ControlCommandsClip.cpp:137), track.rename
+//!            (ControlCommandsArrangement.cpp:400), clip.split's `track`
+//!   clip     clip.move (:241), note.add (ControlCommandsNotes.cpp:125),
+//!            clip.split's in/out (ControlCommandsClipEdits.cpp:573-574)
+//!   note     note.slide (ControlCommandsNoteSlide.cpp:137)
+//!   channel  bus.freeze (ControlCommandsBusFreeze.cpp:138), console.strip
+//!   target   chain.apply (ControlCommandsChainEdit.cpp:138), plugin.load
+//!            (ControlCommandsPlugin.cpp:191) - a ControlTarget's trk-/ch-/clip- id
+//!   anchor   vca.edit's anchor track (ControlCommandsVcaEditMore.cpp:132)
+//!   group    vca.nest / vca.group_* (ControlCommandsVcaNest.cpp:115)
+//!   parent   vca.nest's new parent group (:115)
+//!   left/right  clip.split_frames, clip.trim_frames
+//!            (ControlCommandsClipFrames.cpp:133-138)
+//!   from/to  mixer.send_* (ControlCommandsMixerTools.cpp:147-148)
+//!   effect, lane, scene, warp  the other four id families' own names
+//! Every OTHER field carries text: track.rename's `name`, the browser index's
+//! `path`, controller.map's `control`. A track NAMED "trk-7" is a name, not an
+//! address, and a state that names no object names no target.
+bool isAddressField(const QString& key)
+{
+	static const char* const fields[] = {
+		"track", "clip", "note", "channel", "effect", "lane", "scene", "warp",
+		"target", "anchor", "group", "parent", "out", "in", "left", "right",
+		"from", "to"};
+	for (const char* field : fields)
+	{
+		if (key == QLatin1String(field)) { return true; }
+	}
+	return false;
+}
+
 //! The object the recorded before-state names, if it names one: the first
-//! value in the state that is an address in the id grammar. A state that
-//! names an aggregate (track.add's {track_count, tracks[]}) or nothing
+//! ADDRESS FIELD (isAddressField) in the state whose value is an address in the
+//! id grammar. The FIELD decides, not the spelling: a state's `name` can hold
+//! "trk-7" (a track the user named that way) while its `track` holds the real
+//! address, and the entry must record the address. A state that names an
+//! aggregate (track.add's {track_count, tracks[]}) or nothing
 //! (transport.punch_set's tick range) yields an EMPTY target - and an empty
 //! target is written as an absent attribute, never as a placeholder.
 QString targetFrom(const QJsonObject& before)
 {
 	for (auto it = before.constBegin(); it != before.constEnd(); ++it)
 	{
+		if (!isAddressField(it.key())) { continue; }
 		const QString value = it.value().toString();
 		if (!value.isEmpty() && isFamilyAddress(value)) { return value; }
 	}
@@ -176,14 +216,21 @@ int serialisedBytes(const provenance::Change& change)
 const char* const s_supportedAttributes[] = {
 	"seq", "at", "actor", "instance", "command", "target", "before", "after", "nested"};
 
-//! The attributes whose absence means the entry is not one writeTo produced:
-//! seq (checked separately, as a positive number), and the four it sets
-//! unconditionally - `at`, `actor`, `instance`, `command`.
+//! The attributes that make the entry one writeTo produced: seq (checked
+//! separately, as a positive number), and the four it sets unconditionally -
+//! `at`, `actor`, `instance`, `command` - each carrying a NONEMPTY value.
+//! writeTo puts all four on the element, but it is recordChange that fills
+//! them, and it always fills them with a value: an ISO instant, "human" or
+//! "agent", ProjectIds::writerInstance() and a registered command id. So an
+//! EMPTY one is a shape this writer cannot have produced, exactly as an absent
+//! one is - QDom answers an absent attribute with an empty string, so one
+//! check covers both - and claiming it would report an empty command as
+//! recorded history and re-emit it on the next save.
 bool hasRequiredAttributes(const QDomElement& element)
 {
 	for (const char* required : {"at", "actor", "instance", "command"})
 	{
-		if (!element.hasAttribute(QLatin1String(required))) { return false; }
+		if (element.attribute(QLatin1String(required)).isEmpty()) { return false; }
 	}
 	return true;
 }
@@ -208,9 +255,9 @@ bool hasOnlySupportedAttributes(const QDomElement& element)
 
 //! One <z:change> child as the loader accepts it: an empty element named
 //! exactly `z:change`, carrying a positive decimal seq, carrying every
-//! attribute the writer always writes and nothing it does not. Anything else
-//! is a refusal, not a guess. Returns false for a child this writer could not
-//! have written.
+//! attribute the writer always writes - each with the value it always gives it,
+//! never an empty one - and nothing it does not. Anything else is a refusal,
+//! not a guess. Returns false for a child this writer could not have written.
 bool parseChange(const QDomNode& node, provenance::Change& change, quint64& highest)
 {
 	if (!node.isElement() || node.nodeName() != QLatin1String("z:change")) { return false; }
@@ -302,6 +349,63 @@ namespace
 //! Every child of a section, in order. Refused (false) on a foreign child, a bad entry, or an entry that does
 //! not ascend in seq: those are not shapes this writer produces. A `nested` entry is refused unless the
 //! section is v="2" (versionTwo), since a v="1" section never carries it.
+//! The attributes writeTo puts on the section itself: the namespace binding it
+//! always declares, then the two it always sets. Anything else on the element
+//! is an attribute this writer never emits - an unknown one would be DROPPED
+//! on the next save, and a wrong `xmlns:z` would be REWRITTEN, so a section
+//! carrying either is refused instead (the entry schema's header twin).
+//! \a highest is the highest child seq; \a anyNested mirrors writeTo's v choice.
+bool headerVersionMatches(const QDomElement& section, bool anyNested)
+{
+	if (!section.hasAttribute(QStringLiteral("v"))) { return true; }
+	return section.attribute(QStringLiteral("v")) == (anyNested ? QLatin1String("2") : QLatin1String("1"));
+}
+
+bool headerNamespaceMatches(const QDomElement& section)
+{
+	return !section.hasAttribute(documentIndexNamespaceAttribute())
+		|| section.attribute(documentIndexNamespaceAttribute()) == documentIndexNamespaceUri();
+}
+
+bool headerSeqMatches(const QDomElement& section, quint64 highest)
+{
+	const QString headerSeq = section.attribute(QStringLiteral("seq"));
+	bool seqOk = false;
+	headerSeq.toULongLong(&seqOk);
+	return seqOk && headerSeq == QString::number(highest);
+}
+
+bool headerAttributesSupported(const QDomElement& section)
+{
+	const QDomNamedNodeMap attributes = section.attributes();
+	for (int i = 0; i < attributes.count(); ++i)
+	{
+		const QString name = attributes.item(i).nodeName();
+		const bool supported = name == documentIndexNamespaceAttribute()
+			|| name == QLatin1String("v") || name == QLatin1String("seq");
+		if (!supported) { return false; }
+	}
+	return true;
+}
+
+bool headerMatchesWriter(const QDomElement& section, quint64 highest, bool anyNested)
+{
+	return headerVersionMatches(section, anyNested) && headerNamespaceMatches(section)
+		&& headerSeqMatches(section, highest) && headerAttributesSupported(section);
+}
+
+//! True when the section must be claimed by nothing and preserved verbatim:
+//! empty, a header writeTo would rewrite, or an exhausted sequence
+//! (`highest + 1` at UINT64_MAX is 0, and the next append would then write
+//! seq="0", which this same loader rejects as malformed).
+bool headerRefused(const QDomElement& section, const QList<Change>& parsed, quint64 highest)
+{
+	bool anyNested = false;
+	for (const Change& change : parsed) { anyNested = anyNested || !change.nested.isEmpty(); }
+	return parsed.isEmpty() || !headerMatchesWriter(section, highest, anyNested)
+		|| highest == std::numeric_limits<quint64>::max();
+}
+
 bool parseEntries(const QDomElement& section, bool versionTwo, QList<Change>* parsed, quint64* highest)
 {
 	for (QDomNode node = section.firstChild(); !node.isNull(); node = node.nextSibling())
@@ -336,12 +440,15 @@ bool Section::load(const QDomElement& section)
 	// Claim nothing (and preserve the element verbatim as unclaimed) when the
 	// section is empty or any child is foreign: a write-back of a partial or
 	// future-shaped section would be the rewrite the append-only rule forbids.
-	if (parsed.isEmpty()) { return false; }
-	// An exhausted sequence is refused, not wrapped: `highest + 1` at
-	// UINT64_MAX is 0, and the next append would then write seq="0" - which
-	// this same loader rejects as malformed (a seq of zero is refused above).
-	// Claiming the section would leave it in memory unwritable.
-	if (highest == std::numeric_limits<quint64>::max()) { return false; }
+	// The header is part of the shape too: only the attributes writeTo emits
+	// (v, seq, the z binding), with seq present, in writeTo's spelling and
+	// equal to the highest child seq it sets it from, v equal to the shape
+	// writeTo derives from those entries (absent v is the legacy spelling),
+	// and the z binding - when present - equal to the writer's URI. An
+	// unknown, missing, noncanonical or mismatching seq, a present empty or
+	// foreign binding, or a present v the writer would change - would be
+	// dropped or changed by the next save.
+	if (headerRefused(section, parsed, highest)) { return false; }
 
 	clear();
 	m_changes = parsed;

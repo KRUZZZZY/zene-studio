@@ -87,6 +87,84 @@ const control::ReversibilityEntry* contractRow(const QString& id)
 	return control::ReversibilityTable::instance().lookup(id);
 }
 
+//! Release the layer's vector buffer, so a later refill to the cap cannot fit
+//! in it: the move in moveLayerStorage() then does not depend on the growth
+//! factor or on the capacity an earlier test left behind.
+void releaseLayerStorage()
+{
+	Engine::getSong()->modulationLayer().edit([](ModulationLayer& target, ModulationRuntime&) {
+		target = ModulationLayer{};
+		return true;
+	});
+}
+
+//! One nested edit that forces the layer's vector to reallocate: modulator 0
+//! (with its routes) is kept, the layer is cleared and refilled to the cap.
+//! The re-add of MaxModulators cannot fit in the small capacity left by
+//! releaseLayerStorage() + two modulators, whatever the growth factor.
+void moveLayerStorage()
+{
+	Engine::getSong()->modulationLayer().edit([](ModulationLayer& target, ModulationRuntime&) {
+		Modulator kept;
+		if (const Modulator* const first = target.modulator(0)) { kept = *first; }
+		target.clear();
+		target.insertModulator(0, kept);
+		for (int i = 1; i < ModulationLayer::MaxModulators; ++i)
+		{
+			Modulator filler;
+			filler.name = QStringLiteral("Filler %1").arg(i);
+			target.insertModulator(i, filler);
+		}
+		return true;
+	});
+}
+
+//! Two routes on modulator 0, driven for one block, so the layer captured
+//! bases that differ from the models' values: the next edit's restore writes
+//! the models back and emits dataChanged().
+bool prepareTwoBoundRoutes()
+{
+	releaseLayerStorage();
+	FloatModel* const gain = gainModel();
+	FloatModel* const pan = panModel();
+	if (gain == nullptr || pan == nullptr) { return false; }
+	gain->setValue(30.0f, false);
+	pan->setValue(0.0f, false);
+	if (!run(QStringLiteral("modulator.create"),
+		{{QStringLiteral("name"), QStringLiteral("Depth")}}).ok)
+	{
+		return false;
+	}
+	if (!run(QStringLiteral("modulator.target_set"),
+		targetArgs(QStringLiteral("modulator-0"), "Gain", 0.1)).ok)
+	{
+		return false;
+	}
+	if (!run(QStringLiteral("modulator.target_set"),
+		targetArgs(QStringLiteral("modulator-0"), "Panning", 0.1)).ok)
+	{
+		return false;
+	}
+	applyModulationBlock(runtime(), 0.25);
+	return valueOf(gain) != 30.0f;
+}
+
+//! Run @a command with a one-shot dataChanged() hook that edits the layer:
+//! the real reentrant path, no timer, thread or sleep.
+ControlResult runWithLayerMove(const QString& command, const QJsonObject& args)
+{
+	bool reentered = false;
+	const QMetaObject::Connection hook = QObject::connect(gainModel(), &Model::dataChanged,
+		gainModel(), [&reentered]() {
+			if (reentered) { return; }
+			reentered = true;
+			moveLayerStorage();
+		});
+	const ControlResult result = run(command, args);
+	QObject::disconnect(hook);
+	return result;
+}
+
 } // namespace
 
 
@@ -512,6 +590,47 @@ private slots:
 		QCOMPARE(removed.result.value(QStringLiteral("target_count")).toInt(), 1);
 	}
 
+	//! Cluster new-p9-49: the parameter write inside the edit's restore emits
+	//! dataChanged(); a slot connected to it may edit the layer itself, and the
+	//! nested edit here CLEARS the layer and re-adds MaxModulators (keeping
+	//! modulator 0 and its routes), so the layer's vector is GUARANTEED to
+	//! reallocate. No Modulator* captured before the edit may be read after it:
+	//! every route command re-resolves the layer and treats a missing modulator
+	//! as zero routes. Covers the depth_set, per_sample_set and target_remove
+	//! siblings.
+	void routeCommandsReResolveAfterAReentrantLayerEdit()
+	{
+		struct Case
+		{
+			QString command;
+			QJsonObject args;
+			int expectedCount;
+		};
+		const Case cases[] = {
+			{QStringLiteral("modulator.depth_set"),
+				{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+					{QStringLiteral("target"), 0}, {QStringLiteral("depth"), 0.4}}, 2},
+			{QStringLiteral("modulator.per_sample_set"),
+				{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+					{QStringLiteral("target"), 0}, {QStringLiteral("per_sample"), true}}, 2},
+			{QStringLiteral("modulator.target_remove"),
+				{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+					{QStringLiteral("target"), 0}}, 1},
+		};
+		for (const Case& one : cases)
+		{
+			resetLayer();
+			QVERIFY2(prepareTwoBoundRoutes(), qPrintable(one.command));
+			const ControlResult result = runWithLayerMove(one.command, one.args);
+			QVERIFY2(result.ok, qPrintable(one.command + QStringLiteral(": ") + result.errorMessage));
+			// The count after the edit - never one read through the freed pointer.
+			const int count = result.result.value(QStringLiteral("target_count")).toInt();
+			QVERIFY2(count == one.expectedCount,
+				qPrintable(QStringLiteral("%1 reported target_count %2, expected %3")
+					.arg(one.command).arg(count).arg(one.expectedCount)));
+		}
+	}
+
 	//! Cluster 201: the route creation contract rejects invalid depth values but
 	//! keeps both inclusive endpoints usable.
 	void targetSetEnforcesDocumentedDepthRange()
@@ -656,6 +775,57 @@ private slots:
 		QCOMPARE(restored.parameter, QStringLiteral("Gain"));
 		QCOMPARE(restored.depth, 0.35f);
 		QCOMPARE(restored.perSample, true);
+		QCOMPARE(following.parameter, QStringLiteral("Panning"));
+		QCOMPARE(following.depth, -0.2f);
+	}
+
+	//! Cluster 4801: removing a modulator must report a replayable inverse.
+	//! The old record named modulator.create with only a modulator id, which
+	//! create refuses (no name/source) and which could not restore routes.
+	//! Replaying the reported inverse must restore the captured modulator
+	//! at its own index, source and routes included, in one undo step.
+	void removeInverseIsReplayableUndoRestoringModulatorAndRoutes()
+	{
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("First")},
+				{QStringLiteral("rate"), 2.0}, {QStringLiteral("shape"), QStringLiteral("triangle")}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Second")}}).ok);
+		QJsonObject bind = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.35);
+		bind.insert(QStringLiteral("per_sample"), true);
+		QVERIFY(run(QStringLiteral("modulator.target_set"), bind).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Panning", -0.2)).ok);
+		QVERIFY(run(QStringLiteral("modulator.remove"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")}}).ok);
+		QCOMPARE(layer().modulatorCount(), 1);
+		QCOMPARE(layer().modulator(0)->name, QStringLiteral("Second"));
+
+		const ControlRegistry::Transaction* transaction = ControlRegistry::instance()->lastTransaction();
+		QVERIFY(transaction != nullptr);
+		QCOMPARE(transaction->command, QStringLiteral("modulator.remove"));
+		QVERIFY(transaction->reversible);
+		const QString inverseOp = transaction->inverse.value(QStringLiteral("op")).toString();
+		const QJsonObject inverseArgs = transaction->inverse.value(QStringLiteral("args")).toObject();
+		QCOMPARE(inverseOp, QStringLiteral("control.undo"));
+		QCOMPARE(inverseArgs, QJsonObject());
+
+		const ControlResult replayed = run(inverseOp, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(replayed.result.value(QStringLiteral("undone_command")).toString(),
+			QStringLiteral("modulator.remove"));
+		QCOMPARE(layer().modulatorCount(), 2);
+		QCOMPARE(layer().modulator(0)->name, QStringLiteral("First"));
+		QCOMPARE(layer().modulator(1)->name, QStringLiteral("Second"));
+		QCOMPARE(layer().modulator(0)->source.rateHz, 2.0f);
+		QCOMPARE(layer().modulator(0)->source.shape, ModulationShape::Triangle);
+		QCOMPARE(layer().modulator(0)->routeCount(), 2);
+		QCOMPARE(runtime().entryCount, 2);
+		const ModulationRoute& restored = layer().modulator(0)->routes[0];
+		QCOMPARE(restored.parameter, QStringLiteral("Gain"));
+		QCOMPARE(restored.depth, 0.35f);
+		QCOMPARE(restored.perSample, true);
+		const ModulationRoute& following = layer().modulator(0)->routes[1];
 		QCOMPARE(following.parameter, QStringLiteral("Panning"));
 		QCOMPARE(following.depth, -0.2f);
 	}

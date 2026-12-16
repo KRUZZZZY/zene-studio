@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <limits>
 #include <map>
 
 #include "TimePos.h"
@@ -42,6 +43,10 @@ namespace
 constexpr int LmmsTicksPerQuarter = DefaultTicksPerBar / 4;
 constexpr int MaxTracks = 4096;
 constexpr int HeaderBytes = 14;  // "MThd", length 6, format, tracks, division
+
+//! The widest tick the engine holds a position at (tick_t is a signed 32-bit count). A file tick converts to 64 bits,
+//! and a note reaching past this one is a position the arranger cannot place: refused here, never narrowed later.
+constexpr long long MaxLmmsTick = std::numeric_limits<tick_t>::max();
 
 //! A bounds-checked cursor over one chunk of the file.
 class Cursor
@@ -148,6 +153,8 @@ struct TrackWalk
 	bool ended = false;
 	std::size_t openCount = 0;  //!< how many notes are still open here; they count against the note cap
 	bool noteCapHit = false;    //!< an open would pass the cap; the track is refused, never truncated
+	bool rangeHit = false;      //!< a closed note has a start or an end past MaxLmmsTick; the track is refused
+	long long rangeTick = 0;    //!< the widest tick such a note reaches, for the refusal's message
 	std::map<int, std::deque<QueuedNote>> open;  //!< (channel * 128 + key) -> notes not yet closed, oldest first
 	std::vector<SmfNote>* out = nullptr;
 
@@ -156,9 +163,17 @@ struct TrackWalk
 		return (fileTicks * LmmsTicksPerQuarter + division / 2) / division;
 	}
 
+	//! Every note is closed exactly once - by its note-off or at its track's end - so this is where its position is
+	//! known: a start or an end outside the engine's tick is refused (new-p14-316), not returned to be narrowed.
 	void close(SmfNote note)
 	{
 		note.length = std::max<long long>(1, lmmsTicks(tick) - note.start);
+		if (note.start > MaxLmmsTick || note.start + note.length > MaxLmmsTick)
+		{
+			rangeHit = true;
+			rangeTick = std::max(note.start, note.start + note.length);
+			return;
+		}
 		out->push_back(note);
 	}
 
@@ -247,11 +262,13 @@ bool trackEvent(Cursor& cursor, TrackWalk* walk)
 	return channelEvent(cursor, status, walk);
 }
 
-//! How one track was read: to its end, malformed, or past the note cap - the cap is enforced while the
-//! events are read (a still-open note counts like a closed one), so nothing past the cap is materialised.
-enum class TrackResult { Read, Malformed, OverCap };
+//! How one track was read: to its end, malformed, past the note cap, or holding a note the engine cannot place - the
+//! cap is enforced while the events are read (a still-open note counts like a closed one), so nothing past the cap is
+//! materialised, and every note's position is tested as it is closed, so nothing outside the tick domain is returned.
+enum class TrackResult { Read, Malformed, OverCap, OverRange };
 
-TrackResult readTrack(const QByteArray& bytes, int from, int to, int division, std::vector<SmfNote>* out)
+TrackResult readTrack(const QByteArray& bytes, int from, int to, int division, std::vector<SmfNote>* out,
+	long long* rangeTick)
 {
 	Cursor cursor(bytes, from, to);
 	TrackWalk walk;
@@ -261,9 +278,11 @@ TrackResult readTrack(const QByteArray& bytes, int from, int to, int division, s
 	{
 		if (!trackEvent(cursor, &walk)) { return TrackResult::Malformed; }
 		if (walk.noteCapHit) { return TrackResult::OverCap; }
+		if (walk.rangeHit) { *rangeTick = walk.rangeTick; return TrackResult::OverRange; }
 		if (out->size() > static_cast<std::size_t>(SmfNoteMaxCount)) { return TrackResult::OverCap; }
 	}
 	walk.closeAll();  // a note never closed ends where its track does
+	if (walk.rangeHit) { *rangeTick = walk.rangeTick; return TrackResult::OverRange; }
 	return out->size() <= static_cast<std::size_t>(SmfNoteMaxCount)  // counted after the unclosed ones are closed
 		? TrackResult::Read : TrackResult::OverCap;
 }
@@ -309,6 +328,21 @@ bool readHeader(const QByteArray& bytes, SmfNoteRead* read)
 	return true;
 }
 
+//! Why a track was refused, for the file's own message: the note cap, a tick the engine cannot place, or bad bytes.
+QString refusalOf(TrackResult result, int trackIndex, long long tick)
+{
+	switch (result)
+	{
+	case TrackResult::OverCap:
+		return QStringLiteral("the MIDI file holds more than %1 notes").arg(SmfNoteMaxCount);
+	case TrackResult::OverRange:
+		return QStringLiteral("track %1 reaches LMMS tick %2, past the %3 ticks this engine holds a position at; "
+			"the file was refused rather than read at a wrapped position").arg(trackIndex).arg(tick).arg(MaxLmmsTick);
+	default:
+		return QStringLiteral("track %1 of the MIDI file is malformed").arg(trackIndex);
+	}
+}
+
 //! Walks the chunks after the header; false (with read->error) on a truncated or malformed track.
 bool readChunks(const QByteArray& bytes, SmfNoteRead* read)
 {
@@ -321,14 +355,10 @@ bool readChunks(const QByteArray& bytes, SmfNoteRead* read)
 		if (body + length > bytes.size()) { return failWith(read, QStringLiteral("the MIDI file is truncated inside a chunk")); }
 		if (bytes.mid(static_cast<int>(at), 4) == QByteArrayLiteral("MTrk"))
 		{
-			const TrackResult result = readTrack(
-				bytes, static_cast<int>(body), static_cast<int>(body + length), read->division, &read->notes);
-			if (result != TrackResult::Read)
-			{
-				return failWith(read, result == TrackResult::OverCap
-					? QStringLiteral("the MIDI file holds more than %1 notes").arg(SmfNoteMaxCount)
-					: QStringLiteral("track %1 of the MIDI file is malformed").arg(tracksRead + 1));
-			}
+			long long rangeTick = 0;
+			const TrackResult result = readTrack(bytes, static_cast<int>(body), static_cast<int>(body + length),
+				read->division, &read->notes, &rangeTick);
+			if (result != TrackResult::Read) { return failWith(read, refusalOf(result, tracksRead + 1, rangeTick)); }
 			++tracksRead;
 		}
 		at = body + length;

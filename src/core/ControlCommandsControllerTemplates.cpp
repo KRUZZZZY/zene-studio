@@ -296,16 +296,25 @@ void registerControllerTemplateDelete(ControlRegistry& registry)
 		result.insert(QStringLiteral("name"), name);
 		result.insert(QStringLiteral("removed"), removed);
 		result.insert(QStringLiteral("count"), surface.listTemplates().size());
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(
-				QJsonObject{{QStringLiteral("name"), name}},
-				QStringLiteral("controller.template_save"),
-				QJsonObject{{QStringLiteral("name"), name}},
-				false,
-				QStringLiteral("a template is a file outside the project; the deletion is "
-					"bounded to that one name and no ProjectJournal checkpoint can hold a file "
-					"revision, so re-creating it means re-saving the bindings from a project "
-					"that still has them")));
+		// A name the store does not hold removed NO file, so there is no change to
+		// describe: the registry records a call only when it changed something
+		// (ControlRegistry's changedNothing, which a snapshot-class reply reporting
+		// 'removed: false' satisfies). A transaction for the no-op was recorded as an
+		// irreversible change, sat on top of the caller's previous edit, and made
+		// control.undo refuse it (Luna cluster 2772).
+		if (removed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(
+					QJsonObject{{QStringLiteral("name"), name}},
+					QStringLiteral("controller.template_save"),
+					QJsonObject{{QStringLiteral("name"), name}},
+					false,
+					QStringLiteral("a template is a file outside the project; the deletion is "
+						"bounded to that one name and no ProjectJournal checkpoint can hold a file "
+						"revision, so re-creating it means re-saving the bindings from a project "
+						"that still has them")));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

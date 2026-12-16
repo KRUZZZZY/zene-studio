@@ -26,6 +26,7 @@
 
 #include "Mallets.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QDomElement>
 #include <QMessageBox>
@@ -46,6 +47,7 @@
 #include "GuiApplication.h"
 #include "InstrumentTrack.h"
 #include "PlayHandle.h"
+#include "UnattendedRun.h"
 
 #include "embed.h"
 #include "lmms_math.h"
@@ -685,13 +687,25 @@ MalletsInstrumentView::MalletsInstrumentView( MalletsInstrument * _instrument,
 	m_randomKnob->setHintText(tr("Random:"), "");
 
 	// try to inform user about missing Stk-installation
-	if( _instrument->m_filesMissing && getGUI() != nullptr )
+	if( _instrument->m_filesMissing )
 	{
-		QMessageBox::information( 0, tr( "Missing files" ),
-				tr( "Your Stk-installation seems to be "
-					"incomplete. Please make sure "
-					"the full Stk-package is installed!" ),
-				QMessageBox::Ok );
+		if( getGUI() != nullptr && !lmms::isUnattendedRun() )
+		{
+			QMessageBox::information( 0, tr( "Missing files" ),
+					tr( "Your Stk-installation seems to be "
+						"incomplete. Please make sure "
+						"the full Stk-package is installed!" ),
+					QMessageBox::Ok );
+		}
+		else if( lmms::isUnattendedRun() )
+		{
+			// An unattended run has nobody to answer the dialog, and its nested
+			// event loop would park the command-processing loop (see
+			// UnattendedRun.h). Report the missing files instead of opening it.
+			qWarning( "Mallets: the STK rawwave files were not found in %s, so this "
+					"instrument renders silence. Install the full Stk-package.",
+					qPrintable( ConfigManager::inst()->stkDir() ) );
+		}
 	}
 }
 

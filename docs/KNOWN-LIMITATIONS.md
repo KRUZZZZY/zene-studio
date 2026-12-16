@@ -858,7 +858,9 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
   keeps the per-tick step and a CubicHermite curve is approximated as one straight segment per tick. Each
   ramp holds **32 knots**; a block that needs more is refused the surplus knots and counts them
   (`refused_knots` in `automation.ramp_get`), never allocated for. A clip in a **pattern** has no single
-  block timeline, so `automation.ramp_set` refuses it (`Refused`). The detailed account, including the
+  block timeline, so `automation.ramp_set` refuses it (`Refused`). It refuses only the `sample` mode it
+  cannot render: a pattern clip always renders at block precision, so `automation.ramp_get` reports its
+  mode as `block` and a `block` request is answered `changed: false`. The detailed account, including the
   consumers that must ask for the per-sample buffer and the one-block transport-jump case, is
   **Sample-accurate automation (`automation.ramp_set`, `automation.ramp_get`) — feature row 9** below;
   `docs/SAMPLE-ACCURATE-AUTOMATION.md` is the design record, and `docs/AUTOMATION-MODES.md` is the dated
@@ -947,9 +949,31 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
   registered ctest `MpePlaybackTest`. That test is a measured comparison, not a smoke test: one audio block
   rendered with the expression against the same block without it, and the level has to move by the ratio the
   expression asks for.
-- **Recording is a two-track prototype.** Two input channels captured into two tracks, with the capture path
-  hardware-verified. Arbitrary input counts and input monitoring are not implemented, and the default Linux
-  ALSA backend has **no capture path at all** — recording needs JACK or SDL.
+- **Recording captures on four backends (ALSA, JACK, SDL, PortAudio), within fixed bounds.** The default Linux
+  ALSA backend **has** a capture path: `AudioAlsa` opens a second PCM on a capture thread of its own
+  (`bool AudioAlsa::openCapture()`, `std::thread(&AudioAlsa::captureLoop, this)`, `snd_pcm_readi`) and
+  publishes every block through `AudioDevice::publishCaptured` into `AudioInputPath`, which the record routes
+  read. The bounds are the engine's own: **128 capture channels** (`AudioInputPath::MaxChannels`) and
+  **64 simultaneous record routes** (`MultiTrackRecorder::MaxRoutes`). `record.input_set` refuses a channel
+  count above the maximum with a typed error rather than clamping it, `record.arm_track` refuses a route number
+  at or above the route capacity, `record.get_state` reports the route count the engine prepared, and
+  `track.set_arm` maps a track position onto that same bound;
+  `record.input_get_state` reports what the device actually granted - `capture_capable`, `capture_open`,
+  `capture_reason`, the channels and rate granted, the staged and dropped counters - instead of assuming it.
+  **JACK is a separate case:** since R2.3 (2026-09-29) its process callback interleaves every input port into
+  the same publisher, so JACK feeds the N-channel path and the capture state too, proven against a live
+  `jackd -d dummy` by `ControlJackCapture`, and JACK is still the only backend that reports real device
+  latencies. SDL and PortAudio publish their own input device; OSS, sndio and PulseAudio have no capture path.
+  The bounds themselves are held: `RecordingInputPathTest` refuses the channel and route counts at the
+  limit, `CapturePublisherTest` carries a captured block into the N-channel path and the stereo bus, and
+  `AudioAlsaCaptureErrorTest` drives the ALSA capture open path on a null device.
+  The real-interface half stays hardware-bound and unverified here: whether an interface opens, how many
+  channels it grants and whether it delivers frames is this machine's answer - reported by
+  `record.input_get_state`, never assumed.
+  *(Updated 2026-11-04, Q050-336: this bullet used to say the ALSA backend had no capture path and that
+  recording needed JACK or SDL. That was the 2026-09-19 audit's measurement, taken before the 0.3.0 capture
+  path shipped; it is superseded by the capture thread above, and `docs/CAPTURE-LIMITS.md` carries the same
+  dated correction.)*
   *(Updated 2026-09-29, R2.1: input monitoring IS implemented - `track.set_monitor off|auto|in`, reported by
   `track.get_state`. An audio track monitors its record route's input channel through its own devices and
   fader; `auto` passes while the track is armed and not playing a clip. An instrument track takes `off` or
@@ -1358,11 +1382,17 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   - Between a plug-in's change and the next poll the alignment is the old one (up to 100 ms for CLAP and
     VST3, 500 ms for LV2); a change is a step, not a cross-fade, as every PDC change is here.
   - An instrument latency above the delay lines' capacity (`LatencyCompensation::MaxFrames`, 16384
-    frames) is clamped like a chain's, and the published total says so, but no warning is logged for an
-    instrument (the once-only warning lives in `EffectChain::refreshLatency`, which an instrument is not
+    frames) is clamped like a chain's - the paths that have to wait for the instrument are delayed by at
+    most the capacity, and `pdc.report`'s `delay_line_clamped` says so - but the instrument's own path
+    still arrives at its full latency, so the published total reports that later onset. *(Corrected
+    2026-12, cluster new-p8-167: the total used to be capped at 16384 and so understated the graph by the
+    clamped-away remainder; the clamp shortens the delay a path is given, never the latency a path
+    already has.)* No warning is logged for an instrument (the once-only warning lives in
+    `EffectChain::refreshLatency`, which an instrument is not
     part of). *(Measured 2026-10-19, Q050-169: `InstrumentLatencyPdcTest::instrumentLatencyAboveTheCapacityIsClampedAndDiagnosed`
-    reports 17000 frames, sees the reference delayed by only 16384 and `pdc.report`'s `delay_line_clamped`
-    set, with no capacity warning.)*
+    reports `OverCapacityLatency` frames (20000), sees the reference delayed by only 16384 and `pdc.report`'s
+    `delay_line_clamped` set, with no capacity warning; re-measured 2026-12, cluster new-p8-167: the published
+    total is that later onset, 20000.)*
   - Only the native CLAP, VST3 and LV2 instrument hosts report, so those three are the supported
     instrument hosts for delay compensation. Built-in instruments report 0 (none is latent). The
     out-of-process, VST2 (Vestige) and Carla paths are unsupported for delay compensation, not for
@@ -1905,13 +1935,14 @@ feature works with no network at all.
   its progress and its stems. The job, model and write verbs are `not_mutating` and leave no transaction;
   the one editing verb, `stem.tracks_create`, records a `true_inverse` transaction whose inverse removes
   all four tracks — a job itself is still not a document, and a written stem is an output.
-- **`stem.model_download` carries a DECLARED BOUND.** A performing transfer (an explicitly pinned spec)
-  runs on the control surface's own thread, so the surface does not answer — `control.ping` included —
-  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md:120-126` records for
-  `render.render` and the bounce/freeze commands, and the deferred-reply fix that document designs is
-  **not built in this release**. A stem job does not need this verb, because it fetches on its own
-  worker. The transfer's performing path is **not exercised by any registered proof**: the proof runs
-  with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
+- **`stem.model_download` runs a performing transfer as a background task** (cluster new-p11-65). A call
+  that has to transfer (an explicitly pinned spec, the file not already in place, not offline) returns at
+  once with a `task` id; `app.tasks` lists it as kind `model_download` with its progress, `app.task_cancel`
+  stops it, and it ends done, failed or cancelled, so the control surface keeps answering — `control.ping`
+  included — while it runs. A file already in place and an offline refusal need no transfer and still
+  answer synchronously. A stem job does not need this verb, because it fetches on its own worker. The
+  transfer is covered by the ctest `StemModelDownloadTaskTest` against a local HTTPS server; the registered
+  proof below runs with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
   (`tests/control-stem-commands.py`), which drives the real pipeline over `--control-socket` on the
   committed stub ONNX graph, and which **skips** (exit 77) on a host with no python onnxruntime rather
   than passing.
@@ -2359,7 +2390,9 @@ all structural and all measurable through the socket:
   (`refused_knots` in `automation.ramp_get` — never an allocation), so the block interpolates over the
   knots it kept;
 * a clip **in a pattern** cannot use it at all: `automation.ramp_set` **refuses** it (`Refused`) because a
-  pattern's automation is re-read against the pattern's own tick grid and has no single block timeline;
+  pattern's automation is re-read against the pattern's own tick grid and has no single block timeline. Such
+  a clip is always rendered at block precision, so `automation.ramp_get` reports it as `block` and a `block`
+  request is answered `changed: false` — a no-op that records no checkpoint, not a second way in;
 * a transport **jump** (loop wrap or seek) that lands inside a block is read with the ramp built for that
   block's start, so the rest of that one block follows the old position's curve; the next block is exact;
 * *(Updated 2026-09-30, R1.2.)* The mode is **on by default for a clip carrying a curve** (Linear or
@@ -2492,15 +2525,24 @@ What it is bounded by, stated rather than measured-away (every number below was 
 
 ## An interrupted save is recovered the next time you open the file — and says so (ARCH-4 S5)
 
-A save writes `<project>.new` first and only then, atomically, replaces `<project>`. If the app dies between
-those two steps (a crash, a kill, a power cut) the completed `.new` used to be orphaned forever — the save you
-asked for sat beside your project and was never opened. The next time you open that file this build now
-**adopts** a complete `<project>.new` (it is the newer save, so it replaces the file) or **deletes** a truncated
-one, and prints exactly one report line to the log/stderr either way — `Recovered interrupted save: … adopted
-as …` or `Discarded incomplete … left by an interrupted save of …`. This is a **log line, not a dialog**: a
+A save writes `<project>.zene-new` first (`DataFile::pendingWritePath`, the one spelling of that name) and only
+then, atomically, replaces `<project>`. If the app dies between those two steps (a crash, a kill, a power cut) the
+completed staged save used to be orphaned forever — the save you asked for sat beside your project and was never
+opened. The next time you open that file this build now **adopts** a complete `<project>.zene-new` (it is the newer
+save, so it replaces the file) or **deletes** a truncated one, and prints exactly one report line to the log/stderr
+either way — `Recovered interrupted save: … adopted as …` or `Discarded incomplete … left by an interrupted save of
+…`. Adoption is refused, with both files left in place, when the project is newer than the staged save or holds a
+document of another type, because that save was not this project's. This is a **log line, not a dialog**: a
 graphical user only sees it if they look at the console/log, there is no prompt asking whether to adopt, and
-adopting **overwrites** the file that was already there — so a `.new` you meant to throw away is recovered, not
-ignored. (Adds the `fsync`-before-rename durability step on POSIX; on Windows the file-buffer flush is left to
+adopting **overwrites** the file that was already there — so a `.zene-new` you meant to throw away is recovered,
+not ignored.
+
+`<project>.new` is **not** that name, and this build never adopts it and never deletes it. It is a name users and
+other tools write — a note, an export, another application's temp — so its bytes say nothing about who wrote it.
+An earlier build decided what a `.new` meant from its contents alone and removed it when it did not parse as a
+complete project, which deleted a user's `<project>.new` note on the next open. Now a `.new` beside the project
+only produces one report line naming both files, and recovering it is a rename you do by hand if it is the newer
+save. (Adds the `fsync`-before-rename durability step on POSIX; on Windows the file-buffer flush is left to
 `QSaveFile::commit()` and no explicit `FlushFileBuffers` is issued, so a power cut there is not covered by this
 guarantee. The `complete="1"` index marker the same spec section sketches is *not* implemented — it belongs to
 `<z:index>`/`DocumentIndex`, which this slice is scoped out of.)

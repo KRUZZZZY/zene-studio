@@ -169,14 +169,17 @@ bool journalChainRemoval(const QString& channelId, int index, const QStringList&
 	// Rack::addChain appends: only the LAST chain can be put back where it was. An inner chain records nothing, and the
 	// caller says so in its transaction rather than claim an inverse that would come back at the wrong index.
 	if (rack == nullptr || index != rack->chainCount() - 1) { return false; }
+	// The chain's identity goes with the step: the undo's addChain() re-creates it under the token it had, so a step
+	// that created that chain (rack.add_chain) still names it after this removal was undone (cluster new-p21-53).
+	const quint64 token = rack->chainToken(index);
 	// The writer's answer is the answer: a step the journal refused to record is no
 	// inverse, and the caller (rack.remove_chain) must not claim one (new-p14-81).
 	return addStructuralUndoStep(
-		[channelId, index, states, selectedBefore]() {
+		[channelId, index, states, selectedBefore, token]() {
 			ControlResult unused;
 			Rack* current = resolveRack(channelId, &unused);
 			if (current == nullptr || current->chainCount() != index) { return; }
-			current->addChain();
+			current->addChain(token);
 			// As recreateDevices: the first device that cannot be re-created stops the rest, and its failure is recorded for
 			// control.undo / control.redo to answer with (takeStructuralRestoreFailure).
 			for (int slot = 0; slot < states.size(); ++slot)

@@ -370,6 +370,7 @@ auto HostedPlugin::serviceMainThread() -> bool
 		impl.plugin->on_main_thread(impl.plugin);
 	}
 	impl.serviceRescan(impl.rescanFlags.exchange(0, std::memory_order_relaxed));
+	impl.servicePendingResize();  // a request_resize the plug-in made from another thread
 	// A flush asked for while the plug-in is inactive is run here. While it is active the
 	// request stays raised until process() delivers the parameters, which clears it (review
 	// L01-1 #9: it used to be consumed here and lost when the chain was asleep).

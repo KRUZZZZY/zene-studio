@@ -40,6 +40,8 @@
 #include "SampleTrack.h"
 #include "Song.h"
 
+#include <cmath>
+#include <limits>
 #include <utility>
 
 #include <QCloseEvent>
@@ -177,6 +179,21 @@ QWidget* hostHeader(QWidget* parent, const PluginNativeEditor::Owner& owner)
 	return header;
 }
 
+//! The window sized to a @a width x @a height view plus the host header above it.
+void sizeWindowTo(QWidget* window, QWidget* view, const QWidget* header, int width, int height)
+{
+	view->setMinimumSize(width, height);
+	window->resize(width, height + (header != nullptr ? header->sizeHint().height() : 0));
+}
+
+//! Whether @a window can hold a @a width x @a height view and the host header above it (its maximum is QWIDGETSIZE_MAX
+//! unless something lowered it): a view that does not fit must not be reported as granted.
+bool windowCanHold(const QWidget* window, const QWidget* header, int width, int height)
+{
+	const qint64 windowHeight = qint64{height} + (header != nullptr ? header->sizeHint().height() : 0);
+	return width <= window->maximumWidth() && windowHeight <= window->maximumHeight();
+}
+
 //! The window sized to the plug-in's view plus the host header above it.
 void sizeToView(QWidget* window, QWidget* view, const QWidget* header, const PluginNativeEditor::Hooks& hooks)
 {
@@ -184,8 +201,7 @@ void sizeToView(QWidget* window, QWidget* view, const QWidget* header, const Plu
 	int height = 0;
 	if (hooks.size) { hooks.size(&width, &height); }
 	if (width <= 0 || height <= 0) { return; }
-	view->setMinimumSize(width, height);
-	window->resize(width, height + (header != nullptr ? header->sizeHint().height() : 0));
+	sizeWindowTo(window, view, header, width, height);
 }
 
 //! The window: a close from the window manager detaches the editor first.
@@ -250,6 +266,10 @@ bool PluginNativeEditor::open(Hooks hooks, const QString& title, QString* error,
 	view->setAttribute(Qt::WA_NativeWindow);
 	column->addWidget(view, 1);
 	const WId id = view->winId();
+	// The window exists while the view attaches: a plug-in may ask for a size from inside its own show().
+	m_window = window;
+	m_view = view;
+	m_header = header;
 	if (!hooks.attach || !hooks.attach(reinterpret_cast<void*>(id), error))
 	{
 		delete window;
@@ -257,8 +277,40 @@ bool PluginNativeEditor::open(Hooks hooks, const QString& title, QString* error,
 	}
 	sizeToView(window, view, header, hooks);
 	m_hooks = std::move(hooks);
-	m_window = window;
 	window->show();
+	return true;
+}
+
+
+int PluginNativeEditor::logicalLength(int apiLength, qreal devicePixelRatio, bool apiUnitsAreLogical)
+{
+	if (apiUnitsAreLogical) { return apiLength; }
+	if (!(devicePixelRatio > 0.0)) { devicePixelRatio = 1.0; }
+	const double logical = std::round(static_cast<double>(apiLength) / devicePixelRatio);
+	return logical > static_cast<double>(std::numeric_limits<int>::max()) ? 0 : static_cast<int>(logical);
+}
+
+
+bool PluginNativeEditor::resizeView(int width, int height)
+{
+	return resizeViewAt(width, height, 0.0);
+}
+
+
+bool PluginNativeEditor::resizeViewAt(int width, int height, qreal devicePixelRatio)
+{
+	if (m_window.isNull() || m_view.isNull() || width <= 0 || height <= 0) { return false; }
+#ifdef Q_OS_MACOS
+	constexpr bool apiUnitsAreLogical = true;  // clap.gui "cocoa": logical size
+#else
+	constexpr bool apiUnitsAreLogical = false;  // clap.gui "x11" and "win32": physical size
+#endif
+	if (!(devicePixelRatio > 0.0)) { devicePixelRatio = m_window->devicePixelRatioF(); }
+	const int viewWidth = logicalLength(width, devicePixelRatio, apiUnitsAreLogical);
+	const int viewHeight = logicalLength(height, devicePixelRatio, apiUnitsAreLogical);
+	if (viewWidth <= 0 || viewHeight <= 0) { return false; }
+	if (!windowCanHold(m_window, m_header, viewWidth, viewHeight)) { return false; }
+	sizeWindowTo(m_window, m_view, m_header, viewWidth, viewHeight);
 	return true;
 }
 

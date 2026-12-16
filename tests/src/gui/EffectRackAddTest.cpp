@@ -31,14 +31,20 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QDir>
 #include <QDomDocument>
+#include <QFileInfo>
+#include <QFontMetrics>
+#include <QHeaderView>
 #include <QImage>
+#include <QLineEdit>
 #include <QPainter>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeWidget>
 
 #include <algorithm>
 #include <functional>
@@ -77,6 +83,21 @@ QPushButton* addButton(QWidget* rack)
 	return nullptr;
 }
 
+//! The catalogue after a device was uninstalled: the source the picker regression injects.
+QList<ControlDeviceEntry> gChangedCatalogue;
+
+QList<ControlDeviceEntry> changedCatalogueSource()
+{
+	return gChangedCatalogue;
+}
+
+//! When ZENE_GUI_SHOT_DIR names a directory, @a widget is saved there as picker-after-catalogue-change.png.
+void saveShotOf(QWidget* widget)
+{
+	const QString dir = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
+	if (!dir.isEmpty()) { widget->grab().save(dir + QStringLiteral("/picker-after-catalogue-change.png")); }
+}
+
 //! Runs @a handle on the modal dialog the next click opens, once it is up (it is shown inside exec()).
 void onceModal(const std::function<void(QWidget*)>& handle, int triesLeft = 50)
 {
@@ -90,6 +111,103 @@ void onceModal(const std::function<void(QWidget*)>& handle, int triesLeft = 50)
 QString rectText(const QRect& rect)
 {
 	return QStringLiteral("%1,%2 %3x%4").arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height());
+}
+
+//! cluster new-p18-30: what the picker the rack opens showed while it was up, read inside its own modal loop.
+struct PickerRead
+{
+	QStringList allFormats;
+	QStringList nativeFormats;
+	int formatColumn = -1;
+	int formatColumnWidth = 0;
+	int widestShownText = 0;
+	int rowsForAnUnmatchedWord = -1;
+	bool captured = false;
+};
+
+//! The column of @a rows whose header says @a title, or -1.
+int columnTitled(const QTreeWidget* rows, const QString& title)
+{
+	for (int column = 0; column < rows->columnCount(); ++column)
+	{
+		const QTreeWidgetItem* header = rows->headerItem();
+		if (header != nullptr && header->text(column) == title) { return column; }
+	}
+	return -1;
+}
+
+//! The cell of @a column in every row @a rows shows now, top to bottom.
+QStringList shownCells(const QTreeWidget* rows, int column)
+{
+	QStringList cells;
+	for (int i = 0; i < rows->topLevelItemCount(); ++i)
+	{
+		const QTreeWidgetItem* item = rows->topLevelItem(i);
+		if (!item->isHidden()) { cells << item->text(column); }
+	}
+	return cells;
+}
+
+//! The width the widest of @a texts needs in @a rows' own font.
+int widestTextOf(const QTreeWidget* rows, const QStringList& texts)
+{
+	const QFontMetrics metrics(rows->font());
+	int widest = 0;
+	for (const QString& text : texts) { widest = std::max(widest, metrics.horizontalAdvance(text)); }
+	return widest;
+}
+
+//! The product's own window.screenshot of @a dialog while it is the active window (window=active is the
+//! command src/gui/ControlCommandsShell.cpp serves); the offscreen platform keeps no active-window
+//! bookkeeping of its own, so when it names another window the dialog's own grab() renders it.
+bool captureDialog(QWidget* dialog, const QString& path)
+{
+	dialog->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == dialog)
+	{
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		const QSize shot(taken.result.value(QStringLiteral("width")).toInt(),
+			taken.result.value(QStringLiteral("height")).toInt());
+		if (taken.ok && shot == dialog->size()) { return true; }
+	}
+	return dialog->grab().save(path, "PNG");
+}
+
+//! Reads the Format column of the picker @a modal, then the same column after the person types the native
+//! format into the search field - the picker's own filter - then takes @a shot of it, and closes it.
+void readFormatColumn(QWidget* modal, PickerRead& read, const QString& shot)
+{
+	auto* picker = qobject_cast<DevicePicker*>(modal);
+	if (picker == nullptr)
+	{
+		if (auto* dialog = qobject_cast<QDialog*>(modal)) { dialog->reject(); }
+		return;
+	}
+	auto* rows = picker->findChild<QTreeWidget*>(QStringLiteral("devicePickerRows"));
+	auto* search = picker->findChild<QLineEdit*>(QStringLiteral("devicePickerSearch"));
+	read.formatColumn = (rows == nullptr ? -1 : columnTitled(rows, DevicePicker::tr("Format")));
+	if (rows == nullptr || search == nullptr || read.formatColumn < 0) { picker->reject(); return; }
+	read.allFormats = shownCells(rows, read.formatColumn);
+	QTest::keyClicks(search, DevicePicker::tr("Built-in"));  // what the column reads, typed as a person would
+	QCoreApplication::processEvents();
+	read.nativeFormats = shownCells(rows, read.formatColumn);
+	read.formatColumnWidth = rows->columnWidth(read.formatColumn);
+	read.widestShownText = widestTextOf(rows, read.nativeFormats);
+	// A word no device carries empties the list, so the search - not the catalogue - is what narrows it.
+	search->clear();
+	QTest::keyClicks(search, QStringLiteral("no-such-device-in-this-build"));
+	QCoreApplication::processEvents();
+	read.rowsForAnUnmatchedWord = shownCells(rows, read.formatColumn).size();
+	// Back to the native rows: the state a person leaves the picker in while reading them.
+	search->clear();
+	QTest::keyClicks(search, DevicePicker::tr("Built-in"));
+	QCoreApplication::processEvents();
+	read.captured = captureDialog(picker, shot);
+	qInfo() << "the picker's Format column is" << read.formatColumnWidth << "px wide for" << read.nativeFormats
+		<< "needing" << read.widestShownText << "px; captured" << read.captured << shot;
+	picker->reject();
 }
 
 //! @a widget rendered into an image of its own size by its own paintEvent. The image is filled first, so the
@@ -307,6 +425,45 @@ private slots:
 		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
 	}
 
+	//! Cluster new-p9-80: the picker hands out the dev-<n> the catalogue numbered each device, so a row
+	//! still names its own device after the plug-in directory changed - removing a device moves every
+	//! entry behind it up one place, and an id taken from the row's POSITION would then load its neighbour.
+	void pickerIdsNameTheirOwnRowAfterTheCatalogueChanged()
+	{
+		QList<ControlDeviceEntry> changed = controlDeviceCatalogue();  // numbers every device while it is listed
+		int first = -1;
+		for (int i = 0; i < changed.size() && first < 0; ++i)
+		{
+			if (changed.at(i).kind == QLatin1String("effect") && changed.at(i).loadable) { first = i; }
+		}
+		QVERIFY2(first >= 0 && first + 1 < changed.size(), "this build lists no loadable effect to move");
+		changed.removeAt(first);
+		gChangedCatalogue = changed;
+		controlDeviceCatalogueSetSourceForTest(&changedCatalogueSource);
+
+		DevicePicker picker(DevicePicker::Kind::Effect, QStringLiteral("Add"));
+		picker.show();
+		int checked = 0;
+		for (int i = first; i < changed.size() && checked < 6; ++i)
+		{
+			if (changed.at(i).kind != QLatin1String("effect") || !changed.at(i).loadable) { continue; }
+			picker.setQuery(changed.at(i).displayName);
+			const QString rowName = picker.shownRowText(0).section(QStringLiteral(" | "), 0, 0);
+			ControlDeviceEntry entry;
+			int index = -1;
+			ControlResult error;
+			const bool resolved = controlDeviceById(picker.selectedDevice(), &entry, &index, &error);
+			QVERIFY2(resolved, qPrintable(QStringLiteral("the picker's id for row '%1' does not resolve: %2")
+				.arg(rowName, error.errorMessage)));
+			QVERIFY2(entry.displayName == rowName, qPrintable(QStringLiteral("the row '%1' hands out the id of '%2'")
+				.arg(rowName, entry.displayName)));
+			++checked;
+		}
+		saveShotOf(&picker);
+		controlDeviceCatalogueSetSourceForTest(nullptr);
+		QVERIFY2(checked >= 1, "no row was checked");
+	}
+
 	//! gui-1106: one click on the EFFECTS CHAIN LED toggles the chain and the LED shows it, and so does
 	//! the next click (a fresh chain starts off).
 	void effectsChainLedTogglesOnClick()
@@ -383,6 +540,45 @@ private slots:
 		QVERIFY2(child.waitForFinished(120000), "the accessible-mode child did not finish");
 		QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
 			qPrintable(QString::fromLocal8Bit(child.readAll())));
+	}
+
+	//! cluster new-p18-30 (revised): the effect picker a person actually opens - the rack's own "Add effect",
+	//! src/gui/EffectRackView.cpp:250-256 -> DevicePicker - names the native format in full and narrows to it.
+	//! The dialog the finding names, EffectSelectDialog, has no product entry point (nothing constructs it);
+	//! this is the workflow that replaced it, driven through the rack's button and captured as a picture.
+	void theNativeFormatIsReadWholeInTheRealPicker()
+	{
+		MixerChannel* channel = Engine::mixer()->mixerChannel(Engine::mixer()->createChannel());
+		EffectRackView rack(&channel->m_fxChain);
+		rack.show();
+		QPushButton* add = addButton(&rack);
+		QVERIFY(add != nullptr);
+
+		QString shotDir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (shotDir.isEmpty()) { shotDir = m_home.path(); }
+		else { QVERIFY(QDir().mkpath(shotDir)); }
+		const QString shot = shotDir + QStringLiteral("/effect-rack-picker-built-in.png");
+
+		PickerRead read;
+		onceModal([&read, &shot](QWidget* modal) { readFormatColumn(modal, read, shot); });
+		QTest::mouseClick(add, Qt::LeftButton);
+
+		QVERIFY2(read.formatColumn >= 0, "the picker the rack opens shows no Format column");
+		QVERIFY2(!read.allFormats.isEmpty(), "the picker lists no effect at all for this build");
+		// The native plug-ins carry the whole word, not an elided fragment of it.
+		QVERIFY2(read.allFormats.contains(DevicePicker::tr("Built-in")),
+			qPrintable(QStringLiteral("the Format column reads [%1]").arg(read.allFormats.join(QStringLiteral(", ")))));
+		// Typing what the column says narrows the list to exactly the native rows: the native filter, reached
+		// the way a person reaches it.
+		QCOMPARE(read.nativeFormats, read.allFormats.filter(DevicePicker::tr("Built-in")));
+		QVERIFY2(!read.nativeFormats.isEmpty(), "typing the native format narrowed the picker to nothing");
+		QCOMPARE(read.rowsForAnUnmatchedWord, 0);   // the search is what narrows the list
+		// The column is drawn at least as wide as the text it carries, so no cell can be cut off.
+		QVERIFY2(read.formatColumnWidth >= read.widestShownText,
+			qPrintable(QStringLiteral("the Format column is %1 px wide; its text needs %2 px")
+				.arg(read.formatColumnWidth).arg(read.widestShownText)));
+		QVERIFY2(read.captured, qPrintable(shot));
+		QVERIFY2(QFileInfo(shot).size() > 0, qPrintable(shot));
 	}
 
 	//! The track resolver (ControlDeviceSupport.cpp:resolveTrackTarget) answers a

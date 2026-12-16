@@ -92,10 +92,10 @@ void TimeDisplayWidget::updateTime()
 	{
 		case DisplayMode::MinutesSeconds:
 		{
-			int msec = s->getMilliseconds();
-			m_majorLCD.setValue(msec / 60000);
-			m_minorLCD.setValue((msec / 1000) % 60);
-			m_milliSecondsLCD.setValue(msec % 1000);
+			const qint64 msec = s->getMilliseconds();
+			m_majorLCD.setValue(static_cast<int>(msec / 60000));
+			m_minorLCD.setValue(static_cast<int>((msec / 1000) % 60));
+			m_milliSecondsLCD.setValue(static_cast<int>(msec % 1000));
 			break;
 		}
 		case DisplayMode::BarsTicks:

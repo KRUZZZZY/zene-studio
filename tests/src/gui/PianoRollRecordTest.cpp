@@ -54,6 +54,7 @@
 #include <QWheelEvent>
 
 #include "ControlRegistry.h"
+#include "ConfigManager.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
@@ -76,6 +77,7 @@ namespace
 constexpr int Pitch = 60;
 constexpr tick_t FirstPassStart = 0;
 constexpr tick_t SecondPassStart = 480;
+constexpr tick_t PunchOut = 960;
 
 //! Puts the record options back whatever way a case ends.
 struct RecordOptionsGuard
@@ -132,6 +134,68 @@ private slots:
 		Engine::getSong()->clearProject();
 		m_track = nullptr;
 		m_clip = nullptr;
+	}
+
+	void quantizedStartAtPunchOutStaysInsidePunch()
+	{
+		auto* config = ConfigManager::inst();
+		const QString old = config->value("midi", "autoquantize");
+		Q_EMIT config->valueChanged("midi", "autoquantize", "1");
+		RecordOptionsGuard guard;
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		m_clip->addNote(Note(TimePos(24), TimePos(PunchOut), Pitch + 1), false);
+		auto* instrument = dynamic_cast<InstrumentTrack*>(m_track);
+		auto* song = Engine::getSong();
+		auto& timeline = song->getTimeline(Song::PlayMode::MidiClip);
+		timeline.setPunchRange(SecondPassStart, PunchOut);
+		timeline.setPunchEnabled(true);
+		m_window->record();
+		Note held(TimePos(0), TimePos(0), Pitch);
+		song->setPlayPos(PunchOut - 1, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOn(held);
+		held.setLength(TimePos(48));
+		song->setPlayPos(PunchOut + 47, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOff(held);
+		Q_EMIT config->valueChanged("midi", "autoquantize", old);
+		timeline.clearPunch();
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 2);
+		for (const Note* note : m_clip->notes())
+		{
+			if (note->key() == Pitch)
+			{
+				QVERIFY(note->pos().getTicks() + note->length().getTicks() <= PunchOut);
+			}
+		}
+	}
+
+
+	//! Cluster 1563: quantization that rounds a start DOWN below punch-in must not widen Replace to before the
+	//! region either: the pre-pass note ending just before punch-in survives and the note keeps its start.
+	void quantizedStartBelowPunchInKeepsItsStart()
+	{
+		const QString old = ConfigManager::inst()->value("midi", "autoquantize");
+		Q_EMIT ConfigManager::inst()->valueChanged("midi", "autoquantize", "1");
+		RecordOptionsGuard guard;
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		const int beforeId = m_clip->addNote(Note(TimePos(12), TimePos(SecondPassStart - 10), Pitch), false)->id();
+		auto* song = Engine::getSong();
+		Timeline& timeline = song->getTimeline(Song::PlayMode::MidiClip);
+		timeline.setPunchRange(SecondPassStart + 3, PunchOut);
+		timeline.setPunchEnabled(true);
+		m_window->record();
+		Note held(TimePos(0), TimePos(0), Pitch);
+		song->setPlayPos(SecondPassStart + 3, Song::PlayMode::MidiClip);
+		Q_EMIT dynamic_cast<InstrumentTrack*>(m_track)->midiNoteOn(held);
+		held.setLength(TimePos(100));
+		song->setPlayPos(SecondPassStart + 103, Song::PlayMode::MidiClip);
+		Q_EMIT dynamic_cast<InstrumentTrack*>(m_track)->midiNoteOff(held);
+		Q_EMIT ConfigManager::inst()->valueChanged("midi", "autoquantize", old);
+		timeline.clearPunch();
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 2);
+		for (const Note* note : m_clip->notes())
+		{
+			if (note->id() != beforeId) { QCOMPARE(static_cast<int>(note->pos()), static_cast<int>(SecondPassStart + 3)); }
+		}
 	}
 
 	void aStopDuringAHeldNoteLeavesNoStartForTheNextPass()
@@ -342,6 +406,43 @@ private slots:
 		QCOMPARE(static_cast<int>(m_clip->notes().front()->length()), 144);
 	}
 
+	//! Cluster 1563: a note started inside the punch region and released after punch-out ends at
+	//! punch-out. Gating on the note-on alone recorded the whole held length.
+	void aNoteHeldPastPunchOutIsClippedToPunchOut()
+	{
+		holdPastPunchOut();
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 1);
+		QCOMPARE(static_cast<int>(m_clip->notes().front()->pos()), PunchOut - 96);
+		QCOMPARE(static_cast<int>(m_clip->notes().front()->length()), 96);
+		saveProofScreenshot();
+	}
+
+	//! Cluster 1563: in Replace mode the clipped interval is all a recorded note replaces - a
+	//! pre-pass note that lies wholly after punch-out survives, one inside the region is erased.
+	void replaceOnlyErasesPrePassNotesInsideThePunchRegion()
+	{
+		RecordOptionsGuard guard;
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		const Note* inside = m_clip->addNote(Note(TimePos(24), TimePos(PunchOut - 60), Pitch + 1), false);
+		const Note* beyond = m_clip->addNote(Note(TimePos(50), TimePos(PunchOut + 100), Pitch + 2), false);
+		const int insideId = inside->id();
+		const int beyondId = beyond->id();
+
+		holdPastPunchOut();
+
+		bool insideSurvived = false;
+		bool beyondSurvived = false;
+		for (const Note* note : m_clip->notes())
+		{
+			insideSurvived = insideSurvived || note->id() == insideId;
+			beyondSurvived = beyondSurvived || note->id() == beyondId;
+		}
+		QVERIFY(!insideSurvived);
+		QVERIFY(beyondSurvived);
+		QCOMPARE(static_cast<int>(m_clip->notes().size()), 2);
+	}
+
+
 	//! A wheel edit of the note volume is one journal step: Undo puts the volume back instead
 	//! of leaving the wheel change (and unwinding an older checkpoint).
 	void aWheelEditIsOneJournalStepAndUndoRestoresTheVolume()
@@ -408,6 +509,39 @@ private slots:
 	}
 
 private:
+	//! Proof capture, off by default: ZENE_PROOF_SCREENSHOT=<absolute .png> writes the active window (this roll).
+	void saveProofScreenshot()
+	{
+		const QString shot = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT");
+		if (shot.isEmpty()) { return; }
+		m_window->activateWindow();
+		QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
+		const ControlResult saved = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+	}
+
+	//! Arms [SecondPassStart, PunchOut), starts a note 96 ticks before punch-out and releases it 192 ticks after.
+	void holdPastPunchOut()
+	{
+		auto* instrument = dynamic_cast<InstrumentTrack*>(m_track);
+		auto* song = Engine::getSong();
+		Timeline& timeline = song->getTimeline(Song::PlayMode::MidiClip);
+		timeline.setPunchRange(SecondPassStart, PunchOut);
+		timeline.setPunchEnabled(true);
+
+		m_window->record();
+		QVERIFY(m_window->isRecording());
+		QVERIFY(song->isPlaying());
+
+		Note held(TimePos(0), TimePos(0), Pitch);
+		song->setPlayPos(PunchOut - 96, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOn(held);
+		held.setLength(TimePos(288));
+		song->setPlayPos(PunchOut + 192, Song::PlayMode::MidiClip);
+		Q_EMIT instrument->midiNoteOff(held);
+	}
+
 	QTemporaryDir m_home;
 	Track* m_track = nullptr;
 	MidiClip* m_clip = nullptr;

@@ -129,10 +129,32 @@ public:
 	/**
 	 * Adds an empty parallel chain, re-wires the rack and returns its index.
 	 * The caller fills it with effects through the existing EffectChain API.
+	 *
+	 * @param token the identity the new chain takes, or 0 to mint a fresh one
+	 *        (@see chainToken). Only a re-creation passes one: the recorded
+	 *        undo of a chain removal puts the chain back under the identity it
+	 *        had, so a step that created that chain still names it.
 	 */
-	auto addChain() -> int;
+	auto addChain(quint64 token = 0) -> int;
 	//! Drops parallel chain @a index (which must be >= 1) and re-wires
 	auto removeChain(int index) -> bool;
+
+	/**
+	 * The identity of chain @a index - 0 for chain 0 and for any index that
+	 * names no parallel chain.
+	 *
+	 * An INDEX is not an identity: addChain() appends and removeChain() closes
+	 * the gap, so removing a chain below another one moves it. A recorded step
+	 * that has to take back ONE chain - rack.add_chain's undo removes the chain
+	 * that call created, not whichever chain is last (cluster new-p21-53) -
+	 * records this token and finds the chain again with chainWithToken().
+	 * Tokens are minted in order and are never reused while the rack lives, so
+	 * a token whose chain is gone names no chain rather than another one. They
+	 * are not persisted: a loaded project mints fresh ones.
+	 */
+	auto chainToken(int index) const -> quint64;
+	//! The index of the chain @a token names, or -1 when this rack has no such chain
+	auto chainWithToken(quint64 token) const -> int;
 
 	/**
 	 * Selects the chain the channel's signal is routed to, or Parallel to
@@ -217,6 +239,10 @@ private:
 	EffectChain* m_baseChain = nullptr;
 	//! Chains 1..n; chain 0 is m_baseChain
 	std::vector<std::unique_ptr<EffectChain>> m_parallelChains;
+	//! One identity per parallel chain, index-aligned with m_parallelChains (@see chainToken)
+	std::vector<quint64> m_chainTokens;
+	//! Mints chainToken()s and is never reset, so a minted token is never reused
+	quint64 m_nextChainToken = 1;
 	//! A rack from an unsupported format version, retained for a lossless save
 	QDomElement m_unsupportedSettings;
 

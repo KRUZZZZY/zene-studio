@@ -114,18 +114,65 @@ ControlResult run(const QString& id, const QJsonObject& args = QJsonObject{})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-//! Load the first effect this host can load onto @a target; its fx-<n>, or empty.
-QString loadAnEffect(const QString& target)
+//! Load the first effect this host can load onto @a target (parallel chain @a chain of a channel's rack);
+//! its fx-<n>, or empty.
+QString loadAnEffect(const QString& target, int chain = 0)
 {
 	for (const QJsonValue& device : run(QStringLiteral("plugin.list"), {{QStringLiteral("kind"), QStringLiteral("effect")},
 		{QStringLiteral("loadable_only"), true}}).result.value(QStringLiteral("devices")).toArray())
 	{
-		const ControlResult loaded = run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), target},
-			{QStringLiteral("device"), device.toObject().value(QStringLiteral("id")).toString()}});
+		QJsonObject args{{QStringLiteral("target"), target},
+			{QStringLiteral("device"), device.toObject().value(QStringLiteral("id")).toString()}};
+		if (chain > 0) { args.insert(QStringLiteral("chain"), chain); }
+		const ControlResult loaded = run(QStringLiteral("plugin.load"), args);
 		if (loaded.ok) { return loaded.result.value(QStringLiteral("id")).toString(); }
 	}
 	return QString();
 }
+
+//! A modulator made over the command surface: its modulator-<n> id, or empty when refused.
+QString newModulator(const QString& name)
+{
+	return run(QStringLiteral("modulator.create"), {{QStringLiteral("name"), name}, {QStringLiteral("rate"), 2.0}})
+		.result.value(QStringLiteral("modulator")).toString();
+}
+
+//! modulator.get_state's entry for @a id, or an empty object.
+QJsonObject modulatorState(const QString& id)
+{
+	for (const QJsonValue& value : run(QStringLiteral("modulator.get_state")).result
+		.value(QStringLiteral("modulators")).toArray())
+	{
+		if (value.toObject().value(QStringLiteral("id")).toString() == id) { return value.toObject(); }
+	}
+	return {};
+}
+
+//! The tooltip @a card shows on its @a parameter line: what a hover there says.
+QString targetLineTip(const ModulatorCard& card, const QString& parameter)
+{
+	for (const QLabel* line : card.findChildren<QLabel*>())
+	{
+		if (line->text().contains(parameter) && !line->toolTip().isEmpty()) { return line->toolTip(); }
+	}
+	return {};
+}
+
+//! What a test made in the song: removes its modulators and its track when it goes out of scope, so a
+//! failing QVERIFY cannot leave them behind for the next case.
+struct ModulationTidy
+{
+	QStringList modulators;
+	Track* track = nullptr;
+	~ModulationTidy()
+	{
+		for (const QString& id : modulators)
+		{
+			run(QStringLiteral("modulator.remove"), {{QStringLiteral("modulator"), id}});
+		}
+		delete track;
+	}
+};
 
 QJsonArray cards(const DevicePanel& panel) { return panel.describe().value(QStringLiteral("cards")).toArray(); }
 
@@ -1215,6 +1262,8 @@ private slots:
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 1 : 2);
 		const QJsonObject card = cards(panel).first().toObject();
 		QCOMPARE(card.value(QStringLiteral("plugin")).toString(), first);
+		// new-p21-135: identity is the live device, not the renumbering fx-<n> id.
+		const QPointer<DeviceCard> removedCard = shownChildren<DeviceCard>(&panel).first();
 		QVERIFY(card.value(QStringLiteral("parameters")).toInt() > 0);
 		QVERIFY(card.value(QStringLiteral("parameters")).toInt() <= parameters.size());
 		QVERIFY(card.value(QStringLiteral("shown")).toInt() <= DeviceCard::MaxParameters);
@@ -1230,6 +1279,9 @@ private slots:
 
 		// Removed over the socket: its card goes with it at once - before the device is deleted - and (theme 12) only
 		// its card: the other device's card stays, the same widget, through the redraw.
+		// new-p21-135: the removed device is watched as a live object, not by its fx-<n> id
+		// (fx ids renumber after a removal, by design).
+		const QPointer<Effect> removedDevice = effect;
 		const QPointer<DeviceCard> other = second.isEmpty() ? nullptr : shownChildren<DeviceCard>(&panel).last();
 		QVERIFY(run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), first}}).ok);
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 0 : 1);
@@ -1237,9 +1289,194 @@ private slots:
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 0 : 1);
 		if (!second.isEmpty()) { QVERIFY(!other.isNull() && other->isVisibleTo(&panel)); }
+		QVERIFY2(removedCard.isNull() && removedDevice.isNull(),
+			"new-p21-135: the removed device's card and device are both gone before control.undo runs");
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCoreApplication::processEvents();
 		QCOMPARE(cards(panel).size(), second.isEmpty() ? 1 : 2);
+		// The device the chain holds again is the undo's re-instantiation: a live device in the
+		// chain, drawn by a card that is not the retired one. The freed device is never matched
+		// by address - the allocator may reuse it - it is matched by having been destroyed.
+		MixerChannel* rawChannel = Engine::mixer()->mixerChannel(index);
+		QVERIFY(rawChannel != nullptr);
+		const auto& restored = rawChannel->m_fxChain.effects();
+		QVERIFY(!restored.empty());
+		Effect* restoredDevice = restored.front();
+		QCOMPARE(control::effectIdOf(restoredDevice),
+			cards(panel).first().toObject().value(QStringLiteral("plugin")).toString());
+		QVERIFY2(removedCard.isNull(), "new-p21-135: the retired card came back for the re-created device");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*!
+	 * new-p21-135: a card retires synchronously when its device leaves the chain, and an undo
+	 * that re-instantiates the device gets a fresh card for the new device - never the old card
+	 * pointing at the freed effect. Holds the old card and the old device by QPointer/pointer
+	 * identity only; the freed device is compared as an address, never dereferenced.
+	 */
+	void undoRecreatingADeviceGetsAFreshCardNotTheOldOne()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		const QString plugin = loadAnEffect(channel);
+		QVERIFY2(!plugin.isEmpty(), "DevicePanelTest must load the amplifier module built for this test");
+
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+
+		QCOMPARE(cards(panel).size(), 1);
+		const QPointer<DeviceCard> oldCard = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(!oldCard.isNull());
+		Effect* oldEffect = oldCard->spec().effect;
+		QVERIFY(oldEffect != nullptr);
+		const QPointer<Effect> oldDevice = oldEffect;
+		const bool hadSecond = cards(panel).size() > 1;
+
+		QVERIFY(run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), plugin}}).ok);
+		QCOMPARE(cards(panel).size(), 0);  // gone at once, before the device is deleted
+		QCoreApplication::processEvents();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(oldCard.isNull(), "the card of the removed device was not retired and deleted");
+		// (If QPointer hardening made the card keep spec().effect instead of deleting it, this
+		// same liveness assertion would fail while the size check still passed - that is why the
+		// card's liveness, not only the row count, is the regression here.)
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // re-instantiates the device
+		QCoreApplication::processEvents();
+		QCOMPARE(cards(panel).size(), 1);
+		DeviceCard* newCard = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY2(static_cast<QObject*>(newCard) != static_cast<QObject*>(oldCard.data()),
+			"undo kept the old card for a device re-created at a new address");
+		Effect* redone = newCard->spec().effect;
+		// Identity is the live device, not the address: the re-instantiated device may sit at
+		// the freed device's address. What proves freshness is that the old device is gone
+		// (oldDevice null above) and the chain holds redone.
+		QVERIFY2(redone != nullptr,
+			"undo's fresh card points at no device");
+		const auto& devices = Engine::mixer()->mixerChannel(index)->m_fxChain.effects();
+		QVERIFY2(!devices.empty() && devices.front() == redone,
+			"the fresh card does not draw the device the chain now holds");
+		QVERIFY2(oldDevice.isNull(), "the old device is still alive: identity was never re-established");
+		// describe() dereferences the new card's device (enabled/processing) - the row is consistent.
+		// The fx-<n> id renumbers after a removal (by design); compare against the live chain.
+		QCOMPARE(cards(panel).first().toObject().value(QStringLiteral("plugin")).toString(),
+			control::effectIdOf(redone));
+		QVERIFY2(oldCard.isNull(), "the retired card came back for the re-created device");
+		Q_UNUSED(hadSecond);
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster new-p17-110: a target line's tooltip names the CHAIN it drives, not just the channel, the
+	//! effect index and the parameter. Two parallel chains can hold the same effect index and parameter
+	//! name (the collision RackMenu's unbindTargetText already names the chain for), and then the old tip
+	//! gave both destinations the same text.
+	void theModulatorCardNamesTheChainItDrives()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		const QString id = control::channelIdOf(channel);
+		QVERIFY2(!loadAnEffect(id).isEmpty(), "DevicePanelTest must load the amplifier module built for this test");
+		const ControlResult added = run(QStringLiteral("rack.add_chain"), {{QStringLiteral("channel"), id}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		const int parallel = added.result.value(QStringLiteral("chain")).toInt();
+		QCOMPARE(parallel, 1);
+		QVERIFY2(!loadAnEffect(id, parallel).isEmpty(), "the parallel chain needs the same effect");
+		const QList<AutomatableModel*> own = controlEffectParameters(channel->m_fxChain.effects().front());
+		const QList<AutomatableModel*> beside = controlEffectParameters(channel->m_rack.chain(parallel)->effects().front());
+		QVERIFY(!own.isEmpty() && !beside.isEmpty());
+		const QString parameter = own.front()->displayName();
+		QCOMPARE(beside.front()->displayName(), parameter);  // the collision the finding describes
+		const QString first = newModulator(QStringLiteral("own chain"));
+		const QString second = newModulator(QStringLiteral("parallel chain"));
+		QVERIFY2(!first.isEmpty() && !second.isEmpty(), "modulator.create was refused");
+		ModulationTidy tidy;
+		tidy.modulators << first << second;
+		QVERIFY(run(QStringLiteral("modulator.target_set"), {{QStringLiteral("modulator"), first},
+			{QStringLiteral("channel"), id}, {QStringLiteral("chain"), 0}, {QStringLiteral("effect"), 0},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("depth"), 0.25}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"), {{QStringLiteral("modulator"), second},
+			{QStringLiteral("channel"), id}, {QStringLiteral("chain"), parallel}, {QStringLiteral("effect"), 0},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("depth"), 0.25}}).ok);
+
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(id);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<ModulatorCard*> cards = shownChildren<ModulatorCard>(&panel);
+		QCOMPARE(cards.size(), 2);
+		QString ownTip;
+		QString besideTip;
+		for (const ModulatorCard* card : cards)
+		{
+			if (card->modulatorId() == first) { ownTip = targetLineTip(*card, parameter); }
+			if (card->modulatorId() == second) { besideTip = targetLineTip(*card, parameter); }
+		}
+		QVERIFY2(ownTip.contains(QStringLiteral("chain 0")), qPrintable(ownTip));
+		QVERIFY2(besideTip.contains(QStringLiteral("chain %1").arg(parallel)), qPrintable(besideTip));
+		QVERIFY2(ownTip != besideTip, "two destinations on different chains read the same");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! cluster new-p17-110: an instrument route addresses a parameter of the track's instrument, so its
+	//! channel/chain/effect fields are unused ("channel" is empty). The tooltip names the TRACK: made of a
+	//! channel that does not exist and an effect index, the old text named no destination at all. The card
+	//! must be reachable where a user sees it: the Devices panel draws it beside the instrument card
+	//! (addModulators matches rack routes only and cannot place a route that carries no channel).
+	void theModulatorCardNamesTheTrackItDrives()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		track->loadInstrument(QStringLiteral("tripleoscillator"));
+		QVERIFY2(track->instrument() != nullptr, "DevicePanelTest must load the triple oscillator module built for this test");
+		const QList<AutomatableModel*> parameters = controlInstrumentParameters(track->instrument());
+		QVERIFY(!parameters.isEmpty());
+		const QString parameter = parameters.front()->displayName();
+		const QString id = newModulator(QStringLiteral("instrument"));
+		QVERIFY2(!id.isEmpty(), "modulator.create was refused");
+		ModulationTidy tidy;
+		tidy.modulators << id;
+		tidy.track = track;
+		const ControlResult bound = run(QStringLiteral("modulator.instrument_target_set"), {{QStringLiteral("modulator"), id},
+			{QStringLiteral("target"), control::trackIdOf(track)}, {QStringLiteral("parameter"), parameter},
+			{QStringLiteral("depth"), 0.5}});
+		QVERIFY2(bound.ok, qPrintable(bound.errorMessage));
+		const QJsonObject state = modulatorState(id);
+		QVERIFY(!state.isEmpty());
+		QCOMPARE(state.value(QStringLiteral("targets")).toArray().first().toObject().value(QStringLiteral("track")).toString(),
+			control::trackIdOf(track));
+		ModulatorCard card(state);
+		const QString tip = targetLineTip(card, parameter);
+		QVERIFY2(tip.contains(control::trackIdOf(track)), qPrintable(tip));
+		QVERIFY2(tip.contains(parameter), qPrintable(tip));
+		QVERIFY2(!tip.startsWith(QLatin1Char(',')), qPrintable(tip));
+
+		// The same destination through the path a user takes: the selected track's Devices panel must draw
+		// the card, and its target line must name the track.
+		{
+			DevicePanel panel;
+			panel.resize(1200, 300);
+			panel.show();
+			ShellSelection::instance()->setTrack(track);
+			panel.rebuild();
+			QCoreApplication::processEvents();
+			QVERIFY2(panel.describe().value(QStringLiteral("modulators")).toArray().contains(id),
+				"the Devices panel reports no modulator for a track-only instrument route");
+			ModulatorCard* shown = nullptr;
+			for (ModulatorCard* candidate : shownChildren<ModulatorCard>(&panel))
+			{
+				if (candidate->modulatorId() == id) { shown = candidate; }
+			}
+			QVERIFY2(shown != nullptr, "the Devices panel draws no card for a track-only instrument route");
+			const QString shownTip = targetLineTip(*shown, parameter);
+			QVERIFY2(shownTip.contains(control::trackIdOf(track)), qPrintable(shownTip));
+			QVERIFY2(shownTip.contains(parameter), qPrintable(shownTip));
+		}
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
@@ -1335,6 +1572,17 @@ private slots:
 			QVERIFY2(!caption.contains(QChar(0x2026)), qPrintable(caption));  // elidedText's mark of a cut
 			QVERIFY2(names.contains(caption), qPrintable(caption));           // and it is the whole name
 		}
+		// A knob paints its label inside its own rectangle (Knob::drawLabel), so the whole name has to fit the
+		// knob: a width below the label's advance cuts the caption even when the string itself is whole.
+		for (Knob* knob : shown.first()->findChildren<Knob*>())
+		{
+			const int room = QFontMetrics(knob->font()).horizontalAdvance(knob->getLabel());
+			QVERIFY2(knob->width() >= room, qPrintable(QStringLiteral("%1: the knob is %2 px wide for a %3 px caption")
+				.arg(knob->getLabel()).arg(knob->width()).arg(room)));
+		}
+		// Every parameter the card drew contributes exactly one caption: none is skipped (a cut caption on a
+		// widget the collector does not know would hide the defect above).
+		QCOMPARE(static_cast<int>(captions.size()), shown.first()->shownParameters());
 		QVERIFY2(captionsWiderThanACell(captions) >= 2,
 			"no caption needs more room than a cell: this is not the card the finding describes");
 		ShellSelection::instance()->setTrack(nullptr);
@@ -1557,6 +1805,90 @@ private slots:
 		QCoreApplication::processEvents();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY2(host != card, "the action menu is a child of the card: the card the menu removes takes the stack menu with it");
+		QVERIFY2(retired.isNull(), "the card of the removed device is still there");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*! BUG new-p21-130: the card's Actions button menu is a heap child of the button, unlike the card's
+	 *  right-click menu which is let go of before it runs - one of its own entries (Remove) retires the
+	 *  card, taking the button and the menu with it while the menu's own event loop still runs. */
+	void theActionsMenuIsNotTheButtonsChild()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		QVERIFY(!loadAnEffect(channel).isEmpty());
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		DeviceCard* card = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(card != nullptr);
+		auto* actions = card->findChild<QToolButton*>(QStringLiteral("deviceActions"));
+		QVERIFY(actions != nullptr && actions->menu() != nullptr);
+
+		bool opened = false;
+		QWidget* host = nullptr;
+		QTimer::singleShot(0, card, [&opened, &host] {
+			if (QMenu* menu = visibleMenu())
+			{
+				opened = true;
+				host = menu->parentWidget();
+				menu->close();
+			}
+		});
+		actions->showMenu();
+		QVERIFY2(opened, "the Actions button did not open its menu");
+		QVERIFY2(host != actions && host != card,
+			"the Actions menu is a child of its button/card: a card retired by the menu's own Remove entry takes the menu with it");
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*! BUG new-p21-130: choosing Remove in the card's own Actions menu retires the card while that
+	 *  menu's event loop still runs - the menu must survive the card (detached, as the right-click
+	 *  menu is), or the executing popup and its button are destroyed underneath it. */
+	void removingADeviceFromTheActionsMenuDoesNotDestroyTheMenu()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		QVERIFY(!loadAnEffect(channel).isEmpty());
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		DeviceCard* card = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(card != nullptr);
+		auto* actions = card->findChild<QToolButton*>(QStringLiteral("deviceActions"));
+		QVERIFY(actions != nullptr && actions->menu() != nullptr);
+		const QPointer<DeviceCard> retired = card;
+
+		bool chosen = false;
+		QWidget* host = nullptr;
+		// Evidence shot (inert unless ZENE_UI_SHOT_DIR is set, as in InstrumentSetupUiTest): the open
+		// Actions menu itself, grabbed while it executes, before Remove is chosen from it.
+		const QString shotDir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
+		QTimer::singleShot(0, card, [&chosen, &host, &shotDir] {
+			QMenu* menu = visibleMenu();
+			if (menu == nullptr) { return; }
+			host = menu->parentWidget();
+			if (!shotDir.isEmpty()) { menu->grab().save(shotDir + QStringLiteral("/device-actions-menu.png")); }
+			if (QAction* remove = menuAction(menu, {QStringLiteral("Remove")}))
+			{
+				chosen = true;
+				remove->trigger();
+			}
+			menu->close();
+		});
+		actions->showMenu();
+		QCoreApplication::processEvents();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		if (!shotDir.isEmpty()) { panel.grab().save(shotDir + QStringLiteral("/device-panel-after-remove.png")); }
+		QVERIFY2(chosen, "the Actions menu offered no Remove entry");
+		QVERIFY2(host != actions && host != card,
+			"the Actions menu is a child of its button/card: the card the menu removes takes the executing menu with it");
 		QVERIFY2(retired.isNull(), "the card of the removed device is still there");
 		ShellSelection::instance()->setTrack(nullptr);
 	}

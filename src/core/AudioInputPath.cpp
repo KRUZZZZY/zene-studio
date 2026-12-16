@@ -184,6 +184,12 @@ AudioInputPath::Live AudioInputPath::live()
 	{
 		copy.open = false;
 		copy.channels = 0;
+		// Cluster new-p17-219-port: a closed or failed capture keeps no trace of the
+		// device it had - the granted rate, format and bus pair go with the channels.
+		copy.rate = 0;
+		copy.left = 0;
+		copy.right = 1;
+		copy.sampleFormat.clear();
 		copy.reason = QStringLiteral("the capture device failed (error %1); no frames are arriving")
 			.arg(failure);
 	}
@@ -227,6 +233,11 @@ void AudioInputPath::publishUnavailable(const QString& device, const QString& re
 	shared.live.reason = reason;
 	shared.live.channels = 0;
 	shared.live.rate = 0;
+	// Cluster new-p17-219-port: the refused device's format and bus pair are no more
+	// current than its rate, above; the stereo bus default stands in their place.
+	shared.live.left = 0;
+	shared.live.right = 1;
+	shared.live.sampleFormat.clear();
 	shared.captureFailure.store(0, std::memory_order_release);
 }
 
@@ -238,6 +249,12 @@ void AudioInputPath::publishClosed(const QString& reason)
 	shared.live.open = false;
 	shared.live.reason = reason;
 	shared.live.channels = 0;
+	// Cluster new-p17-219-port: a closed capture keeps no trace of the device it had;
+	// record.input_get_state must not report its rate, format or bus pair as current.
+	shared.live.rate = 0;
+	shared.live.left = 0;
+	shared.live.right = 1;
+	shared.live.sampleFormat.clear();
 	shared.captureFailure.store(0, std::memory_order_release);
 }
 

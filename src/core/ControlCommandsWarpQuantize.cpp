@@ -54,10 +54,12 @@ namespace
 //! The grid is the SONG's - the steps the arranger draws, multiples of `grid` from tick 0 - because a
 //! marker's audio sounds at `origin + offsetTicks`; the offset written is that grid step expressed
 //! from the clip's origin.
+//! When there are more quantised markers than the engine holds, they are chosen evenly across the
+//! whole clip (first and last included) rather than stopping at the first ones, so the tail is
+//! quantised too; the caller reports the transients that became no marker.
 int quantisedMarkers(const SampleClip& clip, const std::vector<f_cnt_t>& transients, int grid, double strength, MarkerArray* markers)
 {
 	const tick_t origin = clip.startPosition().getTicks() + clip.startTimeOffset().getTicks();
-	int count = 0;
 	// "Has a marker been emitted yet", NOT a tick value: a marker offset may
 	// legitimately be negative (the engine's rule is strictly increasing, not
 	// non-negative), and a -1 sentinel dropped every transient that lands at or
@@ -76,9 +78,10 @@ int quantisedMarkers(const SampleClip& clip, const std::vector<f_cnt_t>& transie
 	ordered.reserve(transients.size());
 	for (const f_cnt_t frame : transients) { ordered.emplace_back(clip.playFrameFor(frame), frame); }
 	std::sort(ordered.begin(), ordered.end());
+	std::vector<WarpMarker> all;
+	all.reserve(transients.size());
 	for (const auto& [playFrame, frame] : ordered)
 	{
-		if (count >= WarpMarkers::MaxMarkers) { break; }
 		// The grid is the SONG's: a marker sounds at `origin + offsetTicks`, so
 		// the tick that has to land on a step is the absolute timeline tick.
 		// Rounding the clip-relative tick gave the clip a grid of its own - a
@@ -89,11 +92,27 @@ int quantisedMarkers(const SampleClip& clip, const std::vector<f_cnt_t>& transie
 		const tick_t target = static_cast<tick_t>(std::lround(static_cast<double>(at) / grid)) * grid - origin;
 		const tick_t moved = now + static_cast<tick_t>(std::lround((target - now) * strength));
 		if (emitted && moved <= last) { continue; }
-		(*markers)[static_cast<std::size_t>(count++)] = WarpMarker{playFrame, moved};
+		all.push_back(WarpMarker{playFrame, moved});
 		last = moved;
 		emitted = true;
 	}
-	return count;
+	if (all.size() <= static_cast<std::size_t>(WarpMarkers::MaxMarkers))
+	{
+		for (std::size_t i = 0; i < all.size(); ++i) { (*markers)[i] = all[i]; }
+		return static_cast<int>(all.size());
+	}
+	// More markers than the engine holds: keep MaxMarkers of them, evenly
+	// spaced over the whole list (the first and the last included), so every
+	// part of the clip is quantised. The subset of a strictly increasing set
+	// is strictly increasing, and index i*(n-1)/(MaxMarkers-1) is strictly
+	// increasing because n-1 >= MaxMarkers here.
+	for (int i = 0; i < WarpMarkers::MaxMarkers; ++i)
+	{
+		const auto index = static_cast<std::size_t>(i) * (all.size() - 1)
+			/ static_cast<std::size_t>(WarpMarkers::MaxMarkers - 1);
+		(*markers)[static_cast<std::size_t>(i)] = all[index];
+	}
+	return WarpMarkers::MaxMarkers;
 }
 
 ControlResult quantizeAudio(const QJsonObject& args)
@@ -117,6 +136,11 @@ ControlResult quantizeAudio(const QJsonObject& args)
 	if (!applyMarkers(clip, markers, count, &error)) { return error; }
 	QJsonObject result = warpState(ref, *clip);
 	result.insert(QStringLiteral("transients"), static_cast<int>(transients.size()));
+	// Detected transients that became no marker: past the 128-marker capacity
+	// (the kept set is spread over the clip) or collapsed onto the previous
+	// marker's tick. Reported, never silent - `transients` alone forced a
+	// caller to guess the omission from marker_count.
+	result.insert(QStringLiteral("omitted_transients"), static_cast<int>(transients.size()) - count);
 	result.insert(QStringLiteral("__transaction"), warpInverse(before));
 	return ControlResult::success(result);
 }

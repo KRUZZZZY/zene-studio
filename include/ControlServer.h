@@ -222,8 +222,10 @@ private:
 	//! Create the next pipe instance and wait for a client.  The wait is on a
 	//! ConnectNamedPipe wait-handle and m_win32QuitEvent, never on a blocking
 	//! ConnectNamedPipe: that is what lets closeWin32() stop this loop without
-	//! closing a handle a thread is inside.
-	void win32AcceptLoop();
+	//! closing a handle a thread is inside.  \p pipeName is a by-value copy made
+	//! before the thread starts (cluster 4089): the loop never reads m_pipeName,
+	//! so closeWin32() clearing that member cannot race it.
+	void win32AcceptLoop(QString pipeName);
 	//! Serve ONE accepted connection to its end: read lines, dispatch each
 	//! complete one on the server's thread (win32Dispatch) and write its reply
 	//! back. Owns its pipe handle. The acceptor marks its worker complete after

@@ -342,6 +342,147 @@ void RackMacrosTest::aProjectLoadedMacroIsValidated() {
 	QCOMPARE(goodWrites[0].written, 50.0f);
 	QCOMPARE(gain->value(), 50.0f);
 }
+namespace {
+
+/*! The <rack> document @a targetAttributes produces: ONE macro (value 1.0) with
+ *  ONE target. @a targetAttributes is the target's raw attribute text, so a case
+ *  states exactly what a project file says - including a value no writer in this
+ *  codebase would produce. The parameter is always the fixture's real "Gain", so
+ *  the only thing a case can be wrong about is a NUMBER. nullptr when the
+ *  document does not parse (a broken case, not a broken loader). */
+std::unique_ptr<RackMacros> macrosLoadedWithTarget(const QString& targetAttributes)
+{
+	const QString xml = QStringLiteral(
+		"<rack><macro name=\"Loaded\" value=\"1\"><target %1 parameter=\"Gain\"/></macro></rack>")
+		.arg(targetAttributes);
+	QDomDocument doc;
+	if (!doc.setContent(xml)) { return nullptr; }
+	auto macros = std::make_unique<RackMacros>();
+	macros->loadSettings(doc.documentElement());
+	return macros;
+}
+
+//! How many targets that document loads - the one number every malformed
+//! attribute case is about. -1 when the document or the macro itself is not
+//! there, i.e. when the CASE is broken rather than the loader.
+int loadedTargetCount(const QString& targetAttributes)
+{
+	const std::unique_ptr<RackMacros> macros = macrosLoadedWithTarget(targetAttributes);
+	if (macros == nullptr || macros->macroCount() != 1) { return -1; }
+	return static_cast<int>(macros->macro(0)->targets.size());
+}
+
+//! The 0..100 "Gain" of chain 0 - the channel's OWN effect chain (RackMacros.h:
+//! "0 is the channel's own chain"), which is the device an index that silently
+//! reads as zero drives.
+FloatModel* baseChainGainModel()
+{
+	EffectChain* const chain = rackUnderTest().baseChain();
+	if (chain == nullptr || chain->effects().empty()) { return nullptr; }
+	for (AutomatableModel* model : controlEffectParameters(chain->effects()[0]))
+	{
+		if (model->displayName() == QString::fromLatin1(kGainName))
+		{
+			return dynamic_cast<FloatModel*>(model);
+		}
+	}
+	return nullptr;
+}
+
+} // namespace
+
+void RackMacrosTest::aMalformedTargetNumberIsNotReadAsZero() {
+	FloatModel* const gain = gainModel();
+	FloatModel* const baseGain = baseChainGainModel();
+	QVERIFY2(gain != nullptr, "the driven chain's 0..100 parameter was not found");
+	QVERIFY2(baseGain != nullptr, "the channel's own chain has no 0..100 parameter");
+	// The fixture is shared: put both parameters back whatever happens.
+	const QScopeGuard restore([gain, baseGain]() {
+		gain->setValue(0.0f);
+		baseGain->setValue(0.0f);
+	});
+	gain->setValue(0.0f);
+	baseGain->setValue(0.0f);
+
+	// A chain that does not read as an index used to become 0 - the channel's
+	// OWN first device, a parameter this project never named - and the target
+	// was applied to it. It is dropped instead: no target, no write.
+	const std::unique_ptr<RackMacros> malformed =
+		macrosLoadedWithTarget(QStringLiteral("chain=\"bad\" effect=\"0\" low=\"0\" high=\"1\""));
+	QVERIFY(malformed != nullptr);
+	QCOMPARE(malformed->macroCount(), 1);
+	QCOMPARE(static_cast<int>(malformed->macro(0)->targets.size()), 0);
+	QCOMPARE(static_cast<int>(malformed->apply(0, rackUnderTest()).size()), 0);
+	QCOMPARE(baseGain->value(), 0.0f);
+	QCOMPARE(gain->value(), 0.0f);
+	printEvidence("malformed-chain-dropped",
+		QStringLiteral("chain=\"bad\": targets=0, applied=0, chain 0 Gain=%1")
+			.arg(static_cast<double>(baseGain->value())));
+
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"1\" effect=\"bad\"")), 0);
+	// An index that overflows an int is not an index either.
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"9999999999\" effect=\"0\"")), 0);
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"1\" effect=\"-9999999999\"")), 0);
+	// The window and the curve are the same kind of number: 0 is not a failure
+	// value there (high="bad" moved the top of the window to 0), so an
+	// unreadable one drops the target like an unreadable index does.
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"1\" effect=\"0\" low=\"bad\" high=\"1\"")), 0);
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"1\" effect=\"0\" low=\"0\" high=\"bad\"")), 0);
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"1\" effect=\"0\" curve=\"bad\"")), 0);
+
+	// A project inside the contract is untouched: a named chain and effect
+	// load, and drive exactly the parameter they name.
+	const std::unique_ptr<RackMacros> named =
+		macrosLoadedWithTarget(QStringLiteral("chain=\"1\" effect=\"0\" low=\"0\" high=\"1\""));
+	QVERIFY(named != nullptr);
+	QCOMPARE(static_cast<int>(named->macro(0)->targets.size()), 1);
+	QCOMPARE(named->macro(0)->targets.front().chain, kDrivenChain);
+	QCOMPARE(static_cast<int>(named->apply(0, rackUnderTest()).size()), 1);
+	QCOMPARE(gain->value(), kGainMaximum);
+	gain->setValue(0.0f);
+
+	// ABSENT is not malformed: chain and effect default to 0 (RackMacros.h), so
+	// a project that omits them still loads its target on the channel's own
+	// chain, exactly as it always did.
+	const std::unique_ptr<RackMacros> implicit =
+		macrosLoadedWithTarget(QStringLiteral("low=\"0\" high=\"1\""));
+	QVERIFY(implicit != nullptr);
+	QCOMPARE(static_cast<int>(implicit->macro(0)->targets.size()), 1);
+	QCOMPARE(implicit->macro(0)->targets.front().chain, 0);
+	QCOMPARE(static_cast<int>(implicit->apply(0, rackUnderTest()).size()), 1);
+	QCOMPARE(baseGain->value(), kGainMaximum);
+	baseGain->setValue(0.0f);
+
+	// A negative index was already refused by isValidMacroTarget: unchanged.
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"-1\" effect=\"0\"")), 0);
+	QCOMPARE(loadedTargetCount(QStringLiteral("chain=\"1\" effect=\"-1\"")), 0);
+
+	// Save and load are still loss-free for a target inside the contract.
+	RackMacros saved;
+	QCOMPARE(saved.addMacro(QStringLiteral("Round trip"), 0.25f), 0);
+	RackMacroTarget target = targetOf(kGainName, 0.25f, 0.75f);
+	target.curve = 0.5f;
+	QCOMPARE(saved.addTarget(0, target), 0);
+	QDomDocument savedDoc;
+	QDomElement savedRack = savedDoc.createElement(QStringLiteral("rack"));
+	savedDoc.appendChild(savedRack);
+	saved.saveSettings(savedDoc, savedRack);
+	RackMacros reloaded;
+	reloaded.loadSettings(savedRack);
+	QCOMPARE(reloaded.macroCount(), 1);
+	QCOMPARE(static_cast<int>(reloaded.macro(0)->targets.size()), 1);
+	const RackMacroTarget& back = reloaded.macro(0)->targets.front();
+	QCOMPARE(back.chain, kDrivenChain);
+	QCOMPARE(back.effect, 0);
+	QCOMPARE(back.parameter, QString::fromLatin1(kGainName));
+	QCOMPARE(back.low, 0.25f);
+	QCOMPARE(back.high, 0.75f);
+	QCOMPARE(back.curve, 0.5f);
+	printEvidence("malformed-target-roundtrip",
+		QStringLiteral("saved chain=%1 effect=%2 low=0.25 high=0.75 curve=0.5 loaded back unchanged")
+			.arg(back.chain)
+			.arg(back.effect));
+}
 void RackMacrosTest::configuringMacrosAndZonesLeavesTheAudioPathAllocatingNothing() {
 	Rack& rack = rackUnderTest();
 	RackZone zone;

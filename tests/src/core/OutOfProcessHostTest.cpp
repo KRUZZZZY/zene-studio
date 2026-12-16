@@ -59,6 +59,18 @@
 #include <QtTest>
 
 #include <memory>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+// Cluster new-p9-343: the regression below uses the same `#define private
+// public` seam other white-box tests use (e.g. AudioBusPlayHandleQueueTest)
+// only to *name* HostTracker's private lookup in an unevaluated trait; it
+// never calls it. Everything the header needs is included first.
+#define private public
+#include "OutOfProcessHosting.h"
+#undef private
 
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
@@ -68,7 +80,6 @@
 #include "Instrument.h"
 #include "InstrumentTrack.h"
 #include "OutOfProcessHostSupport.h"
-#include "OutOfProcessHosting.h"
 #include "Plugin.h"
 #include "Song.h"
 #include "Track.h"
@@ -76,6 +87,43 @@
 using namespace lmms;
 using namespace lmms::oop;
 using namespace ooptest;
+
+namespace
+{
+
+//! True only while a member named `find` exists and returns a pointer.
+//! cluster new-p9-343: `HostTracker::find` returned `ClientRecord*` into
+//! `m_records` without taking `m_mutex`; a nullary detection trait names
+//! that surface without calling it, so the test compiles whether the
+//! lookup is gone (substitution failure) or returns a copy by value.
+template <typename Tracker, typename = void>
+struct HasPointerReturningFind : std::false_type
+{
+};
+
+template <typename Tracker>
+struct HasPointerReturningFind<Tracker, std::void_t<decltype(
+	std::declval<Tracker&>().find(std::declval<const QString&>()))>>
+	: std::bool_constant<std::is_pointer_v<decltype(
+		std::declval<Tracker&>().find(std::declval<const QString&>()))>>
+{
+};
+
+//! One deterministic worker for the concurrency case below: fixed counts
+//! against a shared client (mutex-counted) and a thread-owned client,
+//! with a read of the shared record interleaved. No timing is asserted.
+void hammerHostTracker(const QString& shared, const QString& own, int count, qint64 pid)
+{
+	HostTracker& tracker = HostTracker::instance();
+	for (int i = 0; i < count; ++i)
+	{
+		tracker.noteStarted(shared, pid, QStringLiteral("concurrent"));
+		tracker.noteStarted(own, pid, QStringLiteral("concurrent"));
+		(void)tracker.record(shared);
+	}
+}
+
+} // namespace
 
 class OutOfProcessHostTest : public QObject
 {
@@ -246,6 +294,73 @@ private slots:
 		// A non-zero exit IS counted, with or without a crash status.
 		tracker.noteExited(client, 1, false, QStringLiteral("test"));
 		QCOMPARE(tracker.record(client).crashes, 1);
+	}
+
+	//! cluster new-p9-343: no lookup may hand out a pointer into the
+	//! tracker's hash. Every other `m_records` access in
+	//! OutOfProcessHosting.cpp runs under `m_mutex`; a `find` returning
+	//! `ClientRecord*` without it can be invalidated by the next insert
+	//! (a QHash rehash moves the storage), so the only sanctioned read
+	//! is the by-value copy `record()` already returns under the mutex.
+	void hostTrackerExposesNoPointerIntoTheHash()
+	{
+		QVERIFY2(!HasPointerReturningFind<HostTracker>::value,
+			"HostTracker::find returns a pointer into m_records (unlocked, "
+			"invalidatable by an insert); reads must return a copy under the mutex");
+		using RecordReturn = decltype(std::declval<const HostTracker&>().record(
+			std::declval<const QString&>()));
+		QVERIFY2((std::is_same_v<RecordReturn, ClientRecord>),
+			"HostTracker::record must keep returning ClientRecord by value");
+		QCOMPARE(HostTracker::instance().record(QStringLiteral("new-p9-343-unknown")).starts, 0);
+	}
+
+	//! The by-value read is a snapshot: inserts that grow the hash and a
+	//! later mutation of the same client never reach into a copy a caller
+	//! already holds.
+	void recordReturnsAnIndependentCopy()
+	{
+		HostTracker& tracker = HostTracker::instance();
+		const QString client = QStringLiteral("OutOfProcessHostTest-snapshot");
+		tracker.noteStarted(client, 111, QStringLiteral("test"));
+		const ClientRecord snapshot = tracker.record(client);
+
+		tracker.noteStarted(client, 222, QStringLiteral("test"));
+		for (int i = 0; i < 128; ++i)
+		{
+			tracker.noteStarted(QStringLiteral("OutOfProcessHostTest-snapshot-extra-%1").arg(i),
+				i, QStringLiteral("test"));
+		}
+
+		QCOMPARE(snapshot.starts, 1);
+		QCOMPARE(snapshot.lastPid, qint64(111));
+		QCOMPARE(tracker.record(client).starts, 2);
+		QCOMPARE(tracker.record(client).lastPid, qint64(222));
+	}
+
+	//! The public entry points the lookup was removed from stay exact
+	//! under real concurrency: four workers, a fixed iteration count,
+	//! joined before any assertion - no sleeps, clocks or timing bounds.
+	void concurrentNotesAreCountedExactly()
+	{
+		const QString shared = QStringLiteral("OutOfProcessHostTest-concurrent-shared");
+		constexpr int kThreads = 4;
+		constexpr int kPerThread = 100;
+		std::vector<std::thread> workers;
+		QVector<QString> ownClients;
+		for (int t = 0; t < kThreads; ++t)
+		{
+			ownClients.append(QStringLiteral("OutOfProcessHostTest-concurrent-own-%1").arg(t));
+			workers.emplace_back(hammerHostTracker, shared, ownClients.back(), kPerThread,
+				qint64(9000 + t));
+		}
+		for (std::thread& worker : workers) { worker.join(); }
+
+		HostTracker& tracker = HostTracker::instance();
+		QCOMPARE(tracker.record(shared).starts, kThreads * kPerThread);
+		for (const QString& own : ownClients)
+		{
+			QCOMPARE(tracker.record(own).starts, kPerThread);
+		}
 	}
 
 	// ------------------------------------------------------------- 4. surface

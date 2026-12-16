@@ -45,13 +45,17 @@
 #include <vector>
 
 #include <QAbstractSlider>
+#include <QAccessible>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QFontMetrics>
 #include <QMenu>
 #include <QRegularExpression>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QImage>
 #include <QPainter>
+#include <QPixmap>
 #include <QScrollBar>
 #include <QStyleHints>
 #include <QTimer>
@@ -199,6 +203,46 @@ void deliverQueuedRepaints(QWidget* widget)
 	QCoreApplication::sendPostedEvents(widget->window(), QEvent::UpdateRequest);
 }
 
+/*! Cluster new-p17-214's proof picture, only when GUI_P17_214_PROOF_PNG names a file: the lanes as this widget paints
+ *  them, and beneath them the strings QAccessible hands a screen reader for that same live widget - its name and its
+ *  description, which is the behaviour the cluster is about. A screenshot cannot otherwise show text nobody paints. */
+void saveRulerLanesProofPicture(ArrangerRulerLanes* lanes)
+{
+	const QString path = qEnvironmentVariable("GUI_P17_214_PROOF_PNG");
+	if (path.isEmpty()) { return; }
+	QAccessibleInterface* face = QAccessible::queryAccessibleInterface(lanes);
+	if (face == nullptr) { return; }
+	const QString description = face->text(QAccessible::Description);
+	const QPixmap painted = lanes->grab();
+	QFont heading(QStringLiteral("Sans Serif"));
+	heading.setPointSize(10);
+	heading.setBold(true);
+	QFont body(heading);
+	body.setBold(false);
+	const QFontMetrics headingMetrics(heading);
+	const QFontMetrics bodyMetrics(body);
+	const int margin = 12;
+	const int width = painted.width() < 900 ? 900 : painted.width();
+	const QRect descriptionRect = bodyMetrics.boundingRect(QRect(margin, 0, width - 2 * margin, 4000), Qt::TextWordWrap, description);
+	const int line = bodyMetrics.height();
+	QPixmap picture(width, painted.height() + 3 * margin + headingMetrics.height() + descriptionRect.height() + 2 * line);
+	picture.fill(Qt::white);
+	QPainter p(&picture);
+	p.drawPixmap(0, 0, painted);
+	int y = painted.height() + margin;
+	p.setFont(heading);
+	p.setPen(Qt::black);
+	p.drawText(QRect(margin, y, width - 2 * margin, headingMetrics.height()), Qt::AlignLeft,
+		QStringLiteral("QAccessible for the ruler lanes above, read live from this widget (what a screen reader is handed):"));
+	y += headingMetrics.height();
+	p.setFont(body);
+	p.drawText(QRect(margin, y, width - 2 * margin, descriptionRect.height()), Qt::TextWordWrap, description);
+	y += descriptionRect.height();
+	p.drawText(QRect(margin, y, width - 2 * margin, line), Qt::AlignLeft,
+		QStringLiteral("Name: %1").arg(face->text(QAccessible::Name)));
+	QVERIFY2(picture.save(path, "PNG"), qPrintable(path));
+}
+
 } // namespace
 
 class TestTrackLabel final : public TrackLabelButton
@@ -272,6 +316,11 @@ private slots:
 	//! chord, follows a chord set and an undo without a signal, and a click on a chord seeks there.
 	void theChordTrackIsDrawnInItsLane();
 
+	//! Cluster new-p17-214: the lanes' accessible description named sections, markers and tempo only, so a
+	//! screen reader user with the chord lane on screen was told nothing about the lane or its click. It names
+	//! the chords and what a click on one does, and a click really moves the play position there.
+	void theChordLaneIsInTheAccessibleDescription();
+
 	//! Hiding every lane keeps the ruler on screen as a strip: its context menu is the only in-UI way to show a lane
 	//! again, and a hidden ruler takes no right-click.
 	void aRulerWithEveryLaneHiddenKeepsItsContextMenuReachable();
@@ -291,6 +340,11 @@ private slots:
 
 	void aZeroLengthMidiClipWithNotesPreviewsWithoutDividingByItsLength();
 
+	//! new-p10-312: in a pattern millions of bars long, the note position plus
+	//! the wrapped pattern offset passed INT_MAX; the old int sum wrapped
+	//! negative and the note was drawn off-screen instead of at its place.
+	void aHugePatternNotePositionStillPreviewsItsNote();
+
 	void theDragPreviewShowsWhatTheDropWillDo();
 
 	void theDragPreviewDoesNotWrapAnEndNearTheTickLimit();
@@ -299,6 +353,11 @@ private slots:
 
 	//! Hidden rows keep QWidget height, but must not claim hit-test space in the arranger.
 	void hiddenTrackRowsDoNotClaimHitTestSpace();
+
+	//! new-p9-9: the clip context menu runs a nested event loop (exec); deleting its view
+	//! from inside that loop (a project load) must end the menu instead of deleting the
+	//! stack menu out from under exec().
+	void aClipContextMenuSurvivesItsViewBeingDeleted();
 
 	//! One Delete gesture over a selection is one undo step, even though each clip removal journals its track.
 	void deletingAClipSelectionCreatesOneUndoStep();
@@ -349,6 +408,10 @@ private slots:
 	void theLanesMenuChoosesGapOrRipple();
 
 	void theLandmarksAreFoundAndNamed();
+
+	//! Cluster new-p9-560: a marker within a bar of the tick limit and no later marker spans up to the largest
+	//! representable tick, not to a wrapped end before its start - which made the navigator's zoom a silent no-op.
+	void aMarkerNearTheTickLimitKeepsARepresentableSpan();
 
 	//! Wave 3: the navigator keeps a readable size from the design tokens, rings its keyboard focus, and is a
 	//! slider - the arranger's start - that follows the arranger and that a screen reader can set.
@@ -440,6 +503,41 @@ private:
 	SongEditor* m_editor = nullptr;
 	Track* m_track = nullptr;
 };
+
+void ArrangerTimelineTest::aClipContextMenuSurvivesItsViewBeingDeleted()
+{
+	Clip* clip = clipAt(m_track, 0, Bar);
+	QCoreApplication::processEvents();
+	ClipView* view = viewOf(clip);
+	QVERIFY(view != nullptr);
+	QPointer<ClipView> guard(view);
+	bool menuFound = false;
+	bool menuParentedToView = true;
+	QTimer::singleShot(0, view, [view, &menuFound, &menuParentedToView] {
+		QMenu* menu = nullptr;
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<QMenu*>(widget);
+			if (candidate != nullptr && candidate->isVisible()) { menu = candidate; break; }
+		}
+		if (menu == nullptr) { return; }
+		menuFound = true;
+		menuParentedToView = (menu->parentWidget() == view);
+		if (qEnvironmentVariableIsSet("NEW_P9_9_PROOF_PNG"))
+		{
+			menu->grab().save(qEnvironmentVariable("NEW_P9_9_PROOF_PNG"));
+		}
+		view->getTrackView()->getTrackContentWidget()->removeClipView(view);
+		delete view;
+	});
+	const QPoint at = view->rect().center();
+	QContextMenuEvent event(QContextMenuEvent::Mouse, at, view->mapToGlobal(at));
+	QCoreApplication::sendEvent(view, &event);
+	QVERIFY2(menuFound, "the clip context menu never opened");
+	QVERIFY2(!menuParentedToView, "the open menu was a child of the view, so deleting the view deletes the menu");
+	QVERIFY2(guard.isNull(), "the view was not deleted while its menu was open");
+	QVERIFY(viewOf(clip) == nullptr);
+}
 
 #include "ArrangerTimelineTestParts1.h"
 #include "ArrangerTimelineTestParts2.h"

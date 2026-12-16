@@ -301,15 +301,16 @@ void registerTrackSetFolder(ControlRegistry& registry)
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("set_folder");
 	cmd.description = QStringLiteral("Put a track into a folder, or take it out of one with an "
-		"empty 'folder' (the container root). The folder relation is an attribute on the child's "
-		"own <track> element and the child keeps its row in the flat track list, so this changes "
-		"membership only. A folder is a track of type folder (track.add type=folder); a target "
-		"that is not one is refused, typed, and a relation that would close a cycle is refused "
-		"too.");
+		"empty 'folder' (the container root). 'folder' is required: omitting it is refused rather "
+		"than silently moving the track to the root. The folder relation is an attribute on the "
+		"child's own <track> element and the child keeps its row in the flat track list, so this "
+		"changes membership only. A folder is a track of type folder (track.add type=folder); a "
+		"target that is not one is refused, typed, and a relation that would close a cycle is "
+		"refused too.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("folder"), control::stringProperty()},
-	}, {QStringLiteral("track")});
+	}, {QStringLiteral("track"), QStringLiteral("folder")});
 	cmd.resultSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("index"), control::integerProperty(0, MaxSongLength)},

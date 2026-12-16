@@ -29,6 +29,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -40,6 +41,7 @@
 #include "AudioWorkerWake.h"
 #include "MidiHandoffQueue.h"
 #include "MidiWinMMOutRouting.h"
+#include "MidiWinMMShortMessage.h"
 
 namespace lmms
 {
@@ -67,6 +69,9 @@ public:
  *  Queue-full behaviour: a command that cannot be queued is dropped and counted in
  *  \c overflowCount(); submission never blocks and the remaining destinations of the same
  *  event are still attempted. Commands leave in push order, so per-device order is preserved.
+ *  A word with no WinMM short-message form - the SysEx delimiters, see
+ *  winmmHasShortMessageForm() - is refused the same way and counted in \c overflowCount() too
+ *  (cluster new-p15-126), so the driver is never handed a truncated 0xF0 start.
  *
  *  Teardown: \c clearDevices() first refuses new submissions, waits for an in-flight submit to
  *  finish enqueueing, then advances a generation. Queued commands from the old generation are
@@ -118,12 +123,15 @@ public:
 	void setDevices( DeviceList devices )
 	{
 		m_devices = std::move( devices );
+		dropSubscriptionsOfAbsentDevices();
 		publishRoutes();
 		m_accepting.store( true, std::memory_order_seq_cst );
 	}
 
-	//! Publisher: coordinates queued and in-flight sends, then empties all output state.
+	//! Publisher: coordinates queued and in-flight sends, then empties the open-device list.
 	//! Returns only when no sink call from before the call can still be running.
+	//! Subscriptions are keyed by device name and are the ports' selections, so they are kept:
+	//! the next setDevices() routes those whose device is back and drops the rest (new-p14-180).
 	void clearDevices()
 	{
 		m_accepting.store( false, std::memory_order_seq_cst );
@@ -131,7 +139,6 @@ public:
 		m_generation.fetch_add( 1, std::memory_order_seq_cst );
 		waitForWorkerToFinish();
 		m_devices.clear();
-		m_subscriptions.clear();
 		publishRoutes();
 	}
 
@@ -168,6 +175,16 @@ public:
 	//! Audio thread: resolve @a port against the published routing and queue every destination.
 	void processOutEvent( const MidiPort* port, std::uint32_t message ) noexcept
 	{
+		// Cluster new-p15-126: a word WinMM has no short message for (the SysEx delimiters) is
+		// refused before any queue work and counted in overflowCount(), instead of reaching
+		// midiOutShortMsg() as a truncated 0xF0 start. One relaxed add: nothing here allocates,
+		// frees, locks, waits or logs.
+		if( !winmmHasShortMessageForm( message ) )
+		{
+			m_overflow.fetch_add( 1, std::memory_order_relaxed );
+			return;
+		}
+
 		m_submitInFlight.fetch_add( 1, std::memory_order_seq_cst );
 		if( !m_accepting.load( std::memory_order_seq_cst ) )
 		{
@@ -196,6 +213,8 @@ public:
 		}
 	}
 
+	//! Commands this output refused: a full queue, or a word with no WinMM short-message form
+	//! (winmmHasShortMessageForm(), cluster new-p15-126).
 	std::uint64_t overflowCount() const noexcept
 	{
 		return m_overflow.load( std::memory_order_relaxed );
@@ -225,6 +244,25 @@ private:
 	void publishRoutes()
 	{
 		m_routing.publish( MidiWinMMOutRouting::buildRoutes( m_devices, m_subscriptions ) );
+	}
+
+	//! Cluster new-p14-180: a device that left the list loses its subscriptions, as the port
+	//! drops its selection; a returning device is re-subscribed by the client's reconnect memory.
+	void dropSubscriptionsOfAbsentDevices()
+	{
+		for( SubscriptionMap::Iterator it = m_subscriptions.begin(); it != m_subscriptions.end(); )
+		{
+			it = hasDevice( it.key() ) ? std::next( it ) : m_subscriptions.erase( it );
+		}
+	}
+
+	bool hasDevice( const QString& name ) const
+	{
+		for( const auto& device : m_devices )
+		{
+			if( device.first == name ) { return true; }
+		}
+		return false;
 	}
 
 	void requestWake() noexcept

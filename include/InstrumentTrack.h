@@ -123,10 +123,7 @@ public:
 	/*! The live note handle playing \a key, or nullptr. Readback for the
 	 *  captured expression (and what a piano-roll expression editor would
 	 *  read while the note sounds). */
-	NotePlayHandle* playingNote( int key ) const
-	{
-		return ( key >= 0 && key < NumKeys ) ? m_notes[key] : nullptr;
-	}
+	NotePlayHandle* playingNote( int key ) const;
 
 	/*! Mark every NotePlayHandle this track is currently driving for a
 	 *  frequency recomputation (board card #712). The session-wide tuning
@@ -141,7 +138,10 @@ public:
 	{
 		for (int key = 0; key < NumKeys; ++key)
 		{
-			if (m_notes[key] != nullptr) { m_notes[key]->setFrequencyUpdate(); }
+			for (auto& channelNotes : m_notes)
+			{
+				if (channelNotes[key] != nullptr) { channelNotes[key]->setFrequencyUpdate(); }
+			}
 		}
 		for (NotePlayHandle* handle : m_processHandles)
 		{
@@ -217,9 +217,11 @@ public:
 	bool takePlays(const MidiClip* clip) const;
 	//! What play() applies to a fresh note play handle beyond the note itself: velocity jitter,
 	//! the slide source, the song-global offset (@a songOffset: the song position of the clip's own
-	//! time 0 for the pass playing) and the clip's transpose (InstrumentTrackNotes.cpp).
+	//! time 0 for the pass playing), the clip's transpose and chord follow at @a chordTick - the
+	//! song tick the note actually starts sounding at on this pass (the playhead for a chased or
+	//! clip-start note, its own onset otherwise; InstrumentTrackNotes.cpp).
 	void decorateNoteHandle(NotePlayHandle* handle, const MidiClip* clip, NoteVector::const_iterator note,
-		NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, uint32_t midiSeed) const;
+		NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, tick_t chordTick, uint32_t midiSeed) const;
 	//! 0.5.0 L07 (ED-130): the clip's controller lanes at @a tick (clip time), each sent to the
 	//! instrument when its value changed or the playback jumped (InstrumentTrackNotes.cpp).
 	void playClipControllers(const MidiClip* clip, tick_t tick, f_cnt_t offset);
@@ -458,13 +460,14 @@ private:
 	// render owner scope is entered, so this path may not wait for the engine's model lock, and it
 	// may not reach through a note pointer the render thread can retire).
 	bool trackMpeInputEvent( const MidiEvent& event );
-	//! 0.5.0 Q050-039: the release velocity an MPE note-off carried, converted to the note's own
-	//! volume scale (Note::releaseVelocityFromMidi), or -1 when the event carries none. Pure: it
+	//! 0.5.0 Q050-039: the release velocity a note-off carried (MPE or standard MIDI,
+	//! new-p16-87), converted to the note's own volume scale
+	//! (Note::releaseVelocityFromMidi), or -1 when the event carries none. Pure: it
 	//! touches no note. The caller stores it on the note it resolves under the engine guard
-	//! (processInEvent's MidiNoteOff branch).
-	int captureMpeReleaseVelocity( const MidiEvent& event );
+	//! (processInEvent's MidiNoteOff branch), gated on that note's channel matching.
+	int captureReleaseVelocity( const MidiEvent& event );
 	//! processInEvent's note-off: resolves the live note on the event's key under the engine guard,
-	//! stores the MPE release velocity on it, releases it and drops the track's reference.
+	//! stores the release velocity on it, releases it and drops the track's reference.
 	void releaseLiveNote( const MidiEvent& event, f_cnt_t offset );
 	//! Cluster 3192: publishes channel @a channel's current expression for the render thread - one
 	//! atomic store, any thread, no lock and no note pointer.
@@ -519,7 +522,19 @@ private:
 	std::atomic<int> m_activeUiNotes{0};
 	std::atomic<std::uint32_t> m_noteOnGeneration{0};
 
-	NotePlayHandle* m_notes[NumKeys];
+	/*! Cluster 5078: the live MIDI-input notes by [channel][key]. With MPE on, each sounding note
+	 *  owns a member channel, so the same key can sound on two channels and a note-off or key
+	 *  message belongs to the channel it arrived on. Whenever the message's channel is not an MPE
+	 *  member channel the old rule holds - one voice per key, any channel resolves it (liveNote()). */
+	NotePlayHandle* m_notes[MpeExpression::ChannelCount][NumKeys];
+	//! The channel's row in m_notes (a channel outside 0..15 shares row 0).
+	static int liveRow( int channel ) { return ( channel >= 0 && channel < MpeExpression::ChannelCount ) ? channel : 0; }
+	//! The live note a message on \a channel for \a key refers to, or nullptr (InstrumentTrackNotes.cpp).
+	NotePlayHandle* liveNote( int channel, int key ) const;
+	//! The first live note on \a key whatever its channel, or nullptr.
+	NotePlayHandle* anyLiveNote( int key ) const;
+	//! Drops every m_notes reference to \a note (its destructor: the audio thread, no lock).
+	void forgetLiveNote( const NotePlayHandle* note );
 	NotePlayHandleList m_sustainedNotes;
 
 	/*! cluster new-p9-189: how many note-ons of each key are sounding. sendNoteOn()/

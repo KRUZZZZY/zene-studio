@@ -167,6 +167,7 @@ int sp_auxdata_alloc(sp_auxdata *aux, size_t size)
     aux->ptr = malloc(size);
     if (aux->ptr == NULL)
     {
+        aux->size = 0;
         return SP_NOT_OK;
     }
     aux->size = size;

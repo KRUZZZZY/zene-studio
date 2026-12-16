@@ -151,6 +151,54 @@ private slots:
 		QCOMPARE(journal->undoDepth(), depth - 1);  // the undo wrote no checkpoint of its own
 	}
 
+	//! new-p14-79: undoing and redoing a plugin.load, through the commands an agent drives, writes no
+	//! journal entry of its own. The load is one step; the undo takes it back (the device gone, the
+	//! depth down by one, one redo entry); the redo puts the device back (the depth restored, the
+	//! redo stack empty). An entry written by the undo or the redo itself would sit on the stack
+	//! above the step it reverses, so the next undo would unwind the chain's own enabled switch
+	//! instead of the edit before the load.
+	void aPluginLoadUndoAndRedoWriteNoJournalEntryOfTheirOwn()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString target = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depthBefore = journal->undoDepth();
+		QVERIFY2(!load(target, QStringLiteral("bassbooster")).isEmpty(), "the bassbooster fixture must be built");
+		QVERIFY2(!load(target, QStringLiteral("amplifier")).isEmpty(), "the amplifier fixture must be built");
+		const int depthLoaded = journal->undoDepth();
+
+		journal->undo();  // takes the amplifier off; the bassbooster stays, so the chain stays enabled
+		QCOMPARE(names(target), QStringList{QStringLiteral("bassbooster")});
+		QCOMPARE(journal->undoDepth(), depthLoaded - 1);  // the undo wrote no entry of its own
+		QCOMPARE(journal->redoDepth(), 1);
+
+		journal->undo();  // takes the bassbooster off; the chain empties and switches off
+		QVERIFY(names(target).isEmpty());
+		QCOMPARE(journal->undoDepth(), depthLoaded - 2);  // the undo wrote no entry of its own
+		QCOMPARE(journal->redoDepth(), 2);
+
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(names(target), QStringList{QStringLiteral("bassbooster")});
+		QCOMPARE(journal->undoDepth(), depthLoaded - 1);  // the redo wrote no entry of its own
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(names(target), (QStringList{QStringLiteral("bassbooster"), QStringLiteral("amplifier")}));
+		QCOMPARE(journal->undoDepth(), depthLoaded);
+		QCOMPARE(journal->redoDepth(), 0);
+		QCOMPARE(journal->undoDepth(), depthBefore + 2);
+
+		// Leave the channel empty: another slot reads channel 1's chain directly and asserts it is empty.
+		// (Fx ids renumber through the undo/redo above, so read the current ones off the chain.)
+		const EffectChain* liveChain = chain(target);
+		QVERIFY(liveChain != nullptr);
+		const std::vector<Effect*> liveEffects = liveChain->effects();
+		for (const Effect* liveEffect : liveEffects)
+		{
+			QVERIFY(run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), target},
+				{QStringLiteral("plugin"), control::effectIdOf(liveEffect)}}).ok);
+		}
+		QVERIFY(names(target).isEmpty());
+	}
+
 	void recreationWithoutAChainReturnsNoIds()
 	{
 		const auto missingChain = []() -> EffectChain* { return nullptr; };
@@ -330,6 +378,52 @@ private slots:
 		QCOMPARE(names(target), QStringList{QStringLiteral("amplifier")});
 		Engine::projectJournal()->redo();
 		QVERIFY(names(target).isEmpty());
+	}
+
+	//! Luna new-p21-37: chain.clean on a chain with nothing bypassed removes nothing, so the call is no edit:
+	//! it leaves no undo step and must not dirty a project that was saved clean.
+	void cleaningAnEmptyChainLeavesTheProjectClean()
+	{
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		while (Engine::mixer()->numChannels() <= 2) { Engine::mixer()->createChannel(); }
+		EffectChain* current = &Engine::mixer()->mixerChannel(2)->m_fxChain;
+		current->clear();
+		QVERIFY2(!Engine::getSong()->isModified(), "project.new left the project dirty");
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depth = journal->undoDepth();
+		const QString target = control::channelIdOf(Engine::mixer()->mixerChannel(2));
+
+		const ControlResult cleaned = run(QStringLiteral("chain.clean"), {{QStringLiteral("target"), target}});
+		QVERIFY2(cleaned.ok, qPrintable(cleaned.errorMessage));
+		QCOMPARE(cleaned.result.value(QStringLiteral("removed")).toInt(), 0);
+		QVERIFY(current->effects().empty());
+		QCOMPARE(journal->undoDepth(), depth);
+		QVERIFY2(!Engine::getSong()->isModified(), "cleaning a chain with nothing bypassed dirtied the project");
+	}
+
+	//! The same with a device in the chain: an ENABLED device is not bypassed, so chain.clean has nothing to
+	//! remove - it keeps the device and leaves the project as clean as it found it (Luna new-p21-37).
+	void cleaningAChainWithNoBypassedDeviceLeavesTheProjectClean()
+	{
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		while (Engine::mixer()->numChannels() <= 3) { Engine::mixer()->createChannel(); }
+		EffectChain* current = &Engine::mixer()->mixerChannel(3)->m_fxChain;
+		current->clear();
+		Effect* device = new LoadUndoEffect(current);
+		current->appendEffect(device);
+		QVERIFY(device->isEnabled());
+		QVERIFY2(!Engine::getSong()->isModified(), "the fixture's own device dirtied the project before the call");
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depth = journal->undoDepth();
+		const QString target = control::channelIdOf(Engine::mixer()->mixerChannel(3));
+
+		const ControlResult cleaned = run(QStringLiteral("chain.clean"), {{QStringLiteral("target"), target}});
+		QVERIFY2(cleaned.ok, qPrintable(cleaned.errorMessage));
+		QCOMPARE(cleaned.result.value(QStringLiteral("removed")).toInt(), 0);
+		QCOMPARE(static_cast<int>(current->effects().size()), 1);
+		QVERIFY(current->effects().front() == device);
+		QCOMPARE(journal->undoDepth(), depth);
+		QVERIFY2(!Engine::getSong()->isModified(), "cleaning a chain with no bypassed device dirtied the project");
 	}
 };
 

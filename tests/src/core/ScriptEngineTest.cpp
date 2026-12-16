@@ -27,6 +27,7 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <atomic>
 #include <cmath>
@@ -837,6 +838,62 @@ for i = 1, 20000 do clip:addNoteAt(60, i, 10, 100) end
 		QString okError;
 		QCOMPARE(int(engine->runFile(okPath, &okError)), int(ScriptEngine::RunResult::Ok));
 		QVERIFY2(okError.isEmpty(), qPrintable(okError));
+	}
+
+	//! A script FILE whose read FAILS must be refused, not run as a short
+	//! script: a read error returns the bytes delivered so far, which are only
+	//! a PREFIX, so running them reports a successful run while silently
+	//! skipping the rest. /proc/self/mem opens and fails every read with EIO -
+	//! the shape a filesystem or network share produces mid-read - and its name
+	//! is unrelated to the script, so the refusal can only come from the read's
+	//! error state. The case is left out where that device does not exist.
+	void testScriptFileWithReadErrorIsRefused()
+	{
+		using namespace lmms;
+		const QString unreadablePath = QStringLiteral("/proc/self/mem");
+		if (!QFileInfo::exists(unreadablePath))
+		{
+			qInfo().noquote() << "no" << unreadablePath << "on this platform: case left out";
+			return;
+		}
+		auto* engine = ScriptEngine::instance();
+		QString error;
+		const auto result = engine->runFile(unreadablePath, &error);
+		qInfo().noquote() << "unreadable script result:" << int(result) << error;
+		QCOMPARE(int(result), int(ScriptEngine::RunResult::ScriptError));
+		QVERIFY2(error.contains(QStringLiteral("cannot read")), qPrintable(error));
+		// Nothing of the file reached Lua: the refusal happens before the
+		// worker is asked, so no script ran and no log line was produced.
+		QVERIFY2(engine->takeLogMessages().isEmpty(), "a failed read must not reach Lua");
+	}
+
+	//! The other half of the same contract: when the read DOES reach the end of
+	//! the file, the whole script runs - the tail after the first complete
+	//! statement is not skipped. This is the "valid prefix" control for the
+	//! refusal above: the same header and first statement, followed by more
+	//! script, must both run.
+	void testScriptFileSourceIsReadToTheEnd()
+	{
+		using namespace lmms;
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("whole.lua"));
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write(QStringLiteral("--! zene-api %1.%2\n"
+					"print('prefix ran')\n"
+					"print('tail ran')\n")
+					.arg(ZENE_LUA_API_VERSION_MAJOR).arg(ZENE_LUA_API_VERSION_MINOR).toUtf8());
+		}
+		auto* engine = ScriptEngine::instance();
+		QString error;
+		QCOMPARE(int(engine->runFile(path, &error)), int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		const QString logs = engine->takeLogMessages().join(QLatin1Char('\n'));
+		qInfo().noquote() << "whole script logs:" << logs;
+		QVERIFY2(logs.contains(QStringLiteral("prefix ran")), qPrintable(logs));
+		QVERIFY2(logs.contains(QStringLiteral("tail ran")), qPrintable(logs));
 	}
 
 	//! The MIDI-in buffer is a fixed-size ring: when it is full the write is

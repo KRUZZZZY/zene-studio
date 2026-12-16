@@ -1,5 +1,6 @@
 /*
- * RenderTaskLifecycleTest.cpp - a render followed and cancelled through app.tasks (Q050-010)
+ * RenderTaskLifecycleTest.cpp - a render followed and cancelled through app.tasks (Q050-010), and the
+ *                               exit code its queue entry reports once it ends (cluster new-p17-147)
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -23,10 +24,12 @@
 
 #include <QtTest>
 
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -63,10 +66,26 @@ bool writeSilence(const QString& path)
 	return sf_close(wav) == 0;
 }
 
+//! Wait until @a path exists: how a case releases a child on a signal of its own instead of guessing a
+//! duration, so nothing here races the case's cancellation. Bounded (ten minutes) only so that a case which
+//! dies before releasing the child cannot leave that child behind for ever; the bound is never a schedule.
+bool waitForRelease(const QString& path)
+{
+	QElapsedTimer waited;
+	waited.start();
+	while (!QFileInfo::exists(path))
+	{
+		if (waited.elapsed() > 600000) { return false; }
+		QThread::msleep(5);
+	}
+	return true;
+}
+
 //! The render child: this binary again (RenderQueue starts the application with "render"). It waits as long as the
 //! test asks, then writes what the queue expects as a bounce's output, so nothing here renders for real.
 int fakeRender(int argc, char** argv)
 {
+	if (std::getenv("ZENE_FAKE_RENDER_FAIL") != nullptr) { return 3; }
 	const QString pidPath = qEnvironmentVariable("ZENE_FAKE_RENDER_PID_PATH");
 	if (!pidPath.isEmpty())
 	{
@@ -74,6 +93,8 @@ int fakeRender(int argc, char** argv)
 		if (!pidFile.open(QIODevice::WriteOnly)) { return 6; }
 		pidFile.write(QByteArray::number(QCoreApplication::applicationPid()));
 	}
+	const QString holdPath = qEnvironmentVariable("ZENE_FAKE_RENDER_HOLD_PATH");
+	if (!holdPath.isEmpty() && !waitForRelease(holdPath)) { return 7; }
 	const int delay = qEnvironmentVariableIntValue("ZENE_FAKE_RENDER_DELAY_MS");
 	if (delay > 0) { QThread::msleep(static_cast<unsigned long>(delay)); }
 	for (int i = 3; i + 1 < argc; ++i)
@@ -100,6 +121,17 @@ QString stateIn(const QString& id)
 	return QString();
 }
 
+ControlResult queueProjectRender(const QString& project, const QString& path, bool start)
+{
+	return run(QStringLiteral("render.queue_add"), {{QStringLiteral("project"), project}, {QStringLiteral("out"), path},
+		{QStringLiteral("start"), start}});
+}
+
+QJsonObject jobReport(int id)
+{
+	return run(QStringLiteral("render.queue_report"), {{QStringLiteral("job"), id}}).result;
+}
+
 } // namespace
 
 class RenderTaskLifecycleTest : public QObject
@@ -124,6 +156,17 @@ class RenderTaskLifecycleTest : public QObject
 			{QStringLiteral("track"), control::trackIdOf(source)}, {QStringLiteral("out"), path}});
 	}
 
+	//! A project file beside this case's outputs for a queued render to read: one track, so the file is a
+	//! project render.queue_add takes (absolute, existing) and the stand-in child has something to render.
+	QString savedProject(const QString& name)
+	{
+		Engine::getSong()->clearProject();
+		trackWithClip(QStringLiteral("Queued"));
+		const QString path = out(name);
+		Engine::getSong()->saveProjectFile(path);
+		return path;
+	}
+
 private slots:
 	void initTestCase()
 	{
@@ -142,6 +185,9 @@ private slots:
 	{
 		qunsetenv("ZENE_FAKE_RENDER_DELAY_MS");
 		qunsetenv("ZENE_FAKE_RENDER_PID_PATH");
+		qunsetenv("ZENE_FAKE_RENDER_HOLD_PATH");
+		qunsetenv("ZENE_FAKE_RENDER_FAIL");
+		QFile::remove(out(QStringLiteral("cancelled-release")));  // never written by a case; a stale one would release the child
 		Engine::getSong()->clearProject();
 	}
 
@@ -191,6 +237,73 @@ private slots:
 		QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(scratch), 5000);
 		QVERIFY(kept.open(QIODevice::ReadOnly));
 		QCOMPARE(kept.readAll(), QByteArray("previous"));
+	}
+
+	//! Cluster new-p17-147 (bug 5): a render the queue kills while it runs reports the status its process
+	//! really had. endJob() recorded that status only through conclude(), which it called for a job still
+	//! Running, and cancel() changes the state before the killed child reports - so a cancelled render kept
+	//! RenderJob's default 0, the code a process reports when it succeeded. The child is held on a release file
+	//! this case never writes, so it cannot finish on its own however long the case takes; the wait is on the
+	//! queue going idle again, because finish() records the status and its releaseCurrent() frees the slot.
+	void aCancelledRenderReportsTheKilledProcessExitCode()
+	{
+		QTRY_VERIFY_WITH_TIMEOUT(!RenderQueue::instance().isRunning(), 10000);  // no previous case's job here
+		const QString project = savedProject(QStringLiteral("cancelled-source.mmp"));
+		QVERIFY(!project.isEmpty());
+		const QString pidPath = out(QStringLiteral("cancelled-render.pid"));
+		qputenv("ZENE_FAKE_RENDER_PID_PATH", pidPath.toLocal8Bit());
+		qputenv("ZENE_FAKE_RENDER_HOLD_PATH", out(QStringLiteral("cancelled-release")).toLocal8Bit());
+		const ControlResult accepted = queueProjectRender(project, out(QStringLiteral("cancelled.wav")), true);
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		const int id = accepted.result.value(QStringLiteral("job")).toInt();
+		QVERIFY(id > 0);
+		QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(pidPath), 15000);  // the child is up and waiting for its release
+		QVERIFY(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("job"), id}}).ok);
+		QTRY_VERIFY_WITH_TIMEOUT(!RenderQueue::instance().isRunning(), 15000);
+		const QJsonObject report = jobReport(id);
+		QCOMPARE(report.value(QStringLiteral("state")).toString(), QStringLiteral("cancelled"));
+		QVERIFY2(report.value(QStringLiteral("exit_code")).toInt() != 0,
+			qPrintable(QStringLiteral("a render killed by the queue reported exit %1")
+				.arg(report.value(QStringLiteral("exit_code")).toInt())));
+	}
+
+	//! Bug 5's other half: a job cancelled before its turn never ran a process, so it reports the queue's
+	//! no-process value instead of 0, which is what a process reports when it succeeded.
+	void aQueuedRenderCancelledBeforeItStartsReportsNoProcessExitCode()
+	{
+		QTRY_VERIFY_WITH_TIMEOUT(!RenderQueue::instance().isRunning(), 10000);
+		const QString project = savedProject(QStringLiteral("queued-source.mmp"));
+		QVERIFY(!project.isEmpty());
+		const ControlResult accepted = queueProjectRender(project, out(QStringLiteral("queued-cancel.wav")), false);
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		const int id = accepted.result.value(QStringLiteral("job")).toInt();
+		QVERIFY(id > 0);
+		QVERIFY(!RenderQueue::instance().isRunning());
+		QVERIFY(run(QStringLiteral("render.queue_cancel"), {{QStringLiteral("job"), id}}).ok);
+		const QJsonObject report = jobReport(id);
+		QCOMPARE(report.value(QStringLiteral("state")).toString(), QStringLiteral("cancelled"));
+		QCOMPARE(report.value(QStringLiteral("exit_code")).toInt(), -1);  // RenderJob::NoProcessExitCode
+		QCOMPARE(report.value(QStringLiteral("started_ms")).toDouble(), 0.0);
+	}
+
+	//! The exit code stays the child's own: 0 when it rendered and 3 when it refused. Only a cancel has no
+	//! successful process to point at, so the fix must not touch these ends.
+	void aRendersExitCodeStaysTheChildsOwn()
+	{
+		const QString project = savedProject(QStringLiteral("child-exit.mmp"));
+		QVERIFY(!project.isEmpty());
+		ControlResult accepted = queueProjectRender(project, out(QStringLiteral("child-ok.wav")), true);
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		const int rendered = accepted.result.value(QStringLiteral("job")).toInt();
+		QTRY_VERIFY_WITH_TIMEOUT(jobReport(rendered).value(QStringLiteral("state")).toString() == QStringLiteral("done"), 15000);
+		QCOMPARE(jobReport(rendered).value(QStringLiteral("exit_code")).toInt(), 0);
+
+		qputenv("ZENE_FAKE_RENDER_FAIL", "1");
+		accepted = queueProjectRender(project, out(QStringLiteral("child-failed.wav")), true);
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		const int refused = accepted.result.value(QStringLiteral("job")).toInt();
+		QTRY_VERIFY_WITH_TIMEOUT(jobReport(refused).value(QStringLiteral("state")).toString() == QStringLiteral("failed"), 15000);
+		QCOMPARE(jobReport(refused).value(QStringLiteral("exit_code")).toInt(), 3);
 	}
 };
 

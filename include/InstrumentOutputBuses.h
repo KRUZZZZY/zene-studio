@@ -41,6 +41,7 @@ class QDomElement;
 namespace lmms
 {
 
+class InstrumentTrack;
 class SampleFrame;
 
 /**
@@ -57,7 +58,9 @@ class SampleFrame;
  *
  * The host reports the layout (setLayout) whenever it loads or re-prepares the plug-in. A bus can be
  * inactive (a VST3 aux bus is off until a host asks for it): routing one calls the host's enable hook,
- * which activates it and reports the new layout.
+ * which activates it and reports the new layout; a caller that must undo the route takes activation()
+ * first and hands it to restoreActivation(), which calls the disable hook, so every bus the route switched
+ * on is inactive again.
  *
  * Threading: configuration is control thread only; a route is published under the audio engine's
  * model-change guard, after its buffers were allocated, so the audio thread only reads prepared state.
@@ -72,6 +75,8 @@ public:
 	static constexpr int MaxBuses = 32;
 	//! Asked to activate bus @a bus; true when the host did (it reports the new layout itself).
 	using EnableHook = std::function<bool(int bus)>;
+	//! Asked to switch bus @a bus off again; true when the host did (it reports the new layout itself).
+	using DisableHook = std::function<bool(int bus)>;
 
 	InstrumentOutputBuses();
 	~InstrumentOutputBuses();
@@ -85,11 +90,22 @@ public:
 	auto busCount() const -> int { return static_cast<int>(m_layout.size()); }
 	auto bus(int index) const -> const InstrumentOutputBus*;
 	void setEnableHook(EnableHook hook) { m_enable = std::move(hook); }
+	void setDisableHook(DisableHook hook) { m_disable = std::move(hook); }
 
 	/*! Routes bus @a bus (1..busCount()-1) to the mixer channel whose persistent id is @a channelId, or
 	 *  un-routes it (@a channelId < 0). False for the main bus, an index past the layout, or a bus that
-	 *  stays inactive after the host was asked to enable it. */
+	 *  stays inactive after the host was asked to enable it. Routing an inactive bus switches it on
+	 *  (and, for a VST3 host, every bus before it): take activation() first to be able to undo that. */
 	auto route(int bus, int channelId) -> bool;
+	//! Which buses the host reports active, indexed by bus (false past the layout). Control thread.
+	using Activation = std::vector<bool>;
+	auto activation() const -> Activation;
+	/*! Puts the activation back to @a before (an activation() taken before a route): every bus that was
+	 *  inactive and is active now is switched off through the disable hook, highest first. No bus is
+	 *  refused for a later one still being on - the state asked for is one the plug-in already ran in.
+	 *  True when the activation equals @a before afterwards; an instrument with no disable hook (CLAP,
+	 *  LV2: no inactive buses) answers false only if it had a bus to switch off. Control thread. */
+	auto restoreActivation(const Activation& before) -> bool;
 	//! The persistent id of the channel @a bus plays into, or -1.
 	auto routeOf(int bus) const -> int;
 	auto routedCount() const -> int;
@@ -104,12 +120,17 @@ public:
 	// --- audio thread (the worker rendering the instrument) ---
 
 	/*! Copies every routed extra bus out of the plug-in's planar output (@a channels, @a channelCount
-	 *  pointers of @a frames samples) and mixes it into its channel. Nothing routed: one loop of loads. */
-	void deliver(const float* const* channels, int channelCount, f_cnt_t frames, bool muted);
+	 *  pointers of @a frames samples) and mixes it into its channel, scaled by @a gain (the owning track's
+	 *  effective gain, see trackGain(); 0 or less = silent, nothing is mixed). Nothing routed: one loop of loads. */
+	void deliver(const float* const* channels, int channelCount, f_cnt_t frames, float gain);
 	//! The prepared block for routed bus @a bus, or nullptr (not routed, or @a frames is not the block size).
 	auto routedBuffer(int bus, f_cnt_t frames) -> SampleFrame*;
-	//! Mixes routed bus @a bus's block (filled through routedBuffer) into its channel.
-	void send(int bus, f_cnt_t frames, bool muted);
+	//! Mixes routed bus @a bus's block (filled through routedBuffer) into its channel, scaled by @a gain.
+	void send(int bus, f_cnt_t frames, float gain);
+	/*! The gain the extra buses of @a track's instrument play at: 0 when the track is muted, else the track's
+	 *  audio-bus gain, which carries an instrument layer's mute, solo and level (InstrumentLayers::publishMix).
+	 *  1 for no track. Audio thread safe: loads only. */
+	static auto trackGain(InstrumentTrack* track) -> float;
 
 	// --- MX-157 (BUGS 11.34): the instrument's own latency, for delay compensation ---
 	/*! Control thread: the latency the plug-in reports, in frames (Instrument::reportLatency). Every bus
@@ -142,6 +163,12 @@ private:
 
 	//! Allocates @a slot's block and delay line for the engine's period (control thread, before the guard).
 	void prepareSlot(Slot& slot);
+	//! Whether the layout the host reported has bus @a bus active (switched on).
+	auto activeInLayout(int bus) const -> bool;
+	//! Asks the host to switch @a bus on, and says whether it is up.
+	auto activate(int bus) -> bool;
+	//! Asks the host to switch @a bus off; true when the layout reports it off afterwards.
+	auto deactivate(int bus) -> bool;
 	//! The current mixer index of persistent channel id @a channelId, cached in @a slot; -1 when gone.
 	auto mixerIndexOf(Slot& slot, int channelId) const -> int;
 	void storeRoute(int bus, int channelId);
@@ -149,6 +176,7 @@ private:
 	std::vector<InstrumentOutputBus> m_layout;
 	std::array<std::unique_ptr<Slot>, MaxBuses> m_slots;
 	EnableHook m_enable;
+	DisableHook m_disable;  //!< switches a bus a route switched on back off (an undo)
 	std::atomic<int> m_sourceLatency{0};  //!< MX-157, see setSourceLatencyFrames()
 	bool m_listed = false;                //!< MX-157: in latentList()
 };

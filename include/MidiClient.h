@@ -95,6 +95,18 @@ public:
 		return false;
 	}
 
+	//! Whether this client can carry output to a DEVICE at all (cluster new-p10-241).
+	/*! True for every client that writes somewhere: a sequencer, a raw device, JACK.
+	 *  MidiDummy - the engine's fallback when no MIDI backend can be opened - overrides
+	 *  it to false, because its sendByte() discards what it is handed and it has no
+	 *  device behind it. A consumer that reports whether output is possible
+	 *  (MidiClock::masterPortReady) has to ask this rather than isRaw(), which the dummy
+	 *  shares with the device-backed raw clients. */
+	virtual bool hasOutputDevice() const
+	{
+		return true;
+	}
+
 	// if not raw-client, return all readable/writable ports
 	virtual QStringList readablePorts() const
 	{
@@ -135,10 +147,11 @@ public:
 	/*!
 	 * \c true only for a client that re-reads its port inventory on its own and
 	 * acts when it differs - MidiAlsaSeq's one-second poll of the sequencer's
-	 * client and port tables. It is the engine's own answer to "does this
-	 * backend expose hotplug notice", so a backend whose changes this build does
-	 * not consume cannot be reported as one that does: the base returns false
-	 * and no other client class in this build overrides it.
+	 * client and port tables, and MidiWinMM's two-second poll of the WinMM
+	 * device list (cluster new-p14-180). It is the engine's own answer to "does
+	 * this backend expose hotplug notice", so a backend whose changes this build
+	 * does not consume cannot be reported as one that does: the base returns
+	 * false and no other client class in this build overrides it.
 	 */
 	virtual bool noticesPortChanges() const
 	{

@@ -474,7 +474,9 @@ private:
 		//! Follow Actions: the action time this slot waits for, and whether it
 		//! has been initialised for the playback running now. Audio thread.
 		bool followScheduled = false;
-		tick_t followNextTick = 0;
+		//! Wide on purpose: a deadline past tick_t's range stays unreachable
+		//! instead of wrapping negative (followDeadlineTick, SessionFollow.h).
+		std::int64_t followNextTick = 0;
 		//! E1: the tick this playback's phase counts from, valid for the start at
 		//! phaseOriginFor - a legato launch inherits the outgoing clip's origin; any
 		//! other start (or a start this was not set for) counts from startedTick.
@@ -524,6 +526,10 @@ private:
 	/*! Evaluates one playing slot's chain against the clock, firing at most one
 	 *  action per action time. Audio thread; the rules are in SessionFollow.h. */
 	void evaluateFollow( ActiveSlot& slot, const SessionClockContext& ctx ) noexcept;
+	//! evaluateFollow's SwitchScene arm: moves the column to the fire's target cell, or
+	//! stops it there when that cell is empty. Audio thread; body in SessionFollow.cpp.
+	void applyCellFollowSwitch( ActiveSlot& slot, const FollowFire& fire, tick_t firedAt,
+		const FollowPlan& plan, const SessionClockContext& ctx ) noexcept;
 	//! evaluateFollow's clock: schedules the first action time one @a step after the start,
 	//! then reports whether @a positionTicks has reached the scheduled one.
 	static bool followActionDue( ActiveSlot& slot, tick_t step, tick_t positionTicks ) noexcept;
@@ -568,6 +574,11 @@ private:
 	void evaluateSceneFollow( const SessionClockContext& ctx ) noexcept;
 	//! Applies a fired scene action to every column playing the launched row.
 	void applySceneFire( const FollowFire& fire, tick_t firedAt, const SessionClockContext& ctx ) noexcept;
+	//! Whether a follow switch may move @a slot to @a targetScene: the cell holds published
+	//! content, or the switch only restarts the cell the slot already plays. Audio thread.
+	bool switchTargetHasContent( const ActiveSlot& slot, int targetScene ) const noexcept;
+	//! Applies one fired scene action to one slot; true when a start is published for it.
+	bool applySceneFireToSlot( ActiveSlot& slot, const FollowFire& fire, tick_t firedAt ) noexcept;
 	void resetSceneFollow() noexcept;
 	//! Audio thread, once per period: each column's phase and scene, packed per column.
 	void publishColumns() noexcept;
@@ -577,7 +588,8 @@ private:
 	int m_activeScene = -1;
 	tick_t m_sceneStartTick = 0;
 	bool m_sceneFollowScheduled = false;
-	tick_t m_sceneFollowNext = 0;
+	//! Wide for the cell deadline's reason: past-range stays unreachable.
+	std::int64_t m_sceneFollowNext = 0;
 	std::atomic<int> m_activeSceneReading{ -1 };
 	std::atomic<int> m_armedScenes{ 0 };
 	std::atomic<std::uint64_t> m_sceneFollowFires{ 0 };

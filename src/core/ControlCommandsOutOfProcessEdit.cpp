@@ -70,9 +70,16 @@ namespace
 //! The mode the device plugin is in RIGHT NOW, as one of the two mode names.
 //! The plugin's own answer when it implements the convention; "in-process"
 //! otherwise, because a family with no client executable has nothing else.
+//! "separate-process-exited" is separate too: it is the same configured mode
+//! with a dead client (ZynAddSubFxInstrument::hostingState), a liveness
+//! sub-state of separate-process. Reporting it as in-process would claim a
+//! crashed separate device already runs in-process, and would make the
+//! transaction's recorded fallback ("restore" with mode_before) a no-op.
 QString modeOf(const HostedDevice& device)
 {
-	return deviceHostingState(device) == HostingModeSeparate
+	const QString reported = deviceHostingState(device);
+	return reported == HostingModeSeparate
+			|| reported == QStringLiteral("separate-process-exited")
 		? HostingModeSeparate
 		: HostingModeInProcess;
 }
@@ -125,6 +132,60 @@ QJsonObject transactionBlock(const QString& command, QJsonObject before, const Q
 	out.insert(QStringLiteral("mechanism"), mechanism);
 	out.insert(QStringLiteral("command"), command);
 	return out;
+}
+
+/*! Re-resolve, by target and plugin id, the device a mutating call just
+ *  acted on (cluster new-p9-50). `HostedDevice` holds raw pointers, and the
+ *  plugin call in between is generic invokable code: a reload that replaces
+ *  its owning effect/instrument deletes the wrapper this snapshot points
+ *  at, and any later read through it is a use-after-free (the snapshot's
+ *  strings stay safe). Both writers re-resolve before any post-call read;
+ *  in-tree plugins keep their wrapper, so for them this changes only the
+ *  pointer's provenance. A vanished device answers the resolve's failure.
+ */
+bool reresolveHostedDevice(HostedDevice* device, ControlResult* error)
+{
+	HostedDevice fresh;
+	const QJsonObject address{
+		{QStringLiteral("target"), device->targetId},
+		{QStringLiteral("plugin"), device->deviceId}};
+	if (!resolveHostedDevice(address, &fresh, error)) { return false; }
+	*device = fresh;
+	return true;
+}
+
+//! Delivered set_mode's report: re-resolve first, then read the current device.
+ControlResult finishSetMode(HostedDevice& device, const QString& requested,
+	const QString& modeBefore, bool changed)
+{
+	ControlResult reresolveError;
+	if (!reresolveHostedDevice(&device, &reresolveError)) { return reresolveError; }
+	QJsonObject hosting = hostedDeviceJson(device).value(QStringLiteral("hosting")).toObject();
+	QJsonObject result;
+	result.insert(QStringLiteral("target"), device.targetId);
+	result.insert(QStringLiteral("device"), device.deviceId);
+	result.insert(QStringLiteral("plugin"), device.pluginKey);
+	result.insert(QStringLiteral("mode_requested"), requested);
+	result.insert(QStringLiteral("mode_before"), modeBefore);
+	result.insert(QStringLiteral("mode_after"), modeOf(device));
+	result.insert(QStringLiteral("changed"), changed);
+	result.insert(QStringLiteral("hosting"), hosting);
+	result.insert(QStringLiteral("note"),
+		QStringLiteral("The choice is per instance and is STORED (ZynAddSubFx keeps it as the "
+			"`separateprocess` attribute of its element), so a saved and reloaded project comes back in "
+			"the mode this call chose - oop.set_mode and the project file write the same value. A call "
+			"that asks for the mode already in force changes nothing and says so with changed=false."));
+	QJsonObject before;
+	before.insert(QStringLiteral("mode"), modeBefore);
+	result.insert(QStringLiteral("__transaction"),
+		transactionBlock(OutOfProcessSetModeId, before,
+			QStringLiteral("none: no checkpoint. The mode is a property of a plugin INSTANCE that the "
+				"switch itself destroys and re-creates, so there is nothing stored to put back. "
+				"FALLBACK: oop.set_mode with 'mode': \"%1\" - the recorded mode_before - which re-hosts "
+				"the instance the other way (the patch is carried over by the plugin's own reload). The "
+				"transaction records mode_before so a caller can see exactly what moved")
+				.arg(modeBefore)));
+	return ControlResult::success(result);
 }
 
 /*! oop.set_mode - choose the hosting mode of ONE device.
@@ -183,33 +244,7 @@ ControlResult handleSetMode(const QJsonObject& args)
 				.arg(device.targetId, device.deviceId, QString::fromLatin1(SetHostingModeInvokable)));
 	}
 
-	QJsonObject hosting = hostedDeviceJson(device).value(QStringLiteral("hosting")).toObject();
-	QJsonObject result;
-	result.insert(QStringLiteral("target"), device.targetId);
-	result.insert(QStringLiteral("device"), device.deviceId);
-	result.insert(QStringLiteral("plugin"), device.pluginKey);
-	result.insert(QStringLiteral("mode_requested"), requested);
-	result.insert(QStringLiteral("mode_before"), modeBefore);
-	result.insert(QStringLiteral("mode_after"), modeOf(device));
-	result.insert(QStringLiteral("changed"), changed);
-	result.insert(QStringLiteral("hosting"), hosting);
-	result.insert(QStringLiteral("note"),
-		QStringLiteral("The choice is per instance and is STORED (ZynAddSubFx keeps it as the "
-			"`separateprocess` attribute of its element), so a saved and reloaded project comes back in "
-			"the mode this call chose - oop.set_mode and the project file write the same value. A call "
-			"that asks for the mode already in force changes nothing and says so with changed=false."));
-
-	QJsonObject before;
-	before.insert(QStringLiteral("mode"), modeBefore);
-	result.insert(QStringLiteral("__transaction"),
-		transactionBlock(OutOfProcessSetModeId, before,
-			QStringLiteral("none: no checkpoint. The mode is a property of a plugin INSTANCE that the "
-				"switch itself destroys and re-creates, so there is nothing stored to put back. "
-				"FALLBACK: oop.set_mode with 'mode': \"%1\" - the recorded mode_before - which re-hosts "
-				"the instance the other way (the patch is carried over by the plugin's own reload). The "
-				"transaction records mode_before so a caller can see exactly what moved")
-				.arg(modeBefore)));
-	return ControlResult::success(result);
+	return finishSetMode(device, requested, modeBefore, changed);
 }
 
 /*! oop.restart - re-host ONE device: a fresh client process through the plugin's
@@ -258,6 +293,10 @@ ControlResult handleRestart(const QJsonObject& args)
 	}
 
 	HostTracker::instance().noteRestart(family.client);
+
+	// The reload may have replaced the wrapper: re-resolve before reading.
+	ControlResult reresolveError;
+	if (!reresolveHostedDevice(&device, &reresolveError)) { return reresolveError; }
 
 	const qint64 pidAfter = deviceHostingProcessId(device);
 	QJsonObject result;

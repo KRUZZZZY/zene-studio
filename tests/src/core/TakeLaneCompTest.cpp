@@ -49,6 +49,7 @@
 #include "ControlEdit.h"
 #include <QDomElement>
 #include <QFile>
+#include <QJsonArray>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -56,6 +57,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "Clip.h"
@@ -481,6 +483,65 @@ private slots:
 		QVERIFY(!model.resolveSource(track->getClips(), length - 20, &frame, &lane));
 	}
 
+	//! Cluster new-p9-72: the state report must not add a segment's slip to its tick in int.
+	//! A loaded composite may overlap (loadSettings() keeps overlapping segments apart, and
+	//! no authoring path can paint one), so the take a segment's first tick resolves to can
+	//! be ANOTHER segment's, carrying that segment's slip - a non-negative int from 0 to
+	//! INT_MAX (readNonNegativeInt). The frame reported is the one the engine reads at that
+	//! tick; adding beginTick + sourceOffset here overflowed int for the overlapping
+	//! segment's INT_MAX slip and reported a negative tick's frame instead.
+	void theStateReportDoesNotOverflowALoadedSlipsTick()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		const int length = clips[0]->length().getTicks();
+		QVERIFY(length > 100);
+
+		QDomDocument doc;
+		QDomElement lanes = doc.createElement(QStringLiteral("takelanes"));
+		const auto addLane = [&doc, &lanes](int id, int index) {
+			QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+			lane.setAttribute(QStringLiteral("id"), id);
+			lane.setAttribute(QStringLiteral("index"), index);
+			lanes.appendChild(lane);
+		};
+		const auto addSegment = [&doc, &lanes](int begin, int end, int lane, int slip) {
+			QDomElement seg = doc.createElement(QStringLiteral("z:segment"));
+			seg.setAttribute(QStringLiteral("begin"), begin);
+			seg.setAttribute(QStringLiteral("end"), end);
+			seg.setAttribute(QStringLiteral("lane"), lane);
+			seg.setAttribute(QStringLiteral("slip"), slip);
+			lanes.appendChild(seg);
+		};
+		addLane(9101, 0);
+		addLane(9102, 1);
+		addSegment(0, length, 0, 0);
+		addSegment(length / 2, length / 2 + 10, 1, std::numeric_limits<int>::max());
+		model.loadSettings(lanes);
+		QCOMPARE(model.segments().size(), std::size_t{2});
+		QCOMPARE(model.segments()[1].sourceOffset, std::numeric_limits<int>::max());
+
+		// The overlap's first tick resolves to lane 0 at slip 0 (the first segment covering
+		// it), so that take, unslipped, is what plays there - and what the report must say.
+		const int begin = model.segments()[1].beginTick;
+		f_cnt_t played = 0;
+		QVERIFY(model.resolveSource(track->getClips(), begin, &played, nullptr));
+		QCOMPARE(played, clips[0]->sourceFrameAt(TimePos(begin)));
+		QVERIFY(played > 0);
+
+		const QJsonArray resolved = control::resolvedState(track);
+		QCOMPARE(static_cast<int>(resolved.size()), 2);
+		for (const QJsonValue& entry : resolved)
+		{
+			QCOMPARE(entry.toObject().value(QStringLiteral("status")).toString(), QStringLiteral("bound"));
+			QCOMPARE(entry.toObject().value(QStringLiteral("clip")).toString(), control::takeClipId(clips[0]));
+		}
+		QVERIFY(!control::takeClipId(clips[0]).isEmpty());
+		QCOMPARE(resolved[1].toObject().value(QStringLiteral("frame")).toDouble(), static_cast<double>(played));
+	}
+
 	//! 0.5.0 E2: a MIDI take is gated per note and has no slipped read, so a
 	//! non-zero slip on an instrument track is refused rather than stored unheard.
 	void aSlipOnAnInstrumentTrackIsRefused()
@@ -495,6 +556,32 @@ private slots:
 		QJsonObject plain = select;
 		plain.insert(QStringLiteral("srcpos"), 0);
 		QVERIFY(revtest::run(QStringLiteral("comp.select"), plain).ok);
+	}
+
+	//! Cluster new-p22-92: the slip rule is about an AUDIO track's read, so a
+	//! request that names no track cannot satisfy it either. The helper used to
+	//! skip its check when the track was null and answer "accepted" for a slip
+	//! nothing could play - a wrong answer to its own question. A zero slip asks
+	//! for no slip and stays accepted, and a real sample track keeps accepting a
+	//! slip (the guard must not reject the caller it exists for).
+	void aSlipWithoutATrackIsRefusedAndASampleTrackStillTakesOne()
+	{
+		ControlResult error;
+		QVERIFY2(!control::slipAccepted(nullptr, 10, &error), "a slip was accepted with no track to play it");
+		QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+		QVERIFY(!error.errorMessage.isEmpty());
+
+		// Nothing asked for, nothing to check: 0 is not a slip.
+		ControlResult noSlip;
+		QVERIFY(control::slipAccepted(nullptr, 0, &noSlip));
+
+		// The caller the rule exists for is unchanged: a slip on an audio track.
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		ControlResult onAudio;
+		QVERIFY(control::slipAccepted(track, 10, &onAudio));
+		QCOMPARE(onAudio.errorKind, ControlErrorKind::None);
 	}
 
 	// ------------------------------------------------------------------ the surface
@@ -734,6 +821,38 @@ private slots:
 		QCOMPARE(static_cast<int>(track->takeLanes().segments().size()), before);
 	}
 
+	//! R3.1 + A16: the audition is monitoring state, never carried by a file or a
+	//! checkpoint (TakeLane.h), so undoing a comp edit leaves it exactly as it
+	//! was; an undo that takes the auditioned lane away ends it with the lane.
+	void undoingACompEditKeepsTheAuditionedLane()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 2, &clips);
+		QVERIFY(track != nullptr);
+		const QString id = control::trackIdOf(track);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		const ControlResult audition = revtest::run(QStringLiteral("comp.audition"),
+			{{QStringLiteral("track"), id}, {QStringLiteral("lane"), 1}});
+		QVERIFY2(audition.ok, qPrintable(audition.errorMessage));
+		QCOMPARE(track->takeLanes().auditionLane(), 1);
+
+		const int length = clips[0]->length().getTicks();
+		QVERIFY(revtest::run(QStringLiteral("comp.select"),
+			{{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+				{QStringLiteral("end"), length}, {QStringLiteral("lane"), 0}}).ok);
+		QVERIFY(!track->takeLanes().segments().empty());
+		REV_UNDO_OR_FAIL();
+		QVERIFY(track->takeLanes().segments().empty());
+		QCOMPARE(track->takeLanes().auditionLane(), 1);
+
+		// The lane's own creation is the next step down: undoing it removes the
+		// lane, so the audition that named it cannot outlive it.
+		REV_UNDO_OR_FAIL();
+		QVERIFY(!track->takeLanes().hasLane(1));
+		QCOMPARE(track->takeLanes().auditionLane(), -1);
+	}
+
 	//! Active take choices and the play-all switch are track checkpoints with undo and redo.
 	void takeChoiceAndPlayAllAreUndoable()
 	{
@@ -774,6 +893,50 @@ private slots:
 		const ControlResult playAllRedo = revtest::run(QStringLiteral("control.redo"));
 		QVERIFY2(playAllRedo.ok, qPrintable(playAllRedo.errorMessage));
 		QVERIFY(model.playAllTakes());
+	}
+
+	//! Take group zero is the first real group, not the "no group" sentinel: comp.take_select
+	//! chooses its lane in one undo step, while an absent lane and an ordinary clip stay refused.
+	//! Regression: a `groupId <= 0` gate answered NotFound for every clip of group zero.
+	void zeroIdTakeGroupIsSelectableByTheCommand()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 3, &clips);
+		QVERIFY(track != nullptr);
+		TakeLaneModel& model = track->takeLanes();
+		QCOMPARE(model.addLane(), 0);
+		QCOMPARE(model.addLane(), 1);
+		clips[0]->setLaneIndex(0);
+		clips[1]->setLaneIndex(1);
+		clips[0]->setTakeGroupId(0);
+		clips[1]->setTakeGroupId(0);
+		QVERIFY(clips[0]->hasTakeGroup() && clips[1]->hasTakeGroup());   // group zero is a group
+		QVERIFY(!clips[2]->hasTakeGroup());                              // the fixture's ordinary clip
+		QVERIFY(model.recordTake(0, 0, track->getClips()));
+		QVERIFY(model.recordTake(0, 1, track->getClips()));
+		QCOMPARE(model.activeTakeLane(0), 1);   // the newest pass is active until chosen
+
+		// Asked before the undo below: a track checkpoint restores the clips themselves.
+		// A lane the group does not hold is refused ...
+		QCOMPARE(revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[1]->id())}, {QStringLiteral("lane"), 5}}).errorKind,
+			ControlErrorKind::NotFound);
+		// ... and an ordinary clip, which has no group at all, is still refused.
+		QCOMPARE(revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[2]->id())}, {QStringLiteral("lane"), 0}}).errorKind,
+			ControlErrorKind::NotFound);
+
+		const ControlResult selected = revtest::run(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), control::clipId(clips[0]->id())}, {QStringLiteral("lane"), 0}});
+		QVERIFY2(selected.ok, qPrintable(selected.errorMessage));
+		QCOMPARE(selected.result.value(QStringLiteral("active_lane")).toInt(), 0);
+		QCOMPARE(model.activeTakeLane(0), 0);
+		QVERIFY(model.userChoseTake(0));
+
+		// The choice is one undo step, and the group is back on its newest pass.
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(model.activeTakeLane(0), 1);
+		QVERIFY(!model.userChoseTake(0));
 	}
 
 	//! The A16 contract both directions, for this group only: every comp.* id has

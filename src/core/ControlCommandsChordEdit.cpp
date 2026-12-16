@@ -280,8 +280,15 @@ bool detectedTicksFit(const std::vector<ChordDetect::ChordMatch>& matches, qint6
  *  the vocabulary, not an error) or when the track refused the event - the
  *  caller counts either as `skipped`, so nothing is silently dropped. Shared by
  *  the write loop so the converter is one definition. Its tick is summed in
- *  qint64 and narrowed only here, after detectedTicksFit() proved it fits. */
-bool writeDetectedMatch(ChordTrack* track, const ChordDetect::ChordMatch& match, qint64 clipOrigin)
+ *  qint64 and narrowed only here, after detectedTicksFit() proved it fits.
+ *
+ *  In append mode a slice whose tick already holds a chord is NOT stored: the
+ *  position is the track's key, so storing it would REPLACE the existing chord
+ *  (ChordTrack::set, src/core/ChordTrack.cpp:303-308) - append must add, never
+ *  silently overwrite (3800-port). The caller counts it `skipped`, the same
+ *  report a nameless slice gets. */
+bool writeDetectedMatch(ChordTrack* track, const ChordDetect::ChordMatch& match, qint64 clipOrigin,
+	bool append)
 {
 	if (!isWritableMatch(match)) { return false; }
 	ChordEvent event;
@@ -291,6 +298,7 @@ bool writeDetectedMatch(ChordTrack* track, const ChordDetect::ChordMatch& match,
 	event.octave = octaveOfKey(match.rootKey);
 	event.chord = match.chord;
 	event.scale = match.scale;
+	if (append && track->findAt(event.pos) != nullptr) { return false; }
 	return track->set(event, nullptr);
 }
 
@@ -330,8 +338,10 @@ ControlResult chordDetectToTrack(const QJsonObject& args)
 	{
 		// A slice with no name is a real answer (the vocabulary has no entry for
 		// it) and a chord-track event cannot be nameless, so it is counted and
-		// not written - reported as `skipped`, never silently dropped.
-		if (writeDetectedMatch(track, match, origin)) { ++written; }
+		// not written - reported as `skipped`, never silently dropped. In append
+		// mode a slice on an occupied tick is the same: counted, not stored, and
+		// the chord already there survives (3800-port).
+		if (writeDetectedMatch(track, match, origin, append)) { ++written; }
 		else { ++skipped; }
 	}
 	if (written == 0)
@@ -443,15 +453,15 @@ void registerChordEditCommands(ControlRegistry& registry)
 		cmd.verb = QStringLiteral("detect_to_track");
 		cmd.description = QStringLiteral("Detect the chords a MIDI clip's notes spell (the "
 			"same detection chord.detect reports) and write them onto the project's chord "
-			"track. By default the track is REPLACED; 'append' adds to what is there. A slice "
-			"with no name in this engine's vocabulary cannot be a chord-track event and is "
-			"reported as `skipped` - and if nothing at all could be written the track is left "
-			"EXACTLY as it was and the call is refused, typed, rather than half-written. "
-			"Reversible: one recorded action checkpoint.");
+			"track. By default the track is REPLACED; 'append' adds to what is there and NEVER "
+			"overwrites a chord already on the track. A slice with no name in this engine's "
+			"vocabulary cannot be a chord-track event and is reported as `skipped` - and if "
+			"nothing at all could be written the track is left EXACTLY as it was and the call is "
+			"refused, typed, rather than half-written. Reversible: one recorded action checkpoint.");
 		cmd.argsSchema = objectSchema({
 			{QStringLiteral("clip"), stringProperty()},
 			{QStringLiteral("window_ticks"), integerProperty(0, DefaultTicksPerBar)},
-			{QStringLiteral("min_pitch_classes"), integerProperty(1, 13)},
+			{QStringLiteral("min_pitch_classes"), integerProperty(1, MaxPitchClasses)},
 			{QStringLiteral("append"), booleanProperty()},
 		}, {QStringLiteral("clip")});
 		cmd.resultSchema = chordTrackStateSchema({

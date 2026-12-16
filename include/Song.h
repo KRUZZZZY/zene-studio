@@ -62,6 +62,7 @@
 namespace lmms
 {
 
+class AutomatableModel;
 class AutomationTrack;
 class DataFile;
 class Keymap;
@@ -79,6 +80,29 @@ const bpm_t MinTempo = 10;
 const bpm_t DefaultTempo = 140;
 const bpm_t MaxTempo = 999;
 const tick_t MaxSongLength = 9999 * DefaultTicksPerBar;
+
+//! new-p11-66: the models a block's ramps were delivered to, linked through AutomatableModel::linkRampTarget().
+//! Render thread only. A reset (head = nullptr, ++generation) empties it without touching a model.
+struct RampTargetList
+{
+	AutomatableModel* head = nullptr;
+	std::uint64_t generation = 0;
+};
+
+//! new-p11-66: a transport jump inside a block asks the next per-tick read of the song to splice the
+//! destination's ramp for the frames left, inside the clip lock that read already holds.
+struct AutomationRampSplice
+{
+	f_cnt_t atFrame = 0;          //!< the frame of the period the jump landed on
+	f_cnt_t frames = 0;           //!< the frames left of the period from atFrame on
+	double framesPerTick = 0.0;
+	int frameOffsetInTick = 0;
+	bool active = false;
+	RampTargetList* targets = nullptr; //!< the list every model that gets the spliced ramp is linked into
+	//! The song's global automation track: the per-tick read gathers it, the block build does not, so
+	//! its clips get no spliced ramp either (the next block would not carry one on).
+	const Track* skipTrack = nullptr;
+};
 
 
 class LMMS_EXPORT Song : public TrackContainer
@@ -225,22 +249,46 @@ public:
 	//! The same publish against one pinned AutomationLatency snapshot; an audio period passes its own.
 	void buildAutomationRamps(const TrackList& trackList, const TimePos& blockStart,
 		f_cnt_t frames, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot);
+	/*! new-p11-66: a transport jump (a loop wrap, or a seek taking effect at a stretch's first frame) landed at
+	 *  @a atFrame of the period, so the play position is no longer @a expectedTicks. Every model given a ramp this
+	 *  period (the list buildAutomationRamps() and the splices keep) holds from that frame on, without reading a
+	 *  clip, and a request is recorded for the next per-tick read of the song to splice the destination's ramp for
+	 *  the frames left inside the clip lock it already holds (spliceAutomationRampLocked). Returns at once when
+	 *  nothing jumped. Realtime: no allocation, no lock, no wait; it takes no clip lock of its own. */
+	void rebaseAutomationRampsAfterJump(tick_t expectedTicks, f_cnt_t atFrame, f_cnt_t framesPerPeriod,
+		int frameOffsetInTick);
+	/*! new-p11-66: the clip-locked half of the jump's splice, called by TrackContainer::collectAutomatedValues()
+	 *  with @a clip's RenderLock held. Does nothing for a null or inactive @a splice, or a clip that publishes no
+	 *  ramp; otherwise builds @a clip's ramp at @a time for the frames left and splices it into its targets. */
+	static void spliceAutomationRampLocked(AutomationClip* clip, TimePos time, const AutomationRampSplice* splice,
+		const AutomationLatency::ReadSnapshot& snapshot);
+#ifdef LMMS_TESTING
+	/*! new-p11-66 test seam: @a probe is called on the render thread at the end of every stretch of
+	 *  processNextBuffer()'s tick loop (after the tracks played it, before the frame counters move on)
+	 *  with the stretch's first frame. A test moves the play head from it to land a seek at a known
+	 *  point of the block, the way the GUI's Timeline::setTicks can land one at any point. nullptr
+	 *  clears it. Test builds only. */
+	static void setTickStretchProbeForTest(void (*probe)(Song*, f_cnt_t));
+#endif
 
 	inline int getLoadingTrackCount() const
 	{
 		return m_nLoadingTrack;
 	}
 
-	inline int getMilliseconds() const
+	inline qint64 getMilliseconds() const
 	{
 		return getMilliseconds(m_playMode);
 	}
 
 	//! Returns the elapsed milliseconds since the start of the song
 	//! This function attempts to give the correct value even despite mid-song tempo changes
-	inline int getMilliseconds(PlayMode playMode) const
+	//! The value is qint64 (new-p10-467): the Timeline's elapsed seconds is a double and a seek can
+	//! land past INT_MAX ms (~24.8 days) long before the tick range ends, so a 32-bit return wrapped
+	//! to negative times in every readout that formats it.
+	inline qint64 getMilliseconds(PlayMode playMode) const
 	{
-		return 1000 * getTimeline(playMode).getElapsedSeconds();
+		return static_cast<qint64>(1000.0 * getTimeline(playMode).getElapsedSeconds());
 	}
 
 	inline int getBars() const
@@ -483,7 +531,25 @@ public:
 	// file management
 	void createNewProject();
 	void createNewProjectFromTemplate( const QString & templ );
-	void loadProject( const QString & filename, const QStringList & skipSections = QStringList() );
+	/*! What loadProject() did with the file it was given (new-p12-258).
+	 *
+	 *  Three outcomes, and only two of them show up in loadRefusal(): a
+	 *  CANCELLED load has no reason to record, because nothing was wrong with
+	 *  the file - a human stopped it - yet the document it leaves behind is
+	 *  neither the file's nor the previous session's. A caller asking "is the
+	 *  document I asked for loaded?" must read this answer, not the absence of
+	 *  a refusal. */
+	enum class LoadResult
+	{
+		//! Loaded: wholly, or partly when skipSections asked (notLoadedSections()).
+		Accepted,
+		//! NOT loaded; the PREVIOUS project is still the loaded one and loadRefusal() says why.
+		Refused,
+		//! Stopped by the loading dialog's Cancel button (loadingCancelled()): the document
+		//! is now a NEW, default project, and no refusal is recorded.
+		Cancelled,
+	};
+	LoadResult loadProject( const QString & filename, const QStringList & skipSections = QStringList() );
 	bool guiSaveProject();
 	bool guiSaveProjectAs(const QString & filename);
 	bool saveProjectFile(const QString & filename, bool withResources = false,
@@ -813,6 +879,12 @@ private:
 	bool holdOverflowingAutomationTick() noexcept;
 	void processAutomations(const TrackList& tracks, TimePos timeStart, f_cnt_t frames,
 		const AutomationLatency::ReadSnapshot& latencySnapshot);
+	//! container->fillAutomatedValues(); for the song's own read a jump's splice request rides along (new-p11-66).
+	void fillAutomatedValuesSpliced(TrackContainer* container, AutomationRenderScratch& level,
+		AutomationRenderScratch* inner, TimePos time, int clipNum, const AutomationLatency::ReadSnapshot& snapshot,
+		const AutomationRampSplice* splice) const;
+	//! The end of a tick-loop stretch: the frame offset moves on unless a seek landed in it (new-p11-66).
+	void settleStretchFrameOffset(tick_t stretchTicks, float frameOffsetInTick);
 	void noteRecordedModel(const AutomatableModel* model);
 	/*! Applies the automation writes the render thread queued in the clips
 	 *  (cluster 5388). Control thread; the render thread may not edit a clip's
@@ -992,6 +1064,10 @@ private:
 	AutomationRenderScratch m_automationLevel{AutomationRenderScratch::RenderCapacity};
 	AutomationRenderScratch m_automationInner{AutomationRenderScratch::RenderCapacity};
 	AutomationRenderScratch m_automationRecordClips{AutomationRenderScratch::RenderCapacity};
+	//! new-p11-66: the models the period's ramps went to (render thread only), and the jump's pending splice
+	//! request, which the next per-tick read consumes. Both are reset by buildAutomationRamps().
+	RampTargetList m_rampTargets;
+	AutomationRampSplice m_pendingRampSplice;
 	std::vector<const AutomatableModel*> m_recordedModels;
 	std::atomic<std::uint64_t> m_automationScratchOverflows{0};
 	//! Set by the render path when it held an overflowing tick; cleared by growAutomationScratchIfShort.

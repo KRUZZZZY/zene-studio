@@ -113,6 +113,14 @@ ControlResult editMove(const QJsonObject& args)
 		args.value(QStringLiteral("position")).toDouble());
 	const tick_t delta = to - from;
 
+	// Preflight every planned destination before any checkpoint or write, so a
+	// refused lock (a peer the delta would push before the song start) writes
+	// nothing at all - see checkMoveDestinations in ControlCommandsVcaShared.h.
+	if (!checkMoveDestinations(group, anchor, from, spanEnd, delta, to, &error))
+	{
+		return error;
+	}
+
 	LockedEditResult out;
 	for (int trackId : group->editTracks())
 	{
@@ -192,7 +200,9 @@ void registerVcaEditMove(ControlRegistry& registry)
 		"a member track whose clips overlap the anchor's pre-command span is moved by the delta, "
 		"a member with nothing there is reported in unlocked_tracks, and a member whose track is "
 		"gone in skipped_tracks. Refused, typed, when the group's phase lock is off, when the "
-		"anchor's track is not in the edit set, or when the set has fewer than two live tracks. "
+		"anchor's track is not in the edit set, when the set has fewer than two live tracks, or "
+		"when the delta would push any locked clip outside the song range - before the song start "
+		"or past the largest tick (nothing then moves). "
 		"One control.undo returns every moved clip. Reversible through the ProjectJournal (a "
 		"composite Clip checkpoint covering every clip the lock moved).");
 	cmd.argsSchema = control::objectSchema({

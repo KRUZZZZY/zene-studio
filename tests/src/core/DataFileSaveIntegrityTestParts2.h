@@ -25,7 +25,7 @@
 
 // Complete fixture method definitions; included once after the fixture declaration.
 
-void DataFileSaveIntegrityTest::newFileWithNestedContentBeforeDirectContentIsNotAdopted() {
+void DataFileSaveIntegrityTest::aNestedBeforeDirectNewFileIsPreservedNotDeleted() {
 	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );
@@ -36,12 +36,14 @@ void DataFileSaveIntegrityTest::newFileWithNestedContentBeforeDirectContentIsNot
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
 	QVERIFY( first.writeFile( target ) );
-	const QString oldText = readText( target );
+	const QByteArray projectBytes = readBytes( target );
 
-	QVERIFY( writeText( temp, QStringLiteral( "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	const QByteArray sidecar = QByteArrayLiteral(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 		"<zene-project version=\"40\" type=\"song\"><head/>"
 		"<wrapper><song s5probe=\"nested\"/></wrapper>"
-		"<song s5probe=\"direct\"/></zene-project>\n" ) ) );
+		"<song s5probe=\"direct\"/></zene-project>\n" );
+	QVERIFY( writeBytes( temp, sidecar ) );
 
 	QString report;
 	QString probe;
@@ -52,13 +54,15 @@ void DataFileSaveIntegrityTest::newFileWithNestedContentBeforeDirectContentIsNot
 		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
 	}
 
-	QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ),
-		qPrintable( QStringLiteral( "a nested-before-direct .new was adopted; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( !QFile::exists( temp ), "the nested-before-direct .new was not discarded" );
+	QVERIFY2( QFile::exists( temp ), "the nested-before-direct .new was deleted" );
+	QCOMPARE( readBytes( temp ), sidecar );
+	QCOMPARE( readBytes( target ), projectBytes );
 	QCOMPARE( probe, QStringLiteral( "old" ) );
-	QCOMPARE( readText( target ), oldText );
+	QVERIFY2( report.contains( temp ) && report.contains( target ),
+		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
+			.arg( report ) ) );
 }
-void DataFileSaveIntegrityTest::deeplyNestedNewFileIsRefusedBeforeParsing() {
+void DataFileSaveIntegrityTest::aDeeplyNestedNewFileIsNeverParsedAndPreserved() {
 	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );
@@ -69,15 +73,15 @@ void DataFileSaveIntegrityTest::deeplyNestedNewFileIsRefusedBeforeParsing() {
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
 	QVERIFY( first.writeFile( target ) );
-	const QString oldText = readText( target );
+	const QByteArray projectBytes = readBytes( target );
 
-	QString nested = QStringLiteral(
+	QByteArray nested = QByteArrayLiteral(
 		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 		"<zene-project version=\"40\" type=\"song\"><head/><song>" );
-	for( int i = 0; i < MaxProjectXmlDepth + 16; ++i ) { nested += QStringLiteral( "<x>" ); }
-	for( int i = 0; i < MaxProjectXmlDepth + 16; ++i ) { nested += QStringLiteral( "</x>" ); }
-	nested += QStringLiteral( "</song></zene-project>\n" );
-	QVERIFY( writeText( temp, nested ) );
+	for( int i = 0; i < MaxProjectXmlDepth + 16; ++i ) { nested += QByteArrayLiteral( "<x>" ); }
+	for( int i = 0; i < MaxProjectXmlDepth + 16; ++i ) { nested += QByteArrayLiteral( "</x>" ); }
+	nested += QByteArrayLiteral( "</song></zene-project>\n" );
+	QVERIFY( writeBytes( temp, nested ) );
 
 	QString report;
 	QString probe;
@@ -88,11 +92,13 @@ void DataFileSaveIntegrityTest::deeplyNestedNewFileIsRefusedBeforeParsing() {
 		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
 	}
 
-	QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ),
-		qPrintable( QStringLiteral( "a deeply nested .new was adopted; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( !QFile::exists( temp ), "the deeply nested .new was not discarded" );
+	QVERIFY2( QFile::exists( temp ), "the deeply nested .new was deleted" );
+	QCOMPARE( readBytes( temp ), nested );
+	QCOMPARE( readBytes( target ), projectBytes );
 	QCOMPARE( probe, QStringLiteral( "old" ) );
-	QCOMPARE( readText( target ), oldText );
+	QVERIFY2( report.contains( temp ) && report.contains( target ),
+		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
+			.arg( report ) ) );
 }
 void DataFileSaveIntegrityTest::newFileDeclaringAnEnormousSizeIsRefusedBeforeDecompressing() {
 	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
@@ -100,7 +106,7 @@ void DataFileSaveIntegrityTest::newFileDeclaringAnEnormousSizeIsRefusedBeforeDec
 	QVERIFY( dir.isValid() );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
@@ -136,7 +142,7 @@ void DataFileSaveIntegrityTest::unreadableNewFileIsPreservedNotDeleted() {
 	QVERIFY( dir.isValid() );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
@@ -169,10 +175,10 @@ void DataFileSaveIntegrityTest::unreadableNewFileIsPreservedNotDeleted() {
 	}
 
 	QVERIFY2( !report.contains( QStringLiteral( "Discarded incomplete" ) ),
-		qPrintable( QStringLiteral( "an unreadable .new was treated as incomplete; captured: [%1]" ).arg( report ) ) );
+		qPrintable( QStringLiteral( "an unreadable staged save was treated as incomplete; captured: [%1]" ).arg( report ) ) );
 	QVERIFY2( report.contains( QStringLiteral( "Could not read" ) ),
-		qPrintable( QStringLiteral( "no report line for the unreadable .new; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( QFile::exists( temp ), "the unreadable .new was deleted - the only staged save is gone" );
+		qPrintable( QStringLiteral( "no report line for the unreadable staged save; captured: [%1]" ).arg( report ) ) );
+	QVERIFY2( QFile::exists( temp ), "the unreadable staged save was deleted - the only staged save is gone" );
 	QCOMPARE( probe, QStringLiteral( "old" ) );  // not adopted while it cannot be checked
 	QCOMPARE( readText( target ), oldText );
 
@@ -188,7 +194,7 @@ void DataFileSaveIntegrityTest::unnamedDataFileLeavesTheWorkingDirectoryTempAlon
 	QVERIFY( dir.isValid() );
 
 	// A truncated temp, the kind recovery discards: someone else's save.
-	const QString temp = dir.filePath( QStringLiteral( ".new" ) );
+	const QString temp = dir.filePath( QStringLiteral( ".zene-new" ) );
 	QVERIFY( writeText( temp, QStringLiteral(
 		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 		"<zene-project version=\"40\" type=\"song\"><head><s5" ) ) );
@@ -204,7 +210,7 @@ void DataFileSaveIntegrityTest::unnamedDataFileLeavesTheWorkingDirectoryTempAlon
 	}
 
 	QVERIFY2( QFile::exists( temp ),
-		"an unnamed DataFile discarded the working directory's .new temp" );
+		"an unnamed DataFile discarded the working directory's .zene-new temp" );
 	QVERIFY2( !report.contains( QStringLiteral( "Discarded incomplete" ) ),
 		qPrintable( QStringLiteral( "an unnamed DataFile reported a discard; captured: [%1]" )
 			.arg( report ) ) );
@@ -218,7 +224,7 @@ void DataFileSaveIntegrityTest::failedBackupCopyKeepsThePreviousBackup() {
 	const QString target = dir.filePath( QStringLiteral( "saved.mmp" ) );
 	const QString bak = target + QStringLiteral( ".bak" );
 	const QString bakTemp = bak + QStringLiteral( ".new" );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 	QVERIFY( writeText( target, QStringLiteral( "current" ) ) );
 	QVERIFY( writeText( bak, QStringLiteral( "older generation" ) ) );
 	// Occupy the staging name so the new backup cannot be produced there.
@@ -297,7 +303,7 @@ void DataFileSaveIntegrityTest::olderPendingSaveDoesNotReplaceANewerProject() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "newer" );
@@ -320,8 +326,8 @@ void DataFileSaveIntegrityTest::olderPendingSaveDoesNotReplaceANewerProject() {
 	}
 
 	QVERIFY2( report.contains( QStringLiteral( "older than the project" ) ),
-		qPrintable( QStringLiteral( "no conflict report for a stale .new; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( QFile::exists( temp ), "the stale .new was consumed over the newer project" );
+		qPrintable( QStringLiteral( "no conflict report for a stale staged save; captured: [%1]" ).arg( report ) ) );
+	QVERIFY2( QFile::exists( temp ), "the stale staged save was consumed over the newer project" );
 	QCOMPARE( probe, QStringLiteral( "newer" ) );
 	QCOMPARE( readText( target ), newerText );
 }
@@ -333,7 +339,7 @@ void DataFileSaveIntegrityTest::pendingSaveOfAnotherDocumentTypeIsNotAdopted() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "project" );
@@ -360,7 +366,7 @@ void DataFileSaveIntegrityTest::pendingSaveOfAnotherDocumentTypeIsNotAdopted() {
 
 	QVERIFY2( report.contains( QStringLiteral( "is not this project's save" ) ),
 		qPrintable( QStringLiteral( "no type-mismatch report; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( QFile::exists( temp ), "the other-type .new was consumed over the project" );
+	QVERIFY2( QFile::exists( temp ), "the other-type staged save was consumed over the project" );
 	QCOMPARE( probe, QStringLiteral( "project" ) );
 	QCOMPARE( readText( target ), projectText );
 }
@@ -372,7 +378,7 @@ void DataFileSaveIntegrityTest::adoptionKeepsThePreviousProjectAsABackup() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 	const QString bak = target + QStringLiteral( ".bak" );
 
 	DataFile first( DataFile::Type::SongProject );
@@ -399,7 +405,7 @@ void DataFileSaveIntegrityTest::adoptionKeepsThePreviousProjectAsABackup() {
 	}
 
 	QCOMPARE( probe, QStringLiteral( "new" ) );
-	QVERIFY2( !QFile::exists( temp ), "the adopted .new was not consumed" );
+	QVERIFY2( !QFile::exists( temp ), "the adopted staged save was not consumed" );
 	// A completed save would have left the previous version here before the
 	// rename; recovery must not be the one path that destroys it.
 	QVERIFY2( QFile::exists( bak ), "adoption destroyed the previous project with no backup" );
@@ -413,7 +419,7 @@ void DataFileSaveIntegrityTest::adoptionIsRefusedWhenTheBackupCannotBeMade() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 
 	DataFile first( DataFile::Type::SongProject );
 	first.content().setAttribute( "s5probe", "old" );
@@ -438,7 +444,7 @@ void DataFileSaveIntegrityTest::adoptionIsRefusedWhenTheBackupCannotBeMade() {
 
 	QVERIFY2( report.contains( QStringLiteral( "could not back up" ) ),
 		qPrintable( QStringLiteral( "no backup-failure report; captured: [%1]" ).arg( report ) ) );
-	QVERIFY2( QFile::exists( temp ), "the .new was consumed although its predecessor was not preserved" );
+	QVERIFY2( QFile::exists( temp ), "the staged save was consumed although its predecessor was not preserved" );
 	QCOMPARE( probe, QStringLiteral( "old" ) );
 	QCOMPARE( readText( target ), oldText );
 }
@@ -450,7 +456,7 @@ void DataFileSaveIntegrityTest::adoptionHonoursTheDisableBackupConfiguration() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
-	const QString temp = target + QStringLiteral( ".new" );
+	const QString temp = target + QStringLiteral( ".zene-new" );
 	const QString bak = target + QStringLiteral( ".bak" );
 
 	DataFile first( DataFile::Type::SongProject );
@@ -474,7 +480,136 @@ void DataFileSaveIntegrityTest::adoptionHonoursTheDisableBackupConfiguration() {
 		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
 
 	QCOMPARE( probe, QStringLiteral( "new" ) );
-	QVERIFY2( !QFile::exists( temp ), "the adopted .new was not consumed" );
+	QVERIFY2( !QFile::exists( temp ), "the adopted staged save was not consumed" );
 	QVERIFY2( !QFileInfo::exists( bak ),
 		"recovery wrote a backup although app/disablebackup is set" );
+}
+
+namespace
+{
+
+//! A ZIP local header cut off after its signature and the bytes that follow
+//! it: the shape of a container this program writes, far too short to be one.
+QByteArray malformedContainerHeader()
+{
+	QByteArray bytes = QByteArrayLiteral( "PK" );
+	bytes.append( char( 0x03 ) ).append( char( 0x04 ) ).append( QByteArray( 10, '\0' ) );
+	return bytes;
+}
+
+} // namespace
+
+void DataFileSaveIntegrityTest::foreignSidecarContentsArePreserved_data() {
+	QTest::addColumn<QByteArray>( "sidecar" );
+	QTest::newRow( "empty" ) << QByteArray();
+	QTest::newRow( "prose" ) << QByteArrayLiteral( "<3 lyrics for the bridge" );
+	QTest::newRow( "malformed-container" ) << malformedContainerHeader();
+}
+void DataFileSaveIntegrityTest::foreignSidecarContentsArePreserved() {
+	QFETCH( QByteArray, sidecar );
+	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	ConfigManager::inst()->setValue( QStringLiteral( "app" ),
+		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
+
+	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
+	const QString foreign = target + QStringLiteral( ".new" );
+
+	DataFile first( DataFile::Type::SongProject );
+	first.content().setAttribute( "s5probe", "old" );
+	QVERIFY( first.writeFile( target ) );
+	const QByteArray projectBytes = readBytes( target );
+	QVERIFY( writeBytes( foreign, sidecar ) );
+
+	QString report;
+	QString probe;
+	{
+		MessageRecorder recorder;
+		DataFile loaded( target );
+		report = recorder.messages();
+		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
+	}
+
+	QVERIFY2( QFile::exists( foreign ),
+		"recovery deleted a sidecar this program's saves never wrote" );
+	QCOMPARE( readBytes( foreign ), sidecar );
+	QCOMPARE( readBytes( target ), projectBytes );
+	QCOMPARE( probe, QStringLiteral( "old" ) );
+	QVERIFY2( report.contains( foreign ) && report.contains( target ),
+		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
+			.arg( report ) ) );
+}
+void DataFileSaveIntegrityTest::aForeignFileThatLooksLikeAProjectIsStillNotAdopted() {
+	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	ConfigManager::inst()->setValue( QStringLiteral( "app" ),
+		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
+
+	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
+	const QString foreign = target + QStringLiteral( ".new" );
+
+	DataFile first( DataFile::Type::SongProject );
+	first.content().setAttribute( "s5probe", "old" );
+	QVERIFY( first.writeFile( target ) );
+	const QByteArray projectBytes = readBytes( target );
+
+	// Complete, recognised, of this project's type, and NEWER than the
+	// project: every check but ownership would adopt it.
+	QVERIFY( writeText( foreign, pendingSong( QStringLiteral( "foreign" ) ) ) );
+	const QByteArray foreignBytes = readBytes( foreign );
+	QVERIFY( setModifiedTime( target, 1000000 ) );
+	QVERIFY( setModifiedTime( foreign, 2000000 ) );
+
+	QString report;
+	QString probe;
+	{
+		MessageRecorder recorder;
+		DataFile loaded( target );
+		report = recorder.messages();
+		probe = loaded.content().attribute( QStringLiteral( "s5probe" ) );
+	}
+
+	QVERIFY2( QFile::exists( foreign ),
+		"recovery adopted and consumed a sidecar this program did not write" );
+	QCOMPARE( readBytes( foreign ), foreignBytes );
+	QCOMPARE( readBytes( target ), projectBytes );
+	QCOMPARE( probe, QStringLiteral( "old" ) );
+	QVERIFY2( report.contains( foreign ) && report.contains( target ),
+		qPrintable( QStringLiteral( "the sidecar was not reported by both names; captured: [%1]" )
+			.arg( report ) ) );
+}
+void DataFileSaveIntegrityTest::truncatedOwnedTempIsDiscardedWithReport() {
+	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	ConfigManager::inst()->setValue( QStringLiteral( "app" ),
+		QStringLiteral( "disablebackup" ), QStringLiteral( "0" ) );
+
+	const QString target = dir.filePath( QStringLiteral( "song.mmp" ) );
+	const QString owned = target + QStringLiteral( ".zene-new" );
+
+	DataFile first( DataFile::Type::SongProject );
+	first.content().setAttribute( "s5probe", "old" );
+	QVERIFY( first.writeFile( target ) );
+	const QByteArray projectBytes = readBytes( target );
+
+	// Staged by this program and cut off mid-tag: the one case recovery owns.
+	QVERIFY( writeText( owned, QStringLiteral(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		"<zene-project version=\"40\" type=\"song\"><head><s5" ) ) );
+
+	QString report;
+	{
+		MessageRecorder recorder;
+		DataFile loaded( target );
+		report = recorder.messages();
+	}
+
+	QVERIFY2( report.contains( QStringLiteral( "Discarded incomplete" ) ),
+		qPrintable( QStringLiteral( "discard printed no report line; captured: [%1]" )
+			.arg( report ) ) );
+	QVERIFY2( !QFile::exists( owned ), "the truncated staged save was not discarded" );
+	QCOMPARE( readBytes( target ), projectBytes );
 }

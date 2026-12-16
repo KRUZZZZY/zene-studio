@@ -37,7 +37,9 @@
 
 #include <QJsonArray>
 #include <QFile>
+#include <QImage>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QSlider>
 #include <QTemporaryDir>
@@ -53,6 +55,7 @@
 #include "DesignTokens.h"
 #include "Engine.h"
 #include "Knob.h"
+#include "Song.h"
 #include "UiConfigStore.h"
 #include "WcagContrast.h"
 #include "WorkspaceWindows.h"
@@ -392,6 +395,50 @@ private slots:
 		QVERIFY2(clock.refresh().startsWith(QStringLiteral("1 . 1 . 000")), qPrintable(clock.refresh()));
 	}
 
+	//! BUG 9 (new-p10-467): the elapsed milliseconds overflow a signed int at ~24.8 days, so the large clock
+	//! (WorkspaceWindows.cpp:204), the transport readout and the Carla guest time-info all wrap or go negative.
+	//! Seek at 60 BPM to a tick whose elapsed time is well past INT_MAX ms and read the clock back: the minutes
+	//! field must be the true, positive, 64-bit count derived from the Timeline's own elapsed-seconds double.
+	void theClockShowsLongTimesWithoutWrapping()
+	{
+		Engine::getSong()->tempoModel().setValue(60);
+		Engine::getSong()->getTimeline().setTicks(300000000);
+		const qint64 expectedMs = static_cast<qint64>(1000.0 *
+			Engine::getSong()->getTimeline().getElapsedSeconds());
+		QVERIFY2(expectedMs > std::numeric_limits<int>::max(),
+			qPrintable(QStringLiteral("the seek must land past INT_MAX ms, got %1").arg(expectedMs)));
+		LargeClock clock;
+		const QString shown = clock.refresh();
+		const QString expectedTime = QStringLiteral("%1:%2.%3").arg(expectedMs / 60000)
+			.arg((expectedMs / 1000) % 60, 2, 10, QLatin1Char('0'))
+			.arg((expectedMs % 1000) / 10, 2, 10, QLatin1Char('0'));
+		QVERIFY2(shown.endsWith(expectedTime),
+			qPrintable(QStringLiteral("expected the clock to end with %1, got %2").arg(expectedTime, shown)));
+		// The proof picture (off by default): the real LargeClock widget, driven by the product's own
+		// window.screenshot where this process has a shell, else its own grab(), like the other GUI tests.
+		const QString shot = qEnvironmentVariable("ZENE_LARGE_CLOCK_SHOT");
+		if (!shot.isEmpty())
+		{
+			clock.show();
+			clock.raise();
+			clock.activateWindow();
+			QCoreApplication::processEvents();
+			const ControlResult taken = run(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+			if (taken.ok && QApplication::activeWindow() == &clock)
+			{
+				qInfo().noquote() << "captured the large clock with window.screenshot window=active:" << shot;
+			}
+			else
+			{
+				qInfo().noquote() << "window.screenshot did not render the large clock ("
+					<< (taken.ok ? QStringLiteral("no active window") : taken.errorMessage)
+					<< "); grabbing it instead:" << shot;
+				QVERIFY2(clock.grab().save(shot, "PNG"), qPrintable(shot));
+			}
+		}
+	}
+
 	void theTunerWindowListensWhileOpen()
 	{
 		{
@@ -491,6 +538,43 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!crosshairShown());
 		QVERIFY(!overlay->isVisible());
+	}
+
+	//! The cross-hair is a transparent child of the arranger (ArrangerAids.cpp: WA_NoSystemBackground, and paintEvent
+	//! returns before drawing when the pointer is outside): it paints its two guides and nothing else. A child paints
+	//! onto the arranger's own backing store, so a paintEvent that filled or cleared its area would erase the arranger
+	//! under it - measured black over the whole arranger when cluster new-p16-285's "clear to transparent" was tried.
+	//! With no guide to draw the overlay must leave every pixel of the area it covers untouched.
+	void theCrosshairLeavesTheArrangerShowingThrough()
+	{
+		struct Canvas : public QWidget
+		{
+			void paintEvent(QPaintEvent*) override { QPainter p(this); p.fillRect(rect(), fill); }
+			const QColor fill{0x12, 0x34, 0x56};
+		};
+		Canvas arranger;
+		arranger.resize(320, 200);
+		arranger.show();
+		installArrangerAids(&arranger);
+		showCrosshair(true);
+		auto* overlay = arranger.findChild<QWidget*>(QStringLiteral("arrangerCrosshair"));
+		QVERIFY(overlay != nullptr);
+		QVERIFY(overlay->isVisible());
+		QCOMPARE(overlay->geometry(), arranger.rect());
+		// The arranger's pixels are under the overlay, as they are in the backing store the arranger paints on.
+		QImage under(arranger.size(), QImage::Format_ARGB32_Premultiplied);
+		under.fill(arranger.fill);
+		{
+			QPainter p(&under);
+			overlay->render(&p);
+		}
+		int painted = 0;
+		for (int y = 0; y < under.height(); ++y)
+		{
+			for (int x = 0; x < under.width(); ++x) { painted += under.pixelColor(x, y) == arranger.fill ? 0 : 1; }
+		}
+		QVERIFY2(painted == 0, qPrintable(QStringLiteral("the overlay painted over %1 pixels of the arranger").arg(painted)));
+		showCrosshair(false);
 	}
 
 	//! window.layout_save trims the name (src/gui/ControlCommandsLayouts.cpp saveLayout), so a layout
