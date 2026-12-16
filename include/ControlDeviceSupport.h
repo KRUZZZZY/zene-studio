@@ -314,7 +314,11 @@ LMMS_EXPORT ControlResult controlRestoreDeviceState(const ControlDeviceHandle& h
 LMMS_EXPORT ControlResult controlRestoreCapturedState(const QString& targetId,
 	const QString& pluginId, const QByteArray& bytes);
 
-//! The product's preset directories for this device (trailing slash included).
+/*! The product's preset directories for this device (trailing slash included).
+ *  Empty when the device's folder would escape that directory - the folder
+ *  comes from the device itself (a hosted plug-in's label, an instrument's
+ *  display name), so callers must refuse rather than read or write through
+ *  the empty path. */
 LMMS_EXPORT QString controlUserPresetDir(const ControlDeviceHandle& handle);
 LMMS_EXPORT QString controlFactoryPresetDir(const ControlDeviceHandle& handle);
 
@@ -326,10 +330,18 @@ struct ControlPresetLocation
 	bool legacy = false;
 };
 
+//! True when every preset folder of @a handle (own user/factory and any old
+//! shared folder) stays inside its preset directory; false with *error set to
+//! InvalidArgs otherwise.
+LMMS_EXPORT bool controlCheckDevicePresetFolders(const ControlDeviceHandle& handle, ControlResult* error);
+
 //! Cluster 4984: the device's presets: its user then factory folder, then (read only) the old shared folder's
-//! user then factory files that belong to this device.
-LMMS_EXPORT QJsonArray controlListDevicePresets(const ControlDeviceHandle& handle);
-LMMS_EXPORT ControlPresetLocation controlFindDevicePreset(const ControlDeviceHandle& handle, const QString& fileName);
+//! user then factory files that belong to this device. Empty when the device's own or legacy folder escapes
+//! the preset directory; when @a error is given, that refusal is reported as InvalidArgs.
+LMMS_EXPORT QJsonArray controlListDevicePresets(const ControlDeviceHandle& handle,
+	ControlResult* error = nullptr);
+LMMS_EXPORT ControlPresetLocation controlFindDevicePreset(const ControlDeviceHandle& handle,
+	const QString& fileName, ControlResult* error = nullptr);
 
 //! Selects the bounded reader's input class. Project documents have a separate
 //! allowance from device state and preset files.
