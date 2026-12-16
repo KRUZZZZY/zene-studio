@@ -51,7 +51,6 @@ class MidiClip;
 class NotePlayHandle;
 
 using NotePlayHandleList = QList<NotePlayHandle*>;
-using ConstNotePlayHandleList = QList<const NotePlayHandle*>;
 
 class LMMS_EXPORT NotePlayHandle : public PlayHandle, public Note
 {
@@ -322,11 +321,6 @@ public:
 	    belonging to this instrument track - used by arpeggiator.
 	    Ignores child note-play-handles, returns -1 when called on one */
 	int index() const;
-
-	/*! Returns list of note-play-handles belonging to given instrument track.
-	    If allPlayHandles = true, also released note-play-handles and children
-	    are returned */
-	static ConstNotePlayHandleList nphsOfInstrumentTrack( const InstrumentTrack* Track, bool allPlayHandles = false );
 
 	/*! Returns whether given NotePlayHandle instance is equal to *this */
 	bool operator==( const NotePlayHandle & _nph ) const;
