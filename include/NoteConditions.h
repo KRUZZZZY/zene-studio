@@ -24,6 +24,8 @@
 #ifndef LMMS_NOTE_CONDITIONS_H
 #define LMMS_NOTE_CONDITIONS_H
 
+#include <cstdint>
+
 #include <QString>
 
 #include "lmms_export.h"
@@ -56,9 +58,11 @@ struct LMMS_EXPORT NoteConditions
 	int group = 0;
 	int lyric = 0;
 
-	bool recursOnPass(int pass) const
+	bool recursOnPass(std::uint64_t pass) const
 	{
-		return recurLength <= 0 || ((recurMask >> (pass % recurLength)) & 1) != 0;
+		// Wide pass (MidiPlayback::pass()): the modulo stays unsigned, so the shift count is
+		// never negative - a narrowed int pass could make it one (undefined shift).
+		return recurLength <= 0 || ((recurMask >> (pass % static_cast<std::uint64_t>(recurLength))) & 1) != 0;
 	}
 	bool isNeutral() const;
 	bool operator==(const NoteConditions& other) const;
