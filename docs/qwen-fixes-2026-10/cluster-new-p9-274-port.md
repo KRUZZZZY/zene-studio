@@ -95,6 +95,7 @@ Builds run from the worktree root; `ctest` from `build/tests`.
 | Sibling family test | `ctest -R '^(SmfInterchangeTest\|SmfInterchangeRoundTripTest)$' --output-on-failure > test-6-smf-family.log` | **0** — 2/2 passed |
 | all-sources recipe check | `bash tests/all-sources-reproduce.sh > gate-1-all-sources.log` | 0 (`REPRODUCES`) |
 | **Gates** | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gate-2-feature-check.log` | **0** — all 8 rows PASS, `RESULT: PASS` |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-274-port > submit-check-1.log` | **0** — `RESULT: PASS - submit` (all six PASS rows, five ASK items answered below) |
 
 Feature-check table (`gate-2-feature-check.log`):
 
@@ -126,6 +127,9 @@ product files (`plugins/MidiExport/MidiFile.hpp`, `plugins/MidiExport/MidiExport
    The initial RED on the untouched product was also EXIT 8 (`test-1-red.log`).
 2. **Deterministic.** All inputs are literal tick values, fixed tempo-map ticks, and
    synchronous file writes in a `QTemporaryDir`; no clocks, sleeps, threads or skips.
+   The negative-tick case reads a fixed literal `-10` through a local `volatile int`
+   only to keep the pre-fix build from rejecting the narrowing at compile time; its value
+   never varies.
 3. **Fix at the cause and complete.** `writeVarLength` itself refuses a fifth byte before
    appending; `writeEventsToBuffer` validates every event (absolute tick, gap, track-name
    length) before writing; `writeToBuffer` returns false and the existing single caller
