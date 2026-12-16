@@ -823,6 +823,7 @@ struct MTSClient
                                 double detune = (static_cast<double>(sysex_value & 16383) - 8192.0) / (sysex_value > 8192 ? 8191.0 : 8192.0);
                                 for (int j = note; j < 128; j += 12)
                                     updateTuning(j, j, detune);
+                                sysex_value = 0;
                                 if (++note >= 12)
                                     state = format == eScaleOctTwoByte ? eCheckSum : eIgnoring;
                             }
