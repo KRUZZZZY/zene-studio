@@ -4770,3 +4770,5 @@ docs/qwen-fixes-2026-10/cluster-4089.md
 docs/qwen-fixes-2026-10/cluster-new-p17-219-port.md
 # cluster new-p10-293-port (2026-11): fix and verification report for a non-finite gate in detectNotes (fork-NEW).
 docs/qwen-fixes-2026-10/cluster-new-p10-293-port.md
+# cluster new-p17-107 (2026-10): ALREADY-FIXED report - paintAlong already walks grid boundaries; one-tick far-zoom probe in NoteEditorTest.
+docs/qwen-fixes-2026-10/cluster-new-p17-107.md
