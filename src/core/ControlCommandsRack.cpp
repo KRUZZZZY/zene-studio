@@ -52,7 +52,6 @@
 #include "RackMacros.h"
 #include "RackZones.h"
 
-#include <cmath>
 #include <limits>
 
 namespace lmms
@@ -62,22 +61,6 @@ using namespace control;  // the shared vocabulary lives in ControlVocabulary.h
 
 namespace
 {
-
-//! Read a schema-validated chain as an int without narrowing an out-of-range double.
-bool chainArg(const QJsonObject& args, int& index)
-{
-	const QJsonValue value = args.value(QStringLiteral("chain"));
-	if (!value.isDouble()) { return false; }
-	const double number = value.toDouble();
-	if (!std::isfinite(number) || std::floor(number) != number ||
-		number < static_cast<double>(std::numeric_limits<int>::lowest()) ||
-		number > static_cast<double>(std::numeric_limits<int>::max()))
-	{
-		return false;
-	}
-	index = static_cast<int>(number);
-	return true;
-}
 
 /*! The chain's own state as XML, or empty when it is larger than the bounded
  * snapshot size (SPEC A16's fallback is a *bounded* record, so an oversized one
