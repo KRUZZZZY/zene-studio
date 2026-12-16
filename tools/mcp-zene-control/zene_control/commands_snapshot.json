@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-12T06:39:46Z",
+  "captured_at": "2026-12-16T11:04:26Z",
   "commands": [
     {
       "args_schema": {
@@ -127,7 +127,7 @@
         ],
         "type": "object"
       },
-      "description": "Cancel background task 'id' (as app.tasks lists it): a render-queue job, the library scan, a stem separation job, a plug-in scan or a browser peak read.",
+      "description": "Cancel background task 'id' (as app.tasks lists it): a render-queue job, the library scan, a stem separation job, a plug-in scan, a browser peak read or a stem model download.",
       "group": "app",
       "id": "app.task_cancel",
       "mutating": false,
@@ -147,7 +147,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Every background task in one list - render-queue jobs, the library scan, stem separation jobs, plug-in scans, browser peak reads and auto-mastering - each with an id, kind, state, label and progress (0..1 where it is known); 'active_only' keeps the queued and running ones.",
+      "description": "Every background task in one list - render-queue jobs, the library scan, stem separation jobs, plug-in scans, browser peak reads, stem model downloads and auto-mastering - each with an id, kind, state, label and progress (0..1 where it is known); 'active_only' keeps the queued and running ones.",
       "group": "app",
       "id": "app.tasks",
       "mutating": false,
@@ -1522,7 +1522,7 @@
         ],
         "type": "object"
       },
-      "description": "Move the automation point at 'ticks' to 'new_ticks' and/or 'new_value' (the control's own unit, range-checked) - what the automation editor's arrow keys and drags send. One undo step.",
+      "description": "Move the automation point at 'ticks' to 'new_ticks' and/or 'new_value' (the control's own unit, range-checked) - what the automation editor's arrow keys and drags send. Give at least one of 'new_ticks' or 'new_value'. One undo step; a destination that is the point's own place records none.",
       "group": "automation",
       "id": "automation.move_point",
       "mutating": true,
@@ -5137,7 +5137,10 @@
             "type": "string"
           },
           "note_count": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "position": {
             "type": "number"
@@ -8222,7 +8225,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The transactions recorded for mutating commands (SPEC A16 hook), each with the contract table's class and the serialised size of the record, plus the bounds they are kept within (cap_records/cap_bytes, retained_bytes, evicted, capped).",
+      "description": "The transactions recorded for mutating commands (SPEC A16 hook), each with the contract table's class and the serialised size of the record, plus the bounds they are kept within (cap_records/cap_bytes, retained_bytes, evicted, capped, refused).",
       "group": "control",
       "id": "control.transactions",
       "mutating": false,
@@ -8243,6 +8246,9 @@
             "type": "integer"
           },
           "evicted": {
+            "type": "integer"
+          },
+          "refused": {
             "type": "integer"
           },
           "retained_bytes": {
@@ -8414,6 +8420,9 @@
         "additionalProperties": false,
         "properties": {
           "captured": {
+            "type": "boolean"
+          },
+          "changed": {
             "type": "boolean"
           },
           "channel": {
@@ -8610,6 +8619,9 @@
         "additionalProperties": false,
         "properties": {
           "captured": {
+            "type": "boolean"
+          },
+          "changed": {
             "type": "boolean"
           },
           "channel": {
@@ -11435,7 +11447,7 @@
         ],
         "type": "object"
       },
-      "description": "Quantise a MIDI clip's notes onto a grid of 'grid' ticks, with 'strength' (0..1, default 1) for how far each note travels and a 'humanise_ticks' / 'humanise_velocity' amount added afterwards. 'mode' is 'nearest' (default), 'floor' or 'ceil'. The jitter is a pure function of 'seed' (default 0) and each note's own identity, so the SAME call on the same notes reproduces the same take; and it is a jitter, so applying it again on top of itself rolls again rather than being a no-op. 0.5.0: 'swing' (0..1) delays the notes on odd grid steps by up to half a step; 'scope' (clip or selection) and 'start'/'end' (ticks) limit which notes move. Reversible through the ProjectJournal (MidiClip checkpoint).",
+      "description": "Quantise a MIDI clip's notes onto a grid of 'grid' ticks, with 'strength' (0..1, default 1) for how far each note travels and a 'humanise_ticks' / 'humanise_velocity' amount added afterwards. 'mode' is 'nearest' (default), 'floor' or 'ceil'. The jitter is a pure function of 'seed' (default 0) and each note's own identity, so the SAME call on the same notes reproduces the same take; and it is a jitter, so applying it again on top of itself rolls again rather than being a no-op. 0.5.0: 'swing' (0..1) delays the notes on odd grid steps by up to half a step; 'scope' (clip or selection) and 'start'/'end' (ticks) limit which notes move, and a window must be FORWARD ('end' greater than 'start') - a reversed or empty one is refused rather than silently moving nothing. Reversible through the ProjectJournal (MidiClip checkpoint).",
       "group": "groove",
       "id": "groove.quantize",
       "mutating": true,
@@ -12936,6 +12948,12 @@
           },
           "counters": {
             "type": "object"
+          },
+          "in_flight": {
+            "type": "boolean"
+          },
+          "in_flight_id": {
+            "type": "string"
           },
           "next_bar_ticks": {
             "type": "integer"
@@ -16715,7 +16733,7 @@
         ],
         "type": "object"
       },
-      "description": "Restart a modulator's cycle on every note 'track' (an instrument track, trk-<n>) plays - an envelope or a step sequence per note; before the first note it waits at the start of its cycle. An empty 'track' (or 'none') lets it run free on the timeline again. Saved with the layer; one undo step.",
+      "description": "Restart a modulator's cycle on every note 'track' (an instrument track, trk-<n>) plays - an envelope or a step sequence per note; before the first note it waits at the start of its cycle. An empty 'track' (or 'none') lets it run free on the timeline again, and turns per-voice mode off with it (a per-voice modulator needs a track to follow). Saved with the layer; one undo step.",
       "group": "modulator",
       "id": "modulator.trigger_set",
       "mutating": true,
@@ -18388,8 +18406,6 @@
         "additionalProperties": false,
         "properties": {
           "seed": {
-            "maximum": 2147483647,
-            "minimum": 0,
             "type": "integer"
           }
         },
@@ -18398,7 +18414,7 @@
         ],
         "type": "object"
       },
-      "description": "Set the project's MIDI seed: the PERSISTED half of the seed pair. Every later note.randomize that names no seed rolls from this value, and the save path writes it into the project header, so a take you liked is reproducible after a save and a re-open. The seed travels as a whole number in 0..2147483647 (the engine's is a 32-bit unsigned; a larger one cannot be spelled in this schema subset and is refused rather than truncated). Reversible: a recorded action step on the engine's own undo stack restores the previous seed, so Ctrl+Z and control.undo are one history.",
+      "description": "Set the project's MIDI seed: the PERSISTED half of the seed pair. Every later note.randomize that names no seed rolls from this value, and the save path writes it into the project header, so a take you liked is reproducible after a save and a re-open. The seed travels as a whole number in 0..4294967295, the whole of the engine's 32-bit unsigned range (a larger one is refused rather than truncated, and the seed a project already carries - reported by note.random_seed_get - is always a value this verb takes back). Reversible: a recorded action step on the engine's own undo stack restores the previous seed, so Ctrl+Z and control.undo are one history.",
       "group": "note",
       "id": "note.random_seed_set",
       "mutating": true,
@@ -18441,8 +18457,6 @@
             "type": "string"
           },
           "seed": {
-            "maximum": 2147483647,
-            "minimum": 0,
             "type": "integer"
           },
           "velocity_jitter": {
@@ -20938,7 +20952,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Every device this build can load: built-in effect and instrument modules plus the devices of the shipped hosting formats (LADSPA, LV2, VST3 and CLAP), each with a dev-<n> id that is deterministic for the binary. dev-<n> is a catalogue index, not a persisted project id, and 'loadable' says whether plugin.load accepts the entry. Each entry carries 'vendor' - who made it, as its own format reports it (\"Zene Studio\" for a built-in, the LADSPA maker, the LV2 author, the VST3 or CLAP factory's vendor; empty when the format reports none, which the device picker reads as \"Not reported\"). Format order is built-in, then LADSPA, then LV2, then VST3, then CLAP, then AU, so adding a host does not renumber the ids of the formats that were already there. macOS builds also list Audio Units (format 'au', from the system component registry; each entry carries its 'component' type:subtype:manufacturer and the 'scan_cache_path' its quarantine entry uses); other builds have no 'au' format. VST2 instruments, then VST2 effects (format 'vst2', Q050-481.1/.2), come last: hosted through Carla, found by Carla's own out-of-process discovery under ZENE_VST2_PATH or else VST_PATH, the VST directory setting and ~/.vst; each carries its 'file', VST2 'unique_id', 'binary' (native, win64, win32) and 'bridged' (a Windows binary run through Carla's Wine bridge). None are listed when no Carla runtime is installed.",
+      "description": "Every device this build can load: built-in effect and instrument modules plus the devices of the shipped hosting formats (LADSPA, LV2, VST3 and CLAP), each with a dev-<n> id that is stable for the process: a device keeps its dev-<n> however the plug-in directory changes while Zene runs (a device added later gets a new number, a removed device's id is refused rather than re-pointed at another device). dev-<n> is a catalogue selector, not a persisted project id - a restart numbers the devices afresh - and 'loadable' says whether plugin.load accepts the entry. Each entry carries 'vendor' - who made it, as its own format reports it (\"Zene Studio\" for a built-in, the LADSPA maker, the LV2 author, the VST3 or CLAP factory's vendor; empty when the format reports none, which the device picker reads as \"Not reported\"). Format order is built-in, then LADSPA, then LV2, then VST3, then CLAP, then AU, so adding a host does not renumber the ids of the formats that were already there. macOS builds also list Audio Units (format 'au', from the system component registry; each entry carries its 'component' type:subtype:manufacturer and the 'scan_cache_path' its quarantine entry uses); other builds have no 'au' format. VST2 instruments, then VST2 effects (format 'vst2', Q050-481.1/.2), come last: hosted through Carla, found by Carla's own out-of-process discovery under ZENE_VST2_PATH or else VST_PATH, the VST directory setting and ~/.vst; each carries its 'file', VST2 'unique_id', 'binary' (native, win64, win32) and 'bridged' (a Windows binary run through Carla's Wine bridge). None are listed when no Carla runtime is installed.",
       "group": "plugin",
       "id": "plugin.list",
       "mutating": false,
@@ -26515,7 +26529,7 @@
         ],
         "type": "object"
       },
-      "description": "Start a journalled capture: write the take journal (<take>.rec-journal) that makes a recording recoverable if this process dies before the capture stops cleanly. `take` must be absolute (a relative path names a different file in the next process). Write the journal, then arm the recorder against the same path, then keep it current with record.journal_update. REFUSED when a journal is already there and still protects an interrupted capture (or exists but cannot be read): starting over it would erase that recovery offer, so retire it first with record.journal_finish (a clean stop) or record.recovery_discard (keep the take's WAV, drop the offer). Reversible: the recorded inverse is the paired command record.recovery_discard, which control.undo dispatches to remove the journal this call created.",
+      "description": "Start a journalled capture: write the take journal (<take>.rec-journal) that makes a recording recoverable if this process dies before the capture stops cleanly. `take` must be absolute (a relative path names a different file in the next process). Write the journal, then arm the recorder against the same path, then keep it current with record.journal_update. REFUSED when a journal is already there and still protects an interrupted capture (or exists but cannot be read): starting over it would erase that recovery offer, so retire it first with record.journal_finish (a clean stop) or record.recovery_discard (keep the take's WAV, drop the offer). Reversible: with no journal there, the recorded inverse is the paired command record.recovery_discard, which control.undo dispatches to remove the journal this call created; when it wrote over a `restored` tombstone (the one side file it may replace, because this command is that undo's inverse), the recorded undo rewrites that journal's previous contents - its state, its journalled frame count and the take's own metadata - so control.undo puts the tombstone back instead of deleting a side file that was there before the call.",
       "group": "record",
       "id": "record.journal_begin",
       "mutating": true,
@@ -32734,7 +32748,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Fetch a model file into the store (default directory, or `dest_dir`), HTTPS only, verifying the pinned SHA-256 and size BEFORE the file is moved into place - a partial or mismatched download never replaces a good file. With no arguments it fetches the store's own pinned default spec; with any of `url`, `sha256` or `size_bytes` it fetches a caller spec, which must be pinned in full. A file already in place that verifies against the pinned spec is not fetched again (`fetched: false`), offline or not; any other call is refused in offline mode (LMMS_STEM_OFFLINE). A stem job does not need this verb: it fetches the default model itself on first use, on the job's worker thread. DECLARED BOUND: a performing call is a real network transfer on the control surface's own thread, so the surface does not answer - `control.ping` included - until it finishes or fails (the same defect the child-process renders carry, docs/RENDER-CHILD-WAIT.md); the transfer is not exercised by any registered proof, which runs offline so CI never fetches 166 MB.",
+      "description": "Fetch a model file into the store (default directory, or `dest_dir`), HTTPS only, verifying the pinned SHA-256 and size BEFORE the file is moved into place - a partial or mismatched download never replaces a good file. With no arguments it fetches the store's own pinned default spec; with any of `url`, `sha256` or `size_bytes` it fetches a caller spec, which must be pinned in full. A file already in place that verifies against the pinned spec is not fetched again (`fetched: false`), offline or not; any other call is refused in offline mode (LMMS_STEM_OFFLINE). A stem job does not need this verb: it fetches the default model itself on first use, on the job's worker thread. A call that has to transfer returns at once with `task` (and `task_id`, `verified: false`): the transfer runs as a background task that app.tasks lists as kind `model_download` with its progress, app.task_cancel stops, and that ends done, failed (with the reason) or cancelled, so the control surface keeps answering while it runs; the file is in place only once the task is done. A file already in place and an offline refusal need no transfer and still answer synchronously.",
       "group": "stem",
       "id": "stem.model_download",
       "mutating": false,
@@ -32759,6 +32773,12 @@
           },
           "sha256": {
             "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "integer"
           },
           "verified": {
             "type": "boolean"
@@ -35758,7 +35778,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Disarm the punch region and forget it, leaving the timeline in the state a project that never punched has (which is also what gets written to the project file: the punch attributes are omitted). Refused, typed, when there is no region to clear. Reversible through the ProjectJournal (Timeline checkpoint: the recorded inverse is transport.punch_set with the region that was cleared).",
+      "description": "Disarm the punch region and forget it, leaving the timeline in the state a project that never punched has (which is also what gets written to the project file: the punch attributes are omitted). Refused, typed, when there is no region to clear. Reversible through the ProjectJournal (Timeline checkpoint: the recorded inverse puts back exactly what was cleared - transport.punch_set with its range and arm flag, or control.undo for a region transport.punch_set must refuse, one at or before the origin).",
       "group": "transport",
       "id": "transport.punch_clear",
       "mutating": true,
@@ -40778,14 +40798,14 @@
   ],
   "count": 941,
   "instance": {
-    "binary": null,
-    "binary_bytes": null,
-    "binary_sha256": null,
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1211-session-choose-dither-and-sample-rate-co-3aa183147ae4/tools/zene-pa-agentctl",
-    "lane_head": null,
+    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-Q050-359-forward-port/build/zene",
+    "binary_bytes": 37801664,
+    "binary_sha256": "445771107ef50a18d93d9a60e8606d38f5655a76dd00e565a8cb3d01df51fe2f",
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-Q050-359-forward-port",
+    "lane_head": "b944e7bb927c7ff37b84b63d559e20a883824189",
     "proto": 1,
-    "source_socket": "/tmp/z1211.sock",
-    "version": "0.4.0-alpha.10499+a83511e"
+    "source_socket": "/home/kruzzzzy/.config/kads/zene/state/runs/Q050-359-forward-port.r3/logs/live/z.sock",
+    "version": "0.4.0-alpha.13163+b944e7b"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

@@ -146,6 +146,13 @@ Delegation: round 2 used no Haiku start and no DeepSeek call - the builds, the R
 all run directly. Round 1 used Haiku only for its first RED/GREEN build-and-test attempts (see the round-1 logs); no DeepSeek call was
 made in either round.
 
+## Commands snapshot
+
+This forward fix was ported onto the current train (`6eb5ab5b31`, `050/m0-train-83`) without the old `b2feaef15d` snapshot commit.
+The port kept the train's 941-command snapshot surface and regenerated the file live from the ported tree's target binary (`build/zene`);
+the target-generated output has 941 commands in 78 groups with the same ids/surface as the train file and a new target-binary
+provenance, and `ControlCommandsSnapshot` passed. Full port evidence is in `cluster-Q050-359-forward-port.md`.
+
 ## Final gate run
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-final.log 2>&1; echo EXIT=$?` printed `EXIT=0`:
