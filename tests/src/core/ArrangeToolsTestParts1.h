@@ -544,6 +544,34 @@ void ArrangeToolsTest::aNegativeNoteKeepsItsOwnGridLine() {
 	QVERIFY2(xml.contains(QStringLiteral("<step>E</step>")), qPrintable(xml));
 	QVERIFY2(xml.contains(QStringLiteral("<duration>3</duration>")), qPrintable(xml));  // from tick 0 to its snapped end
 }
+void ArrangeToolsTest::aCrossingNoteHasNoDanglingTie() {
+	// A note starting before tick 0 reaches into the first measure as a 64th: the score cannot write the part
+	// before tick 0, so that fragment has nothing tied into it and must not carry a dangling tie stop.
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		clip->addNote(Note(TimePos(8), TimePos(-5), 64), false);  // E4 from -5 to tick 3
+		const QString xml = musicXmlOf(*clip, 4, 4, QStringLiteral("Crossing"));
+		QCOMPARE(xml.count(QStringLiteral("<step>E</step>")), 1);
+		QVERIFY2(xml.contains(QStringLiteral("<duration>3</duration>")), qPrintable(xml));  // the sounding part is kept
+		QVERIFY2(!xml.contains(QStringLiteral("<tie type=\"stop\"/>")),
+			qPrintable(QStringLiteral("a dangling tie stop has no tie start to match: %1").arg(xml)));
+		QVERIFY2(!xml.contains(QStringLiteral("<tie ")), qPrintable(xml));  // nothing was cut inside the score
+	}
+	// A longer crossing note: its ties inside the score are legitimate and must stay, balanced, first a start.
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		clip->addNote(Note(TimePos(336), TimePos(-48), 60), false);  // C4 from -48 to tick 288: a bar and a half inside
+		const QString xml = musicXmlOf(*clip, 4, 4, QStringLiteral("CrossingLong"));
+		QVERIFY2(xml.count(QStringLiteral("<step>C</step>")) == 2, qPrintable(xml));  // one fragment in each bar
+		QVERIFY2(xml.count(QStringLiteral("<tie type=\"start\"/>")) == 1, qPrintable(xml));  // tied onward inside the score
+		QVERIFY2(xml.count(QStringLiteral("<tie type=\"stop\"/>")) == 1, qPrintable(xml));  // the second value tied in from the first
+		QVERIFY2(xml.indexOf(QStringLiteral("<tie type=\"start\"/>")) >= 0
+				&& xml.indexOf(QStringLiteral("<tie type=\"start\"/>")) < xml.indexOf(QStringLiteral("<tie type=\"stop\"/>")),
+			qPrintable(QStringLiteral("a stop before any start is a dangling tie: %1").arg(xml)));
+	}
+}
 void ArrangeToolsTest::notesRotateInsideTheClip() {
 	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
 	auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
