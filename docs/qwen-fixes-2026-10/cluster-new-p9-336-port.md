@@ -88,11 +88,34 @@ and the correlation bar — the second window, still live after the first one's 
 ## Self-check
 
 - Verdict and evidence: REAL, fixed in `src/gui/PhaseScopeView.cpp:65-68,160-164,184-185,200-201`, with RED proof
-  above (`test-2-red.log`, EXIT=8) and GREEN proof (`test-3-green.log`, EXIT=0).
-- Port/union resolution: `MixerMeteringTest.cpp` keeps target includes/helpers/tests and adds the four new test
-  helpers/slots; one anonymous-namespace closing brace at `:289`.
+  above (`logs/test-2-red.log`, ctest EXIT=8: both new slots fail, `Actual -1 / Expected 0` at
+  `MixerMeteringTest.cpp(1167)` and `(1207)`) and GREEN proof (`logs/test-3-green.log`, ctest EXIT=0: 1/1 passed;
+  `logs/test-4-family.log`, EXIT=0: 2/2 passed). The fix patch is `logs/fix.patch`; its reverse/apply/rebuild/run
+  sequence is recorded in the table above.
+- Determinism: the regression test delivers the queued delete explicitly with
+  `QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete)` at
+  `tests/src/gui/MixerMeteringTest.cpp:1165`, verifies the destructor ran via `QPointer::isNull()` at `:1166`, and
+  reads the GUI-thread `PhaseScopeTap::instance().channel()` directly. It uses no sleep, wall clock or timer race
+  (the 40 ms poll is invoked directly by `refresh()`). The capture slot's bounded wait only waits for the visual
+  test tone; the fix is decided by the deterministic regression slot.
+- Cause complete, callers and siblings: every place the shared tap is moved is covered — `setChannel()` takes
+  ownership (`:184-185`), `~PhaseScopeWindow()` releases only if still owner (`:162-164`), and `refresh()` only
+  calls `setChannel()` while visible (`:200-201`). The open-window lookup `openPhaseScope()` already ignores hidden
+  windows. No other caller changes the tap except the untouched audio `PhaseScopeTap::push()`; `PhaseScopeTapTest`
+  passes in the sibling family run.
+- No collateral damage: no header, persistence format, limit or validation changed; only `PhaseScopeView.cpp`
+  (GUI ownership) and the test file changed. Other Phase Scope behaviour (minimised windows remain `isVisible()`,
+  last window teardown sets `Off`) is unchanged and asserted in the test.
+- Not ALREADY-FIXED/FALSE-POSITIVE: the finding was real; RED run reproduced `-1` where `0` was expected before the
+  product fix.
+- Port/union resolution: `MixerMeteringTest.cpp` keeps target includes/helpers/tests (`<atomic>`, `<thread>`,
+  tooltip helpers, feed-latch helpers, PeakIndicator/tooltip tests, `QScopeGuard` `stopProcessing` changes,
+  fader-drag tests) and adds `<QDir>`, `<QFileInfo>`, `<QPointer>`, `showsSignal()`, `reopenedScopeShotPath()`, the
+  regression slot and the capture slot; one anonymous-namespace closing brace at `:289`. All old and new test slots
+  compile and pass together (`logs/test-3-green.log`).
 - Gate table: `RESULT: PASS`, 8/8 rows, `EXIT=0` (`logs/gates-1.log`).
-- Clean tree, commit and completion check: recorded after the final commit; see submit-check log in the same folder.
+- Clean tree, commit and completion check: `submit_check.py` result `PASS - submit`, `EXIT=0`
+  (`logs/submit-check-2.log`).
 
 ## Other findings
 
