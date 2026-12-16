@@ -90,13 +90,18 @@ constexpr std::uint32_t generationOfTag(std::uint64_t tag)
 //! is still live through the read - so retry, and let the caller refuse a read
 //! that never settles rather than pair copied old-rate frames with a rate they
 //! were not recorded at.
+//!
+//! \a overwritten receives the ring's overwrite count for the same copy the
+//! frames come from, so the take's count and its frames are one observation
+//! (Luna cluster new-p14-242).
 bool copyTagValidated(const std::atomic<std::uint64_t>& rateTag, RetroAudioRing& ring,
-	std::vector<SampleFrame>& dst, std::size_t& copied, std::uint64_t& tag)
+	std::vector<SampleFrame>& dst, std::size_t& copied, std::uint64_t& tag,
+	std::uint64_t& overwritten)
 {
 	for (int attempt = 0; attempt < RateTagValidationAttempts; ++attempt)
 	{
 		tag = rateTag.load(std::memory_order_acquire);
-		copied = ring.copyOut(dst.data(), dst.size());
+		copied = ring.copyOut(dst.data(), dst.size(), &overwritten);
 		if (rateTag.load(std::memory_order_acquire) == tag)
 		{
 			return true;
@@ -206,13 +211,15 @@ RetroAudioCapture::Window RetroAudioCapture::takeWindow() const
 		// Bounded spin: the producer acknowledges inside its next push().
 	}
 	window.quiesced = ring.writerIdle();
-	// Inside the handshake, so the count is the one that went with these frames:
-	// a capture keeps running while the take is written, and a count read after
-	// the write also counts frames this window never contained (Luna cluster 4901).
-	window.overwritten = static_cast<std::size_t>(ring.overwrittenCount());
 	std::size_t copied = 0;
 	std::uint64_t tag = 0;
-	const bool validated = copyTagValidated(m_rateTag, ring, window.frames, copied, tag);
+	std::uint64_t overwritten = 0;
+	const bool validated = copyTagValidated(m_rateTag, ring, window.frames, copied, tag, overwritten);
+	// The count belongs to the copy the frames come from: a capture keeps
+	// running while the take is written, and a period that published between a
+	// separate count read and the copy would be counted for frames this window
+	// never contained (Luna clusters 4901, new-p14-242).
+	window.overwritten = static_cast<std::size_t>(overwritten);
 	ring.endSnapshot();
 	if (!validated)
 	{

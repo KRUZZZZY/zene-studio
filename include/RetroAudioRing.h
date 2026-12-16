@@ -131,17 +131,38 @@ public:
 			m_slots[(head + i) & m_mask] = frames[i];
 		}
 		m_head.store(head + count, std::memory_order_release);
-		m_sequence.store(sequence + 2, std::memory_order_release);  // even: consistent
-
 		if (head + count > m_capacity)
 		{
 			// The part of the window that fell out of the past. Counted per
-			// frame, because for audio the LOST TIME is the honest unit.
+			// frame, because for audio the LOST TIME is the honest unit - and
+			// counted BEFORE the even sequence is published, so a reader that
+			// accepts the frames this period published is covered by the same
+			// boundary as their loss (cluster new-p14-242).
 			const auto lost = std::min<std::uint64_t>(count, head + count - m_capacity);
 			m_overwritten.fetch_add(lost, std::memory_order_relaxed);
 		}
+		m_sequence.store(sequence + 2, std::memory_order_release);  // even: consistent
+#ifdef LMMS_TESTING
+		notifyPublishTestHook();  // a reader can copy this period from here on
+#endif
 		return count;
 	}
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p14-242): called by push() at the instant a period
+	//! is published - slots written, head stored, the even sequence visible to a
+	//! consumer - so a test can observe exactly what a reader sees at that
+	//! moment without a thread, a clock or a race. Compiled out of every product
+	//! build; while no hook is installed push() pays one acquire load of a null
+	//! pointer, so it stays realtime-safe (no allocation, no lock, no wait, no
+	//! log - the same shape as RetroAudioCapture::setPushPauseTestHook).
+	using PublishTestHook = void (*)(void*);
+	static void setPublishTestHook(PublishTestHook hook, void* context) noexcept
+	{
+		s_publishTestContext.store(context, std::memory_order_relaxed);
+		s_publishTestHook.store(hook, std::memory_order_release);
+	}
+#endif
 
 	//! Consumer: ask the producer to stop writing while the window is read.
 	//! The producer acknowledges inside its next push() - and if it never
@@ -175,7 +196,15 @@ public:
 	//! when the ring is empty or no consistent window could be read within the
 	//! retry budget (counted in refusedSnapshots()). Safe to call with or
 	//! without a snapshot in flight.
-	std::size_t copyOut(SampleFrame* dst, std::size_t maxFrames) noexcept
+	//!
+	//! When \a overwrittenOut is not null it receives the overwrite count of the
+	//! window this call returns, read inside the same validated region as the
+	//! frames: a period that publishes between the count and the frames changes
+	//! the sequence, the attempt is refused, and the retry reads both again. The
+	//! caller therefore never has to read the counter separately (Luna cluster
+	//! new-p14-242).
+	std::size_t copyOut(SampleFrame* dst, std::size_t maxFrames,
+		std::uint64_t* overwrittenOut = nullptr) noexcept
 	{
 		if (dst == nullptr || maxFrames == 0)
 		{
@@ -186,6 +215,20 @@ public:
 		{
 			const auto sequence = m_sequence.load(std::memory_order_acquire);
 			if ((sequence & 1u) != 0u) { continue; }  // the producer is writing
+
+			// The count belongs to the window THIS attempt copies, so it is read
+			// after the odd check and before the head: a period that publishes
+			// here is caught by the sequence re-check below, and the retry reads
+			// the count and the frames again. Reading it before the loop pairs a
+			// newer window with an older count (Luna cluster new-p14-242).
+			const auto overwritten = m_overwritten.load(std::memory_order_relaxed);
+			if (overwrittenOut != nullptr)
+			{
+				*overwrittenOut = overwritten;
+			}
+#ifdef LMMS_TESTING
+			notifyCopyTestHook();  // a test may publish here, between count and frames
+#endif
 
 			const auto head = m_head.load(std::memory_order_acquire);
 			const auto first = head > m_capacity ? head - m_capacity : 0;
@@ -207,6 +250,22 @@ public:
 		m_refused.fetch_add(1, std::memory_order_relaxed);
 		return 0;
 	}
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p14-242, round 2): called by copyOut() once per
+	//! attempt, after the attempt has accepted the sequence and read the
+	//! overwrite count, and before it reads the head and the frames. A test can
+	//! publish a period exactly between the count and the frames - the interleaving
+	//! a timed-out snapshot is exposed to - without a thread, a clock or a race.
+	//! Compiled out of every product build, and on the consumer side, so nothing
+	//! here is on the audio thread.
+	using CopyTestHook = void (*)(void*);
+	static void setCopyTestHook(CopyTestHook hook, void* context) noexcept
+	{
+		s_copyTestContext.store(context, std::memory_order_relaxed);
+		s_copyTestHook.store(hook, std::memory_order_release);
+	}
+#endif
 
 	//! Consumer: release the producer. Must follow beginSnapshot(), even when
 	//! copyOut() was not reached - otherwise the producer drops every frame.
@@ -260,7 +319,9 @@ public:
 
 	//! Frames a later push() overwrote: the part of the past that fell out of
 	//! the window. This is the number that says "your window is shorter than
-	//! the time you have been playing".
+	//! the time you have been playing". push() counts the loss before it
+	//! publishes the even sequence of the period that caused it, so a copy that
+	//! accepts those frames reads a count that already includes them.
 	std::uint64_t overwrittenCount() const noexcept
 	{
 		return m_overwritten.load(std::memory_order_relaxed);
@@ -293,6 +354,26 @@ private:
 	//! writing every slot faster than it can copy the window.
 	static constexpr int kSnapshotAttempts = 64;
 
+#ifdef LMMS_TESTING
+	static void notifyPublishTestHook() noexcept
+	{
+		const auto hook = s_publishTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr)
+		{
+			hook(s_publishTestContext.load(std::memory_order_relaxed));
+		}
+	}
+
+	static void notifyCopyTestHook() noexcept
+	{
+		const auto hook = s_copyTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr)
+		{
+			hook(s_copyTestContext.load(std::memory_order_relaxed));
+		}
+	}
+#endif
+
 	static std::size_t nextPowerOfTwo(std::size_t value)
 	{
 		// Past the largest power of two a size_t holds, `result <<= 1` wraps to 0 and never ends.
@@ -323,6 +404,16 @@ private:
 	alignas(64) std::atomic<std::uint32_t> m_snapshotEpoch{0};
 	std::atomic<std::uint32_t> m_writerAck{0};
 	std::atomic<bool> m_snapshotPending{false};
+
+#ifdef LMMS_TESTING
+	// The publish seam's state: one inline atomic per hook, so every
+	// translation unit that instantiates push() shares the same one.
+	static inline std::atomic<PublishTestHook> s_publishTestHook{nullptr};
+	static inline std::atomic<void*> s_publishTestContext{nullptr};
+	// The copy seam's state, likewise shared by every instantiation of copyOut().
+	static inline std::atomic<CopyTestHook> s_copyTestHook{nullptr};
+	static inline std::atomic<void*> s_copyTestContext{nullptr};
+#endif
 } ;
 
 

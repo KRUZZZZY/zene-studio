@@ -4672,3 +4672,5 @@ tests/src/plugins/LadspaControlIntBoundsTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p10-197.md
 # cluster new-p17-204 (2026-12): ALREADY-FIXED report for saved base64 wave fields fed to fixed-size graphs without a length check (Q050-486).
 docs/qwen-fixes-2026-10/cluster-new-p17-204.md
+# cluster new-p14-242 (2026-11): the retro audio ring published the overrun count after the frame snapshot.
+docs/qwen-fixes-2026-10/cluster-new-p14-242.md
