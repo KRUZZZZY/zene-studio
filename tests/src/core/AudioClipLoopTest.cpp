@@ -354,6 +354,44 @@ private slots:
 		QVERIFY(!subject->clipEdits().hasAudioLoop());
 	}
 
+	//! BUG new-p16-327: a refused withLoop() must leave the caller's edits untouched, including a non-zero
+	//! rotation offset and unrelated fields. The production clip.set_loop path discards its copy on failure,
+	//! so this exercises withLoop() directly. Success still clears the offset (and a zero length clears the loop).
+	void aRefusedLoopEditLeavesEditsUntouched()
+	{
+		SampleClip* subject = buildSong(160);
+		ClipEdits before = subject->clipEdits();
+		QString message;
+		QVERIFY2(audioloop::withLoop(*subject, 16, 32, &before, &message), qPrintable(message));
+		before.audioLoopOffset = 12345;
+		before.gain = 0.5f;
+
+		ClipEdits pastEnd = before;
+		QVERIFY(!audioloop::withLoop(*subject, 48, 32, &pastEnd, &message));
+		QVERIFY(!message.isEmpty());
+		QCOMPARE(pastEnd.audioLoopOffset, before.audioLoopOffset);
+		QVERIFY2(pastEnd == before, "a past-the-end refusal must not mutate the caller's edits");
+
+		ClipEdits negative = before;
+		QVERIFY(!audioloop::withLoop(*subject, -8, 8, &negative, &message));
+		QVERIFY(!message.isEmpty());
+		QCOMPARE(negative.audioLoopOffset, before.audioLoopOffset);
+		QVERIFY2(negative == before, "a negative-start refusal must not mutate the caller's edits");
+
+		ClipEdits accepted = before;
+		QVERIFY2(audioloop::withLoop(*subject, 0, 32, &accepted, &message), qPrintable(message));
+		QCOMPARE(accepted.audioLoopOffset, std::int64_t{0});
+		QCOMPARE(accepted.gain, 0.5f);
+		QVERIFY(accepted.hasAudioLoop());
+
+		ClipEdits cleared = before;
+		QVERIFY(audioloop::withLoop(*subject, 0, 0, &cleared, &message));
+		QCOMPARE(cleared.audioLoopStart, std::int64_t{0});
+		QCOMPARE(cleared.audioLoopFrames, std::int64_t{0});
+		QCOMPARE(cleared.audioLoopOffset, std::int64_t{0});
+		QCOMPARE(cleared.gain, 0.5f);
+	}
+
 	//! BUG new-p16-326: a loop is checked against the clip's trimmed window [sourceIn, sourceOut), not the whole file.
 	//! The clip is trimmed to source ticks 16..48 of the 64-tick staircase; a loop reaching past tick 48 (still inside
 	//! the file) or starting before tick 16 would play audio the trim excluded.
