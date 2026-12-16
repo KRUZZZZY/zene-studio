@@ -430,31 +430,24 @@ private:
 // mutating command, and the bounds it keeps them within.
 // ---------------------------------------------------------------------------
 
-//! Hard cap on retained transaction records. The engine's own undo depth
-//! (ProjectJournal::MAX_UNDO_STATES) is also 100, so the audit record and the
-//! undo stack evict at the same point (both caps - see MaxTransactionBytes
-//! below) and an agent never sees a record for a step it can no longer undo.
+//! Default count cap for the transaction record list when no journal exists.
+//! The live policy follows the journal's current configurable step cap
+//! (ProjectJournal::maxUndoStates(), at most MaxUndoStateLimit), and a record
+//! naming a retained journal step is never evicted by this count.
 constexpr int MaxTransactionRecords = 100;
-/*! Hard cap on the total serialised size of the retained records - the SAME
- *  budget the engine holds the undo steps themselves to
- *  (ProjectJournal::DefaultMaxUndoBytes, 16 MiB). The record list and the stack
- *  are one history, and a record evicted while its step is still undoable takes
- *  the step out of reach of everything that names steps THROUGH the records:
- *  control.undo, control.history_jump and the Undo History panel's rows
- *  (ControlHistoryWalk.h). A record carries the before-state plus the inverse
- *  descriptor, and the per-record before-state caps live with the commands that
- *  fill them (a device state XML is capped at 64 KiB, a captured track at the
- *  same), so the full 100 records come to about 6.4 MiB: the COUNT cap is what
- *  evicts in the shipped configuration, exactly as it is for the stack. The byte
- *  cap stays as the memory backstop for a command whose before-state is not
- *  capped. The earlier 256 KiB value was 64 times tighter than the stack's own
- *  budget and evicted the fourth near-cap record while a hundred steps were
- *  still undoable (cluster new-p8-80). A client that LOWERS the stack's budget
- *  with control.set_undo_depth still gets the typed `step was EVICTED` refusal
- *  rather than a record for a step it cannot undo; the direction that must never
- *  happen - a record dropped while its step survives - is what this alignment
- *  removes, and ControlTransactions.cpp holds the two in line with a
- *  static_assert. */
+/*! Default byte budget for the transaction record list when no journal exists.
+ *  The live policy follows the journal's current configurable byte budget
+ *  (ProjectJournal::maxUndoBytes(), at most MaxUndoByteLimit). The record list
+ *  and the stack are one history, and a record evicted while its step is still
+ *  undoable takes the step out of reach of everything that names steps THROUGH
+ *  the records: control.undo, control.history_jump and the Undo History panel's
+ *  rows (ControlHistoryWalk.h). FIFO eviction therefore drops only records whose
+ *  non-zero step has left journal retention (or unanchored step-0 records);
+ *  when live-step records exceed the byte policy, older records have their
+ *  before-state truncated (and their inverse reduced only when it cannot fit)
+ *  while keeping command, step serial, reversibility and the journal inverse
+ *  descriptor. Record retention is reconciled whenever the journal's caps
+ *  change (ProjectJournal::setMaxUndoStates()/setMaxUndoBytes()). */
 constexpr int MaxTransactionBytes = 16 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------

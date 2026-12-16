@@ -255,6 +255,11 @@ public:
 	static constexpr int ShutdownGuardMs = 10000;
 
 	void recordTransaction(const Transaction& tx);
+	/*! Re-applies the record retention policy after the journal's bounds change
+	 *  (ProjectJournal::setMaxUndoStates()/setMaxUndoBytes()): stale records become
+	 *  evictable, live-step records remain and the byte policy follows the journal.
+	 *  Safe to call while no registry exists (does nothing). */
+	static void reconcileTransactions();
 	//! Record a journal edit whose asynchronous command completed after invoke() returned.
 	void recordCompletedEdit(const QString& commandId, const QJsonObject& args, const QJsonObject& before,
 		const QJsonObject& report, quint64 step);

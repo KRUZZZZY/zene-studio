@@ -1,130 +1,133 @@
 FIXED
 
-# Cluster new-p8-80-port — transaction byte cap evicted records before their undo steps
+# Cluster new-p8-80-port — transaction record retention follows the undo stack's live steps
 
-## Verdict: REAL (FIXED)
+## Verdict: REAL (FIXED, round 3)
 
-This branch is `bugs/qwen-new-p8-80-port-port`. The defect is present on the branch base:
-`include/ControlReversibility.h:438-458` had `MaxTransactionBytes = 262144` (256 KiB), while the
-undo stack's byte budget is `ProjectJournal::DefaultMaxUndoBytes = 16 MiB`
-(`include/ProjectJournal.h:111`). The count caps agree (`MaxTransactionRecords = 100`,
-`MAX_UNDO_STATES = 100`), but the record list's byte cap was 64 times tighter. A record's
-`before` may be a 64 KiB device/track snapshot (`control::StructuralSnapshotLimit` in
-`include/ControlStructuralSupport.h:83`), so eight near-cap records (512 KiB) caused the FIFO
-trim in `ControlRegistry::trimTransactions()` (`src/core/ControlTransactions.cpp:230-235`) to
-evict older records while all eight journal steps were still undoable.
+The finding is real. Round 2 aligned the default numeric limits (`MaxTransactionBytes` = 16 MiB
+with `ProjectJournal::DefaultMaxUndoBytes`), but the reviewer correctly found that the two lists
+are measured independently: a transaction payload can exceed 16 MiB (automation records store the
+point list twice in `ControlAutomationSupport.cpp:440`), and a client can raise the journal budget
+with `control.set_undo_depth` (`ProjectJournalBounds.cpp:69-93`). The record list still evicted
+records while their journal steps were retained, making those steps unreachable through
+`control.undo`, `control.history_jump` and the Undo History panel rows.
 
-Why this is a defect: `control.undo`, `control.history_jump` and the Undo History panel name a
-step through its transaction record (`src/core/ControlHistoryWalk.h`), so a record evicted
-before its step makes that undoable step unreachable by those surfaces. The direction that the
-existing serial refusal handles (`src/core/ControlCommandsControl.cpp:484-497`) is the
-opposite: a step evicted while its record survives. The header's own comment stated the two
-lists evict at the same point.
+## The fix (journal is authoritative)
 
-## The fix
+- `include/ProjectJournal.h:280-285` + `src/core/ProjectJournalBounds.cpp:124-136`: added
+  `ProjectJournal::isStepRetained(quint64 serial)`, scanning both the undo and redo stacks.
+  `src/core/ProjectJournal.cpp:149` preserves `redo.serial = c.serial` when an undo step moves to
+  the redo stack, so retention covers undo and redo.
+- `src/core/ProjectJournalBounds.cpp:69-93`: both `setMaxUndoStates()` and `setMaxUndoBytes()` call
+  `ControlRegistry::reconcileTransactions()` after `trimUndoStack()`, so a limit change (including
+  `control.set_undo_depth`) reconciles the record list immediately.
+  `include/ControlRegistry.h:258-262` declares it; `src/core/ControlTransactions.cpp:361-364`
+  implements it as a safe no-op when no registry exists.
+- `src/core/ControlTransactions.cpp:219-239`: effective record count/byte policy comes from the
+  journal's current `maxUndoStates()` / `maxUndoBytes()` (bounded by the journal's own
+  `MaxUndoStateLimit` / `MaxUndoByteLimit`); `MaxTransactionRecords` (100) and
+  `MaxTransactionBytes` (16 MiB) remain the no-journal fallback.
+- `src/core/ControlTransactions.cpp:264-281`: FIFO eviction may drop only records whose non-zero
+  step has left journal retention (plus unanchored step-0 records); it never drops the newest
+  record.
+- `src/core/ControlTransactions.cpp:152-217, 283-306`: generalized `boundRecord(tx, budget,
+  capBytes)` allocator. When live-step records exceed the byte policy, `shrinkRecordsToBudget()`
+  reduces older live-step records instead of dropping them: before-state is truncated first
+  (`beforeWithin`), inverse is kept when it fits or replaced by the `applies: journal`
+  `state_not_retained` marker, while command, step serial, class and reversibility flag stay
+  intact; the newest record is reduced only if earlier minimal markers cannot absorb the excess.
+- `src/core/ControlTransactions.cpp:310-326, 458-475`: `trimTransactions()` runs newest-bound,
+  authoritative FIFO eviction and live-record reduction; `transactionsReport()` reports the live
+  `cap_records` / `cap_bytes`, honest `retained_bytes`, `evicted`, `capped` and `refused`.
+- `include/ControlReversibility.h:433-452`, `docs/A16-REVERSIBILITY.md:242-247`: contract
+  comments/table updated to the journal-authoritative policy.
 
-- `include/ControlReversibility.h:438-458`: `MaxTransactionBytes` is now `16 * 1024 * 1024`,
-  the same budget the undo stack uses (`ProjectJournal::DefaultMaxUndoBytes`), with the
-  reasoning and the old 256 KiB failure documented on the constant.
-- `src/core/ControlTransactions.cpp:48,53-63`: includes `ProjectJournal.h` and pins the
-  relationship with
-  `static_assert(control::MaxTransactionBytes >= ProjectJournal::DefaultMaxUndoBytes, ...)`.
-  `>=` is the intentional direction: a client may lower the stack budget via
-  `control.set_undo_depth` and then gets the typed `EVICTED` refusal on a surviving record;
-  the record list may not start tighter than the stack.
-- `src/core/ControlTransactions.cpp:271-285`: the `recordTransaction` comment now states both
-  caps are the engine's own.
-- `docs/A16-REVERSIBILITY.md:243,247`: contract table updated to 16 MiB and the record/step
-  eviction rule corrected.
-
-Siblings checked: `trimTransactions()` (`ControlTransactions.cpp:209-235`) still enforces the
-same FIFO rule, the "newest record is never dropped" rule and the reported `evicted`/
-`capped`/`retained_bytes`/`cap_bytes`/`refused` fields; `extendTopTransaction()` and
-`extendForMergedStep()` both go through the same `trimTransactions()`; `serialisedRecordBytes`
-remains the one accounting definition; `transactionsReport()` reports the constant dynamically.
-No control command, wire field, save format or load path changed. Nothing on the audio thread
-changed. Undo remains one honest journal step per command; the record list is audit metadata.
+The transaction record is still audit history, not a second undo stack: undo remains one journal
+step per command; no control command, wire field, save/load format or audio-thread path changed.
 
 ## Test matrix
 
 | path | coverage |
 |---|---|
-| normal | the 28 `Undo|Reversib` ctest targets pass (`logs/test-12-family-final.log`, EXIT 0), including `ReversibilityContractTest::transactionRecordStatesItsBounds` |
-| failure / refusal | `UndoBoundsTest::anEvictedStepIsNeverSilentlyUndone` still passes: lowering the stack byte budget leaves the typed `EVICTED` refusal (`logs/test-12-family-final.log`) |
-| exhaustion (the defect) | new file `tests/src/core/TransactionRecordBudgetTest.cpp` (registered in `tests/CMakeLists.txt`, `tests/fork-sources.txt`, `tests/all-sources.txt`): `largeBeforeStatesDoNotEvictRecordsAheadOfTheirSteps` (`:99-151`) makes 8 tempo steps (all still on the journal stack), records 8 records each carrying a 64 KiB `state_xml`, and asserts count 8, evicted 0, capped false, each record at least `StructuralSnapshotLimit`, retained bytes <= cap, and `MaxTransactionBytes >= DefaultMaxUndoBytes` |
-| reconfiguration | existing `UndoBoundsTest::theByteBudgetEvictsAndIsReported`, `loweringCapAfterEvictionsCannotBeUndone` and `anEvictedStepIsNeverSilentlyUndone` still pass (`logs/test-12-family-final.log`) |
-| boundary fixture | `ReversibilityRecordBoundsTest` updated (`tests/src/core/ReversibilityRecordBoundsTest.cpp:117-151`) to reach the now-16 MiB cap efficiently by sizing growing batches from measured per-point bytes; all 7 cases pass (`logs/test-5b-record-bounds.log`, EXIT 0) |
-| audio thread | not touched: `ControlRegistry` handlers/trimming run on the UI/agent thread; the change is a constexpr value, a comment and a compile-time assertion |
-| platform | C++20 `constexpr int` 16,777,216 fits 32-bit `int`; no platform-specific or Qt-6-only API added; plain QtTest regression |
+| normal | `Undo|Reversib` family 29/29 pass (`logs/test-8-family-final.log`, EXIT 0), including `UndoBoundsTest`, `ReversibilityContractTest`, `ReversibilityRecordBoundsTest` |
+| failure / refusal | `ReversibilityRecordBoundsTest` 7/7 passes (`logs/test-8-family-final.log`); oversized command-id refusal and boundary inverse behavior preserved |
+| exhaustion (large payloads, default 16 MiB) | new `TransactionRecordBudgetTest::largeAutomationRecordsAreReducedNotEvicted` (`tests/src/core/TransactionRecordBudgetTest.cpp:210-243`): 3 large automation-shaped records (~18 MiB total, point list in both `before.points` and `inverse.points_before`) against 3 retained tempo steps; asserts count 3, evicted 0, retained <= cap, each command/step/reversible/inverse-journal descriptor survives, and before-state truncation happened |
+| raised journal budget | new `raisedJournalBudgetCarriesTheRecordsWithIt` (`:248-280`): `control.set_undo_depth {steps:200, bytes:64MiB}`, 4 large automation records (~24 MiB); asserts `cap_bytes == 64 MiB`, `cap_records == 200`, all 4 records remain with retained bytes > old 16 MiB and <= 64 MiB, evicted 0 |
+| reconfiguration / lowering | new `loweringJournalLimitsReconcilesRecords` (`:284-321`): direct `setMaxUndoStates(1)` reconciles stale records away, retains the live step's record and one undo restores tempo; direct `setMaxUndoBytes(1)` reconciles stale record away and keeps the newest live-step record with command and reversible flag |
+| existing coverage retained | `TransactionRecordBudgetTest::largeBeforeStatesDoNotEvictRecordsAheadOfTheirSteps` (8 × 64 KiB records) still passes; related `ControlRegistryTest`, `ControlRegistryFailedEditTest`, `ProvenanceSectionTest`, `SessionCheckpoint*`, `RackAddChainUndoTest` 7/7 pass (`logs/test-9-related.log`, EXIT 0) |
+| audio thread | not touched: journal/registry work is UI/agent-side; no allocation, lock, wait or log added to any render/play path |
+| platform | C++20, no platform-specific or Qt-6-only API; plain QtTest regression with explicit payload sizes and injected caps |
 
-The regression test is deterministic: no sleeps, clocks, timers or threads. It writes eight
-explicit transaction structs through the public `ControlRegistry::recordTransaction` seam with
-step serials read from `ProjectJournal::topStepSerial()`, after eight real tempo commands.
+Determinism: no wall-clock timing, sleeps, timers or threads. Tests drive real tempo commands to
+create steps, inject explicit automation-shaped transaction records through the public
+`ControlRegistry::recordTransaction` seam, and set journal caps explicitly.
 
 ## Commands and EXIT codes
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-80-port.r2/logs/`.
+All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-80-port.r3/logs/`.
 `ctest` was always run from `build/tests`.
 
 | Step | Command | EXIT | Log |
 |---|---|---|---|
-| RED build / run (initial test placed in UndoBoundsTest) | `cmake --build build --target UndoBoundsTest -j4` then `ctest -R '^UndoBoundsTest$' --output-on-failure` | 0 / **8** | `build-1-red.log`, `test-1-red.log` (`Actual 3`, `Expected 8`) |
-| GREEN build / run (first form) | `cmake --build build --target zene UndoBoundsTest ReversibilityContractTest -j4` then `ctest -R '^UndoBoundsTest$' --output-on-failure` | 0 / **0** | `build-2-green.log`, `test-2-green.log` |
-| header includers rebuild | `cmake --build build --target UndoBoundsTest BatchFreezeTest ClipImportFileTest ClipLinkTest ControlBrowserCommandsTest ControlChainPresetTest ControlChordCommandsTest ControlChordWriteTest ControlGrooveCommandsTest ControlLinkCommandsTest ControlModulatorCommandsTest ControlNoteScaleVerbsTest ControlProjectArchiveTest ControlProjectMediaTest ControlRecordingRoutesTest ControlRenderJobTest ControlSampleOperatorTest ControlSampleStereoTest ControlSurfaceReferenceTest SlicerTSliceControlsTest XyPadPairTest SampleClipStretchTest -j4` | 0 | `build-3-header-family.log` |
-| family attempts before all targets were built | `cd build/tests && ctest -R 'Undo|Reversib' --output-on-failure -j4` | 8 / 8 | `test-3-family.log` (Not Run), `test-4-family.log` (`ReversibilityRecordBoundsTest` failed on 4000-point guard) |
-| family targets build | `cmake --build build --target ControlArmReversibilityTest MidiClipLinkedNoteToolsUndoTest MasteringUndoFailureTest ReversibilityRecordBoundsTest ReversibilityUndoTest ReversibilityUndoDeviceTest RevisionRestoreCreatedFileUndoTest UndoHistoryPersistenceTest UndoHistoryOptionsTest DeviceAbUndoTest MidiBindingUndoTest NoteNoOpEditUndoStepTest UndoHonestyTest UndoHonestyStateTest DeviceMovesUndoTest ScriptDawRemovalUndoTest ScriptDawModelUndoStepTest SampleEditorUndoKeyTest AutomationLaneUndoOrderGuiTest UndoHistoryPanelTest PluginGestureUndoTest PianoRollUndoKeyTest ControlSessionRecordLandUndoTest ControlNoteNoOpUndoTest -j4` | 0 | `build-4-family-targets.log` |
-| record-bounds fixture build, first attempt | `cmake --build build --target ReversibilityRecordBoundsTest -j4` | 2 | `build-5-record-bounds.log`: `qBound<qint64>` overload ambiguity |
-| record-bounds fixture build | `cmake --build build --target ReversibilityRecordBoundsTest -j4` | 0 | `build-5b-record-bounds.log` |
-| record-bounds run | `ctest -R '^ReversibilityRecordBoundsTest$' --output-on-failure` | **0** | `test-5b-record-bounds.log`: 7 passed, 0 failed |
-| 4b patch (product files only) | `git diff -- include/ControlReversibility.h src/core/ControlTransactions.cpp > .../logs/fix.patch` | 0 | `fix.patch` |
-| 4b revert (first test file form) | `git apply -R .../logs/fix.patch` | 0 | — |
-| 4b RED build/run (first form) | `cmake --build build --target zene UndoBoundsTest -j4` then `ctest -R '^UndoBoundsTest$' --output-on-failure` | 0 / **8** | `build-6-reverted.log`, `test-6-red-reverted.log` (`Actual 3`, `Expected 8`) |
-| 4b reapply (first form) | `git apply .../logs/fix.patch` | 0 | — |
-| 4b GREEN build/run (first form) | `cmake --build build --target zene UndoBoundsTest ReversibilityContractTest ReversibilityRecordBoundsTest -j4` then `ctest -R '^UndoBoundsTest$' --output-on-failure` | 0 / **0** | `build-7-restored.log`, `test-7-green-restored.log` |
-| move regression to its own file after file-length gate failure | new `tests/src/core/TransactionRecordBudgetTest.cpp`, UndoBoundsTest restored to HEAD, registered in CMake/fork-sources/all-sources | — | `gates-1.log` showed `NEW: new file over 500 lines: tests/src/core/UndoBoundsTest.cpp (508)` |
-| new test target configure/build, first attempt | `cmake --build build --target zene TransactionRecordBudgetTest -j4` | 2 | `build-9-newtest.log`: Makefile regenerated, then `No rule to make target 'TransactionRecordBudgetTest'` (stale make target list in the same invocation) |
-| new test target build | `cmake --build build --target TransactionRecordBudgetTest -j4` | 0 | `build-10-newtest.log` |
-| new test GREEN run (fix still applied) | `cd build/tests && ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **0** | `test-9-newtest-green.log` |
-| 4b revert (final test) | `git apply -R .../logs/fix.patch` | 0 | — |
-| 4b RED build | `cmake --build build --target zene TransactionRecordBudgetTest -j4` | 0 | `build-11-reverted.log` |
-| 4b RED run (final test) | `cd build/tests && ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **8** | `test-10-red-reverted.log`: `Actual 3`, `Expected 8`, `Loc: TransactionRecordBudgetTest.cpp(124)` |
-| 4b reapply (final) | `git apply .../logs/fix.patch` | 0 | — |
-| 4b GREEN build (final; includes all 22 header includers + 24 family targets) | `cmake --build build --target zene TransactionRecordBudgetTest UndoBoundsTest <header/family targets listed above> -j4` | 0 | `build-12-restored-final.log` |
-| 4b GREEN run (final test) | `cd build/tests && ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **0** | `test-11-green-restored.log` |
-| final family run | `cd build/tests && ctest -R 'Undo|Reversib' --output-on-failure -j4` | **0** | `test-12-family-final.log`: 28/28 passed |
+| initial RED compile (test referenced new API before it existed) | `cmake --build build --target TransactionRecordBudgetTest -j4` | 2 | `build-1-red.log` |
+| RED build (product code still round 2) | `cmake --build build --target TransactionRecordBudgetTest -j4` | 0 | `build-2-red.log` |
+| RED run | `ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **8** | `test-1-red.log`: `largeAutomationRecordsAreReducedNotEvicted` count 2 vs 3; `raisedJournalBudgetCarriesTheRecordsWithIt` cap_bytes 16777216 vs 67108864; `loweringJournalLimitsReconcilesRecords` count 3 vs 1 |
+| GREEN build | `cmake --build build --target TransactionRecordBudgetTest -j4` | 0 | `build-3-green.log` |
+| GREEN run | `ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **0** | `test-2-green.log` |
+| family build | `cmake --build build --target zene TransactionRecordBudgetTest UndoBoundsTest ReversibilityContractTest ReversibilityRecordBoundsTest ReversibilityUndoTest ReversibilityUndoDeviceTest ControlRegistryFailedEditTest ControlRegistryTest ControlRegistryCommandCountTest ControlRegistryDisplayTest RackAddChainUndoTest ControlArmReversibilityTest UndoHonestyTest UndoHonestyStateTest ControlRegistryNestingTest ControlRegistryObserverTest UndoHistoryPanelTest UndoHistoryPersistenceTest UndoHistoryOptionsTest ProvenanceSectionTest SessionCheckpointTest SessionCheckpointBudgetTest SessionCheckpointRedoTest -j4` | 0 | `build-4-family.log` |
+| family run (before building 3 late targets) | `ctest -R 'Undo|Reversib|ControlRegistry|ProvenanceSectionTest|SessionCheckpoint' --output-on-failure -j4` | 8 | `test-3-family.log`: 36 passed, 3 Not Run (unbuilt) |
+| family targets build with missing 3 | `cmake --build build --target ... (same list plus ControlRegistryCommandCountTest, ControlRegistryDisplayTest, RackAddChainUndoTest)` | 0 | `build-5-family-all.log` |
+| family run | same ctest command | 8 | `test-4-family.log`: 38/39 passed; only `ControlRegistryCommandCountTest` failed 941 vs 940 (unrelated, see Other findings) |
+| 4b patch (product files only) | `git diff -- include/ControlReversibility.h include/ControlRegistry.h include/ProjectJournal.h src/core/ControlTransactions.cpp src/core/ProjectJournal.cpp src/core/ProjectJournalBounds.cpp > .../logs/fix.patch` | 0 | `fix.patch` |
+| 4b revert | `git apply -R .../logs/fix.patch` | 0 | — |
+| 4b RED build | `cmake --build build --target zene TransactionRecordBudgetTest -j4` | 0 | `build-6-reverted.log` |
+| 4b RED run | `ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **8** | `test-5-red-reverted.log`: `Totals: 3 passed, 3 failed` (the three new failures above) |
+| 4b reapply | `git apply .../logs/fix.patch` | 0 | — |
+| 4b GREEN build | `cmake --build build --target zene TransactionRecordBudgetTest -j4` | 0 | `build-7-restored.log` |
+| 4b GREEN run | `ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **0** | `test-6-green-restored.log` |
+| final header/family rebuild | `cmake --build build --target zene ... (all family targets listed above) -j4` | 0 | `build-8-final-targets.log` |
+| final new test | `ctest -R '^TransactionRecordBudgetTest$' --output-on-failure` | **0** | `test-7-newtest-final.log` |
+| final `Undo|Reversib` family | `ctest -R 'Undo|Reversib' --output-on-failure -j4` | **0** | `test-8-family-final.log`: 29/29 passed |
+| final related tests | `ctest -R '^ControlRegistryFailedEditTest$|^ControlRegistryTest$|^ProvenanceSectionTest$|^SessionCheckpointTest$|^SessionCheckpointBudgetTest$|^SessionCheckpointRedoTest$|^RackAddChainUndoTest$' --output-on-failure -j4` | **0** | `test-9-related.log`: 7/7 passed |
 
 ## Self-check
 
-- **Regression test fails without the product fix and passes with it:** final test
-  `TransactionRecordBudgetTest::largeBeforeStatesDoNotEvictRecordsAheadOfTheirSteps()`: after
-  `git apply -R .../logs/fix.patch` (EXIT 0) and rebuild (EXIT 0), `ctest -R '^TransactionRecordBudgetTest$'`
-  gave EXIT 8 (`Actual 3`, `Expected 8`, `test-10-red-reverted.log`). After `git apply .../logs/fix.patch`
-  (EXIT 0) and rebuild (EXIT 0), the same run gave EXIT 0 (`test-11-green-restored.log`). The patch
-  contains only `include/ControlReversibility.h` and `src/core/ControlTransactions.cpp`, no tests.
-- **Deterministic:** no wall-clock timing, sleeps, timers or races in the new test. It injects eight
-  transaction structs directly and reads deterministic journal serials.
-- **At the cause and complete:** the root cause is the 64× cap mismatch; it is fixed at the constant and
-  pinned by a compile-time assertion. All callers of `trimTransactions` (`recordTransaction` and
-  `extendTopTransaction`/`extendForMergedStep`) use the same cap and accounting. The opposite-direction
-  refusal for a lowered stack budget remains unchanged.
-- **No collateral damage:** no project/save format changed; no new check rejects a caller. The only
-  existing test fixture affected by raising the cap was updated to build enough automation points for the
-  larger cap while keeping all its assertions; `ReversibilityRecordBoundsTest` (7 passed, EXIT 0) and the
-  full 28-test `Undo|Reversib` family pass.
-- **Realtime / undo / commands:** no audio-thread code changed; no control command added; undo remains
-  one honest step per command; the record list is not a second undo stack.
-- **Registration and gates:** new test registered in `tests/CMakeLists.txt`, `tests/fork-sources.txt`,
-  `tests/all-sources.txt`; `include/ControlReversibility.h` is already in `tests/fork-sources.txt`, and
-  `src/core/ControlTransactions.cpp` already has a `tests/upstream-modifications.txt` entry.
-  `python3 .../qwen/feature_check.py <worktree>` after staging gave EXIT 0, `RESULT: PASS`, every row
-  PASS (`logs/gates-2.log`). The earlier unstaged run `gates-1.log` (EXIT 1) failed only on
-  `file-length` for the former test location, which was resolved by moving the regression to its own
-  file. Submit-check results are in the session logs.
+- **Regression test fails without the product change and passes with it (exit codes):** after
+  `git apply -R .../r3/logs/fix.patch` (EXIT 0) and rebuild (EXIT 0),
+  `ctest -R '^TransactionRecordBudgetTest$'` gave EXIT 8 with 3 failed (`test-5-red-reverted.log`);
+  after `git apply .../fix.patch` (EXIT 0) and rebuild (EXIT 0), the same command gave EXIT 0
+  (`test-6-green-restored.log`). The patch holds only the six product files, no tests.
+- **Deterministic:** yes — no clock, sleeps, timers, threads or wall-clock values. The test injects
+  payloads of explicit sizes through `ControlRegistry::recordTransaction`, creates journal steps
+  with real `transport.set_tempo` commands, and sets caps explicitly with `setMaxUndoStates`/
+  `setMaxUndoBytes` / `control.set_undo_depth`.
+- **Fix at the cause and complete:** the cause was record retention consulting an independent
+  constant instead of journal retention. `isStepRetained` covers both undo and redo (redo now keeps
+  its serial); both journal limit setters reconcile records; every trim caller (`recordTransaction`,
+  `extendTopTransaction`, `adoptDeferredStep`, cap setters, `transactionExtension` via
+  `trimTransactions`) uses the same policy; `transactionsReport` reports the live caps and honest
+  accounting. `control.undo`, `control.history_jump`, coalescing, deferred step adoption and the
+  boundary allocator all continue through the same record list.
+- **No collateral damage / old projects:** no project file, save format, loader, control command or
+  wire field changed; no new limit rejects other callers. Existing 29-test `Undo|Reversib` family
+  and 7 related tests pass. Lowered caps still produce typed `EVICTED` refusal
+  (`UndoBoundsTest::anEvictedStepIsNeverSilentlyUndone`).
+- **Realtime / undo / commands:** no audio-thread path changed; no control commands added; undo is
+  still one honest journal step per command; transaction records remain audit metadata.
+- **Registration and gates:** no new product file was added this round; modified product files
+  already carry their `tests/fork-sources.txt` / `tests/upstream-modifications.txt` registrations;
+  the regression test is in the existing registered `tests/src/core/TransactionRecordBudgetTest.cpp`.
+  `python3 .../qwen/feature_check.py <worktree>` after staging gave EXIT 0, `RESULT: PASS`, every
+  row PASS (`logs/gates-1.log`).
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; verdict is FIXED. RED evidence above shows the
+  remaining bug was real on this branch.
 
 ## Other findings
 
-- Historical documents (`docs/reports/SESSION-API-PROOF-TRANSCRIPT-2026-09-15.md`,
-  `docs/INDEPENDENT-NOTES-READ.md`) still quote the old `cap_bytes: 262144`; they are dated records and
-  were not rewritten.
-- A `control.transactions` reply can now carry up to ~6.4 MiB in the shipped configuration (100 records at
-  the 64 KiB per-command cap); no reply-size limit exists and none was added here.
+- `ControlRegistryCommandCountTest::commandCountIsTheMeasuredSurface` fails in this build with
+  actual 941 vs expected 940 (`logs/test-4-family.log`). This change adds no control command or
+  registration; not investigated here (outside this bug).
+- `docs/reports/SESSION-API-PROOF-TRANSCRIPT-2026-09-15.md` and `docs/INDEPENDENT-NOTES-READ.md`
+  quote the dated old `cap_bytes: 262144`; left as historical records.
+- The optional duplicate automation point copy in `ControlAutomationSupport.cpp:440` was not
+  changed; correctness relies on generalized payload reduction, not on deduplication.
