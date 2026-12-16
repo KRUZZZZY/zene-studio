@@ -245,8 +245,14 @@ void VstPlugin::loadSettings( const QDomElement & _this )
 	}
 
 	// The audio ports (channel counts, pin connections) round-trip with the
-	// plugin's settings like every other migrated plugin (#589).
-	audioPorts().audioPortsModel().loadSettings(_this);
+	// plugin's settings like every other migrated plugin (#589). A plug-in
+	// severed from its controller (its effect was removed while a holder
+	// such as the control dialog kept the plug-in alive, new-p15-239) has no
+	// ports left to load into.
+	if (auto* controller = audioPortsController())
+	{
+		controller->audioPortsModel().loadSettings(_this);
+	}
 }
 
 
@@ -291,7 +297,11 @@ void VstPlugin::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	}
 
 	_this.setAttribute( "program", currentProgram() );
-	audioPorts().audioPortsModel().saveSettings(_doc, _this);
+	// As in loadSettings(): a severed plug-in has no ports left to save.
+	if (auto* controller = audioPortsController())
+	{
+		controller->audioPortsModel().saveSettings(_doc, _this);
+	}
 }
 
 void VstPlugin::toggleUI()
