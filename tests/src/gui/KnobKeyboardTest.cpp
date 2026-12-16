@@ -796,6 +796,90 @@ private slots:
 		QCOMPARE(parent.keys, QList<int>{Qt::Key_Space});
 	}
 
+	//! new-p10-130: a keyboard edit must be ONE undo step and undo must restore
+	//! the pre-edit value - the claim "keyboard fader edits bypass undo
+	//! checkpoints" is tested here rather than assumed. Each key below changes
+	//! the value, so each must add exactly one step; a key that cannot change
+	//! the value (End at the maximum) must add none.
+	void keyboardEditsAreUndoableSteps()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		QVERIFY(journal->isJournalling());
+
+		FloatModel model(1.f, 0.f, 2.f, 0.01f, nullptr, QStringLiteral("Volume"));
+		QWidget parent;
+		Fader fader(&model, QStringLiteral("Channel volume"), &parent);
+		parent.show();
+
+		journal->clearJournal();
+		const float before = model.value();
+		QTest::keyClick(&fader, Qt::Key_Up);
+		QVERIFY(model.value() > before);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), before);
+
+		journal->clearJournal();
+		QTest::keyClick(&fader, Qt::Key_End);
+		QCOMPARE(model.value(), 2.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), before);
+
+		journal->clearJournal();
+		QTest::keyClick(&fader, Qt::Key_Home);
+		QCOMPARE(model.value(), 0.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), before);
+
+		// Exhaustion: at the maximum, End changes nothing and records nothing.
+		journal->clearJournal();
+		model.setValue(2.f);
+		journal->clearJournal();
+		QTest::keyClick(&fader, Qt::Key_End);
+		QCOMPARE(model.value(), 2.f);
+		QCOMPARE(journal->undoDepth(), 0);
+	}
+
+	//! The same claim for a knob (FloatModelEditorBase): Up, PageUp and Home
+	//! each record exactly one step whose undo restores the value.
+	void knobKeyboardEditsAreUndoableSteps()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		QVERIFY(journal->isJournalling());
+
+		FloatModel model(50.f, 0.f, 100.f, 1.f, nullptr, QStringLiteral("Cutoff"));
+		QWidget window;
+		auto* knob = new Knob(KnobType::Bright26, &window);
+		knob->setModel(&model);
+		window.show();
+		knob->setFocus();
+
+		journal->clearJournal();
+		QTest::keyClick(knob, Qt::Key_Up);
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+
+		journal->clearJournal();
+		QTest::keyClick(knob, Qt::Key_PageUp);
+		QCOMPARE(model.value(), 60.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+
+		journal->clearJournal();
+		QTest::keyClick(knob, Qt::Key_Home);
+		QCOMPARE(model.value(), 0.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+	}
+
 	void anLcdNumberAnswersTheSliderKeys()
 	{
 		IntModel model(5, 0, 100, nullptr, QStringLiteral("Steps"));
