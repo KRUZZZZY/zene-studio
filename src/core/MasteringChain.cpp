@@ -110,6 +110,12 @@ void MasteringChain::feedSignal(const std::vector<SampleFrame>& frames, sample_r
 		out.shortTermMaxLufs = std::max(out.shortTermMaxLufs, meter.shortTermLufs());
 	}
 
+	// Finite offline signal: flush the true-peak FIR with zero padding past
+	// the last frame (cluster new-p8-145), so an inter-sample peak that
+	// exists only in the final interpolated samples is measured - and
+	// trimmed by trimTruePeak() - instead of reading the sample peak.
+	meter.flushTruePeak();
+
 	const LufsMeter::Reading reading = meter.read();
 	out.integratedLufs = reading.integratedLufs;
 	out.truePeakDbtp = reading.truePeakDbtp;
