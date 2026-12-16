@@ -552,12 +552,15 @@ private slots:
 	}
 
 	/*! Q050-169: the over-capacity clamp the limitations page documents, measured on rendered audio.
-	 *  An instrument reports 17000 frames (above LatencyCompensation::MaxFrames, 16384); the delay
-	 *  line can only hold MaxFrames, so the reference is delayed by MaxFrames - NOT by the full
-	 *  17000 - and the two onsets land MaxFrames apart with the clamped-away remainder between them.
-	 *  The published total says so (totalLatencyFrames clamped to MaxFrames, pdc.report's
-	 *  delay_line_clamped true), and - unlike a chain - no capacity warning is logged, because the
-	 *  once-only diagnostic lives in EffectChain::refreshLatency, which an instrument is not part of. */
+	 *  An instrument reports `OverCapacityLatency` frames (20000, above LatencyCompensation::MaxFrames,
+	 *  16384); the delay line can only hold MaxFrames, so the reference is delayed by MaxFrames - NOT by
+	 *  the full 20000 - and the two onsets land MaxFrames apart with the clamped-away remainder between
+	 *  them. pdc.report's delay_line_clamped is true, and - unlike a chain - no capacity warning is
+	 *  logged, because the once-only diagnostic lives in EffectChain::refreshLatency, which an
+	 *  instrument is not part of.
+	 *  cluster new-p8-167: the published total is that LAST onset, OverCapacityLatency frames, not the
+	 *  cap - the clamp shortens the delay it gives the reference, and the instrument's own path arrives
+	 *  at its full latency regardless (measured: latentOnset - m_base == OverCapacityLatency). */
 	void instrumentLatencyAboveTheCapacityIsClampedAndDiagnosed()
 	{
 		if (!available(clap(), "clapinstrument")) { QSKIP("this build has no clapinstrument module or CLAP fixture"); }
@@ -574,8 +577,9 @@ private slots:
 		QCOMPARE(latentOnset - m_base, OverCapacityLatency);  // the fixture really is that late
 		QCOMPARE(referenceOnset - m_base, LatencyCompensation::MaxFrames);  // the clamp: only MaxFrames of delay
 		QCOMPARE(latentOnset - referenceOnset, OverCapacityLatency - LatencyCompensation::MaxFrames);
-		// The published total is clamped to what the lines can apply, and pdc.report says so.
-		QCOMPARE(Engine::mixer()->totalLatencyFrames(), LatencyCompensation::MaxFrames);
+		// The published total is the last path's own latency (the clamp only shortens
+		// the delay the reference could be given); pdc.report says the delay clamped.
+		QCOMPARE(Engine::mixer()->totalLatencyFrames(), OverCapacityLatency);
 		QCOMPARE(reportedTrackLatency(QStringLiteral("pdc-latent")), OverCapacityLatency);  // the report is the raw figure
 		const ControlResult report = run(QStringLiteral("pdc.report"));
 		QVERIFY2(report.result.value(QStringLiteral("delay_line_clamped")).toBool(),
