@@ -2098,6 +2098,8 @@ src/core/ControlPathRulesTest.cpp
 	# Slice detection normalizes by the peak magnitude: a silent or negative-only sample is not
 	# divided by zero.
 	src/plugins/SlicerTSliceDetectionTest.cpp
+	# new-p12-252: the SlicerT playhead snapshot is one coherent tuple, polled mid-publish.
+	src/plugins/SlicerTPlayheadSnapshotTest.cpp
 	# BitInvader's note state lives in the note handle: no heap allocation on the render path.
 	src/plugins/BitInvaderAllocationTest.cpp
 	# BitInvader's loadSettings clamps out-of-range wavetable values and refuses malformed payloads.
@@ -3465,6 +3467,23 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/SlicerT ${CMAKE_BINARY_DIR}/plugins/SlicerT ${FFTW3F_INCLUDE_DIRS})
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=slicert slicert_EXPORTS)
+		target_link_libraries(${LMMS_TEST_NAME} PRIVATE ${FFTW3F_LIBRARIES} SampleRate::samplerate)
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
+	# new-p12-252: the SlicerT playhead coherence regression compiles the plug-in's own sources in
+	# (the SlicerTSliceDetectionTest shape) with LMMS_TESTING, so the playhead publish hook between
+	# the value stores is present in this binary and absent from the shipped plug-in module.
+	if(LMMS_TEST_NAME STREQUAL "SlicerTPlayheadSnapshotTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerT.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerT.h
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTView.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTView.h
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTWaveform.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTWaveform.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT ${CMAKE_BINARY_DIR}/plugins/SlicerT ${FFTW3F_INCLUDE_DIRS})
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=slicert slicert_EXPORTS LMMS_TESTING)
 		target_link_libraries(${LMMS_TEST_NAME} PRIVATE ${FFTW3F_LIBRARIES} SampleRate::samplerate)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()

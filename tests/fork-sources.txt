@@ -4723,3 +4723,8 @@ docs/qwen-fixes-2026-10/cluster-5709.md
 # cluster new-p14-77 (2026-12): multi-track arrangement-record landing is one composite undo step (already fixed by new-p12-44; report + regression case in existing Undo test binary).
 docs/qwen-fixes-2026-10/cluster-new-p14-77.md
 docs/qwen-fixes-2026-10/cluster-new-p23-161.md
+# cluster new-p12-252 (2026-12): the SlicerT playhead snapshot is one coherent tuple - a GUI poll landing
+# between the render thread's stores can no longer emit a new current against the previous slice's
+# start/end (fork-NEW regression, the plug-in's sources compiled into the test binary).
+tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p12-252.md
