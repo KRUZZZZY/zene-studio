@@ -29,6 +29,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -122,12 +123,15 @@ public:
 	void setDevices( DeviceList devices )
 	{
 		m_devices = std::move( devices );
+		dropSubscriptionsOfAbsentDevices();
 		publishRoutes();
 		m_accepting.store( true, std::memory_order_seq_cst );
 	}
 
-	//! Publisher: coordinates queued and in-flight sends, then empties all output state.
+	//! Publisher: coordinates queued and in-flight sends, then empties the open-device list.
 	//! Returns only when no sink call from before the call can still be running.
+	//! Subscriptions are keyed by device name and are the ports' selections, so they are kept:
+	//! the next setDevices() routes those whose device is back and drops the rest (new-p14-180).
 	void clearDevices()
 	{
 		m_accepting.store( false, std::memory_order_seq_cst );
@@ -135,7 +139,6 @@ public:
 		m_generation.fetch_add( 1, std::memory_order_seq_cst );
 		waitForWorkerToFinish();
 		m_devices.clear();
-		m_subscriptions.clear();
 		publishRoutes();
 	}
 
@@ -241,6 +244,25 @@ private:
 	void publishRoutes()
 	{
 		m_routing.publish( MidiWinMMOutRouting::buildRoutes( m_devices, m_subscriptions ) );
+	}
+
+	//! Cluster new-p14-180: a device that left the list loses its subscriptions, as the port
+	//! drops its selection; a returning device is re-subscribed by the client's reconnect memory.
+	void dropSubscriptionsOfAbsentDevices()
+	{
+		for( SubscriptionMap::Iterator it = m_subscriptions.begin(); it != m_subscriptions.end(); )
+		{
+			it = hasDevice( it.key() ) ? std::next( it ) : m_subscriptions.erase( it );
+		}
+	}
+
+	bool hasDevice( const QString& name ) const
+	{
+		for( const auto& device : m_devices )
+		{
+			if( device.first == name ) { return true; }
+		}
+		return false;
 	}
 
 	void requestWake() noexcept

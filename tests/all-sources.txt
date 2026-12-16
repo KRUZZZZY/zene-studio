@@ -628,6 +628,8 @@ include/MidiSurfaceInput.h
 include/MidiTakeCapture.h
 include/MidiTakeRecorder.h
 include/MidiWinMM.h
+include/MidiWinMMDeviceRefresh.h
+include/MidiWinMMDeviceWatch.h
 include/MidiWinMMOutRouting.h
 include/MidiWinMMOutput.h
 include/MidiWinMMShortMessage.h
@@ -3238,7 +3240,9 @@ tests/src/core/MidiSndioTest.cpp
 tests/src/core/MidiSurfaceInputTest.cpp
 tests/src/core/MidiTakeRecordTest.cpp
 tests/src/core/MidiTakeReplaceCostTest.cpp
+tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 tests/src/core/MidiWinMMShortMessageTest.cpp
+tests/src/core/MidiWinMMSubscriptionRefreshTest.h
 tests/src/core/MidiWorkerShutdownTest.cpp
 tests/src/core/MidiWorkflowBindingsTest.cpp
 tests/src/core/MissingDevicesPreserveTest.cpp
