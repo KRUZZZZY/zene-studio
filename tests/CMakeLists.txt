@@ -11246,6 +11246,21 @@ else()
 	message(STATUS "python3 not found: ControlMcpGroupCoverage is not registered")
 endif()
 
+# Q050-495 (L04): the video lane's "Extract Audio from Clip" entry in the REAL application -
+# video.extract_audio in its background mode (the call the menu item makes), the video_audio
+# task in the task area, the sound on a new audio track at the clip's offset, one undo step,
+# and a window.screenshot of the landed track. Skipped (77) without the ffmpeg program or
+# in a build without FFmpeg.
+if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
+	add_test(NAME ControlVideoExtractAudioGui
+		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/control-video-extract-audio-gui.py $<TARGET_FILE:zene>)
+	set_tests_properties(ControlVideoExtractAudioGui PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+		SKIP_RETURN_CODE 77
+	)
+endif()
+
 # Q050-180.1 (L04): several positioned video clips driven through a REAL MCP stdio session - add two
 # clips, move one by id, undo/redo, save/new/open readback, render a range spanning both. Skipped (77)
 # without the ffmpeg program, without an interpreter carrying `mcp`, or in a build without FFmpeg.
