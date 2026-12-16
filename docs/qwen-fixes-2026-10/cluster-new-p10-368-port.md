@@ -129,6 +129,12 @@ None.
   added or changed; docs updated; registration lists already contain the fork files (`tests/fork-sources.txt`
   lines 1494/2355/2357), so no registration change was needed. Gates: `feature_check.py` EXIT 0, all 8 rows
   PASS.
+- **ALREADY-FIXED part.** The finding's "next project" scenario is already handled at `src/core/Song.cpp:2108`
+  (`m_sessionScheduler.audioRecorder().cancel()` in `clearProject`, with the engine held) before its reset at
+  `src/core/Song.cpp:2125`; the reset fix is still present for the in-project reset callers.
 - **Realtime/threading.** `disarmOnReset` runs on the audio thread using atomics plus `captureAbort()`
   (`noexcept`, atomic-only); no allocation, lock, wait or log. Local TSan does not run on this box; the
   release/acquire ordering is reasoned above.
+- **Final gates and submit check.** `feature_check.py` after commit including this report: EXIT 0, all 8 rows
+  PASS (`gates-2.log`). `submit_check.py <worktree> new-p10-368-port`: EXIT 0, `RESULT: PASS - submit`
+  (`submit-1.log`).
