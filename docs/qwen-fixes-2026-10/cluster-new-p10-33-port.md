@@ -118,7 +118,9 @@ EXIT=0
 RESULT: PASS
 ```
 
-The same gate is re-run on the committed tree (`logs/feature-check-final.log`).
+The same gate is re-run on the committed tree (`logs/feature-check-final.log`, EXIT=0).
+`submit_check.py <worktree> new-p10-33-port` also printed `RESULT: PASS - submit` (`logs/submit-check-1.log`,
+EXIT=0) with every mechanical item PASS and the ASK items answered in this Self-check.
 
 ## Self-check
 
@@ -135,11 +137,22 @@ The same gate is re-run on the committed tree (`logs/feature-check-final.log`).
    both region freeze entry points (`freeze.region` and `render.queue_bounce`) go through
    `installFreezeTake` (`ControlCommandsFreeze.cpp:122`). Every reader of `mutedClips` resolves via
    `clipForMuted`: unfreeze (`Track.cpp:1665`), replaced-take release in `freezeToAudio`
-   (`Track.cpp:1630-1633`), and both load release paths (`Track.cpp:1195`, `1204-1205`). `freeze.track`
-   / `freeze.tracks` still pass an empty record (`ControlCommandsFreeze.cpp:122`, `!wholeTrack`).
-   `freeze.bus` / `freeze.unfreeze_bus` use `MixerChannel`'s separate record and are untouched;
-   `bounce.land` and `bounce.in_place` do not use the muted-clip record except where
-   `installFreezeTake` is shared. `control.undo` remains one Track checkpoint.
+   (`Track.cpp:1630-1633`), and both load release paths (`Track.cpp:1195`, `1204-1205`).
+   Sibling commands named by the submit check:
+   - `freeze.region` and `bounce.in_place`: both call `control::installFreezeTake`
+     (`ControlCommandsFreeze.cpp:252` and `:122`), which builds the id-carrying record through
+     `isolateFreezeRegion()` when `!wholeTrack`; consistent.
+   - `freeze.track` / `freeze.tracks`: whole-track freezes pass an EMPTY muted-clip list
+     (`!wholeTrack` guard, `ControlCommandsFreeze.cpp:122`), so no record/id is needed; consistent.
+   - `freeze.unfreeze`: calls `Track::unfreeze()`, which now uses `unmuteFrozenClips()` /
+     `clipForMuted()` (`Track.cpp:1653-1666`); covered by `FreezeMutedClipIdentityTest` and
+     `FreezeRegionRepairTest`.
+   - `freeze.bus` / `freeze.unfreeze_bus`: use `MixerChannel`'s separate frozen-bus record and never
+     touch `Track::FrozenTake::MutedClip`; unaffected.
+   - `bounce.land`: mutes the whole source track (`src/core/ControlCommandsBounceLand.cpp`) and keeps
+     no muted-clip record; unaffected.
+   - `control.undo`: the freeze still takes exactly one Track journal checkpoint; the test proves one
+     `control.undo` restores take plus record.
 4. **No collateral damage.** Two-field legacy records parse unchanged (`Track.cpp:337-345`), `-1`
    cannot collide with an allocated clip id, and malformed/oversized `frozenMutedPos` returns the
    original record (`Track.cpp:367-370`); the project-file path writes no `frozenMutedPos` (guarded by
