@@ -474,6 +474,40 @@ private slots:
 		run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), false}});
 	}
 
+	//! The other overflow edge of the same computation (cluster new-p22-78-port). The window itself
+	//! is tiny - one note at ticks 0..48 - but the published capture edge is held at the very top of
+	//! tick_t (std::numeric_limits<tick_t>::max()). captureToSlot folds that edge into the span
+	//! (`std::max(end, captureEnd)`), so the default length is computed from a span of INT32_MAX even
+	//! though the played notes are ordinary. In the pre-fix code that span was a tick_t:
+	//! `(span / bar + 1) * bar` wrapped negative and the pattern's clip got a negative length. The
+	//! 64-bit rounding now caps at MaxSongLength, the cell points at the new pattern, and one undo
+	//! restores the empty slot.
+	void aCaptureEdgeAtTheTopOfTickTRoundsThePatternLengthIntoMaxSongLength()
+	{
+		if (Engine::patternStore()->tracks().empty()) { Track::create(Track::Type::Instrument, Engine::patternStore()); }
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), true}}).ok);
+		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i) { capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0); }
+		capture.capture(MidiEvent(MidiNoteOn, 0, 60, 100), 0);
+		capture.capture(MidiEvent(MidiNoteOff, 0, 60, 0), 48);
+		// The published capture edge, held at the top of tick_t for the duration of the capture_to_slot
+		// call. The RAII guard restores the previous edge even if a check below fails.
+		const tick_t previousPublishedTick = RetroMidiCapture::publishedTick();  // the capture edge, made deterministic
+		const auto restorePublishedTick = qScopeGuard([previousPublishedTick] { RetroMidiCapture::publishTick(previousPublishedTick); });
+		RetroMidiCapture::publishTick(std::numeric_limits<tick_t>::max());
+		const int patternsBefore = Engine::patternStore()->numOfPatterns();
+		const ControlResult captured = run(QStringLiteral("session.capture_to_slot"), {{QStringLiteral("track"), 1}, {QStringLiteral("scene"), 1}});
+		QVERIFY2(captured.ok, qPrintable(captured.errorMessage));
+		QCOMPARE(captured.result.value(QStringLiteral("length")).toInt(), static_cast<int>(MaxSongLength));
+		QCOMPARE(Engine::patternStore()->numOfPatterns(), patternsBefore + 1);
+		QCOMPARE(Engine::getSong()->sessionModel().slot(1, 1).patternId(), captured.result.value(QStringLiteral("pattern")).toInt());
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(Engine::getSong()->sessionModel().slot(1, 1).isEmpty());
+		QCOMPARE(Engine::patternStore()->numOfPatterns(), patternsBefore);
+		run(QStringLiteral("midi.retro_capture_arm"), {{QStringLiteral("armed"), false}});
+	}
+
 	//! The capture's undo finds its pattern track by id: track.remove and its undo rebuild the track as a NEW object,
 	//! which a guarded pointer no longer names, so the undo used to leave the rebuilt track in place.
 	void aCapturedPatternIsFoundAgainAfterItsRemovalIsUndone()
