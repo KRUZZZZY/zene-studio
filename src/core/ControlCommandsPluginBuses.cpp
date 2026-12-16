@@ -180,31 +180,40 @@ ControlResult routeBus(InstrumentTrack* track, InstrumentOutputBuses& buses, con
 	int channelId = -1;
 	if (!routeChannelArg(args.value(QStringLiteral("channel")).toString(), &channelId, &error)) { return error; }
 	const int previous = buses.routeOf(bus);
+	// What the route may switch on (an inactive VST3 aux bus, and the buses the host switches on with it):
+	// the exact activation to put back on a refusal and on the undo.
+	const InstrumentOutputBuses::Activation before = buses.activation();
 	if (!buses.route(bus, channelId))
 	{
+		buses.restoreActivation(before);  // a refused route leaves no bus switched on
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("the plug-in did not activate output bus %1").arg(bus));
 	}
 	const QString trackIdText = trackIdOf(track);
-	// Only a real change is an undo step: routing a bus to the channel it already
-	// uses would otherwise record a no-op step that consumes the next undo.
-	if (previous == channelId)
+	// Only a real change is an undo step: routing a bus to the channel it already uses, with the
+	// activation untouched, would otherwise record a no-op step that consumes the next undo.
+	if (previous == channelId && buses.activation() == before)
 	{
 		return ControlResult::success(busesState(track, buses));
 	}
-	addUndoStep([trackIdText, bus, previous]() {
-		if (InstrumentOutputBuses* current = busesById(trackIdText)) { current->route(bus, previous); }
+	addUndoStep([trackIdText, bus, previous, before]() {
+		if (InstrumentOutputBuses* current = busesById(trackIdText))
+		{
+			current->route(bus, previous);
+			current->restoreActivation(before);
+		}
 	}, [trackIdText, bus, channelId]() {
 		if (InstrumentOutputBuses* current = busesById(trackIdText)) { current->route(bus, channelId); }
 	});
 	QJsonObject result = busesState(track, buses);
+	// The inverse is the recorded undo step itself (as create_channels does): replaying plugin.output_bus_route
+	// with the old channel would put the route back but leave the bus it switched on active.
 	result.insert(QStringLiteral("__transaction"), transactionPayload(
 		QJsonObject{{QStringLiteral("bus"), bus}, {QStringLiteral("channel"), channelIdOfPersistent(previous)}},
-		QStringLiteral("plugin.output_bus_route"),
-		QJsonObject{{QStringLiteral("target"), trackIdText}, {QStringLiteral("bus"), bus},
-			{QStringLiteral("channel"), channelIdOfPersistent(previous)}},
-		true, QStringLiteral("action checkpoint: the recorded undo step routes the bus back to the channel it "
-			"had (or nowhere) through InstrumentOutputBuses::route")));
+		QStringLiteral("control.undo"), {}, true,
+		QStringLiteral("action checkpoint: the recorded undo step routes the bus back to the channel it "
+			"had (or nowhere) through InstrumentOutputBuses::route and puts the bus activation back to what it "
+			"was before the route (restoreActivation)")));
 	return ControlResult::success(result);
 }
 
@@ -263,16 +272,25 @@ void deleteChannelById(int channelId)
 	}
 }
 
-void recordCreation(const QString& trackIdText, const std::vector<CreatedRoute>& created)
+//! The inverse of a created setup, shared by the rollback of a refused call and the recorded undo step:
+//! un-route each bus (highest first), delete its channel, then put the activation back to @a before.
+void undoCreated(InstrumentOutputBuses* buses, const std::vector<CreatedRoute>& created,
+	const InstrumentOutputBuses::Activation& before)
+{
+	for (auto it = created.rbegin(); it != created.rend(); ++it)
+	{
+		if (buses != nullptr) { buses->route(it->bus, -1); }
+		deleteChannelById(it->channelId);
+	}
+	if (buses != nullptr) { buses->restoreActivation(before); }
+}
+
+void recordCreation(const QString& trackIdText, const std::vector<CreatedRoute>& created,
+	const InstrumentOutputBuses::Activation& before)
 {
 	auto made = std::make_shared<std::vector<CreatedRoute>>(created);
-	addUndoStep([trackIdText, made]() {
-		InstrumentOutputBuses* buses = busesById(trackIdText);
-		for (auto it = made->rbegin(); it != made->rend(); ++it)
-		{
-			if (buses != nullptr) { buses->route(it->bus, -1); }
-			deleteChannelById(it->channelId);
-		}
+	addUndoStep([trackIdText, made, before]() {
+		undoCreated(busesById(trackIdText), *made, before);
 	}, [trackIdText, made]() {
 		InstrumentOutputBuses* buses = busesById(trackIdText);
 		for (CreatedRoute& route : *made)
@@ -285,6 +303,7 @@ void recordCreation(const QString& trackIdText, const std::vector<CreatedRoute>&
 ControlResult createChannels(InstrumentTrack* track, InstrumentOutputBuses& buses)
 {
 	std::vector<CreatedRoute> created;
+	const InstrumentOutputBuses::Activation before = buses.activation();  // what the setup may switch on
 	QJsonArray list;
 	for (int bus = 1; bus < buses.busCount(); ++bus)
 	{
@@ -293,11 +312,7 @@ ControlResult createChannels(InstrumentTrack* track, InstrumentOutputBuses& buse
 		route.channelId = createChannelFor(buses, bus, route.name);
 		if (route.channelId < 0)
 		{
-			for (auto it = created.rbegin(); it != created.rend(); ++it)
-			{
-				buses.route(it->bus, -1);
-				deleteChannelById(it->channelId);
-			}
+			undoCreated(&buses, created, before);  // nothing is left half-done, activation included
 			return ControlResult::failure(ControlErrorKind::Refused,
 				QStringLiteral("the plug-in did not activate output bus %1").arg(bus));
 		}
@@ -305,7 +320,7 @@ ControlResult createChannels(InstrumentTrack* track, InstrumentOutputBuses& buse
 		list.append(QJsonObject{{QStringLiteral("bus"), bus}, {QStringLiteral("channel"), channelIdOfPersistent(route.channelId)}});
 	}
 	const QString trackIdText = trackIdOf(track);
-	if (!created.empty()) { recordCreation(trackIdText, created); }
+	if (!created.empty()) { recordCreation(trackIdText, created, before); }
 	QJsonObject result = busesState(track, buses);
 	result.insert(QStringLiteral("created"), list);
 	// Nothing routed, nothing created: there is no step to claim, so no transaction.
@@ -313,8 +328,9 @@ ControlResult createChannels(InstrumentTrack* track, InstrumentOutputBuses& buse
 	result.insert(QStringLiteral("__transaction"), transactionPayload(
 		QJsonObject{{QStringLiteral("routed_count"), buses.routedCount() - static_cast<int>(created.size())}},
 		QStringLiteral("control.undo"), {}, true,
-		QStringLiteral("action checkpoint: the recorded undo step un-routes every bus this command routed and "
-			"deletes the channels it created (Mixer::deleteChannel); its redo creates and routes them again")));
+		QStringLiteral("action checkpoint: the recorded undo step un-routes every bus this command routed, "
+			"deletes the channels it created (Mixer::deleteChannel) and puts the bus activation back to what it was; "
+			"its redo creates, routes and switches them on again")));
 	return ControlResult::success(result);
 }
 
