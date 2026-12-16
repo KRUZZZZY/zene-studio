@@ -291,19 +291,9 @@ void TempoMap::segmentForSeconds(double seconds, int globalTempo, tick_t* cursor
 	}
 }
 
-//! @a ticks clamped into the tick grid, checked before the cast: converting an
-//! out-of-range double to tick_t is undefined (INT32_MIN on x86-64), so a seconds
-//! value past the end of the grid saturates at MaxTick instead of wrapping.
-tick_t clampedTick(double ticks)
-{
-	if (!(ticks > 0.0)) { return 0; }
-	if (ticks >= static_cast<double>(std::numeric_limits<tick_t>::max())) { return std::numeric_limits<tick_t>::max(); }
-	return static_cast<tick_t>(ticks);
-}
-
 tick_t TempoMap::tickAtSeconds(double seconds, int globalTempo) const
 {
-	if (!(seconds > 0.0)) { return 0; }
+	if (seconds <= 0.0) { return 0; }
 	tick_t cursor = 0;
 	double elapsed = 0.0;
 	double bpm = globalTempo;
@@ -312,11 +302,8 @@ tick_t TempoMap::tickAtSeconds(double seconds, int globalTempo) const
 
 	// The closed form can be one tick out at a segment boundary (a division and
 	// a truncation), so it is corrected against the exact forward function
-	// instead of being trusted. At most ONE step either way. The addition stays
-	// in double so a cursor near MaxTick cannot overflow tick_t.
-	const double estimateTicks = static_cast<double>(cursor) + segmentTicks(bpm, slope, seconds - elapsed);
-	const tick_t estimate = clampedTick(estimateTicks);
-	if (estimate == std::numeric_limits<tick_t>::max()) { return estimate; }
+	// instead of being trusted. At most ONE step either way.
+	const tick_t estimate = cursor + static_cast<tick_t>(segmentTicks(bpm, slope, seconds - elapsed));
 	if (estimate > 0 && secondsAtTick(estimate, globalTempo) > seconds) { return estimate - 1; }
 	if (secondsAtTick(estimate + 1, globalTempo) <= seconds) { return estimate + 1; }
 	return estimate;

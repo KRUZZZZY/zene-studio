@@ -37,7 +37,6 @@
 
 #include <QtTest>
 
-#include <limits>
 #include <vector>
 
 #include <QJsonArray>
@@ -338,33 +337,6 @@ private slots:
 			QCOMPARE(tick, at);  // read to the millisecond, typed back to the same tick
 		}
 		QVERIFY(lengthFromText(QStringLiteral("0:00.5"), &tick, 96, Format::Time) && tick == 48);
-		tempo.setValue(static_cast<float>(wasTempo));
-	}
-
-	//! Cluster new-p15-179-port: a typed time past the end of the tick grid is
-	//! refused, never wrapped or saturated into a valid tick. A representable
-	//! time near MaxTick still types back, and the formatter round-trips there.
-	void hugeTypedTimesAreRefusedAtTheTickGrid()
-	{
-		using namespace musicaltime;
-		IntModel& tempo = Engine::getSong()->tempoModel();
-		const int wasTempo = tempo.value();
-		tempo.setValue(120);
-		tick_t tick = -7;
-		QVERIFY(!positionFromText(QStringLiteral("999999999:00:00"), &tick, 0, Format::Time));
-		QCOMPARE(tick, tick_t{-7});
-		QVERIFY(!lengthFromText(QStringLiteral("999999999:00:00"), &tick, 0, Format::Time));
-		QCOMPARE(tick, tick_t{-7});
-		QVERIFY(!positionFromText(QString(400, QLatin1Char('9')), &tick, 0, Format::Time));
-		QCOMPARE(tick, tick_t{-7});
-		// From a late origin the wrapped estimate lands at a small positive tick:
-		// only an explicit refusal keeps it from being accepted as a position.
-		const tick_t lateOrigin = std::numeric_limits<tick_t>::max() - 1000;
-		QVERIFY(!positionFromText(QStringLiteral("999999999:00:00"), &tick, lateOrigin, Format::Time));
-		QCOMPARE(tick, tick_t{-7});
-		const tick_t nearMax = std::numeric_limits<tick_t>::max() - 1000;
-		QVERIFY(positionFromText(positionText(nearMax, 0, Format::Time), &tick, 0, Format::Time));
-		QCOMPARE(tick, nearMax);
 		tempo.setValue(static_cast<float>(wasTempo));
 	}
 

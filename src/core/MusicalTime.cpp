@@ -224,15 +224,11 @@ bool secondsFrom(const QString& text, double* seconds)
 }
 
 //! A time typed for a span that starts at @a origin: the ticks from there to that much later.
-//! A span whose end is past the last tick (or not finite) has no tick to name, so it is
-//! refused rather than saturated: callers that typed it must keep their old value.
 bool timeFrom(const QString& text, tick_t origin, tick_t* out)
 {
 	double seconds = 0.0;
 	if (!secondsFrom(text, &seconds)) { return false; }
-	const double target = secondsAt(origin) + seconds + HalfMs;
-	if (!std::isfinite(target) || target >= secondsAt(MaxTick)) { return false; }
-	const tick_t tick = tickAtSeconds(target) - origin;
+	const tick_t tick = tickAtSeconds(secondsAt(origin) + seconds + HalfMs) - origin;
 	if (tick < 0) { return false; }
 	*out = tick;
 	return true;

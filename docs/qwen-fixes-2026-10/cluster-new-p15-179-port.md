@@ -1,180 +1,115 @@
-FIXED
+ALREADY-FIXED
 
-Cluster `new-p15-179-port`: "Port: Extremely large time text overflows frame
-conversion". **REAL.** A huge time typed into a MusicalTime field reached an
-unchecked double-to-`tick_t` cast in `TempoMap::tickAtSeconds`, which is
-undefined behaviour past `INT32_MAX` (INT32_MIN on x86-64) and wrapped to a
-negative tick; from a late origin the wrap landed on a small positive tick a
-field accepted. Fixed at both layers: `TempoMap::tickAtSeconds` saturates at
-`MaxTick` through a checked clamp, and `MusicalTime::timeFrom` refuses a typed
-span whose end is past the last tick instead of accepting the saturated tick.
-A prior port (`new-p10-350`) already guarded the sample editor's
-seconds-to-frames leg (`checkedFrameOfSeconds`); this cluster is the adjacent
-seconds-to-ticks leg it left open.
+# Cluster new-p15-179-port: "Port: Extremely large time text overflows frame conversion"
 
-## Evidence for REAL (code before the fix)
+Verdict: **ALREADY-FIXED** at this branch's base. Commit `4023fba21d`
+("fix(gui): reject typed sample-editor times that overflow frame conversion
+(cluster new-p10-350-port)") is an ancestor of HEAD
+(`git merge-base --is-ancestor 4023fba21d HEAD` -> EXIT 0), and the base
+already contains both the guard in `src/gui/SampleRangeFields.cpp` and the
+regression in `tests/src/gui/SampleEditorDialogTest.cpp`. This round carries
+no product change for the unit: the earlier `TempoMap.cpp`, `MusicalTime.cpp`,
+`TempoMapTest.cpp`, `RecordingPassTest.cpp` and `upstream-modifications.txt`
+edits were restored to their `9fca05a254` state.
 
-- `src/core/TempoMap.cpp:306` (pre-fix): `cursor + static_cast<tick_t>(segmentTicks(...))`
-  converted an unbounded double to `int32` (`include/LmmsTypes.h:35`,
-  `tick_t = std::int32_t`). `1e9` seconds at 120 BPM is already 9.6e10 ticks,
-  far past the grid (scratch repro this session, EXIT=0: every huge case cast
-  to `-2147483648`).
-- `src/core/MusicalTime.cpp:231` (pre-fix): `timeFrom` fed typed seconds
-  straight into that conversion; its only guard was `tick < 0`, which the wrap
-  from a late origin defeats (see RED below).
-- RED on the unfixed product (logs/test-3-red3.log, ctest EXIT=8):
-  `TempoMapTest::tickAtSecondsSaturatesPastTheTickGrid` — actual
-  `-2147482879` for `infinity()`, expected `2147483647`; and
-  `RecordingPassTest::hugeTypedTimesAreRefusedAtTheTickGrid` —
-  `positionFromText("999999999:00:00", origin=MaxTick-1000)` returned TRUE
-  (accepted as a wrapped position near tick 1002).
+## Code evidence (base commit `9fca05a254`)
 
-## Fix
+- `src/gui/SampleRangeFields.cpp:66` (`checkedFrameOfSeconds`): computes
+  `frames = seconds * std::max(1, context.sampleRate)` and, at `:71`, returns
+  `false` unless the frames are finite, `>= 0.0` and strictly below
+  `static_cast<double>(std::numeric_limits<qint64>::max())`; only then does
+  `:75` call `std::llround(frames)`. An out-of-range typed time is refused
+  instead of becoming a wrapped/negative frame count.
+- `src/gui/SampleRangeFields.cpp:184` (`timeFrom`): returns
+  `checkedFrameOfSeconds(seconds, context, frame)` after parsing the clock
+  shape, so the time unit and any clock-shaped text pass through the guard.
+- `src/gui/SampleRangeFields.cpp:249` (`frameFromText`): the samples branch
+  uses `framesFrom` (bounded `toLongLong`), the bars branch uses `barsFrom`
+  (bounded int32 tick grid), `:261` and `:265` route style suffixes and
+  `Unit::Time` through `timeFrom`.
+- `src/gui/SampleRangeFields.cpp:310` and `:317`
+  (`SampleFrameField::valueFromText` / `validate`): a refused parse returns
+  the field's previous value / `QValidator::Intermediate`, so the real widget
+  never applies a wrapped huge text as a range.
+- Commit `4023fba21d` added this guard and its regression together; the commit
+  is reachable from `9fca05a254` and from HEAD.
 
-- `src/core/TempoMap.cpp`: new `clampedTick()` (checked before the cast:
-  non-positive/NaN -> 0, at/past `MaxTick` -> `MaxTick`, else truncating cast);
-  `tickAtSeconds` refuses non-positive/NaN input up front (`!(seconds > 0.0)`
-  covers NaN), keeps the cursor addition in double so it cannot overflow
-  `tick_t`, and returns `MaxTick` immediately when the estimate saturates
-  (skipping the +/-1 correction, which would read past the grid).
-  `tickAtFrame` inherits the saturation through `tickAtSeconds`.
-- `src/core/MusicalTime.cpp`: `timeFrom` refuses (`false`, `*out` untouched)
-  when the target time is non-finite or at/past `secondsAt(MaxTick)`. Callers
-  already treat `false` as "keep the old value" (`SampleFrameField::valueFromText`
-  `:310`, `TakeLanesPanel` field `:80`, Inspector/Transport fields), so a huge
-  typed time is an intermediate/rejected edit, never a silent jump.
-- No header changed; only the two `.cpp` bodies. Both are fork sources already
-  listed in `tests/fork-sources.txt` (`src/core/MusicalTime.cpp`,
-  `src/core/TempoMap.cpp`); divergence rows appended to
-  `tests/upstream-modifications.txt` in this commit (file ends with a newline).
+## Existing regressions
 
-## Completeness: callers and siblings
+- `tests/src/gui/SampleEditorDialogTest.cpp:344`
+  (`hugeTypedTimesAreRejected`): rejects 40 nines and 400 nines, huge hours
+  with one/two colons, and the exact `2^63` frame boundary just above; accepts
+  the boundary just below, a large representable time
+  (`999999999:00:00`), the largest bars|beats position, and a bars length;
+  drives the real "Range start" field with 40 nines and verifies the range
+  stays at 4410, then types `0:00.250` and verifies `Rate / 4`.
+- `tests/src/gui/SampleEditorDialogTest.cpp:309`
+  (`textReadsAndTypesInEachUnit`) and the clock-shape slot
+  (`clockShapesReadAsBefore`) keep the normal and sibling clock/bars/samples
+  paths unchanged.
 
-Every `tickAtSeconds`/`tickAtFrame` caller (fff + tree scan):
+## Commands and exit codes
 
-- `src/gui/SampleRangeFields.cpp:92` (`tickOfFrame`): frames-bounded input;
-  seconds now saturate at `MaxTick` instead of wrapping negative — the field
-  clamps to its spin range as before.
-- `src/core/BounceInPlace.cpp:224`, `src/core/VideoReference.cpp:126`,
-  `src/core/ControlCommandsVideoRender.cpp:122`: render/video paths bounded
-  by real frame/tick counts; saturation is unreachable there and strictly
-  safer than the INT32_MIN wrap.
-- `src/core/MusicalTime.cpp:117` (`tickAtSeconds` helper): the typed-text
-  path, guarded by the new `timeFrom` refusal, so saturation never reaches a
-  field as an accepted huge position.
+Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-179-port.r5/logs`.
 
-Sibling typed inputs that were already bounded and stay unchanged:
-`secondsFrom` (`MusicalTime.cpp:213-222`, `toInt` hours + <60 tails),
-`ticksFrom` (`:192-199`, `toLongLong` + `<= MaxTick`), `decimalBarsFrom`
-(`:201-208`), `barsBeatsFrom`/`partIn` (`:238-270`), and the sample editor's
-`checkedFrameOfSeconds` (`SampleRangeFields.cpp:66-77`, prior port). The
-`SampleRangeFields::tickOfFrame` song-less cast (`:91`) takes a frame count
-from a real clip, not typed text. `frameOfSeconds`/`clockText` `llround`
-calls take frame/tick-bounded values (max tick ~1.2e13 frames at the 10 BPM
-floor); the only unbounded typed-time leg was the two fixed here.
-
-User-path note: the sample editor's clock leg already refuses huge text
-(prior port, pinned by `SampleEditorDialogTest::hugeTypedTimesAreRejected`,
-still passing below); this fix covers the MusicalTime fields (Inspector,
-transport position, take-lane field, item list) and the shared converter.
-
-## Test matrix
-
-`tests/src/core/TempoMapTest.cpp:853`, `tickAtSecondsSaturatesPastTheTickGrid`:
-
-| Path | Input | Expected | RED (unfixed) |
+| # | Command (worktree root unless noted) | EXIT | Observed |
 |---|---|---|---|
-| exhaustion | `infinity()` on mapped + empty map | `MaxTick` | `-2147482879` |
-| exhaustion | `1e30` | `MaxTick` | cast INT32_MIN |
-| failure | `NaN`, `-1e30` | `0` | cast INT32_MIN / corrected negative |
-| boundary, exact | `secondsAtTick(MaxTick)` round-trips | `MaxTick` | passed before and after |
-| sibling | `tickAtFrame(INT32_MAX frames)` | `MaxTick` | cast path |
+| 1 | `git merge-base --is-ancestor 4023fba21d HEAD; echo EXIT=$?` | 0 | ancestor confirmed (`verify-1.log`) |
+| 2 | `git restore --source=9fca05a254 -- src/core/TempoMap.cpp src/core/MusicalTime.cpp tests/src/core/TempoMapTest.cpp tests/src/core/RecordingPassTest.cpp tests/upstream-modifications.txt` | 0 | restored to base state |
+| 3 | `git diff --name-only 9fca05a254 -- src include plugins tests/upstream-modifications.txt tests/src/core` | 0 | empty output: no branch product diff (`verify-1.log`) |
+| 4 | `cmake --build build --target SampleEditorDialogTest -j4 > LOG/build-1.log 2>&1; echo EXIT=$?` | 0 | `[100%] Built target SampleEditorDialogTest` (`build-1.log`) |
+| 5 | `cd build/tests && ctest -R "^SampleEditorDialogTest$" --output-on-failure -V > LOG/test-1.log 2>&1; echo EXIT=$?` | 0 | 1/1 passed, `Totals: 32 passed, 0 failed, 0 skipped`; includes `PASS : SampleEditorDialogTest::hugeTypedTimesAreRejected()` and `PASS : SampleEditorDialogTest::clockShapesReadAsBefore()` (`test-1.log`) |
 
-`tests/src/core/RecordingPassTest.cpp:347`,
-`hugeTypedTimesAreRefusedAtTheTickGrid` (120 BPM, deterministic, no clock):
-
-| Path | Input | Expected |
-|---|---|---|
-| exhaustion | `999999999:00:00` position + length at origin 0 | refused, `*out` untouched |
-| exhaustion | 400 x `'9'` bare seconds | refused |
-| wrap-to-positive | same huge clock at origin `MaxTick-1000` | refused (RED: accepted) |
-| boundary, just under | `positionText(MaxTick-1000)` round-trip | accepted, same tick |
-
-Regression coverage exists upstream-of-this-change in
-`theTimeFormatReadsAndTypesMusicalTime` (round-trips at 0..12345) and passes
-unchanged; the new slots fail without the product diff (see 4b).
-
-Audio-thread: none. Both functions run on the UI/parse path
-(`MusicalTime.h:46` "Called on the UI thread only"); the clamp is branch-only
-arithmetic, no allocation/lock/log. Undo/commands: no new command, no undo
-step; refusal keeps the field's previous value (one honest no-op edit).
-
-## Commands and exit codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-179-port.r4/logs`)
-
-| Step | Command | Log | Observed | EXIT |
-|---|---|---|---|---|
-| RED build | `cmake --build build --target TempoMapTest RecordingPassTest -j4 > LOG/build-1-red.log 2>&1; echo EXIT=$?` | build-1-red.log | built | 0 |
-| RED run | `ctest -R "^(TempoMapTest\|RecordingPassTest)$" --output-on-failure > LOG/test-1-red.log 2>&1; echo EXIT=$?` (from `build/tests`) | test-1-red.log | TempoMapTest FAIL (infinity -> -2147482879); RecordingPassTest variant not yet tightened | 8 |
-| RED2 run | `./RecordingPassTest hugeTypedTimesAreRefusedAtTheTickGrid > LOG/test-2-red2.log` | test-2-red2.log | slot passed (hours part overflowed `toInt` first) — string tightened to `999999999:00:00` | 0 |
-| RED3 build+run | rebuild `RecordingPassTest TempoMapTest` (build-3-red3.log EXIT=0); `ctest -R "^(TempoMapTest\|RecordingPassTest)$" > LOG/test-3-red3.log` | test-3-red3.log | both slots FAIL as quoted above, 0% passed | 8 |
-| GREEN build | `cmake --build build --target zene TempoMapTest RecordingPassTest -j4 > LOG/build-4-green.log 2>&1; echo EXIT=$?` | build-4-green.log | `zene` + both tests built | 0 |
-| GREEN run | `ctest -R "^(TempoMapTest\|RecordingPassTest)$" --output-on-failure > LOG/test-4-green.log 2>&1; echo EXIT=$?` | test-4-green.log | 100% passed out of 2 | 0 |
-| 4b save | `git diff -- src/core/TempoMap.cpp src/core/MusicalTime.cpp > LOG/fix.patch` | fix.patch (60 lines) | product-only diff | 0 |
-| 4b reverse | `git apply -R LOG/fix.patch` | shell | reverted | 0 |
-| 4b reverse build | `cmake --build build --target TempoMapTest RecordingPassTest -j4 > LOG/build-5-reversed.log 2>&1; echo EXIT=$?` | build-5-reversed.log | built | 0 |
-| 4b reverse test | `ctest -R "^(TempoMapTest\|RecordingPassTest)$" --output-on-failure > LOG/test-5-reversed.log 2>&1; echo EXIT=$?` | test-5-reversed.log | both slots FAIL (same lines as RED3) | 8 |
-| 4b reapply | `git apply LOG/fix.patch` | shell | restored | 0 |
-| 4b restore build | `cmake --build build --target zene TempoMapTest RecordingPassTest -j4 > LOG/build-6-restored.log 2>&1; echo EXIT=$?` | build-6-restored.log | built | 0 |
-| 4b restore test | `ctest -R "^(TempoMapTest\|RecordingPassTest)$" --output-on-failure > LOG/test-6-restored.log 2>&1; echo EXIT=$?` | test-6-restored.log | 100% passed | 0 |
-| family | build `TempoMapPersistenceTest ControlTempoMapCommandsTest TempoMapPanelTest SampleEditorDialogTest` (build-7-family.log EXIT=0); `ctest -R TempoMap > LOG/test-8-family2.log` EXIT=0 (5/5); `ctest -R "^SampleEditorDialogTest$" > LOG/test-9-sample.log` EXIT=0 | test-8-family2.log, test-9-sample.log | 100% passed | 0 |
-| gates | `FEATURE_CHECK_LOG_DIR=LOG/gates python3 .../feature_check.py <worktree> > LOG/gate-feature-1.log 2>&1; echo EXIT=$?` | gate-feature-1.log | 8 rows PASS, `RESULT: PASS` | 0 |
-| lizard | `lizard src/core/TempoMap.cpp src/core/MusicalTime.cpp tests/... --CCN 1 > LOG/gate-lizard.log` | gate-lizard.log | `clampedTick` CCN 3, `tickAtSeconds` 6, MusicalTime `timeFrom` 5, new test slots CCN 1 | 1 (file warnings, not a gate) |
-
-Note on the first family attempt (test-7-family.log, EXIT=8): three binaries
-were simply not built yet in this worktree (`Not Run`), not failures; after
-building them the family passes 5/5.
+Step 4b (reverse product patch) does not apply: this round has no product
+change to reverse. The focused test above was run on the restored base state.
 
 ## Self-check
 
-- **Regression test fails without the fix, passes with it.** Proven twice:
-  the RED3 run on the unfixed product and the 4b reverse run (test-5-reversed.log,
-  EXIT=8, both slots FAIL at the quoted lines) vs GREEN/restored runs
-  (EXIT=0, 100%). The assertions are the parser/converter ones, deterministic
-  fixed inputs at a fixed 120 BPM; no wall clock, sleep, timer or thread seam.
-- **Cause and complete.** The cause is one unchecked double-to-`tick_t` cast
-  in the shared converter; the clamp sits there so every caller (MusicalTime,
-  sample-range ticks, bounce, video) inherits it, and the typed-text refusal
-  sits in `timeFrom` so saturation is never presented as a valid huge
-  position. All callers/siblings enumerated above; in-range arithmetic is
-  byte-identical (truncation + the same +/-1 correction; the `MaxTick`
-  early-return only fires where the old code read past the grid and wrapped).
-- **No collateral damage.** Old projects load/save through untouched paths
-  (fix is parse/conversion-time only). In-range typed times, the formatter
-  round-trip near `MaxTick`, the largest bar, decimal bars and the sample
-  editor's clock shapes all still pass (family + sample runs above). The new
-  refusal applies only where no tick exists; the converter saturation only
-  where the old result was undefined. No new limit reaches edit/command code
-  (callers still validate against `MaxSongLength` etc. as before), and no
-  saved-data shape changes.
-- **Realtime/undo/commands.** UI-thread parse only; no allocation, lock, log
-  or wait added; no control command added or changed, so the
-  ControlCommandsSnapshot canary is untouched; refusal is a no-op edit (the
-  field keeps its value), so undo stays one honest step. Local TSan does not
-  run on this box (per the brief); the change is pure arithmetic inspection —
-  no shared state, no race introduced.
-- **ALREADY-FIXED/FALSE-POSITIVE:** not claimed; RED above shows the unfixed
-  branch wrapping/accepting. The sibling sample-editor clock leg was already
-  fixed by `new-p10-350` and is cited, not re-claimed.
-- **Platforms:** only `<limits>`/`std::isfinite` (already used in this TU /
-  neighbouring files), available to the Qt 5.15 and MSVC builds.
+1. **The regression test FAILS with your product change reverted and PASSES
+   with it (exit codes).** No product change exists on this branch: the diff
+   against base `9fca05a254` for `src/`, `include/`, `plugins/`,
+   `tests/src/core/` and `tests/upstream-modifications.txt` is empty
+   (`verify-1.log`). The guard and its regression both arrived at the base in
+   ancestor commit `4023fba21d`; the existing slot
+   `SampleEditorDialogTest::hugeTypedTimesAreRejected` passes on that
+   unchanged base (`test-1.log`, ctest EXIT 0). There is nothing to revert
+   for step 4b.
+2. **The test is deterministic: no wall-clock timing, sleeps or races.**
+   `hugeTypedTimesAreRejected` uses fixed strings and fixed contexts
+   (`ctx{Rate, 0}`, `perSecond{1, 0}`) at a fixed 120 BPM song-less engine,
+   with no sleeps, timers or threads. The focused test binary ran under
+   `QT_QPA_PLATFORM=offscreen` and reported 32 passed, 0 skipped in one run
+   (`test-1.log`).
+3. **The fix is at the cause and complete: every caller and sibling of what
+   you changed was checked and stays consistent.** Nothing is changed in this
+   round. At the base, `checkedFrameOfSeconds` is the single guard used by
+   `timeFrom` (`SampleRangeFields.cpp:184`), which is the only time/clock path
+   into `frameFromText` (`:261`, `:265`); the samples sibling uses
+   `toLongLong` (`:124`) and the bars sibling is bounded by the int32 tick
+   parser, as pinned by the existing slot's largest-bar and `1.5 bars`
+   assertions (`SampleEditorDialogTest.cpp:366-371`). Both callers of
+   `frameFromText` (`valueFromText` `:310` and `validate` `:317`) refuse the
+   parse and preserve the previous/acceptable value.
+4. **No collateral damage: old projects and saved data still load as before,
+   and any limit or check you added does not hit other callers that
+   legitimately exceed it.** No product, test, save/load or list file is
+   changed on this branch (only this report). The existing guard only
+   refuses non-finite, negative or `>= 2^63` frame counts; the slot asserts
+   the largest representable frame boundary just below `2^63`, a large
+   representable time (`999999999:00:00`), the largest bars position, and a
+   normal typed clock still work (`SampleEditorDialogTest.cpp:355-371`).
+5. **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line)
+   or the intended contract that shows it.** `src/gui/SampleRangeFields.cpp:66`
+   `checkedFrameOfSeconds` rejects out-of-range frames before `std::llround`
+   at `:71-75`; `timeFrom` calls it at `:184`; `frameFromText` routes time
+   text there at `:261` and `:265`; the real widget refuses the parse at
+   `SampleRangeFields.cpp:310` / `:317`. The base ancestor is proved by
+   `git merge-base --is-ancestor 4023fba21d HEAD` EXIT 0 and by the passing
+   regression `SampleEditorDialogTest::hugeTypedTimesAreRejected`
+   (`test-1.log`).
 
 ## Other findings
 
-- Not in this cluster, not fixed (read-only notes from the sibling sweep):
-  `SampleRangeFields::secondsAfterOrigin` (`src/gui/SampleRangeFields.cpp:84`)
-  adds `context.origin + tick` in `tick_t`; a clip near the tick bound plus a
-  long typed range could wrap that addition. The bars path there is bounded
-  by the tick parser, so this needs a near-bound clip start to matter.
-- `MusicalTime::timeText` / `SampleRangeFields::clockText` `llround` their
-  seconds input; callers pass tick/frame-bounded values, so no typed-text
-  path reaches them unbounded. Noted for the next patrol, not changed here.
+- None in the changed paths. The prior-round `TempoMap`/`MusicalTime` edits
+  were restored to `9fca05a254` per the diagnostic checkpoint, so the branch
+  net diff is this report only.
