@@ -758,6 +758,55 @@ private slots:
 		QVERIFY2(error.contains(QStringLiteral("central directory ends after")), qPrintable(error));
 	}
 
+	//! The declared central directory ends where the end record starts: a record whose name, extra field
+	//! or comment crosses that end is not a record of this directory, because those bytes belong to the
+	//! end record. Each crossing is refused by both readers, and the untouched container of the same
+	//! bytes still reads - so the refusals are about the boundary, not about the fixture.
+	void centralFieldsMustStayWithinTheDeclaredDirectory()
+	{
+		QByteArray zip = buildZip({stored(QStringLiteral("inside.bin"), QByteArray("body"))});
+		const int endRecord = zip.size() - 22;
+		QCOMPARE(u32At(zip, endRecord), 0x06054B50u);
+		const int central = static_cast<int>(u32At(zip, endRecord + 16));
+		QCOMPARE(u32At(zip, central), 0x02014B50u);
+		QCOMPARE(static_cast<int>(u32At(zip, endRecord + 12)), endRecord - central);  // the directory's own size
+		const int nameAt = central + 46;
+		const int nameLength = endRecord - nameAt;  // the one name the fixture writes
+		const int fieldOffsets[3] = {28, 30, 32};   // name length, extra-field length, comment length
+		const int fieldBases[3] = {nameAt, nameAt + nameLength, nameAt + nameLength};
+		const char* const fieldNames[3] = {"name", "extra field", "comment"};
+
+		std::vector<DawProjectEntry> entries;
+		DawProjectZipReport report;
+		QString error;
+		const QString pristine = file(QStringLiteral("inside-directory.dawproject"));
+		QVERIFY(writeFile(pristine, zip));
+		QVERIFY2(dawProjectZipReadTolerant(pristine, &entries, &report, &error), qPrintable(error));
+		QCOMPARE(entries.size(), static_cast<std::size_t>(1));
+		QVERIFY(report.deviations.empty());
+
+		for (int index = 0; index < 3; index++)
+		{
+			QByteArray damaged = zip;
+			putU16(damaged, central + fieldOffsets[index],
+				static_cast<quint16>(endRecord - fieldBases[index] + 1));
+			const QString path = file(QStringLiteral("crosses-directory-%1.dawproject").arg(index));
+			QVERIFY(writeFile(path, damaged));
+			entries.clear();
+			report = DawProjectZipReport();
+			QVERIFY2(dawProjectZipReadTolerant(path, &entries, &report, &error), qPrintable(error));
+			const QString crossed = QStringLiteral("a record whose %1 crosses the directory end")
+				.arg(QLatin1String(fieldNames[index]));
+			QVERIFY2(entries.empty(), qPrintable(crossed + QStringLiteral(" was read as an entry")));
+			QVERIFY2(report.entryNames.empty(), qPrintable(crossed + QStringLiteral(" was listed")));
+			QCOMPARE(report.deviations.size(), static_cast<std::size_t>(1));
+			QCOMPARE(report.deviations[0].kind, QStringLiteral("truncated_directory"));
+			// The strict reader refuses the same file, naming the directory that ends before its record does.
+			QVERIFY(!dawProjectZipRead(path, &entries, &error));
+			QVERIFY2(error.contains(QStringLiteral("central directory ends after")), qPrintable(error));
+		}
+	}
+
 	//! The strict reader (the .mmpz v2 container's) keeps its STORE-only contract and refuses by name.
 	void theStrictReaderStaysStoreOnly()
 	{
