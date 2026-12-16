@@ -367,6 +367,7 @@ void NoteCanvas::mouseReleaseEvent(QMouseEvent* event)
 	const QPoint from = m_currentPos;
 	m_currentPos = event->pos();
 	m_mods = event->modifiers();
+	if (m_drag == Drag::Erase || m_drag == Drag::Mute) { strokeAlong(from, m_currentPos); }
 	if (m_drag == Drag::Paint) { paintAlong(from, m_currentPos); }
 	if (m_drag == Drag::Draw) { m_drawnAt = event->timestamp(); }
 	commitDrag(m_drag);

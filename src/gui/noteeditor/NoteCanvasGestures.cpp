@@ -151,7 +151,8 @@ void NoteCanvas::strokeAlong(const QPoint& from, const QPoint& to)
 	const NoteVector& notes = m_state.clip->notes();
 	const auto [first, last] = visibleRange();
 	const QPoint path = to - from;
-	const int steps = std::max(1, std::max(std::abs(path.x()), std::abs(path.y())) / 2);
+	const int span = std::max(std::abs(path.x()), std::abs(path.y()));
+	const int steps = std::max(1, (span + 1) / 2);  // ceil(span/2): samples at most 2 px apart, never 3 on an odd span
 	for (int i = 1; i <= steps; ++i)
 	{
 		const QPoint at = from + path * i / steps;
