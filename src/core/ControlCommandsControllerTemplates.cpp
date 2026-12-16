@@ -31,14 +31,20 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
+#include <QByteArray>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QString>
 #include <QStringList>
 
 #include "AutomatableModel.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ControlReversibility.h"
 #include "ControllerSurface.h"
 // MaxSongLength (Song.h) bounds the integer properties below - the same import
 // ControlCommandsMidi.cpp carries for the same reason.
@@ -73,6 +79,88 @@ bool isUsableTemplateName(const QString& name, ControlResult* error)
 		return false;
 	}
 	return true;
+}
+
+//! One template file as the undo step must put it back: present with these
+//! bytes, or absent.
+struct TemplateFileState
+{
+	bool exists = false;
+	QByteArray bytes;
+
+	bool operator==(const TemplateFileState& other) const
+	{
+		return exists == other.exists && bytes == other.bytes;
+	}
+};
+
+//! The state of the file at \a path. False (with \a state untouched) when the
+//! file is there but cannot be read: its bytes are then not capturable, so the
+//! caller records no undo step rather than one that would delete it.
+bool readTemplateFileState(const QString& path, TemplateFileState* state)
+{
+	QFile file(path);
+	if (!file.exists()) { *state = TemplateFileState(); return true; }
+	if (!file.open(QIODevice::ReadOnly)) { return false; }
+	state->exists = true;
+	state->bytes = file.readAll();
+	return true;
+}
+
+//! Puts the file at \a path into \a state: the bytes written whole or not at all
+//! (QSaveFile), or the file removed.
+bool writeTemplateFileState(const QString& path, const TemplateFileState& state)
+{
+	if (!state.exists) { return !QFile::exists(path) || QFile::remove(path); }
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QSaveFile file(path);
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	if (file.write(state.bytes) != state.bytes.size())
+	{
+		file.cancelWriting();
+		return false;
+	}
+	return file.commit();
+}
+
+//! One undo (\a isUndo) or redo of a template file step. A failed write is
+//! recorded, so control.undo / control.redo refuse instead of answering success
+//! over a file that still holds what it held before the step.
+void applyTemplateFileStep(const QString& path, const TemplateFileState& state, bool isUndo)
+{
+	if (writeTemplateFileState(path, state)) { return; }
+	recordActionRestoreFailure(QStringLiteral("the template file %1 was NOT %2 - the write failed, so "
+		"it still holds what it held when the %3 ran")
+		.arg(path, isUndo ? QStringLiteral("restored") : QStringLiteral("re-applied"),
+			isUndo ? QStringLiteral("undo") : QStringLiteral("redo")));
+}
+
+//! Records ONE undo step for a template file that went from \a before to the
+//! file's present state. TRUE only when a step was really pushed: no change
+//! (saving identical bytes, deleting what was not there), an unreadable file or
+//! a journal that is not journalling is not an inverse.
+bool recordTemplateFileStep(const QString& path, const TemplateFileState& before, bool beforeKnown)
+{
+	TemplateFileState after;
+	if (!beforeKnown || !readTemplateFileState(path, &after) || before == after) { return false; }
+	const qint64 bytes = before.bytes.size() + after.bytes.size();
+	return addStructuralUndoStep(
+		[path, before]() { applyTemplateFileStep(path, before, true); },
+		[path, after]() { applyTemplateFileStep(path, after, false); },
+		bytes);
+}
+
+//! The transaction record of a template file write: the inverse is the journal's
+//! own undo, because no command writes arbitrary template bytes back.
+QJsonObject templateTransaction(const QJsonObject& before, bool recorded)
+{
+	return transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), recorded,
+		recorded
+			? QStringLiteral("action checkpoint: the recorded undo step writes the template file's "
+				"previous bytes back (or removes the file when the step created it), and the redo "
+				"writes the new state again")
+			: QStringLiteral("no undo step was recorded: the file did not change, its previous "
+				"bytes could not be read, or the journal is not journalling"));
 }
 
 //! The bindings of \a loaded that this project cannot answer for, by name.
@@ -125,12 +213,19 @@ void registerControllerTemplateSave(ControlRegistry& registry)
 		const int before = surface.listTemplates().size();
 		const bool wasPresent = surface.listTemplates().contains(name);
 
+		// The file as it is NOW, taken before saveTemplate() replaces it: the undo
+		// step puts these bytes (or no file) back.
+		const QString path = surface.templatePathFor(name);
+		TemplateFileState previous;
+		const bool previousKnown = readTemplateFileState(path, &previous);
+
 		if (!surface.saveTemplate(name))
 		{
 			return ControlResult::failure(ControlErrorKind::Refused,
 				QStringLiteral("could not write the template file for '%1' under %2")
 					.arg(name, ControllerSurface::templateDirectory()));
 		}
+		const bool recorded = recordTemplateFileStep(path, previous, previousKnown);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("name"), name);
@@ -138,17 +233,11 @@ void registerControllerTemplateSave(ControlRegistry& registry)
 		result.insert(QStringLiteral("bindings"), surface.loadTemplate(name).bindings.size());
 		result.insert(QStringLiteral("directory"), ControllerSurface::templateDirectory());
 		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(
+			templateTransaction(
 				QJsonObject{{QStringLiteral("name"), name},
 					{QStringLiteral("existed"), wasPresent},
 					{QStringLiteral("template_count"), before}},
-				QStringLiteral("controller.template_delete"),
-				QJsonObject{{QStringLiteral("name"), name}},
-				false,
-				QStringLiteral("a template is a file outside the project "
-					"(ControllerSurface::templateDirectory()); the inverse is "
-					"controller.template_delete, which removes it - no ProjectJournal "
-					"checkpoint can hold a file revision")));
+				recorded));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -290,6 +379,9 @@ void registerControllerTemplateDelete(ControlRegistry& registry)
 		if (!isUsableTemplateName(name, &error)) { return error; }
 
 		ControllerSurface& surface = ControllerSurface::instance();
+		const QString path = surface.templatePathFor(name);
+		TemplateFileState previous;
+		const bool previousKnown = readTemplateFileState(path, &previous);
 		const bool removed = surface.removeTemplate(name);
 
 		QJsonObject result;
@@ -304,16 +396,9 @@ void registerControllerTemplateDelete(ControlRegistry& registry)
 		// control.undo refuse it (Luna cluster 2772).
 		if (removed)
 		{
+			const bool recorded = recordTemplateFileStep(path, previous, previousKnown);
 			result.insert(QStringLiteral("__transaction"),
-				transactionPayload(
-					QJsonObject{{QStringLiteral("name"), name}},
-					QStringLiteral("controller.template_save"),
-					QJsonObject{{QStringLiteral("name"), name}},
-					false,
-					QStringLiteral("a template is a file outside the project; the deletion is "
-						"bounded to that one name and no ProjectJournal checkpoint can hold a file "
-						"revision, so re-creating it means re-saving the bindings from a project "
-						"that still has them")));
+				templateTransaction(QJsonObject{{QStringLiteral("name"), name}}, recorded));
 		}
 		return ControlResult::success(result);
 	};

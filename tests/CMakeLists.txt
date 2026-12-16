@@ -394,6 +394,9 @@ src/core/ControlPathRulesTest.cpp
 	# in-process claim with no hardware - and the mapping templates
 	# (save/list/read/apply, and what they report they cannot resolve).
 	src/core/ControllerSurfaceTest.cpp
+	# cluster new-p20-32: saving over or deleting a controller mapping template is ONE undo step that puts the
+	# previous file back (byte for byte), driven through controller.template_save/_delete and control.undo/redo.
+	src/core/ControllerSurfaceTemplateUndoTest.cpp
 	# cluster new-p9-340: PeakController's default null effect is a supported
 	# state. Construction must not dereference it, and the null branch fills
 	# each period with silence (default and explicit nullptr arguments).

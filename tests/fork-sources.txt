@@ -4686,3 +4686,5 @@ tests/src/core/MidiWinMMSubscriptionRefreshTest.h
 # cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions (fake client, real ports).
 tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-180.md
+# cluster new-p20-32: template save/delete undo coverage (fork-NEW regression test).
+tests/src/core/ControllerSurfaceTemplateUndoTest.cpp
