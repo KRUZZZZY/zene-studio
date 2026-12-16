@@ -3334,6 +3334,7 @@ tests/src/core/PortMappingGrantTest.h
 tests/src/core/PortMappingOrchestratorTest.cpp
 tests/src/core/PortableSync.h
 tests/src/core/PresetBindingsTest.cpp
+tests/src/core/PresetPreviewNoteLifetimeTest.cpp
 tests/src/core/PreviewOutputTest.cpp
 tests/src/core/ProjectContainerEntriesTest.cpp
 tests/src/core/ProjectContainerSaveTest.cpp
