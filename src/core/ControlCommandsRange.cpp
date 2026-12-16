@@ -348,11 +348,21 @@ ControlResult pasteRange(const QJsonObject& args)
 
 ControlResult duplicateRange(const QJsonObject&)
 {
+	// copyRange replaces the clipboard before beginEdit can refuse (a locked track), so a
+	// refused duplicate would silently swap in its range's clips: keep the old clipboard and
+	// put it back when the edit is refused (cluster 2910).
+	const QVector<CopiedClip> clipboard = g_clipboard;
+	const tick_t clipboardLength = g_clipboardLength;
 	const ControlResult copied = copyRange({});
 	if (!copied.ok) { return copied; }
 	QVector<Track*> tracks;
 	ControlResult error;
-	if (!beginEdit(&tracks, &error)) { return error; }
+	if (!beginEdit(&tracks, &error))
+	{
+		g_clipboard = clipboard;
+		g_clipboardLength = clipboardLength;
+		return error;
+	}
 	const ArrangerRange& range = ArrangerRange::instance();
 	const int pasted = pasteAt(tracks, range.end());
 	const tick_t length = range.end() - range.start();
