@@ -160,11 +160,12 @@ scope manifests; new test added to `tests/CMakeLists.txt`, `tests/all-sources.tx
 
 ## Self-check
 
-- **REAL/FIXED evidence.** Before the fix `src/core/InstrumentLayers.cpp:473-474` consumed
-  `m_baseAccepted` before `m_baseSkipped`, and the branch's `4cd174c26e` fix was not an ancestor
-  (`git merge-base --is-ancestor` returned 1). RED shows the regression test failing on that code
-  (`test-2.log`, exit 8; `test-5.log`, exit 8) and GREEN shows it passing with the fix (`test-4.log`,
-  `test-6.log`, exit 0).
+- **REAL/FIXED evidence (not ALREADY-FIXED or FALSE-POSITIVE).** Before the fix
+  `src/core/InstrumentLayers.cpp:473-474` consumed `m_baseAccepted` before `m_baseSkipped`, and the
+  branch's `4cd174c26e` fix was not an ancestor (`git merge-base --is-ancestor` returned 1). RED
+  shows the regression test failing on that code (`test-2.log`, exit 8; `test-5.log`, exit 8) and
+  GREEN shows it passing with the fix (`test-4.log`, `test-6.log`, exit 0). The
+  ALREADY-FIXED/FALSE-POSITIVE code/contract check does not apply because the verdict is FIXED.
 - **Fails without the fix, passes with it.** Both the initial RED (`test-2.log`) and the 4b
   patch-reversal loop (`build-10.log` exit 0, `test-5.log` exit 8 → `git apply` exit 0,
   `build-11.log` exit 0, `test-6.log` exit 0) were run in this session.
