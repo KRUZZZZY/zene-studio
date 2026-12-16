@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -83,10 +84,17 @@ struct HostProcessOutcome
  * here is not heard, and no `wasm.*` command puts one into an effect. That
  * limit is stated in docs/WASM-EFFECT-ABI.md section 13 rather than implied.
  *
- * THREADING. Control thread only: a command handler, which the registry runs on
- * the UI thread. The audio thread never touches it, and unlike the effect's
- * worker there is no second thread here at all - no allocation, no lock and no
- * queue is added to any audio path.
+ * THREADING. The registry runs every command handler on the UI thread, so in
+ * the application the host is only ever driven from there - but the host no
+ * longer relies on that alone (cluster new-p9-520). load()/unload() swap the
+ * hosted sandbox under `m_mutex` and destroy the replaced one outside it,
+ * while process() copies a lifetime-safe reference to the sandbox it started
+ * with (`snapshot()`) and runs the whole block under `m_operationMutex`. A
+ * load or unload that completes while a block is in flight therefore can
+ * neither destroy that block's sandbox nor switch the block to another
+ * module, and two operations on one sandbox never run concurrently (a
+ * WasmSandbox is single-threaded). The audio thread never touches the host,
+ * so the locks added here are never taken on an audio path.
  */
 class LMMS_EXPORT WasmSandboxHost
 {
@@ -109,10 +117,12 @@ public:
 	//! Drop the loaded module. False when there was none.
 	bool unload();
 
-	bool isLoaded() const { return m_sandbox != nullptr; }
-	const std::string& modulePath() const { return m_path; }
-	const std::string& moduleFormat() const { return m_format; }
-	std::uint64_t fuelBudget() const { return m_fuel; }
+	bool isLoaded() const;
+	//! By value (not a reference): a caller copying the path must not race a
+	//! concurrent load() replacing it.
+	std::string modulePath() const;
+	std::string moduleFormat() const;
+	std::uint64_t fuelBudget() const;
 	//! Every ABI quantity below reads 0/1/false when no module is loaded.
 	int declaredChannels() const;
 	int declaredLatency() const;
@@ -141,7 +151,19 @@ public:
 private:
 	WasmSandboxHost() = default;
 
-	std::unique_ptr<WasmSandbox> m_sandbox;
+	//! A lifetime-safe reference to the currently hosted sandbox, or null.
+	//! Copies the shared pointer under `m_mutex`, so the sandbox stays alive
+	//! for the copy's holder even if load()/unload() replaces it meanwhile.
+	std::shared_ptr<WasmSandbox> snapshot() const;
+
+	//! Guards m_sandbox, m_path, m_format and m_fuel. Held only for the swap
+	//! itself, never while a module runs.
+	mutable std::mutex m_mutex;
+	//! Serializes operations on a sandbox instance (WasmSandbox is
+	//! single-threaded). Held by process() for a whole block; load()/unload()
+	//! never take it, so they do not wait for an in-flight block.
+	mutable std::mutex m_operationMutex;
+	std::shared_ptr<WasmSandbox> m_sandbox;
 	std::string m_path;
 	std::string m_format;
 	std::uint64_t m_fuel = abi::defaultFuelBudget;
