@@ -404,6 +404,29 @@ public:
 	//! 0.5.0 L07: drop this note's detuning curve (a copy of the note may share it), so a new one starts empty.
 	void clearDetuning() { m_detuning.reset(); }
 
+	/*! Cut this note's pitch curve at @a cutTick ticks from its own start (new-p15-21).
+	 *
+	 *  A curve point is a tick from ITS OWN note's start, so the two halves of a sliced note cannot
+	 *  share one curve: the left half replays it from the original start and the right half would too,
+	 *  starting the curve again at the cut instead of carrying on from the value it had there.
+	 *
+	 *  Both halves therefore come out of ONE reading of the curve (AutomationClip::sampleAt /
+	 *  sampleBefore: the value at the cut and the rate it is climbing there):
+	 *
+	 *  - the left half keeps the points before the cut, closed with a point at the cut that pins the value
+	 *    it had reached and carries that rate, so its last segment keeps the shape it was cut through;
+	 *  - the right half - @a right, the half that starts at the cut - keeps every later point, moved back
+	 *    to its own start, and opens on a point with the same value and rate, in the shape of the segment
+	 *    the cut fell in. Its progression type and tension come across too, so a Discrete curve still
+	 *    holds and a cubic one still curves.
+	 *
+	 *  A cut before the curve's FIRST point opens the right half with no point at all: the half holds the
+	 *  initial value the whole note held there until the curve begins, instead of ramping up to the
+	 *  shifted first point. A cut after its last point opens it on the value the curve holds. A note with
+	 *  no curve, and a cut at or before its start, are left alone. Control thread only: it builds and
+	 *  edits curve points, which allocates. */
+	void splitDetuning( tick_t cutTick, Note& right );
+
 
 protected:
 	/*! Q050-016 round 3: hand this note's stream reference to the deferred
