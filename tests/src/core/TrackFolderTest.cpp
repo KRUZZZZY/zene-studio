@@ -1576,6 +1576,40 @@ private slots:
 		removeAll(name);
 	}
 
+	//! cluster new-p8-72-port: omitting `folder` must not move a track to the root.
+	//! An explicit empty "" is the documented "take it out" (TrackFolderMenu's
+	//! "No folder" and control-track-folder.py's move_the_model_away both send it);
+	//! an ABSENT key is a caller that forgot the destination, and must be refused
+	//! typed with nothing changed - no reparent, no undo step, no dirty project -
+	//! exactly as the sibling track.folder_move / track.folder_spans require it.
+	void omittingFolderDoesNotSilentlyMoveATrackToTheRoot()
+	{
+		const QString name = QStringLiteral("p8-omitted-folder");
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		Song* song = Engine::getSong();
+		song->noteProjectSaved(song->projectFileName());
+		const QJsonObject before = lastInverse();
+
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)}});
+		QVERIFY2(!refused.ok, "omitting 'folder' silently moved the track to the root");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(child->parentFolder() == folder, "the refused call still reparented the track");
+		QVERIFY2(lastInverse() == before, "the refused call cost an undo step");
+		QVERIFY2(!song->isModified(), "the refused call dirtied the project");
+
+		// An explicit empty string is still the documented way out to the root.
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)},
+				{QStringLiteral("folder"), QString()}}).ok,
+			qPrintable(QStringLiteral("an explicit empty folder must still unparent")));
+		QVERIFY(child->parentFolder() == nullptr);
+		removeAll(name);
+	}
+
 	//! (k) A move that changes a track's folder changes the project: the membership is
 	//! saved in the file, so the project is marked modified and closing it prompts to
 	//! save. A move onto the folder the track is already in changes nothing and must
