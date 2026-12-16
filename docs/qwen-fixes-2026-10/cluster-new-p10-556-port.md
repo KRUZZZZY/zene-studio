@@ -147,3 +147,46 @@ None in the touched code beyond this bug. Pre-existing behaviour: the host
 advances `steadyTime` before calling `process()`, so a `CLAP_PROCESS_ERROR`
 still leaves the counter advanced past the failed chunk - that keeps the next
 call monotonic and is unchanged here.
+
+## Self-check
+
+- **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+  Reverted product hunks with `git apply -R .../logs/fix.patch` (EXIT=0), rebuilt
+  `ClapHostTest` (`build-3.log`, EXIT=0), then
+  `ctest -R ClapHostTest --output-on-failure` (`test-3.log`) -> EXIT=8 with
+  `Actual (afterReprepare.firstSteadyTime): 0`, `Expected (std::int64_t{TestFrames}) : 256`
+  at `tests/src/plugins/ClapHostTest.cpp(805)`. Restored the fix with
+  `git apply .../logs/fix.patch` (EXIT=0), rebuilt (`build-4.log`, EXIT=0), and
+  reran the same ctest (`test-4.log`) -> EXIT=0. Initial RED before any product
+  change was `test-1.log` EXIT=8 with the same assertion; GREEN with the fix was
+  `test-2.log` EXIT=0 and direct `./ClapHostTest testReprepareKeepsSteadyTimeMonotonic`
+  (`test-2b.log`) EXIT=0 (`3 passed, 0 failed`).
+- **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
+  It drives `HostedPlugin::prepare()` / `process()` synchronously on the main
+  thread and reads exact recorded integer `steady_time` values through the test
+  fixture's `clap.state` save/load seam (`firstSteadyTime`/`lastSteadyTime`/
+  `steadyCalls` in `clap-test-gain.c`, version 4, mirrored in `PluginState`).
+  Every expected value is a fixed frame count (0, 256, 512/576/640/704, 768,
+  then 0 for a new instance); no clocks, timers, sleeps or threads are used.
+- **The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.**
+  `steadyTime`/`steady_time` in `plugins/ClapEffect/` has only the field
+  (`ClapHostInternals.h:198-201`), the `runChunk()` hand-off/advance
+  (`ClapHost.cpp:509,519`), the removed `prepare()` reset
+  (`ClapHostLifecycle.cpp:69`) and the new per-instance reset in `unload()`
+  (`ClapHost.cpp:340`). All reprepare callers go through `prepare()` on the
+  same instance and retain the counter; `release()` does not reset it; new
+  instances go through `unload()` before `load()` succeeds. VST3 host has no
+  equivalent steady-time hand-off. Rebuilt `zene` and all five test targets
+  compiling `ClapHostInternals.h` (`build-5.log`, `build-6.log`, both EXIT=0),
+  and `ctest -R Clap` (`test-6.log`) -> EXIT=0, 10/10 passed.
+- **No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.**
+  No product state/serialisation format changed; the host still stores plug-in
+  state opaquely. Only the test fixture's own state layout was extended
+  (version 3 -> 4, 128 -> 152 bytes) with the mirror updated, and the existing
+  `testStateRoundTrip` passes in the 47-passed `ClapHostTest` run (`test-4.log`).
+  No new limit or check was added to product code; only an existing reset was
+  removed from `prepare()` and moved to `unload()`.
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.**
+  Not applicable: verdict is FIXED (REAL). Pre-fix `prepare()` reset at
+  `plugins/ClapEffect/ClapHostLifecycle.cpp:69` violated the CLAP contract in
+  `plugins/CarlaBase/carla/source/includes/clap/process.h:31-38`.
