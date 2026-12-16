@@ -4686,3 +4686,8 @@ tests/src/core/MidiWinMMSubscriptionRefreshTest.h
 # cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions (fake client, real ports).
 tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-180.md
+
+# cluster new-p15-250-port (2026-12): the navigator strip's timer re-reads the song, and stops once Engine::destroy()
+# has taken it away - a companion test file beside ArrangerKeysNavigatorTest, which is at the file-length limit.
+tests/src/gui/ArrangerNavigatorLifetimeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p15-250-port.md
