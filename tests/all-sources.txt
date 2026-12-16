@@ -3658,6 +3658,7 @@ tests/src/gui/DelayControlsDialog.h
 tests/src/gui/DesignTokensTest.cpp
 tests/src/gui/DevicePanelTest.cpp
 tests/src/gui/DocumentTypeMenuLabelsTest.cpp
+tests/src/gui/DpiHelperTest.cpp
 tests/src/gui/DrumRackPanelTest.cpp
 tests/src/gui/EffectDeviceMenuTest.cpp
 tests/src/gui/EffectEditorTeardownTest.cpp
