@@ -121,6 +121,11 @@ provenance are the target binary's. Only this target-generated output was accept
 9. **Portability.** Portable C++20/Qt: `std::atomic`, RAII, optional out-parameter; tests use `qputenv`, `QDropEvent`, `QDomDocument`,
    `QTemporaryDir`/`QFile::copy`, and match module names with and without `lib` for `.dll`/`.dylib`.
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> Q050-359-forward-port` (`submit-1.log`,
+`submit-2.log`) printed `RESULT: PASS - submit`, EXIT 0; the only WARN rows were the expected README canary wording and the manual update note.
+
 ## Other findings
 
 * `loadInstrument(piakn.info.name(), ...)` in `FileBrowser.cpp`, `TrackContainerView.cpp` and `InstrumentTrackWindow.cpp` is called with an
