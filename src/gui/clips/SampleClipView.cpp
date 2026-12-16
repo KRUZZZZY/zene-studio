@@ -901,6 +901,12 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 
 void SampleClipView::reverseSample()
 {
+	// Cluster 1652: the reversal (the flag and the mirrored start offset below) is one
+	// user edit, so it is ONE journal step. The clip's checkpoint captures both values
+	// (SampleClip::saveSettings writes `off` and the `reversed` attribute, and
+	// loadSettings reads both back), so a single pre-change checkpoint undoes the
+	// whole action.
+	m_clip->addJournalCheckPoint();
 	m_clip->m_sample.setReversed(!m_clip->m_sample.reversed());
 	// The direction decides WHICH audio the clip plays, so the analysed range moves with it: the
 	// analysis cache is dropped and the next paint analyses the new audible window (the mirror of
