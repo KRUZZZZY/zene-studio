@@ -70,9 +70,16 @@ namespace
 //! The mode the device plugin is in RIGHT NOW, as one of the two mode names.
 //! The plugin's own answer when it implements the convention; "in-process"
 //! otherwise, because a family with no client executable has nothing else.
+//! "separate-process-exited" is separate too: it is the same configured mode
+//! with a dead client (ZynAddSubFxInstrument::hostingState), a liveness
+//! sub-state of separate-process. Reporting it as in-process would claim a
+//! crashed separate device already runs in-process, and would make the
+//! transaction's recorded fallback ("restore" with mode_before) a no-op.
 QString modeOf(const HostedDevice& device)
 {
-	return deviceHostingState(device) == HostingModeSeparate
+	const QString reported = deviceHostingState(device);
+	return reported == HostingModeSeparate
+			|| reported == QStringLiteral("separate-process-exited")
 		? HostingModeSeparate
 		: HostingModeInProcess;
 }
