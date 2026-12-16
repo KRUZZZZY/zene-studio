@@ -229,7 +229,6 @@ private:
     buffers_.resize(n);
 
 #if defined(ASIO_HAS_IO_URING)
-    service_ = &use_service<detail::io_uring_service>(ctx);
     std::vector<iovec,
       ASIO_REBIND_ALLOC(allocator_type, iovec)> iovecs(n,
           ASIO_REBIND_ALLOC(allocator_type, iovec)(
@@ -252,8 +251,17 @@ private:
 #if defined(ASIO_HAS_IO_URING)
     if (n > 0)
     {
-      service_->register_buffers(&iovecs[0],
+      detail::io_uring_service* service =
+        &use_service<detail::io_uring_service>(ctx);
+      service->register_buffers(&iovecs[0],
           static_cast<unsigned>(iovecs.size()));
+      // Only an object that registered buffers may unregister them: the
+      // destructor and move assignment key off service_ being non-null.
+      service_ = service;
+    }
+    else
+    {
+      service_ = 0;
     }
 #endif // defined(ASIO_HAS_IO_URING)
   }
@@ -263,7 +271,7 @@ private:
     ASIO_REBIND_ALLOC(allocator_type,
       mutable_registered_buffer)> buffers_;
 #if defined(ASIO_HAS_IO_URING)
-  detail::io_uring_service* service_;
+  detail::io_uring_service* service_ = 0;
 #endif // defined(ASIO_HAS_IO_URING)
 };
 
