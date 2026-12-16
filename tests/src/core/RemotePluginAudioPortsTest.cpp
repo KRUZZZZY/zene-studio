@@ -1205,6 +1205,58 @@ private slots:
 		QVERIFY(!plugin.reportRefusedChannelCounts());
 	}
 
+	//! A refused count must reach the main thread through the deferred-work
+	//! drain on its own (cluster new-p15-175): the timer calls
+	//! applyDeferredClientRequests(), which returns at once when no deferred
+	//! work is flagged, so a refusal that never sets m_deferredWork would only
+	//! surface at the next buffer resize, process exit or destruction - while
+	//! the plugin stays open. Driven directly on this thread: no wall clock,
+	//! sleeps or races. The drain is the timer's callback body.
+	void refusedChannelCountIsReportedByTheDeferredDrain()
+	{
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+		plugin.m_failed = false;
+		QVERIFY(!plugin.failed());
+
+		g_warningsSeen = 0;
+		const QtMessageHandler previous = qInstallMessageHandler(countWarnings);
+		plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount).addInt(-1).addInt(2));
+		QCOMPARE(g_warningsSeen, 0); // nothing logged on the refusing thread
+		plugin.applyDeferredClientRequests();
+		const int reported = g_warningsSeen;
+		qInstallMessageHandler(previous);
+
+		QCOMPARE(reported, 1);
+		QVERIFY(!plugin.reportRefusedChannelCounts()); // drained: nothing left behind
+		QVERIFY(plugin.failed()); // the refusal failed the instance, as before
+	}
+
+	//! A malformed count takes the same refusal branch, so the same drain must
+	//! report it while the plugin stays open (cluster new-p15-175, sibling of
+	//! refusedChannelCountIsReportedByTheDeferredDrain).
+	void malformedChannelCountIsReportedByTheDeferredDrain()
+	{
+		TestRemotePluginAudioPorts ports{false, nullptr};
+		RemotePlugin plugin{ports.controller()};
+		QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+		plugin.m_failed = false;
+		QVERIFY(!plugin.failed());
+
+		g_warningsSeen = 0;
+		const QtMessageHandler previous = qInstallMessageHandler(countWarnings);
+		plugin.processMessage(RemotePlugin::message(IdChangeInputOutputCount).addString("x").addString("2"));
+		QCOMPARE(g_warningsSeen, 0); // nothing logged on the refusing thread
+		plugin.applyDeferredClientRequests();
+		const int reported = g_warningsSeen;
+		qInstallMessageHandler(previous);
+
+		QCOMPARE(reported, 1);
+		QVERIFY(!plugin.reportRefusedChannelCounts()); // drained: nothing left behind
+		QVERIFY(plugin.failed()); // the refusal failed the instance, as before
+	}
+
 	//! A malformed count is reported as what it is. The out-of-range warning prints the counts it
 	//! recorded, and for a malformed argument there is no count to print: atoi()'s 0 would be read
 	//! as "the client asked for 0", which is exactly the coercion this refusal exists to end.
