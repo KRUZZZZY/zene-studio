@@ -81,6 +81,11 @@ public:
 #ifdef LMMS_TESTING
 	int inputReadsForTesting() const noexcept { return m_inputReadsForTesting.load(); }
 
+	/*! Cluster new-p9-570: installs a hold every JackMidiRead() runs at its start, before the gate,
+	 *  so a regression can keep the process callback INSIDE the client it took while a removal runs.
+	 *  Null (one relaxed load) unless a test sets a hold; absent from a build without LMMS_TESTING. */
+	static void setReadHoldForTesting(void (*hold)()) noexcept;
+
 	/*! cluster new-p9-275: what the next construction is to take as its registered ports, in
 	 *  place of jack_port_register(), with no client opened and nothing activated, and -
 	 *  when @a audioJack is not null - as the engine's JACK device, so the shared-audio
