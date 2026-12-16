@@ -287,6 +287,7 @@ private slots:
 		QVERIFY(manual.open(QIODevice::ReadOnly));
 		const QString html = QString::fromUtf8(manual.readAll());
 		QVERIFY(html.contains(QStringLiteral("<h2 id=\"quickstart\">Quick start</h2>")));
+		QVERIFY(html.contains(QStringLiteral("Eleven short guides")));
 		QVERIFY(html.contains(QStringLiteral("<a href=\"#quickstart\">Quick start</a>")));
 		const QList<QPair<QString, QString>> tasks{
 			{QStringLiteral("task-first-beat"), QStringLiteral("Make a first beat")},
@@ -294,7 +295,12 @@ private slots:
 			{QStringLiteral("task-edit-notes"), QStringLiteral("Edit notes")},
 			{QStringLiteral("task-instrument-effect"), QStringLiteral("Add an instrument or effect")},
 			{QStringLiteral("task-record-comp"), QStringLiteral("Record and comp takes")},
-			{QStringLiteral("task-mix-export"), QStringLiteral("Mix, export and hand off")}};
+			{QStringLiteral("task-mix-export"), QStringLiteral("Mix, export and hand off")},
+			{QStringLiteral("task-launch-cells"), QStringLiteral("Launch cells live")},
+			{QStringLiteral("task-save-share"), QStringLiteral("Save, open and share a project")},
+			{QStringLiteral("task-agent-script"), QStringLiteral("Drive it from a script or agent")},
+			{QStringLiteral("task-customise-look"), QStringLiteral("Customise the look and keys")},
+			{QStringLiteral("task-access-keyboard"), QStringLiteral("Work without a mouse")}};
 		HelpCenter* centre = HelpCenter::showHelp(QString(), false);
 		QVERIFY(centre != nullptr);
 		for (const auto& [id, title] : tasks)
@@ -317,6 +323,115 @@ private slots:
 			QVERIFY2(html.contains(QStringLiteral("<a href=\"#%1\">").arg(topic)) || topic == QLatin1String("quickstart"),
 				qPrintable(topic));
 		}
+		centre->close();
+	}
+
+	//! Q050-323: every quick-start task cites at least one real command (reviewed against the live
+	//! registry, not the snapshot) and links its area reference, and the eleven tasks together reach
+	//! every area reference; the command reference finds a task by the words a musician would type.
+	void everyTaskCitesRealCommandsAndLinksItsArea()
+	{
+		const QString quick = quickStartHtml();
+		QVERIFY2(!quick.isEmpty(), "the quick start was not found in the manual");
+		QStringList reached;
+		for (const auto& [id, title] : quickStartTasks())
+		{
+			const QString body = taskBody(quick, id);
+			QVERIFY2(!body.isEmpty(), qPrintable(id));
+			const QStringList cited = citedCommands(body);
+			QVERIFY2(!cited.isEmpty(), qPrintable(id + QStringLiteral(" cites no command")));
+			for (const QString& command : cited)
+			{
+				// The Lua bridge name is the one <code> that is a script entry point, not a command id.
+				if (command == QLatin1String("zene.command")) { continue; }
+				QVERIFY2(ControlRegistry::instance()->hasCommand(command),
+					qPrintable(id + QStringLiteral(" cites unregistered ") + command));
+			}
+			const QStringList refs = areaRefsOf(body);
+			// r2: the save/share guide names the real menu (Project tools, ShellChrome.cpp), not "Project >".
+			QVERIFY2(!body.contains(QStringLiteral("Project > Hand Off")),
+				qPrintable(id + QStringLiteral(" names the wrong Hand Off menu (Project tools > Hand Off)")));
+			QVERIFY2(!refs.isEmpty(), qPrintable(id + QStringLiteral(" links no area reference")));
+			for (const QString& ref : refs)
+			{
+				QVERIFY2(help::topics().contains(ref), qPrintable(id + QStringLiteral(" links unknown area ") + ref));
+				if (!reached.contains(ref)) { reached << ref; }
+			}
+		}
+		// Reaching every tile: the window (via the agent task), arrange, notes, mix, devices, record,
+		// launch, workflows, projects, agents, customise and access.
+		for (const QString& topic : help::topics())
+		{
+			if (topic == QLatin1String("quickstart")) { continue; }
+			QVERIFY2(reached.contains(topic), qPrintable(QStringLiteral("no task links to #") + topic));
+		}
+		HelpCenter* centre = HelpCenter::showHelp(QString(), true);
+		QVERIFY(centre != nullptr);
+		centre->filterReference(QStringLiteral("launch cells"));
+		QVERIFY2(centre->referenceText().contains(help::topicTitle(QStringLiteral("launch"))),
+			"the reference does not find the launcher by 'launch cells'");
+		centre->filterReference(QStringLiteral("task-launch-cells"));
+		QVERIFY2(centre->referenceText().contains(help::topicTitle(QStringLiteral("quickstart"))),
+			"the reference does not find the quick start by its task anchor");
+		centre->close();
+	}
+
+	//! Q050-323 r2: drive the manual itself and read where the view actually is - never by searching.
+	//! Every task anchor scrolls the real Help window to that task (read back as the anchor at the top
+	//! of the viewport), and clicking a task's reference link lands on that area's heading, captured
+	//! immediately after the click and before any find. app.help at a task is checked the same way:
+	//! the anchor at the view after the command returns, with findInManual never called.
+	void everyTaskAndReferenceIsReachedInTheRenderedManual()
+	{
+		HelpCenter* centre = HelpCenter::showHelp(QStringLiteral("quickstart"), false);
+		QVERIFY(centre != nullptr);
+		QTextBrowser* manual = manualBrowser(*centre);
+		QVERIFY2(manual != nullptr, "the Help window has no manual tab");
+		QCoreApplication::processEvents();
+		QVERIFY2(manual->verticalScrollBar()->maximum() > 0, "the manual did not load (no scrollable content)");
+		// Every rendered destination is reachable: each task anchor and each area anchor scrolls the
+		// view there, and the anchor at the top of the viewport afterwards is that destination.
+		for (const auto& [taskId, taskTitle] : quickStartTasks())
+		{
+			QVERIFY2(centre->scrollManualTo(taskId), qPrintable(taskId + QStringLiteral(" does not scroll")));
+			QCOMPARE(centre->manualAnchorAtView(), taskId);
+			QCOMPARE(centre->manualAnchorAtCursor(), taskId);
+			QVERIFY2(centre->scrollManualToTitle(taskTitle) == taskId,
+				qPrintable(taskId + QStringLiteral(" is not reached by its heading '") + taskTitle + QStringLiteral("'")));
+		}
+		for (const QString& topic : help::topics())
+		{
+			QVERIFY2(centre->scrollManualTo(topic), qPrintable(topic + QStringLiteral(" does not scroll")));
+			QCOMPARE(centre->manualAnchorAtView(), topic);
+			QVERIFY2(centre->scrollManualToTitle(help::topicTitle(topic)) == topic,
+				qPrintable(topic + QStringLiteral(" is not reached by its heading '") + help::topicTitle(topic) + QStringLiteral("'")));
+		}
+		// One driven click, checked at the destination heading before any find moves the view.
+		QVERIFY(centre->scrollManualTo(QStringLiteral("task-launch-cells")));
+		QCOMPARE(centre->manualAnchorAtView(), QStringLiteral("task-launch-cells"));
+		const QPoint link = linkPoint(manual, QStringLiteral("The launcher"), QStringLiteral("#launch"));
+		QVERIFY2(link != QPoint(-1, -1), "the launch task's reference link is not clickable");
+		QVERIFY2(capture(*centre, QStringLiteral("manual-quickstart-task-link.png"), true), qPrintable(m_captureDir));
+		QTest::mouseClick(manual->viewport(), Qt::LeftButton, Qt::NoModifier, link);
+		QCoreApplication::processEvents();
+		QCOMPARE(centre->manualAnchorAtView(), QStringLiteral("launch"));
+		QCOMPARE(centre->manualAnchorAtCursor(), QStringLiteral("launch"));
+		QVERIFY2(capture(*centre, QStringLiteral("manual-launcher-reference.png"), true), qPrintable(m_captureDir));
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		registry->setHeadless(false);
+		const ControlResult opened = registry->invoke(QStringLiteral("app.help"),
+			{{QStringLiteral("topic"), QStringLiteral("task-mix-export")}});
+		const ControlResult refused = registry->invoke(QStringLiteral("app.help"),
+			{{QStringLiteral("topic"), QStringLiteral("task-no-such-task")}});
+		registry->setHeadless(headless);
+		QVERIFY2(opened.ok, qPrintable(opened.errorMessage));
+		QCoreApplication::processEvents();
+		// The agent route, verified without findInManual: the view is at the requested task right after.
+		QCOMPARE(centre->manualAnchorAtView(), QStringLiteral("task-mix-export"));
+		QCOMPARE(centre->manualAnchorAtCursor(), QStringLiteral("task-mix-export"));
+		QCOMPARE(refused.errorKind, ControlErrorKind::NotFound);
 		centre->close();
 	}
 
@@ -796,6 +911,66 @@ private slots:
 	}
 
 private:
+	//! Q050-323: the eleven quick-start tasks (anchor, title), in manual order.
+	QList<QPair<QString, QString>> quickStartTasks() const
+	{
+		return {{QStringLiteral("task-first-beat"), QStringLiteral("Make a first beat")},
+			{QStringLiteral("task-arrange-clips"), QStringLiteral("Arrange clips")},
+			{QStringLiteral("task-edit-notes"), QStringLiteral("Edit notes")},
+			{QStringLiteral("task-instrument-effect"), QStringLiteral("Add an instrument or effect")},
+			{QStringLiteral("task-record-comp"), QStringLiteral("Record and comp takes")},
+			{QStringLiteral("task-mix-export"), QStringLiteral("Mix, export and hand off")},
+			{QStringLiteral("task-launch-cells"), QStringLiteral("Launch cells live")},
+			{QStringLiteral("task-save-share"), QStringLiteral("Save, open and share a project")},
+			{QStringLiteral("task-agent-script"), QStringLiteral("Drive it from a script or agent")},
+			{QStringLiteral("task-customise-look"), QStringLiteral("Customise the look and keys")},
+			{QStringLiteral("task-access-keyboard"), QStringLiteral("Work without a mouse")}};
+	}
+
+	//! Q050-323: the manual's quick-start HTML (the Quick start section up to The window), or empty.
+	QString quickStartHtml() const
+	{
+		QFile manual(ConfigManager::inst()->dataDir() + QStringLiteral("manual/index.html"));
+		if (!manual.open(QIODevice::ReadOnly)) { return QString(); }
+		const QString html = QString::fromUtf8(manual.readAll());
+		const int from = html.indexOf(QStringLiteral("<h2 id=\"quickstart\">"));
+		const int to = html.indexOf(QStringLiteral("<h2 id=\"window\">"));
+		return from >= 0 && to > from ? html.mid(from, to - from) : QString();
+	}
+
+	//! Q050-323: one task's HTML (its <h3> heading to the next task or the end of the quick start).
+	QString taskBody(const QString& quick, const QString& id) const
+	{
+		const int at = quick.indexOf(QStringLiteral("<h3 id=\"%1\">").arg(id));
+		if (at < 0) { return QString(); }
+		const int next = quick.indexOf(QStringLiteral("<h3 id=\"task-"), at + 10);
+		return quick.mid(at, next > at ? next - at : -1);
+	}
+
+	//! Q050-323: the command ids one task cites in <code>…</code>, in order, without duplicates.
+	QStringList citedCommands(const QString& body) const
+	{
+		QStringList out;
+		const QRegularExpression code(QStringLiteral("<code>([a-z]+\\.[a-z_]+)</code>"));
+		for (const QRegularExpressionMatch& match : code.globalMatch(body))
+		{
+			if (!out.contains(match.captured(1))) { out << match.captured(1); }
+		}
+		return out;
+	}
+
+	//! Q050-323: the area anchors one task links to ("#mix" -> "mix"), in order, without duplicates.
+	QStringList areaRefsOf(const QString& body) const
+	{
+		QStringList out;
+		const QRegularExpression link(QStringLiteral("<a href=\"#([a-z]+)\""));
+		for (const QRegularExpressionMatch& match : link.globalMatch(body))
+		{
+			if (!out.contains(match.captured(1))) { out << match.captured(1); }
+		}
+		return out;
+	}
+
 	//! Every anchor reference in @a page, in document order: the manual as the browser renders it.
 	QStringList anchorsOf(const QTextDocument& page)
 	{
@@ -932,15 +1107,18 @@ private:
 	//! scrolled into view; (-1, -1) when the document has no such anchor there.
 	QPoint linkPoint(QTextBrowser* manual, const QString& text, const QString& href)
 	{
-		QTextCursor found = manual->document()->find(text);
-		if (found.isNull()) { return {-1, -1}; }
-		found.setPosition(found.selectionStart() + 2);  // inside the anchor's own text
-		const QTextCharFormat format = found.charFormat();
-		if (!format.isAnchor() || format.anchorHref() != href) { return {-1, -1}; }
-		manual->setTextCursor(found);
-		manual->ensureCursorVisible();
-		const QPoint point = manual->cursorRect(found).center();
-		return manual->viewport()->rect().contains(point) ? point : QPoint(-1, -1);
+		for (QTextCursor found = manual->document()->find(text); !found.isNull();
+			found = manual->document()->find(text, found.position() + 1))
+		{
+			found.setPosition(found.selectionStart() + 2);  // inside the anchor's own text
+			const QTextCharFormat format = found.charFormat();
+			if (!format.isAnchor() || format.anchorHref() != href) { continue; }
+			manual->setTextCursor(found);
+			manual->ensureCursorVisible();
+			const QPoint point = manual->cursorRect(found).center();
+			if (manual->viewport()->rect().contains(point)) { return point; }
+		}
+		return {-1, -1};
 	}
 
 	//! The manual's own section links still move it (the help centre follows them now, no longer QTextBrowser's
