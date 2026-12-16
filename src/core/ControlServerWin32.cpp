@@ -378,7 +378,12 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 	// adoptListener(), for the same reason - the hook closes THIS object's
 	// listener and must never outlive it (see ControlServer::~ControlServer()).
 	m_shutdownHookId = m_registry->addShutdownHook([this]() { close(); });
-	m_acceptThread.start([this]() { win32AcceptLoop(); });
+	// Cluster 4089: hand the acceptor its OWN copy of the pipe name, captured
+	// by value here on this thread (thread creation is the happens-before edge).
+	// The loop must never read m_pipeName: closeWin32() clears that member, and
+	// a close immediately after listen would race the loop's first read - and
+	// its CreateNamedPipeW error report - on an unsynchronized QString.
+	m_acceptThread.start([this, path]() { win32AcceptLoop(path); });
 	return ControlErrorKind::None;
 }
 
@@ -397,9 +402,9 @@ void ControlServer::reapWin32ClientThreads()
 	}
 }
 
-void ControlServer::win32AcceptLoop()
+void ControlServer::win32AcceptLoop(QString pipeName)
 {
-	const std::wstring name = m_pipeName.toStdWString();
+	const std::wstring name = pipeName.toStdWString();
 	while (!m_win32Quit.load())
 	{
 		// One instance per connection, created as the previous one is taken:
@@ -433,7 +438,7 @@ void ControlServer::win32AcceptLoop()
 			// cannot use, or the process is out of handles).  Say so once and
 			// stop; connections already established keep their own instance.
 			qWarning("control socket: cannot create a named-pipe instance for %s (%s)",
-				qPrintable(m_pipeName), qPrintable(win32ErrorText(error)));
+				qPrintable(pipeName), qPrintable(win32ErrorText(error)));
 			break;
 		}
 
@@ -686,11 +691,12 @@ void ControlServer::closeWin32()
 	m_win32Quit.store(true);
 	if (m_win32QuitEvent != nullptr) { SetEvent(asHandle(m_win32QuitEvent)); }
 	m_win32Listening.store(false);
-	m_pipeName.clear();
 
 	// Then the acceptor, so nothing can append to the client list below. Its join
 	// retires a body that already returned and is a no-op on a server that never
-	// started one (BUG 15).
+	// started one (BUG 15). Join BEFORE clearing m_pipeName (cluster 4089): the
+	// member is cleared with m_path below, once no thread can touch either -
+	// clearing it here raced the acceptor's own read of it.
 	m_acceptThread.join();
 
 	// Then every client thread.  Each one exits on its own: the quit event
@@ -714,6 +720,7 @@ void ControlServer::closeWin32()
 		CloseHandle(asHandle(m_win32ConnectEvent));
 		m_win32ConnectEvent = nullptr;
 	}
+	m_pipeName.clear();
 	m_path.clear();
 }
 

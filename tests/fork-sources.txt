@@ -4743,3 +4743,7 @@ docs/qwen-fixes-2026-10/cluster-new-p12-252.md
 # cluster ci-65b196d0fc091d87: GCC 11 rejects [[maybe_unused]] on the MidiHandoffQueue data member (hosted -Werror=attributes).
 tests/midi-handoff-maybe-unused-member-check.py
 docs/qwen-fixes-2026-10/cluster-ci-65b196d0fc091d87.md
+# cluster 4089: the Win32 acceptor raced closeWin32()'s clear of m_pipeName; the
+# acceptor now owns a by-value copy and close clears only after the join.
+tests/control-win32-pipe-race-check.py
+docs/qwen-fixes-2026-10/cluster-4089.md
