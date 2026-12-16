@@ -89,6 +89,8 @@ private:
 	std::unique_ptr<DataFile> m_file;
 	QString m_path;
 	QDateTime m_parsedAt;
+	qint64 m_parsedSize = -1;
+	QByteArray m_parsedHash;
 };
 
 } // namespace lmms

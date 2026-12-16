@@ -385,6 +385,56 @@ private slots:
 		QVERIFY2(pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
 	}
 
+	// new-p8-196: a rewrite that preserves the modification time (restored explicitly, or within the
+	// filesystem timestamp resolution) and even the file size must still be seen as a change on disk:
+	// staleness compares content, not only lastModified.
+	void aReferenceRewrittenSameSizeAndTimestampIsMarkedStale()
+	{
+		const QString copy = QDir(m_home.path()).filePath(QStringLiteral("same-size.mmp"));
+		QVERIFY(QFile::copy(m_source, copy));
+		const QDateTime original = QFileInfo(copy).lastModified();
+		QVERIFY(original.isValid());
+
+		ReferenceProjectPanel* panel = openReferenceAt(copy);
+		QVERIFY2(!ReferenceProject::instance().stale(), "an untouched reference is not stale");
+		QVERIFY2(!pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
+
+		QFile read(copy);
+		QVERIFY(read.open(QIODevice::ReadOnly));
+		QByteArray bytes = read.readAll();
+		read.close();
+		QVERIFY2(bytes.contains("Lead"), "the source project carries the Lead track");
+		bytes.replace("Lead", "Leae"); // same length, different content
+		QVERIFY2(rewritePreservingMtime(copy, bytes, original), "the same-size rewrite lands");
+
+		panel->refresh();
+		QVERIFY2(ReferenceProject::instance().stale(), "a same-timestamp, same-size rewrite is stale");
+		QVERIFY2(pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
+	}
+
+	// new-p8-196: a rewrite that preserves the modification time but changes the size is stale too
+	// (guards a hash-only or size-only partial fix in the other direction).
+	void aReferenceRewrittenDifferentSizeAndSameTimestampIsMarkedStale()
+	{
+		const QString copy = QDir(m_home.path()).filePath(QStringLiteral("diff-size.mmp"));
+		QVERIFY(QFile::copy(m_source, copy));
+		const QDateTime original = QFileInfo(copy).lastModified();
+		QVERIFY(original.isValid());
+
+		ReferenceProjectPanel* panel = openReferenceAt(copy);
+		QVERIFY2(!ReferenceProject::instance().stale(), "an untouched reference is not stale");
+
+		QFile read(copy);
+		QVERIFY(read.open(QIODevice::ReadOnly));
+		const QByteArray bytes = read.readAll() + "\n";
+		read.close();
+		QVERIFY2(rewritePreservingMtime(copy, bytes, original), "the different-size rewrite lands");
+
+		panel->refresh();
+		QVERIFY2(ReferenceProject::instance().stale(), "a same-timestamp resize is stale");
+		QVERIFY2(pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
+	}
+
 	void aFailedStateQuerySaysSoAndKeepsTheLastTree()
 	{
 		ReferenceProjectPanel* panel = openReference();
@@ -463,9 +513,27 @@ private:
 		return path;
 	}
 
+	//! Writes @a bytes over @a path and restores @a mtime exactly, so the file's timestamp says nothing changed.
+	//! The time is set while the file is open, as aReferenceChangedOnDiskIsMarkedStale does (an unopened
+	//! QFile reports failure from setFileTime on this platform).
+	static bool rewritePreservingMtime(const QString& path, const QByteArray& bytes, const QDateTime& mtime)
+	{
+		QFile file(path);
+		if (!file.open(QIODevice::ReadWrite)) { return false; }
+		if (!file.seek(0) || file.write(bytes) != bytes.size() || !file.resize(bytes.size())) { return false; }
+		const bool timed = file.setFileTime(mtime, QFileDevice::FileModificationTime);
+		file.close();
+		return timed;
+	}
+
 	ReferenceProjectPanel* openReference()
 	{
-		const ControlResult opened = run(QStringLiteral("reference.open"), {{QStringLiteral("path"), m_source}});
+		return openReferenceAt(m_source);
+	}
+
+	ReferenceProjectPanel* openReferenceAt(const QString& path)
+	{
+		const ControlResult opened = run(QStringLiteral("reference.open"), {{QStringLiteral("path"), path}});
 		if (!opened.ok) { QTest::qFail(qPrintable(QStringLiteral("reference.open failed: ") + opened.errorMessage), __FILE__, __LINE__); }
 		ReferenceProjectPanel* panel = ReferenceProjectPanel::showPanel(nullptr);
 		panel->refresh();
