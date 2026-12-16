@@ -4013,6 +4013,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
 	endif()
 
+	# cluster new-p15-59: the dialog-deletion regression opens the effect picker's row menu, which
+	# exists only when the scan found a real effect module, so the module has to be built beside
+	# the test binary (the pattern DeviceToolsChainTest uses).
+	if(LMMS_TEST_NAME STREQUAL "EffectPickerOrganiserTest" AND TARGET amplifier)
+		add_dependencies(${LMMS_TEST_NAME} amplifier)
+	endif()
+
 	# Q050-283.2: track.set_role loads a real instrument (tripleoscillator) into the neutral row.
 	if(LMMS_TEST_NAME STREQUAL "HybridTrackInstrumentRoleTest" OR LMMS_TEST_NAME STREQUAL "HybridTrackRoleGuiTest")
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
