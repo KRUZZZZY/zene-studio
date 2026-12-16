@@ -26,6 +26,7 @@
 #include "ExprSynth.h"
 
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 #include <cmath>
@@ -53,17 +54,6 @@ using symbol_table_t = exprtk::symbol_table<float>;
 using expression_t = exprtk::expression<float>;
 using parser_t = exprtk::parser<float>;
 
-template <typename T,typename Functor,bool optimize>
-struct freefunc0 : public exprtk::ifunction<T>
-{
-	using exprtk::ifunction<T>::operator();
-
-	freefunc0() : exprtk::ifunction<T>(0) {
-		if (optimize) { exprtk::disable_has_side_effects(*this); }
-	}
-	inline T operator()() override
-	{ return Functor::process(); }
-};
 template <typename T,typename Functor,bool optimize>
 struct freefunc1 : public exprtk::ifunction<T>
 {
@@ -386,24 +376,52 @@ struct RandomVectorFunction : public exprtk::ifunction<float>
 };
 
 namespace SimpleRandom {
-	std::mt19937 generator (17);  // mt19937 is a standard mersenne_twister_engine
-	std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
-	struct float_random_with_engine
-	{
-		static inline float process()
-		{
-			return dist(generator);
-		}
-	};
+// Hands out the seed of each expression's own generator. There is no shared
+// generator any more: the old global mt19937 was mutated both by rand()
+// evaluation and by ExprFront construction, on the audio and GUI threads at
+// once. Construction takes atomic tickets (no allocation, no lock); a
+// thread only ever advances its own expression's generator, exactly as
+// it already does for integrate() and last(), so evaluation needs no lock.
+std::atomic<unsigned int> seedTicket{0};
+
+inline unsigned int nextSeed()
+{
+	// Splitmix32 finalizer, so consecutive tickets seed uncorrelated
+	// generators instead of neighbouring mt19937 states.
+	unsigned int z = seedTicket.fetch_add(1, std::memory_order_relaxed) + 0x9e3779b9u;
+	z = (z ^ (z >> 16)) * 0x85ebca6bu;
+	z = (z ^ (z >> 13)) * 0xc2b2ae35u;
+	return z ^ (z >> 16);
+}
 } // namespace SimpleRandom
 
-static freefunc0<float,SimpleRandom::float_random_with_engine,false> simple_rand;
+struct SimpleRandomFunction : public exprtk::ifunction<float>
+{
+	using exprtk::ifunction<float>::operator();
+
+	explicit SimpleRandomFunction(unsigned int seed) :
+	exprtk::ifunction<float>(0),
+	m_generator(seed),
+	m_dist(-1.0f, 1.0f)
+	{}
+
+	// Not marked side-effect free: ExprTk must not merge repeated rand() calls.
+	inline float operator()() override
+	{
+		return m_dist(m_generator);
+	}
+
+	std::mt19937 m_generator;
+	std::uniform_real_distribution<float> m_dist;
+};
 
 class ExprFrontData
 {
 public:
 	ExprFrontData(int last_func_samples):
-	m_rand_vec(SimpleRandom::generator()),
+	m_rand_vec(SimpleRandom::nextSeed()),
+	m_simple_rand(SimpleRandom::nextSeed()),
+	m_seed(SimpleRandom::nextSeed()),
 	m_integ_func(nullptr),
 	m_last_func(last_func_samples)
 	{}
@@ -429,6 +447,8 @@ public:
 	std::vector<WaveValueFunction<float>* > m_cyclics;
 	std::vector<WaveValueFunctionInterpolate<float>* > m_cyclics_interp;
 	RandomVectorFunction m_rand_vec;
+	SimpleRandomFunction m_simple_rand;
+	unsigned int m_seed;
 	IntegrateFunction<float> *m_integ_func;
 	LastSampleFunction<float> m_last_func;
 
@@ -564,7 +584,7 @@ ExprFront::ExprFront(const char * expr, int last_func_samples)
 
 		m_data->m_symbol_table.add_constant("e", std::numbers::e_v<float>);
 
-		m_data->m_symbol_table.add_constant("seed", SimpleRandom::generator() & max_float_integer_mask);
+		m_data->m_symbol_table.add_constant("seed", m_data->m_seed & max_float_integer_mask);
 
 		m_data->m_symbol_table.add_function("sinew", sin_wave_func);
 		m_data->m_symbol_table.add_function("squarew", square_wave_func);
@@ -576,7 +596,7 @@ ExprFront::ExprFront(const char * expr, int last_func_samples)
 		m_data->m_symbol_table.add_function("expnw", exp2_wave_func);
 		m_data->m_symbol_table.add_function("cent", harmonic_cent_func);
 		m_data->m_symbol_table.add_function("semitone", harmonic_semitone_func);
-		m_data->m_symbol_table.add_function("rand", simple_rand);
+		m_data->m_symbol_table.add_function("rand", m_data->m_simple_rand);
 		m_data->m_symbol_table.add_function("randv", m_data->m_rand_vec);
 		m_data->m_symbol_table.add_function("randsv", randsv_func);
 		m_data->m_symbol_table.add_function("last", m_data->m_last_func);

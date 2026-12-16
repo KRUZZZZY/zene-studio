@@ -10,6 +10,7 @@
 #include <QTest>
 #include <QLoggingCategory>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <stdexcept>
@@ -77,6 +78,58 @@ bool readPendingError(Synth& synth, std::string& message)
 	{
 		return false;
 	}
+}
+
+//! Reseeds the per-expression rand() generator of front, when it has one. The
+//! unfixed code keeps rand() on a shared global generator, so there is nothing
+//! per-expression to reseed and this reports false; the interleaving checks in
+//! the slot then also fail because every front draws from that one sequence.
+template <typename Front>
+bool reseedSimpleRand(Front& front, unsigned int seed)
+{
+	auto* const data = front.getData();
+	if (data == nullptr)
+	{
+		return false;
+	}
+	if constexpr (requires { data->m_simple_rand.m_generator.seed(seed); })
+	{
+		data->m_simple_rand.m_generator.seed(seed);
+		if constexpr (requires { data->m_simple_rand.m_dist.reset(); })
+		{
+			data->m_simple_rand.m_dist.reset();
+		}
+		return true;
+	}
+	return false;
+}
+
+//! Records four successive rand() values of an expression.
+std::array<float, 4> recordRandSequence(lmms::ExprFront& front)
+{
+	std::array<float, 4> values{};
+	for (float& value : values)
+	{
+		value = front.evaluate();
+	}
+	return values;
+}
+
+bool randValuesInRange(const std::array<float, 4>& values)
+{
+	for (const float value : values)
+	{
+		if (!(value >= -1.0f && value < 1.0f))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool keepOk(bool ok, bool condition)
+{
+	return ok && condition;
 }
 
 //! Takes the render error a second time. The error must be reported once, even
@@ -325,6 +378,55 @@ private slots:
 		QVERIFY(expr.compile());
 		QCOMPARE(expr.evaluate(), 0.f);
 		QCOMPARE(expr.evaluate(), 0.f);
+	}
+
+	void randSequencesAreIndependentBetweenExpressions()
+	{
+		// rand() used one mutable global generator: evaluating one expression
+		// (audio thread) while another thread constructed an ExprFront (GUI
+		// preview, or another note) or evaluated rand() mutated the same state.
+		// Each expression must own its generator, so reseeding two fronts to
+		// the same seed makes them replay the same sequence, and neither
+		// interleaved evaluations of another front nor constructing a third
+		// front between evaluations may change a front's sequence. Fresh
+		// fronts still differ, because each takes a fresh seed at construction.
+		ExprFront first("rand()", 8);
+		ExprFront second("rand()", 8);
+		QVERIFY(first.compile());
+		QVERIFY(second.compile());
+
+		bool ok = first.evaluate() != second.evaluate();
+
+		ok = keepOk(ok, reseedSimpleRand(first, 12345u));
+		ok = keepOk(ok, reseedSimpleRand(second, 12345u));
+		const std::array<float, 4> firstAlone = recordRandSequence(first);
+		ok = keepOk(ok, randValuesInRange(firstAlone));
+
+		ok = keepOk(ok, reseedSimpleRand(first, 12345u));
+		std::array<float, 4> firstInterleaved{};
+		for (float& value : firstInterleaved)
+		{
+			value = first.evaluate();
+			(void) second.evaluate();
+		}
+		ok = keepOk(ok, firstInterleaved == firstAlone);
+
+		ok = keepOk(ok, reseedSimpleRand(first, 12345u));
+		std::array<float, 4> firstAroundThird{};
+		firstAroundThird[0] = first.evaluate();
+		firstAroundThird[1] = first.evaluate();
+		{
+			ExprFront third("rand()", 8);
+			ok = keepOk(ok, third.compile());
+			(void) third.evaluate();
+		}
+		firstAroundThird[2] = first.evaluate();
+		firstAroundThird[3] = first.evaluate();
+		ok = keepOk(ok, firstAroundThird == firstAlone);
+
+		QVERIFY2(ok,
+			"rand() sequences are not independent per expression: "
+			"a shared generator is perturbed by other evaluations or constructions");
 	}
 
 	void waveTableCopyFromShorterGraphStaysInGraphSamples()
