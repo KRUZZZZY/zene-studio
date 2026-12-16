@@ -1819,13 +1819,15 @@ void MainWindow::closeEvent( QCloseEvent * _ce )
 		// back into the workspace so it closes with the main window instead of
 		// keeping the application alive (and a Qt6 quit from being cancelled).
 		setAllSubWindowsDetached(false);
-		// delete recovery file
-		if( ConfigManager::inst()->
-				value( "ui", "enableautosave" ).toInt() )
-		{
-			sessionCleanup();
-			_ce->accept();
-		}
+		// Delete the recovery file and accept the close unconditionally:
+		// the autosave setting must not gate either. It is read here, at
+		// close time, so it can differ from the setting the session started
+		// with (autosave switched off in Settings mid-session) - and a
+		// recovery file written while it was on must not survive a clean
+		// close just because the setting now reads off. sessionCleanup()
+		// is idempotent when no recovery file exists.
+		sessionCleanup();
+		_ce->accept();
 	}
 	else
 	{
