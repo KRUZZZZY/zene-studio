@@ -60,8 +60,11 @@ LMMS_EXPORT void deleteClip(Track* track, Clip* clip);
 //! Region freeze preparation: split every unmuted clip of @a track that crosses @a start or @a end at that
 //! tick, then return the unmuted clips that now lie inside [@a start, @a end) (startTicks, lengthTicks) -
 //! the ones the freeze mutes. @a split receives one (start, length) entry per clip that was cut, as it was.
+//! @a inside, when given, receives those same clips as objects, in the same order, so a caller can record a
+//! STABLE identity for each of them: two clips can share a window exactly, so the window alone does not name
+//! one (cluster new-p10-33, Track::FrozenTake::MutedClip::clipId).
 LMMS_EXPORT std::vector<std::pair<tick_t, tick_t>> isolateRegion(Track* track, tick_t start, tick_t end,
-	std::vector<std::pair<tick_t, tick_t>>* split);
+	std::vector<std::pair<tick_t, tick_t>>* split, QVector<Clip*>* inside = nullptr);
 
 //! Split every clip of @a track that crosses @a position; how many were split.
 LMMS_EXPORT int splitTrackAt(Track* track, tick_t position);

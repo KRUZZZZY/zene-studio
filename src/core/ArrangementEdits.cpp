@@ -113,16 +113,22 @@ void splitUnmutedAt(Track* track, tick_t edge, std::vector<std::pair<tick_t, tic
 } // namespace
 
 std::vector<std::pair<tick_t, tick_t>> isolateRegion(Track* track, tick_t start, tick_t end,
-	std::vector<std::pair<tick_t, tick_t>>* split)
+	std::vector<std::pair<tick_t, tick_t>>* split, QVector<Clip*>* insideClips)
 {
 	splitUnmutedAt(track, start, split);
 	splitUnmutedAt(track, end, split);
 	std::vector<std::pair<tick_t, tick_t>> inside;
-	for (const Clip* clip : track->getClips())
+	for (Clip* clip : track->getClips())
 	{
 		if (clip == nullptr || clip->isMuted()) { continue; }
 		const tick_t from = clip->startPosition().getTicks();
-		if (from >= start && from < end) { inside.emplace_back(from, clip->length().getTicks()); }
+		if (from >= start && from < end)
+		{
+			inside.emplace_back(from, clip->length().getTicks());
+			// The clip itself, so a caller can name it by its stable id: the window above is not a name
+			// (two clips can be identical in both, cluster new-p10-33).
+			if (insideClips != nullptr) { insideClips->append(clip); }
+		}
 	}
 	return inside;
 }

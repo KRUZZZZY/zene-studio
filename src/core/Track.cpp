@@ -149,10 +149,12 @@ int trackRestoreInt(const QDomElement& element, const char* attribute)
 /*! The clip of a track whose position and length are exactly these ticks, or
  *  nullptr.
  *
- *  A freeze records a clip it muted by its TICKS, never by index or pointer:
- *  the record is serialised with the track and replayed on load, and clip ids
- *  in this engine are still index-derived (SPEC-stable-ids.md slice 2), so an
- *  index would name a different clip after any edit before it.
+ *  A freeze never records a clip it muted by index or pointer: the record is
+ *  serialised with the track and replayed on load. It names the clip's STABLE
+ *  id instead (clipForMuted); this window match is only what a record written
+ *  before that id was stored carries, and the first clip of the window wins -
+ *  which is why a record of the window alone could not tell two clips at the
+ *  same position apart (cluster new-p10-33).
  */
 Clip* clipAt(Track::clipVector& clips, tick_t startTicks, tick_t lengthTicks)
 {
@@ -165,6 +167,46 @@ Clip* clipAt(Track::clipVector& clips, tick_t startTicks, tick_t lengthTicks)
 		}
 	}
 	return nullptr;
+}
+
+/*! The clip a muted-clip record names, or nullptr when it is gone.
+ *
+ *  The clip's STABLE id (Clip::id()) is the identity: it is written to the
+ *  project file on the clip's own element and taken back by the load, so it
+ *  still names this clip after the freeze, a save, a reopen and an undo
+ *  checkpoint. A record an older build wrote carries no id (-1), and is
+ *  matched by its window, exactly as that build matched it.
+ */
+Clip* clipForMuted(Track::clipVector& clips, const Track::FrozenTake::MutedClip& muted)
+{
+	if (muted.clipId >= 0)
+	{
+		for (Clip* clip : clips)
+		{
+			if (clip != nullptr && clip->id() == muted.clipId) { return clip; }
+		}
+		return nullptr;
+	}
+	return clipAt(clips, muted.startTicks, muted.lengthTicks);
+}
+
+//! The clip at @a index of @a clips, or nullptr. A COPY PAYLOAD names a clip it muted by this position, because
+//! its own clips are loaded with fresh ids (see resolveCopiedMutedClips).
+Clip* clipAtPosition(Track::clipVector& clips, int index)
+{
+	if (index < 0 || index >= static_cast<int>(clips.size())) { return nullptr; }
+	return clips[static_cast<std::size_t>(index)];
+}
+
+//! Where @a clip sits in @a clips, or -1.
+int positionOfClip(const Track::clipVector& clips, const Clip* clip)
+{
+	if (clip == nullptr) { return -1; }
+	for (std::size_t i = 0; i < clips.size(); ++i)
+	{
+		if (clips[i] == clip) { return static_cast<int>(i); }
+	}
+	return -1;
 }
 
 /*! The child of a <track> element that loadTrack's walk recognised as nothing
@@ -231,18 +273,40 @@ void claimClipOrPreserveChild(Track& track, const QDomElement& element,
 	captureUnclaimed(element, name, unclaimed);
 }
 
-/*! The clips a region freeze muted, as one attribute: "start:length" pairs,
- *  comma-separated (ticks). A grammar rather than a child element, because the
- *  take has to live in attributes - see Track::saveTrack's comment. */
+/*! The clips a region freeze muted, as one attribute:
+ *  "start:length:clipId" entries, comma-separated (ticks). A grammar rather than
+ *  a child element, because the take has to live in attributes - see
+ *  Track::saveTrack's comment. The third field is the clip's stable id, without
+ *  which two clips at the same window were indistinguishable (cluster
+ *  new-p10-33); a record with no id (one an older build wrote, or one whose
+ *  clip id is unknown) keeps the two-field form this attribute always had. */
 QString mutedClipsAttribute(const std::vector<Track::FrozenTake::MutedClip>& muted)
 {
 	QStringList parts;
 	parts.reserve(static_cast<int>(muted.size()));
 	for (const Track::FrozenTake::MutedClip& clip : muted)
 	{
-		parts.append(QStringLiteral("%1:%2")
+		QString part = QStringLiteral("%1:%2")
 			.arg(static_cast<qint64>(clip.startTicks))
-			.arg(static_cast<qint64>(clip.lengthTicks)));
+			.arg(static_cast<qint64>(clip.lengthTicks));
+		if (clip.clipId >= 0) { part += QLatin1Char(':') + QString::number(clip.clipId); }
+		parts.append(part);
+	}
+	return parts.join(QLatin1Char(','));
+}
+
+/*! Where the muted clips sit in @a clips, one position per record entry ("-1" for one the track no longer
+ *  holds): what a COPY PAYLOAD carries beside `frozenMuted`, because the clips such a payload carries are
+ *  loaded with FRESH ids (a copy is a new object, rule R4) and cannot be named by the source's ids
+ *  (cluster new-p10-33). */
+QString mutedClipPositionsAttribute(const std::vector<Track::FrozenTake::MutedClip>& muted,
+		Track::clipVector& clips)
+{
+	QStringList parts;
+	parts.reserve(static_cast<int>(muted.size()));
+	for (const Track::FrozenTake::MutedClip& entry : muted)
+	{
+		parts.append(QString::number(positionOfClip(clips, clipForMuted(clips, entry))));
 	}
 	return parts.join(QLatin1Char(','));
 }
@@ -260,27 +324,71 @@ bool parseTick(const QString& text, tick_t& ticks)
 	return true;
 }
 
+/*! The muted-clip records an attribute holds. An entry is "start:length", the
+ *  form every file written before the clip identity existed carries, or
+ *  "start:length:clipId" - the id is optional so those older files keep loading
+ *  and unfreezing exactly as they did (clipForMuted falls back to the window). */
 std::vector<Track::FrozenTake::MutedClip> parseMutedClipsAttribute(const QString& text)
 {
 	std::vector<Track::FrozenTake::MutedClip> muted;
 	for (const QString& part : text.split(QLatin1Char(','), Qt::SkipEmptyParts))
 	{
-		const QStringList pair = part.split(QLatin1Char(':'));
-		if (pair.size() != 2) { continue; }
+		const QStringList fields = part.split(QLatin1Char(':'));
+		if (fields.size() != 2 && fields.size() != 3) { continue; }
 		Track::FrozenTake::MutedClip clip;
-		if (!parseTick(pair.at(0), clip.startTicks) || !parseTick(pair.at(1), clip.lengthTicks)) { continue; }
+		if (!parseTick(fields.at(0), clip.startTicks) || !parseTick(fields.at(1), clip.lengthTicks)) { continue; }
+		if (fields.size() == 3)
+		{
+			bool known = false;
+			const int clipId = fields.at(2).toInt(&known);
+			if (known && clipId >= 0) { clip.clipId = clipId; }
+		}
 		muted.push_back(clip);
 	}
 	return muted;
 }
 
+/*! The record a COPY PAYLOAD names, resolved against the clips THIS load created.
+ *
+ *  A copy payload (Track::clone's <clonedtrack>, the Ctrl-drag <dnddata> TrackGrip writes) carries its clips
+ *  WITHOUT ids - a copy is a new object and takes a fresh id (rule R4, Clip::saveState) - so the ids in
+ *  `frozenMuted` name the SOURCE track's clips and cannot be found here at all. The payload carries each muted
+ *  clip's POSITION beside the record (`frozenMutedPos`, written by saveTrack), and this resolves it against the
+ *  clips the load made, which are in payload order. Position, not window: two clips can share a window exactly
+ *  and the copy must keep telling them apart (cluster new-p10-33).
+ *
+ *  @a record comes back unchanged when the element carries no positions (a project file, a journal checkpoint,
+ *  a preset - their clips carry their ids) and when the list does not line up with the record, so a malformed
+ *  or hand-edited payload can never be read as a DIFFERENT clip.
+ */
+std::vector<Track::FrozenTake::MutedClip> resolveCopiedMutedClips(const QDomElement& element,
+		Track::clipVector& clips, const std::vector<Track::FrozenTake::MutedClip>& record)
+{
+	const QString positions = element.attribute(QStringLiteral("frozenMutedPos"));
+	if (positions.isEmpty()) { return record; }
+	const QStringList fields = positions.split(QLatin1Char(','), Qt::SkipEmptyParts);
+	if (fields.size() != static_cast<int>(record.size())) { return record; }
+	std::vector<Track::FrozenTake::MutedClip> resolved;
+	resolved.reserve(record.size());
+	for (const QString& field : fields)
+	{
+		bool ok = false;
+		const Clip* clip = clipAtPosition(clips, field.toInt(&ok));
+		if (!ok || clip == nullptr) { continue; }
+		resolved.push_back(Track::FrozenTake::MutedClip{clip->startPosition().getTicks(),
+			clip->length().getTicks(), clip->id()});
+	}
+	return resolved;
+}
+
 /*! Releases the mute a frozen take put on each clip it names. A clip the take
- *  no longer finds (moved or removed since the freeze) is skipped. */
+ *  no longer finds (deleted since the freeze) is skipped; one that moved is
+ *  still released, because the record names the clip and not its window. */
 void unmuteFrozenClips(const std::vector<Track::FrozenTake::MutedClip>& muted, Track::clipVector& clips)
 {
 	for (const Track::FrozenTake::MutedClip& clip : muted)
 	{
-		if (Clip* found = clipAt(clips, clip.startTicks, clip.lengthTicks)) { found->setMuted(false); }
+		if (Clip* found = clipForMuted(clips, clip)) { found->setMuted(false); }
 	}
 }
 
@@ -830,6 +938,15 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 			QString::number(static_cast<qint64>(m_frozen.endTicks)));
 		element.setAttribute(QStringLiteral("frozenMuted"),
 			mutedClipsAttribute(m_frozen.mutedClips));
+		// cluster new-p10-33: a COPY PAYLOAD (a clone's <clonedtrack>, the Ctrl-drag <dnddata>) strips the clip
+		// ids (a copy is a new object) but keeps this record, so the ids above would name the SOURCE's clips
+		// while the copy's are created with fresh ones. The payload therefore carries the muted clips' POSITIONS
+		// too, and loadTrack() rebuilds the record from the clips it made (resolveCopiedMutedClips).
+		if (!m_frozen.mutedClips.empty() && !ProjectIds::isDocumentElement(element))
+		{
+			element.setAttribute(QStringLiteral("frozenMutedPos"),
+				mutedClipPositionsAttribute(m_frozen.mutedClips, m_clips));
+		}
 		if (m_frozen.region) { element.setAttribute(QStringLiteral("frozenRegion"), 1); }
 	}
 
@@ -1059,6 +1176,16 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		node = node.nextSibling();
 	}
 
+	// cluster new-p10-33: a COPY PAYLOAD hands this track the SOURCE's muted-clip record, whose ids name clips
+	// that stayed in the source (the clips above were created here with fresh ids - rule R4). The payload's
+	// positions resolve it against the clips this load made, by position, so two clips at one window stay told
+	// apart. Published under the take's guard: the render thread reads m_frozen.
+	if (m_frozen.isFrozen() && element.hasAttribute(QStringLiteral("frozenMutedPos")))
+	{
+		const auto renderLock = Engine::audioEngine()->requestChangesGuard();
+		m_frozen.mutedClips = resolveCopiedMutedClips(element, m_clips, m_frozen.mutedClips);
+	}
+
 	// A region take whose audio could not be loaded must not leave the clips the freeze muted silent: the file
 	// carries them muted, and with no take there is nothing to cover for them. Releasing the mute is safe
 	// while the take is there too, because a loaded take silences its window by itself
@@ -1074,7 +1201,8 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// rejection: frozenAudio names a file, yet no take was installed.
 	if (!m_frozen.isFrozen() && !element.attribute(QStringLiteral("frozenAudio")).isEmpty())
 	{
-		unmuteFrozenClips(parseMutedClipsAttribute(element.attribute(QStringLiteral("frozenMuted"))), m_clips);
+		unmuteFrozenClips(resolveCopiedMutedClips(element, m_clips,
+			parseMutedClipsAttribute(element.attribute(QStringLiteral("frozenMuted")))), m_clips);
 	}
 
 	// Reset-on-absence for the height (SPEC-ARCH-4 1.7 R6, the `trackheight`
@@ -1502,7 +1630,7 @@ bool Track::freezeToAudio(std::shared_ptr<const SampleBuffer> buffer, const QStr
 	unmuteFrozenClips(m_frozen.mutedClips, m_clips);
 	for (const FrozenTake::MutedClip& muted : mutedClips)
 	{
-		if (Clip* clip = clipAt(m_clips, muted.startTicks, muted.lengthTicks))
+		if (Clip* clip = clipForMuted(m_clips, muted))
 		{
 			clip->setMuted(true);
 		}
@@ -1531,14 +1659,10 @@ void Track::unfreeze()
 #endif
 	const auto renderLock = Engine::audioEngine()->requestChangesGuard();
 	// Exactly the clips this freeze muted come back: a clip the user had muted
-	// themselves is not in the record, so it stays muted.
-	for (const FrozenTake::MutedClip& muted : m_frozen.mutedClips)
-	{
-		if (Clip* clip = clipAt(m_clips, muted.startTicks, muted.lengthTicks))
-		{
-			clip->setMuted(false);
-		}
-	}
+	// themselves is not in the record, so it stays muted, and the record names
+	// each clip by its stable id, so a clip that shares its window with one of
+	// them is not released in its place (cluster new-p10-33).
+	unmuteFrozenClips(m_frozen.mutedClips, m_clips);
 	clearFrozenTake();
 }
 

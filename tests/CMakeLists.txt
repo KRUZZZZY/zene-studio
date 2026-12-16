@@ -693,6 +693,11 @@ src/core/ControlPathRulesTest.cpp
 	# new-p14-354: the frozen take's pass allowance on spans that overflow a tick_t subtraction.
 	src/core/FrozenTakeCapacityTest.cpp
 	src/core/FreezeRegionRepairTest.cpp
+	# cluster new-p10-33: a region freeze names the clips it muted by their STABLE id, so two clips at
+	# the same window are told apart - and a record written before the id (window only) still releases its
+	# clip. A companion file rather than more slots in FreezeRegionRepairTest, which is at the file-length
+	# ratchet's limit.
+	src/core/FreezeMutedClipIdentityTest.cpp
 	# cluster new-p10-434: a frozen take's qint64 source window is cut or refused at Sample's int bounds, never wrapped.
 	src/core/FrozenTakeWindowBoundsTest.cpp
 	# Q050-124: a frozen mixer bus - capture, substitution, commands, undo, save/load, failures, allocation probe.
