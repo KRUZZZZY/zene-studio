@@ -6417,6 +6417,40 @@ target_compile_definitions(StereoMatrixControlsTest PRIVATE
 	PLUGIN_NAME=stereomatrix
 )
 
+# cluster new-p21-133: the Delay device's Controls dialog (and the XY pad in it) reads
+# FloatModels that belong to the device, so a dialog that outlived its device would paint
+# and drag a freed model. The test opens the dialog on a real rack and drives every removal
+# path, recording whether the dialog or the device went first. The plugin sources are
+# compiled into the test (the DelayControlsTest shape) so the shipping dialog and pad are
+# the ones driven.
+add_executable(DelayControlsDialogTeardownTest
+	src/plugins/DelayControlsDialogTeardownTest.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Delay/DelayEffect.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Delay/DelayControls.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Delay/DelayControlsDialog.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Delay/Lfo.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Delay/StereoDelay.cpp
+	${CMAKE_SOURCE_DIR}/plugins/Eq/EqFader.h
+)
+add_test(NAME DelayControlsDialogTeardownTest COMMAND DelayControlsDialogTeardownTest)
+set_tests_properties(DelayControlsDialogTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(DelayControlsDialogTeardownTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	${CMAKE_SOURCE_DIR}/plugins/Delay
+	${CMAKE_BINARY_DIR}/plugins/Delay
+)
+target_static_libraries(DelayControlsDialogTeardownTest PRIVATE lmmsobjs)
+target_link_libraries(DelayControlsDialogTeardownTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(DelayControlsDialogTeardownTest PRIVATE cxx_std_20)
+target_compile_definitions(DelayControlsDialogTeardownTest PRIVATE
+	PLUGIN_STATIC_DEFINE
+	LMMS_TESTING
+	PLUGIN_NAME=delay
+)
+
 # Cluster new-p10-318: the Peak Controller effect divided its RMS sum by the
 # block's frame count, so a zero-frame block produced NaN instead of holding the
 # last measured output. The plugin sources are compiled into this test so the
