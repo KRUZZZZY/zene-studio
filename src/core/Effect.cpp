@@ -242,6 +242,18 @@ void Effect::loadSettings( const QDomElement & _this )
 	}
 	// 0.5.0: aliases a project kept by display name move to the parameters' stable keys.
 	parameteraliases::adoptLegacyAliases( this, &m_deviceOptions );
+
+	// Cluster new-p15-35-port: a load restores this device's enabled flag and
+	// its device options (the latency override) in place. The attribute form
+	// of the enabled model lands in setInitValue, which emits no dataChanged,
+	// and the options load has no signal at all, so the owning chain's cached
+	// PDC latency would keep describing the state before this load. An
+	// in-place restore is how the ProjectJournal undo/redo of a device-state
+	// checkpoint and every structural undo/redo of a device edit put a
+	// device back, so without this refresh the mixer's compensation graph
+	// compensates against the pre-undo latency until something else refreshes
+	// it. A device not yet on a chain has no parent to tell.
+	if (m_parent != nullptr) { m_parent->refreshLatency(); }
 }
 
 
