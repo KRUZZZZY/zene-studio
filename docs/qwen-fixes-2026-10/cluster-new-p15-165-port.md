@@ -81,15 +81,38 @@ are retained unchanged alongside the new slot (union resolution).
   message rather than the cap message.
 
 ## Self-check
-- Verdict backed by code and RED run: `src/core/RevisionTimelineGit.cpp` old
-  lines 120-145 buffered output, old line 259 used `%s`; RED log shows the new
-  test failed with `note is 1048576 chars`.
-- Regression test fails without fix and passes with it: `test-1-red.log` EXIT=8,
-  `test-4-revert-red.log` EXIT=8, `test-5-green2.log` EXIT=0.
-- Union resolution: symlink slot at `RevisionTimelineTest.cpp:390-396` and its
-  test at `RevisionTimelineTestParts3.h:151-189` remain; oversized subject slot
-  at `RevisionTimelineTest.cpp:398-401` and test at
+- ASK "regression test FAILS with product change reverted and PASSES with it":
+  RED without fix `test-1-red.log` EXIT=8 (new test failed, `note is 1048576
+  chars`); step-4b reversed patch `test-4-revert-red.log` EXIT=8; with fix
+  re-applied `test-5-green2.log` EXIT=0 (2/2 tests passed).
+- ASK "deterministic: no wall-clock timing, sleeps or races": the new test uses
+  only a temporary git repository with a fixed 1 MiB message written to a file
+  and asserts listing size/note bounds; no timers, sleeps or wall-clock
+  assertions. The timeout sibling tests use the injected `RunHooks` seam
+  (`RevisionTimelineGit.h:63-77`): modeled monotonic clock, stand-in git program
+  and wait-budget witness, not real waits.
+- ASK "fix at cause and complete; callers/siblings checked": `runGit()` now
+  reads incrementally and passes `maxBytes` to `collectOutput`
+  (`RevisionTimelineGit.cpp:126-183`); `entries()` uses the truncating format
+  (`:299-300`); `bytesOfCommit` passes `MaxRevisionBytes + 1` so legitimate
+  revisions up to the cap still read (`:350`); `cat-file -s` and batch-check use
+  the default bound. Only these callers exist in the file; no header or command
+  changed. `RevisionTimelineGitTimeoutTest` still passes (4/4 family run,
+  `test-6-family.log` EXIT=0).
+- ASK "no collateral damage; limits do not hit legitimate callers": existing
+  project/revision data paths are untouched; `entries()` still lists up to
+  `MaxGitEntries` commits and `bytesOfCommit` allows incumbent blobs up to
+  `Bounds::MaxRevisionBytes`; existing `RevisionTimelineTest` cases all pass in
+  `test-5-green2.log` and `test-6-family.log`. The 1 MiB output cap is well above
+  the bounded ten-commit log and batch-check answers.
+- ASK "ALREADY-FIXED/FALSE-POSITIVE evidence": not applicable; verdict is REAL
+  and FIXED. Old `RevisionTimelineGit.cpp` lines 120-145 buffered full child
+  output and old line 259 requested `%s` with no subject bound; RED log shows the
+  unbounded 1048576-char note.
+- Union resolution (round-2 checkpoint): symlink slot at
+  `RevisionTimelineTest.cpp:390-396` and its test at
+  `RevisionTimelineTestParts3.h:151-189` remain; oversized subject slot at
+  `RevisionTimelineTest.cpp:398-401` and test at
   `RevisionTimelineTestParts3.h:190-214` added alongside.
-- Family `RevisionTimelineGitTimeoutTest` still passes (test-6-family.log EXIT=0),
-  confirming the 5291 single-deadline seam was preserved.
 - Gates PASS (gates-1.log EXIT=0); no registration files needed changing.
+- `submit_check.py` exited 0 with RESULT: PASS (submit-1.log).
