@@ -479,6 +479,41 @@ private slots:
 		QVERIFY(!std::isnan(clip->getTimeMap().value(10).getOutValue()));
 	}
 
+	/*! Cluster new-p16-293 (characterization, no product change): gui::automationedit::movePoint takes a
+	 *  STORED value (include/AutomationPointEdit.h:56; its callers pass getInValue()/storedAt). The in-place
+	 *  path stores it directly (AutomationPointEdit.cpp:96); the command path sends scaledValue(toValue) as
+	 *  new_value (:78) and automation.move_point stores inverseScaledValue(new_value)
+	 *  (ControlCommandsAutomationTools.cpp:199) - exact inverses for a logarithmic model
+	 *  (AutomatableModel.cpp:569/:577), so both paths must land on the same stored value, whose scaled
+	 *  (playback/model-unit) value is the requested one. Dropping the scaledValue() pre-scaling would make
+	 *  the command leg store inverseScaledValue(stored) instead, and this fails. */
+	void movePointStoresTheSameStoredValueThroughBothPathsOnALogControl()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		QVERIFY(!parameter.isEmpty());
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		model->setRange(20.f, 20000.f, 1.f);
+		model->setScaleLogarithmic(true);
+		const float modelUnit = 10010.f;
+		const float stored = model->inverseScaledValue(modelUnit);
+		AutomationClip* commandClip = freshClip(model);
+		AutomationClip* inPlaceClip = freshClip(model);
+		QCOMPARE(control::existingAutomationClip(model), commandClip);  // first clip: the command path
+		commandClip->putValue(TimePos(10), 100.f, false, true);
+		inPlaceClip->putValue(TimePos(10), 100.f, false, true);
+		QString error;
+		QVERIFY2(gui::automationedit::movePoint(commandClip, 10, 20, stored, &error), qPrintable(error));
+		QVERIFY2(gui::automationedit::movePoint(inPlaceClip, 10, 20, stored, &error), qPrintable(error));
+		const float commandStored = commandClip->getTimeMap().value(TimePos(20)).getInValue();
+		const float inPlaceStored = inPlaceClip->getTimeMap().value(TimePos(20)).getInValue();
+		const float tolerance = stored * 1e-3f;
+		QVERIFY(qAbs(commandStored - stored) <= tolerance);
+		QVERIFY(qAbs(inPlaceStored - stored) <= tolerance);
+		QVERIFY(qAbs(model->scaledValue(commandStored) - modelUnit) <= 1.f);
+	}
+
 	/*! automation.add_point checks its value with the same two comparisons as move_point, so a NaN value passed and was
 	 *  stored as the new point. The command refuses it before it makes the automation track or clip. */
 	void addPointCommandRefusesANonFiniteValue()
