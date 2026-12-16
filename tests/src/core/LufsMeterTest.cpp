@@ -334,6 +334,27 @@ private slots:
 			qPrintable(QStringLiteral("hot-level LRA %1 LU, expected roughly 20").arg(range)));
 	}
 
+	//! With ten surviving short-term windows the nearest-rank percentiles are
+	//! the 1st window (10th percentile: ceil(0.10 * 10)) and the 10th (95th:
+	//! ceil(0.95 * 10)). Flooring both targets instead picks the 2nd and 9th
+	//! windows and shrinks the measured range by several LU.
+	void loudnessRangePercentileRanksUseCeilForTenWindows()
+	{
+		LufsMeter meter(SampleRate, 2);
+		// 3.0 s of quiet makes the first, pure-quiet short-term window; the
+		// following 0.9 s adds nine windows that progressively include the
+		// louder signal inside their 3 s window: ten surviving windows in all,
+		// the first near -40 LUFS and the last near -25 LUFS. All ten stay
+		// above the relative gate (the mean of the ten windows is about
+		// -28 LUFS, so the gate sits near -48 LUFS).
+		feed(meter, concat(makeSine(-40.0, 3.0), makeSine(-20.0, 0.9)));
+
+		const float range = meter.loudnessRangeLu();
+		QVERIFY2(range > 12.0f && range < 18.0f,
+			qPrintable(QStringLiteral("ten-window LRA %1 LU, expected roughly 15 "
+				"(1st window near -40 LUFS to 10th near -25 LUFS)").arg(range)));
+	}
+
 	//! Momentary waits for 400 ms, short-term for 3 s, and feeding the same
 	//! signal in small blocks instead of one buffer must not move the numbers.
 	void windowsFillInOrderAndBlockSizeDoesNotMatter()
