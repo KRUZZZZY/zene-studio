@@ -378,7 +378,7 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 {
 	// MX-112: a layer rack whose zones leave the track's own instrument out of this note.
 	const int baseVelocity = m_midiPort.baseVelocity();  // the zones' note volume 100, as liveLayersFor reads it
-	if (!m_layers.baseTakesNoteOn(event.key(), event.velocity(), baseInstrumentAccepted, baseVelocity)) { return; }
+	if (!m_layers.baseTakesNoteOn(event.key(), event.velocity(), baseInstrumentAccepted, baseVelocity, event.channel())) { return; }
 	// cluster new-p9-189: AUDIO thread. The piano key state and the running-note count are
 	// atomic, so this path takes no lock: a wait here would stall the period.
 	m_piano.setKeyState(event.key(), true);  // event.key() = original key
@@ -405,7 +405,7 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 void InstrumentTrack::sendNoteOff(const MidiEvent& event, int key, int fallbackChannel, const TimePos& time, f_cnt_t offset,
 	std::atomic_bool* baseInstrumentAccepted)
 {
-	if (!m_layers.baseTakesNoteOff(event.key(), baseInstrumentAccepted)) { return; }  // MX-112: its note-on was not sent either
+	if (!m_layers.baseTakesNoteOff(event.key(), baseInstrumentAccepted, event.channel())) { return; }  // MX-112: its note-on was not sent either
 	// cluster new-p9-189: AUDIO thread, and lock-free like the note-on above.
 	m_piano.setKeyState(event.key(), false);  // event.key() = original key
 	if (key >= 0 && key < NumKeys)
