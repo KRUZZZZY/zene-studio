@@ -170,7 +170,11 @@ void appendNote(std::vector<NoteSpec>* out, int key, tick_t at, tick_t length, t
 	// A start clamped to 0 that still precedes pos is likewise outside the
 	// room, not inside it.
 	if (space < 1 || startPos < pos) { return; }
-	const qint64 clampedLength = std::min<qint64>(length, space);
+	// The note's end is a tick too: a room that runs past the last tick must
+	// not wrap the end either, so clamp the length to what the tick range holds.
+	const qint64 maxLength = static_cast<qint64>(std::numeric_limits<tick_t>::max())
+		- static_cast<qint64>(startPos);
+	const qint64 clampedLength = std::min<qint64>(length, std::min<qint64>(space, maxLength));
 	if (clampedLength < 1) { return; }
 	NoteSpec spec;
 	spec.pos = startPos;

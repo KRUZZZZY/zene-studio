@@ -110,6 +110,9 @@ void verifyNearMaxRoomDoesNotWrap(const std::vector<int>& keys, tick_t start, Pa
 	{
 		QVERIFY2(note.pos >= start && note.pos <= std::numeric_limits<tick_t>::max(),
 			qPrintable(QStringLiteral("%1: %2").arg(patternName(pattern)).arg(keysOf(notes))));
+		QVERIFY2(static_cast<qint64>(note.pos) + note.length
+				<= static_cast<qint64>(std::numeric_limits<tick_t>::max()),
+			qPrintable(QStringLiteral("%1: %2").arg(patternName(pattern)).arg(keysOf(notes))));
 	}
 }
 
