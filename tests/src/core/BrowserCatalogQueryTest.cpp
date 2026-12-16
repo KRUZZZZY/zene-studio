@@ -485,6 +485,46 @@ private slots:
 		QCOMPARE(kept.probed, 0);
 	}
 
+	//! One metadata-aware negative query over a mixed directory: the cheap
+	//! matching preset and project keep their cheap answer (no probe can
+	//! overturn it), while the cheap matching audio file is probed and its
+	//! embedded "Kick Drum" title excludes it. This is the f8d551dc1 rework
+	//! case in a single query: neither half may be dropped or kept wrongly.
+	void probeNegativeQueryKeepsNonaudioAndExcludesAudioByMetadata()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString wave = writeFixture(dir.path(), QStringLiteral("kick_48k.wav"), WaveSpec());
+		QVERIFY(writeText(QDir(dir.path()).filePath(QStringLiteral("kick_bass.xpf")),
+			QStringLiteral("placeholder")));
+		QVERIFY(writeText(QDir(dir.path()).filePath(QStringLiteral("kick_song.mmp")),
+			QStringLiteral("placeholder")));
+		QVERIFY(writeText(QDir(dir.path()).filePath(QStringLiteral("kick_drum.xpf")),
+			QStringLiteral("placeholder")));
+
+		BrowserQuery query;
+		query.path = dir.path();
+		query.text = QStringLiteral("kick -drum");
+		query.probe = true;
+		const BrowserQueryResult result = runBrowserQuery(query);
+		QCOMPARE(result.probed, 1);
+		QCOMPARE(result.matched, 2);
+		bool sawPreset = false;
+		bool sawProject = false;
+		for (const BrowserItem& item : result.items)
+		{
+			QVERIFY(!item.path.endsWith(QStringLiteral("kick_48k.wav")));
+			QVERIFY(!item.path.endsWith(QStringLiteral("kick_drum.xpf")));
+			sawPreset = sawPreset || (item.path.endsWith(QStringLiteral("kick_bass.xpf"))
+				&& item.kind == BrowserKind::Preset);
+			sawProject = sawProject || (item.path.endsWith(QStringLiteral("kick_song.mmp"))
+				&& item.kind == BrowserKind::Project);
+		}
+		QVERIFY(sawPreset);
+		QVERIFY(sawProject);
+		QVERIFY(wave.endsWith(QStringLiteral("kick_48k.wav")));
+	}
+
 //! BrowserMaxScanEntries bounds the ENTRIES the walk visits - directories
 	//! included. A tree of directories that holds almost no files used to walk
 	//! all of them and still answer `truncated: false`, so the reported bound
