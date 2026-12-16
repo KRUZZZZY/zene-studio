@@ -148,10 +148,9 @@ QList<Reference> mixerChannels()
 QList<Reference> loadableDevices()
 {
 	QList<Reference> out;
-	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
-	for (int i = 0; i < catalogue.size(); ++i)
+	for (const ControlDeviceEntry& entry : controlDeviceCatalogue())
 	{
-		if (catalogue[i].loadable) { out.append({control::deviceId(i), catalogue[i].displayName}); }
+		if (entry.loadable) { out.append({control::deviceId(entry.number), entry.displayName}); }
 	}
 	return out;
 }
