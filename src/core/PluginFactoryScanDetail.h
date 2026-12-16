@@ -76,14 +76,21 @@ inline QString fromUtf8OrEmpty(const char* text)
  * Two shapes cannot be rebuilt from JSON and must always take the loading
  * path: a descriptor whose sub-plugin enumeration is a virtual call into the
  * library (SubPluginFeatures), and a descriptor whose logo is a compiled-in
- * XPM (there is no name to look up). Everything else - the native LMMS
- * plugins - is plain data: strings, a version, a type, a pixmap name.
+ * XPM (there is no name to look up). A record without a name/displayName or
+ * without a concrete Plugin::Type cannot be rebuilt faithfully either (the
+ * JSON reader drops such records; this is the same rule for a record that
+ * reached the cache without passing through it) and takes the loading path.
+ * Everything else - the native LMMS plugins - is plain data: strings, a
+ * version, a type, a pixmap name.
  */
 inline bool cacheRecordServes(const PluginScanRecord& record)
 {
 	if (record.status != PluginScanRecord::Status::HasDescriptor) { return false; }
 	if (record.hasSubPluginFeatures) { return false; }
 	if (record.logoHasInlinePixmap) { return false; }
+	if (record.name.isEmpty() || record.displayName.isEmpty()) { return false; }
+	if (record.type < static_cast<int>(Plugin::Type::Instrument)
+		|| record.type > static_cast<int>(Plugin::Type::Other)) { return false; }
 	return true;
 }
 

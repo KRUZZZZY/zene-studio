@@ -27,6 +27,7 @@
 // std::sort, for records()' deterministic path order.
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -38,6 +39,7 @@
 #include <QSaveFile>
 
 #include "ConfigManager.h"
+#include "Plugin.h"
 
 namespace lmms
 {
@@ -109,26 +111,97 @@ bool wholeNumberFrom(const QJsonValue& value, qint64* out)
 	return true;
 }
 
+bool stringFieldFromJson(const QJsonObject& obj, const char* key, QString& out)
+{
+	const QJsonValue value = obj.value(key);
+	if (!value.isString()) { return false; }
+	out = value.toString();
+	return true;
+}
+
+bool boolFieldFromJson(const QJsonObject& obj, const char* key, bool& out)
+{
+	const QJsonValue value = obj.value(key);
+	if (!value.isBool()) { return false; }
+	out = value.toBool();
+	return true;
+}
+
+bool intFieldFromJson(const QJsonObject& obj, const char* key, int& out)
+{
+	qint64 whole = 0;
+	if (!wholeNumberFrom(obj.value(key), &whole)) { return false; }
+	if (whole < std::numeric_limits<int>::min() || whole > std::numeric_limits<int>::max()) { return false; }
+	out = static_cast<int>(whole);
+	return true;
+}
+
+/*! The error text recordToJson() writes only when non-empty: absent is fine,
+    present must be a string. */
+bool errorFieldFromJson(const QJsonObject& obj, PluginScanRecord& out)
+{
+	const QJsonValue value = obj.value("error");
+	if (value.isUndefined()) { out.error.clear(); return true; }
+	if (!value.isString()) { return false; }
+	out.error = value.toString();
+	return true;
+}
+
+/*! The descriptor strings recordToJson() writes for a HasDescriptor record.
+    Every field must be present as a string - a missing or mistyped field
+    silently defaulted to empty before, and a record carrying
+    subPluginFeatures:false was then served as a descriptor with empty names.
+    Empty description/author/supportedFileTypes/logoName stay valid: a
+    descriptor can truthfully carry none of those. Name and displayName are
+    the descriptor's identity, so they must be non-empty. */
+bool descriptorStringsFromJson(const QJsonObject& obj, PluginScanRecord& out)
+{
+	struct StringField { const char* key; QString PluginScanRecord::* member; };
+	const StringField fields[] = {
+		{"name", &PluginScanRecord::name},
+		{"displayName", &PluginScanRecord::displayName},
+		{"description", &PluginScanRecord::description},
+		{"author", &PluginScanRecord::author},
+		{"supportedFileTypes", &PluginScanRecord::supportedFileTypes},
+		{"logoName", &PluginScanRecord::logoName},
+	};
+	for (const StringField& field : fields)
+	{
+		if (!stringFieldFromJson(obj, field.key, out.*(field.member))) { return false; }
+	}
+	return !out.name.isEmpty() && !out.displayName.isEmpty();
+}
+
+/*! The descriptor version, type and the two rebuild flags, with the same
+    presence-and-type rule. The type must be a concrete Plugin::Type
+    (Instrument..Other): Undefined (255) is the "no type known" sentinel, and
+    serving it would misclassify the plugin under no real type; any other
+    out-of-range value likewise cannot be rebuilt into a descriptor. A
+    missing flag defaulted before (logoHasInlinePixmap to false, which can
+    wrongly make an inline-logo descriptor look rebuildable). */
+bool descriptorScalarsFromJson(const QJsonObject& obj, PluginScanRecord& out)
+{
+	if (!intFieldFromJson(obj, "version", out.version)) { return false; }
+	if (!intFieldFromJson(obj, "type", out.type)) { return false; }
+	if (out.type < static_cast<int>(Plugin::Type::Instrument)
+		|| out.type > static_cast<int>(Plugin::Type::Other)) { return false; }
+	if (!boolFieldFromJson(obj, "logoHasInlinePixmap", out.logoHasInlinePixmap)) { return false; }
+	return boolFieldFromJson(obj, "subPluginFeatures", out.hasSubPluginFeatures);
+}
+
 /*! One malformed record is dropped, not the whole file: returns false for a
-    record that cannot be trusted at all. */
+    record that cannot be trusted at all. Dropping a HasDescriptor record is
+    the safe direction - lookup() misses, so the scan loads the file instead
+    of serving a descriptor rebuilt from invented defaults. */
 bool recordFromJson(const QJsonObject& obj, PluginScanRecord& out)
 {
 	if (!obj.value("path").isString() || obj.value("path").toString().isEmpty()) { return false; }
 	out.filePath = obj.value("path").toString();
 	if (!wholeNumberFrom(obj.value("size"), &out.size) || !wholeNumberFrom(obj.value("mtime"), &out.mtimeMs)) { return false; }
 	if (!statusFromString(obj.value("status").toString(), out.status)) { return false; }
-	out.error = obj.value("error").toString();
-	out.name = obj.value("name").toString();
-	out.displayName = obj.value("displayName").toString();
-	out.description = obj.value("description").toString();
-	out.author = obj.value("author").toString();
-	out.version = obj.value("version").toInt();
-	out.type = obj.value("type").toInt(255);
-	out.supportedFileTypes = obj.value("supportedFileTypes").toString();
-	out.logoName = obj.value("logoName").toString();
-	out.logoHasInlinePixmap = obj.value("logoHasInlinePixmap").toBool(false);
-	out.hasSubPluginFeatures = obj.value("subPluginFeatures").toBool(true);
-	return true;
+	if (!errorFieldFromJson(obj, out)) { return false; }
+	if (out.status != PluginScanRecord::Status::HasDescriptor) { return true; }
+	return descriptorStringsFromJson(obj, out) && descriptorScalarsFromJson(obj, out);
 }
 
 /*!
