@@ -21,10 +21,12 @@ FIXED
 - `include/DawProjectInterchange.h:239-252`: `DawProjectMixerChannel` gains `pan`
   (normalized 0..1) and `hasPan` - the pan the DOCUMENT declared. `operator==` compares
   them. The loss-report comment (`:361-363`) now states both directions.
-- `src/core/DawProjectModel.cpp:333-337`: the digest prints `pan=<value>|absent` for a
-  strip; `:439-448` emits `has_pan` / `pan` in the `dawproject.read` model JSON, matching
-  the track view at `:468-469`. `splitEvents` in equality (`:266`), digest (`:326-329`) and
-  JSON (`:433`) from the train is preserved.
+- `src/core/DawProjectModel.cpp:311-322`, `:343`: the mixer strip digest line (printing
+  `pan=<value>|absent`) lives in `mixerChannelDigestLine`, keeping `dawProjectModelDigest`
+  at its recorded CCN 15 (round 4 ratchet fix; the helper is CCN 3). `:444-454` emits
+  `has_pan` / `pan` in the `dawproject.read` model JSON, matching the track view at
+  `:473-475`. `splitEvents` in equality (`:266`), digest (`:337-340`) and JSON (`:438`)
+  from the train is preserved.
 - `src/core/DawProjectReadTracks.cpp:598-606`: `parseMixerChannel` carries `hasPan`/`pan`
   onto the model and still counts an off-centre value in `panNotWritten`. The other caller,
   `parseTrack` (`:579-580`), keeps applying its pan unchanged.
@@ -75,10 +77,10 @@ Prerequisites confirmed: `DawProjectInterchangeRoundTripTest` is registered in
 `tests/CMakeLists.txt:1455` and `tests/all-sources.txt:3102`; `dawProjectZipWrite` and the
 `run` helper already exist in the test file (`:252`, `:257`).
 
-## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-90-port.r3/logs`)
+## Commands and results (round 4; logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-90-port.r4/logs`)
 
-4b RED (product hunks reverted, new tests present):
-- `git diff -- docs/DAWPROJECT-INTERCHANGE.md include/DawProjectInterchange.h src/core/ControlCommandsDawProject.cpp src/core/DawProjectModel.cpp src/core/DawProjectReadTracks.cpp src/core/DawProjectSession.cpp > .../logs/fix.patch` - **EXIT=0**
+4b RED (product hunks for the whole fix reverted, new tests present):
+- `git diff 6eb5ab5b31 -- include/DawProjectInterchange.h src/core/ControlCommandsDawProject.cpp src/core/DawProjectModel.cpp src/core/DawProjectReadTracks.cpp src/core/DawProjectSession.cpp > .../logs/fix.patch` - **EXIT=0**
 - `git apply -R .../logs/fix.patch` - **EXIT=0**
 - `cmake --build build --target DawProjectInterchangeRoundTripTest -j4 > .../logs/build-1-red.log 2>&1` - **EXIT=0**
 - `cd build/tests && ./DawProjectInterchangeRoundTripTest offCentreMixerStripPanIsReportedAsLoss centredStripPanResetsAnOffCentreMixerStrip importCommandAppliesACentredStripPanAndUndoRestoresIt > .../logs/test-1-red.log 2>&1` - **EXIT=3**:
@@ -95,7 +97,7 @@ Gates:
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p14-90-port > .../logs/gates-1.log 2>&1` - **EXIT=0**:
 
 ```
-feature-check kads-new-p14-90-port (base 6eb5ab5b3, 7 changed files)
+feature-check kads-new-p14-90-port (base 6eb5ab5b3, 9 changed files)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -106,6 +108,8 @@ feature-check kads-new-p14-90-port (base 6eb5ab5b3, 7 changed files)
   PASS  file-length             no new item in your files
 RESULT: PASS
 ```
+
+- `bash tests/complexity-gate.sh --check > .../logs/complexity-gate-1.log 2>&1` - **EXIT=0**, `PASS (check mode: no regressions; baseline not written)`. `dawProjectModelDigest` is back at its baseline CCN 15 and `mixerChannelDigestLine` is new at CCN 3; the baseline was not re-anchored.
 
 Registration: no file added; changed product files are already registered in
 `tests/upstream-modifications.txt` / `tests/fork-sources.txt`, and the test file in
@@ -124,7 +128,9 @@ Registration: no file added; changed product files are already registered in
 - **Cause and complete; callers and siblings.** `parseChannel`'s two callers are
   `parseTrack` (pan applied to the track, untouched) and `parseMixerChannel` (carried and
   either applied or counted). `DawProjectMixerChannel` equality, digest and JSON carry
-  `hasPan`/`pan`. `applyDawProjectModel` keeps the train's `applyMixerChannelRole` and
+  `hasPan`/`pan`; the round-4 extraction keeps `dawProjectModelDigest` under its complexity
+  ratchet (`tests/complexity-gate.sh --check` EXIT=0) with identical digest output.
+  `applyDawProjectModel` keeps the train's `applyMixerChannelRole` and
   applies a declared centre. `channelState`/`restoreSession` carry the strip pan so one
   undo restores it, proven by the command slot. `resetMasterForEmptyMixerModel` is
   unchanged: a document with no strips declares no pan.
