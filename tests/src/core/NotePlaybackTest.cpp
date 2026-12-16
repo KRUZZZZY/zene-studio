@@ -590,6 +590,7 @@ private slots:
 };
 
 #include "NotePlaybackTestParts1.h"
+#include "NotePlaybackTestArticulations.h"
 #include "NotePlaybackTestParts2.h"
 
 QTEST_MAIN(NotePlaybackTest)
