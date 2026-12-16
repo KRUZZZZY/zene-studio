@@ -121,6 +121,10 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-13-port.r2/
 - **Port context.** This is the port of the new-p10-13 pre-fade narrowing fix to
   the current train base; the newer base's new-p10-12 changes are preserved and
   the regression test was rerun against this tree as RED/GREEN evidence above.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is
+  FIXED, with the pre-fix expressions (`src/core/ClipPreFades.cpp` before this
+  change: `tailTicks` `:84-85`, `leadTicks` `:104-105`, `snapshotPreFades`
+  `:149-150`) and the executed RED failures cited above.
 
 ## Other findings
 
