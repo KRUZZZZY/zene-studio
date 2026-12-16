@@ -360,6 +360,7 @@ private:
 
 #include "HardwareIoTestParts1.h"
 #include "HardwareIoTestParts2.h"
+#include "HardwareIoTestRouting.h"
 #include "HardwareIoTestParts3.h"
 
 QTEST_MAIN(HardwareIoTest)
