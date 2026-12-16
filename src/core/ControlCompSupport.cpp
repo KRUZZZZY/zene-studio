@@ -92,6 +92,22 @@ bool slipAccepted(const Track* track, int srcpos, ControlResult* error)
 }
 
 
+bool checkCompRange(int begin, int end, QString* reason)
+{
+	if (begin < 0)
+	{
+		*reason = QStringLiteral("'begin' must be >= 0, got %1").arg(begin);
+		return false;
+	}
+	if (end <= begin)
+	{
+		*reason = QStringLiteral("'end' (%1) must be greater than 'begin' (%2)").arg(end).arg(begin);
+		return false;
+	}
+	return true;
+}
+
+
 QJsonObject laneState(const Track* track, const TakeLane& lane)
 {
 	QJsonObject out;

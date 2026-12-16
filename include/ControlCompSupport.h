@@ -73,6 +73,12 @@ LMMS_EXPORT bool resolveTakeClip(const QString& id, ClipRef* ref, ControlResult*
  *  BEFORE a checkpoint, like TakeLaneModel::canSelect. */
 LMMS_EXPORT bool slipAccepted(const Track* track, int srcpos, ControlResult* error);
 
+/*! Validates the [begin, end) range the composite commands take: begin >= 0 and
+ *  end > begin. A reversed or empty range is refused with InvalidArgs, never a
+ *  silent clamp (the design's I4 rule). Shared by comp.select and
+ *  comp.select_group so the two handlers cannot drift apart. */
+LMMS_EXPORT bool checkCompRange(int begin, int end, QString* reason);
+
 //! One lane: its index, its name and the ids of the takes assigned to it.
 LMMS_EXPORT QJsonObject laneState(const Track* track, const TakeLane& lane);
 //! Every lane of \p track, in index order.

@@ -78,26 +78,6 @@ QString laneIndexList(const TakeLaneModel& model)
 	return indexes.join(QStringLiteral(", "));
 }
 
-/*! Validates the range the composite commands take. A reversed or empty range is
- *  a REFUSAL, never a silent clamp: the caller asked for something the model
- *  cannot express, and the design's I4 rule says a violated bound is rejected
- *  rather than guessed at. */
-bool checkRange(int begin, int end, QString* reason)
-{
-	if (begin < 0)
-	{
-		*reason = QStringLiteral("'%1' must be >= 0, got %2").arg(ArgBegin).arg(begin);
-		return false;
-	}
-	if (end <= begin)
-	{
-		*reason = QStringLiteral("'%1' (%2) must be greater than '%3' (%4)")
-			.arg(ArgEnd).arg(end).arg(ArgBegin).arg(begin);
-		return false;
-	}
-	return true;
-}
-
 //! The keys a selection result carries to say which range it just decided.
 void insertRange(QJsonObject* result, int begin, int end, int lane, int srcpos)
 {
@@ -152,7 +132,7 @@ void registerCompSelect(ControlRegistry& registry)
 		const int begin = args.value(ArgBegin).toInt(-1);
 		const int end = args.value(ArgEnd).toInt(-1);
 		QString reason;
-		if (!checkRange(begin, end, &reason))
+		if (!checkCompRange(begin, end, &reason))
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs, reason);
 		}
@@ -240,7 +220,7 @@ void registerCompRebuild(ControlRegistry& registry)
 				QStringLiteral("a span needs both '%1' and '%2'; got only one").arg(ArgBegin, ArgEnd));
 		}
 		QString reason;
-		if (hasBegin && !checkRange(begin, end, &reason))
+		if (hasBegin && !checkCompRange(begin, end, &reason))
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs, reason);
 		}
