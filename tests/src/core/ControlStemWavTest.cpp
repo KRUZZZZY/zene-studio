@@ -31,11 +31,13 @@
 
 #include <QtTest>
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
 
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include "ControlStemSupport.h"
@@ -61,6 +63,167 @@ SampleBuffer twoFrames()
 	return SampleBuffer(data.data(), data.size(), 44100);
 }
 
+//! A set of four stems that all hold \a frames frames.
+StemSet fourStems(int frames)
+{
+	StemSet set;
+	const std::vector<SampleFrame> data(static_cast<size_t>(frames), SampleFrame(0.5f, -0.5f));
+	for (auto& stem : set)
+	{
+		stem = std::make_shared<const SampleBuffer>(data.data(), data.size(), 44100);
+	}
+	return set;
+}
+
+QString stemPath(const QTemporaryDir& dir, const char* name)
+{
+	return dir.filePath(QString::fromLatin1(name) + QStringLiteral(".wav"));
+}
+
+QByteArray readAll(const QString& path)
+{
+	QFile file(path);
+	return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+//! Writes the three earlier-generation stems that precede vocals.
+void writeOldGeneration(const QTemporaryDir& dir, const QByteArray& previous)
+{
+	for (const char* name : { "drums", "bass", "other" })
+	{
+		QFile file(stemPath(dir, name));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		QCOMPARE(file.write(previous), qint64(previous.size()));
+	}
+}
+
+//! The three earlier files hold exactly \a previous, and nothing else is in \a dir.
+void verifyOldGenerationKept(const QTemporaryDir& dir, const QByteArray& previous, const QStringList& others)
+{
+	for (const char* name : { "drums", "bass", "other" })
+	{
+		QCOMPARE(readAll(stemPath(dir, name)), previous);
+	}
+	QStringList expected = QStringList{ "bass.wav", "drums.wav", "other.wav" } + others;
+	expected.sort();
+	QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), expected);
+}
+
+//! Files and a directory of the user's whose names are the ones an export might pick for its
+//! staging and backup files. They must come out of every export exactly as they went in.
+const QStringList kDecoyFiles{ "drums.wav.staging", "other.wav.staging", "vocals.wav.previous" };
+const QString kDecoyDir = QStringLiteral("drums.wav.previous");
+const QString kDecoyInner = QStringLiteral("keep.txt");
+constexpr auto kExportEntries = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
+
+void writeFile(const QString& path, const QByteArray& bytes)
+{
+	QFile file(path);
+	QVERIFY(file.open(QIODevice::WriteOnly));
+	QCOMPARE(file.write(bytes), qint64(bytes.size()));
+}
+
+void writeFourOldAndDecoys(const QTemporaryDir& dir, const QByteArray& previous)
+{
+	for (const char* name : { "drums", "bass", "other", "vocals" })
+	{
+		writeFile(stemPath(dir, name), previous);
+	}
+	for (const QString& name : kDecoyFiles)
+	{
+		writeFile(dir.filePath(name), "user " + name.toLatin1());
+	}
+	QVERIFY(QDir().mkdir(dir.filePath(kDecoyDir)));
+	writeFile(dir.filePath(kDecoyDir + QLatin1Char('/') + kDecoyInner), "user data");
+}
+
+void verifyDecoys(const QTemporaryDir& dir)
+{
+	for (const QString& name : kDecoyFiles)
+	{
+		QCOMPARE(readAll(dir.filePath(name)), "user " + name.toLatin1());
+	}
+	QVERIFY(QFileInfo(dir.filePath(kDecoyDir)).isDir());
+	QCOMPARE(readAll(dir.filePath(kDecoyDir + QLatin1Char('/') + kDecoyInner)), QByteArray("user data"));
+}
+
+//! Nothing in \a dir but the four stems and the decoys: no staging or backup file of the export.
+void verifyOnlyStemsAndDecoys(const QTemporaryDir& dir)
+{
+	QStringList expected{ "bass.wav", "drums.wav", "other.wav", "vocals.wav", kDecoyDir };
+	expected += kDecoyFiles;
+	expected.sort();
+	QCOMPARE(QDir(dir.path()).entryList(kExportEntries, QDir::Name), expected);
+}
+
+void verifyFourOld(const QTemporaryDir& dir, const QByteArray& previous)
+{
+	for (const char* name : { "drums", "bass", "other", "vocals" })
+	{
+		QCOMPARE(readAll(stemPath(dir, name)), previous);
+	}
+	verifyDecoys(dir);
+	verifyOnlyStemsAndDecoys(dir);
+}
+
+//! Counts the operations of a set write and fails exactly the one numbered g_failAt.
+int g_calls = 0;
+int g_failAt = 0;
+
+bool failingRename(const QString& from, const QString& to)
+{
+	return ++g_calls != g_failAt && QFile::rename(from, to);
+}
+
+QString g_otherBackup;
+const QByteArray kBlockingFile("a file that appeared during publication");
+
+bool blockThirdPublishAndRestore(const QString& from, const QString& to)
+{
+	++g_calls;
+	if (g_calls == 5) { g_otherBackup = to; } // Third backup.
+	if (g_calls == 6) { writeFile(to, kBlockingFile); } // Before third publish.
+	return QFile::rename(from, to);
+}
+
+bool failingWrite(const QString& path, const SampleBuffer& buffer, int rate, QString* error)
+{
+	if (++g_calls == g_failAt)
+	{
+		*error = QStringLiteral("injected: no space left writing %1").arg(path);
+		return false;
+	}
+	return control::stemWriteWavFile(path, buffer, rate, error);
+}
+
+//! Installs \a ops for the scope and restores the previous ones.
+struct OpsScope
+{
+	explicit OpsScope(const control::StemSetFileOps& ops) : previous(control::stemSetFileOpsForTest(ops)) {}
+	~OpsScope() { control::stemSetFileOpsForTest(previous); }
+	control::StemSetFileOps previous;
+};
+
+//! Runs a four-stem set write over an earlier generation (plus decoys) with operation \a failAt
+//! failing, and checks it was refused and left the earlier generation and the decoys whole.
+void failedWriteKeepsEverything(const control::StemSetFileOps& ops, int failAt)
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QByteArray previous("the stem from before");
+	writeFourOldAndDecoys(dir, previous);
+	g_calls = 0;
+	g_failAt = failAt;
+	QString error;
+	{
+		const OpsScope scope(ops);
+		QVERIFY(!control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error));
+	}
+	QVERIFY(!error.isEmpty());
+	QVERIFY2(!error.contains(QLatin1String("is kept as")), qPrintable(error));
+	verifyFourOld(dir, previous);
+}
+
 } // namespace
 
 class ControlStemWavTest : public QObject
@@ -77,6 +240,26 @@ private slots:
 	void aByteRatePastThirtyTwoBitsIsRefusedBeforeAnyWrite();
 	//! The largest rate whose byte rate still fits 32 bits is written, with that byte rate.
 	void theLargestRepresentableRateIsWritten();
+	//! A complete set is written as four files and nothing else.
+	void aStemSetWritesFourFilesAndNoStagingFile();
+	//! The fourth stem cannot be written (a directory holds its name): the three files of the
+	//! earlier generation are untouched, not replaced by the new ones.
+	void aFailedFourthStemLeavesTheEarlierGenerationWhole();
+	//! The third stem is missing: nothing is replaced.
+	void aMissingThirdStemLeavesTheEarlierGenerationWhole();
+	//! The third staged write fails: nothing was published, no staging file is left, and the
+	//! user's files named like staging and backup files are untouched.
+	void aFailedStagedWriteKeepsTheEarlierGenerationAndTheUsersFiles();
+	//! The backup rename of the third stem fails: its untouched original is not removed, and a
+	//! directory named like the first stem's backup survives.
+	void aFailedBackupRenameKeepsTheOriginalAndTheUsersFiles();
+	//! The publish rename of the third stem fails after its backup was made: the earlier
+	//! generation is restored whole.
+	void aFailedPublishRenameRestoresTheEarlierGeneration();
+	//! A newly occupied final path prevents restoration, so the backup is kept and reported.
+	void anOccupiedFinalPathKeepsAndReportsTheBackup();
+	//! A successful write replaces the four stems and leaves the user's look-alike files alone.
+	void aSuccessfulWriteLeavesFilesNamedLikeItsTemporariesAlone();
 };
 
 void ControlStemWavTest::aValidRateWritesTheReferenceHeader()
@@ -164,6 +347,113 @@ void ControlStemWavTest::theLargestRepresentableRateIsWritten()
 	const QByteArray bytes = file.readAll();
 	QCOMPARE(fieldAt(bytes, 24), quint32(rate));
 	QCOMPARE(fieldAt(bytes, 28), quint32(4294967288u));
+}
+
+void ControlStemWavTest::aStemSetWritesFourFilesAndNoStagingFile()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	QString error;
+	QVERIFY2(control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error), qPrintable(error));
+	QCOMPARE(QDir(dir.path()).entryList(kExportEntries, QDir::Name),
+		(QStringList{ "bass.wav", "drums.wav", "other.wav", "vocals.wav" }));
+	QCOMPARE(readAll(stemPath(dir, "vocals")).size(), qsizetype(44 + 2 * 8));
+}
+
+void ControlStemWavTest::aFailedFourthStemLeavesTheEarlierGenerationWhole()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QByteArray previous("the stem from before");
+	writeOldGeneration(dir, previous);
+	QVERIFY(QDir().mkdir(stemPath(dir, "vocals")));
+
+	QString error;
+	QVERIFY(!control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error));
+	QVERIFY(!error.isEmpty());
+	verifyOldGenerationKept(dir, previous, { "vocals.wav" });
+}
+
+void ControlStemWavTest::aMissingThirdStemLeavesTheEarlierGenerationWhole()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QByteArray previous("the stem from before");
+	writeOldGeneration(dir, previous);
+
+	StemSet set = fourStems(2);
+	set[static_cast<size_t>(Stem::Other)].reset();
+	QString error;
+	QVERIFY(!control::stemWriteStemSet(set, 44100, dir.path(), &error));
+	QVERIFY(!error.isEmpty());
+	verifyOldGenerationKept(dir, previous, {});
+}
+
+void ControlStemWavTest::aFailedStagedWriteKeepsTheEarlierGenerationAndTheUsersFiles()
+{
+	control::StemSetFileOps ops;
+	ops.write = &failingWrite;
+	failedWriteKeepsEverything(ops, 3);
+}
+
+void ControlStemWavTest::aFailedBackupRenameKeepsTheOriginalAndTheUsersFiles()
+{
+	control::StemSetFileOps ops;
+	ops.rename = &failingRename;
+	// Renames in order: backup 1, publish 1, backup 2, publish 2, backup 3 (this one fails).
+	failedWriteKeepsEverything(ops, 5);
+}
+
+void ControlStemWavTest::aFailedPublishRenameRestoresTheEarlierGeneration()
+{
+	control::StemSetFileOps ops;
+	ops.rename = &failingRename;
+	failedWriteKeepsEverything(ops, 6);
+}
+
+void ControlStemWavTest::anOccupiedFinalPathKeepsAndReportsTheBackup()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QByteArray previous("the stem from before");
+	writeFourOldAndDecoys(dir, previous);
+	g_calls = 0;
+	g_otherBackup.clear();
+	QString error;
+	{
+		control::StemSetFileOps ops;
+		ops.rename = &blockThirdPublishAndRestore;
+		const OpsScope scope(ops);
+		QVERIFY(!control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error));
+	}
+	QVERIFY(!g_otherBackup.isEmpty());
+	QVERIFY2(error.contains(g_otherBackup), qPrintable(error));
+	QCOMPARE(readAll(g_otherBackup), previous);
+	QCOMPARE(readAll(stemPath(dir, "other")), kBlockingFile);
+	for (const char* name : { "drums", "bass", "vocals" })
+	{
+		QCOMPARE(readAll(stemPath(dir, name)), previous);
+	}
+	verifyDecoys(dir);
+
+	const QFileInfo backup(g_otherBackup);
+	QVERIFY(backup.absolutePath() != dir.path());
+	QCOMPARE(backup.dir().entryList(kExportEntries), QStringList{backup.fileName()});
+}
+
+void ControlStemWavTest::aSuccessfulWriteLeavesFilesNamedLikeItsTemporariesAlone()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	writeFourOldAndDecoys(dir, "the stem from before");
+	QString error;
+	QVERIFY2(control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error), qPrintable(error));
+	for (const char* name : { "drums", "bass", "other", "vocals" })
+	{
+		QCOMPARE(readAll(stemPath(dir, name)).size(), qsizetype(44 + 2 * 8));
+	}
+	verifyDecoys(dir);
+	verifyOnlyStemsAndDecoys(dir);
 }
 
 QTEST_GUILESS_MAIN(ControlStemWavTest)

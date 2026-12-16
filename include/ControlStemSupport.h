@@ -208,6 +208,31 @@ LMMS_EXPORT bool stemWriteWavFile(const QString& path,
 	int sampleRate,
 	QString* error);
 
+/*! Writes the four stems of \a stems into \a directory as `<stem>.wav`. All WAVs
+ *  are staged in a private directory on the output filesystem before publication.
+ *  If publication fails, completed replacements are rolled back. The error names
+ *  any backups that could not be restored and are kept for recovery.
+ *  The output directory must already exist. Returns false on failure.
+ */
+LMMS_EXPORT bool stemWriteStemSet(const StemSet& stems,
+	int sampleRate,
+	const QString& directory,
+	QString* error);
+
+/*! A test seam for stemWriteStemSet(): the file operations it performs, so a test
+ *  can make the Nth rename or write fail the way a full disk would. A null member
+ *  means the real operation. Not for production use; the control handlers run on one
+ *  thread, so the seam is not synchronised.
+ */
+struct StemSetFileOps
+{
+	bool (*rename)(const QString& from, const QString& to) = nullptr;
+	bool (*write)(const QString& path, const SampleBuffer& buffer, int sampleRate, QString* error) = nullptr;
+};
+
+//! Installs \a ops (default-constructed = the real operations) and returns the previous ones.
+LMMS_EXPORT StemSetFileOps stemSetFileOpsForTest(const StemSetFileOps& ops);
+
 //! Lowercase hex SHA-256 of \a path; empty when it cannot be read. The result
 //! verb reports this per stem, so a caller can verify the file it got.
 LMMS_EXPORT QString stemSha256OfFile(const QString& path);
