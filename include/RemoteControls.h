@@ -65,6 +65,7 @@ public:
 	//! The first CC of the highest knob page (112..119), and the bound both the command's schema and
 	//! RemoteControls::connect use.
 	static constexpr int MaxFirstCc = LastOrdinaryCc - (Knobs - 1);
+	static_assert(MaxFirstCc + Knobs <= 120, "the last knob's CC must stay below the channel-mode range");
 
 	RemoteControls();
 	~RemoteControls() override;

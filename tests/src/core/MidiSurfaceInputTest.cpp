@@ -3,7 +3,8 @@
  *                            check: with no engine (early startup, teardown) it stays closed and reports
  *                            "not subscribed" instead of dereferencing a null engine. The remote-control
  *                            page on top of it (RemoteControls) also stays on MIDI's ordinary controller
- *                            numbers: cluster new-p18-89, CC 120-127 are the channel-mode messages.
+ *                            numbers: clusters new-p18-89 / new-p19-12-port, CC 120-127 are the
+ *                            channel-mode messages.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -257,20 +258,25 @@ private slots:
 		Engine::destroy();
 	}
 
-	//! Cluster new-p18-89: CC 120-127 are MIDI's channel-mode messages (All Sound Off, All Notes Off,
-	//! Omni off/on, mono/poly mode), not controls, so the eight remote knobs are ordinary controller
-	//! numbers 0-119 only and the last page starts at CC 112 (112..119). The command's schema, the
-	//! clamp a direct caller reaches, and the decoder agree on that one bound.
+	//! Clusters new-p18-89 / new-p19-12-port: CC 120-127 are MIDI's channel-mode messages (All Sound
+	//! Off, All Notes Off, Omni off/on, mono/poly mode), not controls, so the eight remote knobs are
+	//! ordinary controller numbers 0-119 only and the last page starts at CC 112 (112..119). The
+	//! command's schema, the clamp a direct caller reaches, and the decoder agree on that one bound.
+	//! The exhaustive 113..120 refusal, the low bound 0, the refused-reconnect and the direct
+	//! processInEvent/eventsIn() checks ported here are f80147e689's RemoteControlsTest assertions.
 	void remoteKnobsStayOffTheChannelModeControllers()
 	{
 		EngineForOneSlot engine;
 		RemoteControls::disconnect();
-		// 113..120 would put knobs on CC 120..127: refused as invalid arguments, connecting nothing.
-		for (const int channelMode : {113, 120, 127})
+		// Every first_cc from 113 to 120 puts at least one knob on CC 120..127: refused exhaustively
+		// as invalid arguments, connecting nothing (113 already puts the eighth knob on CC 120).
+		for (int firstCc = RemoteControls::MaxFirstCc + 1; firstCc <= 120; ++firstCc)
 		{
-			QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), channelMode}}).errorKind,
+			QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), firstCc}}).errorKind,
 				ControlErrorKind::InvalidArgs);
 		}
+		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 127}}).errorKind,
+			ControlErrorKind::InvalidArgs);
 		QVERIFY(RemoteControls::instance() == nullptr);
 		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), -1}}).errorKind,
 			ControlErrorKind::InvalidArgs);
@@ -280,6 +286,24 @@ private slots:
 		const ControlResult highest = run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 112}});
 		QVERIFY2(highest.ok, qPrintable(highest.errorMessage));
 		QCOMPARE(highest.result.value(QStringLiteral("first_cc")).toInt(), 112);
+		// A refused reconnect leaves the working knobs exactly as they were (f80147e689).
+		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 120}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		QCOMPARE(firstCcOf(RemoteControls::instance()), 112);
+		// Direct MIDI-thread seam (f80147e689): CC 120 (All Sound Off) is no knob and is not counted,
+		// CC 119 (the eighth knob's) still is. eventsIn() is incremented synchronously in
+		// processInEvent, so no drain/timer/wait is involved in these two checks.
+		{
+			RemoteControls* knobs = RemoteControls::instance();
+			const int before = knobs->eventsIn();
+			knobs->processInEvent(MidiEvent(MidiControlChange, 0, 120, 127));
+			QCOMPARE(knobs->eventsIn(), before);
+			knobs->processInEvent(MidiEvent(MidiControlChange, 0, 119, 127));
+			QCOMPARE(knobs->eventsIn(), before + 1);
+		}
+		// The low bound is accepted unchanged (f80147e689).
+		QVERIFY(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 0}}).ok);
+		QCOMPARE(firstCcOf(RemoteControls::instance()), 0);
 		QCOMPARE(run(QStringLiteral("remote.connect")).result.value(QStringLiteral("first_cc")).toInt(), 16);
 		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 20}})
 			.result.value(QStringLiteral("first_cc")).toInt(), 20);
