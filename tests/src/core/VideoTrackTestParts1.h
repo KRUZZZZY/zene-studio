@@ -41,6 +41,14 @@ void VideoTrackTest::timecodeIsHoursMinutesSecondsFrames() {
 	QCOMPARE(VideoReference::timecode(0.5, 0.0), QStringLiteral("00:00:00:12"));  // unknown rate: 25
 	QCOMPARE(VideoReference::timecode(59.999, 29.97), QStringLiteral("00:00:59:29"));
 }
+void VideoTrackTest::wildFrameRatesDoNotOverflowTimecode() {
+	// A rate no video can have reads as unknown (25), instead of overflowing the int conversions of the frame.
+	for (const double fps : {1e300, std::numeric_limits<double>::infinity()})
+	{
+		QCOMPARE(VideoReference::timecode(0.5, fps), QStringLiteral("00:00:00:12"));
+	}
+	QCOMPARE(VideoReference::timecode(0.5, 60.0), QStringLiteral("00:00:00:30"));  // a real rate is unchanged
+}
 void VideoTrackTest::invalidSavedDurationIsReprobed() {
 	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }
 	for (const QString& duration : {QStringLiteral("-1"), QStringLiteral("nan"), QStringLiteral("inf")})
@@ -57,6 +65,31 @@ void VideoTrackTest::invalidSavedDurationIsReprobed() {
 		QVERIFY2(qAbs(loaded.duration - 2.0) < 0.1, qPrintable(duration));
 		QVERIFY2(end > loaded.offset, qPrintable(duration));
 	}
+}
+void VideoTrackTest::invalidSavedFrameRateIsNotUsed() {
+	// fps is project metadata like duration: text no video can have becomes unknown (0), never stored.
+	for (const QString& fps : {QStringLiteral("1e300"), QStringLiteral("inf"), QStringLiteral("nan"), QStringLiteral("-5")})
+	{
+		QDomDocument document;
+		QDomElement element = document.createElement(QStringLiteral("video"));
+		element.setAttribute(QStringLiteral("path"), QStringLiteral("nowhere.mkv"));
+		element.setAttribute(QStringLiteral("duration"), QStringLiteral("2"));
+		element.setAttribute(QStringLiteral("fps"), fps);
+		VideoReference::instance().load(element);
+		const VideoAttachment loaded = VideoReference::instance().attachment();
+		VideoReference::instance().clear();
+		QVERIFY2(loaded.fps == 0.0, qPrintable(QStringLiteral("fps '%1' loaded as %2").arg(fps).arg(loaded.fps)));
+		QCOMPARE(VideoReference::timecode(0.5, loaded.fps), QStringLiteral("00:00:00:12"));
+	}
+	// a real rate loads exactly as before
+	QDomDocument document;
+	QDomElement element = document.createElement(QStringLiteral("video"));
+	element.setAttribute(QStringLiteral("path"), QStringLiteral("nowhere.mkv"));
+	element.setAttribute(QStringLiteral("duration"), QStringLiteral("2"));
+	element.setAttribute(QStringLiteral("fps"), QStringLiteral("29.97"));
+	VideoReference::instance().load(element);
+	QVERIFY(qAbs(VideoReference::instance().attachment().fps - 29.97) < 1e-9);
+	VideoReference::instance().clear();
 }
 void VideoTrackTest::negativeSubFrameTimecodeKeepsItsSign() {
 	// a time before the video's start that rounds to frame zero still shows the minus sign

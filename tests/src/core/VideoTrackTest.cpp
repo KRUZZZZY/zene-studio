@@ -351,7 +351,13 @@ private slots:
 
 	void timecodeIsHoursMinutesSecondsFrames();
 
+	//! cluster new-p9-506: ceil(fps) was converted to int, which is undefined for a rate outside int's range.
+	void wildFrameRatesDoNotOverflowTimecode();
+
 	void invalidSavedDurationIsReprobed();
+
+	//! cluster new-p9-506: the loader kept any fps text, so a project could carry a rate no video can have.
+	void invalidSavedFrameRateIsNotUsed();
 
 	void negativeSubFrameTimecodeKeepsItsSign();
 
