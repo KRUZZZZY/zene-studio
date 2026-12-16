@@ -59,6 +59,9 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-179-port.r5/log
 | 3 | `git diff --name-only 9fca05a254 -- src include plugins tests/upstream-modifications.txt tests/src/core` | 0 | empty output: no branch product diff (`verify-1.log`) |
 | 4 | `cmake --build build --target SampleEditorDialogTest -j4 > LOG/build-1.log 2>&1; echo EXIT=$?` | 0 | `[100%] Built target SampleEditorDialogTest` (`build-1.log`) |
 | 5 | `cd build/tests && ctest -R "^SampleEditorDialogTest$" --output-on-failure -V > LOG/test-1.log 2>&1; echo EXIT=$?` | 0 | 1/1 passed, `Totals: 32 passed, 0 failed, 0 skipped`; includes `PASS : SampleEditorDialogTest::hugeTypedTimesAreRejected()` and `PASS : SampleEditorDialogTest::clockShapesReadAsBefore()` (`test-1.log`) |
+| 6 | `git commit -m "chore(new-p15-179-port): restore base files and record ALREADY-FIXED verdict"` | 0 | commit `bc6f77b8f1` on `bugs/qwen-new-p15-179-port-port` |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOG/gate-feature-1.log 2>&1; echo EXIT=$?` | 0 | all 8 gate rows PASS, `RESULT: PASS` (`gate-feature-1.log`) |
+| 8 | `git diff --name-only 9fca05a254..HEAD -- src include plugins tests/upstream-modifications.txt tests/src/core; echo EXIT=$?` | 0 | empty output: committed branch has no product diff; only this report differs (`verify-2.log`) |
 
 Step 4b (reverse product patch) does not apply: this round has no product
 change to reverse. The focused test above was run on the restored base state.
