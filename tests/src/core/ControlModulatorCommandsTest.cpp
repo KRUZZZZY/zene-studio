@@ -75,6 +75,15 @@ QJsonObject targetArgs(const QString& modulator, const char* parameter, double d
 		{QStringLiteral("depth"), depth}};
 }
 
+//! @a args with one address field replaced by @a value: a chain or effect the
+//! fixture's rack does not have (cluster new-p23-50).
+QJsonObject addressWith(const QJsonObject& args, const char* key, int value)
+{
+	QJsonObject copy = args;
+	copy.insert(QString::fromLatin1(key), value);
+	return copy;
+}
+
 //! Cluster new-p16-41: @a args are refused as invalid - the shape a non-finite
 //! value must take, so that it is never stored and never reaches the runtime.
 bool refusedNaN(const QString& id, const QJsonObject& args)
@@ -743,6 +752,57 @@ private slots:
 		QVERIFY2(!unresolved.errorMessage.contains(QStringLiteral("'depth'")),
 			qPrintable(unresolved.errorMessage));
 		QCOMPARE(layer().modulator(0)->routeCount(), 0);
+	}
+
+	/*! Cluster new-p23-50: an address the live rack does not have - a negative
+	 *  chain or effect, or an index past the chain / past the chain's own
+	 *  effects - is REFUSED at bind time by the rack's index check
+	 *  (RackMacros.cpp's effectOfTarget, reached through the target resolver),
+	 *  so the layer never stores a route that could only fail later as
+	 *  "unresolved". Only the values are impossible: the keys are the same
+	 *  schema-checked integers a real address uses, so the refusals measure the
+	 *  range check and not a malformed argument.
+	 */
+	void targetSetRefusesAddressOutsideTheRack()
+	{
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Address")}}).ok);
+		EffectChain* const driven = rackUnderTest().chain(kDrivenChain);
+		QVERIFY(driven != nullptr);
+		const int chains = rackUnderTest().chainCount();
+		const int effects = static_cast<int>(driven->effects().size());
+		QCOMPARE(chains, 2);   // the channel's own chain plus the fixture's parallel one
+		QCOMPARE(effects, 1);  // the one RackParamEffect the fixture put in it
+
+		const QJsonObject valid = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25);
+		const struct { const char* key; int value; const char* why; } outside[] = {
+			{"chain", -1, "chain -1 is not a chain index"},
+			{"chain", chains, "has no chain"},
+			{"effect", -1, "effect -1 is not an effect index"},
+			{"effect", effects, "has no effect"},
+		};
+		for (const auto& bad : outside)
+		{
+			const ControlResult result = run(QStringLiteral("modulator.target_set"),
+				addressWith(valid, bad.key, bad.value));
+			const QString tried = QStringLiteral("%1 %2").arg(QString::fromLatin1(bad.key)).arg(bad.value);
+			QVERIFY2(result.errorKind == ControlErrorKind::InvalidArgs,
+				qPrintable(tried + ": " + result.errorMessage));
+			QVERIFY2(result.errorMessage.contains(QString::fromLatin1(bad.why)),
+				qPrintable(tried + ": " + result.errorMessage));
+			// Nothing was stored: no route and no published runtime entry, so
+			// the parameter is not driven by a route that cannot resolve.
+			QCOMPARE(layer().modulator(0)->routeCount(), 0);
+			QCOMPARE(runtime().entryCount, 0);
+		}
+
+		// The same arguments with an address the rack HAS are accepted, so the
+		// four refusals above are about the index and not about the fixture.
+		QVERIFY(run(QStringLiteral("modulator.target_set"), valid).ok);
+		QCOMPARE(layer().modulator(0)->routeCount(), 1);
+		QCOMPARE(layer().modulator(0)->routes[0].chain, kDrivenChain);
+		QCOMPARE(layer().modulator(0)->routes[0].effect, 0);
+		QCOMPARE(runtime().entryCount, 1);
 	}
 
 	//! Cluster 4802: replay the reported target_remove inverse against the same
