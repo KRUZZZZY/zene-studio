@@ -299,16 +299,24 @@ void registerDepthSet(ControlRegistry& registry)
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
 		if (index < 0) { return error; }
-		const Modulator* modulator = layer.modulator(index);
 		// toInt, not a cast: an index past int's range reads as -1 (refused), never as UB.
 		const int route = args.value(QStringLiteral("target")).toInt(-1);
-		if (route < 0 || route >= modulator->routeCount())
+		// Read the route's state now but keep no pointer into the layer: the
+		// edit below restores the targets' bases, and a slot on dataChanged()
+		// may edit the layer from there - moving, or dropping, the modulator.
+		int routeCount = 0;
+		float previous = 0.0f;
 		{
-			return ControlResult::failure(ControlErrorKind::NotFound,
-				QStringLiteral("modulator %1 has no target %2 (it has %3)")
-					.arg(modulatorId(index)).arg(route).arg(modulator->routeCount()));
+			const Modulator* const modulator = layer.modulator(index);
+			if (modulator != nullptr) { routeCount = modulator->routeCount(); }
+			if (modulator == nullptr || route < 0 || route >= routeCount)
+			{
+				return ControlResult::failure(ControlErrorKind::NotFound,
+					QStringLiteral("modulator %1 has no target %2 (it has %3)")
+						.arg(modulatorId(index)).arg(route).arg(routeCount));
+			}
+			previous = modulator->routes[static_cast<std::size_t>(route)].depth;
 		}
-		const float previous = modulator->routes[static_cast<std::size_t>(route)].depth;
 		const float depth = static_cast<float>(args.value(QStringLiteral("depth")).toDouble());
 		if (!(depth >= -1.0f) || !(depth <= 1.0f))
 		{
@@ -320,7 +328,7 @@ void registerDepthSet(ControlRegistry& registry)
 		{
 			QJsonObject result = layerResult(layer, index);
 			result.insert(QStringLiteral("target_index"), route);
-			result.insert(QStringLiteral("target_count"), modulator->routeCount());
+			result.insert(QStringLiteral("target_count"), routeCount);
 			return ControlResult::success(result);
 		}
 		editModulationLayer([&](ModulationLayer& target, ModulationRuntime&) {
@@ -330,7 +338,7 @@ void registerDepthSet(ControlRegistry& registry)
 
 		QJsonObject result = layerResult(songModulationLayer().layer(), index);
 		result.insert(QStringLiteral("target_index"), route);
-		const Modulator* current = songModulationLayer().layer().modulator(index);
+		const Modulator* const current = songModulationLayer().layer().modulator(index);
 		result.insert(QStringLiteral("target_count"), current != nullptr ? current->routeCount() : 0);
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(QJsonObject{{QStringLiteral("depth"), static_cast<double>(previous)}},
@@ -369,13 +377,20 @@ void registerPerSampleSet(ControlRegistry& registry)
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
 		if (index < 0) { return error; }
-		const Modulator* modulator = layer.modulator(index);
 		const int route = args.value(QStringLiteral("target")).toInt(-1);
-		if (route < 0 || route >= modulator->routeCount())
+		// As depth_set: only the index and the route's values survive the edit.
+		int routeCount = 0;
+		bool previous = false;
 		{
-			return ControlResult::failure(ControlErrorKind::NotFound,
-				QStringLiteral("modulator %1 has no target %2 (it has %3)")
-					.arg(modulatorId(index)).arg(route).arg(modulator->routeCount()));
+			const Modulator* const modulator = layer.modulator(index);
+			if (modulator != nullptr) { routeCount = modulator->routeCount(); }
+			if (modulator == nullptr || route < 0 || route >= routeCount)
+			{
+				return ControlResult::failure(ControlErrorKind::NotFound,
+					QStringLiteral("modulator %1 has no target %2 (it has %3)")
+						.arg(modulatorId(index)).arg(route).arg(routeCount));
+			}
+			previous = modulator->routes[static_cast<std::size_t>(route)].perSample;
 		}
 		if (!args.value(QStringLiteral("per_sample")).isBool())
 		{
@@ -383,7 +398,6 @@ void registerPerSampleSet(ControlRegistry& registry)
 				QStringLiteral("'per_sample' must be true or false"));
 		}
 		const bool perSample = args.value(QStringLiteral("per_sample")).toBool();
-		const bool previous = modulator->routes[static_cast<std::size_t>(route)].perSample;
 		QJsonObject result;
 		if (previous != perSample)
 		{
@@ -403,7 +417,8 @@ void registerPerSampleSet(ControlRegistry& registry)
 		const QJsonObject state = layerResult(songModulationLayer().layer(), index);
 		for (auto it = state.begin(); it != state.end(); ++it) { result.insert(it.key(), it.value()); }
 		result.insert(QStringLiteral("target_index"), route);
-		result.insert(QStringLiteral("target_count"), modulator->routeCount());
+		const Modulator* const current = songModulationLayer().layer().modulator(index);
+		result.insert(QStringLiteral("target_count"), current != nullptr ? current->routeCount() : 0);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -431,16 +446,22 @@ void registerTargetRemove(ControlRegistry& registry)
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
 		if (index < 0) { return error; }
-		const Modulator* modulator = layer.modulator(index);
 		// toInt, not a cast: an index past int's range reads as -1 (refused), never as UB.
 		const int route = args.value(QStringLiteral("target")).toInt(-1);
-		if (route < 0 || route >= modulator->routeCount())
+		// Capture the route BY VALUE; no pointer into the layer survives the edit.
+		int routeCount = 0;
+		ModulationRoute captured;
 		{
-			return ControlResult::failure(ControlErrorKind::NotFound,
-				QStringLiteral("modulator %1 has no target %2 (it has %3)")
-					.arg(modulatorId(index)).arg(route).arg(modulator->routeCount()));
+			const Modulator* const modulator = layer.modulator(index);
+			if (modulator != nullptr) { routeCount = modulator->routeCount(); }
+			if (modulator == nullptr || route < 0 || route >= routeCount)
+			{
+				return ControlResult::failure(ControlErrorKind::NotFound,
+					QStringLiteral("modulator %1 has no target %2 (it has %3)")
+						.arg(modulatorId(index)).arg(route).arg(routeCount));
+			}
+			captured = modulator->routes[static_cast<std::size_t>(route)];
 		}
-		const ModulationRoute captured = modulator->routes[static_cast<std::size_t>(route)];
 		const QJsonObject before = modulationLayerJson(layer);
 		editModulationLayer([&](ModulationLayer& target, ModulationRuntime&) {
 			target.removeRoute(index, route);
@@ -449,7 +470,7 @@ void registerTargetRemove(ControlRegistry& registry)
 
 		QJsonObject result = layerResult(songModulationLayer().layer(), index);
 		result.insert(QStringLiteral("removed"), modulationRouteJson(captured, route));
-		const Modulator* current = songModulationLayer().layer().modulator(index);
+		const Modulator* const current = songModulationLayer().layer().modulator(index);
 		result.insert(QStringLiteral("target_count"), current != nullptr ? current->routeCount() : 0);
 		QString inverseCommand = QStringLiteral("modulator.target_set");
 		QJsonObject inverseArgs{{QStringLiteral("modulator"), modulatorId(index)},

@@ -77,6 +77,14 @@ public:
 		}
 	}
 
+	//! Cluster 5210: remove the view whose clip sits at @a pattern (its bar), not the
+	//! @a pattern-th child. A swap renumbers clips without reordering their views,
+	//! so the positional overload would strip a different pattern's view.
+	void removeClipViewForPattern( int pattern );
+
+	//! The clip views still listed on this row, in list order (cluster 5210).
+	const QVector<ClipView*>& clipViews() const { return m_clipViews; }
+
 	bool canPasteSelection( TimePos clipPos, const QDropEvent *de );
 	//! 0.5.0 L04 (Q050-031): imports the first file \a mime carries as a clip at the lane x \a laneX (snapped). False when it holds no file or the import was refused.
 	bool dropFile( const QMimeData * mime, int laneX, Qt::KeyboardModifiers modifiers = Qt::NoModifier );

@@ -55,13 +55,52 @@ PatternTrackView::PatternTrackView(PatternTrack* pt, TrackContainerView* tcv) :
 
 
 
+namespace
+{
+
+// The pattern this view strips on teardown, or -1 to strip nothing. Only a
+// LIVE track resolves: while it lives the registry lookup follows swaps and
+// earlier deletions. Once the track is destroyed its clips are deleted by
+// ~PatternTrack (PatternStore::removePattern), each ClipView closes itself
+// from destroyedClip, and survivors shift down --- any by-number strip then
+// would hit a survivor that moved into the deleted bar. A dead track must
+// strip nothing. findPatternTrack compares pointers only, so it never
+// dereferences the (possibly freed) track object.
+int patternForTeardown(PatternTrack* track)
+{
+	if (track == nullptr)
+	{
+		return -1;
+	}
+	for (int n = 0; ; ++n)
+	{
+		PatternTrack* found = PatternTrack::findPatternTrack(n);
+		if (found == nullptr)
+		{
+			break;
+		}
+		if (found == track)
+		{
+			return n;
+		}
+	}
+	return -1;
+}
+
+} // namespace
+
 PatternTrackView::~PatternTrackView()
 {
-	// The map is a READ here too: `PatternTrack::s_infoMap[m_patternTrack]`
-	// would insert a zero for this track once its own destructor has erased its
-	// entry, and the entry outlives the track -- see
-	// docs/CONTROL-UNDO-CONNECTION-DROP.md.
-	getGUI()->patternEditor()->m_editor->removeViewsForPattern(PatternTrack::s_infoMap.value(m_patternTrack));
+	// cluster 5210: strip only while the track still lives. A destroyed
+	// track's clips already closed their own views during removePattern, and
+	// survivors shifted into its bar --- stripping by number here would remove
+	// a survivor (the pre-fix code read 0 from the erased entry and stripped
+	// pattern 0 in all cases).
+	const int pattern = patternForTeardown(m_patternTrack);
+	if (pattern >= 0 && getGUI() != nullptr && getGUI()->patternEditor() != nullptr)
+	{
+		getGUI()->patternEditor()->m_editor->removeViewsForPattern(pattern);
+	}
 }
 
 
@@ -69,8 +108,11 @@ PatternTrackView::~PatternTrackView()
 
 bool PatternTrackView::close()
 {
-	// see ~PatternTrackView: a read, never a lookup that can create an entry
-	getGUI()->patternEditor()->m_editor->removeViewsForPattern(PatternTrack::s_infoMap.value(m_patternTrack));
+	const int pattern = patternForTeardown(m_patternTrack);
+	if (pattern >= 0 && getGUI() != nullptr && getGUI()->patternEditor() != nullptr)
+	{
+		getGUI()->patternEditor()->m_editor->removeViewsForPattern(pattern);
+	}
 	return TrackView::close();
 }
 

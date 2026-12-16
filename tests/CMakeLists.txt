@@ -267,6 +267,11 @@ set(LMMS_TESTS
 	# refusals the agent-surface sweep needs, and the A16 undo proof - a tag's
 	# inverse is the paired COMMAND, so control.undo dispatches it.
 	src/core/ControlBrowserCommandsTest.cpp
+	# Cluster 997: undoing a browser tag/category edit whose audio file was
+	# deleted outside the app still restores the tag store (both directions,
+	# both undo steps, direct calls still refusing NotFound). A second binary
+	# because the file-length ratchet is not moved for a bug fix.
+	src/core/ControlBrowserTagUndoTest.cpp
 	# The chain-preset group (the 0.3.0 ladder's "plugin-chain presets", OWNER-31
 	# item 2): the six ids and their schemas, the six contract rows, the store's
 	# name rule and location, and the MEASURED effect of an apply - the second
@@ -287,6 +292,9 @@ set(LMMS_TESTS
 	# registry - including, where this build ships both executables, a real
 	# client process hosted, SIGKILLed, counted, restarted and finally refused.
 	src/core/OutOfProcessHostTest.cpp
+	# Cluster new-p9-50: oop.restart/oop.set_mode must re-resolve the device
+	# after the plugin's reload, never read the pre-reload snapshot.
+	src/core/OutOfProcessRestartStaleDeviceTest.cpp
 	# The same feature's other binary: the whole loop on a REAL client process
 	# (hosted through oop.set_mode, SIGKILLed, counted, restarted, refused at the
 	# crash-loop bound and drivable again after oop.reset_crashes). A second
@@ -428,6 +436,11 @@ src/core/ControlPathRulesTest.cpp
 	# record.arm_track writes a take outside the project journal: feed a real
 	# interleaved block, then prove control.undo refuses and names the retained file.
 	src/core/ControlRecordingRoutesTest.cpp
+	# cluster new-p23-19: record.route_source without 'source' must change the
+	# current tap (or refuse a field that tap cannot take), not report success
+	# while dropping 'channel'/'tap'/'side'. Its own file because
+	# ControlRecordingRoutesTest.cpp is at the file-length ratchet's ceiling.
+	src/core/RecordRouteSourceTest.cpp
 	# cluster new-p12-63-port: record.retro_capture_to_take's default path names
 	# its own take - two default takes, an explicit file, a refused write and
 	# exhaustion, all through the registry on a real engine. Its own file because
@@ -1341,6 +1354,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/WorkspaceAccessTest.cpp
 	# Qt reads the startup scale before QApplication; the selected config must win over its fallback file.
 	src/core/AppearanceStartupTest.cpp
+	# cluster 5054: at a 2x display the hard-coded widget sizes must stay in logical pixels.
+	src/gui/DpiHelperTest.cpp
 	# Q050-502: the Qt platform a Wayland desktop runs on (XWayland unless the user chose), and the editor refusal it leaves.
 	src/core/PluginWindowPlatformTest.cpp
 	# Cluster 502: a --control-socket start with no display goes core-only instead of constructing the GUI.
@@ -1704,7 +1719,9 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/AutomationClipDisconnectTest.cpp
 	# BUGS_FOUND 11.12: a removed VCA group's strip never paints its freed fader model.
 	src/gui/VcaStripLifetimeTest.cpp
-	# m0 blocker (trackview-uaf): a track or clip removed before its queued view is built gets no view.
+	# cluster 5210: deleting a pattern track removes exactly its own pattern views from the Pattern Editor.
+	src/gui/PatternTrackViewTeardownTest.cpp
+# m0 blocker (trackview-uaf): a track or clip removed before its queued view is built gets no view.
 	src/gui/TrackViewDeferredLifetimeTest.cpp
 	# m0 blocker (trackview-uaf follow-up): a rack's queued removal of a view that is already gone does nothing.
 	src/gui/RackDeferredLifetimeTest.cpp
@@ -2329,7 +2346,12 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	# the hosts that do not have them.
 	IF(NOT WIN32)
 		LIST(APPEND LMMS_TESTS
-			src/core/AbletonLinkWindowsInterfaceScanTest.cpp)
+			src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+			# The vendored IOCP recvfrom/recvmsg ops (new-p9-516): completion on
+			# the owner-null destruction path must not touch the caller's
+			# endpoint/flags. Host-compiled against win32-iocp-host/ like the
+			# scan test above.
+			src/core/AbletonLinkIocpRecvOpTest.cpp)
 	ENDIF()
 	# The vendored asio's buffer_registration under ASIO_HAS_IO_URING
 	# (new-p15-282): an empty registration must not unregister another
@@ -2461,6 +2483,10 @@ if(LMMS_HAVE_ALSA)
 	list(APPEND LMMS_TESTS src/core/MidiAlsaRawShutdownTest.cpp)
 	# Q050-488: the sequencer worker is joined before the project's ports are destroyed.
 	list(APPEND LMMS_TESTS src/core/MidiAlsaSeqShutdownTest.cpp)
+	# cluster new-p15-114: a queued event whose port is removed between the
+	# source-port lookup and snd_seq_event_output must not be submitted
+	# from the removed (or a reused) ALSA port id.
+	list(APPEND LMMS_TESTS src/core/MidiAlsaSeqPortReuseTest.cpp)
 endif()
 
 # cluster 5463: an open PortAudio input is published through AudioInputPath, so a record route can
@@ -2832,6 +2858,14 @@ list(APPEND LMMS_TESTS src/plugins/LadspaControlIntBoundsTest.cpp)
 # NAMES out of `ctest -N`, and only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/PluginBrowserMenuLifetimeTest.cpp)
 
+# cluster new-p9-543: the WASM status dialog keeps a raw controls pointer and a 500 ms timer
+# that reads it; destroying the controls first left the timer running against the freed object.
+# The shipping dialog source is compiled into the test, which supplies the controls' non-hosting
+# half itself (the module-hosting half needs the wasmtime C API this build may not have).
+# Registered LAST for the same reason as the tests above: the mechanical negative control
+# (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and only high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/WasmEffectControlDialogLifetimeTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)
@@ -3171,6 +3205,18 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "RnnoiseDenoiserEffectTest")
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
+	# cluster new-p9-543: the test compiles the shipping WASM control dialog; the controls'
+	# hosting half is supplied by the test (see the test's header), so no wasmtime is needed.
+	if(LMMS_TEST_NAME STREQUAL "WasmEffectControlDialogLifetimeTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect/WasmEffectControlDialog.cpp
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect/WasmEffectControlDialog.h
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect/WasmEffectControls.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/WasmEffect)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE LMMS_TESTING)
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
 	if(LMMS_TEST_NAME STREQUAL "VstSubPluginFeaturesTest")
 		target_sources(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/VstEffect/VstSubPluginFeatures.cpp)
@@ -3185,6 +3231,12 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "LadspaDescriptionTest")
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES
 			ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
+	if(LMMS_TEST_NAME STREQUAL "DpiHelperTest")
+		# cluster 5054: a 2x display without hardware; Qt folds QT_SCALE_FACTOR into the
+		# screen device pixel ratio every widget geometry call is measured against.
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=2")
 	endif()
 	# BUGS_FOUND 11.23: on the hosted msvc-x64 runner the 300+ test executables' linker PDBs filled the
 	# build drive (run 36802800273: LNK1201 writing SessionSceneFollowTest.pdb). Tests link without a
@@ -5258,6 +5310,7 @@ set_tests_properties(AutomationModeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(AutomationEditorEditingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AutomationClipDisconnectTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VcaStripLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PatternTrackViewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackViewDeferredLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RackDeferredLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectEditorTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -7950,6 +8003,21 @@ target_link_libraries(CarlaKnobCleanupTest PRIVATE
 	${QT_QTTEST_LIBRARY})
 target_compile_features(CarlaKnobCleanupTest PRIVATE cxx_std_20)
 
+# cluster new-p14-390-port: CCONST in include/aeffectx.h must pack each byte unsigned, so a high-bit
+# or negative byte does not sign-extend into the bytes above it. Header-only helper, so no product
+# library is needed; the VOLATILE runtime cases keep the old signed shifts observable.
+add_executable(CConstTest src/plugins/CConstTest.cpp)
+add_test(NAME CConstTest COMMAND CConstTest)
+set_tests_properties(CConstTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 120)
+target_include_directories(CConstTest PRIVATE
+	${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(CConstTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY})
+target_compile_features(CConstTest PRIVATE cxx_std_20)
+
 # The raw ReverbSC support loop is a separate C source, so compile that exact
 # implementation into its focused streaming regression test.
 add_executable(ReverbSCRawProcessingTest
@@ -8603,6 +8671,20 @@ IF(WIN32 AND PYTHON3_EXECUTABLE)
 		SKIP_RETURN_CODE 77
 	)
 ENDIF()
+
+# Cluster 4089 (BUG 12): closeWin32() cleared m_pipeName before joining the accept
+# thread that read it - an unsynchronized QString data race when close followed
+# listen immediately. The named-pipe transport is Windows-only (compiles to
+# nothing on POSIX), so the invariants that remove the race - the acceptor works
+# on a by-value copy of the pipe name, and the member is cleared only after the
+# join - are pinned from the sources by a check that runs wherever a python3 is.
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME ControlWin32PipeRaceCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-win32-pipe-race-check.py
+			${CMAKE_SOURCE_DIR})
+	set_tests_properties(ControlWin32PipeRaceCheck PROPERTIES TIMEOUT 300)
+endif()
 
 # The golden-audio programme's MEASURING INSTRUMENT, controlled on inputs whose answer is
 # known (2026-09-15, lane 030/golden-audio, board task #679). tests/golden_audio_selftest.py
@@ -10508,6 +10590,11 @@ set_tests_properties(ControlVerbInverseTest PROPERTIES
 # undo refusal; it needs a Qt platform even though it opens no window.
 set_tests_properties(ControlRecordingRoutesTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p23-19: the route_source partial-update test drives the registry
+# on a real Engine and its undo stack; it needs a Qt platform even though it
+# opens no window.
+set_tests_properties(RecordRouteSourceTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The sample.* first slice (#706) bakes real SampleClip buffers on a real
 # Engine and undoes them through control.undo, which wants a real Qt platform
 # plugin even though nothing opens a window.
@@ -10602,6 +10689,10 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		target_link_libraries(AbletonLinkWindowsInterfaceScanTest PRIVATE ableton_link)
 		target_include_directories(AbletonLinkWindowsInterfaceScanTest PRIVATE
 			"${CMAKE_CURRENT_SOURCE_DIR}/src/core/win32-iphlpapi-host")
+		# The IOCP ops are asio headers: the test needs ableton_link's include
+		# directories and ASIO_STANDALONE definitions (its window stub is
+		# included by relative path from the test source).
+		target_link_libraries(AbletonLinkIocpRecvOpTest PRIVATE ableton_link)
 	ENDIF()
 	# buffer_registration under ASIO_HAS_IO_URING (new-p15-282): this one
 	# target compiles the io_uring path (the product build never defines

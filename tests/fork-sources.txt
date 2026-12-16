@@ -101,6 +101,10 @@
 # before it locked kept its old timestamps, so a resumed device measured across the pause and needed an
 # extra quarter note to lock. Its own binary because MidiClockTest.cpp, which covers the same tracker's
 # rate arithmetic, is at the file-length ratchet (500 of 500 code lines). No other entry changed.
+# 2026-12-11 (cluster new-p15-114): tests/src/core/MidiAlsaSeqPortReuseTest.cpp is fork-NEW - the regression
+# for a queued ALSA output event whose port is removed between the source-port lookup and
+# snd_seq_event_output being submitted from a freed or reused ALSA port id. The recipe below derives it
+# with no pathspec change; the entry is emitted in the sorted source list and no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -865,6 +869,7 @@ tests/src/core/LinkAudioStreamTestParts2.h
 tests/src/core/LinkAudioStreamTestParts3.h
 # cluster 5701: meter.measure_file refuses a short file read.
 tests/src/core/MeterMeasureFileShortReadTest.cpp
+tests/src/core/MidiAlsaSeqPortReuseTest.cpp
 tests/src/core/NotePlaybackTestParts1.h
 tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/ProjectContainerSaveTestParts1.h
@@ -2864,6 +2869,11 @@ tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
 # cluster new-p16-270 (2026-11): the vendored asio's synchronous asio::write and asio::write_at
 # loops stop when a peer reports zero bytes with no error, as their asynchronous twins already do.
 tests/src/core/AbletonLinkZeroProgressWriteTest.cpp
+tests/src/core/AbletonLinkIocpRecvOpTest.cpp
+tests/src/core/AbletonLinkSessionTest.cpp
+tests/src/core/AbletonLinkWorkDispatcherTest.cpp
+tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
+tests/src/core/win32-iocp-host/iocp_windows_stub.hpp
 tests/src/core/win32-iphlpapi-host/iphlpapi.h
 tests/src/core/win32-iphlpapi-host/winsock2.h
 tests/src/core/win32-iphlpapi-host/ws2tcpip.h
@@ -2945,6 +2955,7 @@ tests/src/core/ControlBounceSupportTest.cpp
 tests/src/core/ControlBounceRenderTest.cpp
 tests/src/core/ControlBrowserCommandsTest.cpp
 tests/src/core/ControlRenderFrameCountTest.cpp
+tests/src/core/ControlBrowserTagUndoTest.cpp
 tests/src/core/ControlCrashAcknowledgeTest.cpp
 
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-absent-socket.py tests/control-export-settings.py tests/control-freeze-commands-transcript.py tests/control-headless-no-audio-device.py tests/freeze_bounce_evidence.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_instance_diagnosis.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/render-software-tag.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-track-folder.py tests/control-retro-capture.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-session-api-proof.py ; \
@@ -3160,6 +3171,7 @@ tests/src/core/NoteToolsValidationTest.cpp
 tests/src/core/OutOfProcessHostClientLoopTest.cpp
 tests/src/core/OutOfProcessHostSupport.h
 tests/src/core/OutOfProcessHostTest.cpp
+tests/src/core/OutOfProcessRestartStaleDeviceTest.cpp
 tests/src/core/PartialLoadTest.cpp
 tests/src/core/PatcherWiringPersistenceTest.cpp
 tests/src/core/PhaseScopeTapTest.cpp
@@ -3204,6 +3216,7 @@ tests/src/core/RangeEditsTest.cpp
 tests/src/core/RealtimeMemoryTest.cpp
 tests/src/core/RealtimeSnapshotTest.cpp
 tests/src/core/ReceiverEffectTest.cpp
+tests/src/core/RecordRouteSourceTest.cpp
 tests/src/core/RecordToolsNoEngineTest.cpp
 tests/src/core/RecordToolsTest.cpp
 tests/src/core/RecordingPassTest.cpp
@@ -3424,6 +3437,8 @@ tests/src/gui/CommandPaletteFocusTest.cpp
 tests/src/gui/TaskIndicatorTest.cpp
 # 2026-10-20 (cluster Q050-141): the touch-first layout's rendered targets and touch selection.
 tests/src/gui/TouchLayoutTest.cpp
+# cluster 5054: widget geometry stays in logical pixels at a scaled display.
+tests/src/gui/DpiHelperTest.cpp
 tests/src/gui/EqCurveTest.cpp
 tests/src/plugins/EqFilterTest.cpp
 tests/src/core/PluginAudioPortsTest.cpp
@@ -3561,6 +3576,7 @@ tests/src/gui/MixerStripFeaturesTest.cpp
 tests/src/gui/ChannelDelayFormLifetimeTest.cpp
 tests/src/gui/InputChannelMetersTest.cpp
 tests/src/gui/PinConnectorTest.cpp
+tests/src/gui/PatternTrackViewTeardownTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
 tests/src/gui/RackDeferredLifetimeTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
@@ -3592,6 +3608,8 @@ tests/src/gui/NoteMelodyTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
 tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/plugins/CarlaMidiHandoffOrderTest.cpp
+tests/src/plugins/CConstTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-390-port.md
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
 tests/src/plugins/CarlaRenderBuffersTest.cpp
@@ -4737,3 +4755,9 @@ docs/qwen-fixes-2026-10/cluster-new-p12-252.md
 # cluster ci-65b196d0fc091d87: GCC 11 rejects [[maybe_unused]] on the MidiHandoffQueue data member (hosted -Werror=attributes).
 tests/midi-handoff-maybe-unused-member-check.py
 docs/qwen-fixes-2026-10/cluster-ci-65b196d0fc091d87.md
+# cluster 4089: the Win32 acceptor raced closeWin32()'s clear of m_pipeName; the
+# acceptor now owns a by-value copy and close clears only after the join.
+tests/control-win32-pipe-race-check.py
+docs/qwen-fixes-2026-10/cluster-4089.md
+# cluster new-p17-219-port: a closed or unavailable capture retains no stale rate, format or bus pair - this report.
+docs/qwen-fixes-2026-10/cluster-new-p17-219-port.md

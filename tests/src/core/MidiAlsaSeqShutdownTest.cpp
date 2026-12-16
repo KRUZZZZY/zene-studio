@@ -20,6 +20,7 @@
 #include <poll.h>
 #include <sys/syscall.h>
 #include <thread>
+#include <type_traits>
 #include <unistd.h>
 
 #include <QSemaphore>
@@ -29,7 +30,9 @@
 #include "ConfigManager.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
+#define private public
 #include "MidiAlsaSeq.h"
+#undef private
 #include "MidiEvent.h"
 #include "MidiEventProcessor.h"
 #include "MidiPort.h"
@@ -322,6 +325,14 @@ private slots:
 			if (fd >= 0) { ::close(fd); }
 			fd = -1;
 		}
+	}
+
+	//! The worker reads m_quit while the destroying/stopping thread writes it, so the
+	//! flag must be atomic: a plain bool is a data race, volatile or not (cluster
+	//! new-p9-261). Deterministic: a type check, no timing or thread overlap needed.
+	void quitFlagIsAtomic()
+	{
+		QVERIFY((std::is_same_v<decltype(lmms::MidiAlsaSeq::m_quit), std::atomic_bool>));
 	}
 
 	//! A worker blocked waiting for input stops within the bound, repeatedly, and twice over.

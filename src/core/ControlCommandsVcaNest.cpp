@@ -108,8 +108,6 @@ ControlResult change(VcaGroup* group, const GroupLinks& next, const QString& com
 		Engine::getSong()->setModified();
 	}
 	QJsonObject result = groupState(group);
-	result.insert(QStringLiteral("parent"), parentIdOf(next));
-	result.insert(QStringLiteral("links"), linksJson(next));
 	if (changed)
 	{
 		QJsonObject previous{{QStringLiteral("group"), vcaGroupId(id)}, {QStringLiteral("parent"), parentIdOf(before)},

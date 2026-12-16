@@ -2881,6 +2881,7 @@ tests/src/core/AbletonLinkEsp32RunnerTest.cpp
 tests/src/core/AbletonLinkFdSetAdapterTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkIoUringCancellationTest.cpp
+tests/src/core/AbletonLinkIocpRecvOpTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
@@ -3008,6 +3009,7 @@ tests/src/core/ControlAutomationScriptTestParts2.h
 tests/src/core/ControlBounceRenderTest.cpp
 tests/src/core/ControlBounceSupportTest.cpp
 tests/src/core/ControlBrowserCommandsTest.cpp
+tests/src/core/ControlBrowserTagUndoTest.cpp
 tests/src/core/ControlChainPresetTest.cpp
 tests/src/core/ControlChordCommandsTest.cpp
 tests/src/core/ControlChordWriteTest.cpp
@@ -3216,6 +3218,7 @@ tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MeterMeasureFileShortReadTest.cpp
 tests/src/core/MeterTapTest.cpp
 tests/src/core/MidiAlsaRawShutdownTest.cpp
+tests/src/core/MidiAlsaSeqPortReuseTest.cpp
 tests/src/core/MidiAlsaSeqShutdownTest.cpp
 tests/src/core/MidiBindingUndoTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
@@ -3313,6 +3316,7 @@ tests/src/core/OnnxRuntimeStemSeparatorTest.cpp
 tests/src/core/OutOfProcessHostClientLoopTest.cpp
 tests/src/core/OutOfProcessHostSupport.h
 tests/src/core/OutOfProcessHostTest.cpp
+tests/src/core/OutOfProcessRestartStaleDeviceTest.cpp
 tests/src/core/ParameterControlsTest.cpp
 tests/src/core/PartialLoadTest.cpp
 tests/src/core/PatcherCommandsTest.cpp
@@ -3379,6 +3383,7 @@ tests/src/core/RealtimeSnapshotTest.cpp
 tests/src/core/ReceiverEffectTest.cpp
 tests/src/core/RecordClipTest.cpp
 tests/src/core/RecordRingBufferTest.cpp
+tests/src/core/RecordRouteSourceTest.cpp
 tests/src/core/RecordToolsNoEngineTest.cpp
 tests/src/core/RecordToolsTest.cpp
 tests/src/core/RecordToolsTestParts1.h
@@ -3577,6 +3582,7 @@ tests/src/core/WorkerAltStackTest.cpp
 tests/src/core/WriteRefusalGateTest.cpp
 tests/src/core/esp32-freertos-host/freertos/FreeRTOS.h
 tests/src/core/esp32-freertos-host/freertos/task.h
+tests/src/core/win32-iocp-host/iocp_windows_stub.hpp
 tests/src/core/win32-iphlpapi-host/iphlpapi.h
 tests/src/core/win32-iphlpapi-host/winsock2.h
 tests/src/core/win32-iphlpapi-host/ws2tcpip.h
@@ -3653,6 +3659,7 @@ tests/src/gui/DelayControlsDialog.h
 tests/src/gui/DesignTokensTest.cpp
 tests/src/gui/DevicePanelTest.cpp
 tests/src/gui/DocumentTypeMenuLabelsTest.cpp
+tests/src/gui/DpiHelperTest.cpp
 tests/src/gui/DrumRackPanelTest.cpp
 tests/src/gui/EffectDeviceMenuTest.cpp
 tests/src/gui/EffectEditorTeardownTest.cpp
@@ -3754,6 +3761,7 @@ tests/src/gui/OnlineHelpNoticeTest.cpp
 tests/src/gui/OscServerMenuTest.cpp
 tests/src/gui/PanelShortcutsTest.cpp
 tests/src/gui/PatcherCanvasTest.cpp
+tests/src/gui/PatternTrackViewTeardownTest.cpp
 tests/src/gui/PerformViewTest.cpp
 tests/src/gui/PianoRollBenchmarkTest.cpp
 tests/src/gui/PianoRollRecordTest.cpp
@@ -3846,6 +3854,7 @@ tests/src/gui/VisibilitySetMenuTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTestSupport.h
 tests/src/gui/Warp/SampleClipWarpRefusalTest.cpp
+tests/src/gui/WasmEffectControlDialogLifetimeTest.cpp
 tests/src/gui/WaveformWidthGuiTest.cpp
 tests/src/gui/WcagContrastTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
@@ -3860,6 +3869,7 @@ tests/src/plugins/BassBoosterSampleRateHandoffTest.cpp
 tests/src/plugins/BitInvaderAllocationTest.cpp
 tests/src/plugins/BitInvaderLoadSettingsTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
+tests/src/plugins/CConstTest.cpp
 tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/plugins/CarlaMidiHandoffOrderTest.cpp
 tests/src/plugins/CarlaMidiHandoffTest.cpp

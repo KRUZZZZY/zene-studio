@@ -135,6 +135,14 @@ inline VcaGroup* resolveGroup(const QJsonObject& args, ControlResult* error)
  *  (a delete does not rewrite a group's membership - see include/VcaGroup.h),
  *  and an agent that cannot see the difference between "not a member" and
  *  "a member whose track is gone" cannot repair either.
+ *
+ *  The nesting and the link choices are part of the state too: `parent` is the
+ *  group this one sits inside as a `vca-<n>` id (an empty string when it has
+ *  none), `links` is the chosen gain/mute/solo switches as one object, and
+ *  `suspended` is the switch that turns every link off while keeping the
+ *  choice. `vca.set_parent` and `vca.set_links` mutate exactly those, so a
+ *  read that omitted them would leave a caller unable to discover the
+ *  configuration it just set (cluster 4922).
  */
 inline QJsonObject groupState(VcaGroup* group)
 {
@@ -146,6 +154,15 @@ inline QJsonObject groupState(VcaGroup* group)
 	out.insert(QStringLiteral("muted"), group->muteModel()->value());
 	out.insert(QStringLiteral("soloed"), group->soloModel()->value());
 	out.insert(QStringLiteral("phase_locked"), group->isPhaseLocked());
+	out.insert(QStringLiteral("parent"),
+		group->parentId() != VcaGroup::NoParent ? vcaGroupId(group->parentId()) : QString());
+	out.insert(QStringLiteral("links"), QJsonObject{
+		{QStringLiteral("gain"), group->linksGain()},
+		{QStringLiteral("mute"), group->linksMute()},
+		{QStringLiteral("solo"), group->linksSolo()},
+		{QStringLiteral("suspended"), group->isSuspended()},
+	});
+	out.insert(QStringLiteral("suspended"), group->isSuspended());
 
 	QJsonArray members;
 	QJsonArray memberNames;
@@ -461,7 +478,7 @@ inline MixerChannel* memberChannel(const QJsonObject& args, VcaGroup* group, Con
 }
 
 //! The result schema of every command that replies with groupState() plus a
-//! few keys of its own: the group's fifteen fields (vca.create's reply shape)
+//! few keys of its own: the group's fields (vca.create's reply shape)
 //! and @a extras. Declared once so a command cannot publish a subset of the
 //! reply it actually sends (040/survey-fixes: eight vca.* commands did).
 inline QJsonObject groupStateSchema(QJsonObject extras = {})
@@ -475,6 +492,9 @@ inline QJsonObject groupStateSchema(QJsonObject extras = {})
 		{QStringLiteral("muted"), control::booleanProperty()},
 		{QStringLiteral("soloed"), control::booleanProperty()},
 		{QStringLiteral("phase_locked"), control::booleanProperty()},
+		{QStringLiteral("parent"), control::stringProperty()},
+		{QStringLiteral("links"), control::objectProperty()},
+		{QStringLiteral("suspended"), control::booleanProperty()},
 		{QStringLiteral("members"), control::arrayProperty()},
 		{QStringLiteral("member_names"), control::arrayProperty()},
 		{QStringLiteral("member_count"), control::integerProperty()},

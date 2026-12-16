@@ -545,10 +545,20 @@ void Note::quantizeLength( const int qGrid )
 	{
 		return;
 	}
-	setLength( quantized( length(), qGrid ) );
-	if( length() == 0 )
+	// new-p12-153: keep the pre-quantise timing (first-wins, like
+	// NoteTransform's quantise paths) so restoreTiming() can put it back -
+	// but only when the length actually moves, or an on-grid note would be
+	// marked quantised and start saving qpos/qlen. The final value is the
+	// snapped length, or one grid when that snapped to zero.
+	TimePos snapped = quantized( length(), qGrid );
+	if( snapped == 0 )
 	{
-		setLength( qGrid );
+		snapped = TimePos( qGrid );
+	}
+	if( snapped != length() )
+	{
+		rememberTiming();
+		setLength( snapped );
 	}
 }
 
@@ -561,7 +571,14 @@ void Note::quantizePos( const int qGrid )
 	{
 		return;
 	}
-	setPos( quantized( pos(), qGrid ) );
+	// new-p12-153: same first-wins remember as quantizeLength, only when
+	// the position actually moves.
+	const TimePos snapped = quantized( pos(), qGrid );
+	if( snapped != pos() )
+	{
+		rememberTiming();
+		setPos( snapped );
+	}
 }
 
 

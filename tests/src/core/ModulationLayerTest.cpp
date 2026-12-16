@@ -49,6 +49,7 @@
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "EnvelopeAndLfoParameters.h"
+#include "TempoMap.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "ModulationLayer.h"
@@ -60,6 +61,44 @@ using namespace modtest;
 
 namespace
 {
+
+//! Restores a transport/tempo-map case to the no-map state it must leave the
+//! shared fixture in, whatever the case itself did. The modulation layer is
+//! reset by init(), but the tempo map and the frames-per-tick scalar are not.
+struct ModulationSongRestore
+{
+	Song* song;
+	int tempo;
+	~ModulationSongRestore()
+	{
+		song->stop();
+		song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+		song->setPlayPos(0, Song::PlayMode::Song);
+		song->setTempo(tempo);
+		Engine::updateFramesPerTick();
+	}
+};
+
+//! One modulator at 1 Hz driving Gain by depth 0.25, with gain's base set
+//! explicitly: init() resets the layer, not the parameter's value, and the
+//! runtime captures the base when the route is bound.
+bool bindTempoMapPhaseRoute(FloatModel** gain)
+{
+	*gain = gainModel();
+	if (*gain == nullptr) { return false; }
+	(*gain)->setValue(50.0f, false);
+	Song* const song = Engine::getSong();
+	return song->modulationLayer().edit([](ModulationLayer& layer, ModulationRuntime& runtime) {
+		layer.clear();
+		runtime = ModulationRuntime{};
+		const int modulator = layer.addModulator(QStringLiteral("Phase"),
+			sineAt(1.0f, 0.0f, false));
+		if (modulator != 0) { return false; }
+		if (layer.addRoute(modulator, routeOf("Gain", 0.25f)) != 0) { return false; }
+		rebuildModulationRuntimeRestoring(layer, &runtime);
+		return true;
+	});
+}
 
 //! The project block a track route loads from (cluster new-p23-178): one named
 //! route whose 'track' is \a track, everything else well formed.
@@ -251,6 +290,61 @@ private slots:
 		runtime.entries[0].modulator = 7;
 		applyModulationBlock(runtime, 0.25);
 		QCOMPARE(valueOf(gain), 42.0f);
+	}
+
+	//! Cluster 4481-port: past a mid-song tempo change the modulator's seconds
+	//! must be the tempo map's INTEGRATED seconds at the play head, not the
+	//! whole tick count times the rate now in force. Global 240 BPM, map
+	//! 60 BPM from tick 24, play head at tick 36: integrated time is
+	//! 24*(1.25/240) + 12*(1.25/60) = 0.375 s, sine(0.375) = +sqrt(2)/2 at
+	//! 1 Hz, so gain 50 + 0.25*100*sqrt(2)/2 = 67.677... The legacy
+	//! whole-span product (36 ticks at 60 BPM) is 0.75 s, sine = -1, gain 25.
+	void modulationPhaseFollowsTheTempoMapAfterATempoChange()
+	{
+		Song* const song = Engine::getSong();
+		ModulationSongRestore restore{song, static_cast<int>(song->getTempo())};
+		FloatModel* gain = nullptr;
+		QVERIFY(bindTempoMapPhaseRoute(&gain));
+		song->setTempo(240);
+		QVERIFY(song->tempoMap().edit([](TempoMap& map) {
+			map.clear();
+			TempoMapEvent event;
+			event.tick = 24;
+			event.hasTempo = true;
+			event.tempo = 60;
+			return map.addEvent(event) && (map.setActive(true), true);
+		}));
+		song->setPlayPos(36, Song::PlayMode::Song);
+		song->playSong();
+		song->processNextBuffer();
+		// Read before stop(): stopping hands every route back to its base.
+		const float written = valueOf(gain);
+		QCOMPARE(Engine::framesPerTick(),
+			Engine::audioEngine()->outputSampleRate() * 60.0f * 4 / DefaultTicksPerBar / 60);
+		song->stop();
+		QCOMPARE(written, 67.67767f);
+	}
+
+	//! The other side of cluster 4481-port: with no tempo map in force the
+	//! modulator keeps the engine's legacy whole-span product exactly, so an
+	//! unmapped project is bit-identical. Global 60 BPM (the mapped rate
+	//! above, so the frames-per-tick scalar is the same) and tick 36 is
+	//! 0.75 s, sine = -1, gain 25.
+	void modulationPhaseWithoutATempoMapKeepsTheLegacyProduct()
+	{
+		Song* const song = Engine::getSong();
+		ModulationSongRestore restore{song, static_cast<int>(song->getTempo())};
+		FloatModel* gain = nullptr;
+		QVERIFY(bindTempoMapPhaseRoute(&gain));
+		song->setTempo(60);
+		QVERIFY(song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; }));
+		song->setPlayPos(36, Song::PlayMode::Song);
+		song->playSong();
+		song->processNextBuffer();
+		// Read before stop(): stopping hands every route back to its base.
+		const float written = valueOf(gain);
+		song->stop();
+		QCOMPARE(written, 25.0f);
 	}
 
 	//! Workspace rule 4, measured: the block path allocates nothing.

@@ -552,6 +552,72 @@ void sendLocalMts(MTSClient* client, const std::vector<unsigned char>& message)
 	MTS_ParseMIDIDataU(client, message.data(), static_cast<int>(message.size()));
 }
 
+//! Encode one two-byte scale-octave detune (14-bit value 0..16383, centred at 8192).
+int twoByteDetuneValue(double detuneSemitones)
+{
+	int value = 8192;
+	if (detuneSemitones >= 0.0)
+	{
+		value = 8192 + static_cast<int>(detuneSemitones * 8191.0 + 0.5);
+	}
+	else
+	{
+		value = 8192 + static_cast<int>(detuneSemitones * 8192.0 - 0.5);
+	}
+	return std::clamp(value, 0, 16383);
+}
+
+std::pair<unsigned char, unsigned char> twoByteDetuneBytes(double detuneSemitones)
+{
+	const int value = twoByteDetuneValue(detuneSemitones);
+	return {static_cast<unsigned char>((value >> 7) & 0x7F),
+		static_cast<unsigned char>(value & 0x7F)};
+}
+
+//! The detune libMTSClient.cpp recovers from the encoded 14-bit value.
+double decodedTwoByteDetune(double detuneSemitones)
+{
+	const int value = twoByteDetuneValue(detuneSemitones);
+	return (static_cast<double>(value) - 8192.0) / (value > 8192 ? 8191.0 : 8192.0);
+}
+
+//! A format 6 (two-byte scale/octave) SysEx dump: 12 detunes, one per pitch class.
+std::vector<unsigned char> localMtsScaleOctaveTwoByteDump(const std::vector<double>& detunes)
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x06, 0x00, 0x00};
+	const QByteArray name = QByteArrayLiteral("Cluster 2287");
+	for (int character = 0; character < 16; ++character)
+	{
+		message.push_back(static_cast<unsigned char>(character < name.size()
+			? name.at(character) : 0));
+	}
+	for (const double detune : detunes)
+	{
+		const auto bytes = twoByteDetuneBytes(detune);
+		message.push_back(bytes.first);
+		message.push_back(bytes.second);
+	}
+	message.push_back(0x00); // checksum
+	message.push_back(0xF7);
+	return message;
+}
+
+//! A format 9 (two-byte scale/octave, extended) SysEx dump with no checksum byte:
+//! the parser goes straight from the three channel-bitmap bytes to tuning data
+//! (no bank/programme/name fields for the extended formats).
+std::vector<unsigned char> localMtsScaleOctaveTwoByteExtDump(const std::vector<double>& detunes)
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x09, 0x7F, 0x7F, 0x7F};
+	for (const double detune : detunes)
+	{
+		const auto bytes = twoByteDetuneBytes(detune);
+		message.push_back(bytes.first);
+		message.push_back(bytes.second);
+	}
+	message.push_back(0xF7);
+	return message;
+}
+
 //! The frequency of a MIDI note under 12-TET, which is what the client's local
 //! table holds until an MTS message moves it.
 double twelveTetFrequency(int note)
@@ -2106,6 +2172,58 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		seedLocalMtsScale(client.get());
 		QCOMPARE(QByteArray(MTS_GetScaleName(client.get())), name);
 		QCOMPARE(MTS_NoteToFrequency(client.get(), 60, 0), frequency);
+	}
+
+	//! Cluster 2287-port: the two-byte scale/octave parser accumulates
+	//! sysex_value across all 12 detune pairs without clearing it, so pairs
+	//! after the first read garbage (and signed-overflow UB). Each pair must
+	//! decode independently, in both format 6 and format 9.
+	void localMtsTwoByteScaleOctaveDoesNotAccumulateAcrossNotes()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+
+		std::vector<double> detunes(12, 0.0);
+		detunes[0] = 0.0;
+		detunes[1] = 0.5;
+		detunes[2] = -0.5;
+		detunes[3] = 0.25;
+		detunes[11] = -1.0;
+
+		sendLocalMts(client.get(), localMtsScaleOctaveTwoByteDump(detunes));
+
+		for (int pitchClass = 0; pitchClass < 12; ++pitchClass)
+		{
+			const double expected = 440.0 * std::pow(2.0,
+				((pitchClass + decodedTwoByteDetune(detunes[pitchClass])) - 69.0) / 12.0);
+			const int note = pitchClass;
+			const double seen = MTS_NoteToFrequency(client.get(), static_cast<char>(note), 0);
+			QVERIFY2(sameFrequency(seen, expected),
+				qPrintable(QStringLiteral("format 6 pitch class %1: got %2 Hz, expected %3 Hz "
+					"(detune %4)")
+					.arg(pitchClass).arg(seen, 0, 'f', 4).arg(expected, 0, 'f', 4)
+					.arg(detunes[pitchClass])));
+		}
+		const double expectedOctave = 440.0 * std::pow(2.0,
+			((60 + decodedTwoByteDetune(detunes[0])) - 69.0) / 12.0);
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 60, 0), expectedOctave),
+			qPrintable(QStringLiteral("format 6 note 60: got %1 Hz, expected %2 Hz")
+				.arg(MTS_NoteToFrequency(client.get(), 60, 0), 0, 'f', 4)
+				.arg(expectedOctave, 0, 'f', 4)));
+
+		MtsClientPtr extClient(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(extClient != nullptr);
+		sendLocalMts(extClient.get(), localMtsScaleOctaveTwoByteExtDump(detunes));
+		for (int pitchClass = 0; pitchClass < 12; ++pitchClass)
+		{
+			const double expected = 440.0 * std::pow(2.0,
+				((pitchClass + decodedTwoByteDetune(detunes[pitchClass])) - 69.0) / 12.0);
+			const double seen = MTS_NoteToFrequency(
+				extClient.get(), static_cast<char>(pitchClass), 0);
+			QVERIFY2(sameFrequency(seen, expected),
+				qPrintable(QStringLiteral("format 9 pitch class %1: got %2 Hz, expected %3 Hz")
+					.arg(pitchClass).arg(seen, 0, 'f', 4).arg(expected, 0, 'f', 4)));
+		}
 	}
 
 	//! A null signed buffer with len 3 must be ignored: no MTS sysex is recorded.

@@ -344,7 +344,13 @@ QJsonObject browserStringListProperty()
 //! "kick.wav" beside it and a tag edit would land on a file the caller never
 //! named. Only a value that is empty or entirely whitespace is refused - there
 //! is no such file to address.
-bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResult* error)
+//!
+//! \a allowMissing (cluster 997) skips only the final isFile refusal, for an
+//! undo replay of a store-only tag/category edit whose audio file was deleted
+//! outside the app; browserCanonicalKey's absoluteFilePath fallback keeps the
+//! key of a missing file identical to the one the original edit recorded.
+bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResult* error,
+	bool allowMissing)
 {
 	const QString raw = args.value(QStringLiteral("path")).toString();
 	if (raw.trimmed().isEmpty())
@@ -362,7 +368,7 @@ bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResul
 		return false;
 	}
 	const QString canonical = browserCanonicalKey(raw);
-	if (!QFileInfo(canonical).isFile())
+	if (!allowMissing && !QFileInfo(canonical).isFile())
 	{
 		*error = ControlResult::failure(ControlErrorKind::NotFound,
 			QStringLiteral("%1 is not a file (the browser addresses files, not directories)")
@@ -374,9 +380,9 @@ bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResul
 }
 
 bool readBrowserTagArguments(const QJsonObject& args, QString* key, QString* tag,
-	ControlResult* error)
+	ControlResult* error, bool allowMissing)
 {
-	if (!readBrowserFileArgument(args, key, error)) { return false; }
+	if (!readBrowserFileArgument(args, key, error, allowMissing)) { return false; }
 	return readTagValue(args.value(QStringLiteral("tag")).toString(), tag,
 		QStringLiteral("'tag'"), error);
 }

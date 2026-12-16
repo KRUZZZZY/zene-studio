@@ -98,7 +98,9 @@ ControlResult tagAdd(const QJsonObject& args)
 	QString key;
 	QString tag;
 	ControlResult error;
-	if (!readBrowserTagArguments(args, &key, &tag, &error)) { return error; }
+	// Cluster 997: only an undo replay (control.undo's scope) may address a
+	// deleted file; a direct tag.add still refuses NotFound on an absent path.
+	if (!readBrowserTagArguments(args, &key, &tag, &error, ControlRegistry::undoReplayActive())) { return error; }
 
 	BrowserTagStore* store = nullptr;
 	if (!loadedStore(&store, &error)) { return error; }
@@ -138,7 +140,8 @@ ControlResult tagRemove(const QJsonObject& args)
 	QString key;
 	QString tag;
 	ControlResult error;
-	if (!readBrowserTagArguments(args, &key, &tag, &error)) { return error; }
+	// Cluster 997: as tagAdd - the replay scope is the only relaxation.
+	if (!readBrowserTagArguments(args, &key, &tag, &error, ControlRegistry::undoReplayActive())) { return error; }
 
 	BrowserTagStore* store = nullptr;
 	if (!loadedStore(&store, &error)) { return error; }
@@ -196,7 +199,8 @@ ControlResult categorySet(const QJsonObject& args)
 {
 	QString key;
 	ControlResult error;
-	if (!readBrowserFileArgument(args, &key, &error)) { return error; }
+	// Cluster 997: as tagAdd - the replay scope is the only relaxation.
+	if (!readBrowserFileArgument(args, &key, &error, ControlRegistry::undoReplayActive())) { return error; }
 	QString category;
 	if (!readTagValue(args.value(QStringLiteral("category")).toString(), &category,
 		QStringLiteral("'category'"), &error))
@@ -245,7 +249,8 @@ ControlResult categoryClear(const QJsonObject& args)
 {
 	QString key;
 	ControlResult error;
-	if (!readBrowserFileArgument(args, &key, &error)) { return error; }
+	// Cluster 997: as tagAdd - the replay scope is the only relaxation.
+	if (!readBrowserFileArgument(args, &key, &error, ControlRegistry::undoReplayActive())) { return error; }
 
 	BrowserTagStore* store = nullptr;
 	if (!loadedStore(&store, &error)) { return error; }

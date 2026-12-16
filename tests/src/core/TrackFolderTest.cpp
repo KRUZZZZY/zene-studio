@@ -156,6 +156,46 @@ QString projectWithUnreadableTrackAttributes(const QString& version)
 		"</lmms-project>\n").arg(version);
 }
 
+/*! A current project whose folder carries id 0 - the FIRST id ProjectIds hands
+ *  out (ProjectIds::reset() sets the counter to 0, allocate() returns it) - and
+ *  whose second track names that folder with \a folderValue as TEXT. Both ids
+ *  are written and distinct, so the load's id pass has nothing to repair and
+ *  the ids the assertions use are the ones the FILE holds. This is the fixture
+ *  cluster new-p14-346 named; its fix landed on this branch as part of
+ *  new-p14-347's trackRestoreInt(), and the slot below pins the folder half. */
+QString projectWithFolderZero(const QString& version, const QString& folderValue)
+{
+	return QString(
+		"<?xml version=\"1.0\"?>\n"
+		"<lmms-project version=\"%1\" type=\"song\" creator=\"LMMS\">\n"
+		"  <head/>\n"
+		"  <song>\n"
+		"    <trackcontainer type=\"song\">\n"
+		"      <track type=\"7\" name=\"Holder\" id=\"0\" muted=\"0\">\n"
+		"        <trackfolder mode=\"group\"/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Typo\" id=\"1\" muted=\"0\" folder=\"%2\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"    </trackcontainer>\n"
+		"  </song>\n"
+		"</lmms-project>\n").arg(version, folderValue);
+}
+
+//! The <track> element of the folder-zero project's child, for the single-element
+//! path into Track::loadTrack (a checkpoint restore re-loads ONE element and no
+//! post-load walk runs then).
+QDomElement folderZeroChildElement(QDomDocument& doc, const QString& folderValue)
+{
+	QDomElement element = doc.createElement(QStringLiteral("track"));
+	element.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Instrument));
+	element.setAttribute(QStringLiteral("name"), QStringLiteral("Typo"));
+	element.setAttribute(QStringLiteral("id"), 1);
+	element.setAttribute(QStringLiteral("folder"), folderValue);
+	element.appendChild(doc.createElement(QStringLiteral("instrumenttrack")));
+	return element;
+}
+
 } // namespace
 
 
@@ -1576,6 +1616,40 @@ private slots:
 		removeAll(name);
 	}
 
+	//! cluster new-p8-72-port: omitting `folder` must not move a track to the root.
+	//! An explicit empty "" is the documented "take it out" (TrackFolderMenu's
+	//! "No folder" and control-track-folder.py's move_the_model_away both send it);
+	//! an ABSENT key is a caller that forgot the destination, and must be refused
+	//! typed with nothing changed - no reparent, no undo step, no dirty project -
+	//! exactly as the sibling track.folder_move / track.folder_spans require it.
+	void omittingFolderDoesNotSilentlyMoveATrackToTheRoot()
+	{
+		const QString name = QStringLiteral("p8-omitted-folder");
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		Song* song = Engine::getSong();
+		song->noteProjectSaved(song->projectFileName());
+		const QJsonObject before = lastInverse();
+
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)}});
+		QVERIFY2(!refused.ok, "omitting 'folder' silently moved the track to the root");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(child->parentFolder() == folder, "the refused call still reparented the track");
+		QVERIFY2(lastInverse() == before, "the refused call cost an undo step");
+		QVERIFY2(!song->isModified(), "the refused call dirtied the project");
+
+		// An explicit empty string is still the documented way out to the root.
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)},
+				{QStringLiteral("folder"), QString()}}).ok,
+			qPrintable(QStringLiteral("an explicit empty folder must still unparent")));
+		QVERIFY(child->parentFolder() == nullptr);
+		removeAll(name);
+	}
+
 	//! (k) A move that changes a track's folder changes the project: the membership is
 	//! saved in the file, so the project is marked modified and closing it prompts to
 	//! save. A move onto the folder the track is already in changes nothing and must
@@ -1955,6 +2029,49 @@ private slots:
 		QVERIFY(!text.isEmpty());
 		QCOMPARE(static_cast<int>(text.count(QStringLiteral("visible=\"0\""))), 1);
 		QVERIFY2(!text.contains(QStringLiteral("mixlink")), qPrintable(text));
+	}
+
+	//! (n2) The folder half of the same checked read (cluster new-p14-346):
+	//! `folder="bad"` must name NO folder, never the folder that happens to
+	//! carry id 0. ProjectIds hands 0 out first, so a folder really can carry
+	//! it, and the post-load pass and loadableParentFolder() both treat 0 as
+	//! live. The numeric "0" still attaches (the positive control), and the
+	//! single-element reload - the checkpoint/undo path, which has no
+	//! post-load walk - takes the child back out on the unreadable value.
+	//! The mixlink half is pinned by unreadableAttributeTextTakesTheDeclaredDefault
+	//! above; this slot pins the folder half the finding names.
+	void anUnparseableFolderAttributeNamesNoFolder()
+	{
+		const QString path = m_dir.filePath(QStringLiteral("folder-not-a-number.mmp"));
+		writeFile(path, projectWithFolderZero(projectVersion(), QStringLiteral("bad")));
+		loadProject(path);
+
+		TrackFolder* holder = nullptr;
+		Track* typo = nullptr;
+		for (Track* track : Engine::getSong()->tracks())
+		{
+			if (track->name() == QLatin1String("Holder")) { holder = static_cast<TrackFolder*>(track); }
+			if (track->name() == QLatin1String("Typo")) { typo = track; }
+		}
+		QVERIFY(holder != nullptr);
+		QVERIFY(typo != nullptr);
+		QCOMPARE(holder->id(), 0);  // the id the unparseable attribute turns into
+		QVERIFY2(typo->parentFolder() == nullptr,
+			"folder=\"bad\" attached the track to the folder that happens to carry id 0");
+		QCOMPARE(holder->childCount(), 0);
+
+		// The positive control: the SAME id written as a number still attaches,
+		// so what is rejected is unparseable text, never the id 0 itself.
+		QDomDocument doc;
+		typo->loadSettings(folderZeroChildElement(doc, QStringLiteral("0")));
+		QVERIFY2(typo->parentFolder() == holder, "folder=\"0\" no longer names the folder at id 0");
+
+		// ...and re-loading that one element with the unparseable value (the
+		// checkpoint-restore path, which has no post-load walk) takes the track
+		// back OUT of the folder instead of leaving it where it was.
+		typo->loadSettings(folderZeroChildElement(doc, QStringLiteral("bad")));
+		QVERIFY2(typo->parentFolder() == nullptr,
+			"a re-loaded element with folder=\"bad\" put the track back into folder 0");
 	}
 
 private:

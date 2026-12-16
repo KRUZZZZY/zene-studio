@@ -151,6 +151,54 @@ private slots:
 		QCOMPARE(journal->undoDepth(), depth - 1);  // the undo wrote no checkpoint of its own
 	}
 
+	//! new-p14-79: undoing and redoing a plugin.load, through the commands an agent drives, writes no
+	//! journal entry of its own. The load is one step; the undo takes it back (the device gone, the
+	//! depth down by one, one redo entry); the redo puts the device back (the depth restored, the
+	//! redo stack empty). An entry written by the undo or the redo itself would sit on the stack
+	//! above the step it reverses, so the next undo would unwind the chain's own enabled switch
+	//! instead of the edit before the load.
+	void aPluginLoadUndoAndRedoWriteNoJournalEntryOfTheirOwn()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString target = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depthBefore = journal->undoDepth();
+		QVERIFY2(!load(target, QStringLiteral("bassbooster")).isEmpty(), "the bassbooster fixture must be built");
+		QVERIFY2(!load(target, QStringLiteral("amplifier")).isEmpty(), "the amplifier fixture must be built");
+		const int depthLoaded = journal->undoDepth();
+
+		journal->undo();  // takes the amplifier off; the bassbooster stays, so the chain stays enabled
+		QCOMPARE(names(target), QStringList{QStringLiteral("bassbooster")});
+		QCOMPARE(journal->undoDepth(), depthLoaded - 1);  // the undo wrote no entry of its own
+		QCOMPARE(journal->redoDepth(), 1);
+
+		journal->undo();  // takes the bassbooster off; the chain empties and switches off
+		QVERIFY(names(target).isEmpty());
+		QCOMPARE(journal->undoDepth(), depthLoaded - 2);  // the undo wrote no entry of its own
+		QCOMPARE(journal->redoDepth(), 2);
+
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(names(target), QStringList{QStringLiteral("bassbooster")});
+		QCOMPARE(journal->undoDepth(), depthLoaded - 1);  // the redo wrote no entry of its own
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(names(target), (QStringList{QStringLiteral("bassbooster"), QStringLiteral("amplifier")}));
+		QCOMPARE(journal->undoDepth(), depthLoaded);
+		QCOMPARE(journal->redoDepth(), 0);
+		QCOMPARE(journal->undoDepth(), depthBefore + 2);
+
+		// Leave the channel empty: another slot reads channel 1's chain directly and asserts it is empty.
+		// (Fx ids renumber through the undo/redo above, so read the current ones off the chain.)
+		const EffectChain* liveChain = chain(target);
+		QVERIFY(liveChain != nullptr);
+		const std::vector<Effect*> liveEffects = liveChain->effects();
+		for (const Effect* liveEffect : liveEffects)
+		{
+			QVERIFY(run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), target},
+				{QStringLiteral("plugin"), control::effectIdOf(liveEffect)}}).ok);
+		}
+		QVERIFY(names(target).isEmpty());
+	}
+
 	void recreationWithoutAChainReturnsNoIds()
 	{
 		const auto missingChain = []() -> EffectChain* { return nullptr; };

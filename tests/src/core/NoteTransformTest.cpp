@@ -418,6 +418,73 @@ private slots:
 		QCOMPARE( empty.length().getTicks(), 0 );
 	}
 
+	//! BUG new-p12-153: quantising through the Note methods themselves
+	//! (Note::quantizePos / quantizeLength, the paths PianoRoll::quantizeNotes
+	//! and live-recording auto-quantise take) must keep the pre-quantise
+	//! timing, or note.restore_timing can never put it back. The
+	//! NoteTransform paths remember first; the Note methods did not.
+	void quantizeThroughNoteMethodsKeepsTimingToRestore()
+	{
+		Note note( TimePos( 29 ), TimePos( 5 ), 60 );
+		note.quantizePos( 24 );
+		note.quantizeLength( 24 );
+		QCOMPARE( note.pos().getTicks(), 0 );
+		QCOMPARE( note.length().getTicks(), 24 );
+		QVERIFY( note.hasUnquantisedTiming() );
+		QVERIFY( note.restoreTiming() );
+		QCOMPARE( note.pos().getTicks(), 5 );
+		QCOMPARE( note.length().getTicks(), 29 );
+
+		// the zero-length fallback (a length that quantises to 0 becomes one
+		// grid) is a real move too, so it keeps the original pair as well
+		Note empty( TimePos( 0 ), TimePos( 5 ), 60 );
+		empty.quantizeLength( 24 );
+		QCOMPARE( empty.length().getTicks(), 24 );
+		QVERIFY( empty.hasUnquantisedTiming() );
+		QVERIFY( empty.restoreTiming() );
+		QCOMPARE( empty.pos().getTicks(), 5 );
+		QCOMPARE( empty.length().getTicks(), 0 );
+	}
+
+	//! A quantise that moves nothing must not mark the note quantised: no
+	//! kept timing, no qpos/qlen on save, restoreTiming() still false.
+	void quantizeThroughNoteMethodsKeepsTimingOnlyWhenItMoves()
+	{
+		Note onGrid( TimePos( 48 ), TimePos( 48 ), 60 );
+		onGrid.quantizePos( 24 );
+		onGrid.quantizeLength( 24 );
+		QCOMPARE( onGrid.pos().getTicks(), 48 );
+		QCOMPARE( onGrid.length().getTicks(), 48 );
+		QVERIFY( !onGrid.hasUnquantisedTiming() );
+		QVERIFY( !onGrid.restoreTiming() );
+
+		Note odd( TimePos( 48 ), TimePos( 16777217 ), 60 );
+		odd.quantizePos( 1 );
+		QVERIFY( !odd.hasUnquantisedTiming() );
+		QVERIFY( !odd.restoreTiming() );
+		QCOMPARE( odd.pos().getTicks(), 16777217 );
+
+		Note untouched( TimePos( 29 ), TimePos( 5 ), 60 );
+		untouched.quantizePos( 0 );
+		untouched.quantizeLength( -8 );
+		QVERIFY( !untouched.hasUnquantisedTiming() );
+		QVERIFY( !untouched.restoreTiming() );
+	}
+
+	//! The first quantise wins: a second quantise through the Note methods
+	//! must not overwrite the pair the first one kept.
+	void quantizeThroughNoteMethodsKeepsTheFirstTiming()
+	{
+		Note note( TimePos( 29 ), TimePos( 5 ), 60 );
+		note.quantizePos( 24 );
+		QCOMPARE( note.pos().getTicks(), 0 );
+		note.quantizeLength( 48 );
+		QCOMPARE( note.length().getTicks(), 48 );
+		QVERIFY( note.restoreTiming() );
+		QCOMPARE( note.pos().getTicks(), 5 );
+		QCOMPARE( note.length().getTicks(), 29 );
+	}
+
 	//! BUG new-p9-487: TimePos::quantize() divided by the snap interval without
 	//! a check, so a zero bar count (or one that truncates to zero ticks)
 	//! divided by zero. A grid below one tick snaps nothing, so the input comes

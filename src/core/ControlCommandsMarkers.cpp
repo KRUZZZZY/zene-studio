@@ -161,12 +161,7 @@ ControlResult addMarker(const QJsonObject& args)
 //! is, rather than once per crossing in playback.
 bool actionArgsAreRunnable(const Marker& marker)
 {
-	if (marker.action.isEmpty()) { return true; }
-	const ControlCommand* action = ControlRegistry::instance()->command(marker.action);
-	if (action == nullptr) { return false; }
-	const QJsonObject stored = marker.args.isEmpty() ? QJsonObject()
-		: QJsonDocument::fromJson(marker.args.toUtf8()).object();
-	return ControlRegistry::validateArgs(action->argsSchema, stored).isEmpty();
+	return markeractions::actionProblem(marker.action, marker.args).isEmpty();
 }
 
 //! WF-073: 'action' (a command; empty removes it) and 'args' onto @a marker; false for an action that is not one.
@@ -231,12 +226,16 @@ ControlResult jumpMarker(const QJsonObject& args)
 	Song* song = Engine::getSong();
 	const tick_t now = song->getPlayPos().getTicks();
 	const QString direction = args.value(QStringLiteral("direction")).toString();
-	const Marker* target = args.contains(QStringLiteral("marker")) ? ProjectMarkers::instance().find(markerIndex(args))
+	const Marker* found = args.contains(QStringLiteral("marker")) ? ProjectMarkers::instance().find(markerIndex(args))
 		: direction == QStringLiteral("previous") ? ProjectMarkers::instance().previous(now) : ProjectMarkers::instance().next(now);
-	if (target == nullptr) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no marker to jump to")); }
-	const ControlResult sought = ControlRegistry::instance()->invoke(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), target->tick}});
+	if (found == nullptr) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no marker to jump to")); }
+	// Copied: `found` points into the marker list, and the seek below can
+	// synchronously reach a listener that edits that list (MarkerActions copies
+	// for the same reason before it runs a marker action).
+	const Marker target = *found;
+	const ControlResult sought = ControlRegistry::instance()->invoke(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), target.tick}});
 	if (!sought.ok) { return sought; }
-	return ControlResult::success(markerJson(*target));
+	return ControlResult::success(markerJson(target));
 }
 
 void add(ControlRegistry& registry, const char* verb, const QString& description, const QJsonObject& args,

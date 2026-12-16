@@ -251,6 +251,19 @@ private slots:
 		ConfigManager::inst()->setValue(ui, warning, QStringLiteral("1"));
 	}
 
+	//! The view constructor's zero-delay callback must not read a track deleted after the view was built.
+	void aZeroDelayCallbackAfterTheTrackDiesDoesNotReadIt()
+	{
+		const auto before = songView()->trackViews().size();
+		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		QCoreApplication::sendPostedEvents(); // builds the view; the zero-delay timer is queued, not fired
+		QVERIFY(viewOf(track) != nullptr);
+		delete track; // the view closes and waits for deferred deletion; the callback may still run
+		QCoreApplication::processEvents(); // red without the live-list guard: updateFolderIndent() reads the freed track
+		QCOMPARE(songView()->trackViews().size(), before);
+		QVERIFY(everyViewIsForALiveTrack());
+	}
+
 	//! A periodic tick that lands between a track's death and its closed view's deferred deletion does not read the track.
 	void aPeriodicTickAfterTheTrackDiesDoesNotReadIt()
 	{

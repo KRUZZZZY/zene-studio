@@ -480,7 +480,7 @@ void TransportReadouts::bindToSong(Song* song)
 	addTimeFormatChoices(m_position);
 	connect(musicaltime::formatSignal(), &musicaltime::FormatSignal::changed, m_position, &ReadoutField::refresh);
 	m_time->bindText([song]() {
-		const int ms = song->getMilliseconds();
+		const qint64 ms = song->getMilliseconds();
 		return QStringLiteral("%1:%2.%3").arg(ms / 60000).arg((ms / 1000) % 60, 2, 10, QLatin1Char('0'))
 			.arg((ms % 1000) / 10, 2, 10, QLatin1Char('0'));
 	});

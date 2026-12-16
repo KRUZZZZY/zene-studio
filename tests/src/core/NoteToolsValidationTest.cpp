@@ -294,6 +294,88 @@ private slots:
 		QCOMPARE(clip->notes().size(), std::size_t{0});  // neither request touched the clip
 	}
 
+	//! Luna cluster new-p9-53-port: rotate() formed the span (length - offset), the
+	//! wrapped position ((relative + amount) % span + span) % span and the split
+	//! point (offset + span - rotated) entirely in tick_t (int32). A clip's length
+	//! and start offset are unbounded tick_t values: Clip::changeLength and
+	//! Clip::setStartTimeOffset validate nothing (src/core/Clip.cpp:318-325,
+	//! :404-407) and MidiClip::loadSettings reads `len`/`off` with toInt()
+	//! (src/tracks/MidiClip.cpp:564,576), so a span (length - offset) or a
+	//! relative position (pos - offset) can exceed tick_t's range even though the
+	//! rotated result is an ordinary tick. The notes below stay loadable -
+	//! pos in [0, MaxSongLength-1], pos + len <= MaxSongLength, the clamp
+	//! Note::loadSettings enforces (src/core/Note.cpp:677-681) - so the journal
+	//! round-trip is faithful, and every amount is inside the command's schema
+	//! (+-192*256). Each case pins the mathematical result inside
+	//! [offset, offset + span), with the note's duration preserved.
+	void rotatingInsideAHugeSpanStaysInRange()
+	{
+		const tick_t big = std::numeric_limits<tick_t>::max();
+		const tick_t tiny = std::numeric_limits<tick_t>::min();
+		struct Case { tick_t offset; tick_t length; tick_t pos; tick_t dur; int amount; tick_t expectPos; };
+		// span = INT_MAX: the `+ span` of the double-modulo overflows tick_t whenever
+		// the remainder is positive (31000 + INT_MAX wraps), so the old code parked
+		// the note at 29998 instead of 31000.
+		// span = INT_MAX + 1000000: length - offset itself overflows tick_t and the
+		// old std::max(1, ...) collapsed the span to 1, silently rotating nothing.
+		// offset = INT_MIN: relative (pos - offset) overflows tick_t outright.
+		// The last two are the no-collateral controls: `- span` never overflows when
+		// the remainder is negative and the span fits, and a small span is unchanged.
+		const Case cases[] = {
+			{0, big, 1000, 50, 30000, tick_t{31000}},
+			{-1000000, big, 1000, 50, -49000, tick_t{-48000}},
+			{tiny, big, 1000, 50, -49000, tick_t{-48000}},
+			{0, big, 1000, 50, -30000, big - 29000},  // - remainder: even the old code got this right
+			{20, 100, 70, 10, 20, tick_t{90}},
+		};
+		for (const Case& c : cases)
+		{
+			auto* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+			QVERIFY(clip != nullptr);
+			clip->setAutoResize(false);
+			clip->changeLength(TimePos(c.length));
+			clip->setStartTimeOffset(TimePos(c.offset));
+			clip->addNote(Note(TimePos(c.dur), TimePos(c.pos), 60), false);
+			QJsonObject args = self(clip);
+			args.insert(QStringLiteral("amount"), c.amount);
+			const ControlResult rotated = run(QStringLiteral("note.rotate"), args);
+			QVERIFY2(rotated.ok, qPrintable(rotated.errorMessage));
+			QCOMPARE(clip->notes().size(), std::size_t{1});
+			QCOMPARE(clip->notes()[0]->pos().getTicks(), c.expectPos);
+			QCOMPARE(clip->notes()[0]->length().getTicks(), c.dur);
+			const qint64 lo = c.offset;
+			const qint64 span = static_cast<qint64>(c.length) - c.offset;
+			QVERIFY2(static_cast<qint64>(clip->notes()[0]->pos().getTicks()) >= lo
+					&& static_cast<qint64>(clip->notes()[0]->pos().getTicks()) < lo + span,
+				"every rotated note must stay inside [offset, offset + span)");
+			// Leave the song as the other tests found it: this clip no longer reaches the end.
+			clip->changeLength(TimePos(TimePos::ticksPerBar()));
+		}
+	}
+
+	//! The huge-span rotation above is one undoable step like any other - and with a
+	//! loadable note (pos + amount inside MaxSongLength) the journal restores it
+	//! exactly.
+	void undoingAHugeSpanRotationRestoresTheNote()
+	{
+		const tick_t big = std::numeric_limits<tick_t>::max();
+		auto* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->setAutoResize(false);
+		clip->changeLength(TimePos(big));
+		clip->addNote(Note(TimePos(50), TimePos(1000), 60), false);
+		QJsonObject args = self(clip);
+		args.insert(QStringLiteral("amount"), 30000);
+		QVERIFY(run(QStringLiteral("note.rotate"), args).ok);
+		QCOMPARE(clip->notes().size(), std::size_t{1});
+		QCOMPARE(clip->notes()[0]->pos().getTicks(), tick_t{31000});
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(clip->notes().size(), std::size_t{1});
+		QCOMPARE(clip->notes()[0]->pos().getTicks(), tick_t{1000});
+		QCOMPARE(clip->notes()[0]->length().getTicks(), tick_t{50});
+		clip->changeLength(TimePos(TimePos::ticksPerBar()));
+	}
+
 };
 
 QTEST_MAIN(NoteToolsValidationTest)

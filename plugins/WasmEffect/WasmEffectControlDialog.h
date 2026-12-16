@@ -25,6 +25,8 @@
 
 #include "EffectControlDialog.h"
 
+#include <QPointer>
+
 class QLabel;
 class QTimer;
 
@@ -49,7 +51,9 @@ private slots:
 	void refreshStatus();
 
 private:
-	WasmEffectControls* m_wasmControls;
+	//! The controls this dialog reads; null once they are destroyed (guarded, so the status
+	//! timer can never dereference a freed object).
+	QPointer<WasmEffectControls> m_wasmControls;
 	QLabel* m_pathLabel;
 	QLabel* m_statusLabel;
 	QTimer* m_statusTimer;

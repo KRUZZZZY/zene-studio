@@ -1322,7 +1322,18 @@ void InstrumentTrack::loadTrackSpecificSettings(const QDomElement& thisElement, 
 	// they are being loaded. After all knobs are loaded we load the right value of m_midiCCEnable.
 	m_midiCCEnable->setValue(false);
 
-	m_inputTransform.load(thisElement);  // 0.5.0 L07 (absent: left as it is)
+	// 0.5.0 L07 / new-p14-125: a full-state element saved at the identity carries no
+	// inputtransform (save writes nothing then), so absence there must clear a transform
+	// gained since - a checkpoint restores by re-loading. A preset never carries it and
+	// must not reset the track's setting. Present-but-malformed stays load()'s business.
+	if (!presetMode && !thisElement.hasAttribute("inputtransform"))
+	{
+		m_inputTransform.reset();
+	}
+	else
+	{
+		m_inputTransform.load(thisElement);
+	}
 	m_articulations.load(thisElement);  // 0.5.0 L07 (ED-121; absent: none)
 	setDelayMs(thisElement.attribute("delayms", "0").toInt());  // 0.5.0 L09 (MX-035; absent: none)
 	m_audioBusHandle.setOffsetFrames(thisElement.attribute("offsetframes", "0").toInt());  // Q050-339 (absent: none)
