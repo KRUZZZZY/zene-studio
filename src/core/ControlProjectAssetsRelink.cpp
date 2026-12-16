@@ -145,6 +145,22 @@ int countReferences(const QDomElement& parent, const QString& parentChain)
 	return count;
 }
 
+//! Enforce the scan's reference limit before rewriting anything, even for a dry run.
+bool readRelinkDocument(const QString& projectPath, QDomDocument* document, QString* format,
+	ControlResult* error)
+{
+	if (!readProjectDocument(projectPath, document, format, error)) { return false; }
+	if (countReferences(document->documentElement(), QString()) > MaxProjectAssetReferences)
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 carries more than %2 file references, the most this verb reports "
+				"in one answer; nothing was rewritten")
+				.arg(projectPath).arg(MaxProjectAssetReferences));
+		return false;
+	}
+	return true;
+}
+
 /*! The rewrite walk: every reference that is the one the caller named gets
  *  \a stored written into its attribute. Everything else is left as read. */
 void collectReferencesAndRewrite(const QDomElement& parent, const QString& parentChain,
@@ -239,20 +255,7 @@ bool controlRelinkProjectAsset(const QString& projectPath, const QString& from, 
 
 	QDomDocument document;
 	QString format;
-	if (!readProjectDocument(projectPath, &document, &format, error)) { return false; }
-
-	// The same bound the scan refuses at (MaxProjectAssetReferences): without
-	// it, a project the read verbs will not report could still be rewritten
-	// here, one unbounded walk at a time. Refused whole, before any rewrite,
-	// so the file is left exactly as it was - dry runs included.
-	if (countReferences(document.documentElement(), QString()) > MaxProjectAssetReferences)
-	{
-		*error = ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("%1 carries more than %2 file references, the most this verb reports "
-				"in one answer; nothing was rewritten")
-				.arg(projectPath).arg(MaxProjectAssetReferences));
-		return false;
-	}
+	if (!readRelinkDocument(projectPath, &document, &format, error)) { return false; }
 
 	const QString projectDir = QFileInfo(projectPath).absolutePath();
 	collectReferencesAndRewrite(document.documentElement(), QString(), projectDir, from,
