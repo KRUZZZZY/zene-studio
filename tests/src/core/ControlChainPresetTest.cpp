@@ -47,6 +47,7 @@
 #include <QTemporaryDir>
 
 #include "ControlChainPresetSupport.h"
+#include "ControlExportPresetSupport.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
@@ -808,6 +809,59 @@ private slots:
 		run(QStringLiteral("chain.remove"), QJsonObject{{QStringLiteral("name"), renamed}});
 		run(QStringLiteral("control.set_undo_coalescing"),
 			QJsonObject{{QStringLiteral("window_ms"), control::UndoCoalesceWindowMs}});
+	}
+
+	//! BUG 11 (cluster new-p8-92): as with cluster 3823's chain.save, an
+	//! OVERWRITE of export.preset_add advertised only export.preset_remove as
+	//! its inverse. Replaying that deletes the preset instead of restoring the
+	//! replaced revision, even though the recorded undo step itself captures the
+	//! previous bytes. The advertised inverse must be replayable as given and
+	//! must put the old revision back byte for byte.
+	void anExportPresetOverwriteAdvertisesAReplayableInverseThatRestoresThePreviousBytes()
+	{
+		const QString name = QStringLiteral("ControlChainPresetTest ExportUndo");
+		const QString path = controlExportPresetDir() + name + controlExportPresetSuffix();
+		QVERIFY(QDir().mkpath(controlExportPresetDir()));
+		QFile::remove(path);
+		const auto add = [this, &name](int rate) {
+			return run(QStringLiteral("export.preset_add"),
+				QJsonObject{{QStringLiteral("name"), name},
+					{QStringLiteral("sample_rate"), rate},
+					{QStringLiteral("bit_depth"), QStringLiteral("16")},
+					{QStringLiteral("stereo_mode"), QStringLiteral("stereo")},
+					{QStringLiteral("overwrite"), true}});
+		};
+		const ControlResult first = add(48000);
+		QVERIFY2(first.ok, qPrintable(first.errorMessage));
+		const QByteArray previous = readBytes(path);
+		QVERIFY2(!previous.isEmpty(), "the first preset document was not written");
+
+		const ControlResult overwritten = add(44100);
+		QVERIFY2(overwritten.ok, qPrintable(overwritten.errorMessage));
+		QVERIFY(overwritten.result.value(QStringLiteral("replaced")).toBool());
+		QVERIFY2(readBytes(path) != previous, "the overwrite did not change the file");
+
+		const QJsonObject inverse = stateOf(QStringLiteral("export.preset_add"))
+			.value(QStringLiteral("inverse")).toObject();
+		const QString op = inverse.value(QStringLiteral("op")).toString();
+		const ControlCommand* command = ControlRegistry::instance()->command(op);
+		QVERIFY2(command != nullptr, qPrintable(QStringLiteral("the advertised inverse names "
+			"no registered command: '%1'").arg(op)));
+		const QJsonObject inverseArgs = inverse.value(QStringLiteral("args")).toObject();
+		for (const QJsonValue& required : command->argsSchema.value(QStringLiteral("required")).toArray())
+		{
+			QVERIFY2(inverseArgs.contains(required.toString()),
+				qPrintable(QStringLiteral("the advertised inverse %1 is missing the required "
+					"argument '%2'").arg(op, required.toString())));
+		}
+		QVERIFY2(op == QStringLiteral("control.undo"), qPrintable(QStringLiteral(
+			"the inverse is '%1', not the recorded undo step that restores the bytes").arg(op)));
+
+		const ControlResult replayed = run(op, inverseArgs);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QVERIFY2(readBytes(path) == previous, "replaying the inverse did not restore the replaced bytes");
+		run(QStringLiteral("export.preset_remove"), QJsonObject{{QStringLiteral("name"), name}});
+		QFile::remove(path);
 	}
 
 	//! A file snapshot must reproduce the replaced bytes exactly, even when they are not UTF-8
