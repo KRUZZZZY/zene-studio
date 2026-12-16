@@ -24,6 +24,7 @@
 
 #include "LinkedModelGroupViews.h"
 
+#include <QPointer>
 #include <QPushButton>
 #include "Controls.h"
 #include "ControlLayout.h"
@@ -96,12 +97,22 @@ void LinkedModelGroupView::addControl(Control* ctrl, const std::string& id,
 			removeBtn->setIcon( embed::getIconPixmap( "discard" ) );
 			QObject::connect(removeBtn, &QPushButton::clicked,
 				this, [this,ctrl](bool){
-					AutomatableModel* controlModel = ctrl->model();
-					// remove control out of model group
-					// (will also remove it from the UI)
-					m_model->removeControl(controlModel);
-					// delete model (includes disconnecting all connections)
-					delete controlModel;
+					// Defer the removal until the click (and its mouse
+					// event) has unwound: removing the model here
+					// synchronously emits modelRemoved, whose handling
+					// can delete this button's parent widget while
+					// QAbstractButton is still using the button. The
+					// queued call is bound to this view, so it is
+					// dropped if the view is destroyed in the meantime.
+					const QPointer<AutomatableModel> controlModel(ctrl->model());
+					QMetaObject::invokeMethod(this, [this, controlModel]{
+						if (!controlModel) { return; }
+						// remove control out of model group
+						// (will also remove it from the UI)
+						m_model->removeControl(controlModel.data());
+						// delete model (includes disconnecting all connections)
+						delete controlModel.data();
+					}, Qt::QueuedConnection);
 				},
 				Qt::DirectConnection);
 			boxLayout->addWidget(removeBtn);
