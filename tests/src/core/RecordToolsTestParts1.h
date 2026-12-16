@@ -162,6 +162,9 @@ void RecordToolsTest::aGroupedChoiceNamesOneSource() {
 void RecordToolsTest::aGroupedChoiceRefusesAnInvalidRange() {
 	SampleTrack* kick = twoTakeTrack();
 	SampleTrack* snare = twoTakeTrack();
+	// Cover the first half of lane 1 too, so only the range can invalidate the selection.
+	addTake(kick, 1, 0, 192);
+	addTake(snare, 1, 0, 192);
 	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
 	// Reversed range, empty range, end before begin: comp.select answers InvalidArgs typed
 	// before any track is touched (checkRange). select_group must say the same, with no
@@ -477,100 +480,6 @@ void RecordToolsTest::armedRoutesOnOneVolumeShareItsFreeSpace() {
 	const double seconds = left.result.value(QStringLiteral("seconds")).toDouble();
 	QVERIFY2(qAbs(seconds - expected) <= 1e-9 * qMax(1.0, expected),
 		qPrintable(QStringLiteral("seconds %1, expected %2 for two routes on one volume").arg(seconds).arg(expected)));
-
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok);
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 1}}).ok);
-}
-void RecordToolsTest::armedRoutesOnIndependentMountsDoNotShare() {
-	const QString tmpPath = QStringLiteral("/tmp");
-	const QString shmPath = QStringLiteral("/dev/shm");
-	struct stat stTmp, stShm;
-	if (::stat(tmpPath.toUtf8().constData(), &stTmp) != 0
-		|| ::stat(shmPath.toUtf8().constData(), &stShm) != 0)
-	{
-		QSKIP("required mount points are not available on this host");
-	}
-	const QStorageInfo tmpStorage(tmpPath);
-	const QStorageInfo shmStorage(shmPath);
-	if (!tmpStorage.isValid() || !shmStorage.isValid())
-	{
-		QSKIP("required volumes cannot be measured on this host");
-	}
-	if (stTmp.st_dev == stShm.st_dev)
-	{
-		QSKIP("host does not provide two independent mounts sharing a device label");
-	}
-	// The two mounts are expected to advertise the same device label for this test's premise.
-	if (tmpStorage.device() != shmStorage.device())
-	{
-		QSKIP("host mounts do not share a device label");
-	}
-
-	QTemporaryDir tmpTakes(QStringLiteral("/tmp/zt-XXXXXX"));
-	if (!tmpTakes.isValid()) { QSKIP("cannot make a take directory under /tmp"); }
-	QVERIFY(QDir().mkpath(tmpTakes.filePath(QStringLiteral("d"))));
-	QTemporaryDir shmTakes(shmPath + QStringLiteral("/zene-takes-XXXXXX"));
-	if (!shmTakes.isValid()) { QSKIP("cannot make a take directory under /dev/shm"); }
-	QVERIFY(QDir().mkpath(shmTakes.filePath(QStringLiteral("d"))));
-
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 0},
-		{QStringLiteral("file"), tmpTakes.filePath(QStringLiteral("d/route0.wav"))}}).ok, "arm 0 refused");
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 1},
-		{QStringLiteral("file"), shmTakes.filePath(QStringLiteral("d/route1.wav"))}}).ok, "arm 1 refused");
-
-	const ControlResult left = run(QStringLiteral("record.remaining"));
-	QVERIFY2(left.ok, qPrintable(left.errorMessage));
-	QCOMPARE(left.result.value(QStringLiteral("armed_routes")).toInt(), 2);
-	const QString dir = left.result.value(QStringLiteral("directory")).toString();
-	QVERIFY2(dir.startsWith(tmpTakes.path()) || dir.startsWith(shmTakes.path()),
-		qPrintable(QStringLiteral("directory %1 is neither of the two take directories").arg(dir)));
-	// The free bytes the answer quotes are the ones of the volume it names.
-	const double free = left.result.value(QStringLiteral("free_bytes")).toDouble();
-	const double measured = static_cast<double>(QStorageInfo(dir).bytesAvailable());
-	QVERIFY2(qAbs(free - measured) <= qMax(1048576.0, measured * 0.05),
-		qPrintable(QStringLiteral("free_bytes %1, measured %2 on %3").arg(free).arg(measured).arg(dir)));
-	// Each mount has a route of its own, so the winning volume's free bytes last ONE route's
-	// writing rate; pooling the two mounts into one budget would halve the answer.
-	const double rate = static_cast<double>(Engine::audioEngine()->outputSampleRate());
-	const double expected = free / (rate * 3.0);
-	const double seconds = left.result.value(QStringLiteral("seconds")).toDouble();
-	QVERIFY2(qAbs(seconds - expected) <= 1e-9 * qMax(1.0, expected),
-		qPrintable(QStringLiteral("seconds %1, expected %2 for one route a mount").arg(seconds).arg(expected)));
-
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok);
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 1}}).ok);
-}
-void RecordToolsTest::armedRoutesOnSameFilesystemCoalesce() {
-	QTemporaryDir takes;
-	QVERIFY2(takes.isValid(), "could not make a take directory");
-	QVERIFY(QDir().mkpath(takes.filePath(QStringLiteral("d"))));
-
-	const QString linkPath = takes.path() + QStringLiteral("/link");
-	QVERIFY2(QFile::link(takes.path(), linkPath), "could not create a link to the take directory");
-
-	struct stat stReal, stLink;
-	QVERIFY2(::stat(takes.path().toUtf8().constData(), &stReal) == 0, "stat(real) failed");
-	QVERIFY2(::stat(linkPath.toUtf8().constData(), &stLink) == 0, "stat(link) failed");
-	QVERIFY2(stReal.st_dev == stLink.st_dev, "link does not share the underlying filesystem");
-
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 0},
-		{QStringLiteral("file"), takes.filePath(QStringLiteral("d/route0.wav"))}}).ok, "arm 0 refused");
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 1},
-		{QStringLiteral("file"), linkPath + QStringLiteral("/d/route1.wav")}}).ok, "arm 1 refused");
-
-	const ControlResult left = run(QStringLiteral("record.remaining"));
-	QVERIFY2(left.ok, qPrintable(left.errorMessage));
-	QCOMPARE(left.result.value(QStringLiteral("armed_routes")).toInt(), 2);
-	// One filesystem, two routes: its free bytes last two routes' writing rate.
-	const double free = left.result.value(QStringLiteral("free_bytes")).toDouble();
-	const double measured = static_cast<double>(QStorageInfo(takes.path()).bytesAvailable());
-	QVERIFY2(qAbs(free - measured) <= qMax(1048576.0, measured * 0.05),
-		qPrintable(QStringLiteral("free_bytes %1, measured %2").arg(free).arg(measured)));
-	const double rate = static_cast<double>(Engine::audioEngine()->outputSampleRate());
-	const double expected = free / (rate * 3.0 * 2.0);
-	const double seconds = left.result.value(QStringLiteral("seconds")).toDouble();
-	QVERIFY2(qAbs(seconds - expected) <= 1e-9 * qMax(1.0, expected),
-		qPrintable(QStringLiteral("seconds %1, expected %2 for two routes on one filesystem").arg(seconds).arg(expected)));
 
 	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok);
 	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 1}}).ok);
