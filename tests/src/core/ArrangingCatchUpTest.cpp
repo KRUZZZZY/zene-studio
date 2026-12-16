@@ -46,6 +46,7 @@
 
 #include "ArrangementEdits.h"
 #include "AudioEngine.h"
+#include "ConfigManager.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -142,6 +143,8 @@ private slots:
 		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);  // the build's effects, for the reference device copy
 #endif
 		Engine::init(true);
+		ConfigManager::inst()->setWorkingDir(m_dir.path());
+		ConfigManager::inst()->createWorkingDir();
 		ControlRegistry::setReady(true);
 		m_tone = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("tone.wav")), 440.0);
 		QVERIFY(!m_tone.isEmpty());
@@ -437,6 +440,69 @@ private slots:
 		QCOMPARE(ProjectInfo::instance().documentType(), QStringLiteral("production"));
 		QCOMPARE(run(QStringLiteral("project.new_document"), {{QStringLiteral("type"), QStringLiteral("radio")}}).errorKind,
 			ControlErrorKind::InvalidArgs);
+	}
+
+	//! new-p8-16 BUG 20: a built-in recipe rebuilt on the default template retained
+	//! that template's mixer channels and master devices - a mastering document
+	//! kept the user's extra channels and gained the recipe chain on top of the
+	//! template's own master FX, a live document kept them all. The recipe's own
+	//! baseline is a clean mixer: master only, with exactly the recipe's devices.
+	void builtInRecipesStartFromACleanMixer()
+	{
+		// The build's effects must exist for the polluted template and the recipe
+		// chain to load at all. Required, not optional: without the amplifier
+		// module this slot cannot prove the reset, so it fails rather than
+		// passing vacuously (round-1 review: test-proves-nothing).
+		EffectChain& master = Engine::mixer()->mixerChannel(0)->m_fxChain;
+		Effect* probe = Effect::instantiate(QStringLiteral("amplifier"), &master, nullptr);
+		const bool withPlugins = probe != nullptr && probe->isOkay();
+		delete probe;
+		QVERIFY2(withPlugins, "the amplifier fixture must load for this regression test");
+
+		// Pollute the USER default template: an extra mixer channel plus a device
+		// on the master, then save it as what project.new starts from.
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{1});
+		Engine::mixer()->createChannel();
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{2});
+		Engine::mixer()->mixerChannel(0)->m_fxChain.appendEffect(
+			Effect::instantiate(QStringLiteral("amplifier"), &master, nullptr));
+		QCOMPARE(Engine::mixer()->mixerChannel(0)->m_fxChain.effects().size(), std::size_t{1});
+		const QString polluted = QDir(m_dir.path()).filePath(QStringLiteral("polluted-default.mpt"));
+		QVERIFY(Engine::getSong()->saveProjectFile(polluted));
+		const QString userDefault = ConfigManager::inst()->userTemplateDir() + QStringLiteral("default.mpt");
+		QVERIFY(QDir().mkpath(QFileInfo(userDefault).absolutePath()));
+		QVERIFY(QFile::copy(polluted, userDefault));
+
+		// Production IS the default template: it keeps the polluted mixer as saved.
+		const ControlResult production = run(QStringLiteral("project.new_document"),
+			{{QStringLiteral("type"), QStringLiteral("production")}});
+		QVERIFY2(production.ok, qPrintable(production.errorMessage));
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{2});
+		QVERIFY(!Engine::mixer()->mixerChannel(0)->m_fxChain.effects().empty());
+
+		// Mastering is a built-in recipe: clean mixer, exactly its own devices.
+		// Unconditional (round-1 review): the chain holds every recipe device
+		// the build loaded - 4 minus the ones the result itself reports in
+		// missing_devices - and never the polluted template's amplifier.
+		const ControlResult mastering = run(QStringLiteral("project.new_document"),
+			{{QStringLiteral("type"), QStringLiteral("mastering")}});
+		QVERIFY2(mastering.ok, qPrintable(mastering.errorMessage));
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{1});
+		const int missingCount = mastering.result.value(QStringLiteral("missing_devices")).toArray().size();
+		QCOMPARE(Engine::mixer()->mixerChannel(0)->m_fxChain.effects().size(),
+			static_cast<std::size_t>(4 - missingCount));
+
+		// Live is a built-in recipe with no master devices: clean mixer, none.
+		const ControlResult live = run(QStringLiteral("project.new_document"),
+			{{QStringLiteral("type"), QStringLiteral("live")}});
+		QVERIFY2(live.ok, qPrintable(live.errorMessage));
+		QCOMPARE(Engine::mixer()->numChannels(), mix_ch_t{1});
+		QVERIFY(Engine::mixer()->mixerChannel(0)->m_fxChain.effects().empty());
+
+		// Restore production-as-default for whatever runs after this slot.
+		QVERIFY(QFile::remove(userDefault));
+		QVERIFY(run(QStringLiteral("project.new_document"), {{QStringLiteral("type"), QStringLiteral("production")}}).ok);
 	}
 
 	void queuedInstrumentHandlesAreRemovedBeforeTheirTrackCanDie()
