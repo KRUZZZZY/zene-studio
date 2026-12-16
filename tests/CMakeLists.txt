@@ -2192,6 +2192,9 @@ list(APPEND LMMS_TESTS src/core/TakeGroupIdReservationTest.cpp)
 IF(LMMS_HAVE_STEM_SPLIT)
 	LIST(APPEND LMMS_TESTS
 		src/core/StemJobManagerTest.cpp
+		# cluster 5399: the bound on the finished stem buffers a manager keeps, in its
+		# own binary for the file-length ratchet.
+		src/core/StemResultRetentionTest.cpp
 		# Q050-010: a stem job's mix is decoded and resampled on the worker, not before submit.
 		src/core/StemJobLoaderTest.cpp
 		src/core/StemModelStoreTest.cpp

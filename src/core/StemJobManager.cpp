@@ -37,6 +37,7 @@
 
 #include "CrashReporter.h"
 #include "SampleBuffer.h"
+#include "StemSeparation/StemResultRetention.h"
 #include "TaskCenter.h"
 
 namespace lmms
@@ -481,6 +482,9 @@ void StemJobManager::emitJobFailed(const std::shared_ptr<SharedState>& state, in
 
 
 
+
+
+
 void StemJobManager::workerLoop(const std::shared_ptr<SharedState>& state)
 {
 	for (;;)
@@ -667,6 +671,11 @@ void StemJobManager::runJob(const std::shared_ptr<SharedState>& state, const std
 			job->stems = stems;
 			job->progress.store(1.0f);
 			job->state.store(State::Completed);
+			// Luna cluster 5399: a result nobody has collected must not be kept for ever,
+			// so the sweep gives back the buffers of older finished jobs that no longer fit
+			// the budget. Under the same lock as the store above, and before the signals
+			// below, so a listener that sees this job finish never sees a half sweep.
+			pruneStemResults(state->jobs, job->id);
 			// A backend that reported its own 1.0 (the common case: its last
 			// step is step/steps) has already published it through the progress
 			// callback, so publishing it here again would tell every listener
@@ -685,6 +694,8 @@ void StemJobManager::runJob(const std::shared_ptr<SharedState>& state, const std
 			QMutexLocker locker(&state->mutex);
 			job->stems = stems;
 			job->state.store(State::Cancelled);
+			// A cancelled job's partial stems are result buffers like any other (cluster 5399).
+			pruneStemResults(state->jobs, job->id);
 		}
 		emitJobCancelled(state, job->id);
 		break;
