@@ -60,6 +60,22 @@ namespace lmms
 // Helper to get the phase increment per sample, given a note's frequency and the current sample rate
 static inline float phaseInc(float freq) { return freq / Engine::audioEngine()->outputSampleRate(); }
 
+namespace
+{
+
+//! Pending-note marker for NotePlayHandle::m_pluginData, stored by
+//! Lb302Synth::playNoteImpl() when a note is first queued. The handle's
+//! m_pluginData then walks nullptr (never queued) -> this marker (queued,
+//! not yet started) -> the synth itself (started, set by processNote() on
+//! first consumption). The marker's only job is to make the handle's
+//! destructor call Lb302Synth::deleteNotePluginData() for a note that is
+//! destroyed while still queued, so the pending queue entry is cancelled
+//! instead of being dereferenced by playImpl() after the pooled handle
+//! has been released (and possibly reused for another note).
+char s_queuedNoteMarker = 0;
+
+} // namespace
+
 extern "C"
 {
 
@@ -565,7 +581,18 @@ void Lb302Synth::playNoteImpl(NotePlayHandle* nph, std::span<SampleFrame>)
 		) { break; } // Note sent
 	}
 
-	m_notes[index & s_notesBufMask] = nph;
+	// Arm the handle for deleteNotePluginData() while it is pending: the
+	// destructor only calls it when m_pluginData is non-null, and
+	// processNote() has not run yet. Only the never-queued state is
+	// marked, so a started note keeps m_pluginData == this and a note
+	// queued twice before consumption stays pending until first use.
+	// This runs inside NotePlayHandle::play(), which holds the handle's
+	// lock -- the same lock the destructor takes before calling
+	// deleteNotePluginData() -- so marking and cancellation cannot race
+	// for the same handle.
+	if (nph->m_pluginData == nullptr) { nph->m_pluginData = &s_queuedNoteMarker; }
+
+	m_notes[index & s_notesBufMask].store(nph, std::memory_order_relaxed);
 	m_notesReadySeq[index & s_notesBufMask].store(nextIndex, std::memory_order_release);
 }
 
@@ -591,7 +618,9 @@ void Lb302Synth::reportDroppedNotes()
 
 void Lb302Synth::processNote(NotePlayHandle* nph)
 {
-	/// Start a new note.
+	/// Start a new note. The pending marker set on enqueue is not this,
+	/// so first consumption still starts the voice here and promotes
+	/// m_pluginData to this; later periods for the same note leave it.
 	if (nph->m_pluginData != this)
 	{
 		m_playingNote = nph;
@@ -628,17 +657,19 @@ void Lb302Synth::playImpl(std::span<SampleFrame> out)
 	{
 		++writeReady;
 	}
-	// Process notes, but process new notes last
+	// Process notes, but process new notes last. A null slot is a note
+	// cancelled by deleteNotePluginData() while it was pending: skip it,
+	// but still advance the read sequence past it below.
 	for (auto i = readIdx; i < writeReady; ++i)
 	{
-		const auto& nph = m_notes[i & s_notesBufMask];
-		if (nph->totalFramesPlayed() == 0) { continue; }
+		const auto nph = m_notes[i & s_notesBufMask].load(std::memory_order_relaxed);
+		if (nph == nullptr || nph->totalFramesPlayed() == 0) { continue; }
 		processNote(nph);
 	}
 	for (auto i = readIdx; i < writeReady; ++i)
 	{
-		const auto& nph = m_notes[i & s_notesBufMask];
-		if (nph->totalFramesPlayed() != 0) { continue; }
+		const auto nph = m_notes[i & s_notesBufMask].load(std::memory_order_relaxed);
+		if (nph == nullptr || nph->totalFramesPlayed() != 0) { continue; }
 		processNote(nph);
 	}
 	// Mark the processed notes as having been read so that playNote() calls can overwrite them
@@ -651,6 +682,20 @@ void Lb302Synth::playImpl(std::span<SampleFrame> out)
 void Lb302Synth::deleteNotePluginData(NotePlayHandle* nph)
 {
 	if (m_playingNote == nph) { m_playingNote = nullptr; }
+
+	// Cancel any copies of this handle still queued for playImpl(): the
+	// handle is being destroyed (and its pooled slot may be reused), so
+	// draining it would dereference a dead or recycled note. Bounded
+	// scan of the fixed ring, atomic slot stores only -- no allocation,
+	// lock or log, so this stays safe on the paths that call it from
+	// handle destruction during render-stage teardown.
+	for (auto& slot : m_notes)
+	{
+		if (slot.load(std::memory_order_relaxed) == nph)
+		{
+			slot.store(nullptr, std::memory_order_relaxed);
+		}
+	}
 }
 
 
