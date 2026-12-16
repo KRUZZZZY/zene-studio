@@ -27,6 +27,7 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdlib>
@@ -134,12 +135,7 @@ public:
 	//! by a double-add is visible without dereferencing freed memory.
 	int registrationsOf(const MidiPort* port) const
 	{
-		int count = 0;
-		for (const MidiPort* p : m_midiPorts)
-		{
-			if (p == port) { ++count; }
-		}
-		return count;
+		return static_cast<int>(std::count(m_midiPorts.begin(), m_midiPorts.end(), port));
 	}
 
 	QStringList readablePorts() const override { return m_live; }
@@ -183,6 +179,11 @@ public:
 QString alsaName(int client, int port, const QString& clientName, const QString& portName)
 {
 	return QStringLiteral("%1:%2 %3:%4").arg(client).arg(port).arg(clientName).arg(portName);
+}
+
+QString probeName(int client)
+{
+	return alsaName(client, 0, QStringLiteral("Zene Probe Test"), QStringLiteral("controller"));
 }
 
 //! Deliver the client's readablePortsChanged() to \a port - the step that runs
@@ -297,10 +298,8 @@ private slots:
 	//! is not part of what a user bound.
 	void theIdentityIgnoresTheVolatileAddress()
 	{
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
-		const QString second = alsaName(131, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
+		const QString second = probeName(131);
 
 		QCOMPARE(midiPortIdentity(first), kProbe);
 		QCOMPARE(midiPortIdentity(second), kProbe);
@@ -322,8 +321,7 @@ private slots:
 	void aLossIsCountedOnceAndTheMemoryStays()
 	{
 		FakeMidiClient client;
-		client.live() << alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		client.live() << probeName(128);
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
 			MidiPort::Mode::Input);
@@ -353,8 +351,7 @@ private slots:
 	void theDeviceComingBackAtANewAddressIsReattached()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -370,8 +367,7 @@ private slots:
 		client.reconnect().reconcile(empty, empty);
 
 		// The same name, a different client number - what a replug produces.
-		const QString second = alsaName(133, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString second = probeName(133);
 		client.live() << second;
 		publishPortList(port);
 		QCOMPARE(client.reconnect().reconcile(client.live(), QStringList()), 1);
@@ -408,8 +404,7 @@ private slots:
 	void aLostAssignmentComesBackAtTheSameAddressToo()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -481,8 +476,7 @@ private slots:
 	void theModeOffRecordsTheLossWithoutReattaching()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -496,8 +490,7 @@ private slots:
 		client.reconnect().reconcile(empty, empty);
 		QCOMPARE(client.reconnect().lost(), 1);
 
-		const QString second = alsaName(140, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString second = probeName(140);
 		client.live() << second;
 		const int calls = client.subscribeCalls();
 		QCOMPARE(client.reconnect().reconcile(client.live(), QStringList()), 0);
@@ -517,8 +510,7 @@ private slots:
 	void anExplicitUnsubscribeIsNotReattached()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -530,8 +522,7 @@ private slots:
 		client.live().clear();
 		const QStringList empty;
 		client.reconnect().reconcile(empty, empty);
-		client.live() << alsaName(150, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		client.live() << probeName(150);
 		QCOMPARE(client.reconnect().reconcile(client.live(), QStringList()), 0);
 		QCOMPARE(client.reconnect().reconnected(), 0);
 		QCOMPARE(client.reconnect().lost(), 0);
@@ -543,8 +534,7 @@ private slots:
 	void twoClientsSharingOneNameAreReported()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -553,8 +543,7 @@ private slots:
 		client.reconnect().reconcile(client.live(), QStringList());
 		QCOMPARE(client.reconnect().assignments().front().matches, 1);
 
-		const QString twin = alsaName(129, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString twin = probeName(129);
 		client.live() << twin;
 		client.reconnect().reconcile(client.live(), QStringList());
 		QCOMPARE(client.reconnect().assignments().front().matches, 2);
@@ -589,8 +578,7 @@ private slots:
 	void aDestroyedPortIsForgotten()
 	{
 		FakeMidiClient client;
-		client.live() << alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		client.live() << probeName(128);
 		FakeProcessor processor;
 		{
 			MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
