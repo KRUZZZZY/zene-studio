@@ -287,6 +287,9 @@ set(LMMS_TESTS
 	# registry - including, where this build ships both executables, a real
 	# client process hosted, SIGKILLed, counted, restarted and finally refused.
 	src/core/OutOfProcessHostTest.cpp
+	# Cluster new-p9-50: oop.restart/oop.set_mode must re-resolve the device
+	# after the plugin's reload, never read the pre-reload snapshot.
+	src/core/OutOfProcessRestartStaleDeviceTest.cpp
 	# The same feature's other binary: the whole loop on a REAL client process
 	# (hosted through oop.set_mode, SIGKILLed, counted, restarted, refused at the
 	# crash-loop bound and drivable again after oop.reset_crashes). A second
