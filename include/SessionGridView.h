@@ -118,6 +118,8 @@ private:
 	//! After a button's command: keep a refusal in the status line until an action succeeds, then redraw.
 	void report(const ControlResult& result);
 	void launchCell(int track, int scene);
+	//! WF-063: the release half of a cell press (session.release_slot); a refusal is reported like a press's.
+	void releaseCell(int track, int scene);
 	//! 0.5.0 L02 (WF-053): an audio file dropped on a cell (from the browser or the desktop) becomes its
 	//! clip - session.set_slot - and true when @a event was a drag or drop this handled (SessionGridDrop.cpp).
 	//! 0.5.0 theme 14: a drag over a cell previews the drop, and a drop that replaced a clip says so.
