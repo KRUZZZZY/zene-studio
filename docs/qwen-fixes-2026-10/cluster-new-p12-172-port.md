@@ -102,7 +102,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-172-port.r3
 | GUI artifact run | `cd build/tests && ZENE_PROOF_SCREENSHOT=…/logs/proof-chord-drawn.png ZENE_PROOF_SCREENSHOT_OCTAVE=…/logs/proof-octave-slide.png QT_QPA_PLATFORM=offscreen ./PianoRollSlideChordTest` → `test-4-screenshot.log` | **0** — `Totals: 7 passed, 0 failed, 0 skipped`; both `window.screenshot` captures logged |
 | gates, before staging new test | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` → `gates-1.log` | **1** — `fork-sources` and `all-sources-reproduce` fail because the new test file is still untracked |
 | gates, after `git add` of the new test | same command → `gates-2.log` | **0** — all eight rows PASS, `RESULT: PASS` |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-172-port` | see `submit-1.log` and the Self-check below |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p12-172-port new-p12-172-port` → `submit-1.log` | **0** — `RESULT: PASS - submit`: commits, `working tree clean`, report, tests, registration and gates all PASS; the five ASK items are answered below |
 
 ## GUI artifact
 
