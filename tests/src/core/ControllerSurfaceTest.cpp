@@ -406,6 +406,65 @@ private slots:
 		QCOMPARE(controller->midiPort().outputChannel(), 3);
 	}
 
+	/*! Cluster new-p16-117: feedback borrows the output channel by pointing it
+	 *  at this control's channel. If the user retargets the output channel
+	 *  while feedback is on, that later edit is the user's port setting now -
+	 *  turning feedback off must not overwrite it with the value the port had
+	 *  when feedback was enabled. The mode, which the user did not touch, is
+	 *  still given back. */
+	void DisablingFeedbackKeepsTheOutputChannelEditMadeWhileItWasOn()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Feedback Channel Edit Knob"));
+
+		MidiController* controller = bindThroughMidiLearn(&knob, 9, 92);
+		QVERIFY(controller != nullptr);
+		const int channelBefore = controller->midiPort().outputChannel();
+
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
+		QCOMPARE(controller->midiPort().outputChannel(), controller->midiPort().inputChannel());
+		QVERIFY(controller->midiPort().outputChannel() != channelBefore);
+
+		// The user retargets the output while feedback is on: a channel that
+		// is neither the one feedback assigned nor the one it replaced.
+		const int userChannel = controller->midiPort().inputChannel() == 3 ? 4 : 3;
+		controller->midiPort().setOutputChannel(userChannel);
+
+		controller->setFeedbackEnabled(false);
+		QCOMPARE(controller->midiPort().outputChannel(), userChannel);
+		// The mode was untouched, so feedback still gives it back.
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+	}
+
+	/*! Cluster new-p16-117, the mode half: feedback moves an input-only port
+	 *  to Duplex. If the user puts the port in a different mode while
+	 *  feedback is on, turning feedback off must keep the user's mode - only
+	 *  a mode still holding the value feedback assigned is feedback's to
+	 *  undo. The output channel, untouched here, is still given back. */
+	void DisablingFeedbackKeepsTheModeEditMadeWhileItWasOn()
+	{
+		FloatModel knob(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Feedback Mode Edit Knob"));
+
+		MidiController* controller = bindThroughMidiLearn(&knob, 9, 93);
+		QVERIFY(controller != nullptr);
+		const int channelBefore = controller->midiPort().outputChannel();
+
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
+		QCOMPARE(controller->midiPort().outputChannel(), controller->midiPort().inputChannel());
+
+		// The user takes the port back to output-only while feedback is on.
+		// setMode() emits no modeChanged, so this is the direct-API edit path.
+		controller->midiPort().setMode(MidiPort::Mode::Output);
+
+		controller->setFeedbackEnabled(false);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Output);
+		// The output channel was untouched, so feedback still gives it back.
+		QCOMPARE(controller->midiPort().outputChannel(), channelBefore);
+	}
+
 	/*! The soft-takeover target is project state: a project saved with takeover
 	 *  armed reopens with the target it had, not with a target of zero. The
 	 *  enabled flag alone would reopen a control that captures on the very
