@@ -132,6 +132,17 @@ struct AttachGate
 void parkInPeriod(void* context) { static_cast<AttachGate*>(context)->parkInPeriod(); }
 void releaseFromAttachWait(void* context) { static_cast<AttachGate*>(context)->releaseFromAttachWait(); }
 
+void engageWithGate(LinkAudioFollower& follower, AttachGate& gate, LinkFollowerSeam& seam)
+{
+	follower.setQuantum(4.0);
+	follower.setStartStopSync(false);
+	follower.setEngaged(true);
+	seam.context = &gate;
+	seam.inPeriod = &parkInPeriod;
+	seam.attachWait = &releaseFromAttachWait;
+	follower.setTestSeam(&seam);
+}
+
 //! The global tempo every test below starts from, the tempo its single-event
 //! tempo map carries, and the tempo of the session it joins: three different
 //! rates, so the frame/tick scalar says which of them a block ran at.
@@ -493,16 +504,9 @@ private slots:
 		AbletonLinkSession second(120.0);
 		LinkAudioFollower& follower = LinkAudioFollower::instance();
 		follower.attach(&first);
-		follower.setQuantum(4.0);
-		follower.setStartStopSync(false);
-		follower.setEngaged(true);
-
 		AttachGate gate;
 		LinkFollowerSeam seam;
-		seam.context = &gate;
-		seam.inPeriod = &parkInPeriod;
-		seam.attachWait = &releaseFromAttachWait;
-		follower.setTestSeam(&seam);
+		engageWithGate(follower, gate, seam);
 
 		// One period, on a thread of its own, parked by the seam while it holds
 		// `first` - the state the audio thread is in when a session is replaced.
@@ -540,16 +544,9 @@ private slots:
 		AbletonLinkSession session(120.0);
 		LinkAudioFollower& follower = LinkAudioFollower::instance();
 		follower.attach(&session);
-		follower.setQuantum(4.0);
-		follower.setStartStopSync(false);
-		follower.setEngaged(true);
-
 		AttachGate gate;
 		LinkFollowerSeam seam;
-		seam.context = &gate;
-		seam.inPeriod = &parkInPeriod;
-		seam.attachWait = &releaseFromAttachWait;
-		follower.setTestSeam(&seam);
+		engageWithGate(follower, gate, seam);
 
 		std::thread period([&] { followLinkSession(*song, true); });
 		gate.waitForPeriod();
@@ -593,16 +590,9 @@ private slots:
 		{
 			AbletonLinkBridge bridge;   // publishes its session to the follower
 			LinkAudioFollower& follower = LinkAudioFollower::instance();
-			follower.setQuantum(4.0);
-			follower.setStartStopSync(false);
-			follower.setEngaged(true);
-
 			AttachGate gate;
 			LinkFollowerSeam seam;
-			seam.context = &gate;
-			seam.inPeriod = &parkInPeriod;
-			seam.attachWait = &releaseFromAttachWait;
-			follower.setTestSeam(&seam);
+			engageWithGate(follower, gate, seam);
 
 			std::thread period([&] { followLinkSession(*song, true); });
 			gate.waitForPeriod();
