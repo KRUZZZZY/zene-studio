@@ -180,3 +180,275 @@ void ControlDeviceCatalogueTest::hostedVendorsAreTheFactoriesOwn() {
 	}
 	if (checked == 0) { QSKIP("this build has no in-tree VST3 or CLAP fixture"); }
 }
+
+namespace
+{
+
+//! The catalogue the stale-id regression injects instead of this build's
+//! discovery: "the plug-in directory changed between the listing and the load"
+//! becomes an in-process, deterministic event on every platform and every
+//! plug-in-host option (cluster new-p9-80).
+QList<ControlDeviceEntry> injectedCatalogue;
+
+QList<ControlDeviceEntry> injectedCatalogueSource()
+{
+	return injectedCatalogue;
+}
+
+//! The first two indexes of loadable devices in \a format that instantiate through
+//! the same host path (one kind, one format), or empty; an empty \a format accepts
+//! any. A loadable pair is what makes the regression show a WRONG LOAD rather than
+//! a failed lookup: without the fix, plugin.load really instantiates the device
+//! that took the id's place.
+QList<int> pairOfLoadableDevices(const QList<ControlDeviceEntry>& catalogue, const QString& format)
+{
+	for (int i = 0; i < catalogue.size(); ++i)
+	{
+		if (!catalogue.at(i).loadable) { continue; }
+		if (!format.isEmpty() && catalogue.at(i).format != format) { continue; }
+		for (int j = i + 1; j < catalogue.size(); ++j)
+		{
+			const ControlDeviceEntry& candidate = catalogue.at(j);
+			if (candidate.loadable && candidate.kind == catalogue.at(i).kind
+				&& candidate.format == catalogue.at(i).format)
+			{
+				return {i, j};
+			}
+		}
+	}
+	return {};
+}
+
+//! The pair the regression moves: an LV2 pair when this build has one - the LV2
+//! host ships in every test build here, so both devices really instantiate - else
+//! any same-host pair the catalogue offers.
+QList<int> sameHostDeviceIndexes(const QList<ControlDeviceEntry>& catalogue)
+{
+	const QList<int> lv2 = pairOfLoadableDevices(catalogue, QStringLiteral("lv2"));
+	return lv2.isEmpty() ? pairOfLoadableDevices(catalogue, QString()) : lv2;
+}
+
+//! \a catalogue with the entries at \a first and \a second exchanged: the plug-in
+//! directory listing the same devices in another order.
+QList<ControlDeviceEntry> catalogueWithSwappedEntries(QList<ControlDeviceEntry> catalogue,
+	int first, int second)
+{
+	const ControlDeviceEntry moved = catalogue.at(first);
+	catalogue[first] = catalogue.at(second);
+	catalogue[second] = moved;
+	return catalogue;
+}
+
+//! \a catalogue after the plug-in at \a position was uninstalled: every entry
+//! behind it moves up one place.
+QList<ControlDeviceEntry> catalogueWithoutEntry(QList<ControlDeviceEntry> catalogue, int position)
+{
+	catalogue.removeAt(position);
+	return catalogue;
+}
+
+//! The device a plug-in install adds: \a like under another name (a different identity), listed FIRST so
+//! every device that was there sits one place later.
+QList<ControlDeviceEntry> catalogueWithAddedFirstEntry(QList<ControlDeviceEntry> catalogue,
+	const ControlDeviceEntry& like)
+{
+	ControlDeviceEntry added = like;
+	added.name = like.name + QStringLiteral("-installed-after-the-listing");
+	catalogue.prepend(added);
+	return catalogue;
+}
+
+//! Points the catalogue at \a catalogue and lists it, as a client does before it
+//! holds a dev-<n>.
+ControlResult listInjectedCatalogue(const QList<ControlDeviceEntry>& catalogue)
+{
+	injectedCatalogue = catalogue;
+	controlDeviceCatalogueSetSourceForTest(&injectedCatalogueSource);
+	return ControlRegistry::instance()->invoke(QStringLiteral("plugin.list"), QJsonObject{});
+}
+
+//! Drops the seam: the seam is process-wide, so a slot never leaves its own behind.
+struct RealCatalogueOnExit
+{
+	~RealCatalogueOnExit() { controlDeviceCatalogueSetSourceForTest(nullptr); }
+};
+
+//! The id plugin.list reports for the device \a name of \a format in \a listed, or empty.
+QString listedIdOf(const ControlResult& listed, const QString& name, const QString& format)
+{
+	for (const QJsonValue& value : listed.result.value(QStringLiteral("devices")).toArray())
+	{
+		const QJsonObject device = value.toObject();
+		if (device.value(QStringLiteral("name")).toString() == name
+			&& device.value(QStringLiteral("format")).toString() == format)
+		{
+			return device.value(QStringLiteral("id")).toString();
+		}
+	}
+	return QString();
+}
+
+QSet<QString> listedIds(const ControlResult& listed)
+{
+	QSet<QString> ids;
+	for (const QJsonValue& value : listed.result.value(QStringLiteral("devices")).toArray())
+	{
+		ids.insert(value.toObject().value(QStringLiteral("id")).toString());
+	}
+	return ids;
+}
+
+//! The name \a id resolves to; empty and *error set when it is refused.
+QString resolvedName(const QString& id, ControlResult* error)
+{
+	ControlDeviceEntry entry;
+	int index = -1;
+	return controlDeviceById(id, &entry, &index, error) ? entry.name : QString();
+}
+
+//! A listed catalogue and two of its loadable same-host devices, with the ids the
+//! listing gave them: what a client holds when it calls plugin.load later.
+struct HeldPair
+{
+	QList<ControlDeviceEntry> real;
+	int held = -1;
+	int other = -1;
+	QString heldId;
+	QString otherId;
+	ControlResult listed;
+
+	const ControlDeviceEntry& heldEntry() const { return real.at(held); }
+	const ControlDeviceEntry& otherEntry() const { return real.at(other); }
+};
+
+bool listHeldPair(HeldPair* pair)
+{
+	pair->real = controlDeviceCatalogue();
+	const QList<int> indexes = sameHostDeviceIndexes(pair->real);
+	if (indexes.size() != 2) { return false; }
+	pair->held = indexes.at(0);
+	pair->other = indexes.at(1);
+	pair->listed = listInjectedCatalogue(pair->real);
+	pair->heldId = listedIdOf(pair->listed, pair->heldEntry().name, pair->heldEntry().format);
+	pair->otherId = listedIdOf(pair->listed, pair->otherEntry().name, pair->otherEntry().format);
+	return pair->listed.ok && !pair->heldId.isEmpty() && !pair->otherId.isEmpty();
+}
+
+//! The stored-preset identity of \a entry, as controlChainPresetEntry() matches it.
+ControlChainPresetDevice presetDeviceOf(const ControlDeviceEntry& entry)
+{
+	ControlChainPresetDevice device;
+	device.plugin = entry.name;
+	device.format = entry.format;
+	device.file = entry.file;
+	device.label = entry.label;
+	device.uri = entry.uri;
+	return device;
+}
+
+} // namespace
+
+void ControlDeviceCatalogueTest::idStaysOnItsDeviceWhenTheCatalogueIsReordered() {
+	RealCatalogueOnExit restore;
+	HeldPair pair;
+	QVERIFY2(listHeldPair(&pair), "this build lists no two loadable devices of one kind and format");
+
+	// The plug-in directory lists the same devices in another order: each id the client holds keeps
+	// naming the device it was handed out for.
+	injectedCatalogue = catalogueWithSwappedEntries(pair.real, pair.held, pair.other);
+
+	ControlResult error;
+	QCOMPARE(resolvedName(pair.heldId, &error), pair.heldEntry().name);
+	QCOMPARE(resolvedName(pair.otherId, &error), pair.otherEntry().name);
+	const ControlResult relisted = ControlRegistry::instance()->invoke(QStringLiteral("plugin.list"), QJsonObject{});
+	QCOMPARE(listedIdOf(relisted, pair.heldEntry().name, pair.heldEntry().format), pair.heldId);
+	QCOMPARE(listedIdOf(relisted, pair.otherEntry().name, pair.otherEntry().format), pair.otherId);
+}
+void ControlDeviceCatalogueTest::idOfAnUninstalledDeviceIsRefusedNotRepointed() {
+	RealCatalogueOnExit restore;
+	HeldPair pair;
+	QVERIFY2(listHeldPair(&pair), "this build lists no two loadable devices of one kind and format");
+
+	injectedCatalogue = catalogueWithoutEntry(pair.real, pair.held);
+
+	ControlResult error;
+	const QString resolved = resolvedName(pair.heldId, &error);
+	QVERIFY2(resolved.isEmpty(), qPrintable(QStringLiteral("the id of the removed '%1' resolved to '%2'")
+		.arg(pair.heldEntry().name, resolved)));
+	QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(error.errorMessage.contains(pair.heldEntry().name), qPrintable(error.errorMessage));
+	// Only the uninstalled device's id is lost: the device behind it keeps its id although it moved up.
+	ControlResult otherError;
+	QCOMPARE(resolvedName(pair.otherId, &otherError), pair.otherEntry().name);
+}
+void ControlDeviceCatalogueTest::idOfAnUninstalledDeviceCannotBeLoadedOntoATrack() {
+	RealCatalogueOnExit restore;
+	HeldPair pair;
+	QVERIFY2(listHeldPair(&pair), "this build lists no two loadable devices of one kind and format");
+	injectedCatalogue = catalogueWithoutEntry(pair.real, pair.held);
+
+	// A stale id must not put the device that took its place on the target: what the load path would
+	// have created is measured, not just the refusal.
+	auto* track = new InstrumentTrack(Engine::getSong());
+	ControlTarget target;
+	ControlResult resolved;
+	QVERIFY(resolveControlTarget(control::trackIdOf(track), &target, &resolved));
+	const int effectsBefore = static_cast<int>(target.chain->effects().size());
+	const QString instrumentBefore = track->instrument() != nullptr
+		? QString::fromUtf8(track->instrument()->descriptor()->name) : QString();
+
+	const ControlResult loaded = ControlRegistry::instance()->invoke(QStringLiteral("plugin.load"),
+		QJsonObject{{QStringLiteral("target"), control::trackIdOf(track)}, {QStringLiteral("device"), pair.heldId}});
+	QVERIFY2(!loaded.ok, qPrintable(QStringLiteral("plugin.load loaded a device for the id of the removed '%1'")
+		.arg(pair.heldEntry().name)));
+	QCOMPARE(loaded.errorKind, ControlErrorKind::Refused);
+	QCOMPARE(static_cast<int>(target.chain->effects().size()), effectsBefore);
+	QCOMPARE(track->instrument() != nullptr ? QString::fromUtf8(track->instrument()->descriptor()->name)
+		: QString(), instrumentBefore);
+
+	// The load the other id exists for still runs, and its reply names the id it was loaded by.
+	const ControlResult loadedOther = ControlRegistry::instance()->invoke(QStringLiteral("plugin.load"),
+		QJsonObject{{QStringLiteral("target"), control::trackIdOf(track)}, {QStringLiteral("device"), pair.otherId}});
+	QVERIFY2(loadedOther.ok, qPrintable(loadedOther.errorMessage));
+	QCOMPARE(loadedOther.result.value(QStringLiteral("device")).toString(), pair.otherId);
+}
+void ControlDeviceCatalogueTest::deviceInstalledLaterGetsAnIdNoDeviceHad() {
+	RealCatalogueOnExit restore;
+	HeldPair pair;
+	QVERIFY2(listHeldPair(&pair), "this build lists no two loadable devices of one kind and format");
+	const QSet<QString> before = listedIds(pair.listed);
+
+	injectedCatalogue = catalogueWithAddedFirstEntry(pair.real, pair.heldEntry());
+	const ControlResult relisted = ControlRegistry::instance()->invoke(QStringLiteral("plugin.list"), QJsonObject{});
+	const QString addedId = listedIdOf(relisted, pair.heldEntry().name + QStringLiteral("-installed-after-the-listing"),
+		pair.heldEntry().format);
+	QVERIFY2(!addedId.isEmpty(), "the installed device is not listed");
+	QVERIFY2(!before.contains(addedId), qPrintable(QStringLiteral("the installed device took '%1', an id the "
+		"earlier listing already gave a device").arg(addedId)));
+	ControlResult error;
+	QCOMPARE(resolvedName(addedId, &error), pair.heldEntry().name + QStringLiteral("-installed-after-the-listing"));
+
+	// Every device that was there keeps its id although each now sits one place later, and an id no
+	// device ever had is a not_found, not another device.
+	QCOMPARE(resolvedName(pair.heldId, &error), pair.heldEntry().name);
+	QCOMPARE(resolvedName(pair.otherId, &error), pair.otherEntry().name);
+	ControlResult unknown;
+	QVERIFY(resolvedName(QStringLiteral("dev-999999"), &unknown).isEmpty());
+	QCOMPARE(unknown.errorKind, ControlErrorKind::NotFound);
+}
+void ControlDeviceCatalogueTest::presetDeviceReportsTheIdPluginListGave() {
+	RealCatalogueOnExit restore;
+	HeldPair pair;
+	QVERIFY2(listHeldPair(&pair), "this build lists no two loadable devices of one kind and format");
+	injectedCatalogue = catalogueWithSwappedEntries(pair.real, pair.held, pair.other);
+
+	// A chain preset names its device by identity; the dev-<n> its reply carries must still be the id
+	// plugin.list gave that device, not the device's place in the refreshed list.
+	ControlDeviceEntry entry;
+	int index = -1;
+	ControlResult error;
+	QVERIFY2(controlChainPresetEntry(presetDeviceOf(pair.heldEntry()), &entry, &index, &error),
+		qPrintable(error.errorMessage));
+	QCOMPARE(entry.name, pair.heldEntry().name);
+	QCOMPARE(control::deviceId(index), pair.heldId);
+}
