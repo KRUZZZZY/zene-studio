@@ -32,6 +32,7 @@
 #include <QSet>
 
 #include "Engine.h"
+#include "MarkerActions.h"
 #include "Song.h"
 
 namespace lmms
@@ -94,6 +95,26 @@ int markerElementCount(const QDomElement& element)
 		++count;
 	}
 	return count;
+}
+
+//! A stored marker action that could never run (unknown command, a marker.*
+//! command, or arguments its schema refuses) is dropped with its arguments:
+//! marker.set refuses to store such a pair, so a file carrying one was
+//! hand-edited or written by another build. Loading refuses nothing - the
+//! marker's position and name are the user's - but the crossing would only
+//! warn on every pass, and the loss is gone from the next save either way,
+//! so it is reported here on the load-error channel (Song::collectError),
+//! the warp-marker precedent (Clip.cpp).
+void reportActionDropped(const QString& action, const QString& problem)
+{
+	qWarning("ProjectMarkers: marker action '%s' was left out of this load: %s.",
+		qPrintable(action), qPrintable(problem));
+	if (Song* song = Engine::getSong())
+	{
+		song->collectError(ProjectMarkers::tr("Marker action '%1' in the project file was left out: %2. "
+			"The marker itself loaded without its action, and the action will not be saved again.")
+			.arg(action, problem));
+	}
 }
 
 //! Cluster review-b17c98e11-port: markers past the cap are gone from the next
@@ -232,9 +253,19 @@ void ProjectMarkers::load(const QDomElement& element)
 			continue;
 		}
 		// A negative tick is clamped as add() and replace() clamp it.
-		loaded.append(Marker{savedId(child), std::max(0, tick),
+		Marker marker{savedId(child), std::max(0, tick),
 			child.attribute(QStringLiteral("name")), child.attribute(QStringLiteral("color")), child.attribute(QStringLiteral("action")),
-			child.attribute(QStringLiteral("args"))});
+			child.attribute(QStringLiteral("args"))};
+		// The same validation marker.set applies (markeractions::actionProblem):
+		// a pair that could never run is dropped here, reported, and gone from
+		// the next save - the marker loads without it.
+		if (const QString problem = markeractions::actionProblem(marker.action, marker.args); !problem.isEmpty())
+		{
+			reportActionDropped(marker.action, problem);
+			marker.action.clear();
+			marker.args.clear();
+		}
+		loaded.append(marker);
 	}
 	// The ones that did not fit are gone from the next save, so the loss is
 	// said out loud here instead of showing up as a smaller saved project.

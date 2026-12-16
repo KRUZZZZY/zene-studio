@@ -507,9 +507,108 @@ private slots:
 		QCOMPARE(ProjectMarkers::instance().find(idMarker(id))->action, QStringLiteral("transport.play"));
 	}
 
+	//! A <markers> element with \a spec per marker ("id|tick|name|action|args"),
+	//! action and args omitted when the spec stops short of them.
+	QDomElement markersWithActions(const QStringList& specs)
+	{
+		QDomDocument doc;
+		QDomElement list = doc.createElement(QStringLiteral("markers"));
+		for (const QString& spec : specs)
+		{
+			const QStringList parts = spec.split(QLatin1Char('|'));
+			QDomElement marker = doc.createElement(QStringLiteral("marker"));
+			marker.setAttribute(QStringLiteral("id"), parts.at(0));
+			marker.setAttribute(QStringLiteral("tick"), parts.at(1));
+			marker.setAttribute(QStringLiteral("name"), parts.at(2));
+			if (parts.size() > 3) { marker.setAttribute(QStringLiteral("action"), parts.at(3)); }
+			if (parts.size() > 4) { marker.setAttribute(QStringLiteral("args"), parts.at(4)); }
+			list.appendChild(marker);
+		}
+		doc.appendChild(list);
+		return list;
+	}
+
+	//! The load side of aMarkerActionCannotCarryArgumentsItsCommandWouldRefuse:
+	//! a hand-edited (or older) file's marker action must satisfy the same
+	//! validation marker.set applies, or the pair loads into a state the
+	//! crossing can only refuse. The marker itself loads (its position and
+	//! name are the user's), its action is dropped, and the loss is reported
+	//! on the load-error channel - never silently, and never by refusing a
+	//! project that only a newer build can read.
+	void aLoadedMarkerActionThatWouldNotValidateIsDroppedAndReported()
+	{
+		ProjectMarkers& markers = ProjectMarkers::instance();
+		markers.clear();
+		Engine::getSong()->clearErrors();
+
+		markers.load(markersWithActions({
+			QStringLiteral("1|96|Plain"),
+			QStringLiteral("2|192|Tempo|transport.set_tempo|{\"bpm\":120}"),
+			QStringLiteral("3|288|MissingBpm|transport.set_tempo|{}"),
+			QStringLiteral("4|384|OutOfRange|transport.set_tempo|{\"bpm\":5000}"),
+			QStringLiteral("5|480|Unknown|no.such_command|{}"),
+			QStringLiteral("6|576|SelfRef|marker.jump|{}"),
+			QStringLiteral("7|672|ExtraArg|transport.play|{\"bpm\":120}"),
+			QStringLiteral("8|768|BadJson|transport.set_tempo|{"),
+		}));
+
+		QCOMPARE(markers.markers().size(), 8);
+		QVERIFY(markers.find(1)->action.isEmpty());
+		QCOMPARE(markers.find(2)->action, QStringLiteral("transport.set_tempo"));
+		QCOMPARE(markers.find(2)->args, QStringLiteral("{\"bpm\":120}"));
+
+		for (const int dropped : {3, 4, 5, 6, 7, 8})
+		{
+			const Marker* marker = markers.find(dropped);
+			QVERIFY2(marker != nullptr, qPrintable(QStringLiteral("marker %1 did not load").arg(dropped)));
+			QVERIFY2(marker->action.isEmpty() && marker->args.isEmpty(),
+				qPrintable(QStringLiteral("marker %1 kept action '%2' args '%3'")
+					.arg(dropped).arg(marker->action, marker->args)));
+		}
+
+		QVERIFY2(Engine::getSong()->hasErrors(),
+			"a marker action dropped on load was silent in the load-errors report");
+		const QString summary = Engine::getSong()->errorSummary();
+		for (const QString& named : {QStringLiteral("transport.set_tempo"),
+				QStringLiteral("no.such_command"), QStringLiteral("marker.jump"),
+				QStringLiteral("transport.play")})
+		{
+			QVERIFY2(summary.contains(named),
+				qPrintable(QStringLiteral("the report does not name '%1': %2").arg(named, summary)));
+		}
+		Engine::getSong()->clearErrors();
+		markers.clear();
+	}
+
+	//! The boundary: a file whose actions all validate loads whole and
+	//! reports nothing - and keeps its actions verbatim, so a project saved
+	//! by every build stores exactly what it stored before.
+	void aLoadedMarkerElementWithOnlyValidActionsReportsNothing()
+	{
+		ProjectMarkers& markers = ProjectMarkers::instance();
+		markers.clear();
+		Engine::getSong()->clearErrors();
+
+		markers.load(markersWithActions({
+			QStringLiteral("1|96|Plain"),
+			QStringLiteral("2|192|Tempo|transport.set_tempo|{\"bpm\":120}"),
+			QStringLiteral("3|288|Play|transport.play|{}"),
+		}));
+
+		QCOMPARE(markers.markers().size(), 3);
+		QCOMPARE(markers.find(2)->action, QStringLiteral("transport.set_tempo"));
+		QCOMPARE(markers.find(2)->args, QStringLiteral("{\"bpm\":120}"));
+		QVERIFY(!Engine::getSong()->hasErrors());
+		markers.clear();
+	}
+
 	void jumpGoesToTheNextMarker()
 	{
 		Song* song = Engine::getSong();
+		// Own marker, not the one an earlier case left behind: the loader
+		// cases above clear the list, so this case sets up what it jumps to.
+		song->clearProject();
+		QVERIFY(run(QStringLiteral("marker.add"), {{QStringLiteral("tick"), 192}}).ok);
 		QVERIFY(run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), 0}}).ok);
 		const ControlResult jumped = run(QStringLiteral("marker.jump"), {{QStringLiteral("direction"), QStringLiteral("next")}});
 		QVERIFY2(jumped.ok, qPrintable(jumped.errorMessage));
