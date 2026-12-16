@@ -154,6 +154,103 @@ private:
 	bool& m_destroyed;
 };
 
+//! BUG new-p12-262: a job a worker is inside must not be claimable again. Both jobs below
+//! requeue themselves the way the mixer does - from inside doProcessing()
+//! (MixerChannel::processed() queues the receivers the sender just satisfied) - and record
+//! a second entry instead of hiding it.
+
+//! One thread: the job's own doProcessing() requeues it and then makes the claim a second
+//! worker would make.
+class NestedRequeueJob : public ThreadableJob
+{
+public:
+	bool requiresProcessing() const override { return true; }
+
+	//! One period's work for this job: queue(), then process().
+	void claimOnce()
+	{
+		queue();
+		process();
+	}
+
+	int runs() const { return m_runs.load(); }
+	//! Entries into doProcessing() that began while another entry was still running.
+	int overlappingEntries() const { return m_overlapping.load(); }
+
+protected:
+	void doProcessing() override
+	{
+		const int run = ++m_runs;
+		if (m_inside.exchange(true)) { ++m_overlapping; }
+		if (run == 1)
+		{
+			// The requeue from inside the run, and the claim a second worker would make
+			// with the Queued state that requeue just wrote.
+			queue();
+			process();
+		}
+		m_inside.store(false);
+	}
+
+private:
+	std::atomic<int> m_runs{0};
+	std::atomic<int> m_overlapping{0};
+	std::atomic<bool> m_inside{false};
+};
+
+//! Two threads: a worker is held inside doProcessing() by a handshake (no sleep, no
+//! timing) while the case makes the second claim on its own thread.
+class CrossThreadRequeueJob : public ThreadableJob
+{
+public:
+	bool requiresProcessing() const override { return true; }
+
+	void claimWhileWorkerIsInside()
+	{
+		queue();
+		std::thread worker([this] { process(); });
+		{
+			std::unique_lock<std::mutex> lock(m_mutex);
+			m_entered.wait(lock, [this] { return m_insideRun; });
+		}
+		queue();
+		process();
+		{
+			const std::lock_guard<std::mutex> lock(m_mutex);
+			m_release = true;
+		}
+		m_entered.notify_all();
+		worker.join();
+	}
+
+	int runs() const { return m_runs.load(); }
+	int overlappingEntries() const { return m_overlapping.load(); }
+
+protected:
+	void doProcessing() override
+	{
+		const int run = ++m_runs;
+		if (m_inside.exchange(true)) { ++m_overlapping; }
+		if (run == 1)
+		{
+			std::unique_lock<std::mutex> lock(m_mutex);
+			m_insideRun = true;
+			m_entered.notify_all();
+			m_entered.wait(lock, [this] { return m_release; });
+		}
+		m_inside.store(false);
+	}
+
+private:
+	std::atomic<int> m_runs{0};
+	std::atomic<int> m_overlapping{0};
+	std::atomic<bool> m_inside{false};
+	std::mutex m_mutex;
+	std::condition_variable m_entered;
+	bool m_insideRun = false;
+	bool m_release = false;
+};
+
 //! Always claimable, so every addJob() call really takes a slot: a job that reports
 //! itself done would be skipped and the queue would never reach capacity.
 class OverflowFillerJob : public ThreadableJob
@@ -331,6 +428,43 @@ private slots:
 		job.reset();
 
 		QVERIFY2(destroyed, "deleting a ThreadableJob must run the derived destructor");
+	}
+
+	//! BUG new-p12-262: queue() must not offer a job a worker is inside to another worker.
+	//! Requeueing an active job used to force it back to Queued, so the next process() -
+	//! the second worker's claim - ran doProcessing() a second time, overlapping the run
+	//! that was still in flight. Only Unstarted and Done may become Queued.
+	void requeueingAnActiveJobDoesNotRunItTwice()
+	{
+		NestedRequeueJob job;
+
+		job.claimOnce();
+
+		QCOMPARE(job.runs(), 1);
+		QCOMPARE(job.overlappingEntries(), 0);
+		QVERIFY2(job.state() == ThreadableJob::ProcessingState::Done,
+			"a job that finished its run must report Done");
+
+		// The guard must not swallow the ordinary per-period requeue: a Done job is
+		// claimable again, which is how every stage reuses its jobs.
+		job.claimOnce();
+		QCOMPARE(job.runs(), 2);
+		QVERIFY2(job.state() == ThreadableJob::ProcessingState::Done,
+			"the second period's run must end Done as well");
+	}
+
+	//! The reported window with the second claim on a second thread: the worker is held
+	//! inside doProcessing() by a handshake while this thread calls queue() and process().
+	void aRequeuedActiveJobIsNotClaimedByASecondThread()
+	{
+		CrossThreadRequeueJob job;
+
+		job.claimWhileWorkerIsInside();
+
+		QCOMPARE(job.runs(), 1);
+		QCOMPARE(job.overlappingEntries(), 0);
+		QVERIFY2(job.state() == ThreadableJob::ProcessingState::Done,
+			"the worker's run must end Done, not stay Queued for another claim");
 	}
 
 	void initTestCase()

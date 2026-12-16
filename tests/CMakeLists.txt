@@ -196,6 +196,8 @@ set(LMMS_TESTS
 	src/core/ControlSessionRecordLandTest.cpp
 	src/core/ControlMidiReconnectSharedTest.cpp
 	src/core/ControlPluginBusesTest.cpp
+	# Cluster new-p8-90: a route's undo puts the bus activation back, command path, sparse layout.
+	src/core/ControlPluginBusActivationTest.cpp
 	src/core/ControlHostedDeviceCatalogueTest.cpp
 	src/core/RackZoneFeedRunTest.cpp
 	src/core/ScriptDawEffectsTest.cpp
@@ -675,6 +677,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MidiClockExpiryTest.cpp
 	src/core/MidiInputGateTest.cpp
 	src/core/MidiWinMMShortMessageTest.cpp
+	# cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions.
+	src/core/MidiWinMMDeviceRefreshTest.cpp
 	src/core/MidiLearnThreadTest.cpp
 	src/core/MidiSurfaceInputTest.cpp
 	src/core/MidiRetroCaptureTest.cpp
@@ -1183,6 +1187,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ArrangementModesTest.cpp
 	# 0.5.0 L06: automation lanes, trim, shapes, transform, thinning, curves, last touched.
 	src/core/AutomationLanesTest.cpp
+	# ED-184: the curve a drawn shape writes on the segments it generates (the shapes suite above is
+	# at the file-length ratchet, so this companion file holds the draw's own curve cases).
+	src/core/AutomationShapeCurveTest.cpp
 	# 0.5.0 L06 (Q050-022): automation lanes as track children - ownership, folding, delete-with-owner.
 	src/core/AutomationLaneChildrenTest.cpp
 	# cluster 980: the inverse track.remove reports is a command that restores the track.
@@ -2822,6 +2829,10 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 	# WinMM short-message packing: the regression reads the output path's source by its compiled-in root.
 	if(LMMS_TEST_NAME STREQUAL "MidiWinMMShortMessageTest")
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+	endif()
+	if(LMMS_TEST_NAME STREQUAL "MidiWinMMDeviceRefreshTest")
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
 			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 	endif()
@@ -4730,6 +4741,10 @@ target_compile_definitions(ControlPluginBusesTest PRIVATE
 	LMMS_BUSES_TEST_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
 add_dependencies(ControlPluginBusesTest buses_test_instrument)
 set_target_properties(ControlPluginBusesTest PROPERTIES ENABLE_EXPORTS ON)
+target_compile_definitions(ControlPluginBusActivationTest PRIVATE
+	LMMS_BUSES_TEST_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
+add_dependencies(ControlPluginBusActivationTest buses_test_instrument)
+set_target_properties(ControlPluginBusActivationTest PROPERTIES ENABLE_EXPORTS ON)
 
 # Cluster new-p14-49: ControlBounceSupportTest measures what a queued bounce's mixer dependency set covers.
 # Two of its cases need a real device and a real multi-output instrument, so the test is told where the build

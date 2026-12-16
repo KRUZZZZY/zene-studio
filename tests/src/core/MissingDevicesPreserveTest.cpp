@@ -416,12 +416,12 @@ private slots:
 		QTest::addColumn<QString>("format");
 		QTest::addColumn<QString>("name");
 		QTest::newRow("vst3") << QString(
-			"<effect name=\"vst3effect\" vendor=\"Ghost Audio\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\">"
+			"<effect name=\"vst3effect\" vendor=\"Ghost Audio\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\" id=\"4242\">"
 			"<vst3effect><componentstate>QUJD</componentstate>"
 			"<key><attribute name=\"file\" value=\"/nonexistent/GhostFx.vst3\"/><attribute name=\"class\" value=\"GhostFx\"/></key>"
 			"</vst3effect></effect>") << "vst3" << "GhostFx";
 		QTest::newRow("clap") << QString(
-			"<effect name=\"clapeffect\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\"><clapeffect><state>QUJD</state>"
+			"<effect name=\"clapeffect\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\" id=\"4242\"><clapeffect><state>QUJD</state>"
 			"<key><attribute name=\"file\" value=\"/nonexistent/ghostfx.clap\"/><attribute name=\"id\" value=\"com.ghost.fx\"/>"
 			"<attribute name=\"name\" value=\"Ghost FX\"/></key></clapeffect></effect>") << "clap" << "Ghost FX";
 	}

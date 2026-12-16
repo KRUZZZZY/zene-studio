@@ -61,9 +61,24 @@ public:
 		m_state = ProcessingState::Unstarted;
 	}
 
+	/*! Offer this job to a worker.
+	 *
+	 * Only a state no worker owns moves to Queued: forcing a job that is InProgress back
+	 * to Queued lets a second worker claim it and run doProcessing() while the first one
+	 * is still inside it (cluster new-p12-262). A requeue that arrives during that window
+	 * is dropped - the work it asks for is already running - and a queue that arrives just
+	 * after the run ends is honoured, because the compare-exchange re-reads the state.
+	 */
 	inline void queue()
 	{
-		m_state = ProcessingState::Queued;
+		auto expected = m_state.load();
+		while (expected != ProcessingState::InProgress)
+		{
+			if (m_state.compare_exchange_weak(expected, ProcessingState::Queued))
+			{
+				return;
+			}
+		}
 	}
 	
 	inline void done()

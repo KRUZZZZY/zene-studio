@@ -2899,6 +2899,7 @@ tests/src/core/AutomationLaneChildrenTest.cpp
 tests/src/core/AutomationLanesTest.cpp
 tests/src/core/AutomationRenderAllocationTest.cpp
 tests/src/core/AutomationScratchWorkTest.cpp
+tests/src/core/AutomationShapeCurveTest.cpp
 tests/src/core/AutomationWriteToEndTest.cpp
 tests/src/core/BiquadSectionTest.cpp
 tests/src/core/BlockPacer.h
@@ -2954,6 +2955,7 @@ tests/src/core/ControlHostedDeviceCatalogueTest.cpp
 tests/src/core/ControlLinkCommandsTest.cpp
 tests/src/core/ControlLinkCommandsTestParts.h
 tests/src/core/ControlMidiReconnectSharedTest.cpp
+tests/src/core/ControlPluginBusActivationTest.cpp
 tests/src/core/ControlPluginBusesTest.cpp
 # Template save undo/redo coverage for default, named, and new templates.
 tests/src/core/ControlProjectTemplateTest.cpp
@@ -3136,6 +3138,7 @@ tests/src/core/NoteNoOpEditUndoStepTest.cpp
 tests/src/core/NotePlaybackTest.cpp
 tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
+tests/src/core/NoteSlicePitchCurveTest.h
 tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
 tests/src/core/NoteToolsTimingTest.cpp
@@ -4674,3 +4677,12 @@ docs/qwen-fixes-2026-10/cluster-new-p10-197.md
 docs/qwen-fixes-2026-10/cluster-new-p17-204.md
 # cluster new-p14-242 (2026-11): the retro audio ring published the overrun count after the frame snapshot.
 docs/qwen-fixes-2026-10/cluster-new-p14-242.md
+# cluster new-p14-180: the portable device-change watch the WinMM client polls.
+include/MidiWinMMDeviceWatch.h
+# cluster new-p14-180: the portable refresh steps MidiWinMM::updateDeviceList() delegates to.
+include/MidiWinMMDeviceRefresh.h
+# cluster new-p14-180: companion cases for MidiWinMMShortMessageTest (device refresh keeps subscriptions).
+tests/src/core/MidiWinMMSubscriptionRefreshTest.h
+# cluster new-p14-180: a WinMM device-list refresh keeps, drops and restores subscriptions (fake client, real ports).
+tests/src/core/MidiWinMMDeviceRefreshTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-180.md

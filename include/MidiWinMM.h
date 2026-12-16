@@ -31,9 +31,13 @@
 #include <windows.h>
 #include <mmsystem.h>
 
+#include <QStringList>
+#include <QTimer>
+
 #include "MidiClient.h"
 #include "MidiInputGate.h"
 #include "MidiPort.h"
+#include "MidiWinMMDeviceWatch.h"
 #include "MidiWinMMOutput.h"
 
 
@@ -123,6 +127,13 @@ public:
 		return false;
 	}
 
+	//! Cluster new-p14-180: the device watch re-reads the WinMM device list every two seconds
+	//! and a change refreshes the ports and runs the reconnect memory (MidiWinMMDeviceRefresh).
+	bool noticesPortChanges() const override
+	{
+		return true;
+	}
+
 	//! Cluster new-p9-276: realtime output is handed to a bounded queue; the worker drains it.
 	//! Cluster new-p15-126: an event WinMM has no short message for (SysEx) is refused and
 	//! counted here too, so the refusal is visible through the MIDI status the client already
@@ -134,11 +145,20 @@ public:
 
 
 private:// slots:
+	//! Closes and reopens every device, then lets MidiWinMMDeviceRefresh bring the subscriptions,
+	//! the port lists and the reconnect memory up to date (cluster new-p14-180).
+	//! Reached from the device watch's timer on the GUI thread.
 	void updateDeviceList();
+
+	//! "in:" / "out:" prefixed names of every WinMM device, in index order: the watch's probe.
+	QStringList probeDeviceNames() const;
 
 
 private:
+	//! Opens every device and publishes the outputs; the inputs are not started yet.
 	void openDevices();
+	//! midiInStart() on every opened input, once the subscriptions are final.
+	void startInputDevices();
 	void closeDevices();
 
 	static void WINAPI CALLBACK inputCallback( HMIDIIN _hm, UINT _msg,
@@ -164,6 +184,12 @@ private:
 	MidiWinMMOutput m_output;
 
 	MidiInputGate m_inputGate;
+
+	//! WinMM sends no device-change notification, so the list is polled (GUI thread) and a
+	//! change calls updateDeviceList(). Cluster new-p14-180.
+	static constexpr int DeviceWatchIntervalMs = 2000;
+	MidiWinMMDeviceWatch m_deviceWatch;
+	QTimer m_deviceTimer;
 	QMap<HMIDIIN, QString> m_inputDevices;
 	QMap<HMIDIOUT, QString> m_outputDevices;
 

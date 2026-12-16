@@ -180,17 +180,48 @@ void InstrumentOutputBuses::storeRoute(int bus, int channelId)
 	slot->cachedIndex.store(-1, std::memory_order_relaxed);
 }
 
+auto InstrumentOutputBuses::activeInLayout(int bus) const -> bool
+{
+	return bus >= 0 && bus < busCount() && m_layout[static_cast<std::size_t>(bus)].firstChannel >= 0;
+}
+
+auto InstrumentOutputBuses::activate(int bus) -> bool
+{
+	return m_enable && m_enable(bus) && activeInLayout(bus);
+}
+
+auto InstrumentOutputBuses::deactivate(int bus) -> bool
+{
+	if (!m_disable || !m_disable(bus)) { return false; }
+	return !activeInLayout(bus);
+}
+
 auto InstrumentOutputBuses::route(int bus, int channelId) -> bool
 {
 	if (bus < 1 || bus >= busCount()) { return false; }
-	if (channelId >= 0 && m_layout[static_cast<std::size_t>(bus)].firstChannel < 0)
-	{
-		// An inactive bus (a VST3 aux output) is switched on by the host, which reports the new layout.
-		if (!m_enable || !m_enable(bus)) { return false; }
-		if (bus >= busCount() || m_layout[static_cast<std::size_t>(bus)].firstChannel < 0) { return false; }
-	}
+	if (channelId >= 0 && !activeInLayout(bus) && !activate(bus)) { return false; }
 	storeRoute(bus, channelId);
 	return true;
+}
+
+auto InstrumentOutputBuses::activation() const -> Activation
+{
+	Activation state(m_layout.size(), false);
+	for (int bus = 0; bus < busCount(); ++bus) { state[static_cast<std::size_t>(bus)] = activeInLayout(bus); }
+	return state;
+}
+
+auto InstrumentOutputBuses::restoreActivation(const Activation& before) -> bool
+{
+	bool restored = true;
+	// Highest first, so a host that keeps its tail buses together switches the tail off first.
+	for (int bus = busCount() - 1; bus >= 1; --bus)
+	{
+		const bool wasActive = static_cast<std::size_t>(bus) < before.size() && before[static_cast<std::size_t>(bus)];
+		if (wasActive || !activeInLayout(bus)) { continue; }
+		if (!deactivate(bus)) { restored = false; }
+	}
+	return restored;
 }
 
 auto InstrumentOutputBuses::routeOf(int bus) const -> int

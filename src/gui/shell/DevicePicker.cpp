@@ -56,7 +56,7 @@ constexpr int PageRows = 10;
 
 struct Row
 {
-	int index;
+	int index;  //!< the entry's stable dev-<n> number (ControlDeviceEntry::number), not its place in the list
 	bool favourite;
 	ControlDeviceEntry entry;
 };
@@ -170,7 +170,7 @@ void DevicePicker::fill(Kind kind)
 		const ControlDeviceEntry& entry = catalogue.at(i);
 		const QString key = entry.kind == wanted ? pluginorganiser::keyOf(entry) : QString();
 		const pluginorganiser::Entry organised = key.isEmpty() ? pluginorganiser::Entry{} : pluginorganiser::entry(key);
-		if (entry.kind == wanted && !organised.hidden) { rows.push_back(Row{i, organised.favourite, entry}); }
+		if (entry.kind == wanted && !organised.hidden) { rows.push_back(Row{entry.number, organised.favourite, entry}); }
 	}
 	// Favourites first, then by name - the order a musician scans.
 	std::stable_sort(rows.begin(), rows.end(), [](const Row& l, const Row& r) {

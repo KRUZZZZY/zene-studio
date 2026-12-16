@@ -119,6 +119,24 @@ auto HostedPlugin::activateOutputBuses(int upTo) -> bool
 	return activated;
 }
 
+auto HostedPlugin::deactivateOutputBuses(int bus) -> bool
+{
+	auto& d = *m_impl;
+	if (d.prepared || !d.component) { return false; }
+	if (bus < 1 || bus >= static_cast<int>(d.outputBusDescs.size())) { return false; }
+	// Any bus can go off, whatever later buses are active: an undo puts the buses back to the activation the
+	// plug-in was in before the route, and that state may well be one with a hole (an aux bus the plug-in
+	// keeps on while an earlier one is off). Refusing it would leave the route's bus switched on.
+	auto& desc = d.outputBusDescs[static_cast<std::size_t>(bus)];
+	if (!desc.active) { return true; }  // already off: the state asked for
+	if (d.component->activateBus(kAudio, kOutput, bus, false) != kResultOk) { return false; }
+	desc.active = false;
+	std::vector<BusDescriptor> all = d.inputBusDescs;
+	all.insert(all.end(), d.outputBusDescs.begin(), d.outputBusDescs.end());
+	d.layout = mapBuses(all);
+	return true;
+}
+
 void HostedPlugin::refreshNoteExpressions()
 {
 	auto& d = *m_impl;

@@ -628,6 +628,8 @@ include/MidiSurfaceInput.h
 include/MidiTakeCapture.h
 include/MidiTakeRecorder.h
 include/MidiWinMM.h
+include/MidiWinMMDeviceRefresh.h
+include/MidiWinMMDeviceWatch.h
 include/MidiWinMMOutRouting.h
 include/MidiWinMMOutput.h
 include/MidiWinMMShortMessage.h
@@ -2945,6 +2947,7 @@ tests/src/core/AutomationRampSeekTest.cpp
 tests/src/core/AutomationRenderAllocationTest.cpp
 tests/src/core/AutomationRenderLockTest.cpp
 tests/src/core/AutomationScratchWorkTest.cpp
+tests/src/core/AutomationShapeCurveTest.cpp
 tests/src/core/AutomationThinTest.cpp
 tests/src/core/AutomationWriteToEndTest.cpp
 tests/src/core/BandLimitedWaveTest.cpp
@@ -3029,6 +3032,7 @@ tests/src/core/ControlNoteNoOpUndoTest.cpp
 tests/src/core/ControlNoteScaleVerbsTest.cpp
 tests/src/core/ControlOscServerTest.cpp
 tests/src/core/ControlPathRulesTest.cpp
+tests/src/core/ControlPluginBusActivationTest.cpp
 tests/src/core/ControlPluginBusesTest.cpp
 tests/src/core/ControlProjectArchiveTest.cpp
 tests/src/core/ControlProjectMediaTest.cpp
@@ -3237,7 +3241,9 @@ tests/src/core/MidiSndioTest.cpp
 tests/src/core/MidiSurfaceInputTest.cpp
 tests/src/core/MidiTakeRecordTest.cpp
 tests/src/core/MidiTakeReplaceCostTest.cpp
+tests/src/core/MidiWinMMDeviceRefreshTest.cpp
 tests/src/core/MidiWinMMShortMessageTest.cpp
+tests/src/core/MidiWinMMSubscriptionRefreshTest.h
 tests/src/core/MidiWorkerShutdownTest.cpp
 tests/src/core/MidiWorkflowBindingsTest.cpp
 tests/src/core/MissingDevicesPreserveTest.cpp
@@ -3290,6 +3296,7 @@ tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/NoteRandomTest.cpp
 tests/src/core/NoteSelectionIdentityTest.cpp
 tests/src/core/NoteShapeValidationTest.cpp
+tests/src/core/NoteSlicePitchCurveTest.h
 tests/src/core/NoteStartAllocationTest.cpp
 tests/src/core/NoteToolsTest.cpp
 tests/src/core/NoteToolsTimingTest.cpp
