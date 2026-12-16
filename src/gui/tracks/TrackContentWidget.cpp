@@ -194,6 +194,20 @@ void TrackContentWidget::addClipView( ClipView * clipv )
  *
  * \param clipv The ClipView to add.
  */
+void TrackContentWidget::removeClipViewForPattern( int pattern )
+{
+	for (ClipView* clipView : m_clipViews)
+	{
+		if (clipView->getClip() != nullptr && clipView->getClip()->startPosition().getBar() == pattern)
+		{
+			removeClipView( clipView );
+			return;
+		}
+	}
+}
+
+
+
 void TrackContentWidget::removeClipView( ClipView * clipv )
 {
 	clipViewVector::iterator it = std::find( m_clipViews.begin(),
@@ -720,7 +734,6 @@ void TrackContentWidget::contextMenuEvent( QContextMenuEvent * cme )
 	QMenu contextMenu( this );
 	QAction *pasteA = contextMenu.addAction( embed::getIconPixmap( "edit_paste" ),
 					tr( "Paste" ), [this, cme](){ contextMenuAction( cme, ContextMenuAction::Paste ); } );
-	// If we can't paste in the current TCW for some reason, disable the action so the user knows
 	pasteA->setEnabled( canPasteSelection( getPosition( cme->x() ), getMimeData() ) ? true : false );
 
 	contextMenu.exec( QCursor::pos() );
