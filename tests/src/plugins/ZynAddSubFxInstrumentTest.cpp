@@ -288,6 +288,17 @@ private slots:
 		return true;
 	}
 
+	//! Whether the two renders carry the same samples at one frame, on both channels.
+	static bool sameSamplesAtFrame(const std::array<std::vector<float>, 2>& a,
+		const std::array<std::vector<float>, 2>& b, f_cnt_t frame)
+	{
+		for (ch_cnt_t channel = 0; channel < 2; ++channel)
+		{
+			if (std::fabs(a[channel][frame] - b[channel][frame]) > 1e-9f) { return false; }
+		}
+		return true;
+	}
+
 	//! The first frame in [from, to) at which the two renders differ, or `to` when they
 	//! do not differ at all.
 	static f_cnt_t firstDifference(const std::array<std::vector<float>, 2>& a,
@@ -335,28 +346,44 @@ private slots:
 
 	//! A note scheduled exactly on a block boundary starts in THAT block: Zyn generates
 	//! the block that starts at a boundary when the render reaches the boundary, so an
-	//! event that sits on one has to be applied before the render gets there.
+	//! event that sits on one has to be applied before the render gets there. That
+	//! copy-before-generate lookahead means the event cannot sound before its
+	//! boundary - not even at boundary-1 - and it must sound inside the block that
+	//! starts there.
 	void theScheduledFrameOnABlockBoundaryStartsInThatBlock()
 	{
-		InstrumentTrack track{Engine::getSong()};
-		TestInstrument instrument{&track};
-
 		const auto frames = Engine::audioEngine()->framesPerPeriod();
 		const auto block = static_cast<f_cnt_t>(LocalZynAddSubFx::SynthBlockSize);
 
-		const auto reference = renderPeriod(instrument, frames);
+		// Every block boundary inside the period: 64, 128 and 192 when the block is
+		// SynthBlockSize (64) frames. A fresh instrument per boundary, so no note
+		// from an earlier boundary is still sounding in this boundary's reference.
+		for (const auto boundary : {block, 2 * block, 3 * block})
+		{
+			QVERIFY2(boundary > 0 && boundary + block <= frames,
+				"the period is too small for this block boundary");
 
-		// The note, scheduled exactly on the boundary of the first block.
-		const MidiEvent noteOn{MidiNoteOn, 0, 60, 100};
-		QVERIFY(instrument.handleMidiEvent(noteOn, TimePos(), block));
-		const auto withNote = renderPeriod(instrument, frames);
+			InstrumentTrack track{Engine::getSong()};
+			TestInstrument instrument{&track};
 
-		// The note starts in the block that begins at the scheduled frame.
-		QVERIFY2(sameSamples(reference, withNote, 0, block),
-			"the note started before the block it was scheduled on");
-		const auto first = firstDifference(reference, withNote, 0, frames);
-		QVERIFY2(first < block + block,
-			"the note started in the block after the one it was scheduled on");
+			const auto reference = renderPeriod(instrument, frames);
+
+			// The note, scheduled exactly on this block boundary.
+			const MidiEvent noteOn{MidiNoteOn, 0, 60, 100};
+			QVERIFY(instrument.handleMidiEvent(noteOn, TimePos(), boundary));
+			const auto withNote = renderPeriod(instrument, frames);
+
+			// Nothing before the boundary may change - explicitly including the
+			// frame just before it, which the copy-before-generate lookahead
+			// guarantees was generated before the event was applied at the split.
+			QVERIFY2(sameSamples(reference, withNote, 0, boundary),
+				"the note started before the block it was scheduled on");
+			QVERIFY2(sameSamplesAtFrame(reference, withNote, boundary - 1),
+				"the note changed the frame just before its scheduled block boundary");
+			const auto first = firstDifference(reference, withNote, 0, frames);
+			QVERIFY2(first >= boundary && first < boundary + block,
+				"the note did not start in the block it was scheduled on");
+		}
 	}
 
 	//! Whether both planes hold nothing but zeros.
