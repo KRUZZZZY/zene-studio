@@ -1598,6 +1598,7 @@ plugins/Xpressive/ExprSynth.h
 plugins/Xpressive/Xpressive.cpp
 plugins/Xpressive/Xpressive.h
 plugins/ZeneRack/ZeneRack.cpp
+plugins/ZeneRack/ZeneRackState.h
 plugins/ZynAddSubFx/LocalZynAddSubFx.cpp
 plugins/ZynAddSubFx/LocalZynAddSubFx.h
 plugins/ZynAddSubFx/RemoteZynAddSubFx.cpp
@@ -4004,6 +4005,7 @@ tests/src/plugins/WatsynSelectedGraphTest.cpp
 tests/src/plugins/WatsynViewNameTest.cpp
 tests/src/plugins/WatsynWaveSnapshotTest.cpp
 tests/src/plugins/XpressiveExpressionHandoffTest.cpp
+tests/src/plugins/ZeneRackRecallTestParts.h
 tests/src/plugins/ZeneRackTest.cpp
 tests/src/plugins/ZynAddSubFxInstrumentTest.cpp
 tests/src/plugins/ZynNoteOffTest.cpp
