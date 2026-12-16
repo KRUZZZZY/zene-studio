@@ -327,16 +327,27 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		result.insert(QStringLiteral("replaced"), existed);
 		result.insert(QStringLiteral("dir"), controlExportPresetDir());
 		// The store is a file tree outside the project and no Song checkpoint
-		// carries it, so the inverse is the recorded action step itself: it
-		// removes the document this call created, or writes the revision it
-		// replaced back to the same path.
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(snapshot, QStringLiteral("export.preset_remove"),
-				QJsonObject{{QStringLiteral("name"), preset.name}},
-				true,
-				QStringLiteral("action checkpoint: the recorded step removes the document this "
-					"command created, or writes the revision it replaced "
-					"(before.previous_sha256) back to the preset's own path")));
+		// carries it, so the inverse is the recorded action step itself. On an
+		// overwrite the advertised inverse is that step (control.undo):
+		// export.preset_remove would only delete the new document, not restore
+		// the revision it replaced.
+		if (existed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(snapshot, QStringLiteral("control.undo"), QJsonObject(),
+					true,
+					QStringLiteral("action checkpoint: the recorded step writes the revision this "
+						"command replaced (before.previous_sha256) back to the preset's own path")));
+		}
+		else
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(snapshot, QStringLiteral("export.preset_remove"),
+					QJsonObject{{QStringLiteral("name"), preset.name}},
+					true,
+					QStringLiteral("action checkpoint: the recorded step removes the document this "
+						"command created")));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

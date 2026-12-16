@@ -95,8 +95,9 @@ const ReversibilityRow kExportPresetRows[] = {
 		"writes ONE document into the preset store. The store is outside the "
 		"project, so the project's own journal does not carry it",
 		"action checkpoint: the recorded step removes the document this command "
-		"created, or writes the revision it replaced (before.previous_sha256) "
-		"back to the preset's own path; the redo half re-writes the document",
+		"created, or — on an overwrite — writes the revision it replaced "
+		"(before.previous_sha256) back to the preset's own path (advertised as "
+		"control.undo, the recorded step itself); the redo half re-writes the document",
 		""),
 	R("export.preset_apply", RC::TrueInverse, true,
 		"puts the render path on a stored preset: the sample rate, bit depth and "
