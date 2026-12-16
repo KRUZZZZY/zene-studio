@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <mutex>
 #include <poll.h>
+#include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
 
@@ -49,9 +50,12 @@ std::atomic<int> g_queueResult{1};
 std::atomic<int> g_nextPort{10};
 std::atomic<int> g_lastPort{-1};
 std::atomic<int> g_closeCalls{0};
+std::atomic<int> g_freeQueueCalls{0};
+std::atomic<int> g_queueStopCalls{0};
 std::atomic<int> g_notesOut{0};
 std::atomic<int> g_notesOffOut{0};
 std::atomic<bool> g_workerRunningAtClose{false};
+std::atomic<int> g_injectedPipeFailures{0};
 const QThread* g_client = nullptr;
 // cluster new-p18-53: the fake get_any_port_info below probes the sequencer mutex
 // from inside the lookup (tryLock succeeds only when nobody holds it), so a lookup
@@ -61,6 +65,16 @@ std::atomic<bool> g_probeLookup{false};
 std::atomic<int> g_lookups{0};
 std::atomic<int> g_unlockedLookups{0};
 QSemaphore g_lookupDone;
+
+//! Cluster new-p14-177 (round 2): when armed on a thread, that thread's next
+//! pipe() call fails with EMFILE (see the pipe() fake below). Thread-local by
+//! design: process-wide descriptor exhaustion (the round-1 approach, an
+//! RLIMIT_NOFILE lowered in this process) could abort an unrelated thread
+//! creating its own wake pipe -- GLib's GWakeup died with "Creating pipes for
+//! GWakeup: Too many open files" -- instead of testing the cleanup. Arming
+//! only the constructing thread's next pipe() leaves every other thread's
+//! pipe()/pipe2() calls forwarded to the real syscall, untouched.
+thread_local bool t_failNextPipe = false;
 
 auto fakeHandle()
 {
@@ -78,9 +92,12 @@ void resetSequencer()
 	g_nextPort = 10;
 	g_lastPort = -1;
 	g_closeCalls = 0;
+	g_freeQueueCalls = 0;
+	g_queueStopCalls = 0;
 	g_notesOut = 0;
 	g_notesOffOut = 0;
 	g_workerRunningAtClose = false;
+	g_injectedPipeFailures = 0;
 	g_client = nullptr;
 	g_probeClient = nullptr;
 	g_probeLookup = false;
@@ -125,6 +142,32 @@ void queueClock()
 
 extern "C" {
 
+//! Executable definition wins over the shared library, as for the snd_seq_*
+//! fakes below: MidiAlsaSeq.o calls plain pipe() through the PLT. Only an
+//! armed thread (t_failNextPipe, cluster new-p14-177) sees a failure, and
+//! only for its first pipe() after arming -- the wake pipe in the
+//! MidiAlsaSeq constructor, which is constructed on the arming thread. Every
+//! other call, on any thread, forwards to the real pipe2 syscall directly,
+//! so unrelated wake pipes (GLib GWakeup, Qt dispatchers) are never denied a
+//! descriptor and no process-wide limit is touched.
+int pipe(int fds[2])
+{
+	if (t_failNextPipe)
+	{
+		t_failNextPipe = false;
+		++g_injectedPipeFailures;
+		fds[0] = fds[1] = -1;
+		errno = EMFILE;
+		return -1;
+	}
+#ifdef SYS_pipe2
+	const long result = ::syscall(SYS_pipe2, fds, 0);
+#else
+	const long result = ::syscall(SYS_pipe, fds);
+#endif
+	return result == -1 ? -1 : 0;
+}
+
 int snd_seq_open(snd_seq_t** handle, const char*, int, int)
 {
 	if (g_openResult.load() < 0) { return g_openResult.load(); }
@@ -141,9 +184,13 @@ int snd_seq_close(snd_seq_t*)
 
 int snd_seq_set_client_name(snd_seq_t*, const char*) { return 0; }
 int snd_seq_alloc_queue(snd_seq_t*) { return g_queueResult.load(); }
-int snd_seq_free_queue(snd_seq_t*, int) { return 0; }
+int snd_seq_free_queue(snd_seq_t*, int) { ++g_freeQueueCalls; return 0; }
 int snd_seq_set_queue_tempo(snd_seq_t*, int, snd_seq_queue_tempo_t*) { return 0; }
-int snd_seq_control_queue(snd_seq_t*, int, int, int, snd_seq_event_t*) { return 0; }
+int snd_seq_control_queue(snd_seq_t*, int, int type, int, snd_seq_event_t*)
+{
+	if (type == SND_SEQ_EVENT_STOP) { ++g_queueStopCalls; }
+	return 0;
+}
 int snd_seq_get_queue_timer(snd_seq_t*, int, snd_seq_queue_timer_t*) { return -ENOENT; }
 int snd_seq_set_queue_timer(snd_seq_t*, int, snd_seq_queue_timer_t*) { return 0; }
 int snd_seq_drain_output(snd_seq_t*) { return 0; }
@@ -358,6 +405,40 @@ private slots:
 			client.stopInput();
 		}
 		QCOMPARE(g_closeCalls.load(), closes);
+	}
+
+	//! Cluster new-p14-177: pipe() failing after the sequencer opened (fd exhaustion
+	//! in the field) must release what was acquired during construction, like every
+	//! other partial startup above, instead of leaving a live handle and started
+	//! queue behind a worker that was never started. Deterministic injection, no
+	//! process-wide limit: t_failNextPipe is armed on this thread only, so the
+	//! constructor's wake pipe() -- its first pipe() after construction starts, on
+	//! this thread -- fails with EMFILE while every other thread keeps the real
+	//! pipe()/pipe2() (see the pipe() fake). Nothing sleeps and no thread is
+	//! started; the counters are read inside the client's scope, so a release
+	//! deferred to the destructor (the old behaviour) fails these checks.
+	void pipeCreationFailureReleasesSequencer()
+	{
+		lmms::Engine::init(true);
+		auto engineGuard = qScopeGuard([] { lmms::Engine::destroy(); });
+		t_failNextPipe = true;
+		auto pipeGuard = qScopeGuard([] { t_failNextPipe = false; });
+		{
+			lmms::MidiAlsaSeq client;
+			QCOMPARE(g_injectedPipeFailures.load(), 1);
+			QVERIFY(!client.isRunning());
+			QCOMPARE(g_queueStopCalls.load(), 1);
+			QCOMPARE(g_freeQueueCalls.load(), 1);
+			QCOMPARE(g_closeCalls.load(), 1);
+			client.stopInput();
+			client.stopInput();
+			QCOMPARE(g_queueStopCalls.load(), 1);
+			QCOMPARE(g_freeQueueCalls.load(), 1);
+			QCOMPARE(g_closeCalls.load(), 1);
+		}
+		QCOMPARE(g_queueStopCalls.load(), 1);
+		QCOMPARE(g_freeQueueCalls.load(), 1);
+		QCOMPARE(g_closeCalls.load(), 1);
 	}
 
 	//! Input after the stop reaches nobody, and the dispatch in flight is waited for.
