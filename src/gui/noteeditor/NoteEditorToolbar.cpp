@@ -255,7 +255,9 @@ void NoteEditor::addGridControls(QWidget* bar, ShellOverflowRow* row)
 	// FL: right-clicking the snap control sets a default length for new notes instead of the last note's.
 	m_gridBox->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(m_gridBox, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-		QMenu menu(this);
+		// No QObject parent: exec() runs a nested event loop, and a stack menu the editor owned would be
+		// deleted with the editor during that loop - then destroyed again as the stack unwinds.
+		QMenu menu;
 		fillNewLengthMenu(&menu);
 		menu.exec(m_gridBox->mapToGlobal(at));
 	});
