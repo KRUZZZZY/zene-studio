@@ -45,6 +45,8 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QAccessible>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -52,6 +54,7 @@
 #include <QHelpEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QScreen>
 #include <QScopeGuard>
@@ -265,6 +268,22 @@ void holdTheFirstFeedInsideTheTap()
 {
 	if (s_feedEntered.exchange(true, std::memory_order_acq_rel)) { return; }
 	while (!s_feedReleased.load(std::memory_order_acquire)) { std::this_thread::yield(); }
+}
+
+//! cluster new-p9-336: the goniometer has a point off its horizontal axis - the mono signal standing up the middle.
+bool showsSignal(const PhaseScopeView* view)
+{
+	for (std::size_t i = 0; i < view->pointCount(); ++i)
+	{
+		if (std::abs(view->point(i).y()) > 1e-6) { return true; }
+	}
+	return false;
+}
+
+//! cluster new-p9-336: where the proof capture of the reopened Phase Scope is written (beside the test binary).
+QString reopenedScopeShotPath()
+{
+	return QFileInfo(QDir(QStringLiteral(".")), QStringLiteral("phase-scope-reopened.png")).absoluteFilePath();
 }
 
 } // namespace
@@ -1122,6 +1141,90 @@ private slots:
 		QVERIFY(!window->refresh().isEmpty());
 		delete window;
 		QCOMPARE(PhaseScopeTap::instance().channel(), PhaseScopeTap::Off);  // nothing left to look at
+	}
+
+	//! cluster new-p9-336: a closed Phase Scope waits for its deferred delete, so a scope opened again before that
+	//! delete is delivered coexists with it. The closed window's destructor must not turn the open window's tap off.
+	void aClosedPhaseScopeLeavesTheOneOpenedAfterItAlone()
+	{
+		QVERIFY(m_channel != 0);
+		QVERIFY2(run(QStringLiteral("window.phase_scope"), {{QStringLiteral("channel"), ch(m_channel)}}).ok,
+			"the scope opens on the channel");
+		QPointer<PhaseScopeWindow> closed = openPhaseScope();
+		QVERIFY(closed != nullptr);
+		QCOMPARE(PhaseScopeTap::instance().channel(), m_channel);
+		QVERIFY(closed->close());  // WA_DeleteOnClose: hidden now, the delete queued behind this turn of the event loop
+		QVERIFY(!closed->isVisible());
+		QVERIFY(openPhaseScope() == nullptr);  // a closed window is not the open one
+		// Opened again at once, on another channel, before the queued delete is delivered.
+		QVERIFY2(run(QStringLiteral("window.phase_scope"), {{QStringLiteral("channel"), ch(0)}}).ok, "the scope opens again");
+		QPointer<PhaseScopeWindow> opened = openPhaseScope();
+		QVERIFY(opened != nullptr);
+		QVERIFY(opened.data() != closed.data());
+		QCOMPARE(PhaseScopeTap::instance().channel(), 0);
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the closed window's destructor runs
+		QVERIFY(closed.isNull());
+		QCOMPARE(PhaseScopeTap::instance().channel(), 0);  // the open window's channel still, not Off
+		QCOMPARE(opened->channel(), 0);
+		// A closed window's poll does not take the tap back either; shown again, it follows it.
+		opened->hide();
+		PhaseScopeTap::instance().setChannel(m_channel);
+		QVERIFY(!opened->refresh().isEmpty());
+		QCOMPARE(PhaseScopeTap::instance().channel(), m_channel);
+		opened->show();
+		QVERIFY(!opened->refresh().isEmpty());
+		QCOMPARE(PhaseScopeTap::instance().channel(), 0);
+		// The other way round: what is closed now was the one opened on the master.
+		opened->close();
+		QVERIFY2(run(QStringLiteral("window.phase_scope"), {{QStringLiteral("channel"), ch(m_channel)}}).ok, "a third one opens");
+		QPointer<PhaseScopeWindow> again = openPhaseScope();
+		QVERIFY(again != nullptr);
+		QVERIFY(again.data() != opened.data());
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY(opened.isNull());
+		QCOMPARE(PhaseScopeTap::instance().channel(), m_channel);
+		delete again;
+		QCOMPARE(PhaseScopeTap::instance().channel(), PhaseScopeTap::Off);  // nothing left to look at
+	}
+
+	//! cluster new-p9-336 (evidence): the same walk as the regression above - close the Phase Scope, open it again
+	//! before the closed window's deferred delete is delivered, deliver it - and photograph the reopened window with
+	//! the control socket's window.screenshot. The picture is filled from the mixer's own master by audio.test_tone;
+	//! that wait is bounded and nothing here decides the fix (the regression above does).
+	void theReopenedPhaseScopeIsCapturedAfterTheClosedOneIsGone()
+	{
+		QVERIFY2(run(QStringLiteral("window.phase_scope"), {{QStringLiteral("channel"), ch(0)}}).ok, "the scope opens on the master");
+		QPointer<PhaseScopeWindow> closed = openPhaseScope();
+		QVERIFY(closed != nullptr);
+		QVERIFY(closed->close());  // hidden, its delete queued: a second window can be opened over it
+		QVERIFY2(run(QStringLiteral("window.phase_scope"), {{QStringLiteral("channel"), ch(0)}}).ok,
+			"the scope opens again before the delete is delivered");
+		QPointer<PhaseScopeWindow> opened = openPhaseScope();
+		QVERIFY(opened != nullptr);
+		QVERIFY(opened.data() != closed.data());
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the closed window's destructor runs
+		QVERIFY(closed.isNull());
+		QCOMPARE(PhaseScopeTap::instance().channel(), 0);  // the reopened window still looks at the master
+		auto* view = opened->findChild<PhaseScopeView*>();
+		QVERIFY(view != nullptr);
+		QVERIFY2(run(QStringLiteral("audio.test_tone"), {{QStringLiteral("seconds"), 5.0}}).ok,
+			"the test tone plays through the master");
+		for (int attempt = 0; attempt < 100 && !showsSignal(view); ++attempt)
+		{
+			QTest::qWait(20);
+			opened->refresh();
+		}
+		QApplication::setActiveWindow(opened);  // the window a person would have clicked into
+		const QString path = reopenedScopeShotPath();
+		const ControlResult shot = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+		QCOMPARE(shot.result.value(QStringLiteral("width")).toInt(), opened->width());  // the dialog, not the main window
+		QCOMPARE(shot.result.value(QStringLiteral("height")).toInt(), opened->height());
+		QVERIFY(QFileInfo::exists(path));
+		delete opened;
+		QApplication::setActiveWindow(getGUI()->mainWindow());
+		QCOMPARE(PhaseScopeTap::instance().channel(), PhaseScopeTap::Off);
 	}
 
 	//! MX-137: the Mixer View menu opens it, beside Large Meters, declaring its command.
