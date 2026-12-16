@@ -171,6 +171,17 @@ AudioJack* AudioJack::addMidiClient(MidiJack* midiClient)
 	return this;
 }
 
+void AudioJack::removeMidiClient()
+{
+	// Cluster new-p9-570: the callback takes the slot ONCE, after its CallbackScope opened, and uses
+	// that client until the body ends. Clearing the slot first keeps later callbacks from taking the
+	// client, so the wait below covers only the callback that already took it - and the caller,
+	// MidiJack's destructor, may then unregister the ports and free the object. Control thread only.
+	if (m_midiClient.exchange(nullptr, std::memory_order_seq_cst) == nullptr) { return; }
+
+	waitForOpenCallbacks();
+}
+
 
 bool AudioJack::initJackClient()
 {
@@ -435,11 +446,15 @@ int AudioJack::processCallback(jack_nframes_t nframes)
 	// JACK keeps the callback alive while the client is active, and a stopped device keeps its client
 	// active so that a restore reuses it (cluster new-p14-402).
 	const CallbackScope callback(*this);
+	// Cluster new-p9-570: one load for both MIDI steps. A second load could see the null that
+	// removeMidiClient() stores, and the client this pointer names cannot be freed while this body
+	// runs: removeMidiClient() clears the slot and then waits for the open callbacks.
+	MidiJack* const midiClient = m_midiClient.load(std::memory_order_seq_cst);
 	// do midi processing first so that midi input can
 	// add to the following sound processing
-	if (m_midiClient && nframes > 0)
+	if (midiClient != nullptr && nframes > 0)
 	{
-		m_midiClient.load()->JackMidiRead(nframes);
+		midiClient->JackMidiRead(nframes);
 	}
 
 	for (int c = 0; c < channels(); ++c)
@@ -478,9 +493,9 @@ int AudioJack::processCallback(jack_nframes_t nframes)
 
 	// 0.5.0 W4: MIDI out after the render, so what this cycle's render sent goes out in this
 	// cycle, at its frames, beside the audio it belongs to (it went out one cycle late before).
-	if (m_midiClient && nframes > 0)
+	if (midiClient != nullptr && nframes > 0)
 	{
-		m_midiClient.load()->JackMidiWrite(nframes);
+		midiClient->JackMidiWrite(nframes);
 	}
 
 	// R2.3: interleave every port into the wide block and hand it to the ONE capture
