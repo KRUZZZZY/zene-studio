@@ -211,6 +211,8 @@ set(LMMS_TESTS
 	src/core/ClipPolarityTest.cpp
 	# Owner decision 2026-10-08: the offset fade - a crossfade into a contained clip fades the container where that clip is.
 	src/core/ClipOffsetFadeTest.cpp
+	# Cluster new-p10-13: pre-fade lead/tail tick counts past INT_MAX must not narrow.
+	src/core/ClipPreFadeWideTest.cpp
 	# Round 3: an offset fade is a pair; a crossfade a clip is too short for is reported.
 	src/core/ClipOffsetFadePairTest.cpp
 	# Linked / smart clips (feature-list row 6, task #645): the relation, an edit
