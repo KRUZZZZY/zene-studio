@@ -85,6 +85,14 @@ void StepRecorder::stop()
 {
 	m_stepRecorderWidget.hide();
 	m_isRecording = false;
+
+	// Stopping abandons the step in progress, exactly as changing the clip does below: its note was
+	// never released, so there is no length to apply it with. Left pending, the step would keep being
+	// painted as the current step note, and a release arriving after the stop would still apply it to
+	// the clip. Cancelling empties m_curStepNotes, so a later noteReleased() finds no step note at all.
+	dismissStep();
+
+	m_pianoRoll.update();
 }
 
 void StepRecorder::notePressed(const Note & n)
