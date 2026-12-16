@@ -401,11 +401,13 @@ bool recordsItsOwnStep(bool mutating, bool changed, bool enclosedByMutating)
 	return mutating && changed && !enclosedByMutating;
 }
 
-/*! Whether a nested call's own record is folded into an enclosing mutating step while
- *  carrying a descriptor that step does not keep. */
-bool foldsIntoEnclosingStep(bool mutating, bool changed, bool enclosedByMutating, const QJsonObject& result)
+/*! Whether a nested call's change is folded into an enclosing mutating step. Every changed
+ *  nested mutation counts, descriptor or not (cluster new-p20-30): a changed child with no
+ *  descriptor still changed the project inside the outer step, so the outer inverse cannot
+ *  claim to reverse it unless it explicitly covers nested changes. */
+bool foldsIntoEnclosingStep(bool mutating, bool changed, bool enclosedByMutating)
 {
-	return mutating && changed && enclosedByMutating && result.contains(QStringLiteral("__transaction"));
+	return mutating && changed && enclosedByMutating;
 }
 
 //! A script can return an error after it has changed the project and kept its whole-session undo step.
@@ -464,10 +466,18 @@ void markFoldedNestedChanges(ControlResult* result, int folded, int foldedBefore
 	// A whole-session checkpoint (script.run, Q050-044) restores everything its nested commands did.
 	if (descriptor.value(QStringLiteral("covers_nested")).toBool(false)) { return; }
 	const QString prior = descriptor.value(QStringLiteral("mechanism")).toString();
+	const QString foldedNote = QStringLiteral("a command this call ran inside itself changed the "
+		"project and its own inverse is not part of this record, so this step is not reported as reversible");
 	descriptor.insert(QStringLiteral("reversible"), false);
-	descriptor.insert(QStringLiteral("mechanism"), QStringLiteral("a command this call ran inside itself changed the "
-		"project and its own inverse is not part of this record, so this step is not reported as reversible")
+	descriptor.insert(QStringLiteral("mechanism"), foldedNote
 		+ (prior.isEmpty() ? QString() : QStringLiteral(" (") + prior + QStringLiteral(")")));
+	// When the outer handler supplied no descriptor, stamp one so recordTransactionOf records
+	// irreversible rather than re-deriving a journalled-true_inverse claim that covers this step.
+	if (descriptor.isEmpty())
+	{
+		descriptor.insert(QStringLiteral("before"), QJsonObject());
+		descriptor.insert(QStringLiteral("inverse"), QJsonObject());
+	}
 	result->result.insert(QStringLiteral("__transaction"), descriptor);
 }
 
@@ -596,7 +606,7 @@ void ControlRegistry::recordCall(const QString& commandId, const QJsonObject& ar
 	bool coalesced, quint64 step, bool mutating, bool changed, bool enclosedByMutating, bool enclosedByWrapper,
 	int foldedBefore)
 {
-	m_foldedNestedRecords += static_cast<int>(foldsIntoEnclosingStep(mutating, changed, enclosedByMutating, result->result));
+	m_foldedNestedRecords += static_cast<int>(foldsIntoEnclosingStep(mutating, changed, enclosedByMutating));
 	const bool ownStep = recordsItsOwnStep(mutating, changed, enclosedByMutating);
 	// A recorded call that produced NO journal step breaks a coalescing run: its record is not a step the run
 	// can extend, so the next press must open its own step and record (a call that records nothing leaves the

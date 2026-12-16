@@ -365,6 +365,46 @@ private slots:
 		checkFailedEditRolledBackWhole(QStringLiteral("test.failed_edit_cap_bytes"));
 	}
 
+	//! Cluster new-p20-30: a mutating outer with a COMMAND inverse, running a mutating child that
+	//! changes the project (a journal step) but returns NO descriptor: the change is folded into
+	//! the outer step, so the outer record must not claim reversibility - control.undo would
+	//! dispatch only the outer inverse and leave the child's change in place.
+	void foldedUndescribedNestedChangeIsNotClaimedReversible()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		registry->clearTransactions();
+		bool touched = true;
+		const ControlCommand inner = mutatingCommand(QStringLiteral("test.fold_undescribed_inner"),
+			[&touched](const QJsonObject&) {
+				pushFlagAction(&touched);
+				return ControlResult::success();
+			});
+		const ControlCommand outer = mutatingCommand(QStringLiteral("test.fold_undescribed_outer"),
+			[inner](const QJsonObject& args) {
+				if (!ControlRegistry::instance()->invoke(inner.id, args).ok)
+					return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("refused"));
+				QJsonObject inverse{{QStringLiteral("applies"), QStringLiteral("command")}, {QStringLiteral("op"), inner.id}};
+				QJsonObject transaction{{QStringLiteral("before"), QJsonObject()}, {QStringLiteral("inverse"), inverse},
+					{QStringLiteral("reversible"), true}, {QStringLiteral("mechanism"), QStringLiteral("outer")}};
+				return ControlResult::success(QJsonObject{{QStringLiteral("__transaction"), transaction}});
+			});
+		registry->registerCommand(inner);
+		registry->registerCommand(outer);
+		QVERIFY(registry->invoke(outer.id).ok);
+		QVERIFY(touched);
+		const QJsonArray transactions = registry->transactions();
+		QCOMPARE(transactions.size(), 1);
+		const QJsonObject record = transactions.last().toObject();
+		QCOMPARE(record.value(QStringLiteral("command")).toString(), outer.id);
+		QVERIFY2(!record.value(QStringLiteral("reversible")).toBool(),
+			"the outer inverse does not undo the undescribed nested change");
+		QVERIFY2(record.value(QStringLiteral("mechanism")).toString().contains(QStringLiteral("ran inside itself")),
+			qPrintable(record.value(QStringLiteral("mechanism")).toString()));
+		const ControlResult undo = registry->invoke(QStringLiteral("control.undo"));
+		QVERIFY(!undo.ok);
+		QCOMPARE(controlErrorKindName(undo.errorKind), QStringLiteral("irreversible"));
+	}
+
 	//! Cluster 4039 round 2: with the undo count capped at 1 a SUCCEEDING two-checkpoint command is
 	//! still one honest undo step: undo restores both the tempo and the flag.
 	void succeededEditUnderCountCapUndoesWhole()
