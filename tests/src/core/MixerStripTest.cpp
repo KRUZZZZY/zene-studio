@@ -69,6 +69,16 @@ MixerChannel* channel(int index) { return Engine::mixer()->mixerChannel(index); 
 
 QString ch(int index) { return control::channelIdOf(channel(index)); }
 
+QDomElement mixerWithMaster(QDomDocument& doc)
+{
+	QDomElement root = doc.createElement(QStringLiteral("mixer"));
+	doc.appendChild(root);
+	QDomElement master = doc.createElement(QStringLiteral("mixerchannel"));
+	master.setAttribute(QStringLiteral("num"), 0);
+	root.appendChild(master);
+	return root;
+}
+
 void verifyLastUndoTransaction(const QString& command)
 {
 	const QJsonArray records = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray();
@@ -467,12 +477,7 @@ private slots:
 	void nonFiniteMixerSettingsAreIgnored()
 	{
 		QDomDocument doc;
-		QDomElement root = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(root);
-
-		QDomElement master = doc.createElement(QStringLiteral("mixerchannel"));
-		master.setAttribute(QStringLiteral("num"), 0);
-		root.appendChild(master);
+		QDomElement root = mixerWithMaster(doc);
 
 		QDomElement element = doc.createElement(QStringLiteral("mixerchannel"));
 		element.setAttribute(QStringLiteral("num"), 1);
@@ -508,11 +513,7 @@ private slots:
 	void nonFiniteMixerSettingsWithMismatchedNodeNameAreIgnored()
 	{
 		QDomDocument doc;
-		QDomElement root = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(root);
-		QDomElement master = doc.createElement(QStringLiteral("mixerchannel"));
-		master.setAttribute(QStringLiteral("num"), 0);
-		root.appendChild(master);
+		QDomElement root = mixerWithMaster(doc);
 		QDomElement mixerChannel = doc.createElement(QStringLiteral("mixerchannel"));
 		mixerChannel.setAttribute(QStringLiteral("num"), 1);
 		QDomElement volume = doc.createElement(QStringLiteral("volume"));
@@ -535,8 +536,7 @@ private slots:
 		clip->clear();
 
 		QDomDocument doc;
-		QDomElement root = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(root);
+		QDomElement root = mixerWithMaster(doc);
 		QDomElement mixerChannel = doc.createElement(QStringLiteral("mixerchannel"));
 		mixerChannel.setAttribute(QStringLiteral("num"), 1);
 		QDomElement automation = doc.createElement(AutomationClip::classNodeName());
@@ -559,7 +559,9 @@ private slots:
 
 		mixer->loadSettings(root);
 
+		QCOMPARE(mixer->numChannels(), 2);
 		AutomationClip* loadedClip = AutomationClip::globalAutomationClip(&channel(1)->m_volumeModel);
+		QVERIFY(!loadedClip->getTimeMap().contains(100));
 		QVERIFY(std::isfinite(loadedClip->valueAt(TimePos(50))));
 		QVERIFY(std::isfinite(channel(1)->m_volumeModel.value()));
 	}
