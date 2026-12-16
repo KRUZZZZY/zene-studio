@@ -28,6 +28,7 @@
 #include <Eigen/Dense>
 
 #include <cstddef>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -86,7 +87,21 @@ public:
 
 	/// Parse a .nam file and build the engine. NOT real-time safe.
 	/// Returns nullptr and fills `error` on failure.
+	///
+	/// The narrow overload takes the path bytes the caller already holds.
+	/// Valid UTF-8 (what QString::toStdString() produces) is decoded to a
+	/// wide path and opened through the wide overload on every platform, so
+	/// non-ASCII names are never read through the Windows ANSI code page;
+	/// on POSIX the decode/encode round-trip is the identity. A narrow
+	/// string that is not valid UTF-8 (for example an ANSI-encoded argv
+	/// from the test harness) keeps the old narrow open.
 	static std::unique_ptr<NamModel> loadFromFile(const std::string& path, std::string* error);
+
+	/// Wide-path overload for Unicode callers (QString::toStdWString()):
+	/// UTF-16 where wchar_t is 2 bytes (Windows), UTF-32 where it is 4
+	/// (POSIX). This is the overload the effect uses, so a model path never
+	/// passes through a narrow encoding on its way to the open call.
+	static std::unique_ptr<NamModel> loadFromFile(const std::wstring& path, std::string* error);
 
 	NamModel() = default;
 	~NamModel() = default;
@@ -111,6 +126,11 @@ public:
 	bool ready() const noexcept { return m_ready; }
 
 private:
+	/// The parse shared by both loadFromFile() overloads, on an already-open
+	/// file. A member (not a free helper) because it builds the engine.
+	static std::unique_ptr<NamModel> loadFromOpenedFile(std::istream& in,
+		const std::string& displayPath, std::string* error);
+
 	struct LayerState
 	{
 		int inChannels = 0;
