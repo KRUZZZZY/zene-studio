@@ -58,6 +58,7 @@
 #include "ConfigManager.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "FixedRateAudioDevice.h"
 #include "HardwareInsert.h"
 #include "HardwareIo.h"
 #include "Mixer.h"
@@ -134,6 +135,44 @@ bool ok(const QString& id, const QJsonObject& args)
 	if (!result.ok) { qWarning("%s: %s", qPrintable(id), qPrintable(result.errorMessage)); }
 	return result.ok;
 }
+
+//! Whether @a send carries @a value on both sides of every frame: the insert's dry send, not a click
+//! on its first frame and not a blanked period.
+bool sendCarries(const SampleFrame* send, f_cnt_t frames, float value)
+{
+	for (f_cnt_t f = 0; f < frames; ++f)
+	{
+		const SampleFrame& frame = send[static_cast<std::size_t>(f)];
+		if (std::abs(frame[0] - value) > 1e-6f || std::abs(frame[1] - value) > 1e-6f) { return false; }
+	}
+	return true;
+}
+
+/*! Replaces the engine's device for the length of one test and puts the original back even when an
+ *  assertion returns early. storeAudioDevice() remembers the running device without deleting it;
+ *  restoreAudioDevice() deletes the replacement and re-installs the original. The device is stopped
+ *  again afterwards: this test drives the periods itself (initTestCase stops it). */
+class DeviceReplacement
+{
+public:
+	explicit DeviceReplacement(AudioEngine* engine) : m_engine(engine) { m_engine->storeAudioDevice(); }
+	~DeviceReplacement()
+	{
+		m_engine->restoreAudioDevice();
+		m_engine->audioDev()->stopProcessing();
+	}
+	DeviceReplacement(const DeviceReplacement&) = delete;
+	DeviceReplacement& operator=(const DeviceReplacement&) = delete;
+
+	//! Install a device that reports @a rate; the installed device is not started.
+	void replaceAt(sample_rate_t rate)
+	{
+		m_engine->setAudioDevice(new test::FixedRateAudioDevice(m_engine, rate), false);
+	}
+
+private:
+	AudioEngine* m_engine;
+};
 
 } // namespace
 
@@ -245,6 +284,24 @@ private slots:
 	 *  without a clock: the period reads the state, the interface thread cancels, the period
 	 *  makes its move. */
 	void aCancelledPingIsNotRevivedByAPeriodThatHadReadTheRequest();
+
+	/*! A device reset changes the sample rate under a ping that was requested at the old one.
+	 *  The request is a click waiting for the next period; that period runs at the new rate, and
+	 *  a click sent for a loop measured at the old rate is noise into the new device. The request
+	 *  must be dropped, and no click may reach the send. The same period at the rate the device
+	 *  now runs at still clicks, so the drop is only the reset. */
+	void aDeviceResetDropsAPingRequestedAtTheOldRate();
+
+	/*! A device REPLACEMENT that keeps the sample rate: nothing in the period can tell the loop it
+	 *  is measuring apart from the one the old device had, so the swap itself has to call the pings
+	 *  off. A request that had not been claimed yet must be dropped before its click goes out, and
+	 *  the next period must send the channel's own block - not a click, not a blanked period. */
+	void aDeviceReplacementCancelsARequestedPing();
+
+	/*! The same replacement with a ping already waiting for its answer: the answer arrives after the
+	 *  swap (staged above the threshold) and must not be published as a measurement of the device
+	 *  that is gone. */
+	void aDeviceReplacementCancelsAWaitingPing();
 
 	void everythingSurvivesASaveAndLoad();
 

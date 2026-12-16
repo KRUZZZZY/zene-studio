@@ -2846,6 +2846,7 @@ tests/src/core/DrumRackPadsTest.cpp
 # ExternalMidiDeviceTest.cpp inside the 500-code-line ratchet (the assertions are unchanged).
 tests/src/core/ExternalMidiDeviceMidiOutRetentionTest.h
 tests/src/core/ExternalMidiDeviceTest.cpp
+tests/src/core/FixedRateAudioDevice.h
 tests/src/gui/AuHostingTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp
 tests/src/core/AbletonLinkEsp32RunnerTest.cpp
