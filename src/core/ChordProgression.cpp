@@ -159,15 +159,22 @@ void appendNote(std::vector<NoteSpec>* out, int key, tick_t at, tick_t length, t
 	tick_t span, int velocity)
 {
 	const tick_t startPos = at < 0 ? 0 : at;
-	const tick_t space = span - (startPos - pos);
+	// The subtraction runs in 64 bits: startPos - pos can need one more bit
+	// than tick_t holds when a voice's offset is added to a pos at the last
+	// tick, and wrapping there would fabricate room that is not there.
+	const qint64 space = static_cast<qint64>(span)
+		- (static_cast<qint64>(startPos) - static_cast<qint64>(pos));
 	// No room at all: the tone would have to be clamped to a one-tick note
 	// that ends past the span, which is exactly what layOutChord promises it
 	// never does. A step too short for the chord's tones emits fewer notes.
-	if (space < 1) { return; }
-	if (length > space) { length = space; }
+	// A start clamped to 0 that still precedes pos is likewise outside the
+	// room, not inside it.
+	if (space < 1 || startPos < pos) { return; }
+	const qint64 clampedLength = std::min<qint64>(length, space);
+	if (clampedLength < 1) { return; }
 	NoteSpec spec;
 	spec.pos = startPos;
-	spec.length = length;
+	spec.length = static_cast<tick_t>(clampedLength);
 	spec.key = clampKey(key);
 	spec.velocity = clampVelocity(velocity);
 	out->push_back(spec);
@@ -184,8 +191,10 @@ void layOutArpeggio(const std::vector<int>& keys, tick_t pos, tick_t span, bool 
 		const int order = down ? voiceCount - 1 - voice : voice;
 		const qint64 offset = static_cast<qint64>(voice) * static_cast<qint64>(slot);
 		if (offset >= static_cast<qint64>(span)) { break; }
+		const qint64 start = static_cast<qint64>(pos) + offset;
+		if (start > static_cast<qint64>(std::numeric_limits<tick_t>::max())) { break; }
 		appendNote(out, keys[static_cast<std::size_t>(order)],
-			pos + static_cast<tick_t>(offset), slot, pos, span, velocity);
+			static_cast<tick_t>(start), slot, pos, span, velocity);
 	}
 }
 
@@ -211,7 +220,9 @@ void layOutBroken(const std::vector<int>& keys, int held, tick_t pos, tick_t spa
 		// span has no room, and every later one starts further out.
 		const qint64 offset = static_cast<qint64>(voice) * static_cast<qint64>(slot);
 		if (offset >= static_cast<qint64>(span)) { break; }
-		appendNote(out, key, pos + static_cast<tick_t>(offset), slot, pos, span, velocity);
+		const qint64 start = static_cast<qint64>(pos) + offset;
+		if (start > static_cast<qint64>(std::numeric_limits<tick_t>::max())) { break; }
+		appendNote(out, key, static_cast<tick_t>(start), slot, pos, span, velocity);
 		++voice;
 	}
 }

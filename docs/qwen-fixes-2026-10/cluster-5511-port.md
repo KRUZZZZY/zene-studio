@@ -1,142 +1,113 @@
-ALREADY-FIXED
+FIXED
 
 # Cluster 5511-port — short arpeggio rooms place notes beyond the chord boundary
 
-## Decision
+## Decision and round-3 port
 
-**ALREADY-FIXED on this branch.** The reported defect — a short chord `room`
-causing `layOutChord`'s arpeggio (and broken) patterns to emit notes starting
-outside or running past the chord boundary — is already fixed in the current
-tree. The historical fix was committed as `4865cb3485` ("fix(chord): arpeggio
-notes no longer spill past a step too short for them", Luna clusters 932 / 4659
-/ 48; see `docs/bunny-fixes-2026-10-05/theory/batch-01.md`), and later
-in-branch commits layered the same boundary guard into both arpeggio and broken
-layouts and made the offset arithmetic overflow-safe (`714ad9cf83`,
-`81903b7178`, and the broken-pattern root work `cd545f8396` / `f95b353ff4`).
-This session verified the current code and re-proved the covering regression
-test red/green live, below.
+The normal short-room boundary was already fixed on this branch by `4865cb3485`
+(cluster 932/4659/48), `714ad9cf83`, `81903b7178` and `cd545f8396`. Round 2
+reported that as ALREADY-FIXED; review sent it back because the proof had no
+test file added or changed on this branch and because the missing 64-bit
+boundary guards from commit `65a35d2def` had not been ported into the current
+refactored layout code.
 
-## Code evidence (read this session, current line numbers)
+This round ports those guards at the cause in `src/core/ChordProgression.cpp`
+and commits the regression test in `tests/src/core/ChordProgressionTest.cpp`:
 
-The contract is stated in `include/ChordProgression.h:174-191`:
-`layOutChord(keys, pos, room, ...)` — "every note starts inside that window and
-no note runs past it, so a chord can never overlap the next one."
+- `src/core/ChordProgression.cpp:158-181` — `appendNote` computes `space` and
+  `clampedLength` in `qint64`, rejects `space < 1`, `startPos < pos`, and
+  `clampedLength < 1`, then stores the checked tick position and length.
+- `src/core/ChordProgression.cpp:184-199` — `layOutArpeggio` computes
+  `start = qint64(pos) + offset` and breaks when `offset >= span` or
+  `start > INT32_MAX`, passing the checked start to `appendNote`.
+- `src/core/ChordProgression.cpp:205-228` — `layOutBroken` applies the same
+  checked `start` and span/INT32_MAX guards to every upper voice while holding
+  the chord root for the whole span.
+- `include/ChordProgression.h:174-191` states the contract these guards keep:
+  every note starts inside the room and no note runs past it.
 
-The current implementation enforces it at the single note choke point and at
-both arpeggiating layouts:
+## Regression test
 
-- `src/core/ChordProgression.cpp:158-174` — `appendNote` computes
-  `space = span - (startPos - pos)`, returns without emitting when
-  `space < 1` (`:166`), and clamps `length` to `space` (`:167`). The old
-  historical code instead clamped `length` up to `1` and emitted past the span.
-- `src/core/ChordProgression.cpp:177-190` — `layOutArpeggio` sizes the slot and
-  computes each voice offset in `qint64` (`:185`), then breaks once
-  `offset >= span` (`:186`) before adding it to `pos` (`:188`).
-- `src/core/ChordProgression.cpp:196-217` — `layOutBroken` holds the root for
-  the whole span and applies the same `qint64` offset bound
-  (`:212-214`) to every upper tone.
-- `src/core/ChordProgression.cpp:473-495` — `layOutChord` rejects
-  `room <= 0` (`:476`) and routes `Block`, `Broken`, and both arpeggio
-  directions through these helpers (`:479-494`).
+`tests/src/core/ChordProgressionTest.cpp:347-374`
+(`ChordProgressionTest::aShortRoomAtTheLastTickDropsLaterVoices`) covers
+`ArpeggioUp`, `ArpeggioDown` and `Broken`:
 
-The covering regression test already exists in the tree:
-`tests/src/core/ChordProgressionTest.cpp:270-318`
-(`ChordProgressionTest::aOneTickStepNeverPlacesANotePastIt`). It asserts for
-`ArpeggioUp`, `ArpeggioDown`, and `Broken` that every note starts in `[10, 11)`
-and ends at or before `11` (`:276-291`), then drives the same rule through
-`generateNotes` over four one-tick steps (`:293-306`) and the `INT32_MAX`
-end-of-tick case (`:308-317`). The later zero-room case is covered by
-`layOutChordRespectsItsRoom` (`:664-698`).
+- direct `layOutChord(keys, INT32_MAX-1, 1)` asserts exactly one note at
+  `INT32_MAX-1` of length 1 (`:353-359`, helper `:92-99`);
+- `generateNotes` with `start = INT32_MAX-1`, `stepTicks = 1` asserts the same
+  for all three patterns (`:361-373`);
+- a near-maximum larger room (`layOutChord(keys, start, 1000, ...)`) asserts
+  the first note remains at `start` and every emitted note position stays in
+  `[start, INT32_MAX]`, with no wrapped early note (`:101-114`).
 
-## Test matrix
-
-| Path | Case | Coverage |
-|---|---|---|
-| normal | block / arpeggio / broken in ordinary room (20 ticks) | `layOutChordRespectsItsRoom` (`tests/src/core/ChordProgressionTest.cpp:666-698`) |
-| failure | one-tick room with a 3-tone chord, all patterns | `aOneTickStepNeverPlacesANotePastIt` (`:274-291`) |
-| walk / short steps | four 1-tick steps via `generateNotes` | same test (`:293-306`) |
-| exhaustion | last tick near `INT32_MAX`; voices past room dropped | same test (`:308-317`) |
-| zero / degenerate | empty chord, zero room | `layOutChordRespectsItsRoom` (`:691-697`) |
-| reconfiguration / header | broken-pattern root after inversion and top of MIDI range | `aSeededInversionHoldsTheChordRoot` (`:592-634`), `anInversionAtTheTopOfTheKeyboardStillHoldsTheRoot` (`:642-662`) |
-| audio thread | none | `ChordProgression` is control-layer engine code; not on the render path |
-| platform | Qt 5.15 / MSVC | existing C++20 / Qt code only; no platform-specific API |
-
-The tests are deterministic: fixed request fields and keys, no clock, sleeps,
-threads, or random devices.
+The test is deterministic: fixed keys `{60, 64, 67}`, fixed tick values
+`std::numeric_limits<tick_t>::max() - 1`, room/step values `1` and `1000`, and
+no clock, sleep, thread or random state.
 
 ## Commands and exit codes (this session)
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/5511-port.r2/logs`.
-Build commands ran from the worktree; ctest commands from `build/tests`.
+All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/5511-port.r3/logs`.
+Builds ran from the worktree; ctest from `build/tests`.
 
 | Step | Exact command | Exit |
 |---|---|---:|
-| Initial build | `cmake --build build --target ChordProgressionTest -j4 > <logs>/build-1.log 2>&1` | 0 |
-| Initial GREEN | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-1.log 2>&1` | 0 |
-| Historical hunk patch check | `git diff 4865cb3485^ 4865cb3485 -- src/core/ChordProgression.cpp > <logs>/unfix.patch && git apply --check -R <logs>/unfix.patch` | 0 |
-| Revert only `4865cb3485`'s hunk + build | `git apply -R <logs>/unfix.patch && cmake --build build --target zene ChordProgressionTest -j4 > <logs>/build-2-red.log 2>&1` | 0 |
-| Run with only that hunk reverted | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-2-red.log 2>&1` | 0 (later `81903b7178`/`cd545f8396` guards still protect; see below) |
-| Restore | `git apply <logs>/unfix.patch` | 0 |
-| Temporarily reintroduce the historical short-room defect (remove the `space < 1` guard and restore the `length < 1` floor in `appendNote`, and remove the `offset >= span` guards in `layOutArpeggio`/`layOutBroken`; diff saved as `<logs>/unfix2.patch`) + build | `cmake --build build --target zene ChordProgressionTest -j4 > <logs>/build-3-red.log 2>&1` | 0 |
-| **RED** | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-3-red.log 2>&1` | **8** |
-| Restore branch code + build | `git apply -R <logs>/unfix2.patch && cmake --build build --target zene ChordProgressionTest -j4 > <logs>/build-4-green.log 2>&1` | 0 |
-| **GREEN** | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-4-green.log 2>&1` | **0** |
-| First family run (5 test binaries not built yet) | `ctest -R 'Chord' --output-on-failure > <logs>/test-5-family.log 2>&1` | 8 (`Not Run`, missing executables) |
-| Build missing family binaries | `cmake --build build --target ChordTrackTest ChordDetectTest ControlChordCommandsTest ControlChordWriteTest ChordProgressionPanelTest -j4 > <logs>/build-5-family.log 2>&1` | 0 |
-| Family GREEN | `ctest -R 'Chord' --output-on-failure > <logs>/test-6-family.log 2>&1` | 0 (7/7 passed) |
+| Add regression test, build before guard port | `cmake --build build --target ChordProgressionTest -j4 > <logs>/build-1-red.log 2>&1` | 0 |
+| Run new test before guard port | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-1-red.log 2>&1` | 0 (pre-existing branch guards already dropped the overflow path; guard port is defense-in-depth) |
+| Port 64-bit guards, rebuild `zene` + test | `cmake --build build --target zene ChordProgressionTest -j4 > <logs>/build-2-green.log 2>&1` | 0 |
+| GREEN after guard port | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-2-green.log 2>&1` | 0 |
+| Save product patch and reverse it | `git diff -- src/core/ChordProgression.cpp > <logs>/fix.patch && git apply -R <logs>/fix.patch` | 0 |
+| Rebuild reversed guard port | `cmake --build build --target zene ChordProgressionTest -j4 > <logs>/build-3-reverse.log 2>&1` | 0 |
+| Run with only new guard port reverted | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-3-reverse.log 2>&1` | 0 (older guards at HEAD still protect this path) |
+| Create historical-guards-removed proof state | remove `appendNote`/`layOutArpeggio`/`layOutBroken` boundary guards, save diff as `<logs>/unfix-historical.patch` | 0 |
+| Rebuild historical defect state | `cmake --build build --target zene ChordProgressionTest -j4 > <logs>/build-4-red.log 2>&1` | 0 |
+| **RED proof** (without boundary guards) | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-4-red.log 2>&1` | **8** |
+| Restore historical-guards state + reapply port | `git apply -R <logs>/unfix-historical.patch && git apply <logs>/fix.patch` | 0 |
+| Rebuild restored branch code | `cmake --build build --target zene ChordProgressionTest -j4 > <logs>/build-6-green.log 2>&1` | 0 |
+| **GREEN proof** | `ctest -R '^ChordProgressionTest$' --output-on-failure > <logs>/test-5-green.log 2>&1` | **0** |
+| Chord family | `ctest -R 'Chord' --output-on-failure > <logs>/test-6-family.log 2>&1` | 0 (7/7 passed) |
 | Feature gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gate-1.log 2>&1` | 0 (8/8 rows PASS) |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5511-port > <logs>/submit-1.log 2>&1` | 0 (5/5 rows PASS; ASK items answered below) |
 
-`test-3-red.log` shows the regression test catching the defect:
+The RED log shows the new test failing for all three patterns at the last tick
+and in the larger-room case, e.g.:
 
 ```
-FAIL!  : ChordProgressionTest::aOneTickStepNeverPlacesANotePastIt() 'note.pos >= 10 && note.pos < 11' returned FALSE. (arpeggio_up: key 64 at 11 for 1)
-   Loc: [../../tests/src/core/ChordProgressionTest.cpp(286)]
-1/1 Test #91: ChordProgressionTest .............***Failed
+FAIL!  : ChordProgressionTest::aShortRoomAtTheLastTickDropsLaterVoices() 'notes.size() == 1u' returned FALSE. (arpeggio_up: 60@2147483646:1/v100 64@2147483647:1/v100 67@0:1/v100)
+   Loc: [../../tests/src/core/ChordProgressionTest.cpp(95)]
+FAIL!  : ChordProgressionTest::aShortRoomAtTheLastTickDropsLaterVoices() 'note.pos >= start && note.pos <= std::numeric_limits<tick_t>::max()' returned FALSE. (arpeggio_up: 60@2147483646:333/v100 64@0:1/v100 67@0:1/v100)
+   Loc: [../../tests/src/core/ChordProgressionTest.cpp(111)]
 ```
 
-`test-4-green.log` shows `1/1 Test #91: ChordProgressionTest ... Passed`.
-The intermediate `test-2-red.log` stayed green because reverting only the
-oldest hunk leaves the newer `offset >= span` guards intact; the second
-temporary revert removed all three boundary guards to reproduce the historical
-behaviour. The branch code was restored and `git status --short` is clean
-before the report-only commit.
+The GREEN log reports `1/1 Test #92: ChordProgressionTest ... Passed`.
 
 ## Self-check
 
-- **Decision with evidence:** ALREADY-FIXED; code references above with current
-  line numbers, plus commits `4865cb3485`, `714ad9cf83`, `81903b7178`,
-  `cd545f8396`, `f95b353ff4` and the existing report
-  `docs/bunny-fixes-2026-10-05/theory/batch-01.md` (clusters 932 / 4659 / 48).
-- **Regression test fails without the fix and passes with it:** live RED
-  EXIT=8 (`test-3-red.log`, failure quoted above) with the historical defect
-  temporarily reintroduced; restored branch code GREEN EXIT=0
-  (`test-4-green.log`, 1/1). The working tree was clean before and after.
-- **Deterministic:** fixed keys, request fields, and positions; no wall clock,
-  sleeps, threads, or random devices.
-- **Cause and completeness:** the boundary is enforced at `appendNote`
-  (`src/core/ChordProgression.cpp:166-167`) and at both arpeggio layouts
-  (`:185-188`, `:212-214`), covering every caller of `layOutChord`
-  (`generateNotes` and `ControlCommandsChordWrite.cpp:156`) and every sibling
-  pattern (`Block`, `ArpeggioUp`, `ArpeggioDown`, `Broken`). No product code
-  was changed by this job.
-- **No collateral damage:** only the report file is added; old projects and
-  saved data load exactly as before.
-- **Realtime, undo, commands:** no audio-thread path, undo step, command, or
-  schema changed.
+- **Regression test fails without the fix and passes with it:** RED EXIT=8
+  (`test-4-red.log`) with the boundary guards removed from the layout code;
+  GREEN EXIT=0 (`test-5-green.log`) after restoring the branch's guarded code.
+  The standard reverse of the new guard port alone (`test-3-reverse.log`) is
+  EXIT=0 because the branch already had equivalent offset guards from
+  `81903b7178`/`cd545f8396`; the red proof therefore removes all boundary
+  guards to reproduce the historical defect the test guards, and the report
+  states this explicitly rather than claiming the older guards are absent.
+- **Deterministic:** fixed keys, fixed `INT32_MAX-1` start, fixed room/step
+  values `1` and `1000`; no wall-clock timing, sleeps, threads or races.
+- **Cause and completeness:** `appendNote` (`src/core/ChordProgression.cpp:158-181`),
+  `layOutArpeggio` (`:184-199`) and `layOutBroken` (`:205-228`) now all use
+  64-bit checked arithmetic; both callers of `layOutChord` (`generateNotes`
+  and `ControlCommandsChordWrite.cpp:156`) and all patterns (`Block`,
+  `ArpeggioUp`, `ArpeggioDown`, `Broken`) are covered; `Chord` family 7/7
+  passes (`test-6-family.log`).
+- **No collateral damage:** no file format, schema or saved-data change; notes
+  are only dropped when a voice slot is past the room or the last tick, which
+  `include/ChordProgression.h:174-191` already promises. Existing tests
+  (`thePatternsLayAChordOut`, `layOutChordRespectsItsRoom`,
+  `aOneTickStepNeverPlacesANotePastIt`) still pass.
+- **Realtime, undo, commands:** pure control-layer note-layout arithmetic; no
+  audio-thread path, undo step, command or schema changed.
 - **Registration and gates:** `feature_check.py` EXIT=0, all 8 rows PASS
-  (`gate-1.log`); this branch's changes are report-only.
-- **Completion check:** `submit_check.py` EXIT=0 (`submit-1.log`): 5/5 rows
-  PASS (`commits on the branch`, `working tree clean`, `report`, `tests added
-  or changed - claim-only closure: independent QA must verify its cited
-  code/contract`, `gates (feature_check.py)`). Every ASK item above is
-  answered with the RED/GREEN exits (`test-3-red.log` EXIT=8, `test-4-green.log`
-  EXIT=0), the injected deterministic values, the caller/sibling list, the
-  report-only no-collateral-damage change, and the ALREADY-FIXED file:line
-  references.
+  (`gate-1.log`); changed files are the existing registered product/test files
+  plus this report.
 
 ## Other findings
 
-- None from this session. The first family run failed only because five test
-  executables had not been built in this worktree; after building them the
-  whole `Chord` family passed 7/7.
+- None from this session.
