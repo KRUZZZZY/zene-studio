@@ -96,7 +96,10 @@ consumed expression event, loads the channel's current expression onto every not
 that channel (`loadMpeExpressionOntoChannelNotes()`). A note is stamped when it is created
 (`InstrumentTrack.cpp`, the `MidiNoteOn` case) and re-stamped on every bend/pressure/CC74 it
 receives while held, so what the note ends up carrying is the **last** value the controller sent on
-its channel, not the value that happened to be current before the first bend arrived.
+its channel, not the value that happened to be current before the first bend arrived. Capture takes
+**external input only** (cluster 2268): the track's own MIDI CC rack sends its knobs as internal
+events (`MidiEvent::Source::Internal`, `processCCEvent`) so the instrument and the export receive
+them, and a CC74 the user turns there is not a controller's timbre.
 
 **MPE mode is off by default** (`MpeExpression::isEnabled()`, process-global `std::atomic_bool`).
 With it off, not one branch of the input path changes — which is what makes the
