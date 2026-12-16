@@ -42,6 +42,7 @@
 #include "StringPairDrag.h"
 #include "TimeLineWidget.h"
 #include "TrackView.h"
+#include "UndoStepScope.h"
 
 #include "MidiClip.h"
 
@@ -94,6 +95,7 @@ void PatternEditor::cloneSteps()
 
 void PatternEditor::removeSteps()
 {
+	const UndoStepScope gesture;  // every track's checkpoint is one Ctrl+Z (cluster new-p14-175)
 	const TrackContainer::TrackList& tl = model()->tracks();
 
 	for (const auto& track : tl)
@@ -297,6 +299,7 @@ void PatternEditor::updateMaxSteps()
 
 void PatternEditor::makeSteps( bool clone )
 {
+	const UndoStepScope gesture;  // every track's checkpoint is one Ctrl+Z (cluster new-p14-175)
 	const TrackContainer::TrackList& tl = model()->tracks();
 
 	for (const auto& track : tl)

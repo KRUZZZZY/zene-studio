@@ -1007,6 +1007,7 @@ include/UnattendedRun.h
 include/UnclaimedElements.h
 include/UndoHistory.h
 include/UndoHistoryPanel.h
+include/UndoStepScope.h
 include/UpdateCheck.h
 include/UpdateCheckWindows.h
 include/ValueBuffer.h
@@ -3215,6 +3216,7 @@ tests/src/core/MidiAlsaSeqShutdownTest.cpp
 tests/src/core/MidiBindingUndoTest.cpp
 tests/src/core/MidiClipControllersLoadTest.cpp
 tests/src/core/MidiClipLinkedNoteToolsUndoTest.cpp
+tests/src/core/MidiClipStepUndoTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
 tests/src/core/MidiClockExpiryTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
@@ -3742,6 +3744,7 @@ tests/src/gui/OnlineHelpNoticeTest.cpp
 tests/src/gui/OscServerMenuTest.cpp
 tests/src/gui/PanelShortcutsTest.cpp
 tests/src/gui/PatcherCanvasTest.cpp
+tests/src/gui/PatternEditorStepUndoTest.cpp
 tests/src/gui/PerformViewTest.cpp
 tests/src/gui/PianoRollBenchmarkTest.cpp
 tests/src/gui/PianoRollRecordTest.cpp

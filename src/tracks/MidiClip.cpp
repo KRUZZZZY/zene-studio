@@ -39,6 +39,7 @@
 #include "PatternStore.h"
 #include "PianoRoll.h"
 #include "ProjectJournal.h"
+#include "UndoStepScope.h"
 
 
 
@@ -50,6 +51,24 @@ std::uint64_t MidiClip::nextPlaybackSerial()
 	static std::atomic<std::uint64_t> s_next{1};
 	return s_next.fetch_add(1, std::memory_order_relaxed);
 }
+
+namespace
+{
+
+//! One undo step for a beat-clip step action (cluster new-p14-175): checkpoints the clip before the first
+//! change, and the UndoStepScope folds every checkpoint the action pushes after it - a linked clip's mirror to
+//! its peers takes one of its own - into that single step, by serial and held against eviction so a full or
+//! tiny-capped history cannot split or drop it.
+class StepActionUndo
+{
+public:
+	explicit StepActionUndo(MidiClip* clip) { clip->addJournalCheckPoint(); }
+
+private:
+	UndoStepScope m_scope;  // declared first-constructed: opens before the checkpoint above
+};
+
+} // namespace
 
 
 
@@ -688,6 +707,7 @@ void MidiClip::clear()
 
 void MidiClip::addSteps()
 {
+	const StepActionUndo undo(this);
 	m_steps += TimePos::stepsPerBar();
 	updateLength();
 	emit dataChanged();
@@ -770,6 +790,7 @@ void repeatControllerCurves(MidiClip* clip, long long offset)
 
 void MidiClip::cloneSteps()
 {
+	const StepActionUndo undo(this);
 	int oldLength = m_steps;
 	m_steps *= 2; // cloning doubles the track
 	for(int i = 0; i < oldLength; ++i )
@@ -800,6 +821,7 @@ void MidiClip::removeSteps()
 	int n = TimePos::stepsPerBar();
 	if( n < m_steps )
 	{
+		const StepActionUndo undo(this);
 		for( int i = m_steps - n; i < m_steps; ++i )
 		{
 			setStep( i, false );
