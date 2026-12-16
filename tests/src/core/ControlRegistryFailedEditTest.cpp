@@ -31,6 +31,7 @@
 #include "AutomatableModel.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "ProjectInfo.h"
 #include "ProjectJournal.h"
 #include "Song.h"
 
@@ -392,6 +393,47 @@ private slots:
 		QVERIFY2(valueAfter == oldValue, qPrintable(QStringLiteral("tempo is %1 after undo, was %2")
 			.arg(valueAfter).arg(oldValue)));
 		QVERIFY2(!flagAfter, "undo did not take back the flag action");
+	}
+
+	//! new-p14-68: two payload-less true-inverse children (project.settings / project.metadata) under one
+	//! wrapper must aggregate as reversible (the recordTransactionOf fallback), and control.undo must run.
+	void aggregateOfPayloadLessTrueInverseChildrenStaysReversible()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		registry->clearTransactions();
+		QVERIFY(registry->invoke(QStringLiteral("control.set_undo_coalescing"),
+			{{QStringLiteral("window_ms"), 0}}).ok);
+		ControlCommand wrapper;
+		wrapper.id = QStringLiteral("test.payloaddless_wrapper");
+		wrapper.group = QStringLiteral("test");
+		wrapper.verb = QStringLiteral("payloaddless_wrapper");
+		wrapper.mutating = false;
+		Song* song = Engine::getSong();
+		const int tempoBefore = song->tempoModel().value();
+		const QString titleBefore = ProjectInfo::instance().field(QStringLiteral("title"));
+		wrapper.handler = [](const QJsonObject&) {
+			const bool first = ControlRegistry::instance()->invoke(QStringLiteral("project.settings"),
+				{{QStringLiteral("tempo"), 97}}).ok;
+			const bool second = ControlRegistry::instance()->invoke(QStringLiteral("project.metadata"),
+				{{QStringLiteral("title"), QStringLiteral("WrapperTitle68")}}).ok;
+			return first && second ? ControlResult::success()
+				: ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a child refused"));
+		};
+		registry->registerCommand(wrapper);
+		const int depthBefore = journal->undoDepth();
+		QVERIFY(registry->invoke(wrapper.id).ok);
+		QCOMPARE(journal->undoDepth() - depthBefore, 1);
+		QCOMPARE(registry->transactions().size(), 1);
+		const QJsonObject record = registry->transactions().last().toObject();
+		QCOMPARE(record.value(QStringLiteral("command")).toString(), wrapper.id);
+		QVERIFY2(record.value(QStringLiteral("reversible")).toBool(),
+			qPrintable(record.value(QStringLiteral("mechanism")).toString()));
+		QCOMPARE(record.value(QStringLiteral("class")).toString(), QStringLiteral("true_inverse"));
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+		QCOMPARE(song->tempoModel().value(), tempoBefore);
+		QCOMPARE(ProjectInfo::instance().field(QStringLiteral("title")), titleBefore);
 	}
 };
 
