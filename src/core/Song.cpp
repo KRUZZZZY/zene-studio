@@ -2952,7 +2952,9 @@ void Song::buildProjectDocument( DataFile & dataFile )
 	// trackcontainer comes first whatever the file said). An empty list appends
 	// nothing, which is why a project this build understands completely still
 	// round-trips byte-identically.
-	reemitUnclaimed( m_unclaimedElements, dataFile, dataFile.content() );
+	// Section order carries no meaning (sections are claimed by name), so the
+	// recorded sibling positions are deliberately not honoured here: false.
+	reemitUnclaimed( m_unclaimedElements, dataFile, dataFile.content(), false );
 
 	m_savingProject = false;
 
@@ -3388,32 +3390,50 @@ QStringList Song::unclaimedElements() const
 		paths.append( QStringLiteral( "/song/" ) + element.key );
 	}
 
-	// The tracks are written FLAT under <trackcontainer> - TrackContainer::
-	// saveSettings writes one child element per track, a folder's children
-	// included - so a track's index in tracks() is its index in the document.
+	// A claimed track's index in tracks() is not its index in the saved
+	// <trackcontainer> once preserved container children are re-emitted at
+	// their captured positions among the claimed tracks: each preserved
+	// child captured at or before a track's saved index pushes it one place
+	// later. E.g. known A, preserved B at 1, known C: C is tracks()[1] but
+	// track[2] in the saved document, so C's own preserved children must be
+	// reported under track[2], not under B's track[1] (cluster 4548 round 2).
 	const TrackList& all = tracks();
+	const QVector<UnclaimedElement>& refused = unclaimedChildren();
 	for( int i = 0; i < static_cast<int>( all.size() ); ++i )
 	{
+		int savedIndex = i;
+		for( const UnclaimedElement& element : refused )
+		{
+			if( element.siblingIndex >= 0 && element.siblingIndex <= savedIndex )
+			{
+				++savedIndex;
+			}
+		}
 		for( const UnclaimedElement & child : all.at( i )->unclaimedChildren() )
 		{
 			paths.append( QStringLiteral( "/song/trackcontainer/track[%1]/%2" )
-				.arg( i ).arg( child.key ) );
+				.arg( savedIndex ).arg( child.key ) );
 		}
 	}
 
 	// And the children of <trackcontainer> this build could not construct
 	// (ARCH-4 S1c): a <track> whose `type` has no class here, or an element that
-	// is not a track at all. They are re-emitted AFTER the tracks above, so the
-	// j-th of them is child number tracks().size()+j of the element - which is
-	// what the index in the path means, exactly as it does one line up. The name
-	// is the element's OWN, so a refused track reports as `track[n]` and
-	// anything else reports under the name the newer writer gave it.
-	const QVector<UnclaimedElement>& refused = unclaimedChildren();
+	// is not a track at all. They are re-emitted at the sibling position they
+	// were captured at (cluster 4548), so the index in the path is that
+	// recorded position - the child number the element occupies in the saved
+	// document, clamped to its append position when the claimed tracks alone
+	// no longer reach it - falling back to tracks().size()+j for an entry that
+	// recorded none. The name is the element's OWN, so a refused track reports as
+	// `track[n]` and anything else reports under the name the newer writer
+	// gave it.
 	for( int j = 0; j < static_cast<int>( refused.size() ); ++j )
 	{
+		const int index = refused.at( j ).siblingIndex >= 0
+			? qMin( refused.at( j ).siblingIndex, static_cast<int>( all.size() ) + j )
+			: static_cast<int>( all.size() ) + j;
 		paths.append( QStringLiteral( "/song/trackcontainer/%1[%2]" )
 			.arg( refused.at( j ).key )
-			.arg( static_cast<int>( all.size() ) + j ) );
+			.arg( index ) );
 	}
 
 	return paths;
