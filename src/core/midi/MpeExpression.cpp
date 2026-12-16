@@ -284,7 +284,23 @@ void MpeExpression::noteOn( int channel, int key )
 void MpeExpression::noteOff( int channel, int key )
 {
 	if( !isMemberChannel( channel ) ) { return; }
-	removeActiveNote( channelState( channel ), key );
+	ChannelState& state = channelState( channel );
+	const int heldBefore = state.keyCount;
+	removeActiveNote( state, key );
+	// Cluster new-p9-298: when the last tracked note on this channel ends,
+	// its expression ends with it. Without this reset the next note on the
+	// channel would be born with the previous note's bend/pressure/timbre
+	// (a controller that does not send an explicit reset on release is the
+	// normal MPE case). Keyed on the 1 -> 0 transition only: a note-off for
+	// a key that was not held resets nothing, so a still-held note keeps
+	// its expression, and a bend sent while the channel is idle (after
+	// this reset) still seeds the next note.
+	if( heldBefore > 0 && state.keyCount == 0 )
+	{
+		state.bend14 = 8192;
+		state.pressure = 0;
+		state.timbre = 0;
+	}
 }
 
 
