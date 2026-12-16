@@ -454,9 +454,8 @@ ControlResult renderSession(const QJsonObject& args)
 	// thread) and that leaves the running instance's event loop unable to quit
 	// cleanly. The session is serialised first, so the render is the audio truth
 	// of exactly the state an agent has built.
-	const QString tempProject = QDir::tempPath() +
-		QStringLiteral("/zene-render-%1-%2.mmp").arg(QCoreApplication::applicationPid())
-			.arg(QDateTime::currentMSecsSinceEpoch());
+	const QString tempProject = renderTempProjectPath(QCoreApplication::applicationPid(),
+		QDateTime::currentMSecsSinceEpoch());
 	if (!Engine::getSong()->saveProjectFile(tempProject))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,

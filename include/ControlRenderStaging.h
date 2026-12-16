@@ -54,6 +54,19 @@ constexpr int MaxRenderSymlinkHops = 40;
  */
 QString stagedRenderPath(const QString& target, const QString& formatName);
 
+/*! The temp project file a `render.render` serialises its session into before
+ *  the CLI child renders it (cluster new-p22-56).
+ *
+ *  The name carries the pid and the millisecond timestamp for debuggability,
+ *  but those two alone collide when two renders start in the same millisecond
+ *  (same process, same ms): the second serialisation overwrites the first
+ *  render's project while its child may still be reading it. The path is
+ *  therefore made unique per call, as stagedRenderPath already is. Taking
+ *  @a pid and @a msecSinceEpoch as parameters is the test seam: a test injects
+ *  identical values and checks that successive paths still differ.
+ */
+QString renderTempProjectPath(qint64 pid, qint64 msecSinceEpoch);
+
 /*! The file a render to `out` is published on: every symlink in the chain at `out` followed.
  *
  *  A write through `out` lands on the chain's last file, so that is the file replaced;
