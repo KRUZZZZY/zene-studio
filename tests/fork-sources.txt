@@ -101,6 +101,10 @@
 # before it locked kept its old timestamps, so a resumed device measured across the pause and needed an
 # extra quarter note to lock. Its own binary because MidiClockTest.cpp, which covers the same tracker's
 # rate arithmetic, is at the file-length ratchet (500 of 500 code lines). No other entry changed.
+# 2026-12-11 (cluster new-p15-114): tests/src/core/MidiAlsaSeqPortReuseTest.cpp is fork-NEW - the regression
+# for a queued ALSA output event whose port is removed between the source-port lookup and
+# snd_seq_event_output being submitted from a freed or reused ALSA port id. The recipe below derives it
+# with no pathspec change; the entry is emitted in the sorted source list and no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -865,6 +869,7 @@ tests/src/core/LinkAudioStreamTestParts2.h
 tests/src/core/LinkAudioStreamTestParts3.h
 # cluster 5701: meter.measure_file refuses a short file read.
 tests/src/core/MeterMeasureFileShortReadTest.cpp
+tests/src/core/MidiAlsaSeqPortReuseTest.cpp
 tests/src/core/NotePlaybackTestParts1.h
 tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/ProjectContainerSaveTestParts1.h
