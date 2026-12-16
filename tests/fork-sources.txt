@@ -4757,3 +4757,5 @@ docs/qwen-fixes-2026-10/cluster-ci-65b196d0fc091d87.md
 # acceptor now owns a by-value copy and close clears only after the join.
 tests/control-win32-pipe-race-check.py
 docs/qwen-fixes-2026-10/cluster-4089.md
+# cluster new-p17-219-port: a closed or unavailable capture retains no stale rate, format or bus pair - this report.
+docs/qwen-fixes-2026-10/cluster-new-p17-219-port.md
