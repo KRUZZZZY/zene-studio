@@ -2299,6 +2299,18 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# It enables a Link session, so it runs alone (RUN_SERIAL below).
 		src/core/LinkTransportEdgeTest.cpp
 	)
+	# cluster new-p15-86: a completed io_uring operation must leave no
+	# cancellation callback in its signal's slot. Linux only (io_uring) and
+	# only where liburing is present; the test enables io_uring for its own
+	# translation unit, the product build does not.
+	IF(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		find_path(ZENE_LIBURING_INCLUDE_DIR liburing.h)
+		find_library(ZENE_LIBURING_LIBRARY NAMES uring)
+		IF(ZENE_LIBURING_INCLUDE_DIR AND ZENE_LIBURING_LIBRARY)
+			LIST(APPEND LMMS_TESTS
+				src/core/AbletonLinkIoUringCancellationTest.cpp)
+		ENDIF()
+	ENDIF()
 	# Link's Windows interface scan against a host stand-in for the Windows IP
 	# Helper API (new-p9-413): an answer that carries no list must not be walked.
 	# A Windows host keeps the real SDK headers for every target, so this test -
@@ -10537,6 +10549,11 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	# Context.hpp is Link's own header: the test needs ableton_link's include
 	# directories and ASIO_STANDALONE definitions, like the dispatcher test.
 	target_link_libraries(AbletonLinkContextStopTest PRIVATE ableton_link)
+	# cluster new-p15-86: the io_uring cancellation regression; liburing is the
+	# only extra dependency (ableton_link carries the asio includes/defines).
+	if(TARGET AbletonLinkIoUringCancellationTest)
+		target_link_libraries(AbletonLinkIoUringCancellationTest PRIVATE ableton_link ${ZENE_LIBURING_LIBRARY})
+	endif()
 	IF(NOT WIN32)
 		# The Windows port's own headers (<iphlpapi.h>, <winsock2.h>) do not exist
 		# here; win32-iphlpapi-host/ provides them for this one test, and the port

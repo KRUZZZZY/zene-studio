@@ -240,7 +240,9 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(
-            &io_uring_service_, &impl.io_object_data_, op_type);
+            &io_uring_service_, impl.io_object_data_, op_type);
+      p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     start_op(impl, op_type, p.p, is_continuation, op_type == -1);
@@ -306,7 +308,9 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
-            &impl.io_object_data_, io_uring_service::write_op);
+            impl.io_object_data_, io_uring_service::write_op);
+      p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -341,7 +345,9 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(&io_uring_service_,
-            &impl.io_object_data_, io_uring_service::write_op);
+            impl.io_object_data_, io_uring_service::write_op);
+      p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -414,7 +420,9 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(
-            &io_uring_service_, &impl.io_object_data_, op_type);
+            &io_uring_service_, impl.io_object_data_, op_type);
+      p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -463,7 +471,9 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(
-            &io_uring_service_, &impl.io_object_data_, op_type);
+            &io_uring_service_, impl.io_object_data_, op_type);
+      p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -534,7 +544,9 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(
-            &io_uring_service_, &impl.io_object_data_, op_type);
+            &io_uring_service_, impl.io_object_data_, op_type);
+      p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p,
@@ -581,7 +593,9 @@ public:
     {
       p.p->cancellation_key_ =
         &slot.template emplace<io_uring_op_cancellation>(
-            &io_uring_service_, &impl.io_object_data_, op_type);
+            &io_uring_service_, impl.io_object_data_, op_type);
+      p.p->cancellation_slot_ = slot;
+      p.p->cancellation_id_ = slot.handler_id();
     }
 
     ASIO_HANDLER_CREATION((io_uring_service_.context(), *p.p, "socket",
@@ -614,12 +628,18 @@ protected:
   ASIO_DECL void start_accept_op(base_implementation_type& impl,
       io_uring_operation* op, bool is_continuation, bool peer_is_open);
 
-  // Helper class used to implement per-operation cancellation
+  // Helper class used to implement per-operation cancellation. It holds
+  // the pooled I/O object by value, not a pointer at the implementation's
+  // io_object_data_ member: the implementation may be destroyed while a
+  // completed operation's callback is still installed in the slot (it is
+  // withdrawn on completion, but the pooled object stays owned by the
+  // service pool, so even a late emit scans a live, empty queue instead of
+  // dereferencing freed implementation storage).
   class io_uring_op_cancellation
   {
   public:
     io_uring_op_cancellation(io_uring_service* s,
-        io_uring_service::per_io_object_data* p, int o)
+        io_uring_service::per_io_object_data p, int o)
       : io_uring_service_(s),
         io_object_data_(p),
         op_type_(o)
@@ -633,13 +653,13 @@ protected:
               | cancellation_type::partial
               | cancellation_type::total)))
       {
-        io_uring_service_->cancel_ops_by_key(*io_object_data_, op_type_, this);
+        io_uring_service_->cancel_ops_by_key(io_object_data_, op_type_, this);
       }
     }
 
   private:
     io_uring_service* io_uring_service_;
-    io_uring_service::per_io_object_data* io_object_data_;
+    io_uring_service::per_io_object_data io_object_data_;
     int op_type_;
   };
 
