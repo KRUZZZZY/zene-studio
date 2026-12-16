@@ -36,6 +36,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -51,6 +52,10 @@ namespace
 std::function<QString()> s_picker;
 std::function<bool(const QString&)> s_crashAsker;
 std::function<void(const QString&)> s_crashFailureReporter;
+//! Crash suspects already offered this session, by crashed-session identity
+//! (pid/time/runs of the previous session plus the suspect it named), so a
+//! second offerCrashQuarantine() call for the same crash never re-asks.
+QSet<QString> s_offeredCrashSuspects;
 
 QString pickFile()
 {
@@ -243,6 +248,18 @@ bool offerCrashQuarantine()
 {
 	const safestart::ActivePlugin suspect = safestart::crashSuspect();
 	if (!suspect.present) { return false; }
+	// crashSuspect() stays latched for the whole session, so remember this
+	// suspect as offered BEFORE asking: whatever the answer (no, yes, or a
+	// refused quarantine) a later call for the same crashed session returns
+	// false instead of prompting again. A different crashed session (new
+	// pid/time) is a different identity and is offered normally.
+	const safestart::SessionRecord previous = safestart::lastSession();
+	const QString identity = QStringLiteral("%1|%2|%3|%4|%5|%6|%7")
+		.arg(previous.processId).arg(previous.unixTime).arg(previous.safeStartRuns)
+		.arg(QString::fromStdString(suspect.file)).arg(QString::fromStdString(suspect.phase))
+		.arg(QString::fromStdString(suspect.name)).arg(QString::fromStdString(suspect.format));
+	if (s_offeredCrashSuspects.contains(identity)) { return false; }
+	s_offeredCrashSuspects.insert(identity);
 	const QString file = QString::fromStdString(suspect.file);
 	const bool scanning = suspect.phase == "scan";
 	const QString text = scanning
