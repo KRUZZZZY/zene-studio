@@ -37,6 +37,7 @@
 
 #include <QtTest>
 
+#include <limits>
 #include <vector>
 
 #include <QJsonArray>
@@ -49,6 +50,7 @@
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "LaunchBindings.h"
+#include "MeterModel.h"
 #include "MidiClient.h"
 #include "MidiClip.h"
 #include "MidiEvent.h"
@@ -123,6 +125,30 @@ private slots:
 		recordoptions::endPass(song);
 		QVERIFY(!recordoptions::countingIn(2 * bar));
 		recordoptions::setOptions({});
+	}
+
+	//! Cluster new-p16-182: seek-back wide + clamped to [0, start]: INT_MAX seeks back 12 bars
+	//! (4+8 at 32/1) clicking 4; INT_MIN (C++ setter only) clamps to 0 no window; near-zero alike.
+	void aCountInSeekAtTheTickLimitsDoesNotOverflow()
+	{
+		Song* song = Engine::getSong(); MeterModel& meter = song->getTimeSigModel();
+		recordoptions::setOptions({4, 8, recordoptions::Mode::Overdub});
+		meter.setNumerator(32); meter.setDenominator(1);
+		const auto restore = qScopeGuard([&] { recordoptions::endPass(song); recordoptions::setOptions({}); meter.setNumerator(4); meter.setDenominator(4); song->setPlayPos(0, Song::PlayMode::Song); });
+		const tick_t top = std::numeric_limits<tick_t>::max();
+		QCOMPARE(song->ticksPerBar(), 6144);
+		song->setPlayPos(top, Song::PlayMode::Song); QCOMPARE(recordoptions::beginPass(song), top);
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), top - 12 * 6144);
+		QVERIFY(recordoptions::countingIn(top - 12 * 6144) && recordoptions::countingIn(top - 8 * 6144 - 1));
+		QVERIFY(!recordoptions::countingIn(top - 8 * 6144)); recordoptions::endPass(song);
+		song->setPlayPos(std::numeric_limits<tick_t>::min(), Song::PlayMode::Song);
+		QCOMPARE(recordoptions::beginPass(song), std::numeric_limits<tick_t>::min());
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), tick_t{0}); QVERIFY(!recordoptions::countingIn(0));
+		recordoptions::endPass(song); song->setPlayPos(1000, Song::PlayMode::Song);
+		QCOMPARE(recordoptions::beginPass(song), tick_t{1000});
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), tick_t{0});
+		QVERIFY(recordoptions::countingIn(0) && recordoptions::countingIn(999));
+		QVERIFY(!recordoptions::countingIn(1000)); recordoptions::endPass(song);
 	}
 
 	void cyclingMovesASegmentToTheNextTake()
