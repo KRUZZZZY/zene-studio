@@ -58,7 +58,9 @@ class SampleFrame;
  *
  * The host reports the layout (setLayout) whenever it loads or re-prepares the plug-in. A bus can be
  * inactive (a VST3 aux bus is off until a host asks for it): routing one calls the host's enable hook,
- * which activates it and reports the new layout.
+ * which activates it and reports the new layout; a caller that must undo the route takes activation()
+ * first and hands it to restoreActivation(), which calls the disable hook, so every bus the route switched
+ * on is inactive again.
  *
  * Threading: configuration is control thread only; a route is published under the audio engine's
  * model-change guard, after its buffers were allocated, so the audio thread only reads prepared state.
@@ -73,6 +75,8 @@ public:
 	static constexpr int MaxBuses = 32;
 	//! Asked to activate bus @a bus; true when the host did (it reports the new layout itself).
 	using EnableHook = std::function<bool(int bus)>;
+	//! Asked to switch bus @a bus off again; true when the host did (it reports the new layout itself).
+	using DisableHook = std::function<bool(int bus)>;
 
 	InstrumentOutputBuses();
 	~InstrumentOutputBuses();
@@ -86,11 +90,22 @@ public:
 	auto busCount() const -> int { return static_cast<int>(m_layout.size()); }
 	auto bus(int index) const -> const InstrumentOutputBus*;
 	void setEnableHook(EnableHook hook) { m_enable = std::move(hook); }
+	void setDisableHook(DisableHook hook) { m_disable = std::move(hook); }
 
 	/*! Routes bus @a bus (1..busCount()-1) to the mixer channel whose persistent id is @a channelId, or
 	 *  un-routes it (@a channelId < 0). False for the main bus, an index past the layout, or a bus that
-	 *  stays inactive after the host was asked to enable it. */
+	 *  stays inactive after the host was asked to enable it. Routing an inactive bus switches it on
+	 *  (and, for a VST3 host, every bus before it): take activation() first to be able to undo that. */
 	auto route(int bus, int channelId) -> bool;
+	//! Which buses the host reports active, indexed by bus (false past the layout). Control thread.
+	using Activation = std::vector<bool>;
+	auto activation() const -> Activation;
+	/*! Puts the activation back to @a before (an activation() taken before a route): every bus that was
+	 *  inactive and is active now is switched off through the disable hook, highest first. No bus is
+	 *  refused for a later one still being on - the state asked for is one the plug-in already ran in.
+	 *  True when the activation equals @a before afterwards; an instrument with no disable hook (CLAP,
+	 *  LV2: no inactive buses) answers false only if it had a bus to switch off. Control thread. */
+	auto restoreActivation(const Activation& before) -> bool;
 	//! The persistent id of the channel @a bus plays into, or -1.
 	auto routeOf(int bus) const -> int;
 	auto routedCount() const -> int;
@@ -148,6 +163,12 @@ private:
 
 	//! Allocates @a slot's block and delay line for the engine's period (control thread, before the guard).
 	void prepareSlot(Slot& slot);
+	//! Whether the layout the host reported has bus @a bus active (switched on).
+	auto activeInLayout(int bus) const -> bool;
+	//! Asks the host to switch @a bus on, and says whether it is up.
+	auto activate(int bus) -> bool;
+	//! Asks the host to switch @a bus off; true when the layout reports it off afterwards.
+	auto deactivate(int bus) -> bool;
 	//! The current mixer index of persistent channel id @a channelId, cached in @a slot; -1 when gone.
 	auto mixerIndexOf(Slot& slot, int channelId) const -> int;
 	void storeRoute(int bus, int channelId);
@@ -155,6 +176,7 @@ private:
 	std::vector<InstrumentOutputBus> m_layout;
 	std::array<std::unique_ptr<Slot>, MaxBuses> m_slots;
 	EnableHook m_enable;
+	DisableHook m_disable;  //!< switches a bus a route switched on back off (an undo)
 	std::atomic<int> m_sourceLatency{0};  //!< MX-157, see setSourceLatencyFrames()
 	bool m_listed = false;                //!< MX-157: in latentList()
 };

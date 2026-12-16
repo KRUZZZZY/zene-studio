@@ -196,6 +196,8 @@ set(LMMS_TESTS
 	src/core/ControlSessionRecordLandTest.cpp
 	src/core/ControlMidiReconnectSharedTest.cpp
 	src/core/ControlPluginBusesTest.cpp
+	# Cluster new-p8-90: a route's undo puts the bus activation back, command path, sparse layout.
+	src/core/ControlPluginBusActivationTest.cpp
 	src/core/ControlHostedDeviceCatalogueTest.cpp
 	src/core/RackZoneFeedRunTest.cpp
 	src/core/ScriptDawEffectsTest.cpp
@@ -4739,6 +4741,10 @@ target_compile_definitions(ControlPluginBusesTest PRIVATE
 	LMMS_BUSES_TEST_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
 add_dependencies(ControlPluginBusesTest buses_test_instrument)
 set_target_properties(ControlPluginBusesTest PROPERTIES ENABLE_EXPORTS ON)
+target_compile_definitions(ControlPluginBusActivationTest PRIVATE
+	LMMS_BUSES_TEST_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
+add_dependencies(ControlPluginBusActivationTest buses_test_instrument)
+set_target_properties(ControlPluginBusActivationTest PROPERTIES ENABLE_EXPORTS ON)
 
 # Cluster new-p14-49: ControlBounceSupportTest measures what a queued bounce's mixer dependency set covers.
 # Two of its cases need a real device and a real multi-output instrument, so the test is told where the build
