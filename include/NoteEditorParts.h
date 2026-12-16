@@ -110,9 +110,9 @@ private:
 
 //! The expression lane below the notes: one bar per visible note for the chosen lane
 //! (velocity, pan, chance, timbre, pressure, micro-pitch, release velocity, velocity spread,
-//! repeats). Dragging across notes draws values; on release they are written as one note.edit
-//! (velocity, pan, chance, release velocity, spread, repeats) or one
-//! note.expression_set per note (the MPE axes, which note.edit does not carry).
+//! repeats). Dragging across notes draws values; on release they are written as one batched
+//! note.edit (every lane, the MPE axes included - note.edit carries timbre/pressure/pitch), so
+//! one stroke is one undo step.
 class LMMS_EXPORT NoteLaneView : public QWidget
 {
 	Q_OBJECT
