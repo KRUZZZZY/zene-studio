@@ -234,6 +234,28 @@ float shapeAt(AutomationClip::Shape shape, double x, float random)
  *  hold. 1<<16 is far above any draw a person makes and far below anything that hurts. */
 constexpr long long DrawShapeMaxPoints = 1 << 16;
 
+/*! ED-184: the curve a drawn shape gives the segments that start at its samples. A continuous
+ *  shape is written as one sample per @a step ticks, so the straight line between two samples is
+ *  the shape. A square and a random draw are piecewise constant by definition: each of their
+ *  samples HOLDS to the next one. Left without a curve of its own, a generated segment follows
+ *  the CLIP's progression, which a new clip sets to Discrete (src/core/AutomationClip.cpp:125):
+ *  the sine, triangle and saw a draw wrote played as held steps. */
+AutomationNode::Curve drawnCurve(AutomationClip::Shape shape)
+{
+	switch (shape)
+	{
+	case AutomationClip::Shape::Square:
+	case AutomationClip::Shape::Random:
+		return AutomationNode::Curve::Hold;
+	case AutomationClip::Shape::Sine:
+	case AutomationClip::Shape::Triangle:
+	case AutomationClip::Shape::Saw:
+	case AutomationClip::Shape::Adsr:
+		break;
+	}
+	return AutomationNode::Curve::Linear;
+}
+
 //! A whole-range ADSR envelope at @a x (0..1): attack 10%, decay to 60% by 30%, release the last 20%.
 float adsrAt(double x)
 {
@@ -259,6 +281,7 @@ void AutomationClip::drawShape(int start, int end, Shape shape, int cycles, floa
 	std::mt19937 rng(seed);
 	std::uniform_real_distribution<float> uniform(0.f, 1.f);
 	const double span = static_cast<double>(end - start);
+	const AutomationNode::Curve curve = drawnCurve(shape);
 	for (auto it = m_timeMap.lowerBound(start); it != m_timeMap.end() && it.key() <= end;) { it = m_timeMap.erase(it); }
 	for (long long at = start;; at += step)  // wide: a step past INT_MAX must end the loop
 	{
@@ -267,7 +290,13 @@ void AutomationClip::drawShape(int start, int end, Shape shape, int cycles, floa
 		const double phase = std::fmod(x * std::max(1, cycles), 1.0);
 		const float level = shape == Shape::Adsr ? adsrAt(x) : shapeAt(shape, phase, uniform(rng));
 		const float value = low + (high - low) * level;
-		m_timeMap[tick] = AutomationNode(this, value, tick);
+		AutomationNode point(this, value, tick);
+		// The segment that STARTS at a sample is the one the drawing wrote (include/AutomationNode.h:156),
+		// so it takes the shape's own curve. The last sample's segment leaves the range - it runs to a
+		// point the draw did not write - so that point keeps the clip's progression, as do the points
+		// before and after the range: a draw over part of a clip does not turn its other segments.
+		if (tick != end) { point.setCurve(curve); }
+		m_timeMap[tick] = point;
 		if (tick == end) { break; }
 	}
 	generateTangents();
@@ -432,16 +461,53 @@ void simplify(const std::vector<std::pair<int, float>>& points, std::size_t firs
 	}
 }
 
-//! Keep custom-curve nodes and their endpoints as anchors for thinning.
+/*! Whether the node @a it starts a segment with a curve of its own: a custom curve (hold, bend,
+ *  smooth, or a linear one that does not merely continue a run of them) or hand-locked tangents.
+ *  @a previous is the curve of the node before it. */
+bool startsOwnSegment(AutomationClip::timeMap::const_iterator it, AutomationNode::Curve previous)
+{
+	if (it.value().lockedTangents()) { return true; }
+	const AutomationNode::Curve curve = it.value().curve();
+	if (curve == AutomationNode::Curve::Clip) { return false; }
+	if (curve != AutomationNode::Curve::Linear) { return true; }
+	return previous != AutomationNode::Curve::Linear;  // the first point of a linear run starts it
+}
+
+//! Whether the node after @a it merely continues a run of linear segments.
+bool continuesLinearRun(const AutomationClip::timeMap& nodes, AutomationClip::timeMap::const_iterator it)
+{
+	const auto next = std::next(it);
+	return next != nodes.end() && next.value().curve() == AutomationNode::Curve::Linear;
+}
+
+/*! Keep custom-curve nodes and their endpoints as anchors for thinning. A point INSIDE a run of
+ *  linear segments is the one exception: the line that replaces it is the run's own line through
+ *  its kept neighbours, and the simplifier already bounds by the tolerance how far that line
+ *  strays, so thinning the point does not change the shape the run draws. A point that STARTS
+ *  such a run stays an anchor, because removing it would hand the segment before the run - whose
+ *  own curve, or the clip's, can be a hold or a bend - the ramp. The segments a drawn shape
+ *  writes are exactly such a run (drawnCurve, ED-184), so a draw followed by automation.thin
+ *  still thins instead of finding every drawn point an anchor. */
 void markThinningAnchors(const AutomationClip::timeMap& nodes, std::vector<bool>& keep)
 {
 	std::size_t i = 0;
+	AutomationNode::Curve previous = AutomationNode::Curve::Clip;
 	for (auto it = nodes.begin(); it != nodes.end(); ++it, ++i)
 	{
-		const bool definesOwnSegment = it.value().curve() != AutomationNode::Curve::Clip
-			|| it.value().lockedTangents();
+		const bool definesOwnSegment = startsOwnSegment(it, previous);
 		if (INVAL(it) != OUTVAL(it) || definesOwnSegment) { keep[i] = true; }
-		if (definesOwnSegment && i + 1 < keep.size()) { keep[i + 1] = true; }
+		// The node that ENDS a linear run starts the next segment, so its own curve (or the clip's)
+		// governs from there on: keeping it is what stops thinning from handing the segment after the
+		// run - a hold, say - to the ramp. A drawn shape's last sample is exactly this point, and it
+		// can sit on the line the simplifier would replace it with.
+		if (previous == AutomationNode::Curve::Linear && it.value().curve() != AutomationNode::Curve::Linear)
+		{
+			keep[i] = true;
+		}
+		// The point a custom segment reaches is an anchor too - unless it only continues a linear
+		// run, where the line through the kept neighbours is still that run's own line.
+		if (definesOwnSegment && !continuesLinearRun(nodes, it) && i + 1 < keep.size()) { keep[i + 1] = true; }
+		previous = it.value().curve();
 	}
 }
 
