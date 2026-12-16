@@ -1367,6 +1367,14 @@ bool Mixer::deleteVcaGroup(int id)
 		{
 			continue;
 		}
+		// Cluster new-p12-58: deleting the group that owns the active solo
+		// must end that solo first. Clearing its flag runs the existing
+		// Mixer::applyGroupSolo(false) hook, which restores every channel's
+		// pre-solo mute and clears m_soloingGroup. Without this the mutes
+		// stayed solo-muted, m_soloingGroup dangled at the deleted group,
+		// and a later restore of this group (vca.remove's undo) re-soloed
+		// from those solo mutes, capturing them as the new pre-solo cache.
+		if (m_soloingGroup == group) { group->soloModel()->setValue(false); }
 		m_vcaGroups.erase(it);
 		group->detach();
 		delete group;
@@ -1381,6 +1389,10 @@ bool Mixer::deleteVcaGroup(int id)
 
 void Mixer::clearVcaGroups()
 {
+	// The soloing group is about to be deleted; never leave a dangling
+	// owner behind (cluster new-p12-58, as in deleteVcaGroup). Callers
+	// reset or replace the channels themselves (Mixer::clear/loadSettings).
+	m_soloingGroup = nullptr;
 	for (VcaGroup* group : m_vcaGroups)
 	{
 		group->detach();

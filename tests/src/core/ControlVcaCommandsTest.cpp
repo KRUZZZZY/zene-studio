@@ -528,6 +528,178 @@ private slots:
 		evidence(QStringLiteral("solo_undo_restored_mute_models=1 pre_solo_cache=1"));
 	}
 
+	//! Cluster new-p12-58: solo A, then solo B, then undo B through the
+	//! journal. The undo must bring A back as the active solo with the
+	//! transient pre-solo cache that A soloing captured (the original
+	//! mutes), so unsoloing A afterwards restores those original mutes
+	//! rather than B's transition state.
+	void undoingSecondGroupSoloRestoresFirstGroupPreSoloCache()
+	{
+		clearGroups();
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer != nullptr);
+		const QString first = createGroup(QStringLiteral("Undo A"));
+		const QString second = createGroup(QStringLiteral("Undo B"));
+		QVERIFY(!first.isEmpty());
+		QVERIFY(!second.isEmpty());
+		QVERIFY(run(QStringLiteral("vca.assign"), {{QStringLiteral("group"), first},
+			{QStringLiteral("channel"), channelId(1)}}).ok);
+		QVERIFY(run(QStringLiteral("vca.assign"), {{QStringLiteral("group"), second},
+			{QStringLiteral("channel"), channelId(2)}}).ok);
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			mixer->mixerChannel(ch)->m_muteModel.setValue(ch == 3);
+		}
+		QVector<bool> originalMutes;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			originalMutes.append(mixer->mixerChannel(ch)->m_muteModel.value());
+		}
+		QVERIFY(run(QStringLiteral("vca.set_solo"),
+			{{QStringLiteral("group"), first}, {QStringLiteral("soloed"), true}}).ok);
+		QVector<bool> mutesBeforeSecondSolo;
+		QVector<bool> cacheBeforeSecondSolo;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			mutesBeforeSecondSolo.append(mixer->mixerChannel(ch)->m_muteModel.value());
+			cacheBeforeSecondSolo.append(mixer->mixerChannel(ch)->m_muteBeforeSolo);
+		}
+		QCOMPARE(cacheBeforeSecondSolo, originalMutes);
+		QVERIFY(run(QStringLiteral("vca.set_solo"),
+			{{QStringLiteral("group"), second}, {QStringLiteral("soloed"), true}}).ok);
+
+		REV_UNDO_OR_FAIL();
+
+		QVERIFY2(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), first}}).result.value(QStringLiteral("soloed")).toBool(),
+			"undoing B's solo left A unsoloed");
+		QVERIFY2(!run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), second}}).result.value(QStringLiteral("soloed")).toBool(),
+			"undoing B's solo left B soloed");
+		QVector<bool> mutesAfterUndo;
+		QVector<bool> cacheAfterUndo;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			mutesAfterUndo.append(mixer->mixerChannel(ch)->m_muteModel.value());
+			cacheAfterUndo.append(mixer->mixerChannel(ch)->m_muteBeforeSolo);
+		}
+		QCOMPARE(mutesAfterUndo, mutesBeforeSecondSolo);
+		QCOMPARE(cacheAfterUndo, cacheBeforeSecondSolo);
+
+		// Redoing B's solo must land on B's active-solo state with the same
+		// pre-solo cache, and undoing it again returns to A's.
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QVERIFY(redone.result.value(QStringLiteral("redone")).toBool());
+		QVERIFY2(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), second}}).result.value(QStringLiteral("soloed")).toBool(),
+			"redoing B's solo left B unsoloed");
+		QVector<bool> cacheAfterRedo;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			cacheAfterRedo.append(mixer->mixerChannel(ch)->m_muteBeforeSolo);
+		}
+		QCOMPARE(cacheAfterRedo, cacheBeforeSecondSolo);
+		REV_UNDO_OR_FAIL();
+		QVERIFY2(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), first}}).result.value(QStringLiteral("soloed")).toBool(),
+			"undoing B's solo a second time left A unsoloed");
+
+		QVERIFY(run(QStringLiteral("vca.set_solo"),
+			{{QStringLiteral("group"), first}, {QStringLiteral("soloed"), false}}).ok);
+		QVector<bool> finalMutes;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			finalMutes.append(mixer->mixerChannel(ch)->m_muteModel.value());
+		}
+		QCOMPARE(finalMutes, originalMutes);
+		evidence(QStringLiteral("undo_second_solo_restored_first=1 pre_solo_cache=1 "
+			"unsolo_restored_original_mutes=1"));
+	}
+
+	//! Cluster new-p12-58 (sibling path): removing the actively soloed group must
+	//! end its solo (pre-solo mutes back), and undoing the removal must
+	//! restore the group soloed with the ORIGINAL pre-solo cache, so a
+	//! later unsolo restores the original mutes.
+	void removingSoloedGroupRestoresPreSoloMutes()
+	{
+		clearGroups();
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer != nullptr);
+		const QString group = createGroup(QStringLiteral("Soloed removal"));
+		QVERIFY(!group.isEmpty());
+		QVERIFY(run(QStringLiteral("vca.assign"), {{QStringLiteral("group"), group},
+			{QStringLiteral("channel"), channelId(1)}}).ok);
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			mixer->mixerChannel(ch)->m_muteModel.setValue(ch == 3);
+		}
+		QVector<bool> originalMutes;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			originalMutes.append(mixer->mixerChannel(ch)->m_muteModel.value());
+		}
+		QVERIFY(run(QStringLiteral("vca.set_solo"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("soloed"), true}}).ok);
+		QVector<bool> soloMutes;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			soloMutes.append(mixer->mixerChannel(ch)->m_muteModel.value());
+		}
+
+		QVERIFY(run(QStringLiteral("vca.remove"), {{QStringLiteral("group"), group}}).ok);
+		QVector<bool> mutesAfterRemove;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			mutesAfterRemove.append(mixer->mixerChannel(ch)->m_muteModel.value());
+		}
+		QCOMPARE(mutesAfterRemove, originalMutes);
+
+		REV_UNDO_OR_FAIL();
+		QVERIFY2(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), group}}).result.value(QStringLiteral("soloed")).toBool(),
+			"undoing the removal did not restore the solo flag");
+		QVector<bool> mutesAfterUndo;
+		QVector<bool> cacheAfterUndo;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			mutesAfterUndo.append(mixer->mixerChannel(ch)->m_muteModel.value());
+			cacheAfterUndo.append(mixer->mixerChannel(ch)->m_muteBeforeSolo);
+		}
+		QCOMPARE(mutesAfterUndo, soloMutes);
+		QCOMPARE(cacheAfterUndo, originalMutes);
+
+		// Redoing the removal deletes the restored group through the same
+		// path: its solo ends, the original mutes are back, and undoing the
+		// redo restores the soloed group with the original cache again.
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QVERIFY(redone.result.value(QStringLiteral("redone")).toBool());
+		QCOMPARE(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), group}}).errorKind, ControlErrorKind::NotFound);
+		QVector<bool> mutesAfterRedo;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			mutesAfterRedo.append(mixer->mixerChannel(ch)->m_muteModel.value());
+		}
+		QCOMPARE(mutesAfterRedo, originalMutes);
+		REV_UNDO_OR_FAIL();
+		QVERIFY2(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), group}}).result.value(QStringLiteral("soloed")).toBool(),
+			"undoing the redo did not restore the soloed group");
+
+		QVERIFY(run(QStringLiteral("vca.set_solo"),
+			{{QStringLiteral("group"), group}, {QStringLiteral("soloed"), false}}).ok);
+		QVector<bool> finalMutes;
+		for (int ch = 1; ch < static_cast<int>(mixer->numChannels()); ++ch)
+		{
+			finalMutes.append(mixer->mixerChannel(ch)->m_muteModel.value());
+		}
+		QCOMPARE(finalMutes, originalMutes);
+		evidence(QStringLiteral("remove_soloed_restored_mutes=1 undo_remove_cache=1 "
+			"unsolo_restored_original_mutes=1"));
+	}
+
 	//! A deleted track keeps its stable id in the group's edit set so callers
 	//! can see and repair the missing membership. Removing that id must not need
 	//! a live Track object, and its undo restores the same missing membership.
