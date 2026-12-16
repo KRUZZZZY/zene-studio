@@ -36,6 +36,7 @@
 
 #include <QDomDocument>
 #include <QDomElement>
+#include <QTextStream>
 
 #include "Instrument.h"
 #include "MidiClip.h"
@@ -165,6 +166,19 @@ bool routeMutationEscapesRenderPeriod(InstrumentOutputBuses& buses, int channelI
 	return escaped;
 }
 
+//! One track's saved <track> element as text, the form InstrumentLayers::insertLayer() reads.
+QString savedTrackXml(InstrumentTrack* track)
+{
+	QDomDocument doc;
+	QDomElement wrapper = doc.createElement(QStringLiteral("layer"));
+	doc.appendChild(wrapper);
+	QDomElement saved = track->saveState(doc, wrapper);
+	QString xml;
+	QTextStream stream(&xml);
+	saved.save(stream, -1);
+	return xml;
+}
+
 //! Four planar channels of one period: main L/R silent, bus 1 at (0.5, -0.25).
 struct PlanarBlock
 {
@@ -200,6 +214,9 @@ private slots:
 	void initTestCase();
 
 	void cleanupTestCase();
+
+	//! A layer track follows the owning track's base note, including after a save/load restore.
+	void layerTracksFollowBaseNoteChanges();
 
 	//! A preset omits project mixer routes, while a project without this node still resets old routes.
 	void presetWithoutOutputBusNodeKeepsRoutes();
@@ -336,6 +353,41 @@ void InstrumentRoutingTest::retriggerOnAnotherPartEndsThePreviousChannelsVoice()
 		runtime = ModulationRuntime{};
 		return true;
 	});
+}
+
+void InstrumentRoutingTest::layerTracksFollowBaseNoteChanges() {
+	auto* owner = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	auto* source = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	QVERIFY(owner != nullptr);
+	QVERIFY(source != nullptr);
+	const QString xml = savedTrackXml(source);
+	QVERIFY(!xml.isEmpty());
+
+	owner->baseNoteModel()->setValue(60);
+	QCOMPARE(owner->layers().insertLayer(1, xml), 1);
+	InstrumentTrack* layer = owner->layers().layer(1);
+	QVERIFY(layer != nullptr);
+	QCOMPARE(layer->baseNoteModel()->value(), 60);
+
+	owner->baseNoteModel()->setValue(57);
+	QCOMPARE(layer->baseNoteModel()->value(), 57);
+
+	// The save/load path adopts the layer again; the reloaded track must follow changes too.
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("trackcontainer"));
+	doc.appendChild(root);
+	const QDomElement saved = owner->saveState(doc, root);
+	owner->restoreState(saved);
+	InstrumentTrack* reloaded = owner->layers().layer(1);
+	QVERIFY(reloaded != nullptr);
+	QCOMPARE(reloaded->baseNoteModel()->value(), 57);
+	owner->baseNoteModel()->setValue(55);
+	QCOMPARE(reloaded->baseNoteModel()->value(), 55);
+
+	// Removing the layer leaves the owner's model intact.
+	QVERIFY(owner->layers().removeLayer(1));
+	owner->baseNoteModel()->setValue(69);
+	QCOMPARE(owner->baseNoteModel()->value(), 69);
 }
 
 // cluster new-p18-39: defined here, not in InstrumentRoutingTestParts1.h, which is at the file-length ratchet.
