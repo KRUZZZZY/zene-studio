@@ -804,7 +804,10 @@ ExprSynth::ExprSynth(const WaveSample *gW1, const WaveSample *gW2, const WaveSam
 		e->compile();
 	};
 	init_expression_step2(m_exprO1);
-	init_expression_step2(m_exprO2);
+	if (m_exprO2 != m_exprO1)
+	{
+		init_expression_step2(m_exprO2);
+	}
 
 }
 
@@ -814,7 +817,7 @@ ExprSynth::~ExprSynth()
 	{
 		delete m_exprO1;
 	}
-	if (m_exprO2)
+	if (m_exprO2 && m_exprO2 != m_exprO1)
 	{
 		delete m_exprO2;
 	}

@@ -286,6 +286,30 @@ private slots:
 			"the release position was moved to the start of the second render period");
 	}
 
+	void aliasedExprFrontIsDeletedOnce()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		Note note(TimePos(1), TimePos(0));
+		NotePlayHandle noteHandle(track, 0, 64, note);
+
+		WaveSample wave(1);
+		wave.setInterpolate(false);
+		FloatModel pan1(0.f, -1.f, 1.f, 0.01f);
+		FloatModel pan2(0.f, -1.f, 1.f, 0.01f);
+		constexpr sample_rate_t sampleRate = 48000;
+		SampleFrame output[64];
+		{
+			auto* front = new ExprFront("1", 8);
+			ExprSynth synth(&wave, &wave, &wave, front, front,
+				&noteHandle, sampleRate, &pan1, &pan2, 10.f);
+			synth.renderOutput(64, output);
+			QCOMPARE(output[0].left(), 1.f);
+			QCOMPARE(output[63].left(), 1.f);
+		}
+	}
+
 	void expressionRenderErrorIsNotLoggedOnTheAudioThread()
 	{
 		// The render path runs on the audio thread. Logging there allocates and can
