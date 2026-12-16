@@ -123,24 +123,35 @@ integration build.
 
 - **Real / fixed:** original code faded from frame 0 of the block; fixed at the note and
   voice cause; evidence and lines above.
-- **Fails without fix, passes with it:** `test-7.log` EXIT 8 with all four
+- **Fails without fix, passes with it (ASK 1):** `test-7.log` EXIT 8 with all four
   `RackZoneReleaseTest` slots failing after `git apply -R logs/fix.patch` exited 0;
   `test-8.log` EXIT 0 after `git apply logs/fix.patch` exited 0 and rebuild EXIT 0.
   `RackZoneFeedRunTest` passed both ways, proving the preserved `new-p8-191` regression.
-- **Deterministic:** injected offsets/lengths/note-off frames, constant sample, stepped
-  periods; no wall-clock timing, sleeps, threads or audio device.
-- **At the cause and complete:** release frame comes from `NotePlayHandle`'s own
+- **Deterministic (ASK 2):** injected values are the `NotePlayHandleManager::acquire`
+  offset/length (3/8 fpp each), `noteOff()` frames (quarter period, 3/4 period, and
+  period-plus-quarter), a constant sample, and periods stepped one at a time with
+  `doProcessing()`, `RackZoneFeed::run` and `endPeriod()` on the test thread; no wall-clock
+  timing, sleeps, threads or audio device.
+- **At the cause and complete (ASK 3):** release frame comes from `NotePlayHandle`'s own
   note-off countdown; tails live in `RackZoneInputs` and are driven by the only feed path
   `RackZoneFeed::run`/`renderChain`; `addNote` carries chain/source; `endPeriod` and
-  `clear()` free tails; pooled-handle reuse cannot take a tail over.
-- **No collateral damage:** upstream release accounting and saved data unchanged; direct
-  `playVoice` callers keep defaults (no chain/source means no tail); no new limit rejects
-  legitimate callers.
+  `clear()` free tails; pooled-handle reuse cannot take a tail over. Siblings checked:
+  `noteOf` is the only producer of the new `RackZoneNote` fields; render callers are
+  `playVoice`, `playTails` and `RackZoneRoutingTest`; direct `playVoice` callers keep
+  default arguments.
+- **No collateral damage (ASK 4):** upstream release accounting, serialisation and saved
+  data are unchanged; direct `playVoice` callers keep defaults (no chain/source means no
+  tail); `zonesHold` only releases a tail when no zone still holds its sample; no new
+  limit or check rejects another caller. The 12-test family passed (`test-8.log` EXIT 0).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence (ASK 5):** not applicable; the verdict is
+  FIXED and the pre-fix code is cited at the top.
 - **Registration:** `RackZoneReleaseTest.cpp` registered in CMake/fork-sources/
   all-sources; inherited `NotePlayHandle.h`/`.cpp` changes recorded in
   `tests/upstream-modifications.txt`; list files end with a newline.
-- **Gates:** rerun after commit below to confirm all PASS including fork-sources and
-  all-sources-reproduce now that the new file is tracked.
+- **Gates:** after committing the fix and tracked new file,
+  `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`
+  (`gates-3.log`) exited 0 with `RESULT: PASS` and all 8 gates PASS, including
+  `fork-sources` and `all-sources-reproduce`.
 
 ## Other findings
 
