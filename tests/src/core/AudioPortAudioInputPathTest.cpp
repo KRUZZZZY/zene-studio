@@ -38,6 +38,7 @@
 #include <portaudio.h>
 
 #include <array>
+#include <vector>
 
 using namespace lmms;
 
@@ -78,6 +79,15 @@ const std::array<PaDeviceInfo, 2>& fakeDevices()
 
 int fakeStreamStorage = 0;
 
+//! What the last Pa_OpenStream call was handed (test seam: lets a case inspect public
+//! behaviour of the opened stream without sound hardware). The fake callback is kept so
+//! a case can drive exactly what PortAudio would drive for that stream shape.
+PaStreamCallback* fakeStreamCallback = nullptr;
+void* fakeStreamUserData = nullptr;
+const PaStreamParameters* fakeOpenInputParameters = nullptr;
+const PaStreamParameters* fakeOpenOutputParameters = nullptr;
+std::vector<PaStreamParameters> fakeOpenParametersStorage;
+
 void configure(const QString& inputDevice, int inputChannels)
 {
 	const auto config = ConfigManager::inst();
@@ -104,10 +114,30 @@ PaError Pa_IsFormatSupported(const PaStreamParameters*, const PaStreamParameters
 	return isFormatSupportedResult;
 }
 
-PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*, const PaStreamParameters*, double,
-	unsigned long, PaStreamFlags, PaStreamCallback*, void*)
+PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters* inputParameters,
+	const PaStreamParameters* outputParameters, double, unsigned long, PaStreamFlags,
+	PaStreamCallback* callback, void* userData)
 {
-	if (openStreamResult == paNoError) { *stream = &fakeStreamStorage; }
+	if (openStreamResult == paNoError)
+	{
+		*stream = &fakeStreamStorage;
+		fakeStreamCallback = callback;
+		fakeStreamUserData = userData;
+		// Keep copies: the arguments point at the constructor's locals.
+		fakeOpenParametersStorage.clear();
+		fakeOpenInputParameters = nullptr;
+		fakeOpenOutputParameters = nullptr;
+		if (inputParameters != nullptr)
+		{
+			fakeOpenParametersStorage.push_back(*inputParameters);
+			fakeOpenInputParameters = &fakeOpenParametersStorage.back();
+		}
+		if (outputParameters != nullptr)
+		{
+			fakeOpenParametersStorage.push_back(*outputParameters);
+			fakeOpenOutputParameters = &fakeOpenParametersStorage.back();
+		}
+	}
 	return openStreamResult;
 }
 
@@ -135,6 +165,42 @@ private slots:
 	{
 		isFormatSupportedResult = paFormatIsSupported;
 		openStreamResult = paNoError;
+		fakeStreamCallback = nullptr;
+		fakeStreamUserData = nullptr;
+		fakeOpenInputParameters = nullptr;
+		fakeOpenOutputParameters = nullptr;
+	}
+
+	//! Drives one stream callback exactly as PortAudio would: @a inputFrames float
+	//! samples in, @a output pointing at @a outputFrames samples (or null). Stores the
+	//! callback's return in @a result so the caller can QCOMPARE it.
+	void driveCallback(const float* input, unsigned long inputFrames, float* output, unsigned long outputFrames,
+		int& result)
+	{
+		QVERIFY(fakeStreamCallback != nullptr);
+		const auto frameCount = std::max(inputFrames, outputFrames);
+		result = fakeStreamCallback(input, output, frameCount, nullptr, 0, fakeStreamUserData);
+	}
+
+	//! Renders periods until the engine's input bus carries @a value (or the period
+	//! budget runs out): the staged capture is drained one render behind the callback
+	//! that published it (AudioEngine::swapBuffers / drainCaptureStages), so a single
+	//! immediate read would look at the wrong double-buffer half.
+	bool inputBusCarriesWithin(float value, int periods)
+	{
+		auto& engine = *Engine::audioEngine();
+		for (int period = 0; period < periods; ++period)
+		{
+			engine.renderNextPeriod();
+			const auto* bus = engine.inputBuffer();
+			if (bus == nullptr) { continue; }
+			const auto frames = engine.framesPerPeriod();
+			for (f_cnt_t frame = 0; frame < frames; ++frame)
+			{
+				if (bus[static_cast<std::size_t>(frame)][0] == value && bus[static_cast<std::size_t>(frame)][1] == value) { return true; }
+			}
+		}
+		return false;
 	}
 
 	//! A four-channel input that opened is what a record route can select from, and closing
@@ -207,6 +273,104 @@ private slots:
 		QVERIFY(!live.open);
 		QVERIFY2(live.reason.contains("fake portaudio error"), qPrintable(live.reason));
 		QCOMPARE(AudioInputPath::recordableChannelCount(), AudioInputPath::DefaultChannels);
+	}
+
+	//! new-p10-491-port: an input-only stream (the configured output device no longer
+	//! matches, so Pa_OpenStream gets a null output parameter and PortAudio passes a
+	//! null output buffer to the callback) still renders, publishes its capture, and
+	//! never dereferences the null buffer - stopped or running.
+	void inputOnlyStreamDoesNotDereferenceNullOutput()
+	{
+		configure("Fake Input", 2);
+		ConfigManager::inst()->setValue("audioportaudio", "outputdevice", "No Such Output Device");
+		ConfigManager::inst()->setValue("audioportaudio", "outputchannels", "2");
+
+		bool successful = false;
+		AudioPortAudio device(successful, Engine::audioEngine());
+		QVERIFY2(successful, "an input-only PortAudio stream refused to open");
+		QVERIFY2(fakeOpenOutputParameters == nullptr, "the fake stream did not record an input-only open");
+		QVERIFY2(fakeOpenInputParameters != nullptr, "the fake stream did not record an input side");
+
+		const auto live = AudioInputPath::live();
+		QVERIFY(live.captureCapable);
+		QVERIFY(live.open);
+		QCOMPARE(live.channels, 2);
+		QCOMPARE(live.device, QString{"Fake Input"});
+
+		const auto framesPerPeriod = static_cast<unsigned long>(Engine::audioEngine()->framesPerPeriod());
+		const std::vector<float> inputBlock(static_cast<std::size_t>(framesPerPeriod * 2), 0.5f);
+		const auto capturedBefore = AudioInputPath::live().framesCaptured;
+
+		// Stopped: the callback must silence nothing (there is no output buffer) and
+		// must not dereference the null buffer.
+		int result = -1;
+		driveCallback(inputBlock.data(), framesPerPeriod, nullptr, 0, result);
+		QCOMPARE(result, paComplete);
+		QCOMPARE(AudioInputPath::live().framesCaptured, capturedBefore);
+
+		// Running: the engine advances over a discard buffer and the block is captured.
+		device.startProcessing();
+		driveCallback(inputBlock.data(), framesPerPeriod, nullptr, 0, result);
+		QCOMPARE(result, paContinue);
+		QCOMPARE(AudioInputPath::live().framesCaptured, capturedBefore + framesPerPeriod);
+
+		// The capture reached the engine's input bus (the record routes read it there).
+		QVERIFY2(inputBusCarriesWithin(0.5f, 4), "the input-only block never reached the engine input bus");
+
+		device.stopProcessing();
+	}
+
+	//! The sibling direction: an output-only stream (no input device configured) passes
+	//! a null input buffer; the output half renders normally and nothing is captured.
+	void outputOnlyStreamIgnoresNullInput()
+	{
+		configure("No Such Device", 0);
+
+		bool successful = false;
+		AudioPortAudio device(successful, Engine::audioEngine());
+		QVERIFY(successful);
+		QVERIFY2(fakeOpenInputParameters == nullptr, "the fake stream did not record an output-only open");
+		QVERIFY2(fakeOpenOutputParameters != nullptr, "the fake stream did not record an output side");
+
+		const auto framesPerPeriod = static_cast<unsigned long>(Engine::audioEngine()->framesPerPeriod());
+		std::vector<float> outputBlock(static_cast<std::size_t>(framesPerPeriod * 2), -1.f);
+		const auto capturedBefore = AudioInputPath::live().framesCaptured;
+
+		device.startProcessing();
+		int result = -1;
+		driveCallback(nullptr, 0, outputBlock.data(), framesPerPeriod, result);
+		QCOMPARE(result, paContinue);
+		QCOMPARE(AudioInputPath::live().framesCaptured, capturedBefore);
+
+		device.stopProcessing();
+	}
+
+	//! The ordinary duplex stream is untouched by the input-only handling: a real
+	//! output block is rendered into and the input block is captured.
+	void duplexStreamRendersAndCaptures()
+	{
+		configure("Fake Input", 2);
+
+		bool successful = false;
+		AudioPortAudio device(successful, Engine::audioEngine());
+		QVERIFY(successful);
+		QVERIFY2(fakeOpenInputParameters != nullptr && fakeOpenOutputParameters != nullptr,
+			"the fake stream did not record a duplex open");
+
+		const auto framesPerPeriod = static_cast<unsigned long>(Engine::audioEngine()->framesPerPeriod());
+		const std::vector<float> inputBlock(static_cast<std::size_t>(framesPerPeriod * 2), 0.25f);
+		std::vector<float> outputBlock(static_cast<std::size_t>(framesPerPeriod * 2), -1.f);
+		const auto capturedBefore = AudioInputPath::live().framesCaptured;
+
+		device.startProcessing();
+		int result = -1;
+		driveCallback(inputBlock.data(), framesPerPeriod, outputBlock.data(), framesPerPeriod, result);
+		QCOMPARE(result, paContinue);
+		QCOMPARE(AudioInputPath::live().framesCaptured, capturedBefore + framesPerPeriod);
+		QVERIFY2(std::any_of(outputBlock.begin(), outputBlock.end(), [](float v) { return v != -1.f; }),
+			"the duplex callback never rendered into the output buffer");
+
+		device.stopProcessing();
 	}
 };
 

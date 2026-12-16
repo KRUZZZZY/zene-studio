@@ -29,6 +29,8 @@
 
 #ifdef LMMS_HAVE_PORTAUDIO
 
+#include <vector>
+
 #include <QComboBox>
 #include <QFormLayout>
 #include <QString>
@@ -95,6 +97,14 @@ private:
 	PaStream* m_paStream = nullptr;
 	//! R2.3: the input stream's channel count; 0 with no input device (nothing captured).
 	int m_inputChannels = 0;
+	//! new-p10-491-port: true when the opened stream has no output side (its output
+	//! parameter was null), so PortAudio passes a null output buffer to the callback.
+	//! The callback then renders into m_discardOutput instead of dereferencing null.
+	bool m_inputOnly = false;
+	//! new-p10-491-port: the discard buffer an input-only callback renders into so the
+	//! engine still advances (its capture staging is drained by that render). Sized in
+	//! the constructor, never on the audio thread; empty unless m_inputOnly.
+	std::vector<float> m_discardOutput;
 };
 } // namespace lmms
 
