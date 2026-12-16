@@ -145,6 +145,12 @@ private slots:
 	//! group's edit set - an edit wider than either alternative, with nothing in the reply saying so.
 	void aGroupedChoiceNamesOneSource();
 
+	//! Cluster new-p21-12: comp.select_group must validate its [begin,end) range like
+	//! comp.select does (InvalidArgs), not fold a reversed/empty range into the
+	//! per-track Refused error. The schema only bounds each tick individually, so
+	//! end<=begin reaches the handler.
+	void aGroupedChoiceRefusesAnInvalidRange();
+
 	void aLoopedTakeBecomesPasses();
 
 	//! Only a clip comping can hold as a take (an audio or MIDI take, comp.assign's own rule) may be
