@@ -155,6 +155,9 @@ ControlResult sliceNotes(const QJsonObject& args)
 		half.setPos(TimePos(at));
 		half.setLength(TimePos(note->endPos().getTicks() - at));
 		note->setLength(TimePos(at - note->pos().getTicks()));
+		// The pitch curve is cut with the note (new-p15-21): a curve point is a tick from its own note's
+		// start, so each half plays the part of it that falls inside it.
+		note->splitDetuning(at - note->pos().getTicks(), half);
 		made.append(noteIdOf(clip->addNote(half, false)));
 	}
 	return ControlResult::success(finish(ref, clip, QStringLiteral("note.slice"),
