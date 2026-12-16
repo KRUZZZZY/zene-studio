@@ -1211,6 +1211,7 @@ void Song::startSongPlayback( bool recording )
 
 	savePlayStartPosition();
 
+	emit recordingStateChanged();
 	emit playbackStateChanged();
 	Engine::audioEngine()->doneChangeInModel();
 }
@@ -1222,6 +1223,9 @@ void Song::record()
 {
 	m_recording = true;
 	m_recordLatched = true;
+	// Playback may already be running and staying on: without this the shell
+	// header's Record button (synced on playbackStateChanged) goes stale.
+	emit recordingStateChanged();
 	// TODO: Implement
 }
 
@@ -1441,6 +1445,7 @@ void Song::stop()
 	if (!RealtimeScope::isActive()) { applyPendingAutomationWrites(); }
 
 	emit stopped();
+	emit recordingStateChanged();
 	emit playbackStateChanged();
 }
 
@@ -2056,6 +2061,7 @@ void Song::clearProject()
 	// (BUGS new-p12-257 BUG 8).
 	m_recordLatched = false;
 	m_recording = false;
+	emit recordingStateChanged();
 
 	// The punch region is project state too, and capture is gated by it: a
 	// region armed in one project must not cut the next one's takes to a range

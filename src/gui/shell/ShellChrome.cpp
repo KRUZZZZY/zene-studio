@@ -233,6 +233,8 @@ ShellHeader::ShellHeader(QWidget* parent)
 	m_record->setCheckable(true);
 	connect(m_record, &QToolButton::clicked, this, &ShellHeader::syncTransport, Qt::QueuedConnection);
 	connect(Engine::getSong(), &Song::playbackStateChanged, this, &ShellHeader::syncTransport);
+	// Recording can switch on while playback stays active (Song::record): no playbackStateChanged follows.
+	connect(Engine::getSong(), &Song::recordingStateChanged, this, &ShellHeader::syncTransport);
 	// A checkable button toggles itself on click; the song's state is the truth, so re-read it.
 	connect(m_play, &QToolButton::clicked, this, &ShellHeader::syncTransport, Qt::QueuedConnection);
 	m_stripLayout->addWidget(separator(m_strip));
