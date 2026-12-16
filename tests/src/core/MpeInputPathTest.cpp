@@ -556,14 +556,91 @@ private slots:
 		QCOMPARE( note->mpePressure(), 64 );
 		QCOMPARE( note->mpeTimbre(), 32 );
 
-		// ... and the channel's capture is the value, so a note that starts later is born with it
-		// instead of inheriting an event.
+		// Cluster new-p9-298: once the last note on the channel ends, its
+		// expression returns to neutral, so a later note on the same channel
+		// is born neutral - and stays neutral on its first period, which is
+		// where a stale published word would resurrect the old expression.
 		track->processInEvent( MidiEvent( MidiNoteOff, kMemberChannel, kKey, 0 ) );
+		QVERIFY( track->mpeExpression().current( kMemberChannel ).isNeutral() );
 		track->processInEvent( MidiEvent( MidiNoteOn, kMemberChannel, kKey, 100 ) );
 		NotePlayHandle* again = track->playingNote( kKey );
 		QVERIFY( again != nullptr );
-		QCOMPARE( again->mpePitchCents(), 2400 );
-		QCOMPARE( again->mpePressure(), 64 );
+		QCOMPARE( again->mpePitchCents(), 0 );
+		QCOMPARE( again->mpePressure(), 0 );
+		QCOMPARE( again->mpeTimbre(), 0 );
+		renderOnePeriodOf( again, period );
+		QCOMPARE( again->mpePitchCents(), 0 );
+		QCOMPARE( again->mpePressure(), 0 );
+		QCOMPARE( again->mpeTimbre(), 0 );
+		track->processInEvent( MidiEvent( MidiNoteOff, kMemberChannel, kKey, 0 ) );
+
+		MpeExpression::setEnabled( false );
+		song->clearProject();
+	}
+
+	//! Cluster new-p9-298: expression captured on one note must not be born
+	//! into the next note on the same member channel. The released note
+	//! keeps the expression it had at its note-off; the next note starts
+	//! neutral at birth and stays neutral through its first period (where
+	//! the published live word is applied). A bend sent while the channel
+	//! is idle - after that note-off - still seeds the following note.
+	void expressionDoesNotCarryToTheNextNoteOnTheSameChannel()
+	{
+		using namespace lmms;
+
+		Song* song = Engine::getSong();
+		song->clearProject();
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create( Track::Type::Instrument, song ) );
+		QVERIFY( track != nullptr );
+		MpeExpression::setEnabled( true );
+
+		constexpr int kMemberChannel = 11;
+		constexpr int kKey = 63;
+		constexpr int kNextKey = 65;
+		std::vector<SampleFrame> period( Engine::audioEngine()->framesPerPeriod(),
+			SampleFrame( 0.f, 0.f ) );
+
+		track->processInEvent( MidiEvent( MidiNoteOn, kMemberChannel, kKey, 100 ) );
+		NotePlayHandle* note = track->playingNote( kKey );
+		QVERIFY( note != nullptr );
+		track->processInEvent( MidiEvent( MidiPitchBend, kMemberChannel, 12288 ) );
+		track->processInEvent( MidiEvent( MidiChannelPressure, kMemberChannel, 100 ) );
+		track->processInEvent( MidiEvent( MidiControlChange, kMemberChannel, MpeTimbreController, 30 ) );
+		renderOnePeriodOf( note, period );
+		QCOMPARE( note->mpePitchCents(), 2400 );
+		QCOMPARE( note->mpePressure(), 100 );
+		QCOMPARE( note->mpeTimbre(), 30 );
+
+		track->processInEvent( MidiEvent( MidiNoteOff, kMemberChannel, kKey, 0 ) );
+		QCOMPARE( track->mpeExpression().activeNoteCount( kMemberChannel ), 0 );
+		QVERIFY( track->mpeExpression().current( kMemberChannel ).isNeutral() );
+		// The released note keeps what it captured.
+		QCOMPARE( note->mpePitchCents(), 2400 );
+		QCOMPARE( note->mpePressure(), 100 );
+		QCOMPARE( note->mpeTimbre(), 30 );
+
+		track->processInEvent( MidiEvent( MidiNoteOn, kMemberChannel, kNextKey, 100 ) );
+		NotePlayHandle* next = track->playingNote( kNextKey );
+		QVERIFY( next != nullptr );
+		QCOMPARE( next->mpePitchCents(), 0 );
+		QCOMPARE( next->mpePressure(), 0 );
+		QCOMPARE( next->mpeTimbre(), 0 );
+		renderOnePeriodOf( next, period );
+		QCOMPARE( next->mpePitchCents(), 0 );
+		QCOMPARE( next->mpePressure(), 0 );
+		QCOMPARE( next->mpeTimbre(), 0 );
+		track->processInEvent( MidiEvent( MidiNoteOff, kMemberChannel, kNextKey, 0 ) );
+
+		// A bend sent while the channel is idle (after the note-off above)
+		// is that channel's current gesture and seeds the next note.
+		track->processInEvent( MidiEvent( MidiPitchBend, kMemberChannel, 4096 ) );
+		track->processInEvent( MidiEvent( MidiNoteOn, kMemberChannel, kKey, 100 ) );
+		NotePlayHandle* seeded = track->playingNote( kKey );
+		QVERIFY( seeded != nullptr );
+		QCOMPARE( seeded->mpePitchCents(), -2400 );
+		renderOnePeriodOf( seeded, period );
+		QCOMPARE( seeded->mpePitchCents(), -2400 );
 		track->processInEvent( MidiEvent( MidiNoteOff, kMemberChannel, kKey, 0 ) );
 
 		MpeExpression::setEnabled( false );
