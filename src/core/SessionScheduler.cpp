@@ -305,6 +305,7 @@ bool SessionScheduler::requestStop( int track, int scene, LaunchMode mode,
 
 void SessionScheduler::reset() noexcept
 {
+	m_audioRecorder.requestResetDisarm();  // new-p10-368: the take armed for a launch this drops goes with it
 	m_resetGeneration.fetch_add( 1, std::memory_order_release );
 }
 

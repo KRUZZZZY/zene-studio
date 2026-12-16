@@ -472,6 +472,7 @@ bool SessionScheduler::consumeResetRequest() noexcept
 	m_followArmedMask.store( 0, std::memory_order_relaxed );
 	m_followFires.store( 0, std::memory_order_relaxed );
 	m_lastFollowFire.store( 0, std::memory_order_relaxed );
+	m_audioRecorder.disarmOnReset();  // new-p10-368: a take armed for a launch dropped above
 	// Arrangement Record's ring is deliberately NOT cleared: the events it
 	// already carries belong to the performance that has just ended, and the
 	// caller lands them (the disarm path). Dropping them here is the data loss
