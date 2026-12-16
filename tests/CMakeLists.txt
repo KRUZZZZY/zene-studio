@@ -186,6 +186,10 @@ set(LMMS_TESTS
 	src/core/ControlViewMemoryNoSongTest.cpp
 	# Coverage lane (M0): bounce.land, track.flatten, range.bounce and the subproject verbs through a stand-in render child.
 	src/core/ControlBounceRenderTest.cpp
+	# Cluster 4835: render.render's `frames` is the WAV data chunk's audio, never a
+	# trailing LIST/INFO chunk or the RIFF pad byte. The stand-in render child writes
+	# the WAV shapes the bug needs; the command, staging and reply are the product's.
+	src/core/ControlRenderFrameCountTest.cpp
 	# Cluster 917: cancellable bounce jobs apply edits on the main thread after stale-target checks.
 	src/core/ControlRenderJobTest.cpp
 	# Cluster new-p14-51: a queued region freeze whose take cannot be opened refuses before any cut or journal step.
@@ -595,6 +599,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/MeterMeasureFileShortReadTest.cpp
 	src/core/MasteringTest.cpp
 	src/core/MasteringTestSourceMix.cpp
+	# A render shorter than the meter's 400 ms gating block: a valid candidate
+	# with an unavailable loudness must be delivered, not dropped.
+	src/core/MasteringShortSourceTest.cpp
 	# cluster 4056 (BUG 8): a mastering undo that could not remove or write back a
 	# file reports it instead of answering "undone" over files that are still
 	# there. The refusal is a permission bit, so it is deterministic.
@@ -1219,6 +1226,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/NoteEditingCommandsTest.cpp
 	# Luna cluster 5429: a <key-names> <key> element without a numeric key attribute is skipped, not key 0.
 	src/core/TrackKeyNamesLoadTest.cpp
+	# Luna cluster new-p14-351: a pattern-store track's chosen icon is saved with the project, a ghost track's is not.
+	src/core/TrackLooksPatternStoreTest.cpp
 	# 0.5.0 L07: note.edit's range validation - a note may not end past MaxSongLength.
 	src/core/NoteEditRangeTest.cpp
 	# Malformed and overflowing note keys must survive the extended note-range upgrade unchanged.
@@ -1794,6 +1803,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/BitInvaderViewLengthTest.cpp
 	# M0 coverage: the mixer's windows (routing matrix, large meters, EQ compare), hardware / surround menus, the surround panner.
 	src/gui/MixerWindowsTest.cpp
+	# cluster new-p8-162: the open routing matrix re-reads sends and channels changed elsewhere (split out of MixerWindowsTest.cpp, at its file-length ratchet).
+	src/gui/MixerRoutingMatrixRefreshTest.cpp
 	# Q050-124: the bus strip's Freeze bus / Unfreeze bus entry, driven through the strip's own context menu.
 	src/gui/MixerBusFreezeMenuTest.cpp
 	# Q050-231.1: Mixer View > Masking Report... - tick, prioritise, Report; the clash and its cut, nothing written.
@@ -2096,6 +2107,8 @@ src/core/ControlPathRulesTest.cpp
 	# Slice detection normalizes by the peak magnitude: a silent or negative-only sample is not
 	# divided by zero.
 	src/plugins/SlicerTSliceDetectionTest.cpp
+	# new-p12-252: the SlicerT playhead snapshot is one coherent tuple, polled mid-publish.
+	src/plugins/SlicerTPlayheadSnapshotTest.cpp
 	# BitInvader's note state lives in the note handle: no heap allocation on the render path.
 	src/plugins/BitInvaderAllocationTest.cpp
 	# BitInvader's loadSettings clamps out-of-range wavetable values and refuses malformed payloads.
@@ -2297,6 +2310,18 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# It enables a Link session, so it runs alone (RUN_SERIAL below).
 		src/core/LinkTransportEdgeTest.cpp
 	)
+	# cluster new-p15-86: a completed io_uring operation must leave no
+	# cancellation callback in its signal's slot. Linux only (io_uring) and
+	# only where liburing is present; the test enables io_uring for its own
+	# translation unit, the product build does not.
+	IF(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		find_path(ZENE_LIBURING_INCLUDE_DIR liburing.h)
+		find_library(ZENE_LIBURING_LIBRARY NAMES uring)
+		IF(ZENE_LIBURING_INCLUDE_DIR AND ZENE_LIBURING_LIBRARY)
+			LIST(APPEND LMMS_TESTS
+				src/core/AbletonLinkIoUringCancellationTest.cpp)
+		ENDIF()
+	ENDIF()
 	# Link's Windows interface scan against a host stand-in for the Windows IP
 	# Helper API (new-p9-413): an answer that carries no list must not be walked.
 	# A Windows host keeps the real SDK headers for every target, so this test -
@@ -2902,6 +2927,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			add_dependencies(${LMMS_TEST_NAME} eq lomm compressor analyzer)
 		endif()
 	endif()
+	# new-p8-16 BUG 20: ArrangingCatchUpTest opens real mastering/live documents, so
+	# the build's own template devices must exist beside the test binary.
+	if(LMMS_TEST_NAME STREQUAL "ArrangingCatchUpTest")
+		if(TARGET eq)
+			add_dependencies(${LMMS_TEST_NAME} eq lomm compressor analyzer amplifier)
+		endif()
+	endif()
 	if(LMMS_TEST_NAME STREQUAL "MasteringTest")
 		# The --report regression drives the real CLI, so it runs the application
 		# binary of THIS build: its path is compiled in (the build tree's layout
@@ -3444,6 +3476,23 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/SlicerT ${CMAKE_BINARY_DIR}/plugins/SlicerT ${FFTW3F_INCLUDE_DIRS})
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=slicert slicert_EXPORTS)
+		target_link_libraries(${LMMS_TEST_NAME} PRIVATE ${FFTW3F_LIBRARIES} SampleRate::samplerate)
+		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	endif()
+	# new-p12-252: the SlicerT playhead coherence regression compiles the plug-in's own sources in
+	# (the SlicerTSliceDetectionTest shape) with LMMS_TESTING, so the playhead publish hook between
+	# the value stores is present in this binary and absent from the shipped plug-in module.
+	if(LMMS_TEST_NAME STREQUAL "SlicerTPlayheadSnapshotTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerT.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerT.h
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTView.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTView.h
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTWaveform.cpp
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT/SlicerTWaveform.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/SlicerT ${CMAKE_BINARY_DIR}/plugins/SlicerT ${FFTW3F_INCLUDE_DIRS})
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=slicert slicert_EXPORTS LMMS_TESTING)
 		target_link_libraries(${LMMS_TEST_NAME} PRIVATE ${FFTW3F_LIBRARIES} SampleRate::samplerate)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
@@ -5247,6 +5296,7 @@ set_tests_properties(PluginControlDialogsTest PROPERTIES ENVIRONMENT "QT_QPA_PLA
 set_tests_properties(GraphWaveformEditorGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BitInvaderViewLengthTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerWindowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(MixerRoutingMatrixRefreshTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerBusFreezeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerMaskingReportWindowTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SurroundPannerTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -5385,7 +5435,7 @@ target_compile_definitions(DrumRackPanelTest PRIVATE
 # MasteringTest drives a real Engine and the project render path, so it needs a
 # Qt platform plugin even though the test itself is guiless (same reason as
 # PluginScanCacheTest above).
-set_tests_properties(MasteringTest PROPERTIES
+set_tests_properties(MasteringTest MasteringShortSourceTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # RevisionTimelineTest drives a real Engine and the `revisions.*` group through
 # the registry, writes real project documents and - where the machine has git -
@@ -5900,6 +5950,15 @@ add_executable(PluginPortsMigrationTest
 	# dialog (createView returns the matrix dialog), so compile it in.
 	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControlDialog.cpp
 	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControlDialog.h
+	# Cluster new-p14-129: the regression also constructs the matrix control
+	# dialog (the view createView() hands out) and emits the controls model's
+	# effectModelChanged signal on the live model, so compile those in too.
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaMatrixControlDialog.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaMatrixControlDialog.h
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControls.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaControls.h
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaWidgetFactory.cpp
+	${CMAKE_SOURCE_DIR}/plugins/LadspaEffect/LadspaWidgetFactory.h
 )
 add_test(NAME PluginPortsMigrationTest COMMAND PluginPortsMigrationTest)
 # FreeBoy's focused voice-pool regressions share the migration harness because
@@ -8149,6 +8208,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PYTHON3_EXECUTABLE)
 			--build-dir ${CMAKE_BINARY_DIR}
 			--cxx ${CMAKE_CXX_COMPILER})
 	set_tests_properties(RemotePluginShmUnusedHelperCheck PROPERTIES TIMEOUT 300)
+endif()
+
+# Cluster ci-65b196d0fc091d87: hosted linux-x86_64 (ubuntu-22.04, GCC 11) stopped at
+# MidiHandoffQueue.h:607 with "'maybe_unused' attribute ignored [-Werror=attributes]" on
+# the m_pendingSlotReads data member (GCC 11 warns on [[maybe_unused]] for a FIELD_DECL;
+# fixed in GCC 12). This source sweep fails on any product header carrying the attribute
+# on a data member, on every host, so the defect cannot return behind a newer compiler.
+if(PYTHON3_EXECUTABLE)
+	add_test(NAME MidiHandoffMaybeUnusedMemberCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/midi-handoff-maybe-unused-member-check.py
+			--root ${CMAKE_SOURCE_DIR})
+	set_tests_properties(MidiHandoffMaybeUnusedMemberCheck PROPERTIES TIMEOUT 120)
 endif()
 
 if(PYTHON3_EXECUTABLE)
@@ -10518,6 +10590,11 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	# Context.hpp is Link's own header: the test needs ableton_link's include
 	# directories and ASIO_STANDALONE definitions, like the dispatcher test.
 	target_link_libraries(AbletonLinkContextStopTest PRIVATE ableton_link)
+	# cluster new-p15-86: the io_uring cancellation regression; liburing is the
+	# only extra dependency (ableton_link carries the asio includes/defines).
+	if(TARGET AbletonLinkIoUringCancellationTest)
+		target_link_libraries(AbletonLinkIoUringCancellationTest PRIVATE ableton_link ${ZENE_LIBURING_LIBRARY})
+	endif()
 	IF(NOT WIN32)
 		# The Windows port's own headers (<iphlpapi.h>, <winsock2.h>) do not exist
 		# here; win32-iphlpapi-host/ provides them for this one test, and the port

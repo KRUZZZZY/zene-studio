@@ -28,6 +28,7 @@
 #include <QDomElement>
 
 #include "Engine.h"
+#include "PatternStore.h"
 #include "Song.h"
 
 namespace lmms
@@ -37,10 +38,13 @@ namespace
 {
 
 //! A deleted track's icon stays in memory (undoing the delete brings the track back with its id) but is
-//! not written: the file carries icons only for the tracks it carries.
-bool songHasTrack(int id)
+//! not written: the file carries icons only for the tracks it carries. Both containers count - a
+//! pattern-store track's header shows its chosen icon (the shared track-header code) and the file
+//! carries the pattern store too - as in TrackKeyNames.
+bool trackExists(int id)
 {
-	return Engine::getSong() != nullptr && Engine::getSong()->findTrackById(id) != nullptr;
+	return (Engine::getSong() != nullptr && Engine::getSong()->findTrackById(id) != nullptr)
+		|| (Engine::patternStore() != nullptr && Engine::patternStore()->findTrackById(id) != nullptr);
 }
 
 } // namespace
@@ -75,7 +79,7 @@ bool TrackLooks::shouldPersist() const
 {
 	for (auto it = m_icons.begin(); it != m_icons.end(); ++it)
 	{
-		if (songHasTrack(it.key())) { return true; }
+		if (trackExists(it.key())) { return true; }
 	}
 	return false;
 }
@@ -85,7 +89,7 @@ void TrackLooks::save(QDomDocument& doc, QDomElement& parent) const
 	QDomElement root = doc.createElement(elementName());
 	for (auto it = m_icons.begin(); it != m_icons.end(); ++it)
 	{
-		if (!songHasTrack(it.key())) { continue; }
+		if (!trackExists(it.key())) { continue; }
 		QDomElement track = doc.createElement(QStringLiteral("track"));
 		track.setAttribute(QStringLiteral("id"), it.key());
 		track.setAttribute(QStringLiteral("icon"), it.value());

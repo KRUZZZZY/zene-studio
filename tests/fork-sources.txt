@@ -2857,6 +2857,7 @@ tests/src/core/AbletonLinkBufferRegistrationTest.cpp
 tests/src/core/AbletonLinkContextStopTest.cpp
 tests/src/core/AbletonLinkFdSetAdapterTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
+tests/src/core/AbletonLinkIoUringCancellationTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
@@ -2943,6 +2944,7 @@ tests/src/core/ControlTrackRouteNoSongTest.cpp
 tests/src/core/ControlBounceSupportTest.cpp
 tests/src/core/ControlBounceRenderTest.cpp
 tests/src/core/ControlBrowserCommandsTest.cpp
+tests/src/core/ControlRenderFrameCountTest.cpp
 tests/src/core/ControlCrashAcknowledgeTest.cpp
 
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-absent-socket.py tests/control-export-settings.py tests/control-freeze-commands-transcript.py tests/control-headless-no-audio-device.py tests/freeze_bounce_evidence.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_instance_diagnosis.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/render-software-tag.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-track-folder.py tests/control-retro-capture.py tests/control-chain-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-session-api-proof.py ; \
@@ -3084,6 +3086,10 @@ tests/src/core/Lv2WorkerResponseTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
+# cluster new-p14-160: a valid render shorter than the 400 ms gating block is a
+# delivered candidate with an unavailable (null) loudness, not a failed run.
+tests/src/core/MasteringShortSourceTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-160.md
 # cluster 4056 (BUG 8): the mastering undo reports a removal or write-back it could not
 # complete, instead of answering "undone" over the files it left on disk.
 tests/src/core/MasteringUndoFailureTest.cpp
@@ -3558,12 +3564,14 @@ tests/src/gui/PinConnectorTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
 tests/src/gui/RackDeferredLifetimeTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
+tests/src/core/TrackLooksPatternStoreTest.cpp
 tests/src/core/TrackOffsetTest.cpp
 # cluster gui-1202-session-c-sfz-player-instrument-b01: a double click on an instrument
 # browser row loads it on a new track (the press no longer starts the drag).
 tests/src/gui/PluginBrowserRowTest.cpp
 tests/src/gui/PluginControlDialogsTest.cpp
 tests/src/gui/MixerWindowsTest.cpp
+tests/src/gui/MixerRoutingMatrixRefreshTest.cpp
 tests/src/gui/SurroundPannerTest.cpp
 tests/src/gui/EffectDeviceMenuTest.cpp
 tests/src/gui/EffectEditorTeardownTest.cpp
@@ -4721,3 +4729,11 @@ docs/qwen-fixes-2026-10/cluster-5709.md
 # cluster new-p14-77 (2026-12): multi-track arrangement-record landing is one composite undo step (already fixed by new-p12-44; report + regression case in existing Undo test binary).
 docs/qwen-fixes-2026-10/cluster-new-p14-77.md
 docs/qwen-fixes-2026-10/cluster-new-p23-161.md
+# cluster new-p12-252 (2026-12): the SlicerT playhead snapshot is one coherent tuple - a GUI poll landing
+# between the render thread's stores can no longer emit a new current against the previous slice's
+# start/end (fork-NEW regression, the plug-in's sources compiled into the test binary).
+tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p12-252.md
+# cluster ci-65b196d0fc091d87: GCC 11 rejects [[maybe_unused]] on the MidiHandoffQueue data member (hosted -Werror=attributes).
+tests/midi-handoff-maybe-unused-member-check.py
+docs/qwen-fixes-2026-10/cluster-ci-65b196d0fc091d87.md

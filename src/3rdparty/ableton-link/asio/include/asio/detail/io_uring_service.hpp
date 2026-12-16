@@ -138,6 +138,10 @@ public:
   // Post an operation for immediate completion.
   void post_immediate_completion(operation* op, bool is_continuation);
 
+  // Post an I/O operation for immediate completion, withdrawing its
+  // cancellation handler first (the operation is completing).
+  void post_immediate_completion(io_uring_operation* op, bool is_continuation);
+
   // Start a new operation. The operation will be prepared and submitted to the
   // io_uring when it is at the head of its I/O operation queue.
   ASIO_DECL void start_op(int op_type, per_io_object_data& io_obj,
@@ -151,7 +155,7 @@ public:
   // Cancel all operations associated with the given I/O object and key. The
   // handlers associated with the object and key will be invoked with the
   // operation_aborted error.
-  ASIO_DECL void cancel_ops_by_key(per_io_object_data& io_obj,
+  ASIO_DECL void cancel_ops_by_key(per_io_object_data io_obj,
       int op_type, void* cancellation_key);
 
   // Cancel any operations that are running against the I/O object and remove

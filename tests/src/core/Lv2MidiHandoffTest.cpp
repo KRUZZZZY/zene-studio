@@ -41,6 +41,7 @@
 #include <utility>
 
 #include "AllocationProbe.h"
+#include "ControlEdit.h"
 #include "Engine.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
@@ -98,7 +99,8 @@ bool midiProducerPathSpins(const QString& file, QString* body)
 }
 
 //! A processor of the LV2 fixture instrument (it has a MIDI input), or null with @a why set.
-Lv2Proc* fixtureProcessor(QString* why)
+//! When @a trackOut is given, it receives the track that owns the processor.
+Lv2Proc* fixtureProcessor(QString* why, InstrumentTrack** trackOut = nullptr)
 {
 	const PluginFactory::PluginInfo& info = getPluginFactory()->pluginInfo("lv2instrument");
 	if (info.isNull()) { *why = QStringLiteral("this build has no lv2instrument module"); return nullptr; }
@@ -111,6 +113,7 @@ Lv2Proc* fixtureProcessor(QString* why)
 	auto* track = dynamic_cast<InstrumentTrack*>(
 		Track::create(Track::Type::Instrument, Engine::getSong()));
 	if (track == nullptr) { *why = QStringLiteral("no instrument track"); return nullptr; }
+	if (trackOut != nullptr) { *trackOut = track; }
 	Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap attributes;
 	attributes.insert(QStringLiteral("uri"), QString::fromUtf8(FixtureUri));
 	Plugin::Descriptor::SubPluginFeatures::Key key(info.descriptor,
@@ -260,6 +263,46 @@ void checkMidiInputHandoff(Proc&)
 	QFAIL("Lv2Proc hands its MIDI producers a contended spinlock (m_ringLock): cluster new-p14-156");
 }
 
+/*! Whether Lv2Proc exposes the worker-teardown seams the regression drives. They are absent on the
+ *  code the bug was reported in, so the test then FAILS instead of silently passing. */
+template<typename Proc, typename = void>
+struct HasWorkerTeardownSeam : std::false_type {};
+
+template<typename Proc>
+struct HasWorkerTeardownSeam<Proc, std::void_t<
+	decltype(std::declval<Proc&>().startWorkerForTest()),
+	decltype(std::declval<Proc&>().hasWorkerForTest()),
+	decltype(Proc::workerAliveAtInstanceFreeForTest)>> : std::true_type {};
+
+/*! The fixed processor: the worker is joined before shutdownPlugin() frees the instance it may
+ *  touch, on reload and on destruction alike. */
+template<typename Proc, std::enable_if_t<HasWorkerTeardownSeam<Proc>::value, int> = 0>
+void checkWorkerTeardown(Proc& proc, InstrumentTrack* track)
+{
+	proc.startWorkerForTest();
+	QVERIFY2(proc.hasWorkerForTest(), "the test seam did not start a worker");
+	Proc::workerAliveAtInstanceFreeForTest = true; // a missing record must read as a failure
+	proc.reload();
+	QVERIFY2(!Proc::workerAliveAtInstanceFreeForTest,
+		"the worker was still alive when reload freed the plug-in instance");
+
+	// Destruction: m_ports and m_workLock are declared after m_worker, so without the explicit
+	// join they are destroyed before it.
+	proc.startWorkerForTest();
+	QVERIFY2(proc.hasWorkerForTest(), "the test seam did not restart a worker");
+	Proc::workerAliveAtInstanceFreeForTest = true;
+	control::removeTrack(track);
+	QVERIFY2(!Proc::workerAliveAtInstanceFreeForTest,
+		"the worker was still alive when destruction freed the plug-in instance");
+}
+
+//! The code the finding was reported in: nothing joins the worker before the instance is freed.
+template<typename Proc, std::enable_if_t<!HasWorkerTeardownSeam<Proc>::value, int> = 0>
+void checkWorkerTeardown(Proc&, InstrumentTrack*)
+{
+	QFAIL("Lv2Proc frees its instance and ports without joining the worker first: cluster new-p21-231");
+}
+
 } // namespace
 
 #endif // LMMS_HAVE_LV2
@@ -311,6 +354,22 @@ private slots:
 		QVERIFY2(!producerSpins,
 			qPrintable(QStringLiteral("Lv2Proc::handleMidiInputEvent still spins on the producer lock: ")
 				+ producerBody.left(500)));
+#endif
+	}
+
+	//! cluster new-p21-231: the worker runs the plug-in's work() and can touch the instance and its
+	//! ports, so it must be joined before shutdownPlugin() frees them - on reload as well as when
+	//! the processor is destroyed (member destruction alone would free the ports first).
+	void workerIsJoinedBeforeInstanceIsFreed()
+	{
+#ifndef LMMS_HAVE_LV2
+		QFAIL("this build has no LV2 host: the worker lifetime cannot be exercised");
+#else
+		QString why;
+		InstrumentTrack* track = nullptr;
+		Lv2Proc* proc = fixtureProcessor(&why, &track);
+		QVERIFY2(proc != nullptr, qPrintable(why));
+		checkWorkerTeardown(*proc, track);
 #endif
 	}
 };

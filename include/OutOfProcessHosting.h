@@ -164,7 +164,10 @@ struct ClientRecord
  *  The class is a singleton with one QMutex and no audio-thread callers. Every
  *  notification is called from the application thread - RemotePlugin's
  *  `processFinished`/`processErrored` and the control handlers - so the cost of
- *  a lock here is a control-path cost, never an audio-path one.
+ *  a lock here is a control-path cost, never an audio-path one. Reads hand out
+ *  copies (`record` / `records`); no pointer or iterator into `m_records` ever
+ *  leaves a locked section, so a later insert (which may rehash the hash)
+ *  cannot invalidate anything a caller holds (cluster new-p9-343).
  */
 class LMMS_EXPORT HostTracker
 {
@@ -204,7 +207,6 @@ public:
 
 private:
 	HostTracker() = default;
-	ClientRecord* find(const QString& client);
 
 	mutable QMutex m_mutex;
 	QHash<QString, ClientRecord> m_records;

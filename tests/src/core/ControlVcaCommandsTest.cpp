@@ -221,6 +221,112 @@ private slots:
 		QVERIFY(mixer->deleteVcaGroup(group->id()));
 	}
 
+	//! BUG 12 (cluster new-p18-12): `vca-<n>` names a group's STABLE id, not its
+	//! vector position. Create three groups, remove the lowest-numbered one,
+	//! then address the survivors by the ids returned in their state: each must
+	//! still resolve to ITSELF (same id, name and fader), and re-addressing a
+	//! positional slot must not silently pick a different group. A resolver
+	//! that index-addressed `vcaGroups()[n]` would, after the removal of
+	//! vca-0, return the vca-2 group for `vca-1` and find nothing for `vca-2`.
+	//! Also pins the direct `Mixer::vcaGroup(id)` contract the resolver and
+	//! every undo closure rely on, with a hole at id 0 and the surviving ids
+	//! deliberately larger than the surviving count.
+	void aSurvivingGroupResolvesByItsStableIdAfterALowerGroupIsRemoved()
+	{
+		clearGroups();
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer != nullptr);
+
+		const QString first = createGroup(QStringLiteral("Stable first"));
+		const QString second = createGroup(QStringLiteral("Stable second"));
+		const QString third = createGroup(QStringLiteral("Stable third"));
+		QVERIFY2(!first.isEmpty() && !second.isEmpty() && !third.isEmpty(),
+			"vca.create failed for a fixture group");
+		QVERIFY(first != second && second != third && first != third);
+		QVERIFY(run(QStringLiteral("vca.set_gain"),
+			{{QStringLiteral("group"), second}, {QStringLiteral("gain"), 0.25}}).ok);
+		QVERIFY(run(QStringLiteral("vca.set_gain"),
+			{{QStringLiteral("group"), third}, {QStringLiteral("gain"), 0.75}}).ok);
+
+		const int firstId = first.mid(QStringLiteral("vca-").size()).toInt();
+		const int secondId = second.mid(QStringLiteral("vca-").size()).toInt();
+		const int thirdId = third.mid(QStringLiteral("vca-").size()).toInt();
+		QVERIFY2(firstId >= 0 && secondId > firstId && thirdId > secondId,
+			"fixture ids are not increasing");
+		QCOMPARE(mixer->vcaGroup(secondId)->id(), secondId);
+		QCOMPARE(mixer->vcaGroup(secondId)->name(), QStringLiteral("Stable second"));
+		QCOMPARE(mixer->vcaGroup(thirdId)->id(), thirdId);
+		QCOMPARE(mixer->vcaGroup(firstId)->id(), firstId);
+
+		QVERIFY(run(QStringLiteral("vca.remove"), {{QStringLiteral("group"), first}}).ok);
+		QCOMPARE(static_cast<int>(mixer->vcaGroups().size()), 2);
+
+		// The direct lookup by stable id survives the hole at firstId: both
+		// survivors are still found, by id, and no survivor answers for the
+		// removed id.
+		QVERIFY2(mixer->vcaGroup(firstId) == nullptr,
+			"the removed group still resolves by its old id");
+		QVERIFY(mixer->vcaGroup(secondId) != nullptr);
+		QCOMPARE(mixer->vcaGroup(secondId)->id(), secondId);
+		QCOMPARE(mixer->vcaGroup(secondId)->name(), QStringLiteral("Stable second"));
+		QVERIFY(mixer->vcaGroup(thirdId) != nullptr);
+		QCOMPARE(mixer->vcaGroup(thirdId)->id(), thirdId);
+		QCOMPARE(mixer->vcaGroup(thirdId)->name(), QStringLiteral("Stable third"));
+		// With only 2 groups surviving, a positional read `vcaGroups()[secondId]`
+		// names the NEXT group (or runs off the end for thirdId): guard that
+		// this case really exercises the hole rather than a coincidental
+		// alignment of id and position.
+		QVERIFY2(thirdId >= static_cast<int>(mixer->vcaGroups().size()),
+			"fixture does not put a surviving id at/past the surviving count");
+		QVERIFY2(mixer->vcaGroups()[static_cast<std::size_t>(secondId)]->id() != secondId,
+			"fixture: positional slot secondId already holds its own group");
+
+		// The wire resolver `vca-<n>` through `vca.get_state` and a mutating
+		// command must reach the SAME group the id names, never a positional
+		// neighbour: after removing the lowest group, `vca-1` is the second
+		// group (gain 0.25) and `vca-2` is the third (gain 0.75).
+		const ControlResult secondState = run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), second}});
+		QVERIFY2(secondState.ok, qPrintable(secondState.errorMessage));
+		QCOMPARE(secondState.result.value(QStringLiteral("id")).toString(), second);
+		QCOMPARE(secondState.result.value(QStringLiteral("name")).toString(),
+			QStringLiteral("Stable second"));
+		QCOMPARE(secondState.result.value(QStringLiteral("volume")).toDouble(), 0.25);
+
+		const ControlResult thirdState = run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), third}});
+		QVERIFY2(thirdState.ok, qPrintable(thirdState.errorMessage));
+		QCOMPARE(thirdState.result.value(QStringLiteral("id")).toString(), third);
+		QCOMPARE(thirdState.result.value(QStringLiteral("name")).toString(),
+			QStringLiteral("Stable third"));
+		QCOMPARE(thirdState.result.value(QStringLiteral("volume")).toDouble(), 0.75);
+
+		const ControlResult gone = run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), first}});
+		QVERIFY2(!gone.ok, "the removed group's vca-<n> still resolved");
+		QCOMPARE(gone.errorKind, ControlErrorKind::NotFound);
+
+		// A mutating command addressed by stable id writes only that group.
+		QVERIFY(run(QStringLiteral("vca.set_gain"),
+			{{QStringLiteral("group"), third}, {QStringLiteral("gain"), 0.5}}).ok);
+		QCOMPARE(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), second}}).result.value(QStringLiteral("volume")).toDouble(), 0.25);
+		QCOMPARE(run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), third}}).result.value(QStringLiteral("volume")).toDouble(), 0.5);
+
+		// A never-created id past the end is a typed NotFound, not a
+		// positional read past the vector.
+		const QString never = QStringLiteral("vca-%1").arg(thirdId + 100);
+		const ControlResult absent = run(QStringLiteral("vca.get_state"),
+			{{QStringLiteral("group"), never}});
+		QVERIFY2(!absent.ok, "a never-created vca-<n> resolved to some group");
+		QCOMPARE(absent.errorKind, ControlErrorKind::NotFound);
+
+		evidence(QStringLiteral("removed=%1 surviving=%2,%3 removed_resolves=0 positional_slot2_would_miss=1")
+			.arg(first, second, third));
+		(void)firstId;
+	}
+
 	// -- 3. the measured effect --------------------------------------------
 
 	//! The fader SCALES: the members' published gain follows the group, and not

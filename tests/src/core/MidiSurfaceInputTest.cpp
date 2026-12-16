@@ -3,7 +3,8 @@
  *                            check: with no engine (early startup, teardown) it stays closed and reports
  *                            "not subscribed" instead of dereferencing a null engine. The remote-control
  *                            page on top of it (RemoteControls) also stays on MIDI's ordinary controller
- *                            numbers: cluster new-p18-89, CC 120-127 are the channel-mode messages.
+ *                            numbers: clusters new-p18-89 / new-p19-12-port, CC 120-127 are the
+ *                            channel-mode messages.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -53,6 +54,15 @@ class TestSurface : public MidiSurfaceInput<TestItem>
 public:
 	~TestSurface() override { close(); }
 
+protected:
+	bool decode(const MidiEvent&, TestItem*) override { return false; }
+	void apply(const TestItem&) override {}
+};
+
+// The forgetful derived surface: no destructor override, no close() call. The base
+// destructor alone must stop the timer and release the port.
+class ForgetfulSurface : public MidiSurfaceInput<TestItem>
+{
 protected:
 	bool decode(const MidiEvent&, TestItem*) override { return false; }
 	void apply(const TestItem&) override {}
@@ -180,6 +190,44 @@ private slots:
 		QVERIFY(!surface->subscribed());
 	}
 
+	// A derived surface that forgets close() in its destructor: the base destructor must
+	// still stop the timer and release the port, instead of leaving both to the order in
+	// which the base members are destroyed. The probe runs while the port itself is being
+	// destroyed (MidiPort::~MidiPort sets its models false, which emits modeChanged):
+	// closed by the base destructor, the surface already reports closed at that point;
+	// left to member destruction, it still reports open while its port dies.
+	void baseDestructorReleasesPortWhenDerivedForgetsToClose()
+	{
+		Engine::init(true);
+		MidiClient* client = Engine::audioEngine()->midiClient();
+		QVector<MidiPort*> knownBefore;
+		for (const MidiReconnectAssignment& assignment : client->reconnect().assignments())
+		{
+			knownBefore.append(assignment.port);
+		}
+		auto* surface = new ForgetfulSurface;
+		surface->open(QStringLiteral("Test"), QStringLiteral("Probe:in"), QString());
+		MidiPort* port = nullptr;
+		for (const MidiReconnectAssignment& assignment : client->reconnect().assignments())
+		{
+			if (!knownBefore.contains(assignment.port)) { port = assignment.port; }
+		}
+		bool probed = false;
+		bool openWhilePortDied = true;
+		if (port != nullptr)
+		{
+			connect(port, &MidiPort::modeChanged, this, [&] {
+				probed = true;
+				openWhilePortDied = surface->isOpen();
+			});
+		}
+		delete surface;
+		Engine::destroy();
+		QVERIFY(port != nullptr);
+		QVERIFY(probed);
+		QVERIFY(!openWhilePortDied);
+	}
+
 	// No Engine::init(): the engine pointer is null, as it is before startup.
 	void openWithoutAudioEngineLeavesSurfaceClosed()
 	{
@@ -210,20 +258,25 @@ private slots:
 		Engine::destroy();
 	}
 
-	//! Cluster new-p18-89: CC 120-127 are MIDI's channel-mode messages (All Sound Off, All Notes Off,
-	//! Omni off/on, mono/poly mode), not controls, so the eight remote knobs are ordinary controller
-	//! numbers 0-119 only and the last page starts at CC 112 (112..119). The command's schema, the
-	//! clamp a direct caller reaches, and the decoder agree on that one bound.
+	//! Clusters new-p18-89 / new-p19-12-port: CC 120-127 are MIDI's channel-mode messages (All Sound
+	//! Off, All Notes Off, Omni off/on, mono/poly mode), not controls, so the eight remote knobs are
+	//! ordinary controller numbers 0-119 only and the last page starts at CC 112 (112..119). The
+	//! command's schema, the clamp a direct caller reaches, and the decoder agree on that one bound.
+	//! The exhaustive 113..120 refusal, the low bound 0, the refused-reconnect and the direct
+	//! processInEvent/eventsIn() checks ported here are f80147e689's RemoteControlsTest assertions.
 	void remoteKnobsStayOffTheChannelModeControllers()
 	{
 		EngineForOneSlot engine;
 		RemoteControls::disconnect();
-		// 113..120 would put knobs on CC 120..127: refused as invalid arguments, connecting nothing.
-		for (const int channelMode : {113, 120, 127})
+		// Every first_cc from 113 to 120 puts at least one knob on CC 120..127: refused exhaustively
+		// as invalid arguments, connecting nothing (113 already puts the eighth knob on CC 120).
+		for (int firstCc = RemoteControls::MaxFirstCc + 1; firstCc <= 120; ++firstCc)
 		{
-			QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), channelMode}}).errorKind,
+			QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), firstCc}}).errorKind,
 				ControlErrorKind::InvalidArgs);
 		}
+		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 127}}).errorKind,
+			ControlErrorKind::InvalidArgs);
 		QVERIFY(RemoteControls::instance() == nullptr);
 		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), -1}}).errorKind,
 			ControlErrorKind::InvalidArgs);
@@ -233,6 +286,24 @@ private slots:
 		const ControlResult highest = run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 112}});
 		QVERIFY2(highest.ok, qPrintable(highest.errorMessage));
 		QCOMPARE(highest.result.value(QStringLiteral("first_cc")).toInt(), 112);
+		// A refused reconnect leaves the working knobs exactly as they were (f80147e689).
+		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 120}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		QCOMPARE(firstCcOf(RemoteControls::instance()), 112);
+		// Direct MIDI-thread seam (f80147e689): CC 120 (All Sound Off) is no knob and is not counted,
+		// CC 119 (the eighth knob's) still is. eventsIn() is incremented synchronously in
+		// processInEvent, so no drain/timer/wait is involved in these two checks.
+		{
+			RemoteControls* knobs = RemoteControls::instance();
+			const int before = knobs->eventsIn();
+			knobs->processInEvent(MidiEvent(MidiControlChange, 0, 120, 127));
+			QCOMPARE(knobs->eventsIn(), before);
+			knobs->processInEvent(MidiEvent(MidiControlChange, 0, 119, 127));
+			QCOMPARE(knobs->eventsIn(), before + 1);
+		}
+		// The low bound is accepted unchanged (f80147e689).
+		QVERIFY(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 0}}).ok);
+		QCOMPARE(firstCcOf(RemoteControls::instance()), 0);
 		QCOMPARE(run(QStringLiteral("remote.connect")).result.value(QStringLiteral("first_cc")).toInt(), 16);
 		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 20}})
 			.result.value(QStringLiteral("first_cc")).toInt(), 20);

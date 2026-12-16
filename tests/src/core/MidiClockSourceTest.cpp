@@ -65,6 +65,7 @@
 #include <cstddef>
 #include <limits>
 #include <thread>
+#include <vector>
 
 #include <QtTest>
 
@@ -79,6 +80,7 @@
 #include "MidiClock.h"
 #include "MidiClient.h"
 #include "MidiEvent.h"
+#include "RetroMidiCapture.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -319,6 +321,60 @@ private slots:
 		client.feed(0x00);
 		QCOMPARE(clock->tracker().lastSongPosition(), 97);
 		QCOMPARE(clock->slaveIgnoredCount(), ignoredBefore);
+	}
+
+	//! System Reset (0xFF) is a System Real-Time byte (0xF8..0xFF): like the
+	//! clock family it may stand between running-status notes or between the
+	//! bytes of one message, and it must not clear the parser's running
+	//! status (cluster new-p18-55). Before the fix the 0xFF branch of
+	//! parseData() set m_status to zero even though parseData()'s own rule
+	//! says real-time does not affect running status, so the data-only note
+	//! after the reset was discarded and a note split by the reset never
+	//! completed. This parser regression lives here rather than in
+	//! MidiClockTest - which sits at Gate 7's file-length limit already -
+	//! beside the other parseData()-driven case above, and reads the parsed
+	//! events from the retro-capture ring.
+	void systemResetBetweenRunningStatusNotesKeepsTheSecondNote()
+	{
+		NamingRawClient client;
+		client.retroCapture().arm(true);
+
+		// Note-on with an explicit status, then System Reset, then a note
+		// that relies on running status (data bytes only).
+		client.feed(0x90);
+		client.feed(0x3C);
+		client.feed(0x64);
+		client.feed(0xFF);
+		client.feed(0x3E);
+		client.feed(0x66);
+		QCOMPARE(static_cast<qulonglong>(client.retroCapture().ring().bufferedCount()),
+			static_cast<qulonglong>(2));
+
+		std::vector<RetroMidiEvent> window(2);
+		QCOMPARE(static_cast<qulonglong>(client.retroCapture().ring().copyOut(window.data(), window.size())),
+			static_cast<qulonglong>(2));
+		QCOMPARE(static_cast<unsigned>(window[1].type), static_cast<unsigned>(MidiNoteOn));
+		QCOMPARE(static_cast<unsigned>(window[1].channel), 0u);
+		QCOMPARE(static_cast<unsigned>(window[1].param1), 0x3Eu);
+		QCOMPARE(static_cast<unsigned>(window[1].param2), 0x66u);
+
+		// The same rule between the two data bytes of one message: the
+		// reset is dispatched, then the surrounding message resumes.
+		NamingRawClient split;
+		split.retroCapture().arm(true);
+		split.feed(0x90);
+		split.feed(0x3C);
+		split.feed(0xFF);
+		split.feed(0x64);
+		QCOMPARE(static_cast<qulonglong>(split.retroCapture().ring().bufferedCount()),
+			static_cast<qulonglong>(1));
+
+		std::vector<RetroMidiEvent> splitWindow(1);
+		QCOMPARE(static_cast<qulonglong>(split.retroCapture().ring().copyOut(splitWindow.data(), splitWindow.size())),
+			static_cast<qulonglong>(1));
+		QCOMPARE(static_cast<unsigned>(splitWindow[0].type), static_cast<unsigned>(MidiNoteOn));
+		QCOMPARE(static_cast<unsigned>(splitWindow[0].param1), 0x3Cu);
+		QCOMPARE(static_cast<unsigned>(splitWindow[0].param2), 0x64u);
 	}
 
 	//! THE REFUSAL. A source name the follower cannot hold whole is invalid_args,

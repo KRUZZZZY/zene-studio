@@ -268,6 +268,16 @@ public:
 	{
 		return m_midiInputQueue;
 	}
+	//! Test seam (cluster new-p21-231): start the worker a worker-enabled plug-in would get, so a
+	//! test can prove it is joined before the instance and the ports it may touch are freed.
+	void startWorkerForTest()
+	{
+		if (!m_worker) { m_worker.emplace(&m_workLock, true); }
+	}
+	bool hasWorkerForTest() const { return m_worker.has_value(); }
+	//! Test seam: whether a worker was still alive when shutdownPlugin() freed the instance.
+	//! The fix must leave this false.
+	static inline bool workerAliveAtInstanceFreeForTest = false;
 #endif
 };
 

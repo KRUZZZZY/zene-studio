@@ -103,6 +103,11 @@ Track* keyTrack(Track* source, const MidiClip* clip, int key)
 	{
 		auto* midi = dynamic_cast<MidiClip*>(clips[i]);
 		if (midi == nullptr || i != twin) { delete clips[i]; continue; }  // a clip leaves its track as it goes
+		// The twin inherits the source's link id through the clone, but it is a DERIVED copy
+		// holding one key's notes, not a member: detach it before filtering. Otherwise every
+		// removeNote() below mirrors the shrinking list onto the source and all its peers
+		// (MidiClip::notesChanged -> ClipLinks::mirrorContent).
+		midi->setLinkId(0);
 		for (Note* note : NoteVector(midi->notes())) { if (note->key() != key) { midi->removeNote(note); } }
 	}
 	copy->setName(QStringLiteral("%1 %2%3").arg(source->name(), scaleRootNames().value(key % 12)).arg(key / 12));

@@ -2880,6 +2880,7 @@ tests/src/core/AbletonLinkContextStopTest.cpp
 tests/src/core/AbletonLinkEsp32RunnerTest.cpp
 tests/src/core/AbletonLinkFdSetAdapterTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
+tests/src/core/AbletonLinkIoUringCancellationTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
@@ -3048,6 +3049,7 @@ tests/src/core/ControlRegistryNestingTest.cpp
 tests/src/core/ControlRegistryObserverTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlRegistryWrapperRecordsTest.h
+tests/src/core/ControlRenderFrameCountTest.cpp
 tests/src/core/ControlRenderJobTest.cpp
 tests/src/core/ControlRenderOutputPathTest.cpp
 tests/src/core/ControlResultSchemaTest.cpp
@@ -3203,6 +3205,7 @@ tests/src/core/MainCliStartupTest.cpp
 tests/src/core/MallocWatch.h
 tests/src/core/MasteringRunReportTest.cpp
 tests/src/core/MasteringSequenceTest.cpp
+tests/src/core/MasteringShortSourceTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
 tests/src/core/MasteringTestSupport.h
@@ -3523,6 +3526,7 @@ tests/src/core/TimelineTest.cpp
 tests/src/core/TrackFolderNoChannelTestSupport.h
 tests/src/core/TrackFolderTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
+tests/src/core/TrackLooksPatternStoreTest.cpp
 tests/src/core/TrackOffsetTest.cpp
 tests/src/core/TrackPresetCommandsTest.cpp
 tests/src/core/TrackRemoveInverseTest.cpp
@@ -3726,6 +3730,7 @@ tests/src/gui/MixerModeVisibilityTestSupport.h
 tests/src/gui/MixerModesTest.cpp
 tests/src/gui/MixerPinnedStripsTest.cpp
 tests/src/gui/MixerPopOutFitTest.cpp
+tests/src/gui/MixerRoutingMatrixRefreshTest.cpp
 tests/src/gui/MixerSelectionIdentityTest.cpp
 tests/src/gui/MixerSendsOnFadersTest.cpp
 tests/src/gui/MixerStripFeaturesTest.cpp
@@ -3956,6 +3961,7 @@ tests/src/plugins/SfzSimdGainAVXTest.cpp
 tests/src/plugins/SfzSimdHelperAlignmentTest.cpp
 tests/src/plugins/SfzTestSupport.h
 tests/src/plugins/SidInstrument.cpp
+tests/src/plugins/SlicerTPlayheadSnapshotTest.cpp
 tests/src/plugins/SlicerTSliceDetectionTest.cpp
 tests/src/plugins/SlicerTWaveformTest.cpp
 tests/src/plugins/SlicerTZoomTest.cpp

@@ -241,6 +241,10 @@ void ZynAddSubFxInstrument::loadSettings( const QDomElement & _this )
 
 	if( !_this.hasChildNodes() )
 	{
+		// No patch data: nothing else re-applies the track's pitch bend range
+		// (a freshly initialized synth above is at its default), so do it here
+		// rather than leaving the synth at the default range.
+		updatePitchRange();
 		return;
 	}
 
@@ -305,6 +309,10 @@ void ZynAddSubFxInstrument::loadSettings( const QDomElement & _this )
 
 		emit settingsChanged();
 	}
+	// Loading the patch reset the parts to the bend range saved in it (or to
+	// the default when it carries none); the track's range is the one the
+	// pitch-range control shows, so re-apply it after the load.
+	updatePitchRange();
 	emit instrumentTrack()->pitchModel()->dataChanged();
 }
 
@@ -665,6 +673,12 @@ void ZynAddSubFxInstrument::initPlugin()
 	}
 
 	m_pluginMutex.unlock();
+
+	// A new synth starts at its default bend range, and the track's pitch
+	// range is not re-announced after this point (it was set before the
+	// instrument existed, or does not change across a reload), so apply the
+	// range the track currently carries to the instance just created.
+	updatePitchRange();
 }
 
 
