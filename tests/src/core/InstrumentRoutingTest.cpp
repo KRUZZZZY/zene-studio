@@ -286,6 +286,23 @@ private slots:
 	//! the copy would mix the fields of two notes. A fresh read then returns the new note whole.
 	void aVoiceReadAcrossAReuseOfItsSlotIsRefused();
 
+	//! A retrigger whose find() result was freed and re-claimed by another note in between must not
+	//! rewrite that note's start time. Driven through the public noteOn: the find-hit hook frees
+	//! the found note and re-claims its slot for another note inside the retrigger's own find().
+	void aRetriggerAcrossAReuseOfItsSlotDoesNotRewriteTheNewVoice();
+
+	//! A public noteOff arriving (held hook) while a public retrigger holds its voice must end that
+	//! voice: the retrigger's settle must not resurrect it.
+	void aNoteOffWhileARetriggerHoldsItsVoiceEndsIt();
+
+	//! A public same-note noteOn arriving while a retrigger holds its voice must not claim a second
+	//! slot, and the held voice stays visible: afterwards one voice sounds and one note-off removes it.
+	void aSameNoteNoteOnWhileARetriggerHoldsItsVoiceDoesNotDuplicateIt();
+
+	//! A note-off then a new same-note note-on while a retrigger holds the old voice: the old voice
+	//! ends, the new note gets exactly one voice of its own.
+	void aNewNoteOnAfterANoteOffWhileHeldGetsItsOwnVoice();
+
 	//! MX-120: a modulator's per-voice flag and a route's track address survive the project file; a
 	//! modulator without them writes neither attribute (existing projects keep their bytes).
 	void perVoiceFieldsRoundTrip();
@@ -420,6 +437,178 @@ void InstrumentRoutingTest::aVoiceReadAcrossAReuseOfItsSlotIsRefused() {
 	QCOMPARE(fresh.channel, 1);
 	QCOMPARE(fresh.key, 62);
 	QCOMPARE(fresh.startedAt, 2.0);
+}
+
+namespace
+{
+
+using HookFn = void (*)() noexcept;
+
+//! The slot whose live voice is (track, channel, key), or -1: found through the public reader only.
+int slotOf(const ModulationVoices& voices, int track, int channel, int key)
+{
+	ModulationVoice v;
+	for (int i = 0; i < ModulationVoices::VoiceCount; ++i) {
+		if (voices.voice(i, &v) && v.track == track && v.channel == channel && v.key == key) { return i; }
+	}
+	return -1;
+}
+
+ModulationVoices* s_hookPool = nullptr;
+int s_hookRuns = 0;
+int s_heldSlot = -1;
+int s_activeWhileHeld = -1;
+bool s_visibleWhileHeld = false;
+
+//! Installs the two test hooks for one scope and removes them on exit (also when a QVERIFY returns).
+struct HookScope
+{
+	HookScope(ModulationVoices& pool, HookFn findHit, HookFn held)
+	{
+		s_hookPool = &pool;
+		s_hookRuns = 0;
+		ModulationVoices::setFindHitHookForTesting(findHit);
+		ModulationVoices::setHeldHookForTesting(held);
+	}
+	~HookScope()
+	{
+		ModulationVoices::setFindHitHookForTesting(nullptr);
+		ModulationVoices::setHeldHookForTesting(nullptr);
+		s_hookPool = nullptr;
+	}
+};
+
+//! One-shot interleaving driven from inside the public retrigger's own find(): free the found
+//! note and re-claim its slot for another note, exactly in the window between find() returning
+//! the slot and noteOn acting on it. Clears itself first so the interleaving's own finds do not
+//! recurse.
+void reuseSlotOnFindHit() noexcept
+{
+	ModulationVoices::setFindHitHookForTesting(nullptr);
+	++s_hookRuns;
+	s_hookPool->noteOff(7, 0, 60);
+	s_hookPool->noteOn(9, 1, 62, 2.0);
+}
+
+//! Runs inside the public retrigger, right after it took its voice Held: the note ends.
+void noteOffWhileHeld() noexcept
+{
+	ModulationVoices::setHeldHookForTesting(nullptr);
+	++s_hookRuns;
+	s_hookPool->noteOff(7, 0, 60);
+}
+
+//! Runs inside the public retrigger while it holds its voice: a concurrent retrigger of the same note.
+void sameNoteWhileHeld() noexcept
+{
+	ModulationVoices::setHeldHookForTesting(nullptr);
+	++s_hookRuns;
+	ModulationVoice v;
+	s_visibleWhileHeld = s_hookPool->voice(s_heldSlot, &v);
+	s_hookPool->noteOn(7, 0, 60, 50.0);
+	s_activeWhileHeld = s_hookPool->activeCount();
+}
+
+//! Runs inside the public retrigger while it holds its voice: the note ends and is struck again.
+void noteOffThenOnWhileHeld() noexcept
+{
+	ModulationVoices::setHeldHookForTesting(nullptr);
+	++s_hookRuns;
+	s_hookPool->noteOff(7, 0, 60);
+	s_hookPool->noteOn(7, 0, 60, 77.0);
+}
+
+} // namespace
+
+//! A retrigger between find() and its startedAt store: the slot is freed and reused by another note in
+//! between, driven through the public noteOn by the find-hit hook, so the stale store must not land.
+void InstrumentRoutingTest::aRetriggerAcrossAReuseOfItsSlotDoesNotRewriteTheNewVoice() {
+	ModulationVoice v;
+	ModulationVoices voices;
+	voices.noteOn(7, 0, 60, 1.0);
+	const int found = slotOf(voices, 7, 0, 60);
+	QVERIFY2(found >= 0, "the first note is not a live voice");
+	{
+		HookScope scope(voices, &reuseSlotOnFindHit, nullptr);
+		voices.noteOn(7, 0, 60, 99.0);  // the hook reuses the found slot inside this call's find()
+	}
+	QVERIFY2(s_hookRuns == 1, "the find-hit hook never ran inside the public noteOn");
+
+	QVERIFY2(voices.voice(found, &v), "the reusing note is not a live voice in the found slot");
+	QCOMPARE(v.track, 9);
+	QCOMPARE(v.key, 62);
+	QCOMPARE(v.startedAt, 2.0);  // not the retrigger's stale 99.0
+	const int restarted = slotOf(voices, 7, 0, 60);
+	QVERIFY2(restarted >= 0, "the retriggered note is not a live voice");
+	QVERIFY2(restarted != found, "the retriggered note took the reused slot");
+	QVERIFY(voices.voice(restarted, &v));
+	QCOMPARE(v.startedAt, 99.0);
+	QCOMPARE(voices.activeCount(), 2);
+}
+
+//! A note-off in the window where the public retrigger holds its voice must be honored when the
+//! retrigger settles, not discarded and resurrected as Live.
+void InstrumentRoutingTest::aNoteOffWhileARetriggerHoldsItsVoiceEndsIt() {
+	ModulationVoice v;
+	ModulationVoices voices;
+	voices.noteOn(7, 0, 60, 1.0);
+	const int found = slotOf(voices, 7, 0, 60);
+	QVERIFY2(found >= 0, "the first note is not a live voice");
+	{
+		HookScope scope(voices, nullptr, &noteOffWhileHeld);
+		voices.noteOn(7, 0, 60, 99.0);
+	}
+	QVERIFY2(s_hookRuns == 1, "the held hook never ran inside the public noteOn");
+	QVERIFY2(!voices.voice(found, &v), "a voice ended while held was restored as live by the retrigger");
+	QVERIFY2(slotOf(voices, 7, 0, 60) < 0, "the ended note is still found");
+	QCOMPARE(voices.activeCount(), 0);
+	voices.noteOn(9, 1, 62, 2.0);  // the slot is reusable
+	QCOMPARE(voices.activeCount(), 1);
+}
+
+//! A same-note note-on in the window where the public retrigger holds its voice must find that one
+//! voice (still visible) and leave it, not claim a second slot for the note.
+void InstrumentRoutingTest::aSameNoteNoteOnWhileARetriggerHoldsItsVoiceDoesNotDuplicateIt() {
+	ModulationVoice v;
+	ModulationVoices voices;
+	voices.noteOn(7, 0, 60, 1.0);
+	s_heldSlot = slotOf(voices, 7, 0, 60);
+	QVERIFY2(s_heldSlot >= 0, "the first note is not a live voice");
+	{
+		HookScope scope(voices, nullptr, &sameNoteWhileHeld);
+		voices.noteOn(7, 0, 60, 99.0);
+	}
+	QVERIFY2(s_hookRuns == 1, "the held hook never ran inside the public noteOn");
+	QVERIFY2(s_visibleWhileHeld, "a voice held for its restart was not visible to a reader");
+	QCOMPARE(s_activeWhileHeld, 1);  // no second slot while held
+	QVERIFY(voices.voice(s_heldSlot, &v));
+	QCOMPARE(v.startedAt, 99.0);
+	QCOMPARE(voices.activeCount(), 1);
+	voices.noteOff(7, 0, 60);  // one note-off removes the note: there was only ever one voice
+	QCOMPARE(voices.activeCount(), 0);
+}
+
+//! A note-off and a new note-on of the same note in the window where the public retrigger holds the
+//! old voice: the old one ends, and the new note gets exactly one voice, in another slot.
+void InstrumentRoutingTest::aNewNoteOnAfterANoteOffWhileHeldGetsItsOwnVoice() {
+	ModulationVoice v;
+	ModulationVoices voices;
+	voices.noteOn(7, 0, 60, 1.0);
+	const int found = slotOf(voices, 7, 0, 60);
+	QVERIFY2(found >= 0, "the first note is not a live voice");
+	{
+		HookScope scope(voices, nullptr, &noteOffThenOnWhileHeld);
+		voices.noteOn(7, 0, 60, 99.0);
+	}
+	QVERIFY2(s_hookRuns == 1, "the held hook never ran inside the public noteOn");
+	QVERIFY2(!voices.voice(found, &v), "the ended voice was restored as live");
+	const int fresh = slotOf(voices, 7, 0, 60);
+	QVERIFY2(fresh >= 0 && fresh != found, "the new note has no voice of its own");
+	QVERIFY(voices.voice(fresh, &v));
+	QCOMPARE(v.startedAt, 77.0);
+	QCOMPARE(voices.activeCount(), 1);
+	voices.noteOff(7, 0, 60);
+	QCOMPARE(voices.activeCount(), 0);
 }
 
 QTEST_GUILESS_MAIN(InstrumentRoutingTest)
