@@ -30,6 +30,7 @@
 #ifdef LMMS_HAVE_OSS
 
 #include <atomic>
+#include <cstdint>
 #include <future>
 #include <memory>
 #include <thread>
@@ -52,6 +53,10 @@ public:
 
 	static QString probeDevice();
 
+	/*! The output bytes that were not delivered: refused because the (non-blocking) output
+	 *  pipe was full or its write failed, or read by the writer but never taken by the
+	 *  device. Counted, never lost silently, as in MidiAlsaRaw and MidiSndio. */
+	std::uint64_t outputQueueOverflowCount() const noexcept override;
 
 	inline static QString name()
 	{
