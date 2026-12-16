@@ -40,6 +40,7 @@
  */
 
 #include <array>
+#include <cstdint>
 
 #include "SessionArrangementRecorder.h"
 #include "SessionFollow.h"
@@ -225,7 +226,9 @@ void SessionScheduler::evaluateSceneFollow( const SessionClockContext& ctx ) noe
 	const FollowFire fire = decideFollowFire( *plan, eval );
 	// Reported at the tick it was scheduled for, then moved on by one step, so an
 	// outcome that does nothing still consumes its action time (the cells' rule).
-	const tick_t firedAt = m_sceneFollowNext;
+	//! Due (dueScenePlan gated it), so the wide deadline lies inside
+	//! tick_t's range and the cast is exact.
+	const tick_t firedAt = static_cast<tick_t>( m_sceneFollowNext );
 	m_sceneFollowNext += followActionTicks( *plan, ctx.ticksPerBar );
 	if( fire.outcome == FollowOutcome::None ) { return; }
 	m_followFires.fetch_add( 1, std::memory_order_relaxed );
@@ -248,10 +251,10 @@ const FollowPlan* SessionScheduler::dueScenePlan( const SessionClockContext& ctx
 	if( !m_sceneFollowScheduled )
 	{
 		m_sceneFollowScheduled = true;
-		m_sceneFollowNext = m_sceneStartTick + step;
+		m_sceneFollowNext = followDeadlineTick( m_sceneStartTick, step );
 		return nullptr;
 	}
-	return ctx.positionTicks >= m_sceneFollowNext ? plan : nullptr;
+	return static_cast<std::int64_t>( ctx.positionTicks ) >= m_sceneFollowNext ? plan : nullptr;
 }
 
 
