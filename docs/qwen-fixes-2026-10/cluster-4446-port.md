@@ -105,6 +105,8 @@ Proof the test catches the bug (procedure 4b):
 Gate table:
 
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-4446-port > .../logs/gates-01.log 2>&1; echo EXIT=$?` -> EXIT=0; all 8 gates PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity` no new item, `file-length` no new item; `RESULT: PASS`).
+- Re-run with this report in the tree before commit: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-4446-port > .../logs/gates-02.log 2>&1; echo EXIT=$?` -> EXIT=0; all 8 gates PASS (`RESULT: PASS`, 3 changed files).
+- Completion check after commit: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-4446-port 4446-port > .../logs/submit-01.log 2>&1; echo EXIT=$?` -> EXIT=0; `RESULT: PASS - submit` (report, clean tree, registered tests and gates all PASS).
 
 ## Self-check
 
