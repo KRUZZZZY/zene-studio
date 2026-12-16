@@ -2219,6 +2219,9 @@ list(APPEND LMMS_TESTS src/core/TakeGroupIdReservationTest.cpp)
 IF(LMMS_HAVE_STEM_SPLIT)
 	LIST(APPEND LMMS_TESTS
 		src/core/StemJobManagerTest.cpp
+		# cluster new-p12-254: a cancel during conversion wins over a late Success/Failure result. Its own
+		# target because StemJobManagerTest.cpp is at Gate 7's 500-code-line limit.
+		src/core/StemJobManagerCancelTest.cpp
 		# cluster 5399: the bound on the finished stem buffers a manager keeps, in its
 		# own binary for the file-length ratchet.
 		src/core/StemResultRetentionTest.cpp
