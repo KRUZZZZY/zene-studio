@@ -85,6 +85,7 @@ Build commands ran from the worktree; ctest commands from `build/tests`.
 | Build missing family binaries | `cmake --build build --target ChordTrackTest ChordDetectTest ControlChordCommandsTest ControlChordWriteTest ChordProgressionPanelTest -j4 > <logs>/build-5-family.log 2>&1` | 0 |
 | Family GREEN | `ctest -R 'Chord' --output-on-failure > <logs>/test-6-family.log 2>&1` | 0 (7/7 passed) |
 | Feature gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gate-1.log 2>&1` | 0 (8/8 rows PASS) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5511-port > <logs>/submit-1.log 2>&1` | 0 (5/5 rows PASS; ASK items answered below) |
 
 `test-3-red.log` shows the regression test catching the defect:
 
@@ -125,6 +126,14 @@ before the report-only commit.
   schema changed.
 - **Registration and gates:** `feature_check.py` EXIT=0, all 8 rows PASS
   (`gate-1.log`); this branch's changes are report-only.
+- **Completion check:** `submit_check.py` EXIT=0 (`submit-1.log`): 5/5 rows
+  PASS (`commits on the branch`, `working tree clean`, `report`, `tests added
+  or changed - claim-only closure: independent QA must verify its cited
+  code/contract`, `gates (feature_check.py)`). Every ASK item above is
+  answered with the RED/GREEN exits (`test-3-red.log` EXIT=8, `test-4-green.log`
+  EXIT=0), the injected deterministic values, the caller/sibling list, the
+  report-only no-collateral-damage change, and the ALREADY-FIXED file:line
+  references.
 
 ## Other findings
 
