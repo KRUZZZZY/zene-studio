@@ -3356,6 +3356,9 @@ tests/src/core/VideoTrackTest.cpp
 tests/src/core/VideoClipsTest.cpp
 tests/src/gui/VideoClipsGuiTest.cpp
 tests/control-video-clips-mcp.py
+# Q050-495 (L04): the lane's "Extract Audio from Clip" menu entry - the in-process GUI proof
+# extends VideoClipsGuiTest (already listed above); this is its real-app transcript+screenshot half.
+tests/control-video-extract-audio-gui.py
 tests/src/core/VstSubPluginFeaturesTest.cpp
 tests/src/core/W3EngineTest.cpp
 tests/src/core/WarpQuantizeTest.cpp

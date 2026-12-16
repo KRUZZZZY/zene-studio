@@ -44,6 +44,7 @@
 #include "Song.h"
 #include "SongEditor.h"
 #include "TimeLineWidget.h"
+#include "VideoDecoder.h"
 #include "VideoFramePump.h"
 #include "VideoReference.h"
 
@@ -325,6 +326,17 @@ void VideoLane::contextMenuEvent(QContextMenuEvent* event)
 		menu.addAction(tr("Remove Video Clip"), this, [this, id] {
 			invokeOrWarn(QStringLiteral("video.clip_remove"), {{QStringLiteral("clip"), id}}, tr("Video clip not removed"));
 		});
+		// Q050-495: the clip's sound onto a new audio track, decoded in the background
+		// (video.extract_audio with background:true) and listed in the task area. Hidden in a
+		// build without FFmpeg - the command would only answer `requires` there.
+		if (VideoDecoder::available())
+		{
+			QAction* extract = menu.addAction(tr("Extract Audio from Clip"), this, [this, id] {
+				invokeOrWarn(QStringLiteral("video.extract_audio"), {{QStringLiteral("clip"), id},
+					{QStringLiteral("background"), true}}, tr("Video audio not extracted"));
+			});
+			extract->setProperty("controlCommand", QStringLiteral("video.extract_audio"));
+		}
 	}
 	menu.addSeparator();
 	menu.addAction(tr("Render Video Frames of Loop Range..."), this, &VideoLane::renderLoopRange);
