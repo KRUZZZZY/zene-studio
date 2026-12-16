@@ -353,8 +353,8 @@ private slots:
 		QCOMPARE(run(QStringLiteral("transport.get_state")).result.value(QStringLiteral("tempo")).toInt(), 121);
 		QCOMPARE(view->tempoText(), QStringLiteral("121 BPM"));
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		// The tempo's undo step is a Song checkpoint: restoring it remakes the tracks, and each track's view is made
-		// from a queued call. The application's event loop runs between two presses; so does this test.
+		// The tempo's undo step restores the tempo model only. The application's event loop runs between two
+		// presses; so does this test.
 		QTest::qWait(50);
 		QCOMPARE(run(QStringLiteral("transport.get_state")).result.value(QStringLiteral("tempo")).toInt(), 120);
 		view->refresh();

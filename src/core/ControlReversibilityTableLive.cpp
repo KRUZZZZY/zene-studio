@@ -78,8 +78,10 @@ const ReversibilityRow kRows[] = {
 	// =====================================================================
 
 	R("transport.set_tempo", RC::TrueInverse, true,
-		"one scalar on the Song, which is a JournallingObject",
-		"ProjectJournal (Song checkpoint): Song::saveState carries the tempo",
+		"one scalar on the Song's tempo IntModel, a JournallingObject of its own",
+		"ProjectJournal (tempo model checkpoint): the model's saveSettings carries "
+		"the BPM; a Song checkpoint captures only TrackContainer::saveSettings "
+		"(the tracks), not the tempo",
 		""),
 	R("track.rename", RC::TrueInverse, true,
 		"the name is part of the Track's own serialized state",
