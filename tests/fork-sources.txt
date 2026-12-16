@@ -3603,6 +3603,7 @@ tests/src/gui/AafImportMenuTest.cpp
 tests/src/gui/TrackGripContrastTest.cpp
 tests/src/gui/TrackIconsLevelBarTest.cpp
 tests/src/gui/ArrangerKeysNavigatorTest.cpp
+tests/src/gui/TimeLineWidgetTest.cpp
 tests/src/gui/ToolMenuAtPointerTest.cpp
 tests/src/gui/ArrangerClipboardKeysTest.cpp
 tests/src/gui/NoteBackgroundAudioTest.cpp

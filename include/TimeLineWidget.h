@@ -149,6 +149,13 @@ public:
 
 	inline void setPixelsPerBar( float ppb )
 	{
+		// A scale below one pixel per bar truncates to a zero int divisor in
+		// paintEvent, and a non-positive scale would hang its bar loops and
+		// divide by zero in getClickedTime. Keep the previous valid value.
+		if (ppb < 1.f)
+		{
+			return;
+		}
 		m_ppb = ppb;
 		update();
 	}
@@ -249,7 +256,7 @@ private:
 
 	// Width of the unused region on the widget's left (above track labels or piano)
 	int m_xOffset;
-	float m_ppb;
+	float m_ppb = 1.f; // pixels per bar, always >= 1
 	float m_snapSize = 1.f;
 	Timeline* m_timeline;
 	// Leftmost position visible in parent editor

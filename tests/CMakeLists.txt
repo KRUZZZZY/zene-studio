@@ -2112,6 +2112,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/TouchInstrumentSurfaceTest.cpp
 	# BUG new-p10-399: painting the step recorder with a zero tick length completes.
 	src/gui/StepRecorderWidgetTest.cpp
+	# cluster new-p14-337: painting the timeline ruler below one pixel per bar (or at zero) completes.
+	src/gui/TimeLineWidgetTest.cpp
 	src/gui/MidiLearnGuiTest.cpp
 	# cluster gui-1129: the Edit > MIDI Learn item must show its armed state, not only hold it.
 	src/gui/MidiLearnMenuTest.cpp
@@ -5296,6 +5298,7 @@ set_tests_properties(PianoRollUndoKeyTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFOR
 set_tests_properties(SampleEditorUndoKeyTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TouchInstrumentSurfaceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(StepRecorderWidgetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(TimeLineWidgetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # AccessibilityHelperTest constructs the shell, so it takes the same
 # platform registration (040/ui-precond). WcagContrastTest is guiless and needs
 # none: QColor loads no platform plugin.

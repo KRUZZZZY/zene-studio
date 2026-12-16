@@ -98,10 +98,12 @@ TimeLineWidget::TimeLineWidget(const int xoff, const int yoff, const float ppb, 
 		const TimePos& begin, QWidget* parent) :
 	QWidget{parent},
 	m_xOffset{xoff},
-	m_ppb{ppb},
 	m_timeline{&timeline},
 	m_begin{begin}
 {
+	// Same guard as setPixelsPerBar: a scale below one pixel per bar would
+	// truncate to a zero int divisor in paintEvent and hang its bar loops.
+	setPixelsPerBar(ppb);
 	move( 0, yoff );
 
 	setMouseTracking(true);
