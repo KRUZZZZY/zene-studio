@@ -196,11 +196,21 @@ public:
 		return budgetExceededMessage(luaMessage);
 	}
 
-	//! Why a state could not be opened at all: the budget, named, because
-	//! "could not create a Lua state" alone cannot tell a client whether the
-	//! machine refused the allocation or the budget did.
+	//! Why a state could not be opened at all, naming the bound that actually
+	//! bit: "could not create a Lua state" alone cannot tell a client whether
+	//! the machine refused the allocation or the budget did, and only one of
+	//! those is fixed by raising the budget - the same distinction
+	//! memoryErrorMessage() makes for a run that fails part-way through.
 	QString stateRefusedMessage() const
 	{
+		if (refused == 0 && failed > 0)
+		{
+			return QStringLiteral("could not create a Lua state: a system allocation failure "
+				"(%1 bytes live, peak %2, budget %3, %4 system allocation failure(s)) - "
+				"the machine could not satisfy the allocation; raising the script "
+				"memory budget will not help")
+				.arg(live).arg(peak).arg(budget).arg(failed);
+		}
 		return QStringLiteral("could not create a Lua state within the %1-byte memory budget "
 			"(the budget is set with script.set_memory_budget)").arg(budget);
 	}
