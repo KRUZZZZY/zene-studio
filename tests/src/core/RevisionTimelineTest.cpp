@@ -394,6 +394,11 @@ private slots:
 	//! Unix-only.
 	void anAutosaveOfTheSameProjectReachedThroughASymlinkIsListed();
 #endif
+
+	//! BUG new-p15-165: `git log` output was buffered whole, and `%s` carries a
+	//! commit's entire first line. A repository whose latest commit has a 1 MiB
+	//! subject must still list that commit, with a bounded note.
+	void anOversizedCommitSubjectIsListedWithABoundedNote();
 };
 
 #include "RevisionTimelineTestParts1.h"

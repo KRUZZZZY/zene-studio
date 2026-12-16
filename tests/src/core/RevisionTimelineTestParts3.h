@@ -187,3 +187,28 @@ void RevisionTimelineTest::anAutosaveOfTheSameProjectReachedThroughASymlinkIsLis
 		QStringLiteral("autosave")).isEmpty());
 }
 #endif
+void RevisionTimelineTest::anOversizedCommitSubjectIsListedWithABoundedNote() {
+	QVERIFY2(gitAvailable(), "this test needs a git executable");
+	const QString repo = path(QStringLiteral("bigsubject"));
+	QVERIFY(QDir().mkpath(repo));
+	const QString project = repo + QStringLiteral("/tracked.mmp");
+	QVERIFY(writeBytes(project, documentWith(1)));
+	const QString message = repo + QStringLiteral("/message.txt");
+	QVERIFY(writeBytes(message, QByteArray(1024 * 1024, 'x') + QByteArray("\n")));
+	const QStringList who{QStringLiteral("-c"), QStringLiteral("user.email=t@example.com"),
+		QStringLiteral("-c"), QStringLiteral("user.name=timeline")};
+	runGitIn(repo, {QStringLiteral("init"), QStringLiteral("--quiet")});
+	runGitIn(repo, who + QStringList{QStringLiteral("add"), QStringLiteral("tracked.mmp")});
+	runGitIn(repo, who + QStringList{QStringLiteral("commit"), QStringLiteral("--quiet"),
+		QStringLiteral("-F"), message});
+
+	QJsonObject report;
+	const QVector<RevisionEntry> entries = listProjectRevisions(project, recoveryFile(),
+		true, &report);
+	QCOMPARE(entries.size(), 1);
+	QVERIFY(report.value(QStringLiteral("in_repository")).toBool());
+	QVERIFY2(entries.first().note.startsWith(QStringLiteral("xxxx")),
+		qPrintable(entries.first().note.left(40)));
+	QVERIFY2(entries.first().note.size() <= 512,
+		qPrintable(QStringLiteral("note is %1 chars").arg(entries.first().note.size())));
+}
