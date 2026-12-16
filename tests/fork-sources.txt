@@ -2893,6 +2893,7 @@ tests/src/core/PeakJobsTest.cpp
 tests/src/core/StemModelDownloadTaskTest.cpp
 tests/src/core/PitchTrackCmndBoundary.h
 tests/src/core/PitchTrackShortClipTest.cpp
+tests/src/core/PitchTrackGateTest.cpp
 tests/src/core/AudioAutomationToolsTest.cpp
 tests/src/core/AudioBusHandleTest.cpp
 tests/src/core/AudioBurstSupport.h
@@ -4764,3 +4765,5 @@ tests/control-win32-pipe-race-check.py
 docs/qwen-fixes-2026-10/cluster-4089.md
 # cluster new-p17-219-port: a closed or unavailable capture retains no stale rate, format or bus pair - this report.
 docs/qwen-fixes-2026-10/cluster-new-p17-219-port.md
+# cluster new-p10-293-port (2026-11): fix and verification report for a non-finite gate in detectNotes (fork-NEW).
+docs/qwen-fixes-2026-10/cluster-new-p10-293-port.md

@@ -235,6 +235,9 @@ std::vector<PitchNote> detectNotes(const float* mono, std::size_t count, int rat
 {
 	// No sample rate, no key: every window would be analysed and then rejected. Refuse before the work.
 	if (rate <= 0) { return {}; }
+	// Every gate test below is `level > gate`, so a gate that is not a level - NaN, either infinity -
+	// is false on every window and would silently turn note detection off. Use the documented default.
+	gate = std::isfinite(gate) ? gate : DefaultGate;
 	// Decimated first: the difference function is quadratic in the window, so this keeps a long clip fast.
 	const int factor = std::max(1, rate / AnalysisRate);
 	const std::vector<float> low = decimate(mono, count, factor);

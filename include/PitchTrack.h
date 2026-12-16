@@ -33,6 +33,9 @@
 namespace lmms::pitchtrack
 {
 
+//! The loudness gate detectNotes() uses when the caller gives none, and the fallback for a gate that is not a level.
+inline constexpr float DefaultGate = 0.02f;
+
 //! One detected note: frames [start, end) of the analysed audio, its MIDI key and its loudness (0..1).
 struct PitchNote
 {
@@ -46,8 +49,9 @@ struct PitchNote
  *  frames at @a rate (a positive sample rate; a nonpositive one yields no notes): YIN's pitch per hop,
  *  held notes where the key stays put and the audio is louder than @a gate, at least @a minFrames long.
  *  Control thread; one pass, bounded memory. Octave errors are YIN's own (a strong second harmonic can
- *  read an octave up). */
-LMMS_EXPORT std::vector<PitchNote> detectNotes(const float* mono, std::size_t count, int rate, float gate = 0.02f,
+ *  read an octave up). A @a gate that is not finite (NaN, either infinity) is not a level: DefaultGate
+ *  is used instead, so an unusable gate cannot silently turn detection off. */
+LMMS_EXPORT std::vector<PitchNote> detectNotes(const float* mono, std::size_t count, int rate, float gate = DefaultGate,
 	f_cnt_t minFrames = 2048);
 
 //! YIN's estimate of @a size frames at @a frame, in Hz; 0 for no clear pitch or a nonpositive @a rate. Exposed for tests.
