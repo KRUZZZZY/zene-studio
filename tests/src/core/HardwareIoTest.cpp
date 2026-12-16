@@ -49,6 +49,7 @@
 
 #include "AllocationProbe.h"
 #include "AudioBus.h"
+#include "AudioInputPath.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "AudioIoSetup.h"
@@ -271,6 +272,18 @@ private slots:
 
 	void malformedListenKeepsItsDefault();
 
+	/*! Cluster new-p8-78: an input route is reported (stereo_bus, available true) only
+	 *  when the running device actually feeds the engine's stereo input bus. With no
+	 *  capture path publishing, a bus that has delivered no frames since the device
+	 *  start - every backend that never pushes input, and the Dummy with its loopback
+	 *  off - must answer no_capture / available false; once frames have been pushed
+	 *  and rendered (the Dummy loopback's path), it is stereo_bus / available true
+	 *  again. An open capture device still answers ok. Round 2: the same for a capture
+	 *  that opened and fed, then failed unrecoverably (AudioAlsa's markCaptureFailed):
+	 *  the return must go back to no_capture / available false, and recover once the
+	 *  backend publishes the closure and the bus is fed again. */
+	void anInputReturnIsAvailableOnlyWhenTheStereoBusIsFed();
+
 private:
 	//! What everythingSurvivesASaveAndLoad routed, read back after the load.
 	static void verifyLoaded(Mixer& mixer)
@@ -290,6 +303,7 @@ private:
 
 #include "HardwareIoTestParts1.h"
 #include "HardwareIoTestParts2.h"
+#include "HardwareIoTestParts3.h"
 
 QTEST_MAIN(HardwareIoTest)
 #include "HardwareIoTest.moc"
