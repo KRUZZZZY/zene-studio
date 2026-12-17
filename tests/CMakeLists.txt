@@ -3805,6 +3805,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "NoteEditingCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "NoteEditRangeTest"
 		OR LMMS_TEST_NAME STREQUAL "AutomationLanesTest"
+		# cluster new-p17-268 round 2: the shared-name track + parameter mapping undo case loads a real instrument.
+		OR LMMS_TEST_NAME STREQUAL "ControllerSurfaceTest"
 		OR LMMS_TEST_NAME STREQUAL "ControllerConversionTest"
 		OR LMMS_TEST_NAME STREQUAL "AutomationWriteToEndTest"
 		# 0.5.0 L06 (Q050-022): the lane-child tests load a real instrument's parameter.

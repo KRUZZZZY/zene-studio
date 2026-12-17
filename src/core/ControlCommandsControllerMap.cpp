@@ -26,7 +26,9 @@
  *  a parameter (addressed the automation way, track + parameter, or by the full display name the
  *  mapping list shows) to control-change N on channel C, the way learn and a controller template
  *  bind (bindMidiController); controller.unmap frees it. Each is one undo step (an action step that
- *  re-resolves the parameter by name, so it survives the model being rebuilt). */
+ *  re-resolves a PRESERVED target - the mapped model itself while it lives, else its track +
+ *  parameter slot, else its display name - so it survives the model being rebuilt without ever
+ *  resolving a shared display name to the wrong (or no) control; cluster new-p17-268 round 2). */
 
 #include <QPointer>
 
@@ -66,8 +68,23 @@ AutomatableModel* parameterOf(const QJsonObject& args, ControlResult* error)
 	AutomatableModel* model = ControllerSurface::instance().resolveTarget(name);
 	if (model == nullptr)
 	{
-		*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no parameter named '%1' (give track + parameter, "
-			"or the name controller.surface_state shows)").arg(name));
+		// resolveTarget() answers nullptr for an ambiguous name as well as
+		// for an absent one; the two refusals say different things, and
+		// "no parameter named" for a name two parameters share would send
+		// the caller looking for a parameter that is plainly there.
+		const int matches = ControllerSurface::instance().countTargetMatches(name);
+		if (matches > 1)
+		{
+			*error = ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("the name '%1' is ambiguous: %2 parameters in this project "
+					"share it, so naming it cannot pick one; give track + parameter instead")
+					.arg(name).arg(matches));
+		}
+		else
+		{
+			*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no parameter named '%1' (give track + parameter, "
+				"or the name controller.surface_state shows)").arg(name));
+		}
 	}
 	return model;
 }
@@ -95,14 +112,79 @@ MidiController* bindTo(AutomatableModel* model, const MidiBinding& binding)
 	return bound;
 }
 
-void bindByName(const QString& name, const MidiBinding& binding)
+/*! The parameter a map/unmap recorded for its undo step, preserved so undo and redo reach the
+ *  SAME parameter even when its display name is shared. Three spellings, strongest first:
+ *  the model itself (a QPointer: exact while it lives, null once it is gone), its track +
+ *  parameter slot (the automation addressing - survives the model being rebuilt, and names
+ *  one parameter on one track however many controls share a display name), and finally the
+ *  display name (only ever resolved when it is unique - see resolveUndoTarget). Round 1 of
+ *  cluster new-p17-268 recorded only the name, which the unique-only resolver then answered
+ *  nullptr for a shared name, silently making undo/redo no-ops on mappings that had been
+ *  addressed unambiguously by track + parameter. */
+struct UndoTarget
 {
-	if (AutomatableModel* model = ControllerSurface::instance().resolveTarget(name)) { bindTo(model, binding); }
+	QString name;
+	QString track;
+	QString parameter;
+	QPointer<AutomatableModel> model;
+};
+
+//! The preserved target for @a model: the caller's own track + parameter when it addressed
+//! the parameter that way, else the slot addressableParameterForModel() derives for it.
+UndoTarget captureUndoTarget(AutomatableModel* model, const QJsonObject& args)
+{
+	UndoTarget target;
+	target.name = model->fullDisplayName();
+	target.model = model;
+	if (args.contains(QStringLiteral("track")))
+	{
+		target.track = args.value(QStringLiteral("track")).toString();
+		target.parameter = args.value(QStringLiteral("parameter")).toString();
+		return target;
+	}
+	ParameterAddress address;
+	if (addressableParameterForModel(model, &address))
+	{
+		target.track = address.target;
+		target.parameter = address.parameter.id();
+	}
+	return target;
 }
 
-void unbindByName(const QString& name)
+//! The live model @a target now means, or nullptr. Identity first (the very model that was
+//! mapped), then its track + parameter slot (a rebuilt model in the same slot), then its
+//! name - which resolves only when unique, so a shared name degrades to the slot/identity
+//! answers above instead of guessing or vanishing. A target whose model, slot and name are
+//! all gone answers nullptr and the undo step changes nothing, as before.
+AutomatableModel* resolveUndoTarget(const UndoTarget& target)
 {
-	if (AutomatableModel* model = ControllerSurface::instance().resolveTarget(name)) { model->setControllerConnection(nullptr); }
+	if (!target.model.isNull())
+	{
+		return target.model.data();
+	}
+	if (!target.track.isEmpty() && !target.parameter.isEmpty())
+	{
+		ControlResult error;
+		ControlTarget resolved;
+		AutomationParameter parameter;
+		const QJsonObject args{{QStringLiteral("track"), target.track},
+			{QStringLiteral("parameter"), target.parameter}};
+		if (resolveAutomationParameter(args, &resolved, &parameter, &error))
+		{
+			return parameter.model;
+		}
+	}
+	return ControllerSurface::instance().resolveTarget(target.name);
+}
+
+void bindTarget(const UndoTarget& target, const MidiBinding& binding)
+{
+	if (AutomatableModel* model = resolveUndoTarget(target)) { bindTo(model, binding); }
+}
+
+void unbindTarget(const UndoTarget& target)
+{
+	if (AutomatableModel* model = resolveUndoTarget(target)) { model->setControllerConnection(nullptr); }
 }
 
 //! The MIDI binding @a model has now, or a channel of -1.
@@ -135,31 +217,60 @@ PreviousConnection previousOf(const AutomatableModel* model)
 	return out;
 }
 
-//! Puts @a previous back on the parameter named @a name (after the map's own binding was taken off).
-void restoreByName(const QString& name, const PreviousConnection& previous)
+//! Puts @a previous back on @a target (after the map's own binding was taken off).
+void restoreTarget(const UndoTarget& target, const PreviousConnection& previous)
 {
-	AutomatableModel* model = ControllerSurface::instance().resolveTarget(name);
+	AutomatableModel* model = resolveUndoTarget(target);
 	if (model == nullptr) { return; }
 	if (previous.midi.channel >= 0) { bindTo(model, previous.midi); }
 	else if (!previous.song.isNull()) { model->setControllerConnection(new ControllerConnection(previous.song.data())); }
 }
 
-//! controller.map's arguments that bind @a name as @a binding: the inverse of a change that replaced or removed it.
-QJsonObject mapArgsOf(const QString& name, const MidiBinding& binding)
+//! How an inverse addresses @a target: by its preserved track + parameter slot when it has
+//! one (unambiguous however many controls share the display name), else by name.
+void addressArgsOf(QJsonObject* args, const UndoTarget& target)
 {
-	return {{QStringLiteral("target"), name}, {QStringLiteral("channel"), binding.channel}, {QStringLiteral("controller"), binding.controller},
-		{QStringLiteral("soft_takeover"), binding.softTakeover}, {QStringLiteral("feedback"), binding.feedback}};
+	if (!target.track.isEmpty() && !target.parameter.isEmpty())
+	{
+		args->insert(QStringLiteral("track"), target.track);
+		args->insert(QStringLiteral("parameter"), target.parameter);
+	}
+	else
+	{
+		args->insert(QStringLiteral("target"), target.name);
+	}
+}
+
+//! controller.map's arguments that bind @a target as @a binding: the inverse of a change that replaced or removed it.
+QJsonObject mapArgsOf(const UndoTarget& target, const MidiBinding& binding)
+{
+	QJsonObject args;
+	addressArgsOf(&args, target);
+	args.insert(QStringLiteral("channel"), binding.channel);
+	args.insert(QStringLiteral("controller"), binding.controller);
+	args.insert(QStringLiteral("soft_takeover"), binding.softTakeover);
+	args.insert(QStringLiteral("feedback"), binding.feedback);
+	return args;
+}
+
+//! controller.unmap's arguments for @a target.
+QJsonObject unmapArgsOf(const UndoTarget& target)
+{
+	QJsonObject args;
+	addressArgsOf(&args, target);
+	return args;
 }
 
 /*! controller.map's transaction. A mapping that replaced a MIDI one is undone by mapping the old one again, and one that
  *  replaced nothing by unmapping; one that replaced a song controller's connection (an LFO) has no command that reconnects
  *  it, so its inverse is the recorded step itself - control.undo - and the before-state names the controller. */
-QJsonObject mapTransaction(const QString& name, const PreviousConnection& old)
+QJsonObject mapTransaction(const UndoTarget& target, const PreviousConnection& old)
 {
+	const QString name = target.name;
 	const QString mechanism = QStringLiteral("action checkpoint: the recorded undo step puts the previous binding back");
 	if (old.midi.channel >= 0)
 	{
-		return transactionPayload({{QStringLiteral("control"), name}}, QStringLiteral("controller.map"), mapArgsOf(name, old.midi), true, mechanism);
+		return transactionPayload({{QStringLiteral("control"), name}}, QStringLiteral("controller.map"), mapArgsOf(target, old.midi), true, mechanism);
 	}
 	if (!old.song.isNull())
 	{
@@ -167,7 +278,7 @@ QJsonObject mapTransaction(const QString& name, const PreviousConnection& old)
 			QStringLiteral("control.undo"), {}, true, mechanism + QStringLiteral(" - the connection to the song controller it "
 				"replaced, re-made on the same controller"));
 	}
-	return transactionPayload({{QStringLiteral("control"), name}}, QStringLiteral("controller.unmap"), {{QStringLiteral("target"), name}},
+	return transactionPayload({{QStringLiteral("control"), name}}, QStringLiteral("controller.unmap"), unmapArgsOf(target),
 		true, mechanism);
 }
 
@@ -180,16 +291,17 @@ ControlResult mapControl(const QJsonObject& args)
 		args.value(QStringLiteral("soft_takeover")).toBool(), args.value(QStringLiteral("feedback")).toBool()};
 	const int channel = binding.channel;
 	const int controller = binding.controller;
-	const QString name = model->fullDisplayName();
+	const UndoTarget target = captureUndoTarget(model, args);
+	const QString name = target.name;
 	const PreviousConnection old = previousOf(model);
-	addUndoStep([name, old]() {
-		unbindByName(name);
-		restoreByName(name, old);
-	}, [name, binding]() { bindByName(name, binding); });
+	addUndoStep([target, old]() {
+		unbindTarget(target);
+		restoreTarget(target, old);
+	}, [target, binding]() { bindTarget(target, binding); });
 	bindTo(model, binding);
 	Engine::getSong()->setModified();
 	QJsonObject result{{QStringLiteral("control"), name}, {QStringLiteral("channel"), channel}, {QStringLiteral("controller"), controller}};
-	result.insert(QStringLiteral("__transaction"), mapTransaction(name, old));
+	result.insert(QStringLiteral("__transaction"), mapTransaction(target, old));
 	return ControlResult::success(result);
 }
 
@@ -200,13 +312,14 @@ ControlResult unmapControl(const QJsonObject& args)
 	if (model == nullptr) { return error; }
 	const MidiBinding old = bindingOf(model);
 	if (old.channel < 0) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("that parameter has no MIDI mapping")); }
-	const QString name = model->fullDisplayName();
-	addUndoStep([name, old]() { bindByName(name, old); }, [name]() { unbindByName(name); });
+	const UndoTarget target = captureUndoTarget(model, args);
+	const QString name = target.name;
+	addUndoStep([target, old]() { bindTarget(target, old); }, [target]() { unbindTarget(target); });
 	model->setControllerConnection(nullptr);
 	Engine::getSong()->setModified();
 	QJsonObject result{{QStringLiteral("control"), name}};
 	result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("control"), name}}, QStringLiteral("controller.map"),
-		mapArgsOf(name, old), true, QStringLiteral("action checkpoint: the recorded undo step binds the parameter again")));
+		mapArgsOf(target, old), true, QStringLiteral("action checkpoint: the recorded undo step binds the parameter again")));
 	return ControlResult::success(result);
 }
 
