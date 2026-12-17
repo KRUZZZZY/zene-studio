@@ -178,6 +178,22 @@ QByteArray referenceDocument(const QStringList& paths)
 	return xml.toUtf8();
 }
 
+/*! A project with exactly \a count sampleclip references: the first names
+ *  <dir>/gone.wav (missing, relinkable), the rest other missing files. */
+QString writeManyReferenceProject(const QString& dir, const QString& name, int count)
+{
+	QStringList refs;
+	refs.reserve(count);
+	refs.append(dir + QStringLiteral("/gone.wav"));
+	for (int i = 1; i < count; ++i)
+	{
+		refs.append(dir + QStringLiteral("/other%1.wav").arg(i));
+	}
+	const QString project = dir + QLatin1Char('/') + name;
+	writeBytes(project, referenceDocument(refs));
+	return project;
+}
+
 /*! A project whose ONE sample clip carries its media inline: \a src is the path
  *  the clip stores (empty for an embedded sample - SampleClip::saveSettings
  *  writes the `data` attribute only then), \a data the stored base64 text. The
@@ -1892,6 +1908,72 @@ private slots:
 		QCOMPARE(absent.errorKind, ControlErrorKind::NotFound);
 		QCOMPARE(readBytes(project), before);
 	}
+	//! cluster new-p20-35-port: the scan refuses a project with more than
+	//! MaxProjectAssetReferences references, so a relink of the same project
+	//! must refuse too - and write nothing - instead of walking and
+	//! rewriting a reference set the read verbs will not report.
+	void relinkRefusesAProjectOverTheReferenceLimit()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const int overLimit = lmms::control::MaxProjectAssetReferences + 1;
+		const QString project = writeManyReferenceProject(dir.path(),
+			QStringLiteral("overlimit.mmp"), overLimit);
+		const QString found = dir.path() + QStringLiteral("/found/gone.wav");
+		QVERIFY(writeBytes(found, fakeWave(48)));
+
+		// Precondition: the fixture really is over the scan's limit.
+		control::ProjectAssetScan scan;
+		ControlResult scanError;
+		QVERIFY2(!control::controlScanProjectAssets(project, &scan, &scanError),
+			"the over-limit fixture scanned cleanly, so it is not over the limit");
+		QCOMPARE(scanError.errorKind, ControlErrorKind::Refused);
+
+		const QByteArray before = readBytes(project);
+		QVERIFY(!before.isEmpty());
+		const ControlResult relinked = run(QStringLiteral("project.relink"), QJsonObject{
+			{QStringLiteral("project"), project},
+			{QStringLiteral("from"), dir.path() + QStringLiteral("/gone.wav")},
+			{QStringLiteral("to"), found}});
+		QVERIFY2(!relinked.ok, "a relink over the reference limit succeeded");
+		QCOMPARE(relinked.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(relinked.errorMessage.contains(
+			QString::number(lmms::control::MaxProjectAssetReferences)),
+			qPrintable(QStringLiteral("the refusal did not name the limit: %1")
+				.arg(relinked.errorMessage)));
+		QCOMPARE(readBytes(project), before);
+
+		// A dry run is not a way around the limit either.
+		const ControlResult preview = run(QStringLiteral("project.relink"), QJsonObject{
+			{QStringLiteral("project"), project},
+			{QStringLiteral("from"), dir.path() + QStringLiteral("/gone.wav")},
+			{QStringLiteral("to"), found},
+			{QStringLiteral("dry_run"), true}});
+		QVERIFY2(!preview.ok, "a dry-run relink over the reference limit succeeded");
+		QCOMPARE(preview.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(readBytes(project), before);
+	}
+
+	//! The negative control for the limit above: a project AT the limit is
+	//! within it (the scan refuses only MORE than the cap), so its relink
+	//! still works.
+	void relinkAcceptsAProjectAtTheReferenceLimit()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = writeManyReferenceProject(dir.path(),
+			QStringLiteral("atlimit.mmp"), lmms::control::MaxProjectAssetReferences);
+		const QString found = dir.path() + QStringLiteral("/found/gone.wav");
+		QVERIFY(writeBytes(found, fakeWave(48)));
+
+		const ControlResult relinked = run(QStringLiteral("project.relink"), QJsonObject{
+			{QStringLiteral("project"), project},
+			{QStringLiteral("from"), dir.path() + QStringLiteral("/gone.wav")},
+			{QStringLiteral("to"), found}});
+		QVERIFY2(relinked.ok, qPrintable(relinked.errorMessage));
+		QCOMPARE(relinked.result.value(QStringLiteral("replaced")).toInt(), 1);
+	}
+
 	//! A dry run says what would change and leaves the file alone.
 	void dryRunWritesNothing()
 	{
