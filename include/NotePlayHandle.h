@@ -417,19 +417,21 @@ public:
 	 *  allocation and no lock, the same path the note-on events use. */
 	void scheduleMpeExpressionStream( f_cnt_t framesThisPeriod );
 
-	/*! Q050-016: the period offset of a stream point's frame, or
-	 *  kNoMpeStreamOffset when it falls outside the period. Pure math, so
-	 *  static (unit-tested in MpeNoteStorageTest, like slidePitchOffset in
-	 *  SlideNotesTest): the scheduler passes everything it needs.
+	/*! Q050-016: the period offset of a stream point's frame, or no value
+	 *  when it falls outside the period. Pure math, so static (unit-tested
+	 *  in MpeNoteStorageTest, like slidePitchOffset in SlideNotesTest): the
+	 *  scheduler passes everything it needs.
+	 *
+	 *  Absence is std::nullopt, not a numeric sentinel: f_cnt_t is uint64_t,
+	 *  so a -1 sentinel becomes UINT64_MAX -- a value that looks like a
+	 *  valid huge frame count and that a caller's `offset < 0` check can
+	 *  never catch (new-p20-91).
 	 *
 	 *  64-bit throughout: frame positions past 2^31 are real (f_cnt_t is
 	 *  64-bit), and on LLP64 (Windows) `long` is 32 bits, so std::lround and
 	 *  `long` deltas truncate them. std::llround and std::int64_t keep them. */
-	static f_cnt_t mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
+	static std::optional<f_cnt_t> mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
 		f_cnt_t framesThisPeriod, f_cnt_t periodStart, double framesPerTick );
-
-	//! The "this point is not in the period" answer of mpeStreamPointOffset().
-	static constexpr f_cnt_t kNoMpeStreamOffset = static_cast<f_cnt_t>( -1 );
 
 #ifdef LMMS_TESTING
 	/*! Test seam: while \a counter is non-null, every stream point the scheduler
