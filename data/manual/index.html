@@ -604,6 +604,18 @@ reordering and removing devices work as usual. Wiring you author is not saved wi
 LV2 plug-ins that were tried, each by its package, version and file hash, with whether it loaded, whether its own editor opened and whether its saved state
 came back, and every failure. A plug-in that is not on that page is untested - that Zene lists it as loadable only means the host accepted it.</p>
 
+<p><b>Windows plug-ins on Linux, through yabridge.</b> A Windows VST3 or CLAP plug-in can be bridged with
+<a href="https://github.com/robbert-vdh/yabridge">yabridge</a> under Wine: install both, copy or install the Windows
+plug-in into a Wine prefix, then <code>yabridgectl add</code> its folder and <code>yabridgectl sync</code>. The Linux
+wrappers land in <code>~/.vst3/yabridge</code> and <code>~/.clap/yabridge</code>, which the ordinary plug-in search
+already covers, so the plug-in then appears in the picker and loads like a native one - the same
+<code>plugin.load</code> an agent uses. The wrappers find their host binaries under
+<code>~/.local/share/yabridge</code> and need a desktop session's <code>XDG_RUNTIME_DIR</code>; without one the bridge
+fails to start. Only the combinations in the compatibility page's yabridge matrix have been verified (yabridge 5.1.1
+under Wine 11.22: the Windows builds of Dragonfly Room Reverb, DPF Nekobi and DPF 3 Band EQ, as VST3 and as CLAP -
+listed, loaded, editor opened, state round-tripped and audio rendered). Any other Windows plug-in or bridge version
+through yabridge is untested, not supported, and a VST2 plug-in still needs the separate VST2 path.</p>
+
 <p><b>Zene Rack inside another DAW.</b> The build also produces <code>ZeneRack.vst3</code>, an installable VST3
 effect you can load in another DAW's plug-in list (<code>cmake --install</code> places it under
 <code>&lt;libdir&gt;/vst3/ZeneRack.vst3</code>). It carries one documented chain and processes it in this order:

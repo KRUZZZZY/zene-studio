@@ -79,7 +79,10 @@ def main():
     parser.add_argument("--render", action="store_true")
     args = parser.parse_args()
     if args.render:
-        P.write_page(L.load_json(L.RESULTS), L.load_json(L.SUBJECTS))
+        # The page carries the native matrix and (Q050-098) the yabridge slice from its own pinned files; the
+        # gate renders again from all four files and compares byte for byte.
+        P.write_page(L.load_json(L.RESULTS), L.load_json(L.SUBJECTS),
+                     L.load_json(L.YABRIDGE_RESULTS), L.load_json(L.YABRIDGE_SUBJECTS))
         return 0
     subjects = L.load_json(args.subjects)
     if args.only:
