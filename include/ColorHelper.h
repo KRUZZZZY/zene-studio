@@ -47,7 +47,14 @@ public:
 		ColorType br, bg, bb, ba;
 		b.getRgbF(&br, &bg, &bb, &ba);
 
-		const auto t2 = static_cast<ColorType>(t);
+		// An out-of-range factor extrapolates the channels out of [0,1];
+		// fromRgbF then accepts the RGB overshoot as ExtendedRgb but an
+		// alpha outside [0,1] (or a NaN channel) makes the color invalid.
+		// Clamp the factor instead: out-of-range takes the nearer end and
+		// NaN (which std::clamp passes through) takes the start color.
+		const auto t2 = std::isnan(t)
+			? ColorType{0}
+			: std::clamp(static_cast<ColorType>(t), ColorType{0}, ColorType{1});
 		const auto interH = std::lerp(ar, br, t2);
 		const auto interS = std::lerp(ag, bg, t2);
 		const auto interV = std::lerp(ab, bb, t2);
