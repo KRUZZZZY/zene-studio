@@ -119,8 +119,9 @@ ControlResult listScales(const QJsonObject& args)
 			{QStringLiteral("name"), scaleRootNames().at(index)}});
 	}
 	QJsonObject result = scaleContextState();
-	result.insert(QStringLiteral("resolved_root"), resolved.root);
-	result.insert(QStringLiteral("resolved_root_name"), scaleRootNames().at(resolved.root));
+	result.insert(QStringLiteral("resolved_root"), normalizedScaleRoot(resolved.root));
+	result.insert(QStringLiteral("resolved_root_name"),
+		scaleRootNames().at(normalizedScaleRoot(resolved.root)));
 	result.insert(QStringLiteral("roots"), roots);
 	result.insert(QStringLiteral("scales"), scaleEntries(resolved.root, includeChords));
 	result.insert(QStringLiteral("include_chords"), includeChords);
@@ -134,8 +135,9 @@ ControlResult getState(const QJsonObject& args)
 	if (!resolveScale(args, &resolved, &error)) { return error; }
 
 	QJsonObject result = scaleContextState();
-	result.insert(QStringLiteral("resolved_root"), resolved.root);
-	result.insert(QStringLiteral("resolved_root_name"), scaleRootNames().at(resolved.root));
+	result.insert(QStringLiteral("resolved_root"), normalizedScaleRoot(resolved.root));
+	result.insert(QStringLiteral("resolved_root_name"),
+		scaleRootNames().at(normalizedScaleRoot(resolved.root)));
 	result.insert(QStringLiteral("resolved_scale"), resolved.scale);
 	result.insert(QStringLiteral("resolved_from_arguments"), resolved.fromArguments);
 	result.insert(QStringLiteral("pitch_classes"), scaleClassesJson(resolved.classes));
@@ -169,6 +171,10 @@ ControlResult getState(const QJsonObject& args)
 QJsonObject contextTransaction(const QString& command, int previousRoot, const QString& previousScale,
 	int requestedRoot, const QString& requestedScale)
 {
+	// The recorded pair is published and replayed as a root argument: keep it
+	// a key index even if a caller captured an out-of-range context root.
+	previousRoot = normalizedScaleRoot(previousRoot);
+	requestedRoot = normalizedScaleRoot(requestedRoot);
 	control::addUndoStep(
 		[previousRoot, previousScale]() {
 			scaleContext().root = previousRoot;
@@ -206,10 +212,10 @@ ControlResult rootSet(const QJsonObject& args)
 				"names none would change nothing while reporting a success"));
 	}
 	ControlResult error;
-	int root = scaleContext().root;
+	int root = normalizedScaleRoot(scaleContext().root);
 	if (!readScaleRoot(args, QStringLiteral("root"), &root, &error)) { return error; }
 
-	const int previousRoot = scaleContext().root;
+	const int previousRoot = normalizedScaleRoot(scaleContext().root);
 	const QString previousScale = scaleContext().scale;
 	scaleContext().root = root;
 
@@ -233,7 +239,7 @@ ControlResult scaleSet(const QJsonObject& args)
 	QString scale;
 	if (!readScaleName(args, &scale, &error)) { return error; }
 
-	const int previousRoot = scaleContext().root;
+	const int previousRoot = normalizedScaleRoot(scaleContext().root);
 	const QString previousScale = scaleContext().scale;
 	scaleContext().scale = scale;
 
@@ -255,10 +261,20 @@ ControlResult fromDetectedKey(const QJsonObject&)
 		return ControlResult::failure(ControlErrorKind::NotFound,
 			QStringLiteral("the project holds no detected key: detect.apply with `key` writes one"));
 	}
+	// A stored pitch class outside 0..11 is malformed project data, not a root:
+	// refuse it typed (the readScaleRoot rule for a named root) rather than
+	// writing it into the context.
+	if (key.tonicPitchClass() < 0 || key.tonicPitchClass() > 11)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("the project's detected key names pitch class %1, which is outside "
+				"0..11 (0 = C): refusing to make it the scale context's root")
+				.arg(key.tonicPitchClass()));
+	}
 	ControlResult error;
 	QString scale;
 	if (!readScaleName(QJsonObject{{QStringLiteral("scale"), key.scaleName()}}, &scale, &error)) { return error; }
-	const int previousRoot = scaleContext().root;
+	const int previousRoot = normalizedScaleRoot(scaleContext().root);
 	const QString previousScale = scaleContext().scale;
 	scaleContext().root = key.tonicPitchClass();
 	scaleContext().scale = scale;

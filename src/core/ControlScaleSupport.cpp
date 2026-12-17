@@ -122,6 +122,11 @@ std::vector<int> scalePitchClasses(int root, const std::vector<int>& degrees)
 	return classes;
 }
 
+int normalizedScaleRoot(int root)
+{
+	return ((root % 12) + 12) % 12;
+}
+
 QString scaleMask(const std::vector<int>& classes)
 {
 	QString mask;
@@ -240,11 +245,15 @@ bool readScaleName(const QJsonObject& args, QString* out, ControlResult* error)
 QJsonObject scaleContextState()
 {
 	const ScaleContext& ctx = scaleContext();
+	// The context root is mutable process state and can stand outside 0..11
+	// (a stored detected key, an undo restoring a captured pair): publish its
+	// pitch class, never index the twelve names with the raw value.
+	const int root = normalizedScaleRoot(ctx.root);
 	const std::vector<int> degrees = scaleDegreesOf(ctx.scale);
-	const std::vector<int> classes = scalePitchClasses(ctx.root, degrees);
+	const std::vector<int> classes = scalePitchClasses(root, degrees);
 	QJsonObject out;
-	out.insert(QStringLiteral("root"), ctx.root);
-	out.insert(QStringLiteral("root_name"), scaleRootNames().at(ctx.root));
+	out.insert(QStringLiteral("root"), root);
+	out.insert(QStringLiteral("root_name"), scaleRootNames().at(root));
 	out.insert(QStringLiteral("scale"), ctx.scale);
 	out.insert(QStringLiteral("degrees"), scaleDegreesJson(degrees));
 	out.insert(QStringLiteral("pitch_classes"), scaleClassesJson(classes));
@@ -256,7 +265,7 @@ QJsonObject scaleContextState()
 bool resolveScale(const QJsonObject& args, ResolvedScale* out, ControlResult* error)
 {
 	const ScaleContext& ctx = scaleContext();
-	out->root = ctx.root;
+	out->root = normalizedScaleRoot(ctx.root);
 	out->scale = ctx.scale;
 	if (!readScaleRoot(args, QStringLiteral("root"), &out->root, error)) { return false; }
 	if (args.contains(QStringLiteral("scale")) && !readScaleName(args, &out->scale, error))
