@@ -35,7 +35,10 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -100,6 +103,75 @@ bool clickCancel(QProgressDialog* dialog)
 	const auto buttons = dialog->findChildren<QPushButton*>();
 	if (buttons.isEmpty()) { return false; }
 	buttons.first()->click();
+	return true;
+}
+
+//! Grabs @a widget as shown: through the product's own window.screenshot
+//! (src/gui/ControlCommandsShell.cpp) where this process names the widget
+//! active, else through the widget's own grab() - and it says which.
+QPixmap grabWidget(QWidget* widget)
+{
+	widget->raise();
+	widget->activateWindow();
+	QCoreApplication::processEvents();
+	const QString activePath = QDir::tempPath() + QStringLiteral("/stem-split-active.png");
+	if (QApplication::activeWindow() == widget)
+	{
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), activePath}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QFile::exists(activePath))
+		{
+			qInfo().noquote() << "captured with window.screenshot window=active:" << activePath;
+			return QPixmap(activePath);
+		}
+	}
+	qInfo().noquote() << "captured with the widget's own grab() (no active window here)";
+	return widget->grab();
+}
+
+//! True when STEM_SPLIT_SHOT names a path to write the lifecycle proof to.
+bool lifecycleShotAsked()
+{
+	return !qEnvironmentVariable("STEM_SPLIT_SHOT").isEmpty();
+}
+
+//! Captures the dialog in use (called BEFORE the controller is destroyed).
+QPixmap captureDialogProof(QWidget* dialog)
+{
+	const QPixmap shot = grabWidget(dialog);
+	if (shot.isNull())
+	{
+		qWarning() << "the progress dialog did not render for the lifecycle proof";
+	}
+	return shot;
+}
+
+//! Captures the surviving parent AFTER destruction and writes one PNG:
+//! BEFORE (dialog visible, @a before) above AFTER (parent alive, dialog gone).
+bool saveLifecycleShot(const QPixmap& before, QWidget* parent)
+{
+	const QString path = qEnvironmentVariable("STEM_SPLIT_SHOT");
+	if (path.isEmpty() || before.isNull()) { return true; }
+	const QPixmap after = grabWidget(parent);
+	if (after.isNull())
+	{
+		qWarning() << "the surviving parent did not render for the lifecycle proof";
+		return false;
+	}
+	const int w = qMax(before.width(), after.width());
+	const int h = before.height() + after.height() + 4;
+	QPixmap canvas(w, h);
+	canvas.fill(Qt::white);
+	QPainter painter(&canvas);
+	painter.drawPixmap(0, 0, before);
+	painter.drawPixmap(0, before.height() + 4, after);
+	painter.end();
+	if (!canvas.save(path, "PNG"))
+	{
+		qWarning() << "could not save the lifecycle proof to" << path;
+		return false;
+	}
+	qInfo().noquote() << "wrote the lifecycle proof (dialog before destruction, surviving parent after):" << path;
 	return true;
 }
 
@@ -340,6 +412,51 @@ private slots:
 		QVERIFY(clickCancel(dialog));
 		const QString id = newestRow(QStringLiteral("stem-prepare-")).value(QStringLiteral("id")).toString();
 		QCOMPARE(newestRow(id).value(QStringLiteral("state")).toString(), QStringLiteral("cancelled"));
+		settle();
+		QTRY_VERIFY_WITH_TIMEOUT(tempWavs().isEmpty(), 5000);
+		QCOMPARE(run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt(), jobsBefore);
+	}
+
+	/* Bug (cluster new-p12-256): the preparation dialog is the SAME dialog
+	 *  as the job dialog, parented to the window. Destroying the controller
+	 *  while its write is held must close that dialog too - the destructor
+	 *  cancels the preparation worker but never closed the dialog. */
+	void destroyingControllerClosesPreparationDialog()
+	{
+		SampleClip* clip = longInMemoryClip();
+		QVERIFY(clip != nullptr);
+		holdTheWrite();
+		const int jobsBefore = run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt();
+
+		QWidget parent;
+		parent.setWindowTitle(QStringLiteral("Zene Studio - surviving parent window"));
+		auto* parentLabel = new QLabel(QStringLiteral("Surviving parent window - the dialog must be gone after controller destruction"),
+			&parent);
+		parentLabel->setWordWrap(true);
+		parent.resize(480, 160);
+		parent.show();
+		QPointer<QProgressDialog> progress;
+		QPixmap shotBefore;
+		{
+			auto* controller = new gui::StemSplitController(&parent);
+			controller->splitClipToStems(clip);
+			QTRY_VERIFY_WITH_TIMEOUT(m_entered.load(), 5000);
+			progress = progressDialog();
+			QVERIFY(!progress.isNull());
+			QCOMPARE(newestRow(QStringLiteral("stem-prepare-")).value(QStringLiteral("state")).toString(),
+				QStringLiteral("running"));
+			// BEFORE: the dialog in use, while its controller still lives.
+			if (lifecycleShotAsked()) { shotBefore = captureDialogProof(progress.data()); }
+
+			delete controller;
+			QCoreApplication::processEvents();
+		}
+
+		QVERIFY2(progress.isNull(),
+			"destroying the controller must close/delete its preparation dialog");
+		// AFTER: the same parent window, alive, with no dialog left on it.
+		QCoreApplication::processEvents();
+		QVERIFY(saveLifecycleShot(shotBefore, &parent));
 		settle();
 		QTRY_VERIFY_WITH_TIMEOUT(tempWavs().isEmpty(), 5000);
 		QCOMPARE(run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt(), jobsBefore);

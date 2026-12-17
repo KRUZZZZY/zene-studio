@@ -149,6 +149,8 @@ private:
 
 	void stopPolling();
 	void closeDialog();
+	//! The process-wide instance (see instance()); cleared by the destructor.
+	static StemSplitController* s_instance;
 	void clearTarget();
 	void resetJob();
 	void releaseTemp();

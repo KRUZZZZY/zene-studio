@@ -78,17 +78,54 @@ StemSplitController::StemSplitController(QWidget* parent) :
 
 StemSplitController::~StemSplitController()
 {
-	if (m_preparation) { m_preparation->cancel.store(true); }  // its worker, or its report, removes the file
+	// The one progress dialog is parented to a window, not to this
+	// controller, so destroying the controller would leave it visible
+	// with nothing to update or close it - and its job running. Tear
+	// both down here, as every other exit path does through closeDialog().
+	if (m_jobId >= 0)
+	{
+		// The same invoke the dialog's canceled lambda makes (:441).
+		// The registry may be gone at app shutdown; the result is
+		// ignored either way, exactly as there.
+		if (auto* registry = ControlRegistry::instance())
+		{
+			registry->invoke(QStringLiteral("stem.job_cancel"),
+				QJsonObject{{QStringLiteral("job_id"), m_jobId}});
+		}
+	}
+	if (m_preparation)
+	{
+		// Its worker, or its report, removes the file; the task row must
+		// not stay running - finish it as cancelPreparation() does.
+		m_preparation->cancel.store(true);
+		TaskCenter::instance().finish(m_preparation->token, TaskState::Cancelled);
+		m_preparation.reset();
+	}
 	TaskCenter::instance().forget(this);
+	if (m_dialog != nullptr)
+	{
+		// Both canceled lambdas capture this; disconnect so deleting the
+		// dialog cannot run one against the dying controller. Synchronous
+		// delete: a deferred one (deleteLater) would keep the window
+		// visible past this destructor.
+		disconnect(m_dialog, &QProgressDialog::canceled, this, nullptr);
+		m_dialog->close();
+		delete m_dialog;
+		m_dialog = nullptr;
+	}
 	releaseTemp();
+	if (s_instance == this) { s_instance = nullptr; }
 }
 
 
 
 
+//! Process-wide singleton; cleared by the destructor so instance() can
+//! never hand back a pointer to a destroyed controller.
+StemSplitController* StemSplitController::s_instance = nullptr;
+
 StemSplitController* StemSplitController::instance()
 {
-	static StemSplitController* s_instance = nullptr;
 	if (s_instance == nullptr)
 	{
 		QWidget* parent = nullptr;
