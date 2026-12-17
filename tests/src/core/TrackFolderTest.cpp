@@ -1749,6 +1749,64 @@ private slots:
 		}
 	}
 
+	//! A set can outlive one of its tracks, but the reports must not: listing a
+	//! set whose member was deleted must not advertise a track that no longer
+	//! exists (cluster new-p17-37). The stored definition is kept intact, so
+	//! undoing the track's deletion revives the membership exactly.
+	void deadTrackIdsAreNotReportedAsSetMembers()
+	{
+		const QString trackName = QStringLiteral("p17-dead-members");
+		Track* deleted = addTrack(Track::Type::Instrument, trackName);
+		Track* remaining = addTrack(Track::Type::Instrument, trackName);
+		const int deletedId = deleted->id();
+		const QString deletedTrackId = control::trackIdOf(deleted);
+		const QString remainingTrackId = control::trackIdOf(remaining);
+		const QString setName = QStringLiteral("DeadMembers");
+		Song* song = Engine::getSong();
+
+		const ControlResult saved = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{deletedTrackId, remainingTrackId}}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		// Both members live: the report counts both.
+		const QJsonObject before = listedSet(setName);
+		QVERIFY(!before.isEmpty());
+		QCOMPARE(before.value(QStringLiteral("track_count")).toInt(), 2);
+		QVERIFY(before.value(QStringLiteral("tracks")).toArray().contains(deletedTrackId));
+
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.remove"),
+			QJsonObject{{QStringLiteral("track"), deletedTrackId}}).ok,
+			qPrintable(QStringLiteral("track.remove failed")));
+		QVERIFY(song->findTrackById(deletedId) == nullptr);
+
+		// After the deletion the list must report only the track that exists, while
+		// the stored definition keeps the dead id (undoing the deletion restores it).
+		const QJsonObject after = listedSet(setName);
+		QVERIFY(!after.isEmpty());
+		QCOMPARE(after.value(QStringLiteral("track_count")).toInt(), 1);
+		QCOMPARE(after.value(QStringLiteral("tracks")).toArray().size(), 1);
+		QVERIFY2(after.value(QStringLiteral("tracks")).toArray().contains(remainingTrackId),
+			"the surviving member stays listed");
+		QVERIFY2(!after.value(QStringLiteral("tracks")).toArray().contains(deletedTrackId),
+			"a deleted track id must not be reported as a set member");
+		const TrackContainer::VisibilitySet* stored = song->findVisibilitySet(setName);
+		QVERIFY(stored != nullptr);
+		QCOMPARE(stored->trackIds.size(), std::size_t(2));
+
+		// The remove reply reports the same live-only membership, and its stored
+		// inverse still restores the full definition.
+		const ControlResult removed = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_remove"), QJsonObject{{QStringLiteral("name"), setName}});
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QCOMPARE(removed.result.value(QStringLiteral("track_count")).toInt(), 1);
+		QVERIFY2(!removed.result.value(QStringLiteral("tracks")).toArray().contains(deletedTrackId),
+			"a deleted track id must not be reported as a removed member");
+
+		song->removeVisibilitySet(setName);
+		removeAll(trackName);
+	}
+
 	//! The inverse control.transactions REPORTS is a promise a client may replay,
 	//! so it has to name a command that really puts the state back. Removing a set
 	//! cannot name itself: the set is already gone, so that replay restores nothing
@@ -2109,6 +2167,22 @@ private:
 		const QJsonArray all = ControlRegistry::instance()->invoke(QStringLiteral("control.transactions"))
 			.result.value(QStringLiteral("transactions")).toArray();
 		return all.isEmpty() ? QJsonObject() : all.last().toObject().value(QStringLiteral("inverse")).toObject();
+	}
+
+	//! The list entry for the set named \a setName, or an empty object when absent.
+	QJsonObject listedSet(const QString& setName)
+	{
+		const QJsonArray sets = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_list"), QJsonObject{})
+			.result.value(QStringLiteral("sets")).toArray();
+		for (const QJsonValue& value : sets)
+		{
+			if (value.toObject().value(QStringLiteral("name")).toString() == setName)
+			{
+				return value.toObject();
+			}
+		}
+		return {};
 	}
 
 	//! Replays a reported inverse through the registry, exactly as a client would.
