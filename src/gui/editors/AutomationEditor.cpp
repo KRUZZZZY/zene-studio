@@ -2282,6 +2282,14 @@ void AutomationEditorWindow::dropEvent( QDropEvent *_de )
 		auto mod = dynamic_cast<AutomatableModel*>(Engine::projectJournal()->journallingObject(val.toInt()));
 		if (mod != nullptr)
 		{
+			// Symmetric with AutomationClipView::dropEvent: one journal
+			// checkpoint before the connect, only for a new target.
+			bool isTarget = false;
+			for (const auto& target : m_editor->m_clip->objectsSnapshot())
+			{
+				if (target.data() == mod) { isTarget = true; break; }
+			}
+			if (!isTarget) { m_editor->m_clip->addJournalCheckPoint(); }
 			bool added = m_editor->m_clip->addObject( mod );
 			if ( !added )
 			{
