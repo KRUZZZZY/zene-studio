@@ -3133,6 +3133,7 @@ tests/src/core/DrumSynthTestParts1.h
 tests/src/core/DspLoadProbeTest.cpp
 tests/src/core/DummyPacingTest.cpp
 tests/src/core/EffectControlsVisibilityTest.cpp
+tests/src/core/EffectLoadSwitchUndoTest.cpp
 tests/src/core/EngineRenderBenchmarkTest.cpp
 tests/src/core/EnvelopeAndLfoParametersTest.cpp
 tests/src/core/ExportDitherTest.cpp
