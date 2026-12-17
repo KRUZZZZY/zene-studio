@@ -470,6 +470,12 @@ private slots:
 	//! the forced-exit shutdown path would call close() on freed memory.
 	void aClosedListenerTakesItsHookWithItBeforeTheNextListen();
 
+	//! new-p9-89: close() must disable the listener notifier before its
+	//! deferred deletion and before closing the fd, so a same-turn
+	//! re-listen() reusing the fd integer cannot be woken by the stale
+	//! notifier still registered on that integer.
+	void closingListenerDisablesNotifierBeforeDeferredDeletion();
+
 	//! BUG 15 (cluster 3118): re-listening after the Windows acceptor stopped on
 	//! its own. The acceptor breaks out of its loop when CreateNamedPipeW fails
 	//! and clears m_win32Listening on the way out, so the server is "not
