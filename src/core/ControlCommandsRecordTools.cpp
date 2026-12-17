@@ -28,6 +28,7 @@
  *    runs - through transport.punch_set / punch_clear, so the region and its undo are theirs;
  *  - record.remaining (WF-085): how long the free disk space lasts at the rate the armed routes write. */
 
+#include <atomic>
 #include <cmath>
 
 #include <QFileInfo>
@@ -60,6 +61,12 @@ using namespace control;
 
 namespace
 {
+
+// TEST SEAM (cluster new-p17-26-port): while set, groupByVolume() measures every
+// volume as if it were unready: isValid() true but bytesAvailable() -1 - the
+// state Qt reports for a volume that is mounted but not ready (no disc inserted).
+// A production path never sets it.
+std::atomic<bool> g_volumeUnreadyForTest{false};
 
 ControlResult invoke(const QString& id, const QJsonObject& args) { return ControlRegistry::instance()->invoke(id, args); }
 
@@ -171,7 +178,11 @@ bool groupByVolume(const QMap<QString, int>& places, QMap<QString, ArmedVolume>*
 	for (auto it = places.cbegin(); it != places.cend(); ++it)
 	{
 		const QStorageInfo storage(it.key());
-		if (!storage.isValid())
+		// TEST SEAM: an unready volume answers bytesAvailable() -1 (see g_volumeUnreadyForTest).
+		const qint64 availableBytes = g_volumeUnreadyForTest.load() ? -1 : storage.bytesAvailable();
+		// An unready volume (mounted, no disc) is valid but reports no bytes: bytesAvailable()
+		// is -1 there, and feeding it into the budget reported a negative remaining time.
+		if (!storage.isValid() || !storage.isReady() || availableBytes < 0)
 		{
 			*unmeasured = it.key();
 			return false;
@@ -182,7 +193,7 @@ bool groupByVolume(const QMap<QString, int>& places, QMap<QString, ArmedVolume>*
 		if (entry.routes == 0)
 		{
 			entry.dir = it.key();
-			entry.freeBytes = storage.bytesAvailable();
+			entry.freeBytes = availableBytes;
 		}
 		entry.routes += it.value();
 	}
@@ -331,6 +342,13 @@ void add(ControlRegistry& registry, const char* id, const QString& description, 
 }
 
 } // namespace
+
+namespace control
+{
+
+void setRecordVolumeUnreadyForTest(bool unready) { g_volumeUnreadyForTest.store(unready); }
+
+} // namespace control
 
 void registerRecordToolCommands(ControlRegistry& registry)
 {
