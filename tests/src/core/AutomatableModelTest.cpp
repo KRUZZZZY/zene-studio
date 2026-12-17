@@ -171,6 +171,148 @@ private slots: // tests
 		QVERIFY(m1.countLinks() == 2);
 	}
 
+	//! new-p8-274: a relative (trim) clip offsets the MANUAL value on every
+	//! run. A run that applied 50 + 15 leaves 65 in the model (Song's apply
+	//! pass writes it with the automated flag) and stopping does not restore
+	//! 50, so capturing the shown value at the next run re-applied the trim
+	//! (65 + 15 = 80). The base must ignore automated writes, follow manual
+	//! ones, stay fixed inside its run, and re-read the manual value for
+	//! run 0 (stopped / export) instead of keeping a stale capture.
+	void trimBaseIgnoresAutomatedWritesFromPreviousRuns()
+	{
+		using namespace lmms;
+
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QCOMPARE(model.trimBase(1), 50.f);
+		model.setValue(65.f, true);  // an automated write, as Song's apply pass makes
+		QCOMPARE(model.trimBase(2), 50.f);
+
+		model.setValue(70.f);  // a manual move between runs becomes the next base
+		QCOMPARE(model.trimBase(3), 70.f);
+
+		// A manual write of the very value an automated run left behind adopts
+		// it: the person, not the last run, now owns that value.
+		model.setValue(85.f, true);
+		model.setValue(85.f);
+		QCOMPARE(model.trimBase(4), 85.f);
+
+		// Kept for the run: a manual move inside run 4 does not re-base run 4.
+		model.setValue(90.f);
+		QCOMPARE(model.trimBase(4), 85.f);
+		QCOMPARE(model.trimBase(5), 90.f);
+
+		// Run 0 re-reads the manual base, and automated writes leave it alone.
+		model.setValue(40.f);
+		QCOMPARE(model.trimBase(0), 40.f);
+		model.setValue(55.f, true);
+		QCOMPARE(model.trimBase(0), 40.f);
+	}
+
+	//! new-p8-274 sibling: linked models share values, so they must share the
+	//! manual base too - including when the link adopts a shown value that an
+	//! automated run left in the source model.
+	void trimBaseAgreesAcrossLinkedModels()
+	{
+		using namespace lmms;
+
+		FloatModel source(10.f, 0.f, 100.f, 1.f);
+		FloatModel linked(0.f, 0.f, 100.f, 1.f);
+		source.setValue(30.f, true);  // shown value left by automation; manual base is still 10
+		linked.linkToModel(&source);  // adopts the shown 30 on both sides of the link
+		linked.setValue(55.f, true);  // automated write through the link
+		QCOMPARE(source.trimBase(11), 30.f);
+		QCOMPARE(linked.trimBase(11), 30.f);
+
+		linked.setValue(40.f);  // a manual write through the link moves both bases
+		QCOMPARE(source.trimBase(12), 40.f);
+		QCOMPARE(linked.trimBase(12), 40.f);
+
+		// The adoption above must reach the source's whole ring, not only the
+		// source model itself: when a third model links into an already-linked
+		// pair whose shown value came from automation, every member of the
+		// merged ring adopts that shown value as its manual base.
+		FloatModel first(10.f, 0.f, 100.f, 1.f);
+		FloatModel peer(0.f, 0.f, 100.f, 1.f);
+		FloatModel late(0.f, 0.f, 100.f, 1.f);
+		peer.linkToModel(&first);
+		first.setValue(30.f, true);  // automated leftover: shown 30, manuals still 10
+		late.linkToModel(&first);    // adopts the shown 30 on the whole ring
+		QCOMPARE(first.trimBase(13), 30.f);
+		QCOMPARE(peer.trimBase(13), 30.f);
+		QCOMPARE(late.trimBase(13), 30.f);
+	}
+
+	void trimBaseFitsLinkedModelOnUnchangedManualWrite()
+	{
+		using namespace lmms;
+		FloatModel wide(80.f, 0.f, 100.f, 1.f);
+		FloatModel narrow(0.f, 0.f, 50.f, 1.f);
+		narrow.linkToModel(&wide);
+		wide.setValue(80.f);
+		QCOMPARE(narrow.trimBase(1), 50.f);
+	}
+
+	//! new-p8-274 round 2: a manual write through a link fits the raw value
+	//! to EACH linked model's own range before it becomes that model's trim
+	//! base - copying the initiating model's fitted value verbatim would
+	//! put an out-of-range base (80) on a 0..50 peer. Covered for the
+	//! changed-value path in both directions, and for an unchanged manual
+	//! write arriving from the narrower side.
+	void trimBaseFitsLinkedPeersOnChangedAndUnchangedManualWrites()
+	{
+		using namespace lmms;
+
+		// Changed write, wide -> narrow: the narrow peer's base clamps to 50.
+		FloatModel wide(10.f, 0.f, 100.f, 1.f);
+		FloatModel narrow(0.f, 0.f, 50.f, 1.f);
+		narrow.linkToModel(&wide);
+		wide.setValue(30.f, true);
+		wide.setValue(80.f);
+		QCOMPARE(wide.trimBase(21), 80.f);
+		QCOMPARE(narrow.trimBase(21), 50.f);
+
+		// Changed write, narrow -> wide: both bases take the narrow value.
+		narrow.setValue(40.f);
+		QCOMPARE(wide.trimBase(22), 40.f);
+		QCOMPARE(narrow.trimBase(22), 40.f);
+
+		// Unchanged write, narrow -> wide: the narrow peer already shows its
+		// clamped 50 (from an automated 90), a manual write of 50 is
+		// unchanged for it, and the wide peer's base adopts fitted 50.
+		FloatModel wideB(40.f, 0.f, 100.f, 1.f);
+		FloatModel narrowB(0.f, 0.f, 50.f, 1.f);
+		narrowB.linkToModel(&wideB);
+		wideB.setValue(90.f, true);
+		narrowB.setValue(50.f);
+		QCOMPARE(wideB.trimBase(23), 50.f);
+		QCOMPARE(narrowB.trimBase(23), 50.f);
+	}
+
+	//! new-p8-274 round 2: link adoption fits the adopted shown value to
+	//! each ring member's own range, in both directions.
+	void trimBaseFitsLinkedPeersOnLinkAdoption()
+	{
+		using namespace lmms;
+
+		// Narrow linker adopts a wide source's automated leftover of 90:
+		// the narrow base clamps to 50, the wide source's base becomes 90.
+		FloatModel sourceWide(80.f, 0.f, 100.f, 1.f);
+		FloatModel linkerNarrow(0.f, 0.f, 50.f, 1.f);
+		sourceWide.setValue(90.f, true);
+		linkerNarrow.linkToModel(&sourceWide);
+		QCOMPARE(sourceWide.trimBase(31), 90.f);
+		QCOMPARE(linkerNarrow.trimBase(31), 50.f);
+
+		// Wide linker adopts a narrow source's automated leftover of 48:
+		// both bases become 48.
+		FloatModel sourceNarrow(45.f, 0.f, 50.f, 1.f);
+		FloatModel linkerWide(0.f, 0.f, 100.f, 1.f);
+		sourceNarrow.setValue(48.f, true);
+		linkerWide.linkToModel(&sourceNarrow);
+		QCOMPARE(sourceNarrow.trimBase(32), 48.f);
+		QCOMPARE(linkerWide.trimBase(32), 48.f);
+	}
+
 	//! Cluster 2647: valueBuffer() fills its period cache from the published
 	//! automation ramp without holding the legacy per-model mutex. The probe runs
 	//! immediately after that read and uses tryLock(0), so this check has no wait,

@@ -158,6 +158,7 @@ AutomatableModel::AutomatableModel(
 
 {
 	m_value = fittedValue( val );
+	storeManualBase( val );
 	m_oldValue = m_value;
 	m_renderValue = m_value;
 	m_publishedValuePair.store(packValuePair(m_value, m_value), std::memory_order_relaxed);
@@ -496,8 +497,20 @@ jo_id_t AutomatableModel::lastTouched()
 void AutomatableModel::setValue(const float value, const bool isAutomated, const bool journal)
 {
 	auto changeGuard = modelChangeGuard(this);
-	if (fittedValue(value) == m_value)
+	const float fitted = fittedValue(value);
+	if (fitted == m_value)
 	{
+		// A manual write of the value the model already shows still owns that
+		// value: if the model shows it only because a previous run's
+		// automation left it there, adopting it as the manual base is what
+		// stops the next relative run from re-applying its trim on top.
+		if (!isAutomated)
+		{
+			// The raw (unfitted) value goes to the ring helper, which fits
+			// it per model: this model's fitted value may be out of range
+			// for a linked peer with a narrower range.
+			storeManualBaseForRing(value);
+		}
 		// TODO check why we need this signal, is there a better solution?
 		if (!isAutomated) { emit dataUnchanged(); }
 		return;
@@ -518,20 +531,24 @@ void AutomatableModel::setValue(const float value, const bool isAutomated, const
 	}
 
 	// set value for this and the other linked models
-	setValueInternal(value);
+	setValueInternal(value, isAutomated);
 	for (auto model = m_nextLink; model != this; model = model->m_nextLink)
 	{
-		model->setValueInternal(value);
+		model->setValueInternal(value, isAutomated);
 	}
 }
 
 
 
 
-void AutomatableModel::setValueInternal(const float value)
+void AutomatableModel::setValueInternal(const float value, const bool isAutomated)
 {
 	const float oldValue = m_value;
 	m_value = fittedValue(value);
+	// Only a write that is not automation becomes the manual base a relative
+	// clip offsets (see trimBase()); an automated write changes the model's
+	// shown value without touching that base.
+	if (!isAutomated) { storeManualBase(value); }
 	publishValuePair(oldValue, m_value);
 	invalidateValueBufferCache();
 
@@ -706,6 +723,16 @@ void AutomatableModel::linkToModel(AutomatableModel* other)
 	AutomatableModel* otherEnd = other->getLastLinkedModel();
 	thisEnd->m_nextLink = other;
 	otherEnd->m_nextLink = this;
+	// This model just adopted the other's shown value as its own (the
+	// setValue() above), so the other's whole ring adopts it as its manual
+	// base too: linked models must not disagree about the base a relative
+	// clip offsets when the source's shown value came from an earlier
+	// automated run. The rings are merged by now, so the walk from @p other
+	// visits every model of the merged ring exactly once (this ring already
+	// holds the adopted value from the setValue() above; storing the same
+	// fitted value again per model keeps each model's base in its own range).
+	const float adoptedValue = other->publishedValue();
+	other->storeManualBaseForRing(adoptedValue);
 	invalidateLinkedValueBufferCaches();
 }
 
