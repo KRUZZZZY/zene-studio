@@ -804,7 +804,7 @@ void InstrumentTrack::processOutEventImpl(const MidiEvent& event, const TimePos&
 
 
 
-void InstrumentTrack::silenceAllNotes( bool removeIPH )
+std::size_t InstrumentTrack::silenceAllNotes( bool removeIPH )
 {
 	// cluster new-p9-189: the audio thread's note paths must not wait for this, so the
 	// running counts are atomic and the reset is a store per key.
@@ -818,6 +818,17 @@ void InstrumentTrack::silenceAllNotes( bool removeIPH )
 	}
 
 	Engine::audioEngine()->requestChangeInModel();
+	// cluster new-p11-39: count the top-level note handles this call is about
+	// to remove, before any of them is disposed. m_processHandles holds
+	// exactly those (NotePlayHandle.cpp pushes a handle there only when it
+	// has no parent; chord/arpeggio sub-notes live on their parent), and the
+	// model-change guard held here is the same one SessionTuning::
+	// retuneSoundingNotes() relies on before walking the list, so the render
+	// thread cannot insert or erase while the size is read. A handle still
+	// staged in the engine's new-handle list when this runs is removed by
+	// removePlayHandlesOfTypes() below without ever entering
+	// m_processHandles; it is not part of this count.
+	const std::size_t silencedNotes = static_cast<std::size_t>( m_processHandles.size() );
 	// invalidate all NotePlayHandles and PresetPreviewHandles linked to this track
 	m_processHandles.clear();
 
@@ -828,6 +839,7 @@ void InstrumentTrack::silenceAllNotes( bool removeIPH )
 	}
 	Engine::audioEngine()->removePlayHandlesOfTypes( this, flags );
 	Engine::audioEngine()->doneChangeInModel();
+	return silencedNotes;
 }
 
 

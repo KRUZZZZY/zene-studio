@@ -28,6 +28,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 #include <memory>
@@ -150,7 +151,13 @@ public:
 	}
 
 	// silence all running notes played by this track
-	void silenceAllNotes( bool removeIPH = false );
+	/*! Silences every sounding note of this track and returns how many
+	 *  top-level NotePlayHandles were actually removed (cluster new-p11-39):
+	 *  chord/arpeggio sub-notes belong to their parent and are not counted,
+	 *  and a removed PresetPreviewHandle is not a note. Counted under the
+	 *  model-change guard this function already holds, so the read cannot
+	 *  race the render thread's own edits of the handle list. */
+	std::size_t silenceAllNotes( bool removeIPH = false );
 
 	bool isSustainPedalPressed() const
 	{
