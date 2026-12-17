@@ -367,8 +367,16 @@ def check_refusals(client, transcript):
        "POSIX path sends" % MAX_REQUEST_LINE_BYTES)
 
 
-def check_startup_refusal(binary):
-    """Check 7: what a LAUNCHER sees for a path that is not a pipe name."""
+def check_startup_refusal(binary, socket_path):
+    """Check 7: what a LAUNCHER sees for a path that is not a pipe name.
+
+    The bare namespace `\\\\.\\pipe\\` (empty pipe-name component) is the
+    cluster-4083 case: it passed the prefix and length checks, listen()
+    returned success, and CreateNamedPipeW failed later on the accept
+    thread. It is a pipe-shaped path, so it is checked only on Windows;
+    on a POSIX host `./zene --control-socket \\\\.\\pipe\\` would be an
+    ordinary relative AF_UNIX path and is not this check's business.
+    """
     bad = Instance(binary, "not-a-pipe-name")
     try:
         bad.spawn()
@@ -386,6 +394,27 @@ def check_startup_refusal(binary):
            "line (exit %s)" % code)
     finally:
         bad.close()
+
+    if os.name != "nt":
+        return
+    empty = Instance(binary, "\\\\.\\pipe\\")
+    try:
+        empty.spawn()
+        exited, code = empty.wait_for_exit(EXIT_BOUND)
+        if not exited:
+            raise Failure("an empty pipe name (\\\\.\\pipe\\) did not make the instance "
+                          "exit; the instance instead reported listening and kept "
+                          "running; log:\n%s" % empty.log()[-2000:])
+        if code == 0:
+            raise Failure("an empty pipe name (\\\\.\\pipe\\) exited 0")
+        stderr = empty.log()
+        if '"kind":"invalid_args"' not in stderr.replace(" ", ""):
+            raise Failure("the empty pipe-name refusal is not the protocol's typed line "
+                          "(\\\"kind\\\":\\\"invalid_args\\\"); output:\n%s" % stderr[-2000:])
+        ok("an empty pipe name (\\\\.\\pipe\\) is refused at start-up with the typed "
+           "line (exit %s)" % code)
+    finally:
+        empty.close()
 
 
 def check_project_events(socket_path, editor):
@@ -448,7 +477,7 @@ def run(binary, socket_path, problems):
 
         check_project_events(socket_path, survivor)
 
-        check_startup_refusal(binary)
+        check_startup_refusal(binary, socket_path)
 
         reply = survivor.call("control.quit", request_id=900)
         if reply.get("ok") is not True:

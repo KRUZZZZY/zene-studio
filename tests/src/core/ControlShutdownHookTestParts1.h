@@ -211,6 +211,49 @@ void ControlShutdownHookTest::aTrickledIncompleteNamedPipeRequestDoesNotExtendTh
 		"trickling an incomplete request kept the named-pipe client alive past its deadline");
 }
 #endif
+void ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() {
+	// The behavioural half, on every platform: the shape rules are pure Qt
+	// (include/ControlPipePath.h) and listenWin32() calls this very function
+	// on Windows, so the empty-name refusal is executed here, not scanned
+	// for. An empty component, a too-short path, or a bare-namespace-shaped
+	// name with a different case must all be refused; a one-character name
+	// and a longest-legal name must pass; one past the bound must refuse.
+	const QString bareNamespace = QStringLiteral("\\\\.\\pipe\\");
+	QVERIFY2(!control::pipePathShapeError(bareNamespace).isEmpty(),
+		"the bare namespace (empty pipe name) was accepted");
+	QVERIFY2(!control::pipePathShapeError(QStringLiteral("\\\\.\\PIPE\\")).isEmpty(),
+		"the bare namespace in another case was accepted");
+	QVERIFY2(!control::pipePathShapeError(QString()).isEmpty(),
+		"an empty path was accepted");
+	QVERIFY(control::pipePathShapeError(QStringLiteral("\\\\.\\pipe\\x")).isEmpty());
+	QVERIFY(control::pipePathShapeError(
+		bareNamespace + QString(256 - bareNamespace.size(), QLatin1Char('x'))).isEmpty());
+	QVERIFY2(!control::pipePathShapeError(
+		bareNamespace + QString(257 - bareNamespace.size(), QLatin1Char('x'))).isEmpty(),
+		"a name past the 256-character bound was accepted");
+
+#if defined(Q_OS_WIN)
+	// The end-to-end half, Windows only: the refusal reaches listen() as the
+	// typed InvalidArgs kind, leaves no listener and no hook behind, and a
+	// valid name on the same server still listens afterwards.
+	ControlRegistry* registry = ControlRegistry::instance();
+	ControlServer server(registry);
+	QString error;
+	QVERIFY2(!server.listen(bareNamespace, &error),
+		"listen() accepted the bare namespace with an empty pipe name");
+	QCOMPARE(server.lastErrorKind(), ControlErrorKind::InvalidArgs);
+	QVERIFY2(!server.isListening(), "the empty pipe name left the server listening");
+	QCOMPARE(registry->shutdownHookCount(), 0);
+	const QString pipeName = QStringLiteral("\\\\.\\pipe\\zene-empty-name-%1-%2")
+		.arg(static_cast<qulonglong>(GetCurrentProcessId()))
+		.arg(static_cast<qulonglong>(GetTickCount64()));
+	QVERIFY2(server.listen(pipeName, &error), qPrintable(error));
+	QVERIFY2(server.isListening(), "listen() refused a valid pipe name after the refusal");
+	QCOMPARE(registry->shutdownHookCount(), 1);
+	server.close();
+	QCOMPARE(registry->shutdownHookCount(), 0);
+#endif
+}
 void ControlShutdownHookTest::aHookSurvivesTheRegistryInstanceItWasRegisteredOn() {
 	ControlRegistry* registry = ControlRegistry::instance();
 	int ran = 0;
