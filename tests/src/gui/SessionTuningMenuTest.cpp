@@ -51,6 +51,7 @@
 
 #include <QAction>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
@@ -158,6 +159,38 @@ void dismiss(QMessageBox* box)
 	if (box == nullptr) { return; }
 	box->close();
 	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+//! new-p17-169: forces the test build's MTS-ESP presence probe (the LMMS_TESTING env override in
+//! SessionTuning::mtsEspLibraryPresent) to "present" for its scope, so the master entry is offered on a
+//! box with no libMTS.so; the previous environment comes back on destruction, early returns included.
+struct ForcedMtsEspPresence
+{
+	ForcedMtsEspPresence()
+		: m_hadValue(qEnvironmentVariableIsSet("ZENE_TEST_MTS_ESP_PRESENT"))
+		, m_value(qgetenv("ZENE_TEST_MTS_ESP_PRESENT"))
+	{
+		qputenv("ZENE_TEST_MTS_ESP_PRESENT", "1");
+	}
+	~ForcedMtsEspPresence()
+	{
+		if (m_hadValue) { qputenv("ZENE_TEST_MTS_ESP_PRESENT", m_value); }
+		else { qunsetenv("ZENE_TEST_MTS_ESP_PRESENT"); }
+	}
+	ForcedMtsEspPresence(const ForcedMtsEspPresence&) = delete;
+	ForcedMtsEspPresence& operator=(const ForcedMtsEspPresence&) = delete;
+	bool m_hadValue;
+	QByteArray m_value;
+};
+
+//! A session table with one unmapped key (60 = 0 Hz): MTS-ESP's master table wants 128 live frequencies,
+//! so it cannot be published. True when the registry took it.
+bool installHoledTable()
+{
+	QJsonArray frequencies;
+	for (int key = 0; key < 128; ++key) { frequencies.append(key == 60 ? 0.0 : 440.0); }
+	return ControlRegistry::instance()->invoke(QStringLiteral("mts.set_tuning"),
+		{{QStringLiteral("frequencies"), frequencies}, {QStringLiteral("source"), QStringLiteral("holed fixture")}}).ok;
 }
 
 } // namespace
@@ -427,6 +460,38 @@ private slots:
 		dismiss(box);
 	}
 
+	//! new-p17-169: arming the master over a table with unmapped keys is refused with the registry's
+	//! reason (it names the unmapped keys); the way-forward line under it must not blame a missing
+	//! library, which is installed here (presence forced), but offer both causes. Driven through the
+	//! menu's own entry; writes the PNG when SESSION_TUNING_MASTER_SHOT names a path.
+	void aRefusedMasterOverUnmappedKeysSaysAReasonNeutralWayForward()
+	{
+		QMenu* menu = sessionTuningMenu();
+		QVERIFY2(menu != nullptr, "no Edit > Session Tuning menu in this build");
+		const ForcedMtsEspPresence present;
+		QVERIFY(installHoledTable());
+		QAction* master = entryFor(menu, QStringLiteral("mts.master_set"));
+		QVERIFY2(master != nullptr, "no Publish as MTS-ESP Master entry");
+		emit menu->aboutToShow(); // opening the submenu re-reads the library state
+		QVERIFY2(master->isEnabled(), "the master entry is not offered with the library present");
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("mts.master_set"), {{QStringLiteral("enabled"), true}});
+		QVERIFY2(!refused.ok && refused.errorMessage.contains(QStringLiteral("unmapped")), qPrintable(refused.errorMessage));
+
+		master->trigger();
+		QMessageBox* box = refusalBox(getGUI()->mainWindow(), refused.errorMessage);
+		QVERIFY2(box != nullptr, "the refused master raised no warning box");
+		const QString forward = box->informativeText();
+		QVERIFY2(forward.contains(QStringLiteral("unmapped keys")), qPrintable(forward));
+		QVERIFY2(forward.contains(QStringLiteral("12-TET")), qPrintable(forward));
+		QVERIFY2(forward.contains(QStringLiteral("MTS-ESP library")), qPrintable(forward));
+		QVERIFY2(!master->isChecked() && !tuning().value(QStringLiteral("mts_master")).toBool(),
+			"a refused arm left the master claiming publication");
+		QVERIFY2(captureNotice(box, "SESSION_TUNING_MASTER_SHOT"), "the refusal box could not be rendered");
+		dismiss(box);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("mts.reset"), QJsonObject{}).ok);
+	}
+
 private:
 	//! A load of a file that is not a .scl, named @a name and driven through the menu: true when a box
 	//! carrying the registry's own reason for that file is up.
@@ -449,9 +514,9 @@ private:
 
 	//! Save @a box as the PNG SESSION_TUNING_NOTICE_SHOT names - the rendering a review reads - and hold it
 	//! to a painted image of the box's own size. No variable named, nothing to write: true, nothing done.
-	bool captureNotice(QMessageBox* box)
+	bool captureNotice(QMessageBox* box, const char* variable = "SESSION_TUNING_NOTICE_SHOT")
 	{
-		const QString path = QString::fromLocal8Bit(qgetenv("SESSION_TUNING_NOTICE_SHOT"));
+		const QString path = QString::fromLocal8Bit(qgetenv(variable));
 		if (path.isEmpty()) { return true; }
 		const QPixmap image = box->grab();
 		return !image.isNull() && image.width() == box->width() && image.save(path, "PNG");

@@ -7,7 +7,8 @@
  * recorded snapshot with a STATED CAP - which is exactly what each mutating
  * handler records into __transaction before it flips a buffer: 128 finite
  * frequencies + the active flag + a source of <= 256 characters, inverted by
- * mts.set_tuning replaying that state), one true_inverse row (mts.master_set's
+ * control.undo (empty args) replaying that state plus the Scale/Keymap
+ * metadata and the master flag), one true_inverse row (mts.master_set's
  * flag pair, an action checkpoint the way clock's is), and the not_mutating
  * read. The table itself is include/SessionTuning.h /
  * src/core/SessionTuning.cpp; the group is src/core/ControlCommandsMts.cpp.
@@ -68,8 +69,9 @@ using RC = ReversibilityClass;
 #define MTS_MECHANISM() \
 	"control.undo runs the recorded engine step (control::addUndoStep) that " \
 		"replays that state through SessionTuning's one-buffer flip - which " \
-		"retunes the sounding notes - while the transaction names " \
-		"mts.set_tuning with the same args as the inverse command, and " \
+		"retunes the sounding notes, and also restores the master flag and " \
+		"build metadata - while the transaction names control.undo (empty " \
+		"args) as the inverse command, and " \
 		"mts.get_state reads the table back"
 
 const ReversibilityRow kMtsRows[] = {
