@@ -348,11 +348,17 @@ QWidget* InspectorPanel::trackSection(Track* track)
 	m_name = new QLineEdit(track->name(), section);
 	m_name->setObjectName(QStringLiteral("inspectorName"));
 	m_name->setAccessibleName(tr("Track name"));
-	connect(m_name, &QLineEdit::editingFinished, this, [this, id = control::trackIdOf(track)] {
-		if (m_name == nullptr || m_track.isNull() || m_name->text() == m_track->name()) { return; }
-		if (!invoke(m_name, QStringLiteral("track.rename"), {{QStringLiteral("track"), id}, {QStringLiteral("name"), m_name->text()}}).ok)
+	// Resolve the track the field was made for (by its captured id), not the panel's current
+	// selection: a selection change reassigns m_track/m_name before this field's focus-loss
+	// editingFinished arrives, and comparing against the new track would drop the old edit.
+	connect(m_name, &QLineEdit::editingFinished, m_name, [field = QPointer<QLineEdit>(m_name), id = control::trackIdOf(track)] {
+		if (field.isNull()) { return; }
+		ControlResult error;
+		const Track* now = control::resolveTrack(id, &error);
+		if (now == nullptr || field->text() == now->name()) { return; }
+		if (!invoke(field.data(), QStringLiteral("track.rename"), {{QStringLiteral("track"), id}, {QStringLiteral("name"), field->text()}}).ok)
 		{
-			m_name->setText(m_track->name());  // refused: the field shows the name the track kept
+			field->setText(now->name());  // refused: the field shows the name its track kept
 		}
 	});
 	nameRow->addWidget(m_name, 1);
