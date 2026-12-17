@@ -85,7 +85,10 @@ void recordGroovePoolRestore(const QString& before);
  *  is a named command the surface really implements (\a inverseOp with
  *  \a inverseArgs), so a reader can re-issue it by hand, and "applies" is
  *  "journal" because the action checkpoint on the engine's own undo stack is
- *  what control.undo unwinds.
+ *  what control.undo unwinds. The one exception is groove.remove, whose
+ *  inverse is control.undo itself: no single command re-inserts a groove at
+ *  its own index (groove.set appends), so the checkpoint is the exact way
+ *  back and the record says so.
  */
 QJsonObject groovePoolInverse(const QString& before, const QString& inverseOp,
 	const QJsonObject& inverseArgs);
