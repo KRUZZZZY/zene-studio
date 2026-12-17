@@ -12,7 +12,9 @@
  * instances on one box are the release's stated use case, so they BOTH bind the
  * group port with SO_REUSEADDR and the kernel loops each send back to all of
  * them (IP_MULTICAST_LOOP). The same code reaches a LAN with no change: the
- * membership is joined on every interface (INADDR_ANY) and the group send
+ * membership is joined on every up IPv4 interface (one IP_ADD_MEMBERSHIP per
+ * interface address: INADDR_ANY alone joins only the kernel-chosen interface)
+ * and the group send
  * leaves by the system's default multicast interface.
  *
  * A platform without the POSIX datagram API gets the stub below, which reports
@@ -65,6 +67,8 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -196,6 +200,82 @@ public:
 	void setReceiver(Receiver receiver) override { m_receiver = std::move(receiver); }
 
 private:
+	/*! Join the group on the interface address \a ifaceAddress. */
+	static bool joinOnInterface(int fd, in_addr ifaceAddress)
+	{
+		ip_mreq membership{};
+		membership.imr_multiaddr.s_addr = ::inet_addr(link::DefaultGroup);
+		membership.imr_interface = ifaceAddress;
+		return ::setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership,
+			sizeof(membership)) == 0;
+	}
+
+	/*! Join the group on every up IPv4 interface address, except loopback
+	 *  (the kernel refuses loopback and loopback delivery does not need a
+	 *  membership) and the multicast address itself. A duplicate address on
+	 *  another interface is joined once. Returns the number of interfaces
+	 *  joined, or -1 when the interface list could not be read at all.
+	 *  INADDR_ANY would join only the one interface the kernel picks for the
+	 *  route to the group, so a peer reachable only through a secondary
+	 *  interface would never be heard (new-p10-213). */
+	static int joinEveryInterface(int fd)
+	{
+		ifaddrs* addresses = nullptr;
+		if (::getifaddrs(&addresses) != 0)
+		{
+			return -1;
+		}
+		int joined = 0;
+		for (const ifaddrs* entry = addresses; entry != nullptr; entry = entry->ifa_next)
+		{
+			if (joinableAddress(entry, addresses) && joinOnInterface(fd, ipv4Of(entry)))
+			{
+				++joined;
+			}
+		}
+		::freeifaddrs(addresses);
+		return joined;
+	}
+
+	//! The IPv4 address of \a entry (its caller has checked the family).
+	static in_addr ipv4Of(const ifaddrs* entry)
+	{
+		return reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr;
+	}
+
+	/*! True when \a entry is an up IPv4 interface the group should be joined
+	 *  on: not loopback, not the group address itself, and not an address an
+	 *  earlier entry already joined. */
+	static bool joinableAddress(const ifaddrs* entry, const ifaddrs* all)
+	{
+		if (entry->ifa_addr == nullptr || (entry->ifa_flags & IFF_UP) == 0
+			|| entry->ifa_addr->sa_family != AF_INET)
+		{
+			return false;
+		}
+		const in_addr address = ipv4Of(entry);
+		if (address.s_addr == htonl(INADDR_LOOPBACK)
+			|| address.s_addr == ::inet_addr(link::DefaultGroup))
+		{
+			return false;
+		}
+		return !seenBefore(entry, all, address);
+	}
+
+	//! True when an entry before \a entry already carries \a address. */
+	static bool seenBefore(const ifaddrs* entry, const ifaddrs* all, in_addr address)
+	{
+		for (const ifaddrs* seen = all; seen != entry; seen = seen->ifa_next)
+		{
+			if (seen->ifa_addr != nullptr && seen->ifa_addr->sa_family == AF_INET
+				&& ipv4Of(seen).s_addr == address.s_addr)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/*! Bind the group port and join the group on \a fd. \a why receives the
 	 *  failing step's reason when it is not null. ONE definition: the real
 	 *  socket and the probe socket below must be configured identically, or the
@@ -237,20 +317,24 @@ private:
 			}
 			return false;
 		}
-		ip_mreq membership{};
-		membership.imr_multiaddr.s_addr = ::inet_addr(link::DefaultGroup);
-		// INADDR_ANY: join on every interface, so the same build works for two
-		// instances on one box and for peers on a LAN.
-		membership.imr_interface.s_addr = htonl(INADDR_ANY);
-		if (::setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership,
-				sizeof(membership)) != 0)
+		// Join the group on EVERY up interface, so the same build works for
+		// two instances on one box and for peers on a LAN. INADDR_ANY would
+		// join only the kernel-chosen interface; a peer reachable only through
+		// a secondary interface would then never be heard. When no per-
+		// interface join succeeds, fall back to the one INADDR_ANY join so a
+		// host with a single usable interface behaves exactly as before.
+		if (joinEveryInterface(fd) <= 0)
 		{
-			if (why != nullptr)
+			const in_addr any{htonl(INADDR_ANY)};
+			if (!joinOnInterface(fd, any))
 			{
-				*why = socketFailure(QStringLiteral("IP_ADD_MEMBERSHIP(%1)")
-					.arg(QString::fromLatin1(link::DefaultGroup)));
+				if (why != nullptr)
+				{
+					*why = socketFailure(QStringLiteral("IP_ADD_MEMBERSHIP(%1)")
+						.arg(QString::fromLatin1(link::DefaultGroup)));
+				}
+				return false;
 			}
-			return false;
 		}
 		return true;
 	}

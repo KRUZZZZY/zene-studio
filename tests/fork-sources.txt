@@ -4791,3 +4791,6 @@ docs/qwen-fixes-2026-10/cluster-new-p17-219-port.md
 docs/qwen-fixes-2026-10/cluster-new-p10-293-port.md
 # cluster new-p17-107 (2026-10): ALREADY-FIXED report - paintAlong already walks grid boundaries; one-tick far-zoom probe in NoteEditorTest.
 docs/qwen-fixes-2026-10/cluster-new-p17-107.md
+# cluster new-p10-213: the zene-link-style transport joins the session group on every up interface; its regression test and namespace fixture (fork-NEW).
+tests/src/core/LinkUdpTransportInterfacesTest.cpp
+tests/link-transport-interfaces-environments.sh

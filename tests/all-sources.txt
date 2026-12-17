@@ -3200,6 +3200,7 @@ tests/src/core/LinkRealtimeProbe.h
 tests/src/core/LinkRevisionRangeTest.cpp
 tests/src/core/LinkTransportEdgeTest.cpp
 tests/src/core/LinkTransportProbeTestSupport.h
+tests/src/core/LinkUdpTransportInterfacesTest.cpp
 tests/src/core/LinkedClipEditsTest.cpp
 tests/src/core/LinkedClipGroupEditsTest.cpp
 tests/src/core/LinkedModelGroupsTest.cpp
