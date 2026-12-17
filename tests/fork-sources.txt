@@ -4794,3 +4794,5 @@ docs/qwen-fixes-2026-10/cluster-new-p17-107.md
 # cluster new-p10-213: the zene-link-style transport joins the session group on every up interface; its regression test and namespace fixture (fork-NEW).
 tests/src/core/LinkUdpTransportInterfacesTest.cpp
 tests/link-transport-interfaces-environments.sh
+# cluster new-p15-208 (2026-12): the SideBar close callback must not dereference a destroyed toolbar button (fork-NEW regression).
+tests/src/gui/SideBarCloseLifetimeTest.cpp
