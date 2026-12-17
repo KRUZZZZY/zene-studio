@@ -356,7 +356,8 @@ QJsonObject rateSetInverse(int index, const ModulatorSource& previous)
 		{QStringLiteral("active"), previous.active},
 		{QStringLiteral("attack"), static_cast<double>(previous.attack)}};
 	QJsonArray steps;
-	for (int i = 0; i < previous.stepCount; ++i) { steps.append(static_cast<double>(previous.steps[static_cast<std::size_t>(i)])); }
+	const int count = std::clamp(previous.stepCount, 0, ModulatorSource::MaxSteps);
+	for (int i = 0; i < count; ++i) { steps.append(static_cast<double>(previous.steps[static_cast<std::size_t>(i)])); }
 	if (!steps.isEmpty()) { args.insert(QStringLiteral("steps"), steps); }  // an empty list is no valid 'steps'
 	return args;
 }
