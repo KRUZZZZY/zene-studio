@@ -329,6 +329,7 @@ ControlResult clearClips(const QJsonObject&)
 ControlResult soloMode(const QJsonObject& args)
 {
 	const bool was = mixerstrip::additiveSolo();
+	bool switched = false;
 	if (args.contains(QStringLiteral("mode")))
 	{
 		const bool additive = args.value(QStringLiteral("mode")).toString() == QLatin1String("additive");
@@ -336,9 +337,21 @@ ControlResult soloMode(const QJsonObject& args)
 		{
 			addUndoStep([was]() { mixerstrip::setAdditiveSolo(was); }, [additive]() { mixerstrip::setAdditiveSolo(additive); });
 			mixerstrip::setAdditiveSolo(additive);
+			switched = true;
 		}
 	}
-	return ControlResult::success({{QStringLiteral("mode"), mixerstrip::additiveSolo() ? QStringLiteral("additive") : QStringLiteral("exclusive")}});
+	QJsonObject result{{QStringLiteral("mode"), mixerstrip::additiveSolo() ? QStringLiteral("additive") : QStringLiteral("exclusive")}};
+	// Cluster 5715: a switch is the undoable mutation, so it carries the transaction payload
+	// (the previous mode and the control.undo inverse) its siblings already return; a report
+	//! and a same-mode call change nothing and carry none.
+	if (switched)
+	{
+		result.insert(QStringLiteral("__transaction"), transactionPayload(
+			{{QStringLiteral("mode"), was ? QStringLiteral("additive") : QStringLiteral("exclusive")}},
+			QStringLiteral("control.undo"), {}, true,
+			QStringLiteral("action checkpoint: the recorded undo step writes the previous solo mode back")));
+	}
+	return ControlResult::success(result);
 }
 
 void add(ControlRegistry& registry, const char* verb, const QString& description, const QJsonObject& args,

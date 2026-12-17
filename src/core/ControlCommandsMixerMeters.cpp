@@ -28,6 +28,7 @@
 #include <QJsonArray>
 
 #include "ControlCommandDef.h"
+#include "ControlEdit.h"
 #include "ControlRoom.h"
 #include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
@@ -147,6 +148,28 @@ ControlResult setCrossfaderPosition(const QJsonObject& args, float before)
 	return ControlResult::success();
 }
 
+//! MX-172 / cluster 5715: the transaction a mutating crossfader call returns, so a caller can
+//! read its before-state and reversibility from control.transactions. A call that changed the
+//! position and/or the channel's side carries it; a report-only or same-value call does not,
+//! exactly as the snapshot and strip families already behave.
+void addCrossfaderTransaction(const QJsonObject& args, MixerChannel* channel, float before,
+	const QString& sideBefore, bool sided, QJsonObject* result)
+{
+	const bool movedPosition = args.contains(QStringLiteral("position"))
+		&& MixerOptions::instance().crossfader() != before;
+	const bool movedSide = sided && result->value(QStringLiteral("side")).toString() != sideBefore;
+	if (!movedPosition && !movedSide) { return; }
+	QJsonObject beforeState{{QStringLiteral("position"), static_cast<double>(before)}};
+	if (channel != nullptr)
+	{
+		beforeState.insert(QStringLiteral("channel"), channelIdOf(channel));
+		beforeState.insert(QStringLiteral("side"), sideBefore);
+	}
+	result->insert(QStringLiteral("__transaction"), transactionPayload(beforeState, QStringLiteral("control.undo"), {}, true,
+		movedSide ? QStringLiteral("action checkpoint: the recorded undo step puts the previous crossfader position and side back")
+			: QStringLiteral("action checkpoint: the recorded undo step puts the previous crossfader position back")));
+}
+
 //! MX-172: the crossfader's position, and which side a channel is on. One undo step.
 ControlResult crossfader(const QJsonObject& args)
 {
@@ -159,6 +182,8 @@ ControlResult crossfader(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'side' puts a 'channel' on a side: name the channel"));
 	}
+	const QString sideBefore = channel == nullptr ? QString()
+		: crossfadeSides().value(channel->m_crossfadeSideModel.value());
 	const ControlResult moved = setCrossfaderPosition(args, before);
 	if (!moved.ok) { return moved; }
 	if (sided)
@@ -170,6 +195,7 @@ ControlResult crossfader(const QJsonObject& args)
 	if (sided || args.contains(QStringLiteral("position"))) { Engine::getSong()->setModified(); }
 	QJsonObject result{{QStringLiteral("position"), static_cast<double>(MixerOptions::instance().crossfader())}};
 	if (channel != nullptr) { result.insert(QStringLiteral("side"), crossfadeSides().value(channel->m_crossfadeSideModel.value())); }
+	addCrossfaderTransaction(args, channel, before, sideBefore, sided, &result);
 	return ControlResult::success(result);
 }
 
