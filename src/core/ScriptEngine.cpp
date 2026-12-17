@@ -499,12 +499,18 @@ void applyRemoveNote(const ScriptCommand& command)
 	{
 		return;
 	}
-	const NoteVector& notes = clip->notes();
-	if (command.i0 < 0 || command.i0 >= static_cast<int>(notes.size()))
+	// i0 is the note's stable id, captured when the caller queued the removal
+	// (see ScriptBindings.cpp LuaPatternClip::removeNote). An index would name
+	// whatever note sits at that slot when the queue drains, by which time an
+	// earlier queued removal may already have shifted the list.
+	for (Note* note : clip->notes())
 	{
-		return;
+		if (note->id() == command.i0)
+		{
+			clip->removeNote(note);
+			return;
+		}
 	}
-	clip->removeNote(notes[command.i0]);
 }
 
 void ScriptEngine::applyCommand(const ScriptCommand& command)
