@@ -3606,6 +3606,7 @@ tests/src/gui/MixerWindowsTest.cpp
 tests/src/gui/MixerRoutingMatrixRefreshTest.cpp
 tests/src/gui/SurroundPannerTest.cpp
 tests/src/gui/EffectDeviceMenuTest.cpp
+tests/src/gui/EffectDeviceMenuToggleTest.cpp
 tests/src/gui/EffectEditorTeardownTest.cpp
 tests/src/gui/EffectPickerOrganiserTest.cpp
 tests/src/gui/PluginNativeEditorTest.cpp
