@@ -117,6 +117,15 @@ public:
 	/// was. Empty when every render wrote its file.
 	QString renderError() const { return m_renderError; }
 
+	/*! Renders performed by THIS manager: each finished renderer's own
+	 *  ProjectRenderer::runCount(), captured in renderNextTrack() before the
+	 *  renderer is destroyed, accumulated across the whole queue (so a stem
+	 *  or per-track export counts every queued render, not the last one).
+	 *  A renderer that was never ready contributes 0 - its run() never ran.
+	 *  Unrelated renders started elsewhere in the process are not counted;
+	 *  the process-wide ProjectRenderer::renderCount() still counts those. */
+	int renderCount() const { return m_renderCount; }
+
 signals:
 	void progressChanged( int );
 	void finished();
@@ -152,6 +161,9 @@ private:
 	bool m_writeFailed = false;
 	//! Why this export failed, in words; the first failure's reason wins.
 	QString m_renderError;
+	//! Renders this manager's renderers started (their captured runCount()s,
+	//! summed in renderNextTrack()); see renderCount().
+	int m_renderCount = 0;
 
 	// Guarded pointers: a track can be deleted (or removed by undo) while an
 	// earlier one renders, and the queue outlives each render. A deleted track
