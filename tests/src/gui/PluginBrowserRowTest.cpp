@@ -35,10 +35,17 @@
 
 #include <QtTest>
 
+#include <functional>
+
+#include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QJsonObject>
+#include <QMenu>
+#include <QLineEdit>
 #include <QMouseEvent>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -51,7 +58,9 @@
 #include "Instrument.h"
 #include "InstrumentTrack.h"
 #include "MainWindow.h"
+#include "MenuTestSupport.h"
 #include "PluginBrowser.h"
+#include "PluginOrganiser.h"
 #include "Song.h"
 #include "SongEditor.h"
 #include "Track.h"
@@ -136,7 +145,52 @@ InstrumentTrack* theInstrumentTrack()
 	return found;
 }
 
-//! A point in the row's own coordinates: the middle of the row, where a press lands.
+//! The display name of \a item's row widget (for example "TripleOscillator"), or empty when
+//! the item has no plugin row (a root).
+QString nameOfItem(QTreeWidgetItem* item)
+{
+	QTreeWidget* tree = browserTree();
+	if (tree == nullptr || item == nullptr) { return {}; }
+	auto* row = qobject_cast<PluginDescWidget*>(tree->itemWidget(item, 0));
+	return row != nullptr ? row->name() : QString();
+}
+
+//! Every tree item whose row widget is \a displayName's instrument, in tree order.
+QList<QTreeWidgetItem*> browserItems(const QString& displayName)
+{
+	QList<QTreeWidgetItem*> out;
+	QTreeWidget* tree = browserTree();
+	if (tree == nullptr) { return out; }
+	for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it)
+	{
+		auto* row = qobject_cast<PluginDescWidget*>(tree->itemWidget(*it, 0));
+		if (row != nullptr && row->name() == displayName) { out.push_back(*it); }
+	}
+	return out;
+}
+
+//! The item whose row is \a displayName and whose parent root text is \a rootText, or null.
+QTreeWidgetItem* browserItemUnder(const QString& displayName, const QString& rootText)
+{
+	for (QTreeWidgetItem* item : browserItems(displayName))
+	{
+		QTreeWidgetItem* root = item->parent();
+		if (root != nullptr && root->text(0) == rootText) { return item; }
+	}
+	return nullptr;
+}
+
+//! Process the queued rebuild (QTimer::singleShot(0)) the organiser change schedules.
+void settleRebuild()
+{
+	for (int pass = 0; pass < 4; ++pass)
+	{
+		QCoreApplication::sendPostedEvents();
+		QCoreApplication::processEvents();
+	}
+}
+
+//! Point in the row's own coordinates: the middle of the row, where a press lands.
 QPointF middleOf(const QWidget& row) { return QPointF(row.width() / 2.0, row.height() / 2.0); }
 
 void sendMouse(QWidget* row, QEvent::Type type, Qt::MouseButton button, Qt::MouseButtons buttons)
@@ -170,6 +224,44 @@ void doubleClick(QWidget* row)
 void waitForTheLoaders(QWidget* row)
 {
 	for (InstrumentLoaderThread* loader : row->findChildren<InstrumentLoaderThread*>()) { loader->wait(); }
+}
+
+//! Right-clicks \a row the way a person does and triggers \a entry on the menu the row's own
+/// contextMenuEvent opens (PluginDescWidget::contextMenuEvent, src/gui/PluginBrowser.cpp:557).
+/// The menu runs modally inside exec(), so the pick is polled for on a timer and the menu is
+/// closed after the trigger, exactly as the other context-menu drives in this suite do.
+struct MenuPick
+{
+	QString entry;
+	bool offered = false;
+	bool done = false;
+};
+
+void pollForRowMenu(const std::shared_ptr<MenuPick>& pick, int triesLeft)
+{
+	QTimer::singleShot(10, [pick, triesLeft] {
+		if (pick->done) { return; }
+		auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		if (menu == nullptr)
+		{
+			if (triesLeft > 0) { pollForRowMenu(pick, triesLeft - 1); }
+			return;
+		}
+		if (QAction* action = lmms::test::menuAction(menu, {pick->entry})) { pick->offered = true; action->trigger(); }
+		menu->close();
+	});
+}
+
+bool pickFromRowMenu(QWidget* row, const QString& entry)
+{
+	auto pick = std::make_shared<MenuPick>();
+	pick->entry = entry;
+	pollForRowMenu(pick, 300);
+	const QPoint at(row->width() / 2, row->height() / 2);
+	QContextMenuEvent event(QContextMenuEvent::Mouse, at, row->mapToGlobal(at));
+	QCoreApplication::sendEvent(row, &event);
+	pick->done = true;
+	return pick->offered;
 }
 
 //! Let the window act on what the drive changed: the new track's view is added, laid out and painted.
@@ -208,14 +300,82 @@ private slots:
 
 	void cleanupTestCase()
 	{
+		pluginorganiser::setEntry(organiserKey(), pluginorganiser::Entry());
 		ControlRegistry::setReady(false);
 		Engine::destroy();
 	}
 
 	void init()
 	{
+		pluginorganiser::setEntry(organiserKey(), pluginorganiser::Entry());
+		settleRebuild();
 		Engine::getSong()->clearProject();
 		settle();
+	}
+
+	//! The organiser key of the test instrument (module name, no sub-plugin attributes for a builtin).
+	static QString organiserKey()
+	{
+		return pluginorganiser::keyOf(InstrumentModule, {});
+	}
+
+	//! The browser search field (for the filter case): the PluginBrowser's field. The panel
+	//! reparents each source's field into its search slot (BrowserPanel::takeSearchField), so it
+	//! is no longer a child of the browser; it is the slot page that lines up with the browser's
+	//! page in the panel's stack. Several sources name a field "browserSearch", so the main
+	//! window's first match is not necessarily this browser's.
+	QLineEdit* browserSearch()
+	{
+		PluginBrowser* browser = theBrowser();
+		if (browser == nullptr) { return nullptr; }
+		QWidget* top = browser;
+		while (top->parentWidget() != nullptr) { top = top->parentWidget(); }
+		QStackedWidget* slot = top->findChild<QStackedWidget*>(QStringLiteral("browserSearchSlot"));
+		if (slot == nullptr) { return nullptr; }
+		QStackedWidget* stack = nullptr;
+		for (QStackedWidget* candidate : top->findChildren<QStackedWidget*>())
+		{
+			if (candidate != slot && candidate->indexOf(browser) >= 0) { stack = candidate; break; }
+		}
+		if (stack == nullptr) { return nullptr; }
+		const int index = stack->indexOf(browser);
+		if (index < 0 || index >= slot->count()) { return nullptr; }
+		return qobject_cast<QLineEdit*>(slot->widget(index));
+	}
+
+	//! The plugin.organise command on \a key (the same command the row context menu runs).
+	ControlResult organise(const pluginorganiser::Entry& value)
+	{
+		return run(QStringLiteral("plugin.organise"),
+			{{QStringLiteral("key"), organiserKey()},
+			 {QStringLiteral("favourite"), value.favourite},
+			 {QStringLiteral("hidden"), value.hidden},
+			 {QStringLiteral("folder"), value.folder}});
+	}
+
+	//! Type into the search field as a user does (the browser filters on textEdited, which
+	//! QLineEdit::setText does not emit).
+	void typeSearch(const QString& text)
+	{
+		QLineEdit* search = browserSearch();
+		if (search == nullptr) { QTest::qFail("the browser panel has no search field", __FILE__, __LINE__); return; }
+		if (!search->text().isEmpty()) { search->clear(); }
+		search->setFocus();
+		search->selectAll();
+		QTest::keyClicks(search, text);
+		QVERIFY2(search->text() == text, "the search field did not take the typed filter");
+	}
+
+	//! Clear everything the search field holds, so items filtered out become visible again.
+	void clearSearch()
+	{
+		if (QLineEdit* search = browserSearch())
+		{
+			search->setFocus();
+			search->selectAll();
+			QTest::keyClick(search, Qt::Key_Backspace);
+		}
+		settleRebuild();
 	}
 
 	/*! The reported defect: double-clicking an instrument in the browser loaded nothing, because
@@ -278,6 +438,174 @@ private slots:
 		doubleClick(row);
 		waitForTheLoaders(row);
 		QCOMPARE(instrumentTracks(), 2);
+	}
+
+	/*! Right-clicking a row and choosing "Add to Favourites" on its own context menu (the user
+	 *  workflow) queues the rebuild; the rebuild must keep the row the user was on current, so
+	 *  keyboard navigation and Enter still act on it (new-p8-187). */
+	void aFavouriteChangeKeepsTheCurrentRowCurrent()
+	{
+		QTreeWidget* tree = browserTree();
+		QTreeWidgetItem* item = browserItemUnder(InstrumentName, QStringLiteral("Zene Studio"));
+		QVERIFY2(tree != nullptr && item != nullptr, "the browser lists no TripleOscillator under Zene Studio");
+		tree->setCurrentItem(item);
+		QCOMPARE(tree->currentItem(), item);
+		PluginDescWidget* row = browserRow(InstrumentName);
+		QVERIFY2(row != nullptr && row->isVisible(), "the browser's TripleOscillator row is not on screen");
+
+		// The row's own context menu, as a right-click opens it: "Add to Favourites" runs
+		// plugin.organise and emits organised(), which queues the rebuild being fixed.
+		QVERIFY2(pickFromRowMenu(row, QStringLiteral("Add to Favourites")),
+			"the row's context menu offers no Add to Favourites entry");
+		QVERIFY2(pluginorganiser::entry(organiserKey()).favourite, "the menu entry did not favourite the plugin");
+		settleRebuild();
+
+		QTreeWidgetItem* current = tree->currentItem();
+		QVERIFY2(current != nullptr, "the rebuild dropped the current row");
+		QCOMPARE(current->parent()->text(0), QStringLiteral("Zene Studio"));
+		QCOMPARE(nameOfItem(current), InstrumentName);
+
+		captureWindow(QStringLiteral("proof-browser-row-restored"));
+		// Keyboard navigation from the restored row still works: Entry loads it on a new track.
+		QTest::keyClick(tree, Qt::Key_Return);
+		PluginDescWidget* restored = qobject_cast<PluginDescWidget*>(tree->itemWidget(current, 0));
+		QVERIFY(restored != nullptr);
+		waitForTheLoaders(restored);
+		QCOMPARE(theInstrumentTrack() != nullptr ? theInstrumentTrack()->name() : QString(), InstrumentName);
+	}
+
+	//! A favourite copy coming into existence must not steal the current row: the row under its
+	//! original root stays current.
+	void aNewFavouriteCopyDoesNotStealTheCurrentRow()
+	{
+		QTreeWidget* tree = browserTree();
+		QTreeWidgetItem* item = browserItemUnder(InstrumentName, QStringLiteral("Zene Studio"));
+		QVERIFY(tree != nullptr && item != nullptr);
+		tree->setCurrentItem(item);
+
+		const ControlResult result = organise(pluginorganiser::Entry{true, false, {}, InstrumentName});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		settleRebuild();
+
+		QVERIFY(browserItemUnder(InstrumentName, QStringLiteral("Favourites")) != nullptr);
+		QTreeWidgetItem* current = tree->currentItem();
+		QVERIFY(current != nullptr);
+		QCOMPARE(current->parent()->text(0), QStringLiteral("Zene Studio"));
+		QCOMPARE(nameOfItem(current), InstrumentName);
+	}
+
+	//! Moving a plugin to a folder lists it under the folder too; the current row stays on its
+	//! original copy (same plugin), so Enter still loads that plugin.
+	void aFolderChangeKeepsTheCurrentRowCurrent()
+	{
+		QTreeWidget* tree = browserTree();
+		QTreeWidgetItem* item = browserItemUnder(InstrumentName, QStringLiteral("Zene Studio"));
+		QVERIFY(tree != nullptr && item != nullptr);
+		tree->setCurrentItem(item);
+
+		const ControlResult result = organise(pluginorganiser::Entry{false, false, QStringLiteral("Drums"), InstrumentName});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		settleRebuild();
+
+		QVERIFY(browserItemUnder(InstrumentName, QStringLiteral("Drums")) != nullptr);
+		QTreeWidgetItem* current = tree->currentItem();
+		QVERIFY2(current != nullptr, "the rebuild dropped the current row");
+		QCOMPARE(nameOfItem(current), InstrumentName);
+		QCOMPARE(current->parent()->text(0), QStringLiteral("Zene Studio"));
+	}
+
+	//! Hiding the current plugin removes it from the list; the rebuild must not leave a stale
+	//! current row behind (no row is current, and Enter loads nothing).
+	void hidingTheCurrentPluginLeavesNoCurrentRow()
+	{
+		QTreeWidget* tree = browserTree();
+		QTreeWidgetItem* item = browserItemUnder(InstrumentName, QStringLiteral("Zene Studio"));
+		QVERIFY(tree != nullptr && item != nullptr);
+		tree->setCurrentItem(item);
+
+		const ControlResult result = organise(pluginorganiser::Entry{false, true, {}, InstrumentName});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		settleRebuild();
+
+		QVERIFY(browserItems(InstrumentName).isEmpty());
+		QCOMPARE(tree->currentItem(), nullptr);
+		QTest::keyClick(tree, Qt::Key_Return);
+		QCOMPARE(instrumentTracks(), 0);
+	}
+
+	//! A rebuild with no current row stays with no current row (nothing is invented).
+	void aRebuildWithNoCurrentRowStaysWithNone()
+	{
+		QTreeWidget* tree = browserTree();
+		QVERIFY(tree != nullptr);
+		tree->setCurrentItem(nullptr);
+		QCOMPARE(tree->currentItem(), nullptr);
+
+		pluginorganiser::setEntry(organiserKey(), pluginorganiser::Entry{true, false, {}, InstrumentName});
+		settleRebuild();
+
+		QCOMPARE(tree->currentItem(), nullptr);
+	}
+
+	//! A plugin that no longer matches the search filter is hidden by the rebuild; the current row
+	//! must not point at a hidden row (Enter loads nothing), and clearing the filter brings the
+	//! plugin back without inventing a current row.
+	void aFilteredOutCurrentRowIsNotRestoredAsCurrent()
+	{
+		QTreeWidget* tree = browserTree();
+		QTreeWidgetItem* item = browserItemUnder(InstrumentName, QStringLiteral("Zene Studio"));
+		QVERIFY(tree != nullptr && item != nullptr);
+		tree->setCurrentItem(item);
+
+		// Type a filter that matches nothing: onFilterChanged hides the current row at once,
+		// but the rebuild triggered by the next organiser change must not bring it back as
+		// current. The organiser change is what queues the rebuild the fix restores in.
+		typeSearch(QStringLiteral("zzz-no-such-plugin"));
+		settleRebuild();
+		QTreeWidgetItem* before = tree->currentItem();
+		QVERIFY2(before == nullptr || before->isHidden() || nameOfItem(before) != InstrumentName,
+			"the filter did not hide the current row before the rebuild");
+		pluginorganiser::setEntry(organiserKey(), pluginorganiser::Entry{true, false, {}, InstrumentName});
+		settleRebuild();
+
+		// The filter must be in force when the rebuild runs, or the case proves nothing.
+		QVERIFY2(browserSearch() != nullptr && browserSearch()->text() == QStringLiteral("zzz-no-such-plugin"),
+			"the search filter was not applied");
+		// The row the filter hid must not be current after the rebuild (hidden rows are skipped
+		// by the tree's own navigation, so a hidden current row would strand Enter on nothing).
+		QTreeWidgetItem* current = tree->currentItem();
+		QVERIFY2(current == nullptr || !current->isHidden(), "the rebuild left a hidden row current");
+		QVERIFY2(current == nullptr || nameOfItem(current) != InstrumentName,
+			"the rebuild restored the filtered-out row as current");
+		// Enter after the filter must not load the filtered-out instrument.
+		QTest::keyClick(tree, Qt::Key_Return);
+		QCOMPARE(instrumentTracks(), 0);
+
+		clearSearch();
+		QVERIFY(browserItemUnder(InstrumentName, QStringLiteral("Zene Studio")) != nullptr);
+		QCOMPARE(instrumentTracks(), 0);
+	}
+
+	//! A current ROOT row (no plugin row) is restored by its root text, not dropped.
+	void aCurrentRootRowIsKeptAcrossARebuild()
+	{
+		QTreeWidget* tree = browserTree();
+		QVERIFY(tree != nullptr);
+		QTreeWidgetItem* root = nullptr;
+		for (int i = 0; i < tree->topLevelItemCount(); ++i)
+		{
+			if (tree->topLevelItem(i)->text(0) == QStringLiteral("Zene Studio")) { root = tree->topLevelItem(i); }
+		}
+		QVERIFY2(root != nullptr, "the browser has no Zene Studio root");
+		tree->setCurrentItem(root);
+
+		pluginorganiser::setEntry(organiserKey(), pluginorganiser::Entry{true, false, {}, InstrumentName});
+		settleRebuild();
+
+		QTreeWidgetItem* current = tree->currentItem();
+		QVERIFY2(current != nullptr, "the rebuild dropped the current root row");
+		QCOMPARE(current->text(0), QStringLiteral("Zene Studio"));
+		QVERIFY(current->parent() == nullptr);
 	}
 
 	//! Enter on the tree's current row is the other path into the same load (PluginBrowser's

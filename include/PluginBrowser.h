@@ -56,7 +56,7 @@ private slots:
 
 private:
 	void addPlugins();
-	//! addPlugins() again after an organiser change, keeping the search, the roots' expansion and the scroll position.
+	//! addPlugins() again after an organiser change, keeping the search, the roots' expansion, the scroll position and the current row.
 	void rebuildKeepingView();
 	//! Rebuild on the next event-loop turn, or after the active row context menu closes (see m_contextMenusActive).
 	void scheduleRebuild();
@@ -84,6 +84,8 @@ public:
 	using PluginKey = Plugin::Descriptor::SubPluginFeatures::Key;
 	PluginDescWidget( const PluginKey & _pk, QWidget * _parent );
 	QString name() const;
+	//! The row's stable organiser key (cluster new-p8-187: the browser rebuild restores the current row by it).
+	QString organiserKey() const;
 	//! 0.5.0 theme 12: what the row says beside the name, in words - "Instrument · LV2", "· Favourite" for a favourite.
 	QString details() const { return m_details; }
 	void openInNewInstrumentTrack(QString value);
