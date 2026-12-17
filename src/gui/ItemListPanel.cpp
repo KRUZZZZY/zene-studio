@@ -297,7 +297,21 @@ ItemListPanel::ItemListPanel(ItemListSource* source, QWidget* surface, const QSt
 
 ItemListPanel* ItemListPanel::find(QWidget* surface, const QString& kind)
 {
-	return surface != nullptr ? surface->findChild<ItemListPanel*>(panelName(kind), Qt::FindDirectChildrenOnly) : nullptr;
+	if (surface == nullptr) { return nullptr; }
+	const QString name = panelName(kind);
+	// A panel whose close was accepted is scheduled for deferred deletion (WA_DeleteOnClose)
+	// but still a child until the event loop processes it; it must not be reused (new-p15-88).
+	for (ItemListPanel* child : surface->findChildren<ItemListPanel*>(name, Qt::FindDirectChildrenOnly))
+	{
+		if (!child->m_closing) { return child; }
+	}
+	return nullptr;
+}
+
+void ItemListPanel::closeEvent(QCloseEvent* event)
+{
+	QWidget::closeEvent(event);
+	if (event->isAccepted()) { m_closing = true; }  // never reusable again: deferred deletion follows
 }
 
 ItemListPanel* ItemListPanel::open(QWidget* surface, const QString& kind, const std::function<ItemListSource*(QObject*)>& make)

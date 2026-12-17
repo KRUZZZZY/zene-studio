@@ -298,6 +298,68 @@ private slots:
 		}
 	}
 
+	//! new-p15-88 through the real entry points: the List button opens the list, a second press
+	//! closes it (WA_DeleteOnClose queues the deferred delete) and an immediate third press -
+	//! before any event is processed - must open a fresh panel that survives the queued delete.
+	//! When ZENE_ITEMLIST_SHOT names a path, the reopened panel is captured with window.screenshot.
+	void reopeningTheNoteListAtOnceKeepsItOpen()
+	{
+		NoteEditor* editor = getGUI()->noteEditor();
+		QVERIFY(editor != nullptr);
+		QWidget* toolbar = editor->findChild<QWidget*>(QStringLiteral("noteEditorToolbar"));
+		QVERIFY(toolbar != nullptr);
+		QToolButton* button = listButton(toolbar, QStringLiteral("notes"));
+		QVERIFY2(button != nullptr, "the List button is not on the toolbar");
+		const QString pointerKey = QStringLiteral("notes");
+		auto panelNow = [this, editor, pointerKey] { return ItemListPanel::find(editor->canvas(), pointerKey); };
+		QVERIFY2(!listShown(editor->canvas(), pointerKey), "the note list is already open");
+
+		button->click();  // opens, through the button itself
+		QCoreApplication::processEvents();
+		QVERIFY2(listShown(editor->canvas(), pointerKey), "the List button did not open the note list");
+		ItemListPanel* first = panelNow();
+		QVERIFY(first != nullptr);
+
+		button->click();  // closes it: WA_DeleteOnClose queues the deferred deletion, none processed yet
+		button->click();  // reopens at once: must not reuse the closing panel
+		ItemListPanel* reopened = panelNow();
+		QVERIFY(reopened != nullptr);
+		QVERIFY2(reopened != first, "the reopened list is the panel already scheduled for deletion");
+		QVERIFY2(reopened->isVisible(), "the reopened list is not shown");
+
+		// The queued deferred delete lands now: it must remove only the closing panel.
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(panelNow() == reopened && reopened->isVisible(), "the reopened list was deleted with the closing one");
+
+		const QString shotPath = qEnvironmentVariable("ZENE_ITEMLIST_SHOT");
+		if (!shotPath.isEmpty())
+		{
+			reopened->raise();
+			reopened->activateWindow();
+			QCoreApplication::processEvents();
+			const ControlResult taken = invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), shotPath}, {QStringLiteral("window"), QStringLiteral("active")}});
+			const bool viaCommand = taken.ok && QApplication::activeWindow() == reopened
+				&& taken.result.value(QStringLiteral("width")).toInt() == reopened->width()
+				&& taken.result.value(QStringLiteral("height")).toInt() == reopened->height();
+			if (viaCommand)
+			{
+				qInfo().noquote() << "captured the reopened note list with window.screenshot window=active:" << shotPath;
+			}
+			else
+			{
+				qInfo().noquote() << "window.screenshot did not render the reopened list ("
+					<< (taken.ok ? QStringLiteral("no active window") : taken.errorMessage)
+					<< "); grabbing it instead:" << shotPath;
+				QVERIFY2(reopened->grab().save(shotPath, "PNG"), qPrintable(shotPath));
+			}
+		}
+
+		button->click();  // closes the fresh panel again, as a person would leave it
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(!listShown(editor->canvas(), pointerKey), "the note list did not close again");
+	}
+
 	void theViewMenuSetsTheAnnouncementLevel()
 	{
 		QMenu* view = viewMenu();
