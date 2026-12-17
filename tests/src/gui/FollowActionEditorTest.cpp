@@ -62,6 +62,19 @@ QSpinBox* jumpBoxOf(FollowActionEditor* editor, int row)
 	return qobject_cast<QSpinBox*>(editor->findChild<QTableWidget*>()->cellWidget(row, 4));
 }
 
+//! Writes the editor as a person sees it now to the absolute path in ZENE_FOLLOW_SHOT, when that names
+//! one, through the editor's own grab(). Nothing is written otherwise. No processEvents()/activateWindow()
+//! here: pumping or activating this editor delivers its FocusIn eventFilter, which calls setCurrentCell,
+//! whose focus change re-enters it - an unbounded recursion that overflows the stack offscreen (see the
+//! report's Other findings). grab() renders synchronously without pumping.
+bool saveShotIfAsked(FollowActionEditor& editor)
+{
+	const QString path = qEnvironmentVariable("ZENE_FOLLOW_SHOT");
+	if (path.isEmpty()) { return true; }
+	qInfo().noquote() << "grabbing the follow-action editor with QWidget::grab():" << path;
+	return editor.grab().save(path, "PNG");
+}
+
 //! A one-row chain of a Jump to @a scene, as a file stores it (a whole number, which may lie outside the grid).
 QJsonArray jumpChain(double scene)
 {
@@ -125,6 +138,52 @@ private slots:
 		QTest::keyClicks(chance, "0.12");
 		QTest::keyClick(chance, Qt::Key_Return);
 		QCOMPARE(editor.chain().at(0).toObject().value(QStringLiteral("chance")).toDouble(), 0.12);
+	}
+
+	void anEscapeInAChanceBoxRejectsTheDialog()
+	{
+		// Qt spin boxes have no Escape-cancel: typing commits live (valueChanged per keystroke),
+		// and Escape is unhandled by the box, so QDialog::keyPressEvent rejects the dialog and
+		// nothing is written. There is no path where a canceled edit reaches OK as the rounded
+		// display: the dialog is gone before OK can be clicked, and a typed value is a real edit.
+		const QJsonArray chain{QJsonObject{{QStringLiteral("type"), QStringLiteral("next")},
+			{QStringLiteral("chance"), 0.1234},
+			{QStringLiteral("linked"), true},
+			{QStringLiteral("time_bars"), 2.0},
+			{QStringLiteral("jump_to"), 0}}};
+		FollowActionEditor editor(QStringLiteral("session.set_slot"), QJsonObject{}, chain, QStringLiteral("1"));
+		editor.show();
+		QDoubleSpinBox* chance = chanceBoxOf(&editor);
+		QVERIFY(chance != nullptr);
+		QCOMPARE(chance->value(), 0.12);
+		chance->setFocus();
+		chance->clear();
+		QTest::keyClicks(chance, "0.5");
+		QCOMPARE(chance->value(), 0.5);  // typing commits immediately; nothing is pending to cancel
+		QVERIFY(saveShotIfAsked(editor));  // the driven entry point: typed 0.5 in the chance box, before Escape
+		QTest::keyClick(chance, Qt::Key_Escape);
+		QVERIFY(!editor.isVisible());  // Escape rejected the dialog; it did not revert the box
+		QCOMPARE(editor.result(), static_cast<int>(QDialog::Rejected));
+	}
+
+	void aTypedChanceValueIsALiveEdit()
+	{
+		// The typed value is the box's value the moment it is typed, so OK writes what was typed -
+		// 0.5 here, never the loaded 0.1234's rounded display 0.12.
+		const QJsonArray chain{QJsonObject{{QStringLiteral("type"), QStringLiteral("next")},
+			{QStringLiteral("chance"), 0.1234},
+			{QStringLiteral("linked"), true},
+			{QStringLiteral("time_bars"), 2.0},
+			{QStringLiteral("jump_to"), 0}}};
+		FollowActionEditor editor(QStringLiteral("session.set_slot"), QJsonObject{}, chain, QStringLiteral("1"));
+		editor.show();
+		QDoubleSpinBox* chance = chanceBoxOf(&editor);
+		QVERIFY(chance != nullptr);
+		chance->setFocus();
+		chance->clear();
+		QTest::keyClicks(chance, "0.5");
+		QCOMPARE(chance->value(), 0.5);
+		QCOMPARE(editor.chain().at(0).toObject().value(QStringLiteral("chance")).toDouble(), 0.5);
 	}
 
 	void aMaximumJumpSceneIsWrittenBackAsLoaded()
