@@ -74,7 +74,11 @@ QString pick(const QJsonObject& args, const char* key, const QStringList& names,
 	const QString name = QLatin1String(key);
 	if (!args.contains(name)) { return current; }
 	const QString value = args.value(name).toString();
-	if (!names.contains(value)) { *error = QStringLiteral("'%1' is one of %2").arg(name, names.join(QStringLiteral(" / "))); }
+	if (!names.contains(value))
+	{
+		*error = QStringLiteral("'%1' is one of %2").arg(name, names.join(QStringLiteral(" / ")));
+		return current;  // a bad enum never reaches the options: it keeps the base value
+	}
 	return value;
 }
 
@@ -223,7 +227,8 @@ const Options& options()
 		const QJsonObject saved = QJsonDocument::fromJson(ConfigManager::inst()->value(kSection, kKey).toUtf8()).object();
 		Options loaded;
 		QString error;
-		if (merge(saved, &loaded, &error)) { s_options = loaded; }
+		merge(saved, &loaded, &error);  // salvages the valid fields; a bad enum keeps its default
+		s_options = loaded;
 	}
 	return s_options;
 }
@@ -298,9 +303,8 @@ bool merge(const QJsonObject& args, Options* base, QString* error)
 	next.peakHold = pick(args, "peak_hold", peakHoldNames(), next.peakHold, error);
 	next.view = pick(args, "view", viewNames(), next.view, error);
 	next.density = pick(args, "density", densityNames(), next.density, error);
-	if (!error->isEmpty()) { return false; }
-	*base = next;
-	return true;
+	*base = next;  // sanitized even on failure: valid fields applied, bad enums at their base values
+	return error->isEmpty();
 }
 
 QList<int> selectedChannels()
