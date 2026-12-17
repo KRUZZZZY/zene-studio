@@ -1483,6 +1483,87 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 				.arg(mismatch)));
 	}
 
+	//! new-p10-395: a .kbm bound of -1 is the format's sentinel for "no bound
+	//! on this side" - the lowest key for the first field, the highest for the
+	//! last. The field-blind clamp in keyFieldOf() turned both into key 0, so
+	//! -1/-1 loaded as the single-key range 0..0 (every other key unmapped)
+	//! and a concrete first key with last=-1 was refused as first > last.
+	//! The sentinel is translated at the parse boundary, before that check:
+	//! first=-1 becomes 0 and last=-1 becomes NumKeys-1, while middle and
+	//! base keys keep their existing clamp.
+	void aKeymapWithSentinelBoundsLoadsAsTheFullRange()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		SessionTuning* tuning = SessionTuning::instance();
+		tuning->reset();
+
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+
+		QStringList scaleLines{QStringLiteral("12-tone scale for new-p10-395"),
+			QStringLiteral("12")};
+		for (int degree = 0; degree < 12; ++degree)
+		{
+			scaleLines.append(QStringLiteral("%1/1").arg(degree + 1));
+		}
+		const QString scalePath = writeScl(dir, QStringLiteral("twelve.scl"), scaleLines);
+		QVERIFY2(!scalePath.isEmpty(), "the 12-tone .scl could not be written");
+		QVERIFY2(run(QStringLiteral("mts.load_scale"),
+			QJsonObject{{QStringLiteral("path"), scalePath}}).ok, "the 12-tone scale did not load");
+
+		QStringList twelveLines;
+		for (int degree = 0; degree < 12; ++degree)
+		{
+			twelveLines.append(QString::number(degree));
+		}
+
+		struct SentinelCase
+		{
+			QString name;
+			QString first;
+			QString last;
+			QString middle;
+			QString baseKey;
+			int expectedFirst;
+			int expectedLast;
+		};
+		// Middle/base inside each case's range: the table builder refuses a
+		// base key outside the mapped range (no reference frequency), which
+		// is not what these cases are about.
+		const QVector<SentinelCase> cases{
+			{QStringLiteral("both"), QStringLiteral("-1"), QStringLiteral("-1"),
+				QStringLiteral("0"), QStringLiteral("0"), 0, 127},
+			{QStringLiteral("first-only"), QStringLiteral("-1"), QStringLiteral("60"),
+				QStringLiteral("0"), QStringLiteral("0"), 0, 60},
+			{QStringLiteral("last-only"), QStringLiteral("60"), QStringLiteral("-1"),
+				QStringLiteral("60"), QStringLiteral("60"), 60, 127},
+		};
+		for (const SentinelCase& sentinelCase : cases)
+		{
+			const QString path = writeKbmSized(dir,
+				QStringLiteral("sentinel-%1.kbm").arg(sentinelCase.name), QStringLiteral("12"),
+				QStringList{sentinelCase.first, sentinelCase.last, sentinelCase.middle,
+					sentinelCase.baseKey, QStringLiteral("440.0")},
+				twelveLines);
+			QVERIFY2(!path.isEmpty(), "the sentinel fixture .kbm could not be written");
+			const ControlResult loaded = run(QStringLiteral("mts.load_keymap"),
+				QJsonObject{{QStringLiteral("path"), path}});
+			QVERIFY2(loaded.ok, qPrintable(QStringLiteral("a .kbm with sentinel bounds "
+				"(%1, %2) was refused: %3")
+					.arg(sentinelCase.first, sentinelCase.last, loaded.errorMessage)));
+			QVERIFY(tuning->keymap() != nullptr);
+			QCOMPARE(tuning->keymap()->getFirstKey(), sentinelCase.expectedFirst);
+			QCOMPARE(tuning->keymap()->getLastKey(), sentinelCase.expectedLast);
+			QVERIFY2(tuning->keymap()->getDegree(sentinelCase.expectedFirst) != -1,
+				"the first key of the sentinel range is unmapped");
+			QVERIFY2(tuning->keymap()->getDegree(sentinelCase.expectedLast) != -1,
+				"the last key of the sentinel range is unmapped");
+			QVERIFY2(tuning->noteToFreq(60) > 0.0f,
+				"a key inside the sentinel range renders no frequency");
+		}
+	}
+
 	//! Positive doubles that narrow to float zero are not usable render
 	//! frequencies. Mapped zero is different from the intentional unmapped marker.
 	void aKeymapFrequencyThatUnderflowsTheRenderFloatIsRefused()
