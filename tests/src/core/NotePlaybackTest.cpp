@@ -36,6 +36,7 @@
 #include <QDir>
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -513,6 +514,12 @@ private slots:
 	void aMalformedArticulationJsonWarnsAndLoadsWithNone();
 
 	void anInvalidArticulationLeavesNoPrefixLoaded();
+
+	//! Cluster new-p14-401: a NEW map must not hold the same name twice ignoring case (names are
+	//! looked up ignoring case, so the later entry would be unreachable) - track.articulations_set
+	//! refuses it. A LEGACY saved map that already holds the duplicate loads whole (entries,
+	//! order, MIDI, note references) and resaves unchanged; only new maps are refused.
+	void duplicateArticulationNamesAreRefusedCaseInsensitively();
 
 	void aLoopedClipPlaysItsStartAgain();
 
