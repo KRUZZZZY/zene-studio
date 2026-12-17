@@ -29,6 +29,8 @@
  *  boot, and its matrices are a private nested class, so they are reached as the connector's own
  *  children rather than by name. */
 
+#include <algorithm>
+
 #include <QTemporaryDir>
 
 #include <array>
@@ -37,11 +39,14 @@
 
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QMenu>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QToolButton>
 
 #include "AudioEngine.h"
 #include "AudioPortsModel.h"
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "DevicePanel.h"
 #include "Effect.h"
@@ -49,8 +54,16 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "InstrumentTrack.h"
 #include "MainWindow.h"
+#include "Mixer.h"
 #include "PinConnector.h"
+#include "ShellSelection.h"
+#include "Song.h"
+#include "SongEditor.h"
+#include "Track.h"
+#include "TrackOperationsWidget.h"
+#include "TrackView.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -230,6 +243,52 @@ QList<QMdiSubWindow*> windowsOpenedSince(const QList<QMdiSubWindow*>& before)
 	return opened;
 }
 
+//! One event-loop turn: queued view builds and deletions, then deferred deletions, then timers.
+void runEvents()
+{
+	QCoreApplication::sendPostedEvents();
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	QCoreApplication::processEvents();
+}
+
+TrackView* viewOf(const Track* track)
+{
+	for (TrackView* view : getGUI()->songEditor()->m_editor->trackViews())
+	{
+		if (view->getTrack() == track) { return view; }
+	}
+	return nullptr;
+}
+
+//! The panel's effect card (the one whose spec names an effect).
+DeviceCard* effectCardOf(const DevicePanel& panel)
+{
+	for (DeviceCard* card : panel.findChildren<DeviceCard*>())
+	{
+		if (card->spec().effect != nullptr) { return card; }
+	}
+	return nullptr;
+}
+
+//! The operations menu's "Remove this track" action: the track header menu's delete entry.
+QAction* removeTrackActionOf(QWidget* operations)
+{
+	for (QMenu* menu : operations->findChildren<QMenu*>())
+	{
+		for (QAction* action : menu->actions())
+		{
+			if (action->text() == QStringLiteral("Remove this track")) { return action; }
+		}
+	}
+	return nullptr;
+}
+
+//! Write @a widget's grab to @a path when a path was given (evidence screenshots), else do nothing.
+bool grabIfRequested(QWidget* widget, const QString& path)
+{
+	return path.isEmpty() || widget->grab().save(path, "PNG");
+}
+
 } // namespace
 
 
@@ -363,6 +422,86 @@ private slots:
 		card.closeEditor();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY2(windowsOpenedSince(before).isEmpty(), "closing the card left a pins window behind");
+	}
+
+	/*! BUG new-p15-54 (round 2): the reported workflow itself - a selected track whose Device
+	 *  panel shows a device card with its editor OPEN (the mixer channel's effect card, drawn
+	 *  beside the track's own cards, its pin-connector editor opened by the card's own pins
+	 *  button) is deleted through the track header's own "Remove this track" menu action. The
+	 *  card must be retired and the editor it opened closed on a pre-destruction signal, while
+	 *  the effect is still alive on its channel: a probe connected after the panel's watch reads,
+	 *  at the track's destroyedTrack, whether the editor is already shut, the effect still on its
+	 *  chain, and the card already gone. */
+	void deletingATrackWithItsDeviceEditorOpenClosesTheEditorWhileItsEffectIsAlive()
+	{
+		getGUI()->mainWindow()->show();
+		getGUI()->songEditor()->parentWidget()->show();
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		const int channelIndex = Engine::mixer()->createChannel();
+		MixerChannel* channel = Engine::mixer()->mixerChannel(channelIndex);
+		QVERIFY(channel != nullptr);
+		auto* effect = new PinsEffect();
+		channel->m_fxChain.appendEffect(effect);
+		const QPointer<PinsEffect> effectPointer = effect;
+		track->mixerChannelModel()->setRange(0, static_cast<float>(std::max(channelIndex, static_cast<int>(Engine::mixer()->numChannels()))));
+		track->mixerChannelModel()->setValue(channelIndex);
+		runEvents();
+		TrackView* view = viewOf(track);
+		QVERIFY(view != nullptr);
+
+		DevicePanel panel;
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		runEvents();
+		DeviceCard* card = effectCardOf(panel);
+		QVERIFY(card != nullptr);
+		QCOMPARE(card->spec().effect, static_cast<Effect*>(effect));
+		QToolButton* button = pinsButton(*card);
+		QVERIFY(button != nullptr);
+		button->click();
+		runEvents();
+
+		QList<PinConnector*> connectors = getGUI()->mainWindow()->findChildren<PinConnector*>();
+		QVERIFY(!connectors.isEmpty());
+		const QPointer<PinConnector> connector = connectors.first();
+		QVERIFY2(connector->isVisible(), "the card's pins button did not open the pin-connector editor");
+		captureOpenedWindow(connector->window());
+		const QPointer<DeviceCard> cardPointer = card;
+
+		bool editorClosedAtDestroyedTrack = false;
+		bool effectAliveAtDestroyedTrack = false;
+		bool cardGoneAtDestroyedTrack = false;
+		int probes = 0;
+		QObject::connect(track, &Track::destroyedTrack, &panel, [&] {
+			++probes;
+			editorClosedAtDestroyedTrack = connector.isNull() || !connector->isVisible();
+			effectAliveAtDestroyedTrack = !effectPointer.isNull()
+				&& std::find(channel->m_fxChain.effects().begin(), channel->m_fxChain.effects().end(), effect)
+					!= channel->m_fxChain.effects().end();
+			cardGoneAtDestroyedTrack = cardPointer.isNull() || !cardPointer->isVisibleTo(&panel);
+		});
+
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("trackdeletionwarning"), QStringLiteral("0"));
+		TrackOperationsWidget* operations = view->getTrackOperationsWidget();
+		QVERIFY(QMetaObject::invokeMethod(operations, "updateMenu"));
+		QAction* remove = removeTrackActionOf(operations);
+		QVERIFY(remove != nullptr);
+		remove->trigger();
+		runEvents();
+		runEvents();
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("trackdeletionwarning"), QStringLiteral("1"));
+
+		QVERIFY(probes >= 1);
+		QVERIFY2(effectAliveAtDestroyedTrack, "the channel effect was not alive on its chain at destroyedTrack");
+		QVERIFY2(editorClosedAtDestroyedTrack, "the pin-connector editor was still open at destroyedTrack");
+		QVERIFY2(cardGoneAtDestroyedTrack, "the effect card was still shown at destroyedTrack");
+		QVERIFY(connector.isNull());
+		QVERIFY(!effectPointer.isNull());
+		QVERIFY(panel.describe().value(QStringLiteral("cards")).toArray().isEmpty());
+		QVERIFY(grabIfRequested(getGUI()->mainWindow(), qEnvironmentVariable("P15_54_AFTER_SHOT")));
+		ShellSelection::instance()->setTrack(nullptr);
 	}
 
 private:
