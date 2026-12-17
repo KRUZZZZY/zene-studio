@@ -531,6 +531,7 @@ void Song::processNextBuffer()
 		sessionClock.ticksPerBar = ticksPerBar();
 		sessionClock.framesPerTick = Engine::framesPerTick();
 		sessionClock.transportRunning = m_playing && m_playMode == PlayMode::Song;
+		sessionClock.loopDistance = m_loopDistance;
 		m_sessionScheduler.processAudio(sessionClock,
 			Engine::audioEngine()->framesPerPeriod());
 		// 0.5.0 L02 (WF-055): a launcher cell recording audio takes this period's input, after the
@@ -806,7 +807,16 @@ bool Song::enforceLoop(const TimePos& begin, const TimePos& end, bool wrapping)
 	if (!playedToEnd && getPlayPos() >= begin) { return false; }
 	// 0.5.0 W2: counted BEFORE setTicks announces the jump, so a listener of that jump already sees the
 	// wrap; an atomic add, nothing else, on the render thread.
-	if (wrapping && playedToEnd) { m_loopWraps.fetch_add(1, std::memory_order_release); }
+	if (wrapping && playedToEnd)
+	{
+		m_loopWraps.fetch_add(1, std::memory_order_release);
+		// cluster new-p17-34: the distance this wrap covers - the position the transport reached past
+		// the loop start. The jump back below discards it from the play position; Arrangement Record
+		// adds it back to a stop recorded in a later pass (SessionClockContext::loopDistance). A
+		// plain add on the render thread, whatever the loop points were when the wrap fired. Only the
+		// song transport's wraps count: in Pattern and MIDI-clip play the session clock free-runs.
+		if (m_playMode == PlayMode::Song) { m_loopDistance += getPlayPos().getTicks() - begin.getTicks(); }
+	}
 	getTimeline().setTicks(begin.getTicks());
 	return true;
 }

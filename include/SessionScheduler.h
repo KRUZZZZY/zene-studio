@@ -96,6 +96,11 @@ struct SessionClockContext
 	//! The song transport is running (as opposed to the session clock
 	//! free-running on its own - SPEC A2's separate clock domain).
 	bool transportRunning = false;
+	//! The ticks the song transport has travelled across loop wraps so far
+	//! (Song::m_loopDistance, accumulated by Song::enforceLoop at each wrap).
+	//! Arrangement Record stamps its events with it, so a launch stopped in a
+	//! later loop pass lands with the distance the transport really covered.
+	std::int64_t loopDistance = 0;
 };
 
 /*! Length of one quantisation step in ticks; 0 for None, which means "no
