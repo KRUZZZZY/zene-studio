@@ -49,6 +49,7 @@
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
 #include "Song.h"
 
 namespace lmms
@@ -136,6 +137,11 @@ QJsonObject layerSchema()
 		{QStringLiteral("phase"), numberProperty()},
 		{QStringLiteral("unipolar"), booleanProperty()},
 		{QStringLiteral("active"), booleanProperty()},
+		// new-p9-197 r3: born per-voice on a track, like voice_set. Both optional; omitting them
+		// creates today's unbound modulator (the Modulators panel, scripts). 'per_voice' true still
+		// needs a 'trigger' - refused exactly as voiceSource refuses it.
+		{QStringLiteral("per_voice"), booleanProperty()},
+		{QStringLiteral("trigger"), nullable(stringProperty())},
 	});
 }
 
@@ -193,6 +199,29 @@ void registerGetState(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+/*! new-p9-197 r3: the (perVoice, triggerTrack) create was born with, resolved exactly as
+ *  voiceSource resolves voice_set (ControlCommandsModulatorVoices.cpp:90). False with @a error
+ *  set - an unknown trigger, or per_voice with no track to follow. */
+bool createVoice(const QJsonObject& args, bool* perVoice, int* triggerTrack, ControlResult* error)
+{
+	*perVoice = args.value(QStringLiteral("per_voice")).toBool(false);
+	*triggerTrack = -1;
+	if (args.contains(QStringLiteral("trigger")) && !args.value(QStringLiteral("trigger")).isNull())
+	{
+		InstrumentTrack* trigger = resolveInstrumentTarget(
+			args.value(QStringLiteral("trigger")).toString(), error);
+		if (trigger == nullptr) { return false; }
+		*triggerTrack = trigger->id();
+	}
+	if (*perVoice && *triggerTrack < 0)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("a per-voice modulator runs a cycle per note of a track: give 'trigger' (trk-<n>)"));
+		return false;
+	}
+	return true;
+}
+
 void registerCreate(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -201,6 +230,9 @@ void registerCreate(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("create");
 	cmd.description = QStringLiteral("Create a modulator: a timeline-locked LFO. Returns its "
 		"modulator-<n> id. It drives nothing until modulator.target_set binds a parameter to it. "
+		"Optional 'trigger' (trk-<n>, the track whose notes it follows) and 'per_voice' true make it "
+		"born per-voice on that track, as modulator.voice_set would (a per-voice modulator needs a "
+		"trigger); omitting them creates an unbound one. "
 		"Reversible through the ProjectJournal (an action checkpoint removes the modulator this "
 		"command created).");
 	cmd.argsSchema = layerSchema();
@@ -214,6 +246,11 @@ void registerCreate(ControlRegistry& registry)
 				QStringLiteral("the modulation layer is full (%1 modulators)")
 					.arg(ModulationLayer::MaxModulators));
 		}
+		// new-p9-197 r3: born per-voice on a track when asked. Resolved before anything is added.
+		bool perVoice = false;
+		int triggerTrack = -1;
+		ControlResult voiceError;
+		if (!createVoice(args, &perVoice, &triggerTrack, &voiceError)) { return voiceError; }
 		const QString name = args.value(QStringLiteral("name")).toString().trimmed();
 		if (name.isEmpty())
 		{
@@ -236,6 +273,8 @@ void registerCreate(ControlRegistry& registry)
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs, why);
 		}
+		source.perVoice = perVoice;          // new-p9-197 r3: born as asked; persistence already sends both
+		source.triggerTrack = triggerTrack;
 
 		int index = -1;
 		const QJsonObject before = modulationLayerJson(layer);
