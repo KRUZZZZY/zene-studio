@@ -16100,6 +16100,9 @@
           "name": {
             "type": "string"
           },
+          "per_voice": {
+            "type": "boolean"
+          },
           "phase": {
             "type": "number"
           },
@@ -16123,6 +16126,12 @@
           "steps": {
             "type": "array"
           },
+          "trigger": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "unipolar": {
             "type": "boolean"
           }
@@ -16130,7 +16139,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Create a modulator: a timeline-locked LFO. Returns its modulator-<n> id. It drives nothing until modulator.target_set binds a parameter to it. Reversible through the ProjectJournal (an action checkpoint removes the modulator this command created).",
+      "description": "Create a modulator: a timeline-locked LFO. Returns its modulator-<n> id. It drives nothing until modulator.target_set binds a parameter to it. Optional 'trigger' (trk-<n>, the track whose notes it follows) and 'per_voice' true make it born per-voice on that track, as modulator.voice_set would (a per-voice modulator needs a trigger); omitting them creates an unbound one. Reversible through the ProjectJournal (an action checkpoint removes the modulator this command created).",
       "group": "modulator",
       "id": "modulator.create",
       "mutating": true,
