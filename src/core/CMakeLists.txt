@@ -912,6 +912,11 @@ core/ControlPathRules.cpp
 	# group's today, but the reader is the control layer's, and its regression
 	# test has to run in a build without the wasmtime C API.
 	core/ControlSampleArray.cpp
+	# The shape rules a Windows pipe path must satisfy before listenWin32()
+	# may report success (cluster 4083): pure Qt with no Win32 dependency, so
+	# it compiles on every platform and the regression test drives the very
+	# function the Windows listener calls.
+	core/ControlPipePath.cpp
 	# The Windows half of the control transport: the same JSON-RPC contract, the
 	# same command ids, served over a named pipe (CODE-9, feature row 83). Named
 	# here because LMMS_SRCS is an explicit list rather than a glob; on POSIX the
@@ -929,6 +934,7 @@ core/ControlPathRules.cpp
 	${CMAKE_SOURCE_DIR}/include/ControlEdit.h
 	${CMAKE_SOURCE_DIR}/include/ControlRegistry.h
 	${CMAKE_SOURCE_DIR}/include/ControlServer.h
+	${CMAKE_SOURCE_DIR}/include/ControlPipePath.h
 	core/Controller.cpp
 	core/ControllerConnection.cpp
 	core/DataFile.cpp

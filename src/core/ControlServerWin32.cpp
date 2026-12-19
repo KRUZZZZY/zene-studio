@@ -76,6 +76,7 @@
 #include <string>
 
 #include "ControlEventHub.h"
+#include "ControlPipePath.h"
 #include "ControlRegistry.h"
 #include "NamedPipeWrite.h"
 
@@ -90,10 +91,11 @@ namespace
 //! \\.\pipe\<name>, not a bare <name>.
 const QString kPipeNamespace = QStringLiteral("\\\\.\\pipe\\");
 
-//! The longest pipe name Windows accepts, the prefix included (the SDK's own
-//! bound).  A longer one is refused here as a typed invalid_args rather than
-//! surfacing as a bare ERROR_FILENAME_EXCED_RANGE.
-constexpr int kMaxPipeNameChars = 256;
+//! The shape rules past the prefix live in control::pipePathShapeError()
+//! (ControlPipePath.h): pure Qt, compiled on every platform so the
+//! regression test drives the same function this listener calls. [4083]
+//! Factoring them out also keeps listenWin32() within the complexity
+//! budget the third added branch would have broken (CCN 11).
 
 //! nOutBufferSize/nInBufferSize of every instance.  The out side is the one that
 //! matters: control.commands_list answers with a few hundred kilobytes, and a
@@ -337,11 +339,10 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 			QStringLiteral("the control socket path must name a Windows named pipe "
 				"(\"\\\\.\\pipe\\<name>\") on this platform; got \"%1\"").arg(path));
 	}
-	if (path.size() > kMaxPipeNameChars)
+	const QString shapeError = control::pipePathShapeError(path);
+	if (!shapeError.isEmpty())
 	{
-		return refuse(ControlErrorKind::InvalidArgs,
-			QStringLiteral("the control socket path is too long (%1 characters; "
-				"a Windows pipe name is at most %2)").arg(path.size()).arg(kMaxPipeNameChars));
+		return refuse(ControlErrorKind::InvalidArgs, shapeError);
 	}
 
 	// BUG 15: a previous acceptor can have stopped on its own. It breaks out of

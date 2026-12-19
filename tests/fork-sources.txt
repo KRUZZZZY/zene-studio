@@ -809,7 +809,9 @@ src/core/ControlStepInput.cpp
 src/core/InstrumentLayerZoneRemap.cpp
 src/gui/noteeditor/NoteStepInput.cpp
 include/ControlPathRules.h
+include/ControlPipePath.h
 src/core/ControlPathRules.cpp
+src/core/ControlPipePath.cpp
 tests/qt5-signal-overload-check.py
 tests/qt5-signal-overload-arm-check.py
 tests/arranger-zoom-no-gestures-check.py
