@@ -455,6 +455,59 @@ private slots:
 		QVERIFY(a11y::canvasValue(lane).startsWith(QStringLiteral("cc:1")));
 	}
 
+	//! BUG (cluster new-p8-173): the controller cursor is a bare tick kept across clip switches.
+	//! Parked at the end of the long clip, it must not write at that tick on the short clip opened
+	//! next - nor still describe itself there to a screen reader.
+	void theControllerCursorDoesNotSurviveAClipSwitch()
+	{
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		auto* lane = m_editor->findChild<QWidget*>(QStringLiteral("noteControllerLane"));
+		QVERIFY(lane != nullptr);
+		QTest::keyClick(lane, Qt::Key_End);  // park the cursor at the long clip's last tick
+		const int endTick = static_cast<int>(m_clip->length().getTicks()) - 1;
+		QVERIFY2(endTick >= 48, qPrintable(QStringLiteral("long clip ends at %1").arg(endTick)));
+		QVERIFY2(a11y::canvasValue(lane).contains(musicaltime::positionText(endTick)), qPrintable(a11y::canvasValue(lane)));
+
+		auto* shortClip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(shortClip != nullptr);
+		shortClip->setAutoResize(false);
+		shortClip->changeLength(TimePos(48));
+		m_editor->setClip(shortClip);
+		QTest::keyClick(lane, Qt::Key_Up);
+		const ControllerLane* shown = shortClip->controllers().lane(ControllerKind::ControlChange, 1);
+		QVERIFY(shown != nullptr);
+		QCOMPARE(shown->points.size(), std::size_t{1});
+		QVERIFY2(shown->points.front().tick < 48,
+			qPrintable(QStringLiteral("point at tick %1 on a 48-tick clip").arg(shown->points.front().tick)));
+		QVERIFY2(!a11y::canvasValue(lane).contains(musicaltime::positionText(endTick)),
+			qPrintable(a11y::canvasValue(lane)));
+		lane->setFocus(Qt::OtherFocusReason);  // the cursor mark is painted while the lane has the focus
+		captureWidget(lane, "lane-cursor-after-clip-switch");
+		m_editor->setClip(m_clip);
+		delete shortClip;
+	}
+
+	//! BUG (cluster new-p8-173): the same stale tick when the SAME clip shrinks under the cursor.
+	void theControllerCursorClampsWhenTheClipShrinks()
+	{
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		auto* lane = m_editor->findChild<QWidget*>(QStringLiteral("noteControllerLane"));
+		QVERIFY(lane != nullptr);
+		QTest::keyClick(lane, Qt::Key_End);
+		const int endTick = static_cast<int>(m_clip->length().getTicks()) - 1;
+		QVERIFY2(endTick >= 48, qPrintable(QStringLiteral("long clip ends at %1").arg(endTick)));
+		m_clip->setAutoResize(false);
+		m_clip->changeLength(TimePos(48));
+		QTest::keyClick(lane, Qt::Key_Up);
+		const ControllerLane* shown = m_clip->controllers().lane(ControllerKind::ControlChange, 1);
+		QVERIFY(shown != nullptr);
+		QCOMPARE(shown->points.size(), std::size_t{1});
+		QVERIFY2(shown->points.front().tick < 48,
+			qPrintable(QStringLiteral("point at tick %1 on a 48-tick clip").arg(shown->points.front().tick)));
+		QVERIFY2(!a11y::canvasValue(lane).contains(musicaltime::positionText(endTick)),
+			qPrintable(a11y::canvasValue(lane)));
+	}
+
 	//! BUG 5 (cluster new-p16-148): a grid step that runs past the clip's last tick stops on it.
 	//! A project file may carry any positive `len` (MidiClip::loadSettings, src/tracks/MidiClip.cpp:553,
 	//! no MaxSongLength clamp), so the last tick can lie within one grid step of tick_t's maximum -
