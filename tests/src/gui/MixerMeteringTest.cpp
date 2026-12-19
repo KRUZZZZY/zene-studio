@@ -322,6 +322,36 @@ private slots:
 		QCOMPARE(fader()->peakHoldMs(), 3000);
 	}
 
+	//! new-p14-191: a saved mixer view with one bad enum keeps its valid fields instead of
+	//! discarding them all (options() loads ui/mixerview through merge()); each bad enum
+	//! falls back to the base value, an error is still reported, and a live window.mixer_view
+	//! call carrying the same bad enum is still refused atomically.
+	void aSavedMixerViewWithBadEnumsKeepsItsValidFields()
+	{
+		const QJsonObject saved{{QStringLiteral("strip_width"), QStringLiteral("wide")},
+			{QStringLiteral("filter"), QStringLiteral("bogus")}, {QStringLiteral("show_pan"), false},
+			{QStringLiteral("meter_scale"), QStringLiteral("db60")}, {QStringLiteral("meter_falloff"), QStringLiteral("glacial")}};
+		mixerviewoptions::Options restored;
+		restored.filter = QStringLiteral("used");
+		restored.meterFallOff = QStringLiteral("slow");
+		QString error;
+		QVERIFY(!mixerviewoptions::merge(saved, &restored, &error));
+		QVERIFY(!error.isEmpty());
+		QCOMPARE(restored.width, QStringLiteral("wide"));
+		QCOMPARE(restored.pan, false);
+		QCOMPARE(restored.meterScale, QStringLiteral("db60"));
+		QCOMPARE(restored.filter, QStringLiteral("used"));  // bad enum keeps the base value
+		QCOMPARE(restored.meterFallOff, QStringLiteral("slow"));  // bad enum keeps the base value
+		const QString widthBefore = mixerviewoptions::options().width;
+		const QString filterBefore = mixerviewoptions::options().filter;
+		const QString otherWidth = widthBefore == QLatin1String("narrow") ? QStringLiteral("wide") : QStringLiteral("narrow");
+		const ControlResult refused = run(QStringLiteral("window.mixer_view"),
+			{{QStringLiteral("strip_width"), otherWidth}, {QStringLiteral("filter"), QStringLiteral("bogus")}});
+		QVERIFY(!refused.ok);  // a live command is still refused as a whole
+		QCOMPARE(mixerviewoptions::options().width, widthBefore);
+		QCOMPARE(mixerviewoptions::options().filter, filterBefore);
+	}
+
 	//! MX-128: the strip's meter falls by the chosen factor per tick, in the peak meter and the pre-fader one.
 	void theMetersFallByTheChosenFallOff_data()
 	{
