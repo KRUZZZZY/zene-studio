@@ -525,15 +525,13 @@ private slots:
 			QCOMPARE(channel(3)->m_fxChain.effects().size(), devices);
 		}
 	}
-
-	void aReceiveRefusesALevelOutsideItsRange()
-	{
+	void aReceiveWithoutPositionLandsAtTheEndOfTheChain();  // new-p23-40: omitted `position` goes last, explicit 0 first
+	void aReceiveRefusesALevelOutsideItsRange() {
 		// The schema accepts any number; the old clamp turned 4 into 2 and -0.5 into 0; a non-finite level is refused before the clamp.
 		const std::size_t devices = channel(3)->m_fxChain.effects().size();
 		for (const double level : {4.0, 2.5, -0.5, std::nan(""), HUGE_VAL, -HUGE_VAL})
 		{
-			const ControlResult refused = run(QStringLiteral("chain.receive"), {{QStringLiteral("target"), ch(3)},
-				{QStringLiteral("from"), ch(1)}, {QStringLiteral("level"), level}});
+			const ControlResult refused = run(QStringLiteral("chain.receive"), {{QStringLiteral("target"), ch(3)}, {QStringLiteral("from"), ch(1)}, {QStringLiteral("level"), level}});
 			if (refused.ok) { QVERIFY(run(QStringLiteral("control.undo")).ok); }  // a RED run leaves no receive behind
 			QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
 			QVERIFY(Engine::mixer()->channelSidechainSend(1, 3) == nullptr && channel(3)->m_fxChain.effects().size() == devices);
@@ -593,8 +591,7 @@ private slots:
 		delete instrument;
 		delete track;
 	}
-
 };
-
+#include "W3EngineTestParts1.h"
 QTEST_MAIN(W3EngineTest)
 #include "W3EngineTest.moc"
