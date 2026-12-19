@@ -74,13 +74,26 @@ void PatcherCanvas::refresh()
 	m_deviceNames.clear();
 	ControlTarget resolved;
 	ControlResult ignored;
-	if (resolveControlTarget(m_target, &resolved, &ignored))
+	const bool targetAlive = resolveControlTarget(m_target, &resolved, &ignored);
+	if (targetAlive)
 	{
 		for (const Effect* effect : resolved.chain->effects()) { m_deviceNames.append(effect->displayName()); }
 	}
 	const ControlResult state = ControlRegistry::instance()->invoke(QStringLiteral("patcher.get_state"),
 		QJsonObject{{QStringLiteral("target"), m_target}});
-	m_graph = state.ok ? PatcherGraph::fromState(state.result, m_deviceNames) : PatcherGraph();
+	if (state.ok)
+	{
+		m_graph = PatcherGraph::fromState(state.result, m_deviceNames);
+	}
+	else if (!targetAlive)
+	{
+		// The target itself is gone: do not keep showing its chain.
+		m_graph = PatcherGraph();
+	}
+	// Otherwise the state could not be read (e.g. Busy during startup) but the target's chain is still
+	// there. Keep the last graph on screen instead of blanking the canvas: while the state is unreadable
+	// every mutating command through dispatch() meets the same readiness gate, so no edit applies and the
+	// kept graph stays accurate; the next successful read replaces it.
 	m_selectedNode = std::min(m_selectedNode, static_cast<int>(m_graph.nodes.size()) - 1);
 	m_selectedEdge = std::min(m_selectedEdge, static_cast<int>(m_graph.edges.size()) - 1);
 	updateGeometry();
@@ -253,9 +266,9 @@ QString PatcherCanvas::effectId(int node) const
 	return node - 1 < static_cast<int>(effects.size()) ? control::effectIdOf(effects[static_cast<std::size_t>(node - 1)]) : QString();
 }
 
-void PatcherCanvas::applyWiring(const PatcherGraph& wiring)
+bool PatcherCanvas::applyWiring(const PatcherGraph& wiring)
 {
-	dispatch(QStringLiteral("patcher.set_wiring"), QJsonObject{{QStringLiteral("target"), m_target},
+	return dispatch(QStringLiteral("patcher.set_wiring"), QJsonObject{{QStringLiteral("target"), m_target},
 		{QStringLiteral("edges"), wiring.edgesJson()}, {QStringLiteral("output"), wiring.output}});
 }
 
@@ -271,30 +284,57 @@ void PatcherCanvas::moveSelected(int delta)
 	const QString id = effectId(m_selectedNode);
 	if (id.isEmpty()) { return; }
 	const int count = static_cast<int>(m_graph.nodes.size()) - 1;
+	if (count < 1) { return; }  // no graph to move in (e.g. the state could not be read)
 	const int position = std::clamp(m_selectedNode - 1 + delta, 0, count - 1);
 	const int selected = position + 1;
+	const int original = m_selectedNode;
 	if (dispatch(QStringLiteral("plugin.move"), QJsonObject{{QStringLiteral("target"), m_target}, {QStringLiteral("plugin"), id},
 			{QStringLiteral("position"), position}}))
 	{
 		m_selectedNode = selected;
-		update();
 	}
+	else
+	{
+		// The device did not move, so it stays selected. dispatch()'s refresh may have clamped the
+		// selection (against an empty graph when the state could not be read); restore the saved index.
+		m_selectedNode = original;
+	}
+	update();
 }
 
 void PatcherCanvas::removeSelected()
 {
 	const QString id = effectId(m_selectedNode);
 	if (id.isEmpty()) { return; }
-	m_selectedNode = -1;
-	dispatch(QStringLiteral("plugin.unload"), QJsonObject{{QStringLiteral("target"), m_target}, {QStringLiteral("plugin"), id}});
+	const int selected = m_selectedNode;
+	if (dispatch(QStringLiteral("plugin.unload"), QJsonObject{{QStringLiteral("target"), m_target}, {QStringLiteral("plugin"), id}}))
+	{
+		m_selectedNode = -1;
+	}
+	else
+	{
+		// The device is still in the chain, so it stays selected. dispatch()'s refresh may have clamped
+		// the selection (against an empty graph when the state could not be read); restore the saved index.
+		m_selectedNode = selected;
+	}
+	update();
 }
 
 void PatcherCanvas::disconnectSelected()
 {
-	if (m_selectedEdge < 0) { return; }
-	const PatcherGraph wiring = m_graph.disconnected(m_selectedEdge);
-	m_selectedEdge = -1;
-	applyWiring(wiring);
+	if (m_selectedEdge < 0 || m_selectedEdge >= m_graph.edges.size()) { return; }
+	const int selected = m_selectedEdge;
+	const PatcherGraph wiring = m_graph.disconnected(selected);
+	if (applyWiring(wiring))
+	{
+		m_selectedEdge = -1;
+	}
+	else
+	{
+		// The cable is still there, so it stays selected (same restore as removeSelected()).
+		m_selectedEdge = selected;
+	}
+	update();
 }
 
 void PatcherCanvas::resetWiring()
