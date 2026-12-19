@@ -83,8 +83,17 @@ void ProjectJournal::restoreState( SavedObject & saved )
 	setJournalling( previous );
 	Engine::getSong()->setModified();
 
-	// loading AutomationClip connections correctly
-	if( !saved.data.content().elementsByTagName( "automationclip" ).isEmpty() )
+	// Loading automationclip connections correctly. elementsByTagName on
+	// the JournalData content element searches only its DESCENDANTS, and
+	// the restored object element <em>is</em> a descendant of that content
+	// element (a checkpoint's content holds the clip element itself), so
+	// a bare clip checkpoint matches here too. The restored element is
+	// checked explicitly as well, so a checkpoint whose root is the clip
+	// resolves even if the content wrapper's shape ever changes.
+	const QDomElement restored = saved.data.content().firstChildElement();
+	const bool carriesClip = restored.tagName() == "automationclip"
+		|| !saved.data.content().elementsByTagName( "automationclip" ).isEmpty();
+	if( carriesClip )
 	{
 		AutomationClip::resolveAllIDs();
 	}
