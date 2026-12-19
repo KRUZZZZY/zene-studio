@@ -206,13 +206,10 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	// clip.consolidate renders sample-track audio; MIDI comps are not supported by that command.
 	m_consolidate->setVisible(dynamic_cast<const SampleTrack*>(track) != nullptr);
 	connect(m_consolidate, &QToolButton::clicked, this, [this] {
-		QJsonObject args{{QStringLiteral("track"), m_trackId}};
-		if (m_spanEnd > m_spanBegin)
-		{
-			args.insert(QStringLiteral("start"), m_spanBegin);
-			args.insert(QStringLiteral("end"), m_spanEnd);
-		}
-		run(tr("Consolidate the comp"), QStringLiteral("clip.consolidate"), args);
+		// The comp's own range, never the command's "no range = every unmuted clip" default: this
+		// button consolidates the comp, and it is offered only while there is a comp.
+		run(tr("Consolidate the comp"), QStringLiteral("clip.consolidate"), {{QStringLiteral("track"), m_trackId},
+			{QStringLiteral("start"), m_spanBegin}, {QStringLiteral("end"), m_spanEnd}});
 	});
 	outer->addWidget(m_consolidate);
 	m_status = new QLabel(this);
@@ -327,7 +324,7 @@ void TakeLanesPanel::refresh()
 		const QSignalBlocker blocker(m_playAllTakes);
 		m_playAllTakes->setChecked(state.result.value(QStringLiteral("play_all_takes")).toBool());
 	}
-	showComposite(state.result.value(QStringLiteral("composite")).toObject(), !lanes.isEmpty());
+	showComposite(state.result.value(QStringLiteral("composite")).toObject());
 }
 
 //! The lane buttons (rebuilt when the lane set changes) and their labels.
@@ -422,7 +419,7 @@ void TakeLanesPanel::showTakeChoices(const QJsonObject& group)
 }
 
 
-void TakeLanesPanel::showComposite(const QJsonObject& composite, bool hasLanes)
+void TakeLanesPanel::showComposite(const QJsonObject& composite)
 {
 	m_spanBegin = composite.value(QStringLiteral("begin")).toInt();
 	m_spanEnd = composite.value(QStringLiteral("end")).toInt();
@@ -435,7 +432,9 @@ void TakeLanesPanel::showComposite(const QJsonObject& composite, bool hasLanes)
 	}
 	m_composite->setText(segments.isEmpty() ? tr("No comp yet: pick a range and a lane, then Comp.")
 		: tr("Comp: %1").arg(segments.join(QStringLiteral(", "))));
-	m_consolidate->setEnabled(!segments.isEmpty() || hasLanes);
+	// Offered only when there is a comp to consolidate: with lanes but no comp, clip.consolidate
+	// takes the whole track's clips, which is not what this button says it does.
+	m_consolidate->setEnabled(!segments.isEmpty());
 }
 
 } // namespace lmms::gui
