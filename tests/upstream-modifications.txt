@@ -26,6 +26,8 @@
 # (2026-09-09 form of this file: an empty allowlist used only for "compile-only fixes".
 # It never held a line, and Gate 6 was red from the first behavioural change.)
 
+tests/CMakeLists.txt	cluster 5012: register ControlServerStaleSocketRaceTest in LMMS_TESTS beside ControlServerDrainTest for the concurrent-startup stale-socket regression; no existing target, test or property changed.
+
 # Train 51: repair hosted test compilation while preserving the existing behavioral assertions.
 tests/CMakeLists.txt	Train 51: register source-derived red/green compiler regressions for all four hosted test-source fixes.
 tests/CMakeLists.txt	cluster ci-d1d791015ce10efd: register QWaitForResultCheck, the -Werror=unused-result recompile of UpdateCheckTest.cpp for the hosted linux-arm64 qWaitFor nodiscard failure.

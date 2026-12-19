@@ -428,6 +428,11 @@ src/core/ControlPathRulesTest.cpp
 	# ControlServer's per-activation drain bound: one readable activation of a
 	# client's socket consumes at most ControlServer::DrainBytesPerActivation (+ slack).
 	src/core/ControlServerDrainTest.cpp
+	# cluster 5012: two starters on one stale control socket path are serialized
+	# by a sidecar lock, so the second cannot unlink the first's live socket;
+	# the LMMS_TESTING seam runs the competing starter between classification
+	# and removal.
+	src/core/ControlServerStaleSocketRaceTest.cpp
 	src/core/ControlTempoMapCommandsTest.cpp
 	# The 0.3.0 verb wave's four ids (clip.trim, clip.slip, note.probability_set,
 	# render.stems): the three EDIT verbs' inverses are exercised for real -
