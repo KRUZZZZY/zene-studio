@@ -2338,6 +2338,10 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# (new-p20-100): a descriptor that left the set must not keep select()'s nfds
 		# high. Pure fd_set bookkeeping, no socket, may run beside the other tests.
 		src/core/AbletonLinkFdSetAdapterTest.cpp
+		# The vendored asio pipe get_executor() returns the pipe's stored executor
+		# by const reference (new-p10-512): address stability across calls, no
+		# temporary bound. Pure bookkeeping, no socket, may run beside others.
+		src/core/AbletonLinkPipeExecutorTest.cpp
 		# Zene's engine in a real Link session against a peer built from Link's own
 		# API (that test constructs ableton::Link itself, hence the link below).
 		src/core/AbletonLinkInteropTest.cpp
@@ -10776,6 +10780,8 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	# fd_set_adapter.hpp is asio's own header, so this test needs ableton_link's
 	# include directories and ASIO_STANDALONE definitions too.
 	target_link_libraries(AbletonLinkFdSetAdapterTest PRIVATE ableton_link)
+	# basic_readable_pipe/basic_writable_pipe.hpp are asio headers too.
+	target_link_libraries(AbletonLinkPipeExecutorTest PRIVATE ableton_link)
 	# The ESP32 port's Context.hpp includes <freertos/...>; these host stand-ins
 	# provide it for this one test. Nothing else sees this directory.
 	target_link_libraries(AbletonLinkEsp32RunnerTest PRIVATE ableton_link)
