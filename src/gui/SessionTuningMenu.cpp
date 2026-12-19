@@ -82,7 +82,8 @@ RefusalWords refusalWords(const QString& command)
 		return {QMenu::tr("Could not reset the session tuning"),
 			QMenu::tr("Try again; the current tuning is unchanged.")};
 	}
-	return {QMenu::tr("Could not publish over MTS-ESP"), QMenu::tr("Install the MTS-ESP library, then try again.")};
+	return {QMenu::tr("Could not publish over MTS-ESP"), QMenu::tr("Map every key (or reset to 12-TET) if the table has unmapped keys; "
+		"otherwise install the MTS-ESP library, then try again.")};
 }
 
 //! The warning box a refused entry raises: a real dialog, so the whole reason is read (a status bar
