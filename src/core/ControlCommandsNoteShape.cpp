@@ -34,7 +34,6 @@
 #include <QJsonArray>
 #include <QStringList>
 
-#include "ClipLinks.h"
 #include "ControlCommandsNoteShared.h"
 #include "ControlCommandDef.h"
 #include "ControlEdit.h"
@@ -42,7 +41,6 @@
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
 #include "ControlVocabulary.h"
-#include "Engine.h"
 #include "MidiClip.h"
 #include "ControlScaleShared.h"
 #include "Note.h"

@@ -875,6 +875,7 @@ tests/src/core/LinkAudioStreamTestParts3.h
 # cluster 5701: meter.measure_file refuses a short file read.
 tests/src/core/MeterMeasureFileShortReadTest.cpp
 tests/src/core/MidiAlsaSeqPortReuseTest.cpp
+tests/src/core/NotePlaybackTestArticulations.h
 tests/src/core/NotePlaybackTestParts1.h
 tests/src/core/NotePlaybackTestParts2.h
 tests/src/core/ProjectContainerSaveTestParts1.h
@@ -2953,6 +2954,7 @@ tests/src/core/ClipJoinRippleTest.cpp
 tests/src/core/ClipOffsetFadePairTest.cpp
 tests/src/core/ClipOffsetFadeTest.cpp
 tests/src/core/ClipSerialisationTest.cpp
+tests/src/core/ClipSerialisationTestSteps.h
 tests/src/core/ClipTransposeTest.cpp
 tests/src/core/CollabPolicyTest.cpp
 tests/src/core/CollabTransportTest.cpp
