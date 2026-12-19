@@ -31,6 +31,7 @@
 #include <QVBoxLayout>
 
 #include "AutomatableButton.h"
+#include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "Fader.h"
@@ -165,33 +166,57 @@ void VcaStripView::contextMenuEvent(QContextMenuEvent* event)
 
 
 
-void populateVcaMenu(QMenu* menu, mix_ch_t channelIndex, std::function<void()> changed)
+namespace
 {
-	Mixer* mixer = Engine::mixer();
-	if (mixer == nullptr || channelIndex >= static_cast<mix_ch_t>(mixer->numChannels())) { return; }
-	MixerChannel* channel = mixer->mixerChannel(channelIndex);
-	const QString channelId = QStringLiteral("ch-%1").arg(channel->id());
 
-	auto run = [changed](const QString& id, const QJsonObject& args) {
-		const ControlResult result = ControlRegistry::instance()->invoke(id, args);
+//! Invoke one command and run @a changed after it (the channel menu's one dispatch seam).
+using VcaMenuRun = std::function<void(const QString&, const QJsonObject&)>;
+
+VcaMenuRun makeMenuRun(std::function<void()> changed)
+{
+	return [changed](const QString& id, const QJsonObject& args) {
+		ControlRegistry::instance()->invoke(id, args);
 		if (changed) { changed(); }
-		return result;
 	};
+}
 
-	for (VcaGroup* group : mixer->vcaGroups())
-	{
-		QAction* entry = menu->addAction(group->name());
-		entry->setCheckable(true);
-		const bool member = group->contains(channelIndex);  // a channel can be in several groups (review L20 #2)
-		entry->setChecked(member);
-		const QString groupId = QStringLiteral("vca-%1").arg(group->id());
-		QObject::connect(entry, &QAction::triggered, menu, [run, groupId, channelId, member]() {
-			run(member ? QStringLiteral("vca.unassign") : QStringLiteral("vca.assign"),
-				QJsonObject{{QStringLiteral("group"), groupId}, {QStringLiteral("channel"), channelId}});
-		});
-	}
-	if (!mixer->vcaGroups().empty()) { menu->addSeparator(); }
-	const QString name = channel->m_name;
+//! The live membership of the channel a menu entry names, at TRIGGER time:
+//! 1 = a live member (unassign), 0 = not a member but both endpoints exist (assign),
+//! -1 = an endpoint is gone (a removed group or channel cannot be toggled; the click
+//! is then a no-op, never a stale dispatch).
+int liveMembershipState(int groupNumericId, const QString& channelId)
+{
+	Mixer* liveMixer = Engine::mixer();
+	if (liveMixer == nullptr) { return -1; }
+	VcaGroup* liveGroup = liveMixer->vcaGroup(groupNumericId);
+	if (liveGroup == nullptr) { return -1; }
+	ControlResult channelError;
+	MixerChannel* liveChannel = control::resolveMixerChannel(channelId, &channelError);
+	if (liveChannel == nullptr) { return -1; }
+	return liveGroup->contains(static_cast<mix_ch_t>(liveChannel->index())) ? 1 : 0;
+}
+
+//! One group's checkable entry: checked now, and toggled by LIVE membership when fired
+//! (another client can change it while the menu is open; new-p15-234).
+void addVcaToggleEntry(QMenu* menu, VcaGroup* group, mix_ch_t channelIndex,
+	const QString& channelId, const VcaMenuRun& run)
+{
+	QAction* entry = menu->addAction(group->name());
+	entry->setCheckable(true);
+	entry->setChecked(group->contains(channelIndex));  // a channel can be in several groups (review L20 #2)
+	const int groupNumericId = group->id();
+	const QString groupId = QStringLiteral("vca-%1").arg(groupNumericId);
+	QObject::connect(entry, &QAction::triggered, menu, [run, groupId, channelId, groupNumericId]() {
+		const int state = liveMembershipState(groupNumericId, channelId);
+		if (state < 0) { return; }
+		run(state == 1 ? QStringLiteral("vca.unassign") : QStringLiteral("vca.assign"),
+			QJsonObject{{QStringLiteral("group"), groupId}, {QStringLiteral("channel"), channelId}});
+	});
+}
+
+//! The trailing "New VCA group" entry: create named after the channel, then assign it.
+void addNewVcaGroupEntry(QMenu* menu, const QString& name, const QString& channelId, const VcaMenuRun& run)
+{
 	QAction* create = menu->addAction(QObject::tr("New VCA group"));
 	QObject::connect(create, &QAction::triggered, menu, [run, name, channelId]() {
 		const ControlResult made = ControlRegistry::instance()->invoke(QStringLiteral("vca.create"),
@@ -200,6 +225,24 @@ void populateVcaMenu(QMenu* menu, mix_ch_t channelIndex, std::function<void()> c
 		run(QStringLiteral("vca.assign"), QJsonObject{{QStringLiteral("group"),
 			made.result.value(QStringLiteral("group"))}, {QStringLiteral("channel"), channelId}});
 	});
+}
+
+} // anonymous namespace
+
+void populateVcaMenu(QMenu* menu, mix_ch_t channelIndex, std::function<void()> changed)
+{
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr || channelIndex >= static_cast<mix_ch_t>(mixer->numChannels())) { return; }
+	MixerChannel* channel = mixer->mixerChannel(channelIndex);
+	const QString channelId = QStringLiteral("ch-%1").arg(channel->id());
+	const VcaMenuRun run = makeMenuRun(changed);
+
+	for (VcaGroup* group : mixer->vcaGroups())
+	{
+		addVcaToggleEntry(menu, group, channelIndex, channelId, run);
+	}
+	if (!mixer->vcaGroups().empty()) { menu->addSeparator(); }
+	addNewVcaGroupEntry(menu, channel->m_name, channelId, run);
 }
 
 } // namespace lmms::gui
