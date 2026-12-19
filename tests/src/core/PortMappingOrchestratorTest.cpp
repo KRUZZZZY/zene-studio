@@ -107,6 +107,52 @@ private slots:
 		QCOMPARE(PortMapping::lanAddress(QHostAddress(QHostAddress::LocalHost)), QHostAddress(QHostAddress::LocalHost));
 		const QHostAddress lan = PortMapping::lanAddress(QHostAddress());
 		QVERIFY(lan.isNull() || (lan.protocol() == QAbstractSocket::IPv4Protocol && !lan.isLoopback()));
+		QVERIFY(lan.isNull() || isUsableLanIPv4(lan));  // cluster new-p18-78: never a link-local guess
+	}
+
+	//! A LAN address a router can be reached at: RFC1918, carrier-grade NAT and ordinary public unicast
+	//! are usable; link-local and the other never-routable ranges are not, however they were enumerated.
+	void usableLanClassification()
+	{
+		for (const char* address : {"169.254.1.1", "169.254.255.254", "0.0.0.0", "0.1.2.3", "127.0.0.1",
+				 "192.0.0.8", "192.0.2.1", "192.88.99.1", "198.18.0.1", "198.19.255.254", "198.51.100.20",
+				 "203.0.113.7", "224.0.0.1", "240.0.0.1", "255.255.255.255"})
+		{
+			QVERIFY2(!isUsableLanIPv4(QHostAddress(QString::fromLatin1(address))), address);
+		}
+		for (const char* address : {"10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.20", "100.64.0.1",
+				 "100.127.255.254", "8.8.8.8", "192.0.0.9", "192.0.0.10"})
+		{
+			QVERIFY2(isUsableLanIPv4(QHostAddress(QString::fromLatin1(address))), address);
+		}
+		QVERIFY(!isUsableLanIPv4(QHostAddress(QStringLiteral("2001:db8::1"))));
+		QVERIFY(!isUsableLanIPv4(QHostAddress()));
+	}
+
+	//! cluster new-p18-78: an up link-local interface enumerated first must not win over a real LAN
+	//! address - the guessed gateway would be 169.254.x.1 and the mapping would name the wrong host.
+	void preferredLanSkipsLinkLocal()
+	{
+		const auto addr = [](const char* text) { return QHostAddress(QString::fromLatin1(text)); };
+		QCOMPARE(preferredLanAddress({addr("169.254.1.5"), addr("192.168.1.20")}), addr("192.168.1.20"));
+		QCOMPARE(preferredLanAddress({addr("169.254.9.9"), addr("10.0.0.5")}), addr("10.0.0.5"));
+		QCOMPARE(preferredLanAddress({addr("0.0.0.0"), addr("224.0.0.1"), addr("172.16.0.2")}), addr("172.16.0.2"));
+		QCOMPARE(preferredLanAddress({addr("169.254.1.5"), addr("8.8.8.8")}), addr("8.8.8.8"));
+		QVERIFY(preferredLanAddress({addr("169.254.1.5")}).isNull());
+		QVERIFY(preferredLanAddress({addr("2001:db8::1"), addr("203.0.113.7")}).isNull());
+		QVERIFY(preferredLanAddress({}).isNull());
+	}
+
+	//! Preference among usable addresses is unchanged where it was right: a private LAN address beats
+	//! an earlier public or carrier-grade one, and a lone usable address is still returned.
+	void preferredLanFallbacks()
+	{
+		const auto addr = [](const char* text) { return QHostAddress(QString::fromLatin1(text)); };
+		QCOMPARE(preferredLanAddress({addr("8.8.8.8"), addr("192.168.1.20")}), addr("192.168.1.20"));
+		QCOMPARE(preferredLanAddress({addr("100.64.1.2"), addr("192.168.1.20")}), addr("192.168.1.20"));
+		QCOMPARE(preferredLanAddress({addr("8.8.8.8"), addr("100.64.1.2")}), addr("100.64.1.2"));
+		QCOMPARE(preferredLanAddress({addr("100.64.1.2")}), addr("100.64.1.2"));
+		QCOMPARE(preferredLanAddress({addr("8.8.8.8")}), addr("8.8.8.8"));
 	}
 
 	void aFreshMappingReportsNothingAndStopIsHarmless()
