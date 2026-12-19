@@ -165,6 +165,18 @@ lmms--gui--GroupBox > lmms--gui--PixmapButton {
 	min-height: 0px;
 }
 
+/* The Wave Shaper (and its Dynamics Processor sibling) place their wavegraph pixmap buttons
+   by hand at their bitmap size, 16px apart, and the Wave Shaper's Clip LED likewise; the
+   push-button padding and min-height above would stretch them to 30px and stack each button
+   over the next, so a click on a covered centre reaches the button on top (new-p16-267). */
+lmms--gui--WaveShaperControlDialog > lmms--gui--PixmapButton,
+lmms--gui--WaveShaperControlDialog > lmms--gui--LedCheckBox,
+lmms--gui--DynProcControlDialog > lmms--gui--PixmapButton {
+	padding: 0px;
+	border: none;
+	min-height: 0px;
+}
+
 QToolButton {
 	background: transparent;
 	color: @text;
