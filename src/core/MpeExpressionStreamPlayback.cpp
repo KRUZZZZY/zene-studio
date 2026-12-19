@@ -210,7 +210,7 @@ void NotePlayHandle::sendMpeExpressionAxisEvent( int axis, int value, f_cnt_t of
 
 
 
-f_cnt_t NotePlayHandle::mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
+std::optional<f_cnt_t> NotePlayHandle::mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
 	f_cnt_t framesThisPeriod, f_cnt_t periodStart, double framesPerTick )
 {
 	// 64-bit throughout (see the header): on LLP64 `long` is 32 bits, so the
@@ -229,7 +229,7 @@ f_cnt_t NotePlayHandle::mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
 	}
 	if( delta >= static_cast<std::int64_t>( framesThisPeriod ) )
 	{
-		return kNoMpeStreamOffset;
+		return std::nullopt;
 	}
 	return periodStart + static_cast<f_cnt_t>( delta );
 }
@@ -289,10 +289,17 @@ void NotePlayHandle::scheduleMpeStreamAxis( const std::vector<MpeExpressionPoint
 			continue;
 		}
 		// The offset is mpeStreamPointOffset()'s answer, not a second copy of
-		// its arithmetic here, so the two can never disagree.
-		sendMpeExpressionAxisEvent( axis, point->value,
-			mpeStreamPointOffset( point->tick, startFrame, framesThisPeriod, periodStart,
-				framesPerTick ) );
+		// its arithmetic here, so the two can never disagree. The pre-filter
+		// above already confined `frame` to this period, so absence here
+		// would mean the two windows drifted apart; skip rather than forward
+		// an unchecked offset (new-p20-91).
+		const auto offset = mpeStreamPointOffset( point->tick, startFrame, framesThisPeriod,
+			periodStart, framesPerTick );
+		if( !offset.has_value() )
+		{
+			continue;
+		}
+		sendMpeExpressionAxisEvent( axis, point->value, offset.value() );
 	}
 }
 
