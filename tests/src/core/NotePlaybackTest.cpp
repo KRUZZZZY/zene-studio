@@ -480,6 +480,10 @@ private slots:
 	//! Cluster new-p14-121: with range 3 and repeats 2 the up/down and down/up arpeggios reach every step of the range.
 	void upDownArpeggioWithRepeatsReachesEveryStep();
 
+	//! Cluster new-p22-43-port: a three-tone chord (Major {0,4,7}) played up-and-down must
+	//! sound its middle tone (key 64) as well as keys 60 and 67.
+	void upDownArpeggioOfThreeToneChordKeepsTheMiddleTone();
+
 	//! Note repeats are not rounded to their step, so 1.5 repeats reach the arpeggio. The slot arithmetic
 	//! then divided by range / repeats = 1 / 1.5, which truncates to zero: a cycled arpeggio took the
 	//! modulo by zero in the audio path. 1.5 plays as the whole number below it (1), a single pitch.
