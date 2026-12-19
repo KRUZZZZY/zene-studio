@@ -78,14 +78,18 @@ bool isUsableTemplateName(const QString& name, ControlResult* error)
 //! The bindings of \a loaded that this project cannot answer for, by name.
 //! Asked through ControllerSurface::resolveTarget() - the same resolver
 //! applyTemplate() uses - so "what it skipped" and "what it can bind" cannot
-//! disagree.
+//! disagree. A name that is ambiguous (see ambiguousTemplateTargets) does
+//! not resolve either, however many controls answer to it, so it is
+//! reported here too and counts as not resolvable in template_list.
 QStringList unresolvedTargets(const ControllerTemplate& loaded)
 {
 	ControllerSurface& surface = ControllerSurface::instance();
+	const QStringList ambiguous = surface.ambiguousTemplateTargets(loaded);
 	QStringList missing;
 	for (const ControllerTemplateBinding& binding : loaded.bindings)
 	{
-		if (surface.resolveTarget(binding.targetName) == nullptr)
+		if (surface.resolveTarget(binding.targetName) == nullptr
+			|| ambiguous.contains(binding.targetName))
 		{
 			missing.append(binding.targetName);
 		}
@@ -215,7 +219,11 @@ void registerControllerTemplateApply(ControlRegistry& registry)
 		"a whole. A binding whose target is already driven by a MIDI controller is re-bound, "
 		"which is what makes applying a template a way to move a surface onto a different set of "
 		"addresses. This creates project state (the model's <connection> element), so the project "
-		"is marked modified. controller.surface_state reports the resulting surface.");
+		"is marked modified. controller.surface_state reports the resulting surface. A target "
+		"name that cannot be bound uniquely - bound more than once in the template, or shared "
+		"by more than one control in this project - refuses the whole apply instead: a typed "
+		"Refused naming the ambiguous target(s), with nothing bound, because resolving both "
+		"copies to the first matching control would bind one model twice and report it as two.");
 	cmd.argsSchema = objectSchema({{QStringLiteral("name"), stringProperty()}});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("name"), stringProperty()},
@@ -238,13 +246,32 @@ void registerControllerTemplateApply(ControlRegistry& registry)
 					.arg(name, ControllerSurface::templateDirectory()));
 		}
 
+		// An ambiguous target name refuses the whole apply before anything
+		// is bound (cluster new-p17-268): the template binds the name more
+		// than once, or this project holds more than one control answering
+		// to it, so there is no model the name uniquely means. Binding the
+		// first match twice would replace the first binding on that one
+		// model while 'bound' counted both.
+		const ControllerTemplate loaded = surface.loadTemplate(name);
+		const QStringList ambiguous = surface.ambiguousTemplateTargets(loaded);
+		if (!ambiguous.isEmpty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("template '%1' cannot be applied: target name(s) %2 are "
+					"ambiguous in this project - bound more than once in the template, or "
+					"shared by more than one control - so no single control can be bound "
+					"for them; nothing was bound. Rename the controls so each name is "
+					"unique, fix the template, and apply again")
+					.arg(name, ambiguous.join(QStringLiteral(", "))));
+		}
+
 		// The surface does the binding; the command only reports it.
 		// ControllerSurface::applyTemplate resolves each target by
 		// fullDisplayName() and skips what it cannot resolve, which is the one
 		// implementation controller.template_apply, a future menu and the tests
 		// all go through.
 		const int created = surface.applyTemplate(name);
-		const QStringList missing = unresolvedTargets(surface.loadTemplate(name));
+		const QStringList missing = unresolvedTargets(loaded);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("name"), name);

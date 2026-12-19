@@ -25,6 +25,7 @@
 #include <QDomDocument>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
@@ -43,8 +44,12 @@
 #include "Controller.h"
 #include "ControllerConnection.h"
 #include "ControllerSurface.h"
+#include "ControlAutomationSupport.h"
+#include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
 #include "MidiController.h"
 #include "MidiEvent.h"
 #include "MidiLearn.h"
@@ -75,6 +80,27 @@ MidiController* boundMidiController(const AutomatableModel* model)
 	auto* connection = model->controllerConnection();
 	if (connection == nullptr) { return nullptr; }
 	return dynamic_cast<MidiController*>(connection->getController());
+}
+
+//! The first parameter automation.get_state names for @a track, or empty.
+QString firstAutomationParameterId(const QString& track)
+{
+	const ControlResult state = ControlRegistry::instance()->invoke(
+		QStringLiteral("automation.get_state"), {{QStringLiteral("track"), track}});
+	const QJsonArray tracks = state.result.value(QStringLiteral("tracks")).toArray();
+	if (tracks.isEmpty()) { return QString(); }
+	const QJsonArray parameters = tracks.first().toObject().value(QStringLiteral("parameters")).toArray();
+	return parameters.isEmpty() ? QString() : parameters.first().toObject().value(QStringLiteral("id")).toString();
+}
+
+//! The model behind @a parameter of @a track, through the commands' own resolver.
+AutomatableModel* automationParameterModel(const QString& track, const QString& parameter)
+{
+	ControlTarget target;
+	control::AutomationParameter found;
+	ControlResult error;
+	const QJsonObject args{{QStringLiteral("track"), track}, {QStringLiteral("parameter"), parameter}};
+	return control::resolveAutomationParameter(args, &target, &found, &error) ? found.model : nullptr;
 }
 
 //! Bind \a model through the landed MIDI-learn path - the same one-click
@@ -138,6 +164,35 @@ const QString kTemplate = QStringLiteral("zene-surface-selftest");
 //! project (the case controller.template_list reports as 'missing').
 const QString kUnresolvableTemplate = QStringLiteral("zene-surface-unresolvable");
 
+//! A third name, for templates whose target names are ambiguous (cluster
+//! new-p17-268): two saved bindings for one name, or one name two live
+//! controls answer to.
+const QString kAmbiguousTemplate = QStringLiteral("zene-surface-ambiguous");
+
+//! One saved binding, as a hand-written template file holds it.
+ControllerTemplateBinding templateBinding(int channel, int controller, const QString& targetName)
+{
+	ControllerTemplateBinding binding;
+	binding.channel = channel;
+	binding.controller = controller;
+	binding.targetName = targetName;
+	return binding;
+}
+
+//! Write \a templ as a real template file in the store, the way
+//! saveTemplate() would leave it (the ATemplateThatBindsNothing pattern).
+bool writeTemplateFile(const ControllerTemplate& templ)
+{
+	ControllerSurface& surface = ControllerSurface::instance();
+	QDir().mkpath(ControllerSurface::templateDirectory());
+	QFile file(surface.templatePathFor(templ.name));
+	if (!file.open(QIODevice::WriteOnly)) { return false; }
+	const bool written = file.write(
+		QJsonDocument(templ.toJson()).toJson(QJsonDocument::Compact)) > 0;
+	file.close();
+	return written;
+}
+
 } // namespace
 
 class ControllerSurfaceTest : public QObject
@@ -147,6 +202,9 @@ class ControllerSurfaceTest : public QObject
 private slots:
 	void initTestCase()
 	{
+#ifdef LMMS_TEST_PLUGIN_DIR
+		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);  // a real instrument for the track + parameter mapping case
+#endif
 		Engine::init(true);
 		QVERIFY(Engine::getSong() != nullptr);
 		// A command-driven case below needs the registry addressable; without
@@ -161,6 +219,7 @@ private slots:
 		// run's template list.
 		ControllerSurface::instance().removeTemplate(kTemplate);
 		ControllerSurface::instance().removeTemplate(kUnresolvableTemplate);
+		ControllerSurface::instance().removeTemplate(kAmbiguousTemplate);
 		Engine::destroy();
 	}
 
@@ -825,6 +884,331 @@ private slots:
 			"a template that bound nothing marked the project modified");
 
 		QVERIFY(surface.removeTemplate(kUnresolvableTemplate));
+	}
+
+	/*! Cluster new-p17-268: a saved template can hold TWO bindings for one
+	 *  target name (saved from a project with two identically named
+	 *  controls). Applying it resolved both names to the first matching
+	 *  model: the second bindMidiController() replaced - and deleted - the
+	 *  first connection (AutomatableModel::setControllerConnection), yet
+	 *  applyTemplate counted both, so the reply reported two bindings
+	 *  though only one model ended up bound. An ambiguous target name must
+	 *  be refused whole, before anything is bound: no model driven, the
+	 *  project left clean, and no other binding of the same template
+	 *  applied either (a partial refusal that bound the unambiguous rest
+	 *  would still leave the caller believing the template applied). */
+	void ApplyingATemplateWithDuplicateTargetNamesIsRefused()
+	{
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
+		ControllerSurface& surface = ControllerSurface::instance();
+		surface.removeTemplate(kAmbiguousTemplate);
+
+		const QString duplicateName = QStringLiteral("Surface Duplicate Template Knob");
+		FloatModel first(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(), duplicateName);
+		FloatModel second(0.75f, 0.0f, 1.0f, 0.01f, Engine::getSong(), duplicateName);
+		FloatModel other(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Duplicate Template Other"));
+		QCOMPARE(first.fullDisplayName(), second.fullDisplayName());
+
+		ControllerTemplate templ;
+		templ.name = kAmbiguousTemplate;
+		templ.bindings.append(templateBinding(11, 31, first.fullDisplayName()));
+		templ.bindings.append(templateBinding(12, 32, first.fullDisplayName()));
+		templ.bindings.append(templateBinding(13, 33, other.fullDisplayName()));
+		QVERIFY(writeTemplateFile(templ));
+
+		Song* song = Engine::getSong();
+		song->noteProjectSaved(QString());
+		QVERIFY2(!song->isModified(), "the project did not start clean");
+
+		const ControlResult applied = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.template_apply"),
+			{{QStringLiteral("name"), kAmbiguousTemplate}});
+		QVERIFY2(!applied.ok, "a template with two bindings for one target name must be refused");
+		QCOMPARE(applied.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(applied.errorMessage.contains(first.fullDisplayName()),
+			qPrintable(applied.errorMessage));
+		QVERIFY2(applied.errorMessage.contains(QStringLiteral("ambiguous")),
+			qPrintable(applied.errorMessage));
+		QVERIFY(boundMidiController(&first) == nullptr);
+		QVERIFY(boundMidiController(&second) == nullptr);
+		QVERIFY(boundMidiController(&other) == nullptr);
+		QVERIFY2(!song->isModified(), "a refused template_apply marked the project modified");
+		// The name itself does not resolve: two live controls answer to it.
+		QVERIFY(surface.resolveTarget(first.fullDisplayName()) == nullptr);
+
+		// The surface underneath the command refuses the same way: it binds
+		// nothing and so counts nothing.
+		QCOMPARE(surface.applyTemplate(kAmbiguousTemplate), 0);
+		QVERIFY(boundMidiController(&first) == nullptr);
+		QVERIFY(boundMidiController(&second) == nullptr);
+		QVERIFY(boundMidiController(&other) == nullptr);
+
+		QVERIFY(surface.removeTemplate(kAmbiguousTemplate));
+	}
+
+	/*! The project-side half of the same ambiguity: ONE saved binding whose
+	 *  target name two live controls in this project answer to. Resolving
+	 *  it to the first match would bind whichever control the tree walk
+	 *  meets first - not the one the template was saved from. */
+	void ApplyingATemplateForANameTwoControlsShareIsRefused()
+	{
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
+		ControllerSurface& surface = ControllerSurface::instance();
+		surface.removeTemplate(kAmbiguousTemplate);
+
+		const QString sharedName = QStringLiteral("Surface Shared Template Knob");
+		FloatModel first(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(), sharedName);
+		FloatModel second(0.75f, 0.0f, 1.0f, 0.01f, Engine::getSong(), sharedName);
+		QCOMPARE(first.fullDisplayName(), second.fullDisplayName());
+
+		ControllerTemplate templ;
+		templ.name = kAmbiguousTemplate;
+		templ.bindings.append(templateBinding(11, 31, first.fullDisplayName()));
+		QVERIFY(writeTemplateFile(templ));
+
+		Song* song = Engine::getSong();
+		song->noteProjectSaved(QString());
+		QVERIFY2(!song->isModified(), "the project did not start clean");
+
+		const ControlResult applied = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.template_apply"),
+			{{QStringLiteral("name"), kAmbiguousTemplate}});
+		QVERIFY2(!applied.ok, "a name two live controls share must be refused, not guessed");
+		QCOMPARE(applied.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(applied.errorMessage.contains(QStringLiteral("ambiguous")),
+			qPrintable(applied.errorMessage));
+		QVERIFY(boundMidiController(&first) == nullptr);
+		QVERIFY(boundMidiController(&second) == nullptr);
+		QVERIFY2(!song->isModified(), "a refused template_apply marked the project modified");
+		QVERIFY(surface.resolveTarget(first.fullDisplayName()) == nullptr);
+
+		QVERIFY(surface.removeTemplate(kAmbiguousTemplate));
+	}
+
+	/*! Negative control for the two refusals above: duplicate bindings for a
+	 *  name that is NOT in this project at all are the ordinary cross-project
+	 *  case - both are skipped and reported missing, and the bindings that
+	 *  do resolve still apply. The ambiguity refusal must not turn the
+	 *  documented partial apply into a whole-template failure for targets
+	 *  this project simply does not have. */
+	void DuplicateBindingsForAMissingTargetStillApplyTheRest()
+	{
+		QTemporaryDir store;
+		QVERIFY(store.isValid());
+		const auto restoreDir = qScopeGuard([previous = ConfigManager::inst()->workingDir()] {
+			ConfigManager::inst()->setWorkingDir(previous);
+		});
+		ConfigManager::inst()->setWorkingDir(store.path());
+
+		ControllerSurface& surface = ControllerSurface::instance();
+		surface.removeTemplate(kAmbiguousTemplate);
+
+		const QString missingName = QStringLiteral("no such control in this project");
+		FloatModel other(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Missing Duplicate Other"));
+
+		ControllerTemplate templ;
+		templ.name = kAmbiguousTemplate;
+		templ.bindings.append(templateBinding(11, 21, missingName));
+		templ.bindings.append(templateBinding(12, 22, missingName));
+		templ.bindings.append(templateBinding(13, 23, other.fullDisplayName()));
+		QVERIFY(writeTemplateFile(templ));
+
+		const ControlResult applied = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.template_apply"),
+			{{QStringLiteral("name"), kAmbiguousTemplate}});
+		QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+		QCOMPARE(applied.result.value(QStringLiteral("bound")).toInt(), 1);
+		QCOMPARE(applied.result.value(QStringLiteral("skipped")).toInt(), 2);
+		const QJsonArray missing = applied.result.value(QStringLiteral("missing")).toArray();
+		QCOMPARE(missing.size(), 2);
+		QCOMPARE(missing.at(0).toString(), missingName);
+		QCOMPARE(missing.at(1).toString(), missingName);
+
+		MidiController* bound = boundMidiController(&other);
+		QVERIFY(bound != nullptr);
+		QCOMPARE(bound->midiPort().inputController(), 23);
+
+		QVERIFY(surface.removeTemplate(kAmbiguousTemplate));
+	}
+
+	/*! Sibling of the template refusal, through the other caller of
+	 *  ControllerSurface::resolveTarget: controller.map addressing a
+	 *  parameter by a name two live controls share must be refused as
+	 *  ambiguous (typed), not bound to the first match and not reported
+	 *  as "no such parameter". Track + parameter addressing is the way
+	 *  to name one of them; the name alone cannot. */
+	void MappingByAnAmbiguousTargetNameIsRefused()
+	{
+		const QString sharedName = QStringLiteral("Surface Ambiguous Map Knob");
+		FloatModel first(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(), sharedName);
+		FloatModel second(0.75f, 0.0f, 1.0f, 0.01f, Engine::getSong(), sharedName);
+		QCOMPARE(first.fullDisplayName(), second.fullDisplayName());
+
+		const ControlResult mapped = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.map"),
+			{{QStringLiteral("target"), first.fullDisplayName()},
+				{QStringLiteral("channel"), 1}, {QStringLiteral("controller"), 21}});
+		QVERIFY2(!mapped.ok, "mapping by a name two controls share must be refused");
+		QCOMPARE(mapped.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(mapped.errorMessage.contains(QStringLiteral("ambiguous")),
+			qPrintable(mapped.errorMessage));
+		QVERIFY(boundMidiController(&first) == nullptr);
+		QVERIFY(boundMidiController(&second) == nullptr);
+	}
+
+	/*! Cluster new-p17-268 round 2: a mapping made by display name while the
+	 *  name was unique keeps an unambiguous undo/redo target. A second
+	 *  same-named control created afterwards must not turn undo/redo into
+	 *  silent no-ops: re-resolving by the now-shared name would answer
+	 *  nullptr and change nothing, so the recorded step has to remember
+	 *  WHICH model was mapped. Verified on the actual binding state. */
+	void UndoingAMapByNameWorksAfterADuplicateNameAppears()
+	{
+		const QString name = QStringLiteral("Surface Late Duplicate Map Knob");
+		FloatModel knob(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(), name);
+		QCOMPARE(knob.fullDisplayName(), name);
+
+		const ControlResult mapped = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.map"),
+			{{QStringLiteral("target"), name}, {QStringLiteral("channel"), 1},
+				{QStringLiteral("controller"), 21}});
+		QVERIFY2(mapped.ok, qPrintable(mapped.errorMessage));
+		QVERIFY(boundMidiController(&knob) != nullptr);
+		QCOMPARE(boundMidiController(&knob)->midiPort().inputController(), 21);
+
+		// The name stops being unique AFTER the mapping (and its undo step)
+		// were recorded.
+		FloatModel late(0.75f, 0.0f, 1.0f, 0.01f, Engine::getSong(), name);
+		QCOMPARE(late.fullDisplayName(), knob.fullDisplayName());
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), QJsonObject()).ok);
+		QVERIFY2(boundMidiController(&knob) == nullptr,
+			"undoing the map left the mapping behind once the name was shared");
+		QVERIFY(boundMidiController(&late) == nullptr);
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.redo"), QJsonObject()).ok);
+		QVERIFY(boundMidiController(&knob) != nullptr);
+		QCOMPARE(boundMidiController(&knob)->midiPort().inputController(), 21);
+		QVERIFY(boundMidiController(&late) == nullptr);
+	}
+
+	/*! The unmap half of the same preservation: undoing an unmap made by
+	 *  name must put the mapping back on the model it was taken from, even
+	 *  when a same-named control has appeared since. */
+	void UndoingAnUnmapByNameWorksAfterADuplicateNameAppears()
+	{
+		const QString name = QStringLiteral("Surface Late Duplicate Unmap Knob");
+		FloatModel knob(0.25f, 0.0f, 1.0f, 0.01f, Engine::getSong(), name);
+
+		const ControlResult mapped = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.map"),
+			{{QStringLiteral("target"), name}, {QStringLiteral("channel"), 1},
+				{QStringLiteral("controller"), 22}});
+		QVERIFY2(mapped.ok, qPrintable(mapped.errorMessage));
+		QVERIFY(boundMidiController(&knob) != nullptr);
+
+		const ControlResult unmapped = ControlRegistry::instance()->invoke(
+			QStringLiteral("controller.unmap"), {{QStringLiteral("target"), name}});
+		QVERIFY2(unmapped.ok, qPrintable(unmapped.errorMessage));
+		QVERIFY(boundMidiController(&knob) == nullptr);
+
+		FloatModel late(0.75f, 0.0f, 1.0f, 0.01f, Engine::getSong(), name);
+		QCOMPARE(late.fullDisplayName(), knob.fullDisplayName());
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), QJsonObject()).ok);
+		QVERIFY2(boundMidiController(&knob) != nullptr,
+			"undoing the unmap did not restore the mapping once the name was shared");
+		QCOMPARE(boundMidiController(&knob)->midiPort().inputController(), 22);
+		QVERIFY(boundMidiController(&late) == nullptr);
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.redo"), QJsonObject()).ok);
+		QVERIFY(boundMidiController(&knob) == nullptr);
+		QVERIFY(boundMidiController(&late) == nullptr);
+	}
+
+	/*! Cluster new-p17-268 round 2: a mapping addressed by track + parameter
+	 *  (not by display name) whose parameter's display name is SHARED with
+	 *  another track's identical parameter. The map/unmap themselves resolve
+	 *  unambiguously by track + parameter; their undo and redo must restore
+	 *  and remove the mapping on THAT parameter - verified by reading the
+	 *  actual binding state, because an undo that silently re-resolves by
+	 *  the shared name makes no change at all and still answers ok. */
+	void UndoingAMapByTrackAndParameterWithASharedNameRestoresOnlyThatParameter()
+	{
+		auto* first = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* second = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(first != nullptr && second != nullptr);
+		first->setName(QStringLiteral("Shared Undo Map Track"));
+		second->setName(QStringLiteral("Shared Undo Map Track"));
+		first->loadInstrument(QStringLiteral("tripleoscillator"));
+		second->loadInstrument(QStringLiteral("tripleoscillator"));
+		QVERIFY(first->instrument() != nullptr && second->instrument() != nullptr);
+
+		const QString firstTrack = control::trackIdOf(first);
+		const QString secondTrack = control::trackIdOf(second);
+		QVERIFY(firstTrack != secondTrack);
+		const QString parameter = firstAutomationParameterId(firstTrack);
+		QVERIFY2(!parameter.isEmpty(), "the instrument exposes no parameter to map");
+		AutomatableModel* firstModel = automationParameterModel(firstTrack, parameter);
+		AutomatableModel* secondModel = automationParameterModel(secondTrack, parameter);
+		QVERIFY(firstModel != nullptr && secondModel != nullptr && firstModel != secondModel);
+		// The collision is real: one display name, two distinct parameters.
+		QCOMPARE(firstModel->fullDisplayName(), secondModel->fullDisplayName());
+		QVERIFY(!firstModel->fullDisplayName().isEmpty());
+		QVERIFY(boundMidiController(firstModel) == nullptr);
+		QVERIFY(boundMidiController(secondModel) == nullptr);
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		auto invoke = [registry](const QString& id, const QJsonObject& args) {
+			return registry->invoke(id, args);
+		};
+
+		const ControlResult mapped = invoke(QStringLiteral("controller.map"),
+			{{QStringLiteral("track"), firstTrack}, {QStringLiteral("parameter"), parameter},
+				{QStringLiteral("controller"), 41}});
+		QVERIFY2(mapped.ok, qPrintable(mapped.errorMessage));
+		QVERIFY(boundMidiController(firstModel) != nullptr);
+		QCOMPARE(boundMidiController(firstModel)->midiPort().inputController(), 41);
+		QVERIFY(boundMidiController(secondModel) == nullptr);
+
+		QVERIFY(invoke(QStringLiteral("control.undo"), QJsonObject()).ok);
+		QVERIFY2(boundMidiController(firstModel) == nullptr,
+			"undoing the map left the mapping on the addressed parameter");
+		QVERIFY(boundMidiController(secondModel) == nullptr);
+
+		QVERIFY(invoke(QStringLiteral("control.redo"), QJsonObject()).ok);
+		QVERIFY(boundMidiController(firstModel) != nullptr);
+		QCOMPARE(boundMidiController(firstModel)->midiPort().inputController(), 41);
+		QVERIFY(boundMidiController(secondModel) == nullptr);
+
+		const ControlResult unmapped = invoke(QStringLiteral("controller.unmap"),
+			{{QStringLiteral("track"), firstTrack}, {QStringLiteral("parameter"), parameter}});
+		QVERIFY2(unmapped.ok, qPrintable(unmapped.errorMessage));
+		QVERIFY(boundMidiController(firstModel) == nullptr);
+
+		QVERIFY(invoke(QStringLiteral("control.undo"), QJsonObject()).ok);
+		QVERIFY2(boundMidiController(firstModel) != nullptr,
+			"undoing the unmap did not put the mapping back on the addressed parameter");
+		QCOMPARE(boundMidiController(firstModel)->midiPort().inputController(), 41);
+		QVERIFY(boundMidiController(secondModel) == nullptr);
+
+		QVERIFY(invoke(QStringLiteral("control.redo"), QJsonObject()).ok);
+		QVERIFY(boundMidiController(firstModel) == nullptr);
+		QVERIFY(boundMidiController(secondModel) == nullptr);
 	}
 
 	/*! Luna cluster 2772: controller.template_delete of a name the store does
