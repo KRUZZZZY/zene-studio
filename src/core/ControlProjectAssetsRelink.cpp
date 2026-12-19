@@ -119,6 +119,32 @@ bool matchesFrom(const QDomElement& element, const AssetElement& spec,
 	return ref.raw == from || (ref.resolved && ref.path == fromForward);
 }
 
+/*! How many references the document carries, counted exactly as the scan
+ *  counts them (ControlProjectAssets.cpp's collectReferences: a matching
+ *  asset element with a non-empty path attribute), stopping past the cap.
+ *  One definition of "reference" for both halves, so a project the scan
+ *  refuses cannot be relinked instead. */
+int countReferences(const QDomElement& parent, const QString& parentChain)
+{
+	int count = 0;
+	for (QDomElement element = parent.firstChildElement(); !element.isNull();
+		element = element.nextSiblingElement())
+	{
+		if (count > MaxProjectAssetReferences) { return count; }
+		const QString tag = element.tagName();
+		for (const AssetElement& spec : kAssetElements)
+		{
+			if (!elementMatches(spec, tag, parentChain)) { continue; }
+			if (!element.hasAttribute(QLatin1String(spec.attribute))) { continue; }
+			if (element.attribute(QLatin1String(spec.attribute)).isEmpty()) { continue; }
+			++count;
+		}
+		const QString chain = parentChain.isEmpty() ? tag : parentChain + QLatin1Char('/') + tag;
+		count += countReferences(element, chain);
+	}
+	return count;
+}
+
 /*! The rewrite walk: every reference that is the one the caller named gets
  *  \a stored written into its attribute. Everything else is left as read. */
 void collectReferencesAndRewrite(const QDomElement& parent, const QString& parentChain,
@@ -214,6 +240,19 @@ bool controlRelinkProjectAsset(const QString& projectPath, const QString& from, 
 	QDomDocument document;
 	QString format;
 	if (!readProjectDocument(projectPath, &document, &format, error)) { return false; }
+
+	// The same bound the scan refuses at (MaxProjectAssetReferences): without
+	// it, a project the read verbs will not report could still be rewritten
+	// here, one unbounded walk at a time. Refused whole, before any rewrite,
+	// so the file is left exactly as it was - dry runs included.
+	if (countReferences(document.documentElement(), QString()) > MaxProjectAssetReferences)
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 carries more than %2 file references, the most this verb reports "
+				"in one answer; nothing was rewritten")
+				.arg(projectPath).arg(MaxProjectAssetReferences));
+		return false;
+	}
 
 	const QString projectDir = QFileInfo(projectPath).absolutePath();
 	collectReferencesAndRewrite(document.documentElement(), QString(), projectDir, from,
