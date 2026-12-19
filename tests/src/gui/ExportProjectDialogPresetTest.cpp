@@ -442,6 +442,67 @@ private slots:
 		QVERIFY2(added.ok, qPrintable(added.errorMessage));
 	}
 
+	//! Cluster new-p14-102-port: choosing Surround on the WAV page disables the loudness report
+	//! (a surround export carries none), but switching the FILE FORMAT away from WAV exports
+	//! stereo, so the report must become available again - and switching back to WAV while
+	//! Surround is still the channels choice must disable (and clear) it again. Drives the
+	//! dialog's own combos, the widgets a user reaches. ZENE_EXPORT_SURROUND_FORMAT_PROOF_PNG
+	//! also writes a PNG of the re-enabled state, for evidence.
+	void switchingAwayFromSurroundWavReenablesTheLoudnessReport()
+	{
+		const ControlResult master = ControlRegistry::instance()->invoke(QStringLiteral("mixer.channel_format"),
+			{{QStringLiteral("channel"), masterId()}, {QStringLiteral("format"), QStringLiteral("5.1")}});
+		QVERIFY2(master.ok, qPrintable(master.errorMessage));
+		{
+			ExportProjectDialog dialog(m_world.path() + QStringLiteral("/dialog-surround-format.wav"),
+				ExportProjectDialog::Mode::ExportProject);
+			dialog.show();
+			QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+			QCheckBox* report = dialog.findChild<QCheckBox*>(QStringLiteral("exportLoudnessReport"));
+			QComboBox* channels = combo(&dialog, "exportChannelsCombo");
+			QComboBox* format = combo(&dialog, "exportFileFormatCombo");
+			QVERIFY2(report != nullptr && channels != nullptr && format != nullptr,
+				"the dialog lost its loudness, channels or file-format row");
+			const int surroundIndex = channels->findData(static_cast<int>(OutputSettings::ChannelMode::Surround));
+			const int stereoIndex = channels->findData(static_cast<int>(OutputSettings::ChannelMode::Stereo));
+			const int flacIndex = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::Flac));
+			const int waveIndex = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::Wave));
+			QVERIFY2(surroundIndex >= 0 && stereoIndex >= 0 && flacIndex >= 0 && waveIndex >= 0,
+				"a Surround, Stereo, FLAC or WAV choice is missing from the dialog");
+			QVERIFY2(report->isEnabled() && report->isChecked(), "stereo WAV does not offer the report");
+
+			// Surround WAV: no report is possible, so it is cleared and disabled.
+			channels->setCurrentIndex(surroundIndex);
+			QVERIFY2(!report->isChecked() && !report->isEnabled(),
+				"surround WAV did not clear and disable the loudness report");
+
+			// Away from WAV the export is stereo again: the option must be usable again.
+			format->setCurrentIndex(flacIndex);
+			QCOMPARE(dialog.exportSettings().channelMode(), OutputSettings::ChannelMode::Stereo);
+			QVERIFY2(report->isEnabled(),
+				"switching the format away from surround WAV left the loudness report disabled");
+			report->setChecked(true);
+			QVERIFY2(dialog.exportSettings().loudnessReport(), "the re-enabled report does not reach the render");
+			if (qEnvironmentVariableIsSet("ZENE_EXPORT_SURROUND_FORMAT_PROOF_PNG"))
+			{
+				const QString shot = qEnvironmentVariable("ZENE_EXPORT_SURROUND_FORMAT_PROOF_PNG");
+				QVERIFY2(dialog.grab().save(shot, "PNG"), qPrintable(shot));
+			}
+
+			// Back to WAV with Surround still chosen: cleared and disabled again.
+			format->setCurrentIndex(waveIndex);
+			QVERIFY2(!report->isEnabled() && !report->isChecked(),
+				"switching back to surround WAV left the loudness report enabled");
+			QVERIFY2(!dialog.exportSettings().loudnessReport(), "a surround WAV render asks for a report");
+
+			// And the channels row itself still re-enables it on the way back to Stereo.
+			channels->setCurrentIndex(stereoIndex);
+			QVERIFY2(report->isEnabled(), "switching the channels back to Stereo left the report disabled");
+		}
+		ControlRegistry::instance()->invoke(QStringLiteral("mixer.channel_format"),
+			{{QStringLiteral("channel"), masterId()}, {QStringLiteral("format"), QStringLiteral("stereo")}});
+	}
+
 private:
 	QTemporaryDir m_world;
 	QString m_clipId;

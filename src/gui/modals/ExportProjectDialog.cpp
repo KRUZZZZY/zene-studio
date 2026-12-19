@@ -353,6 +353,11 @@ void ExportProjectDialog::onFileFormatChanged(int /*index*/)
 	default:
 		break;
 	}
+
+	// The channels row is only on the WAV page, so leaving WAV (or returning to it with
+	// Surround still chosen) changes whether a loudness report is possible even though the
+	// channel combo itself did not move (cluster new-p14-102-port).
+	updateLoudnessReportAvailability();
 }
 
 void ExportProjectDialog::fillChannelModes()
@@ -373,12 +378,21 @@ void ExportProjectDialog::fillChannelModes()
 	m_channelModeComboBox->setAccessibleName(tr("Channels"));
 }
 
-void ExportProjectDialog::onChannelModeChanged(int index)
+void ExportProjectDialog::onChannelModeChanged(int /*index*/)
 {
-	const bool surround = static_cast<OutputSettings::ChannelMode>(m_channelModeComboBox->itemData(index).toInt())
-		== OutputSettings::ChannelMode::Surround;
-	if (surround) { m_loudnessReportBox->setChecked(false); }
-	m_loudnessReportBox->setEnabled(!surround);
+	updateLoudnessReportAvailability();
+}
+
+void ExportProjectDialog::updateLoudnessReportAvailability()
+{
+	if (m_loudnessReportBox == nullptr) { return; }
+	// Only a WAV export can be surround (exportSettings() reads the channels combo on the
+	// WAV page alone), so a Surround choice carried onto another format's page is stereo.
+	const bool surroundWav = exportFormat() == ProjectRenderer::ExportFileFormat::Wave
+		&& static_cast<OutputSettings::ChannelMode>(m_channelModeComboBox->currentData().toInt())
+			== OutputSettings::ChannelMode::Surround;
+	if (surroundWav) { m_loudnessReportBox->setChecked(false); }
+	m_loudnessReportBox->setEnabled(!surroundWav);
 }
 
 ProjectRenderer::ExportFileFormat ExportProjectDialog::exportFormat() const
