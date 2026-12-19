@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QJsonArray>
 #include <QMouseEvent>
@@ -82,9 +83,20 @@ int ControllerLaneView::yOfValue(int value) const
 	return static_cast<int>((1.0 - static_cast<double>(value) / maximum()) * (height() - 1));
 }
 
+//! The tick under pixel @a x, clamped to the supported int range: a scroll can be past
+//! INT_MAX ticks (NoteGrid::setScrollTicks clamps only below), and a double-to-int cast
+//! outside int is UB, so the value is clamped before it is converted.
+int tickAtClamped(const NoteGrid& grid, double x)
+{
+	const double tick = grid.tickAtX(x);
+	if (!(tick > 0.0)) { return 0; }
+	if (tick >= static_cast<double>(std::numeric_limits<int>::max())) { return std::numeric_limits<int>::max(); }
+	return static_cast<int>(tick);
+}
+
 int ControllerLaneView::snappedTick(int x) const
 {
-	return std::max(0, NoteGrid::snapDown(static_cast<int>(m_state.grid.tickAtX(x)), m_state.gridTicks));
+	return std::max(0, NoteGrid::snapDown(tickAtClamped(m_state.grid, x), m_state.gridTicks));
 }
 
 void ControllerLaneView::paintEvent(QPaintEvent*)
@@ -119,7 +131,7 @@ QString ControllerLaneView::pointerReadout(const LaneScale& scale) const
 		return tr("Erasing %1 to %2").arg(timeText(std::min(m_firstTick, m_lastTick)), timeText(std::max(m_firstTick, m_lastTick)));
 	}
 	if (m_drawing) { return tr("Drawing %1 at %2").arg(level, timeText(m_lastTick)); }
-	const int tick = std::max(0, static_cast<int>(m_state.grid.tickAtX(m_hover.x())));
+	const int tick = std::max(0, tickAtClamped(m_state.grid, m_hover.x()));
 	const ControllerLane* shown = lane();
 	if (shown == nullptr || shown->points.empty()) { return tr("%1: no curve (pointer at %2)").arg(timeText(tick), level); }
 	return tr("%1: %2 (pointer at %3)").arg(timeText(tick), scale.text(shown->valueAt(tick)), level);
@@ -137,7 +149,7 @@ void ControllerLaneView::paintCurve(QPainter& p, const ControllerLane& shown) co
 	if (shown.points.empty()) { return; }
 	const tokens::Palette& pal = tokens::palette();
 	QPolygon curve;
-	for (int x = 0; x <= width(); x += 3) { curve << QPoint(x, yOfValue(shown.valueAt(static_cast<tick_t>(m_state.grid.tickAtX(x))))); }
+	for (int x = 0; x <= width(); x += 3) { curve << QPoint(x, yOfValue(shown.valueAt(static_cast<tick_t>(tickAtClamped(m_state.grid, x))))); }
 	p.setPen(QPen(pal.accent, 2));
 	p.drawPolyline(curve);
 	for (const ControllerPoint& point : shown.points)
@@ -151,7 +163,9 @@ void ControllerLaneView::paintStroke(QPainter& p) const
 	// The span the stroke replaces (red when erasing) and its points.
 	const tokens::Palette& pal = tokens::palette();
 	const int a = static_cast<int>(m_state.grid.xOfTick(std::min(m_firstTick, m_lastTick)));
-	const int b = static_cast<int>(m_state.grid.xOfTick(std::max(m_firstTick, m_lastTick) + std::max(1, m_state.gridTicks)));
+	const std::int64_t bandEnd = static_cast<std::int64_t>(std::max(m_firstTick, m_lastTick)) + std::max(1, m_state.gridTicks);
+	const int b = static_cast<int>(m_state.grid.xOfTick(static_cast<double>(std::min<std::int64_t>(
+		bandEnd, std::numeric_limits<int>::max()))));
 	QColor band = m_erasing ? pal.record : pal.accent;
 	band.setAlpha(40);
 	p.fillRect(QRect(a, 0, b - a, height()), band);
@@ -215,11 +229,13 @@ void ControllerLaneView::drawTo(const QPoint& pos)
 	const int step = std::max(1, m_state.gridTicks);
 	const auto previous = m_drawn.find(m_lastTick);
 	const int from = previous != m_drawn.end() ? previous->second : value;
-	const int span = tick - m_lastTick;
-	for (int t = std::min(m_lastTick, tick); t <= std::max(m_lastTick, tick); t += step)
+	const std::int64_t span = static_cast<std::int64_t>(tick) - m_lastTick;
+	// A 64-bit iterator: stepping an int past INT_MAX is UB and wraps negative, which used to
+	// keep sweeping (and committing bogus negative ticks) on a stroke that reached the end.
+	for (std::int64_t t = std::min<std::int64_t>(m_lastTick, tick); t <= std::max<std::int64_t>(m_lastTick, tick); t += step)
 	{
-		const double at = span == 0 ? 1.0 : static_cast<double>(t - m_lastTick) / span;
-		m_drawn[t] = static_cast<int>(std::lround(from + (value - from) * at));
+		const double at = span == 0 ? 1.0 : static_cast<double>(t - m_lastTick) / static_cast<double>(span);
+		m_drawn[static_cast<int>(t)] = static_cast<int>(std::lround(from + (value - from) * at));
 	}
 	m_lastTick = tick;
 	update();

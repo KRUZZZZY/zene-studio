@@ -40,6 +40,8 @@
 #include <QToolButton>
 #include <QWheelEvent>
 
+#include <limits>
+
 #include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "ControllerLaneView.h"
@@ -47,6 +49,7 @@
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
+#include "MusicalTime.h"
 #include "Note.h"
 #include "NoteCanvas.h"
 #include "NoteEditor.h"
@@ -209,6 +212,18 @@ void saveGrooveEvidence(QMenu* grooveMenu, QWidget* editor)
 	painter.drawImage(menuImage.width() + gap, 0, editorImage);
 	painter.end();
 	combined.save(QString::fromLocal8Bit(path), "PNG");
+}
+
+/*! new-p9-87 evidence: the editor with the controller lane after the stroke at the last ticks,
+ *  committed curve and readout in place, written to $ZENE_EVIDENCE_PNG when set - the picture a
+ *  reviewer reads. */
+void saveLaneEvidence(QWidget* lane)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || lane == nullptr) { return; }
+	QCoreApplication::processEvents();
+	const QImage image = lane->window()->grab().toImage();
+	if (!image.isNull()) { image.save(QString::fromLocal8Bit(path), "PNG"); }
 }
 
 } // namespace
@@ -1822,6 +1837,53 @@ private slots:
 		QCOMPARE(m_clip->controllers().lane(ControllerKind::ControlChange, 1)->points.size(), std::size_t{2});  // 36, 48 left
 		m_editor->setControllerLane(QString());
 		QVERIFY(m_editor->laneView()->isVisible());
+	}
+
+	//! new-p9-87: a stroke drawn on screen to the last ticks stays inside the signed tick range.
+	//! At the minimum zoom (0.02 px/tick) a 20000-tick grid step is 400 px, so the whole stroke
+	//! fits inside the lane widget: press at x=1 (tick 2147460000), drag to x=401 (tick
+	//! 2147480000, the last snapped tick below INT_MAX), release - every pointer position is
+	//! inside the widget and the committed curve is visible in the capture. The bottom-right
+	//! corner's raw tick is already past INT_MAX, so the feeder clamp is exercised too. Without
+	//! the fix the stepping loop wraps past INT_MAX into negative ticks (a few dozen of them,
+	//! not a sweep of the whole range) and the commit is refused.
+	void aStrokeAtTheLastTicksOfTheClipStaysInRange()
+	{
+		constexpr int gridTicks = 20000;
+		constexpr int firstTick = 2147460000;
+		constexpr int topTick = 2147480000;
+
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		QCoreApplication::processEvents();
+		auto* lane = m_editor->findChild<ControllerLaneView*>(QStringLiteral("noteControllerLane"));
+		QVERIFY(lane != nullptr && lane->isVisible());
+
+		NoteGrid& g = m_editor->state().grid;
+		m_editor->state().gridTicks = gridTicks;
+		g.setScrollTicks(static_cast<double>(firstTick));
+		g.setPixelsPerTick(NoteGrid::minPixelsPerTick);  // 0.02 px/tick: one grid step is 400 px
+		QCOMPARE(static_cast<int>(g.xOfTick(topTick)), 400);
+
+		const QPoint from(1, 3);
+		const QPoint to(401, lane->height() - 4);
+		QVERIFY(lane->rect().contains(from) && lane->rect().contains(to));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(lane, to);
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, to);
+		QTest::mouseMove(lane, to);  // park the pointer: the readout shows the high-tick position
+
+		const ControllerLane* mod = m_clip->controllers().lane(ControllerKind::ControlChange, 1);
+		QVERIFY(mod != nullptr);
+		QCOMPARE(mod->points.size(), std::size_t{2});
+		QCOMPARE(mod->points[0].tick, firstTick);
+		QCOMPARE(mod->points[1].tick, topTick);
+		const int pointerTick = static_cast<int>(g.tickAtX(to.x()));
+		QVERIFY2(lane->readout().contains(musicaltime::positionText(pointerTick)),
+			qPrintable(QStringLiteral("readout '%1' does not name the pointer tick %2").arg(lane->readout()).arg(pointerTick)));
+		saveLaneEvidence(lane);  // after release: the committed curve and the readout, on screen
+		QVERIFY(undo());
+		QVERIFY(m_clip->controllers().empty());
+		m_editor->setControllerLane(QString());
 	}
 
 	//! ED-130: the lane chooser offers every controller number, not a fixed five, and follows a lane set by command.
