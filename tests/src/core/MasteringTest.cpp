@@ -67,45 +67,6 @@ using namespace lmms::masteringtest;
 namespace
 {
 
-//! True when one row of the report document carries the report's own identity,
-//! target and verdicts. Compared field by field rather than by whole object, so
-//! a failure names the field that moved.
-bool rowFieldsMatch(const QJsonObject& row, const MasteringCandidateReport& report)
-{
-	if (row.value(QStringLiteral("name")).toString() != report.name) { return false; }
-	if (row.value(QStringLiteral("file")).toString() != report.outputFile) { return false; }
-	if (row.value(QStringLiteral("target")).toObject().value(QStringLiteral("name")).toString()
-			!= report.targetName)
-	{
-		return false;
-	}
-	if (row.value(QStringLiteral("loudness_pass")).toBool() != report.lufsPass) { return false; }
-	if (row.value(QStringLiteral("true_peak_pass")).toBool() != report.truePeakPass) { return false; }
-	return row.value(QStringLiteral("short_term_flag")).toBool() == report.shortTermWarn;
-}
-
-//! True when the row's four readings are the report's four readings.
-bool rowReadingsMatch(const QJsonObject& row, const MasteringCandidateReport& report)
-{
-	const QJsonObject metrics = row.value(QStringLiteral("metrics")).toObject();
-	const auto near = [](double written, float measured) {
-		return std::fabs(written - static_cast<double>(measured)) <= 1e-4;
-	};
-	return near(metrics.value(QStringLiteral("lufs_i")).toDouble(), report.metrics.integratedLufs)
-		&& near(metrics.value(QStringLiteral("true_peak_dbtp")).toDouble(),
-			report.metrics.truePeakDbtp)
-		&& near(metrics.value(QStringLiteral("short_term_max_lufs")).toDouble(),
-			report.metrics.shortTermMaxLufs)
-		&& near(metrics.value(QStringLiteral("crest_factor_db")).toDouble(),
-			report.metrics.crestFactorDb);
-}
-
-//! True when one document row is the run's own row, in every field.
-bool reportRowMatches(const QJsonObject& row, const MasteringCandidateReport& report)
-{
-	return rowFieldsMatch(row, report) && rowReadingsMatch(row, report);
-}
-
 //! The candidate set with two settings-identical twins: the control for the
 //! distinction test. Identical settings must measure identically - a candidate
 //! set that does not is measuring something other than its own settings.
@@ -263,6 +224,39 @@ private slots:
 		QVERIFY2(job.run() && job.run(), "both mastering runs must succeed");
 		QCOMPARE(job.renderCount(), 1);
 		QCOMPARE(ProjectRenderer::renderCount(), 2);
+	}
+
+	//! new-p15-110: the job's count is its OWN render, not a delta of the
+	//! process-wide counter. A foreign renderer runs to completion from
+	//! the one-shot Song::exportPreparing seam (see
+	//! runForeignRenderOnExportPreparing): that signal fires inside the
+	//! job renderer's startProcessing(), after the job's measurement
+	//! window has opened but before its render thread is started, so the
+	//! foreign run() increment lands inside the window with no concurrent
+	//! render and no shared Song/AudioEngine state under contention.
+	//! The job must still report exactly one render; the process-wide
+	//! counter must still count both.
+	void unrelatedRenderDuringJobIsNotCountedAsJobsRender()
+	{
+		ProjectRenderer::resetRenderCount();
+		const QString foreignPath = m_dir.filePath(QStringLiteral("foreign-render.wav"));
+		std::unique_ptr<ProjectRenderer> foreign;
+		const QMetaObject::Connection foreignConnection = runForeignRenderOnExportPreparing(
+			Engine::getSong(), m_outputSettings, foreignPath, foreign);
+
+		MasteringJob job(m_outputSettings, ProjectRenderer::ExportFileFormat::Wave,
+			m_dir.filePath(QStringLiteral("foreign-counted")),
+			{MasteringJob::defaultCandidates().first()});
+		QString error;
+		const bool ran = job.run(&error);
+		QObject::disconnect(foreignConnection);
+		QVERIFY2(ran, qPrintable(error));
+
+		QVERIFY2(foreign != nullptr, "the foreign render never ran inside the job's wait window");
+		QCOMPARE(job.reports().size(), 1);
+		QCOMPARE(job.renderCount(), 1);
+		QCOMPARE(ProjectRenderer::renderCount(), 2);
+		foreign.reset();
 	}
 
 	//! Settings that differ must be visible in the measurements. The candidate
