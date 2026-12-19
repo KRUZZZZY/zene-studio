@@ -4796,3 +4796,5 @@ tests/src/core/LinkUdpTransportInterfacesTest.cpp
 tests/link-transport-interfaces-environments.sh
 # cluster new-p15-208 (2026-12): the SideBar close callback must not dereference a destroyed toolbar button (fork-NEW regression).
 tests/src/gui/SideBarCloseLifetimeTest.cpp
+# cluster new-p14-244 (2026-12): ALREADY-FIXED report for the default capture edge at negative ticks (fixed earlier in fb3a380819).
+docs/qwen-fixes-2026-10/cluster-new-p14-244.md
