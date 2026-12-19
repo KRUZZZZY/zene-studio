@@ -38,6 +38,8 @@
 #include <limits>
 #include <utility>
 
+#include <QByteArray>
+#include <QDataStream>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -56,6 +58,11 @@ namespace
 //! Frames read per pass. Big enough that the syscall overhead disappears,
 //! small enough that the block is a few hundred KiB at most.
 constexpr int kReadBlockFrames = 4096;
+
+//! Fingerprint sampling: windows/runs spread over the file, each this long.
+constexpr qint64 kFingerprintRuns = 8;
+constexpr qint64 kFingerprintRunBytes = 4096;
+constexpr qint64 kFingerprintMaxBytes = kFingerprintRuns * kFingerprintRunBytes;
 
 /*! Reduces the base-resolution peaks to \a buckets output buckets, bucket i
  *  covering the frames [i * \a bucketFrames, (i + 1) * \a bucketFrames) that the
@@ -156,6 +163,28 @@ void setError(QString* error, const QString& message)
 	if (error != nullptr) { *error = message; }
 }
 
+//! Up to \a kFingerprintRuns windows of \a kFingerprintRunBytes spread over a
+//! \a size-byte file (the first window starts at 0). Empty when sampling fails.
+QByteArray sampleContent(const QString& path, qint64 size)
+{
+	if (size < 0) { return {}; }
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return {}; }
+	QByteArray sampled;
+	sampled.reserve(static_cast<qsizetype>(std::min<qint64>(size, kFingerprintMaxBytes)));
+	const qint64 runs = size == 0 ? 0 : std::min(kFingerprintRuns, (size + kFingerprintRunBytes - 1) / kFingerprintRunBytes);
+	for (qint64 run = 0; run < runs; ++run)
+	{
+		const qint64 offset = runs <= 1 ? 0 : run * (size - kFingerprintRunBytes) / (runs - 1);
+		const qint64 at = std::clamp(offset, qint64(0), std::max<qint64>(0, size - kFingerprintRunBytes));
+		if (!file.seek(at)) { return {}; }
+		const QByteArray block = file.read(kFingerprintRunBytes);
+		if (block.isEmpty()) { return {}; }
+		sampled += block;
+	}
+	return sampled;
+}
+
 //! The stored peaks. A bucket no frame landed in (a short file, a truncated
 //! tail) is silence, not +/-infinity: the waveform is flat there.
 QList<BrowserPeak> peaksFromBounds(const QVector<float>& lowest, const QVector<float>& highest)
@@ -254,6 +283,16 @@ bool BrowserPeakCache::computeFor(const QString& path, const std::atomic<bool>* 
 	return true;
 }
 
+QByteArray BrowserPeakCache::fingerprintFor(const QFileInfo& info)
+{
+	const qint64 size = info.size();
+	QByteArray fingerprint;
+	QDataStream stream(&fingerprint, QIODevice::WriteOnly);
+	stream << info.metadataChangeTime().toMSecsSinceEpoch() << size;
+	stream << sampleContent(info.absoluteFilePath(), size);
+	return fingerprint.isEmpty() ? QByteArray{} : fingerprint;
+}
+
 bool BrowserPeakCache::entryFor(const QString& path, Entry* entry, bool* cached, QString* error)
 {
 	const QString key = browserCanonicalKey(path);
@@ -263,8 +302,10 @@ bool BrowserPeakCache::entryFor(const QString& path, Entry* entry, bool* cached,
 
 	const qint64 modified = info.lastModified().toMSecsSinceEpoch();
 	const qint64 size = info.size();
+	const QByteArray fingerprint = fingerprintFor(info);
 	const auto found = m_entries.constFind(key);
-	if (found != m_entries.constEnd() && found->modifiedMs == modified && found->sizeBytes == size)
+	if (!fingerprint.isEmpty() && found != m_entries.constEnd() && found->modifiedMs == modified
+		&& found->sizeBytes == size && found->fingerprint == fingerprint)
 	{
 		*entry = *found;
 		*cached = true;
@@ -276,6 +317,7 @@ bool BrowserPeakCache::entryFor(const QString& path, Entry* entry, bool* cached,
 	Entry fresh;
 	fresh.modifiedMs = modified;
 	fresh.sizeBytes = size;
+	fresh.fingerprint = fingerprint;
 	if (!computeFor(key, nullptr, nullptr, &fresh, error)) { return false; }
 	adopt(fresh);
 	*entry = fresh;
@@ -297,8 +339,12 @@ bool BrowserPeakCache::isCurrent(const QString& path) const
 	const QString key = browserCanonicalKey(path);
 	const QFileInfo info(key);
 	const auto found = m_entries.constFind(key);
-	return found != m_entries.constEnd() && info.isFile() && found->modifiedMs == info.lastModified().toMSecsSinceEpoch()
-		&& found->sizeBytes == info.size();
+	if (found == m_entries.constEnd() || !info.isFile()) { return false; }
+	const QByteArray fingerprint = fingerprintFor(info);
+	// An empty fingerprint means the file could not be sampled: not current, so
+	// the caller recomputes instead of trusting the entry.
+	return !fingerprint.isEmpty() && found->modifiedMs == info.lastModified().toMSecsSinceEpoch()
+		&& found->sizeBytes == info.size() && found->fingerprint == fingerprint;
 }
 
 bool BrowserPeakCache::peaksFor(const QString& path, int buckets, Answer* answer, QString* error)

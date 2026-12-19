@@ -43,6 +43,7 @@
 
 #include <algorithm>
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -482,6 +483,38 @@ private slots:
 		// With twice the frames the same 64-frame burst is exactly bucket 8.
 		QVERIFY(qAbs(answer.peaks.at(kBurstBucket32 / 2).max - kBurstAmplitude) < 0.001);
 		QCOMPARE(answer.peaks.at(kBurstBucket32 / 2 + 1).max, 0.0f);
+		QVERIFY(writeWave(m_wave, WaveSpec()));
+	}
+
+	//! A same-size replacement whose modification time is restored must not be
+	//! answered from the old entry: the peaks are the new (silent) audio.
+	void aSameSizeReplacementWithRestoredTimeIsReanalysed()
+	{
+		BrowserPeakCache& cache = BrowserPeakCache::instance();
+		cache.clear();
+		BrowserPeakCache::Answer answer;
+		QString why;
+		QVERIFY2(cache.peaksFor(m_wave, 32, &answer, &why), qPrintable(why));
+		QVERIFY(qAbs(answer.peaks.at(kBurstBucket32).max - kBurstAmplitude) < 0.001);
+		QVERIFY(cache.isCurrent(m_wave));
+
+		const QFileInfo before(m_wave);
+		const QDateTime recorded = before.lastModified();
+		const qint64 recordedSize = before.size();
+		WaveSpec silent;
+		silent.burstAmplitude = 0;
+		QVERIFY(browserfixture::writeWave(m_wave, silent));
+		QCOMPARE(QFileInfo(m_wave).size(), recordedSize);
+		QFile replacement(m_wave);
+		QVERIFY(replacement.open(QIODevice::ReadWrite));
+		QVERIFY(replacement.setFileTime(recorded, QFileDevice::FileModificationTime));
+		replacement.close();
+		QCOMPARE(QFileInfo(m_wave).lastModified(), recorded);
+
+		QVERIFY2(!cache.isCurrent(m_wave), "a same-size replacement with restored mtime still looks current");
+		QVERIFY2(cache.peaksFor(m_wave, 32, &answer, &why), qPrintable(why));
+		QCOMPARE(answer.cached, false);
+		QVERIFY2(qAbs(answer.peaks.at(kBurstBucket32).max) < 0.001, "the burst of the replaced file is still served");
 		QVERIFY(writeWave(m_wave, WaveSpec()));
 	}
 
