@@ -500,18 +500,24 @@ ControlResult selectWhere(const QJsonObject& args)
 	QVector<int> matched = matchedPositions(noteList, hits);
 	const int matchedCount = static_cast<int>(matched.size());
 	withGroupMates(noteList, &matched);
+	// 'additive' also keeps the previously selected notes in `wanted`: merge them
+	// into the positions selected below so the reply's 'selected' is the whole
+	// resulting selection, not only the filter hits (`matchedCount` above still
+	// counts just the hits). The sort restores clip order and the unique drops
+	// a retained note the filter also hit.
+	matched.append(wanted);
 	std::sort(matched.begin(), matched.end());
+	matched.erase(std::unique(matched.begin(), matched.end()), matched.end());
 	QJsonArray selected;
 	for (int index : matched)
 	{
 		selected.append(noteIdOf(noteList.at(index)));
 		noteList.at(index)->setSelected(true);
-		if (!wanted.contains(index)) { wanted.append(index); }
 	}
 	// The flags above are the piano-roll half. The control selection store keeps the
 	// selected notes' ids (control::selectNotes), so its selection follows those
 	// notes if the clip's list is later re-sorted or a note is removed.
-	control::selectNotes(clipId(ref.id), *clip, wanted);
+	control::selectNotes(clipId(ref.id), *clip, matched);
 	emit clip->dataChanged();
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("matched"), matchedCount},
 		{QStringLiteral("selected"), selected}, {QStringLiteral("previous"), previous}});

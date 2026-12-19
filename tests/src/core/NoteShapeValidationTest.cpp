@@ -607,6 +607,47 @@ private slots:
 		QJsonArray expectedSelected{noteIds().at(0), noteIds().at(1)};
 		QCOMPARE(selected.result.value(QStringLiteral("selected")).toArray(), expectedSelected);
 	}
+
+	//! cluster new-p8-39: with additive:true the retained previous selection is part of
+	//! the resulting selection, so the reply's 'selected' must list it as well as the
+	//! filter hits - in clip order, without duplicates.
+	void select_whereAdditiveReportsTheWholeResultingSelection()
+	{
+		freshClip();
+		const QStringList ids = noteIds();  // keys 60, 61, 67 in clip order
+		m_clip->notes()[2]->setSelected(true);
+
+		const ControlResult result = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_max"), 60}}}, {QStringLiteral("additive"), true}});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("matched")).toInt(), 1);
+		QCOMPARE(result.result.value(QStringLiteral("previous")).toArray(), QJsonArray{ids.at(2)});
+		QCOMPARE(result.result.value(QStringLiteral("selected")).toArray(), (QJsonArray{ids.at(0), ids.at(2)}));
+		QVERIFY(m_clip->notes()[0]->selected());
+		QVERIFY(!m_clip->notes()[1]->selected());
+		QVERIFY(m_clip->notes()[2]->selected());
+		QCOMPARE(control::selectedNoteIndices(clip(), *m_clip), (QVector<int>{0, 2}));
+
+		// An additive hit on an already-selected note adds no duplicate, and an
+		// additive call that matches nothing still reports the retained selection.
+		const ControlResult overlap = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_min"), 67}}}, {QStringLiteral("additive"), true}});
+		QVERIFY2(overlap.ok, qPrintable(overlap.errorMessage));
+		QCOMPARE(overlap.result.value(QStringLiteral("selected")).toArray(), (QJsonArray{ids.at(0), ids.at(2)}));
+		const ControlResult none = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_min"), 100}}}, {QStringLiteral("additive"), true}});
+		QVERIFY2(none.ok, qPrintable(none.errorMessage));
+		QCOMPARE(none.result.value(QStringLiteral("matched")).toInt(), 0);
+		QCOMPARE(none.result.value(QStringLiteral("selected")).toArray(), (QJsonArray{ids.at(0), ids.at(2)}));
+
+		// Without additive the previous selection is replaced, not reported.
+		const ControlResult replaced = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_min"), 100}}}});
+		QVERIFY2(replaced.ok, qPrintable(replaced.errorMessage));
+		QCOMPARE(replaced.result.value(QStringLiteral("previous")).toArray(), (QJsonArray{ids.at(0), ids.at(2)}));
+		QVERIFY(replaced.result.value(QStringLiteral("selected")).toArray().isEmpty());
+		QVERIFY(std::none_of(m_clip->notes().cbegin(), m_clip->notes().cend(), [](const Note* note) { return note->selected(); }));
+	}
 };
 
 QTEST_MAIN(NoteShapeValidationTest)
