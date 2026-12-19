@@ -2376,6 +2376,11 @@ IF(LMMS_HAVE_ABLETON_LINK)
 				src/core/AbletonLinkBufferRegistrationTest.cpp)
 		ENDIF()
 	ENDIF()
+	# cluster new-p10-213: the zene-link-style transport must join the session group on
+	# EVERY up interface, not only on the one INADDR_ANY selects. This test drives the
+	# real transport in a two-interface namespace (LinkUdpTransportInterfacesTestSecondInterface
+	# below) and, without arguments, on the live host.
+	LIST(APPEND LMMS_TESTS src/core/LinkUdpTransportInterfacesTest.cpp)
 ENDIF()
 
 # Q050-501: Help > Check for Updates, the question and the notice over the real main window.
@@ -10199,6 +10204,24 @@ set_tests_properties(ControlRenderOutputPublish PROPERTIES
 			SKIP_RETURN_CODE 77
 		)
 	ENDIF()
+	# cluster new-p10-213: the transport joins the group on every up interface. The
+	# fixture's network has two addressed veth pairs with the group routed out of the
+	# primary only, so INADDR_ANY joins the primary alone and a peer on the secondary
+	# pair is never heard; joining every interface hears it. The arguments are the two
+	# receiver-side addresses, primary then secondary. RUN_SERIAL, TIMEOUT 300 and
+	# SKIP_RETURN_CODE 77 as for the entries above (77 is only for hosts without
+	# network namespaces; on Linux a host that cannot enter one fails here).
+	IF(NOT WIN32)
+		add_test(NAME LinkUdpTransportInterfacesTestSecondInterface
+			COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/link-transport-interfaces-environments.sh
+				$<TARGET_FILE:LinkUdpTransportInterfacesTest>)
+		set_tests_properties(LinkUdpTransportInterfacesTestSecondInterface PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+			TIMEOUT 300
+			RUN_SERIAL TRUE
+			SKIP_RETURN_CODE 77
+		)
+	ENDIF()
 	# Auto-mastering wave 1 (feature rows 25 and 72 of docs/FEATURE-LIST-0.3.0.md;
 	# docs/AUTO-MASTERING.md, task #610), which is the release contract's section
 	# 3.1 claim for the `mastering.*` group: it starts the real binary, opens the
@@ -10684,6 +10707,8 @@ set_tests_properties(ControlLinkCommandsTest LinkRevisionRangeTest PROPERTIES
 # these run alone (the same reason ControlLinkSync is RUN_SERIAL).
 IF(LMMS_HAVE_ABLETON_LINK)
 	set_tests_properties(AbletonLinkSessionTest AbletonLinkInteropTest LinkTransportEdgeTest PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen" RUN_SERIAL TRUE)
+	set_tests_properties(LinkUdpTransportInterfacesTest PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen" RUN_SERIAL TRUE)
 	target_link_libraries(AbletonLinkInteropTest PRIVATE ableton_link)
 	target_link_libraries(AbletonLinkAllocatorTest PRIVATE ableton_link)
