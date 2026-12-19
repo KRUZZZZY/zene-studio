@@ -242,6 +242,23 @@ StemModelSpec downloadSpecFor(const QString& url, const QString& sha256, qint64 
 	return spec;
 }
 
+//! Why a default-spec call may not be renamed, or empty when it may. A name override on the
+//! pinned default spec installs the model as <dest>/<name>.onnx while stem jobs resolve it by
+//! the default spec's own name (StemModelStore::defaultModelSpec()/defaultModelPath()), so a
+//! successful call would leave the engine unable to find the file it just fetched.
+QString downloadRenameRefusal(const QString& url, const QString& sha256, qint64 sizeBytes, const QString& name)
+{
+	const bool defaultSpec = sha256.isEmpty() && sizeBytes <= 0 && url.isEmpty();
+	if (!defaultSpec || name.isEmpty()) { return QString(); }
+	const QString defaultName = StemModelStore::defaultModelSpec().name;
+	if (name == defaultName) { return QString(); }
+	return QStringLiteral("refusing to download the default model as '%1': 'name' overrides the "
+		"default model's name ('%2'), and a stem job resolves the default model by that name - "
+		"pass 'url', 'sha256' and 'size_bytes' to fetch a caller spec under a different name, or "
+		"omit 'name' to fetch the default model")
+		.arg(name, defaultName);
+}
+
 //! Why @a spec may not be fetched, or empty when it may; both refusals are synchronous and need no network.
 QString downloadRefusal(const StemModelSpec& spec)
 {
@@ -294,6 +311,12 @@ bool stemModelDownload(const QString& url,
 	QJsonObject* result,
 	QString* error)
 {
+	const QString renameRefusal = downloadRenameRefusal(url, sha256, sizeBytes, name);
+	if (!renameRefusal.isEmpty())
+	{
+		*error = renameRefusal;
+		return false;
+	}
 	const StemModelSpec spec = downloadSpecFor(url, sha256, sizeBytes, name);
 	const QString refusal = downloadRefusal(spec);
 	if (!refusal.isEmpty())

@@ -375,6 +375,38 @@ private slots:
 		QVERIFY2(reply.errorMessage.contains(QStringLiteral("offline"), Qt::CaseInsensitive), qPrintable(reply.errorMessage));
 		QVERIFY2(!anyModelDownloadRow(), "a refused offline call created a task row");
 	}
+
+	//! cluster new-p12-64: a call supplying only a different `name` must not report
+	//! success. Without a caller url/sha256/size_bytes the pinned default spec is
+	//! fetched, but a renamed spec installs as <dest_dir>/<name>.onnx while stem jobs
+	//! resolve the default spec's own name (StemModelStore::defaultModelPath), so the
+	//! downloaded file would never be used. The override is refused instead.
+	void aDefaultSpecWithOnlyARenameIsRefused()
+	{
+		qunsetenv("LMMS_STEM_OFFLINE");
+		const QJsonObject args{{QStringLiteral("name"), QStringLiteral("renamed-model")},
+			{QStringLiteral("dest_dir"), m_dest->path()}};
+		const ControlResult reply = run(QStringLiteral("stem.model_download"), args);
+		QVERIFY2(!reply.ok, "renaming the default model reported success");
+		QVERIFY2(reply.errorMessage.contains(QStringLiteral("name")), qPrintable(reply.errorMessage));
+		QVERIFY2(!reply.result.contains(QStringLiteral("task")), "a refused rename started a transfer");
+		const QString installed = QDir(m_dest->path()).filePath(QStringLiteral("renamed-model.onnx"));
+		QVERIFY2(!QFileInfo::exists(installed), "a renamed default model was installed where no stem job looks");
+	}
+
+	//! Restating the default model's own name is not a rename: the call keeps the
+	//! default spec and reaches the ordinary policy path (here: the offline refusal),
+	//! rather than being refused for the name.
+	void aDefaultSpecRestatingItsNameIsNotRefusedForTheName()
+	{
+		qputenv("LMMS_STEM_OFFLINE", "1");
+		const QJsonObject args{{QStringLiteral("name"), StemModelStore::defaultModelSpec().name},
+			{QStringLiteral("dest_dir"), m_dest->path()}};
+		const ControlResult reply = run(QStringLiteral("stem.model_download"), args);
+		QVERIFY2(!reply.ok, "an offline call must be refused");
+		QVERIFY2(reply.errorMessage.contains(QStringLiteral("offline"), Qt::CaseInsensitive), qPrintable(reply.errorMessage));
+		QVERIFY2(!reply.errorMessage.contains(QStringLiteral("'name'")), qPrintable(reply.errorMessage));
+	}
 };
 
 QTEST_GUILESS_MAIN(StemModelDownloadTaskTest)
