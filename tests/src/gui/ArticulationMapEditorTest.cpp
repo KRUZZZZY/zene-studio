@@ -382,6 +382,42 @@ private slots:
 		QCOMPARE(editor.entries().front().keyswitch, 24);
 	}
 
+	//! Cluster new-p14-401 r3: a legacy map seeded by load() (case-variant duplicate pair) stays
+	//! editable in the editor - move, number change and add of a new name succeed with the pair
+	//! preserved - while adding another case-variant name is still refused by the editor itself.
+	//! The screenshot seam (ZENE_ARTICULATION_SHOT) captures the editor showing both rows.
+	void aLegacyDuplicateMapStaysEditableInTheEditor()
+	{
+		InstrumentTrack* track = newTrack();
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("instrumenttrack"));
+		element.setAttribute(QStringLiteral("articulations"),
+			QStringLiteral("[{\"name\":\"Legato\",\"keyswitch\":20},{\"name\":\"Pizzicato\",\"program\":5},"
+				"{\"name\":\"LEGATO\",\"controller\":11,\"value\":90}]"));
+		track->articulations().load(element);
+		QCOMPARE(track->articulations().entries().size(), std::size_t{3});
+		ArticulationMapEditor editor(control::trackIdOf(track));
+		QCOMPARE(editor.rowCount(), 3);
+		auto* table = editor.findChild<QTableWidget*>();
+		QVERIFY(table != nullptr);
+		QCOMPARE(table->item(0, 1)->text(), QStringLiteral("Legato"));
+		QCOMPARE(table->item(2, 1)->text(), QStringLiteral("LEGATO"));
+		QVERIFY(editor.moveEntry(2, -1));  // Legato, LEGATO, Pizzicato: the pair swaps past Pizzicato, notes follow
+		QCOMPARE(editor.entries().at(0).name, QStringLiteral("Legato"));
+		QCOMPARE(editor.entries().at(1).name, QStringLiteral("LEGATO"));
+		QVERIFY(editor.setNumber(1, ArticulationMapEditor::Field::Value, 91));
+		QCOMPARE(editor.entries().at(1).value, 91);
+		QVERIFY(editor.addEntry(QStringLiteral("Staccato")));
+		QCOMPARE(editor.rowCount(), 4);
+		QVERIFY(!editor.addEntry(QStringLiteral("leGato")));  // a NEW case-variant: still refused
+		QVERIFY(!editor.message().isEmpty());
+		QCOMPARE(editor.rowCount(), 4);
+		QCOMPARE(track->articulations().indexOf(QStringLiteral("LEGATO")), 2);
+		editor.resize(900, 420);
+		editor.show();
+		QVERIFY2(saveShotIfAsked(editor), "the editor was not captured");
+	}
+
 	void anEmptiedMapLeavesNoStaleAttributeOnAReusedElement()
 	{
 		// An empty map writes nothing, and it must also take away what an earlier save left on the same element.

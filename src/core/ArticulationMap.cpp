@@ -40,6 +40,12 @@ const Articulation* ArticulationMap::at(int index) const
 
 int ArticulationMap::indexOf(const QString& name) const
 {
+	// An exact spelling names its own entry even in a legacy map that holds the same name in
+	// another case; only a name with no exact match falls back to the first ignoring case.
+	for (std::size_t i = 0; i < m_entries.size(); ++i)
+	{
+		if (m_entries[i].name == name) { return static_cast<int>(i) + 1; }
+	}
 	for (std::size_t i = 0; i < m_entries.size(); ++i)
 	{
 		if (m_entries[i].name.compare(name, Qt::CaseInsensitive) == 0) { return static_cast<int>(i) + 1; }
@@ -75,30 +81,70 @@ bool midiNumber(const QJsonObject& item, const char* key, int* out)
 	return !item.contains(QLatin1String(key)) || (*out >= 0 && *out <= 127);
 }
 
-} // namespace
+//! True when one of @a entries already carries @a name, letters compared without case. Names are
+//! looked up ignoring case (indexOf), so a second entry differing only in case could never be
+//! found by a differently-cased spelling - new maps refuse it (fromJson); a legacy map keeps it.
+bool duplicatesName(const std::vector<Articulation>& entries, const QString& name)
+{
+	for (const Articulation& existing : entries)
+	{
+		if (existing.name.compare(name, Qt::CaseInsensitive) == 0) { return true; }
+	}
+	return false;
+}
 
-bool ArticulationMap::fromJson(const QJsonArray& array, std::vector<Articulation>* out, QString* error)
+//! One entry read for its own sake: name and MIDI numbers, or false (and @a error says why).
+bool parseEntry(const QJsonObject& item, int index, Articulation* entry, QString* error)
+{
+	*entry = Articulation{};
+	entry->name = item.value(QStringLiteral("name")).toString().trimmed();
+	const bool numbers = midiNumber(item, "keyswitch", &entry->keyswitch) && midiNumber(item, "program", &entry->program)
+		&& midiNumber(item, "controller", &entry->controller) && midiNumber(item, "value", &entry->value);
+	// A 'value' is the controller's: alone it would be dropped without a word (and gone on reload).
+	const bool orphanValue = item.contains(QStringLiteral("value")) && entry->controller < 0;
+	if (entry->name.isEmpty() || !numbers || orphanValue)
+	{
+		*error = QStringLiteral("articulation %1 needs a 'name', its keyswitch, program, controller and value are 0..127, "
+			"and a 'value' needs a 'controller'").arg(index);
+		return false;
+	}
+	entry->value = std::max(0, entry->value);
+	return true;
+}
+
+//! @a array read entry by entry, every rule but the duplicate-name one; false at the first bad entry.
+bool parseEntries(const QJsonArray& array, std::vector<Articulation>* out, QString* error)
 {
 	out->clear();
 	for (int i = 0; i < array.size(); ++i)
 	{
-		const QJsonObject item = array.at(i).toObject();
 		Articulation entry;
-		entry.name = item.value(QStringLiteral("name")).toString().trimmed();
-		const bool numbers = midiNumber(item, "keyswitch", &entry.keyswitch) && midiNumber(item, "program", &entry.program)
-			&& midiNumber(item, "controller", &entry.controller) && midiNumber(item, "value", &entry.value);
-		// A 'value' is the controller's: alone it would be dropped without a word (and gone on reload).
-		const bool orphanValue = item.contains(QStringLiteral("value")) && entry.controller < 0;
-		if (entry.name.isEmpty() || !numbers || orphanValue)
-		{
-			*error = QStringLiteral("articulation %1 needs a 'name', its keyswitch, program, controller and value are 0..127, "
-				"and a 'value' needs a 'controller'").arg(i);
-			return false;
-		}
-		entry.value = std::max(0, entry.value);
+		if (!parseEntry(array.at(i).toObject(), i, &entry, error)) { return false; }
 		out->push_back(entry);
 	}
 	return true;
+}
+
+} // namespace
+
+bool ArticulationMap::fromJson(const QJsonArray& array, std::vector<Articulation>* out, QString* error)
+{
+	if (!parseEntries(array, out, error)) { return false; }
+	for (std::size_t i = 0; i < out->size(); ++i)
+	{
+		if (duplicatesName({out->begin(), out->begin() + static_cast<std::ptrdiff_t>(i)}, out->at(i).name))
+		{
+			*error = QStringLiteral("articulation %1 duplicates the name of an earlier articulation "
+				"(names are not told apart by case)").arg(static_cast<int>(i));
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ArticulationMap::fromJsonLenient(const QJsonArray& array, std::vector<Articulation>* out, QString* error)
+{
+	return parseEntries(array, out, error);
 }
 
 void ArticulationMap::save(QDomElement& trackElement) const
@@ -130,10 +176,26 @@ void ArticulationMap::load(const QDomElement& trackElement)
 	}
 	std::vector<Articulation> entries;
 	QString why;
-	if (!fromJson(document.array(), &entries, &why))
+	if (!fromJsonLenient(document.array(), &entries, &why))
 	{
 		qWarning("ArticulationMap: the track's articulations could not be read (%s); it loads with none", qUtf8Printable(why));
-		entries.clear();  // fromJson left the entries before the bad one: none of them is the map.
+		entries.clear();  // the parse left the entries before the bad one: none of them is the map.
+	}
+	else
+	{
+		// A legacy map may hold the same name twice in different cases (notes name entries by
+		// position, so it still plays and must resave whole). Keep every entry, say so, and let
+		// only NEW maps be refused the duplicate (fromJson / track.articulations_set).
+		for (std::size_t i = 0; i < entries.size(); ++i)
+		{
+			if (duplicatesName({entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(i)}, entries[i].name))
+			{
+				qWarning("ArticulationMap: the track's articulations contain a duplicate name (%s); "
+					"it loads as saved, and only new maps are refused a duplicate",
+					qUtf8Printable(entries[i].name));
+				break;
+			}
+		}
 	}
 	m_entries = std::move(entries);
 }
