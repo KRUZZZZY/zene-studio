@@ -42,6 +42,9 @@
 #ifndef LMMS_CONTROL_COMMANDS_SESSION_RECORD_INTERNAL_H
 #define LMMS_CONTROL_COMMANDS_SESSION_RECORD_INTERNAL_H
 
+#include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <memory>
 
 #include <QJsonObject>
@@ -94,7 +97,29 @@ struct OpenStart
 	const SampleBuffer* audioClip = nullptr;
 	SessionArrangementRecorder::Event::ContentKind contentKind =
 		SessionArrangementRecorder::Event::ContentKind::Unspecified;
+	//! The loop distance travelled up to the start (its Event's stamp): the
+	//! stop's tick is unfolded by the distance between them (landStopTick()).
+	std::int64_t loopOffset = 0;
 };
+
+/*! The stop tick a pair lands at. Transport ticks inside a repeating loop go
+ *  backwards at the wrap, so a launch stopped in a later pass than it started
+ *  in reads stop <= start as raw ticks and used to be consumed as an empty
+ *  span. Each event also carries the loop distance travelled up to it
+ *  (SessionArrangementRecorder::Event::loopOffset, accumulated per wrap at
+ *  that wrap's length), and the difference between the pair's two stamps is
+ *  exactly the extra distance: the pair keeps its wrapped start tick and
+ *  gains the travelled loop distance as length, so a loop lengthened or
+ *  enabled mid-launch counts the length its wraps actually travelled at.
+ *  Equal stamps (no wrap between them - a seek back, or a hand-written ring)
+ *  unfold nothing, so those pairs collapse exactly as before. */
+inline tick_t landStopTick( const OpenStart& start, const SessionArrangementRecorder::Event& stop )
+{
+	const std::int64_t tick = static_cast<std::int64_t>( stop.tick )
+		+ ( stop.loopOffset - start.loopOffset );
+	return static_cast<tick_t>( std::clamp<std::int64_t>( tick,
+		std::numeric_limits<tick_t>::min(), std::numeric_limits<tick_t>::max() ) );
+}
 
 /*! Pairs the snapshot's events. Returns the number of complete pairs written to
  *  \a pairs, and leaves every start that never found a stop in \a open.
@@ -118,7 +143,7 @@ inline int landPairEvents( const SessionArrangementRecorder::Event* events, std:
 		{
 			if( *openCount >= maxOpen ) { continue; }
 			open[*openCount] = OpenStart{ event.track, event.scene, event.tick, false,
-				event.patternId, event.audioClip, event.contentKind };
+				event.patternId, event.audioClip, event.contentKind, event.loopOffset };
 			++( *openCount );
 			continue;
 		}
@@ -142,7 +167,7 @@ inline int landPairEvents( const SessionArrangementRecorder::Event* events, std:
 		pairs[pairCount].track = event.track;
 		pairs[pairCount].scene = event.scene;
 		pairs[pairCount].startTick = open[match].tick;
-		pairs[pairCount].stopTick = event.tick;
+		pairs[pairCount].stopTick = landStopTick( open[match], event );
 		pairs[pairCount].patternId = open[match].patternId;
 		pairs[pairCount].audioClip = open[match].audioClip;
 		pairs[pairCount].contentKind = open[match].contentKind;

@@ -98,6 +98,16 @@ public:
 		int patternId = -1;
 		const SampleBuffer* audioClip = nullptr;
 		ContentKind contentKind = ContentKind::Unspecified;
+		//! The loop distance travelled up to this event: the sum of the distances
+		//! of every transport loop wrap elapsed when it fired (see
+		//! setLoopOffset()). A song position inside a repeating loop goes
+		//! backwards at the wrap, so the raw ticks alone cannot say whether a
+		//! stop below its start crossed the boundary or the performer sought
+		//! back; the difference of two events' offsets is the distance the
+		//! transport actually travelled across the wraps between them, at each
+		//! wrap's own length. Stamped by push(); a caller-supplied value is
+		//! overwritten.
+		std::int64_t loopOffset = 0;
 	};
 
 	//! Transitions between two command calls. Sized for ONE WHOLE worst-case
@@ -126,6 +136,16 @@ public:
 	//! no interleaving that leaves a late start behind the consumer's back.
 	void setArmed( bool armed ) noexcept { m_armed.store( armed, std::memory_order_seq_cst ); }
 	bool armed() const noexcept { return m_armed.load( std::memory_order_seq_cst ); }
+
+	/*! Sets the loop distance the next pushed events are stamped with: the
+	 *  ticks the transport travelled across every loop wrap Song::enforceLoop
+	 *  has played, each at the distance that wrap actually covered (Song keeps
+	 *  the running total, SessionClockContext::loopDistance carries it here).
+	 *  Audio thread, once per scheduler period from SessionScheduler::advanceClock
+	 *  - which runs AFTER consumeResetRequest, so a reset stop recorded at the
+	 *  previous period's tick keeps the previous period's offset, and its tick
+	 *  and stamp stay consistent even in the first period after a wrap. */
+	void setLoopOffset( std::int64_t loopOffset ) noexcept { m_loopOffset = loopOffset; }
 
 #ifdef LMMS_TESTING
 	/*! Test seams (clusters 2495 / 4926). The push hook runs after the producer
@@ -187,7 +207,12 @@ public:
 			m_producerInFlight.fetch_sub( 1, std::memory_order_seq_cst );
 			return false;
 		}
-		m_data[write] = event;
+		// The loop distance travelled up to this transition, whatever tick
+		// the caller scheduled it at: the land pass unfolds a stop by the
+		// distance between its stamp and its start's.
+		Event stamped = event;
+		stamped.loopOffset = m_loopOffset;
+		m_data[write] = stamped;
 		m_write.store( next, std::memory_order_release );
 		m_recorded.fetch_add( 1, std::memory_order_relaxed );
 		m_producerInFlight.fetch_sub( 1, std::memory_order_seq_cst );
@@ -347,6 +372,9 @@ private:
 	std::atomic<std::uint64_t> m_recorded{ 0 };
 	std::atomic<std::uint64_t> m_dropped{ 0 };
 	std::atomic<bool> m_armed{ false };
+	//! The loop distance push() stamps (see setLoopOffset()): audio thread only,
+	//! written and read by the producer; the consumer reads the stamped slots.
+	std::int64_t m_loopOffset = 0;
 	//! Producers between their armed read and their publish. Audio thread
 	//! increments/decrements; the model thread reads it to fence a disarm.
 	std::atomic<std::size_t> m_producerInFlight{ 0 };
