@@ -116,6 +116,13 @@ void hover(QWidget* widget, const QPoint& pos)
 	QApplication::sendEvent(widget, &event);
 }
 
+//! Writes the folder's row as drawn now to the absolute path in ZENE_FOLDER_DRAG_SHOT, when that names one.
+void saveShotIfAsked(QWidget* row)
+{
+	const QString path = qEnvironmentVariable("ZENE_FOLDER_DRAG_SHOT");
+	if (!path.isEmpty()) { QVERIFY2(row->grab().save(path, "PNG"), "could not write the screenshot"); }
+}
+
 bool press(int key, Qt::KeyboardModifiers mods)
 {
 	QKeyEvent event(QEvent::KeyPress, key, mods);
@@ -437,6 +444,27 @@ private slots:
 		QCOMPARE(layoutOf(m_a), a);
 		QCOMPARE(layoutOf(m_b), b);
 		QVERIFY(run(QStringLiteral("track.folder_span_select")).ok);
+	}
+
+	void aDragCancelsWhenAnotherEditReorderedTheSpans()
+	{
+		const QPoint from = m_lane->spanRect(m_lane->spans()[0]).center();
+		const QPoint to = from + QPoint(static_cast<int>(viewOf(m_folder)->trackContainerView()->pixelsPerBar()), 0);
+		QTest::mousePress(m_lane, Qt::LeftButton, Qt::NoModifier, from);
+		// While the button is down a control command moves the pressed span past the other: index 0 is now a different span.
+		const QJsonObject move{{QStringLiteral("folder"), control::trackIdOf(m_folder)}, {QStringLiteral("delta"), 1000},
+			{QStringLiteral("start"), 0}, {QStringLiteral("end"), 288}};
+		QVERIFY(run(QStringLiteral("track.folder_move"), move).ok);
+		QCOMPARE(m_lane->spans()[0].start, tick_t{768});
+		const Spans a = layoutOf(m_a);
+		const Spans b = layoutOf(m_b);
+		QTest::mouseRelease(m_lane, Qt::LeftButton, Qt::NoModifier, to);
+		QCOMPARE(layoutOf(m_a), a);  // the release acted on nothing: it did not move the span now at index 0
+		QCOMPARE(layoutOf(m_b), b);
+		saveShotIfAsked(m_lane);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // only the control edit is there to undo
+		QCOMPARE(startsOf(m_a), (std::vector<tick_t>{0, 768}));
+		QCOMPARE(startsOf(m_b), (std::vector<tick_t>{96}));
 	}
 
 	void aLockedChildRefusesTheGroupEdit()
