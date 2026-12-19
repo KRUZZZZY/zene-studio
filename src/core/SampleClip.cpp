@@ -43,6 +43,7 @@
 #include "LoopImportWarp.h"
 #include "PatternStore.h"
 #include "PathUtil.h"
+#include "ProjectJournal.h"
 #include "RecordOptions.h"
 #include "SampleClipView.h"
 #include "SamplePlayHandle.h"
@@ -265,7 +266,25 @@ void SampleClip::journalArmStep()
 	// live play handle, and the reaper finds no clip to install the live take into, so nothing is
 	// installed when the transport stops. That guarantee rests on the rebuild destroying the armed
 	// clip: if an undo ever kept this clip object, its live take would be installed on stop.
-	if (Track* track = getTrack()) { track->addJournalCheckPoint(); }
+	Track* track = getTrack();
+	if (track == nullptr) { return; }
+	// cluster new-p14-238: an arm replayed by undo/redo (a restore that re-arms,
+	// an action that arms) journals nothing - the step being traversed owns it.
+	if (ProjectJournal* journal = Engine::projectJournal();
+		journal != nullptr && journal->isReplayingAction()) { return; }
+	if (!track->isJournalling()) { return; }  // the checkpoint would refuse anyway
+	// cluster new-p14-238: this checkpoint is the arm's pre-state, but the flip
+	// that armed this clip has already happened - the model change is what
+	// announced the arm (armRecordTake is its slot) - so the capture would read
+	// record=1 and undo would restore an armed clip. Hold the flag at disarmed
+	// for the capture only, with the arm slot disconnected so the temporary
+	// value announces nothing: no arming runs twice, no take is prepared early,
+	// and the arm generation keeps the one bump armRecordTake already gave it.
+	disconnect( &m_recordModel, SIGNAL(dataChanged()), this, SLOT(armRecordTake()) );
+	m_recordModel.setValue( false );
+	track->addJournalCheckPoint();
+	m_recordModel.setValue( true );
+	connect( &m_recordModel, SIGNAL(dataChanged()), this, SLOT(armRecordTake()) );
 }
 
 void SampleClip::releaseRecordTakes()
@@ -1126,6 +1145,16 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	saveClipEffects(_doc, _this);
 	// Q050-093: what an import detected and applied; additive (a clip no import analysed writes nothing).
 	if (m_loopSource.analysed) { loopwarp::saveLoopSource(_doc, _this, m_loopSource); }
+	// cluster new-p14-238: the arm flag, written ONLY into a journal capture
+	// (ProjectJournal::capturingState) - never into a project file, so an armed
+	// clip does not survive a save as armed and every saved project is unchanged.
+	// Written UNCONDITIONALLY (1 also for disarmed) into a capture: a capture of
+	// a disarmed clip must carry its disarm, or restoring it over an armed clip
+	// would leave the arm standing. A journal capture that carries it restores
+	// the armed state: without it clip.set_record's redo restored a disarmed
+	// clip (the flag was absent from every serialised state, and an armed clip
+	// serialised to nothing at all).
+	if (ProjectJournal::capturingState()) { _this.setAttribute("record", isRecord() ? "1" : "0"); }
 }
 
 
@@ -1243,6 +1272,23 @@ void SampleClip::loadSettings( const QDomElement & _this )
 	loadClipEffects(_this);
 	// Q050-093: reset on absence, so a checkpoint taken before the import's analysis takes it back.
 	m_loopSource = loopwarp::loadLoopSource(_this);
+	// cluster new-p14-238: the arm flag (saveSettings above) - reset on absence, so
+	// a capture taken of a disarmed clip disarms on restore, and a project file
+	// (which never carries it) loads the clip disarmed, as it always has. Setting
+	// the model announces the change, which arms the restored clip like any other
+	// arm - including building its record take - so a redo that restores an armed
+	// capture re-arms it even where the step's action finds no clip to act on.
+	// The flag is written with journalling OFF, so the arm/disarm a restore
+	// performs journals nothing of its own: the step being traversed owns it.
+	{
+		const bool armed = _this.hasAttribute("record") && _this.attribute("record").toInt() != 0;
+		if (isRecord() != armed)
+		{
+			saveJournallingState( false );
+			m_recordModel.setValue( armed );
+			restoreJournallingState();
+		}
+	}
 	// Last, so a listener reads the finished clip (length, window and playback settings restored).
 	if (embedded) { emit sampleChanged(); }
 }

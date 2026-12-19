@@ -50,6 +50,7 @@ namespace lmms
 {
 
 bool ProjectJournal::s_snapshotIds = false;
+bool ProjectJournal::s_capturingState = false;
 
 void ProjectJournal::beginEdit()
 {

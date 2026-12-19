@@ -39,6 +39,7 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "ProjectIds.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackContainer.h"
@@ -164,7 +165,20 @@ Clip::Clip(const Clip& other):
  */
 QDomElement Clip::saveState( QDomDocument & doc, QDomElement & parent )
 {
+	// cluster new-p14-238: a clip with journalling off - an ARMED sample clip,
+	// whose off state is what stops its take's changes journaling - serialises
+	// to a null element everywhere, so a track captured for an undo/redo side
+	// omitted it and the restore deleted it. Into a JOURNAL capture
+	// (ProjectJournal::capturingState) it serialises as itself: the capture is
+	// state a step will restore, and the restore re-creates the clip (with the
+	// arm flag its capture carries), then puts its own journalling back off.
+	// A project save is not a capture, so an armed clip still writes nothing
+	// there and every saved project is unchanged. No other clip reaches this
+	// branch: only an armed sample clip turns its own journalling off.
+	const bool forced = !isJournalling() && ProjectJournal::capturingState();
+	if (forced) { setJournalling( true ); }
 	QDomElement element = JournallingObject::saveState( doc, parent );
+	if (forced) { setJournalling( false ); }
 
 	// The `<warp>` child (SPEC-ARCH-4 census row 5: warp is native to the base
 	// clip; formerly written by SampleClip::saveSettings). Deliberately BEFORE

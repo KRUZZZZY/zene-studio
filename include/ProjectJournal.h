@@ -395,6 +395,15 @@ public:
 	static jo_id_t idToWrite( jo_id_t id ) { return s_snapshotIds ? id : idToSave( id ); }
 	static bool snapshotIds() { return s_snapshotIds; }
 	static void setSnapshotIds( bool on ) { s_snapshotIds = on; }
+
+	/*! cluster new-p14-238: set while captureState() serialises the state a
+	 *  step will restore (the redo half of an undo, the pre-state of a fresh
+	 *  checkpoint). Some state exists only to be inverted - a sample clip's
+	 *  record arm is never written to a project file - so it is written only
+	 *  while this is set: the reader resets it on absence, which keeps every
+	 *  older checkpoint and project a true inverse without a payload. */
+	static bool capturingState() { return s_capturingState; }
+	static void setCapturingState( bool on ) { s_capturingState = on; }
 	//! hack, not used when loading a savefile
 	static jo_id_t idFromSave( jo_id_t id );
 
@@ -407,6 +416,14 @@ public:
 	 *  time it was opened. GUI thread only; an empty function removes the observer.
 	 */
 	void setStackObserver( std::function<void()> observer );
+
+	/*! cluster new-p14-238: true while undo()/redo() replays a recorded
+	 *  action. A replayed action is the step's own inverse running, not a new
+	 *  edit: its journalling must not push a checkpoint (which would clear the
+	 *  redo stack and leave a stray undo step), so addJournalCheckPoint and
+	 *  addJournalAction refuse while this holds. The count (not a flag) keeps
+	 *  a nested replay - a declined redo's take-back - one suppression. */
+	bool isReplayingAction() const { return m_replayDepth > 0; }
 
 	JournallingObject * journallingObject( const jo_id_t _id )
 	{
@@ -572,9 +589,13 @@ private:
 	quint64 m_stepSerial = 0;
 	//! Set by declineRedo() during a redo, read and cleared by redo() and takeRedoDecline().
 	QString m_redoDecline;
+	//! cluster new-p14-238: replay depth of undo()/redo() actions (see isReplayingAction()).
+	int m_replayDepth = 0;
 
 	//! WF-033: Song::captureUndoSnapshot is building its document (idToWrite).
 	static bool s_snapshotIds;
+	//! cluster new-p14-238: captureState() is serialising a restorable state (see capturingState()).
+	static bool s_capturingState;
 	//! WF-033 (see SnapshotPolicy): not owned.
 	SnapshotPolicy * m_snapshotPolicy = nullptr;
 	int m_editDepth = 0;
