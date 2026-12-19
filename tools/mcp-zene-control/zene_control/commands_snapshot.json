@@ -15078,6 +15078,7 @@
             "type": "boolean"
           },
           "latency_frames": {
+            "maximum": 16384,
             "type": "integer"
           },
           "mix": {

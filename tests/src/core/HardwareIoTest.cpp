@@ -210,6 +210,11 @@ private slots:
 
 	void masterHardwareInsertLatencyIsIncludedInTotal();
 
+	/*! Cluster new-p9-40: an oversized latency_frames (2147483648) must be refused as
+	 *  InvalidArgs, not silently fall back to the current setting via toInt(). The
+	 *  current latency survives the refused call unchanged. */
+	void oversizedInsertLatencyIsRefusedAndKeepsTheCurrentFigure();
+
 	void aNonFiniteSavedMixDoesNotContaminateAudio();
 
 	void malformedInsertLatencyUsesTheMeasuredFigure();
