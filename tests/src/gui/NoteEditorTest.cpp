@@ -165,6 +165,29 @@ private:
 	int m_paints = 0;
 };
 
+/*! cluster-4309 evidence: `canvas` before/after the Alt+wheel drive, written to
+ *  $ZENE_EVIDENCE_PNG when set (two frames side by side) - the screenshot a
+ *  reviewer reads. The "before" frame is `before`, the "after" is the canvas as
+ *  it stands when this is called. Placed after the QCOMPARE assertions in the
+ *  wheel slots so the red/green verdict is unchanged. */
+void saveWheelEvidence(const QImage& before, QWidget* canvas)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || canvas == nullptr || before.isNull()) { return; }
+	QCoreApplication::processEvents();
+	const QImage afterImage = canvas->grab().toImage();
+	if (afterImage.isNull()) { return; }
+	const int gap = 16;
+	QImage combined(before.width() + afterImage.width() + gap,
+		std::max(before.height(), afterImage.height()), QImage::Format_ARGB32_Premultiplied);
+	combined.fill(Qt::transparent);
+	QPainter painter(&combined);
+	painter.drawImage(0, 0, before);
+	painter.drawImage(before.width() + gap, 0, afterImage);
+	painter.end();
+	combined.save(QString::fromLocal8Bit(path), "PNG");
+}
+
 /*! gui-1211 evidence: the open Groove submenu (listing the named groove) beside the
  *  editor, written to $ZENE_EVIDENCE_PNG when set - the screenshot a reviewer reads. */
 void saveGrooveEvidence(QMenu* grooveMenu, QWidget* editor)
@@ -766,6 +789,66 @@ private slots:
 		QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 240), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
 		QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
 		QCOMPARE(static_cast<int>(note->getVolume()), 110);
+	}
+
+	void anAltWheelKeepsFractionalNotchesUntilTheyMakeWholeOnes()
+	{
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		QCOMPARE(static_cast<int>(note->getVolume()), 100);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPointF at(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		// A high-resolution wheel sends eight 15-unit events per notch: the first seven must not move
+		// the velocity at all, and the eighth completes one notch (+5). The old sign-only code moved
+		// it by a full step on the very first event.
+		for (int i = 0; i < 7; ++i)
+		{
+			QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+			QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			QCOMPARE(static_cast<int>(note->getVolume()), 100);
+		}
+		QWheelEvent eighth(at, at, QPoint(0, 0), QPoint(0, 15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(m_editor->canvas(), &eighth);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+		// The same holds going down: one -15 event is only a fraction of a notch and changes nothing.
+		QWheelEvent down(at, at, QPoint(0, 0), QPoint(0, -15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(m_editor->canvas(), &down);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+	}
+
+	void anAltWheelAccumulatesSingleAngleUnitsExactly()
+	{
+		m_editor->setColorMode(NoteColor::Velocity);
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPointF at(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		const QImage before = m_editor->canvas()->grab().toImage();  // cluster-4309 evidence (after the asserts)
+		for (int i = 0; i < 120; ++i)
+		{
+			QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 1), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+			QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			QCOMPARE(static_cast<int>(note->getVolume()), i == 119 ? 105 : 100);
+		}
+		// Ten more exact one-notch sequences (1200 one-unit events, +50 velocity): the note's
+		// velocity colour moves visibly, and the after-frame shows the driven end state.
+		for (int n = 0; n < 10; ++n)
+		{
+			for (int i = 0; i < 120; ++i)
+			{
+				QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 1), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+				QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			}
+			QCOMPARE(static_cast<int>(note->getVolume()), 110 + 5 * n);
+		}
+		QCOMPARE(static_cast<int>(note->getVolume()), 155);
+		saveWheelEvidence(before, m_editor->canvas());
 	}
 
 	void aTrackpadWheelScrollsAndZoomsWhereAMouseWheelDoes()
