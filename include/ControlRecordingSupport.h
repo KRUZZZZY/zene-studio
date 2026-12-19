@@ -188,6 +188,11 @@ QString filesystemIdentityKey(const QString& path, VolumeNaming naming, const QS
  *  production path never sets it. */
 LMMS_EXPORT void setRecoveredTakeFailsForTest(bool fails);
 
+/*! TEST SEAM. While set, record.remaining measures every volume as if it were unready: valid but with
+ *  no available bytes (isReady() false, bytesAvailable() -1 - a mounted volume holding no disc).
+ *  A production path never sets it. */
+LMMS_EXPORT void setRecordVolumeUnreadyForTest(bool unready);
+
 } // namespace control
 
 } // namespace lmms
