@@ -606,6 +606,25 @@ private slots:
 				.firstChildElement(QStringLiteral("state")).text(),
 			QStringLiteral("QUJD"));
 	}
+
+	//! new-p20-79: delimiters inside names/values (and the appended component=/plugin= tokens)
+	//! must not let two different key maps produce the same identity string.
+	void identityIsUnambiguous()
+	{
+		const auto idOf = [](const QString& xml) {
+			QDomDocument doc;
+			if (!doc.setContent(xml)) { qFatal("invalid test XML"); }
+			return missingdevices::describe(doc.documentElement(), QStringLiteral("instrument"), QStringLiteral("track"), QStringLiteral("reason")).identity;
+		};
+		const QString h = QStringLiteral("<instrument name=\"mod\"><mod><key>");
+		const QString t = QStringLiteral("</key></mod></instrument>");
+		QVERIFY2(idOf(h + QStringLiteral("<attribute name=\"a\" value=\"x;b=y\"/>") + t) != idOf(h + QStringLiteral("<attribute name=\"a\" value=\"x\"/><attribute name=\"b\" value=\"y\"/>") + t), "value collision");
+		QVERIFY2(idOf(h + QStringLiteral("<attribute name=\"a=b\" value=\"x\"/>") + t) != idOf(h + QStringLiteral("<attribute name=\"a\" value=\"b=x\"/>") + t), "name collision");
+		const QString au = QStringLiteral("<instrument name=\"auinstrument\"><auinstrument><key>");
+		const QString aut = QStringLiteral("</key></auinstrument></instrument>");
+		QVERIFY2(idOf(au + QStringLiteral("<attribute name=\"component\" value=\"c;file=x\"/><attribute name=\"file\" value=\"f\"/>") + aut) != idOf(au + QStringLiteral("<attribute name=\"component\" value=\"c\"/><attribute name=\"file\" value=\"x;file=f\"/>") + aut), "AU collision");
+		QVERIFY2(idOf(QStringLiteral("<instrument name=\"vestige\"><vestige plugin=\"p;a=b\"><key><attribute name=\"a\" value=\"b\"/></key></vestige></instrument>")) != idOf(QStringLiteral("<instrument name=\"vestige\"><vestige plugin=\"p\"><key><attribute name=\"a\" value=\"b;a=b\"/></key></vestige></instrument>")), "VST collision");
+	}
 };
 
 QTEST_MAIN(MissingDevicesPreserveTest)

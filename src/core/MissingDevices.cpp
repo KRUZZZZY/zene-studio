@@ -112,6 +112,14 @@ QDomElement innerElement(const QDomElement& original, const QString& moduleName)
 namespace
 {
 
+//! One identity field, unambiguously: its length, a separator, then the field itself. The verbatim
+//! `key=value` concatenation this replaced was not injective — a value carrying `;`/`=` folded two
+//! different key-attribute maps into one identity string (new-p20-79).
+QString identityField(const QString& field)
+{
+	return QString::number(field.size()) + QLatin1Char(':') + field;
+}
+
 //! The display name and the vendor the plug-in scan knows, for one format (either may stay empty).
 struct Named
 {
@@ -142,7 +150,7 @@ Named namedLv2(const QMap<QString, QString>& attrs)
 Named namedVst(const QDomElement& original, const QString& moduleName, QStringList& identity)
 {
 	const QString file = innerElement(original, moduleName).attribute(QStringLiteral("plugin"));
-	identity << QStringLiteral("plugin=") + file;
+	identity << identityField(QStringLiteral("plugin=") + file);
 	return {QFileInfo(file).completeBaseName(), QString()};
 }
 
@@ -154,13 +162,13 @@ Named namedFor(const QString& format, const QDomElement& original, const QString
 	if (format == QLatin1String("au"))  // Q050-491: the component a project saved, by name and key
 	{
 		const QString component = attrs.value(QStringLiteral("component"));
-		identity << QStringLiteral("component=") + component;
+		identity << identityField(QStringLiteral("component=") + component);
 		const QString name = attrs.value(QStringLiteral("name"));
 		return {name.isEmpty() ? component : name, pluginvendors::vendorOf(QStringLiteral("au"), component)};
 	}
 	if (format == QLatin1String("vst2"))  // Q050-481.1: the binary and the plug-in name the key carries
 	{
-		identity << QStringLiteral("file=") + attrs.value(QStringLiteral("file"));
+		identity << identityField(QStringLiteral("file=") + attrs.value(QStringLiteral("file")));
 		return {attrs.value(QStringLiteral("name")), attrs.value(QStringLiteral("maker"))};
 	}
 	if (format == QLatin1String("lv2")) { return namedLv2(attrs); }
@@ -189,8 +197,8 @@ MissingDevice describe(const QDomElement& original, const QString& kind, const Q
 	d.format = formatOf(moduleName);
 
 	const auto attrs = keyAttributes(original);
-	QStringList identity{moduleName};
-	for (auto it = attrs.constBegin(); it != attrs.constEnd(); ++it) { identity << it.key() + QLatin1Char('=') + it.value(); }
+	QStringList identity{identityField(moduleName)};
+	for (auto it = attrs.constBegin(); it != attrs.constEnd(); ++it) { identity << identityField(it.key()) + QLatin1Char('=') + identityField(it.value()); }
 
 	const Named named = namedFor(d.format, original, moduleName, attrs, identity);
 	d.name = named.name.isEmpty() ? moduleName : named.name;
