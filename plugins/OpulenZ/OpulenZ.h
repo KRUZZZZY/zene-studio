@@ -136,6 +136,10 @@ private:
 	// in cents, range defaults to +/-100 cents (should this be changeable?)
 	int pitchbend;
 	int pitchBendRange;
+	// The two Data Entry parts of that range: semitones (MSB) and cents
+	// (LSB), kept apart so either byte can be received first.
+	int pitchBendRangeSemitones;
+	int pitchBendRangeCents;
 
 	int popVoice();
 	int pushVoice(int v);
@@ -144,6 +148,7 @@ private:
 	static QRecursiveMutex emulatorMutex;
 	void loadPatchLocked(const unsigned char inst[14]);
 	void setVoiceVelocity(int voice, int vel);
+	void setPitchBendRangeFromDataEntry(bool msb, int value);
 
 	// Pitch bend range comes through RPNs.
 	int RPNcoarse, RPNfine;
