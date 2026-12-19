@@ -251,9 +251,10 @@ const ReversibilityRow kSnapshotRows[] = {
 		"why a refused load changes nothing (the host compiles into a fresh "
 		"sandbox and commits only on success)",
 		"the recorded inverse is the paired COMMAND - wasm.load with the path "
-		"hosted before this call (`applies: command`), or wasm.unload when "
-		"nothing was hosted - which control.undo dispatches through the "
-		"registry; before.path holds that path. Re-hosting instantiates from a "
+		"hosted before this call and its fuel budget (`applies: command`), or "
+		"wasm.unload when nothing was hosted - which control.undo dispatches "
+		"through the registry; before.path holds that path and before.fuel its "
+		"budget. Re-hosting instantiates from a "
 		"COLD memory image, so the module's own memory and its parameter slots "
 		"are NOT restored (docs/WASM-EFFECT-ABI.md section 7)",
 		""),
@@ -262,8 +263,8 @@ const ReversibilityRow kSnapshotRows[] = {
 		"everything it held goes with it; nothing the project journal holds can "
 		"bring that instance back",
 		"the recorded inverse is the command wasm.load with the dropped module's "
-		"path (`applies: command`), dispatched by control.undo, and before.path "
-		"holds the same path",
+		"path and its fuel budget (`applies: command`), dispatched by "
+		"control.undo; before.path holds the path and before.fuel the budget",
 		""),
 	R("wasm.set_param", RC::Snapshot, true,
 		"a parameter slot lives in the host's sandbox, not in an AutomatableModel: "
