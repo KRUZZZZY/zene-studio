@@ -120,8 +120,9 @@ ControlResult snapNotes(const QJsonObject& args)
 	result.insert(QStringLiteral("clip"), clipId(ref.id));
 	result.insert(QStringLiteral("track"), trackIdOf(ref.track));
 	result.insert(QStringLiteral("scope"), scopeName(scope));
-	result.insert(QStringLiteral("root"), resolved.root);
-	result.insert(QStringLiteral("root_name"), scaleRootNames().at(resolved.root));
+	result.insert(QStringLiteral("root"), normalizedScaleRoot(resolved.root));
+	result.insert(QStringLiteral("root_name"),
+		scaleRootNames().at(normalizedScaleRoot(resolved.root)));
 	result.insert(QStringLiteral("scale"), resolved.scale);
 	result.insert(QStringLiteral("pitch_classes"), scaleClassesJson(resolved.classes));
 	result.insert(QStringLiteral("mask"), scaleMask(resolved.classes));

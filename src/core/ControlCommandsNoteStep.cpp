@@ -169,7 +169,8 @@ QJsonObject stepNoteJson(const Note* note, const Grid& grid)
 
 QJsonObject scaleBlock(const ResolvedScale& scale)
 {
-	return {{QStringLiteral("root"), scale.root}, {QStringLiteral("root_name"), scaleRootNames().at(scale.root)},
+	return {{QStringLiteral("root"), normalizedScaleRoot(scale.root)},
+		{QStringLiteral("root_name"), scaleRootNames().at(normalizedScaleRoot(scale.root))},
 		{QStringLiteral("scale"), scale.scale}, {QStringLiteral("scale_set"), !scale.degrees.empty()},
 		{QStringLiteral("degrees"), scaleDegreesJson(scale.degrees)},
 		{QStringLiteral("pitch_classes"), scaleClassesJson(scale.classes)},
