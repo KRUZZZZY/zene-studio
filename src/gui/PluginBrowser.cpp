@@ -38,6 +38,7 @@
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QStyleOption>
+#include <QTreeWidgetItemIterator>
 #include <QTimer>
 #include <QTreeWidget>
 
@@ -71,6 +72,41 @@ QStringList listedFolders(const QMap<QString, pluginorganiser::Entry>& organised
 	}
 	std::sort(names.begin(), names.end(), [](const QString& l, const QString& r) { return QString::compare(l, r, Qt::CaseInsensitive) < 0; });
 	return names;
+}
+
+//! Whether any visible row of @a tree lists the plugin named by @a key (the search filter shows
+//! a row only when the item and its root are both unhidden).
+bool listsVisibleRow(const QTreeWidget* tree, const QString& key)
+{
+	for (QTreeWidgetItemIterator it(const_cast<QTreeWidget*>(tree)); *it != nullptr; ++it)
+	{
+		if ((*it)->isHidden()) { continue; }
+		auto* row = qobject_cast<PluginDescWidget*>(tree->itemWidget(*it, 0));
+		if (row != nullptr && row->organiserKey() == key) { return true; }
+	}
+	return false;
+}
+
+//! The preferred row of a listed plugin after a rebuild: the row under @a preferredRoot when
+//! it lists @a key, else the row under the Favourites root, else the first row listing @a key.
+//! Returns nullptr when no row lists @a key (no longer listed, or hidden by the search filter:
+//! the row is still in the tree but must not become current while the filter hides it).
+QTreeWidgetItem* currentRowFor(QTreeWidget* tree, const QString& key, const QString& preferredRoot)
+{
+	if (!listsVisibleRow(tree, key)) { return nullptr; }
+	QTreeWidgetItem* favouriteCopy = nullptr;
+	QTreeWidgetItem* firstCopy = nullptr;
+	for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it)
+	{
+		auto* row = qobject_cast<PluginDescWidget*>(tree->itemWidget(*it, 0));
+		if (row == nullptr || row->organiserKey() != key) { continue; }
+		QTreeWidgetItem* root = (*it)->parent();
+		const QString rootText = root != nullptr ? root->text(0) : QString();
+		if (rootText == preferredRoot) { return *it; }
+		if (firstCopy == nullptr) { firstCopy = *it; }
+		if (favouriteCopy == nullptr && rootText == PluginBrowser::tr("Favourites")) { favouriteCopy = *it; }
+	}
+	return favouriteCopy != nullptr ? favouriteCopy : firstCopy;
 }
 
 //! 0.5.0 theme 12: the format of the plug-in @a key names, as the device picker words it.
@@ -266,6 +302,26 @@ void PluginBrowser::rebuildKeepingView()
 		expanded.insert(root->text(0), root->isExpanded());
 	}
 	const int scroll = m_descTree->verticalScrollBar()->value();
+	// The current row (new-p8-187): addPlugins() clears the tree, losing it. Save its plugin's
+	// stable key and the root it sat under, and restore it after the rebuild, so keyboard
+	// navigation and Enter still act on the row the user was on. A current root row (no plugin
+	// row) is saved by its root text. No current row stays no current row.
+	QTreeWidgetItem* oldCurrent = m_descTree->currentItem();
+	QString currentKey;
+	QString currentRoot;
+	bool currentIsRoot = false;
+	if (oldCurrent != nullptr)
+	{
+		currentRoot = oldCurrent->parent() != nullptr ? oldCurrent->parent()->text(0) : oldCurrent->text(0);
+		if (auto* row = qobject_cast<PluginDescWidget*>(m_descTree->itemWidget(oldCurrent, 0)))
+		{
+			currentKey = row->organiserKey();
+		}
+		else
+		{
+			currentIsRoot = true;
+		}
+	}
 	addPlugins();
 	updateRootVisibilities();
 	onFilterChanged(m_filter);
@@ -273,6 +329,27 @@ void PluginBrowser::rebuildKeepingView()
 	{
 		QTreeWidgetItem* root = m_descTree->topLevelItem(rootIndex);
 		root->setExpanded(expanded.value(root->text(0), root->isExpanded()));
+	}
+	// Restore the current item (after expansion and the filter, so visibility is final).
+	if (oldCurrent != nullptr)
+	{
+		QTreeWidgetItem* restore = nullptr;
+		if (currentIsRoot)
+		{
+			for (int rootIndex = 0; rootIndex < m_descTree->topLevelItemCount(); ++rootIndex)
+			{
+				QTreeWidgetItem* root = m_descTree->topLevelItem(rootIndex);
+				if (root->text(0) == currentRoot && !root->isHidden()) { restore = root; break; }
+			}
+		}
+		else if (!currentKey.isEmpty())
+		{
+			restore = currentRowFor(m_descTree, currentKey, currentRoot);
+		}
+		// No restore target (the current plugin was hidden, or the filter hides it): clear the
+		// current item the rebuilt tree picked, so no stale row stays current than the one saved.
+		if (restore != nullptr) { m_descTree->setCurrentItem(restore); }
+		else { m_descTree->setCurrentItem(nullptr); }
 	}
 	m_descTree->doItemsLayout();
 	m_descTree->verticalScrollBar()->setValue(scroll);
@@ -398,6 +475,12 @@ PluginDescWidget::PluginDescWidget(const PluginKey &_pk,
 QString PluginDescWidget::name() const
 {
 	return m_pluginKey.displayName();
+}
+
+
+QString PluginDescWidget::organiserKey() const
+{
+	return pickerorganiser::keyOf(m_pluginKey);
 }
 
 
