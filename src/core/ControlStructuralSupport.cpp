@@ -793,16 +793,23 @@ bool journalRemovalDocument(EffectChain* chain, Effect* effect, int index, const
 		xml.size() + static_cast<qint64>(abSlotsSnapshotSize(abSnapshot)));
 }
 
-void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot)
+void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot, bool chainWasEnabled)
 {
 	const auto chainOf = recordedChainFinder(chain);
 	const QString plugin = pluginNameOf(effect);
 	auto made = std::make_shared<QPointer<Effect>>(effect);
+	// The switch is part of the record (new-p14-80): taking the last device off
+	// switches a chain off, so the undo puts back the value the chain had before
+	// the load, and appending the device again is what switches it on after the
+	// load. Both closures run with the journal paused, so neither the removal,
+	// the append nor the restore pushes a checkpoint of its own: the step is the
+	// one checkpoint.
 	addUndoStep(
-		[chainOf, made, slot, plugin]() {
-			// Taking off the only device switches the chain's enabled model off: no checkpoint of its own.
+		[chainOf, made, slot, plugin, chainWasEnabled]() {
 			JournalPause quiet;
-			removeRecordedEffect(chainOf(), *made, slot, plugin);
+			EffectChain* live = chainOf();
+			removeRecordedEffect(live, *made, slot, plugin);
+			if (live != nullptr) { live->setEnabledUnjournalled(chainWasEnabled); }
 		},
 		[chainOf, made, entry, slot]() {
 			JournalPause quiet;

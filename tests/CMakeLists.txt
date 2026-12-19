@@ -1411,6 +1411,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/RealtimeSnapshotTest.cpp
 	# catch-up W1: undo honesty - redo failures, list copies, the macro pair, arm many, no journal step refused.
 	src/core/UndoHonestyTest.cpp
+	# new-p14-80: undoing plugin.load / plugin.replace puts the chain's own on/off switch back. Its own file:
+	# UndoHonestyTest.cpp is at the file-length ratchet.
+	src/core/EffectLoadSwitchUndoTest.cpp
 	# The state and preset redo, key-name and inverse-sweep halves of UndoHonestyTest, split out to keep
 	# both files under the file-length ratchet.
 	src/core/UndoHonestyStateTest.cpp
@@ -3773,6 +3776,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "ScriptDawModelRegistrationTest"
 		OR LMMS_TEST_NAME STREQUAL "UndoHonestyTest"
 		OR LMMS_TEST_NAME STREQUAL "UndoHonestyStateTest"
+		# new-p14-80: the effect-load switch regression loads the build's own effect modules through plugin.load.
+		OR LMMS_TEST_NAME STREQUAL "EffectLoadSwitchUndoTest"
 		OR LMMS_TEST_NAME STREQUAL "ControlChainPresetTest"
 		OR LMMS_TEST_NAME STREQUAL "DeviceMovesUndoTest"
 		# m0 blocker follow-up (trackview-uaf): the rack race cases load the build's amplifier module.
@@ -4139,6 +4144,11 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "ScriptDawBindingTest")
 		add_dependencies(${LMMS_TEST_NAME} bassbooster amplifier)
+	endif()
+	# new-p14-80: the effect-load switch regression drives plugin.load and plugin.replace against the build's own
+	# amplifier and bass booster modules, so they are built before the test binary is run.
+	if(LMMS_TEST_NAME STREQUAL "EffectLoadSwitchUndoTest")
+		add_dependencies(${LMMS_TEST_NAME} amplifier bassbooster)
 	endif()
 
 	# cluster gui-1201-session-b-audio-file-processor-attack-re-e7d694fc07a6: the caption-contrast case

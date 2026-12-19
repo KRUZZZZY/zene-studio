@@ -4799,3 +4799,6 @@ tests/link-transport-interfaces-environments.sh
 tests/src/gui/SideBarCloseLifetimeTest.cpp
 # cluster new-p14-244 (2026-12): ALREADY-FIXED report for the default capture edge at negative ticks (fixed earlier in fb3a380819).
 docs/qwen-fixes-2026-10/cluster-new-p14-244.md
+# cluster new-p14-80 (2026-11): undoing plugin.load / plugin.replace puts the chains own on/off switch back (fork-NEW regression).
+tests/src/core/EffectLoadSwitchUndoTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-80-port.md

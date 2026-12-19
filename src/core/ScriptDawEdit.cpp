@@ -225,6 +225,9 @@ void applyLoadEffect(EffectChain* chain, const QString& reference)
 		logRefusal(QStringLiteral("loading '%1'").arg(reference), error);
 		return;
 	}
+	// The chain's switch as it stood before the append (new-p14-80): the recorded undo takes the device off again,
+	// and appending switched the chain on, so the undo has to put the switch back.
+	const bool chainWasEnabled = chain->isEnabled();
 	Effect* effect = controlInstantiateDevice(entry, chain, &error);
 	if (effect == nullptr)
 	{
@@ -234,7 +237,7 @@ void applyLoadEffect(EffectChain* chain, const QString& reference)
 	// SPEC A16: the same recorded action step plugin.load records - unloading
 	// the instance it appended restores the chain exactly. It finds the chain
 	// again by its channel's id: a deleted channel takes the chain with it.
-	control::journalEffectLoad(chain, effect, entry, static_cast<int>(chain->effects().size()) - 1);
+	control::journalEffectLoad(chain, effect, entry, static_cast<int>(chain->effects().size()) - 1, chainWasEnabled);
 }
 
 void applyRemoveEffect(EffectChain* chain, int index)
