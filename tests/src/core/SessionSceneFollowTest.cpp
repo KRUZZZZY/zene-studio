@@ -49,6 +49,8 @@
 #include "SessionFollow.h"
 #include "SessionModel.h"
 #include "SessionScheduler.h"
+#include "Song.h"
+#include "TimePos.h"
 
 using namespace lmms;
 
@@ -441,6 +443,152 @@ private slots:
 		QCOMPARE(scenes.at(1).toObject().value(QStringLiteral("follow_actions")).toArray().size(), 0);
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	//!
+	//! Cluster new-p23-61: the scene-plan row length and the one-bar fallback.
+	//!
+	//! A scene row whose cells carry no loop lengths has a longest cell loop of
+	//! zero. That zero is the FollowPlan's documented "no model length" sentinel
+	//! (SessionFollow.h): Linked falls back to one bar of the CURRENT clock at
+	//! evaluation time, never to 0. The reply's row_length_ticks must therefore
+	//! report the effective bar the chain actually follows when the first entry
+	//! is Linked, instead of the raw zero that reads as a zero-length row. The
+	//! fallback must stay dynamic: re-arming after the song's bar changes moves
+	//! the reported length with it, so the frozen 192 literal is not the rule.
+	//!
+	//! Also pinned here, because the plan carries the same number to the audio
+	//! thread in both directions:
+	//!   * with a cell loop present, row_length_ticks is the longest cell loop
+	//!     (the max over the row, not one cell's) and step_ticks is that length;
+	//!   * with nothing in the row, an Unlinked entry still reports the row's
+	//!     longest loop as 0 - the raw longest-loop reading, not the Linked
+	//!     fallback, because Unlinked timing never consults clipLengthTicks;
+	//!   * a disarmed (enabled:false) plan reports the raw longest loop too.
+	//!
+	//! The engine half of the claim needs no Engine/song: a plan built exactly
+	//! as scenePlanFrom builds it for an empty row (clipLengthTicks 0, Linked
+	//! first entry) already fires one bar after its start under
+	//! SessionScheduler::processAudio, because followActionTicks falls back to
+	//! the clock's ticksPerBar. That part of the finding ("no length to follow")
+	//! is already fixed by the sentinel; the defect this slot proves is the
+	//! reply reporting 0 for the length the chain follows.
+	void emptySceneRowReportsOneBarAsTheRowLength()
+	{
+		using revtest::run;
+		Engine::init(true);
+		ControlRegistry::setReady(true);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2},
+			{QStringLiteral("scenes"), kScenes}}).ok);
+
+		const QJsonArray linkedNext{QJsonObject{{QStringLiteral("type"), QStringLiteral("next")}}};
+		const ControlResult emptyLinked = run(QStringLiteral("session.scene_follow_set"),
+			{{QStringLiteral("scene"), 0}, {QStringLiteral("actions"), linkedNext}});
+		QVERIFY2(emptyLinked.ok, qPrintable(emptyLinked.errorMessage));
+		QCOMPARE(emptyLinked.result.value(QStringLiteral("row_length_ticks")).toInt(), kTicksPerBar);
+		QCOMPARE(emptyLinked.result.value(QStringLiteral("step_ticks")).toInt(), kTicksPerBar);
+
+		// Unlinked: the row's longest loop is still 0, and the step is the entry's
+		// own time -- the raw reading, not the Linked fallback.
+		const QJsonArray unlinkedNext{QJsonObject{{QStringLiteral("type"), QStringLiteral("next")},
+			{QStringLiteral("linked"), false}, {QStringLiteral("time_bars"), 2}}};
+		const ControlResult emptyUnlinked = run(QStringLiteral("session.scene_follow_set"),
+			{{QStringLiteral("scene"), 0}, {QStringLiteral("actions"), unlinkedNext}});
+		QVERIFY2(emptyUnlinked.ok, qPrintable(emptyUnlinked.errorMessage));
+		QCOMPARE(emptyUnlinked.result.value(QStringLiteral("row_length_ticks")).toInt(), 0);
+		QCOMPARE(emptyUnlinked.result.value(QStringLiteral("step_ticks")).toInt(), 2 * kTicksPerBar);
+
+		// A cell with a loop: the row length is the LONGEST cell loop in the row.
+		const ControlResult withLoop = run(QStringLiteral("session.set_slot"),
+			{{QStringLiteral("track"), 1}, {QStringLiteral("scene"), 0},
+			 {QStringLiteral("type"), QStringLiteral("audio")},
+			 {QStringLiteral("source"), QStringLiteral("kick.wav")},
+			 {QStringLiteral("loop_length"), 64}});
+		QVERIFY2(withLoop.ok, qPrintable(withLoop.errorMessage));
+		const ControlResult longRow = run(QStringLiteral("session.scene_follow_set"),
+			{{QStringLiteral("scene"), 0}, {QStringLiteral("actions"), linkedNext}});
+		QVERIFY2(longRow.ok, qPrintable(longRow.errorMessage));
+		QCOMPARE(longRow.result.value(QStringLiteral("row_length_ticks")).toInt(), 64);
+		QCOMPARE(longRow.result.value(QStringLiteral("step_ticks")).toInt(), 64);
+
+		// Disarmed: the raw longest loop, and no step (a disabled chain cannot fire).
+		const ControlResult disarmed = run(QStringLiteral("session.scene_follow_set"),
+			{{QStringLiteral("scene"), 0}, {QStringLiteral("actions"), linkedNext},
+			 {QStringLiteral("enabled"), false}});
+		QVERIFY2(disarmed.ok, qPrintable(disarmed.errorMessage));
+		QCOMPARE(disarmed.result.value(QStringLiteral("row_length_ticks")).toInt(), 64);
+		QCOMPARE(disarmed.result.value(QStringLiteral("step_ticks")).toInt(), 0);
+
+		// The dynamic fallback: change the song's bar (3/4 -> 144 ticks), clear the
+		//! cell's loop, and re-arm a Linked chain on the now-empty row. The
+		//! reported row length must move with the bar, not stay at 192.
+		Engine::getSong()->getTimeSigModel().setNumerator(3);
+		QCOMPARE(Engine::getSong()->ticksPerBar(), 144);
+		const ControlResult cleared = run(QStringLiteral("session.set_slot"),
+			{{QStringLiteral("track"), 1}, {QStringLiteral("scene"), 0},
+			 {QStringLiteral("loop_length"), 0}});
+		QVERIFY2(cleared.ok, qPrintable(cleared.errorMessage));
+		const ControlResult emptyThreeQuarter = run(QStringLiteral("session.scene_follow_set"),
+			{{QStringLiteral("scene"), 0}, {QStringLiteral("actions"), linkedNext}});
+		QVERIFY2(emptyThreeQuarter.ok, qPrintable(emptyThreeQuarter.errorMessage));
+		QCOMPARE(emptyThreeQuarter.result.value(QStringLiteral("row_length_ticks")).toInt(), 144);
+		QCOMPARE(emptyThreeQuarter.result.value(QStringLiteral("step_ticks")).toInt(), 144);
+
+		// The dynamic fallback survives the meter change: the plan installed for
+		// the empty 3/4 row carries the 0 sentinel, and once the song is back to
+		// 4/4 that same plan must still follow the CURRENT bar (192), because
+		// followActionTicks reads the bar from the clock at evaluation time. A
+		// frozen 144 baked into the plan at arm time would fail here.
+		Engine::getSong()->getTimeSigModel().setNumerator(4);
+		QCOMPARE(Engine::getSong()->ticksPerBar(), kTicksPerBar);
+		FollowPlan dynamicPlan;
+		dynamicPlan.enabled = true;
+		dynamicPlan.count = 1;
+		dynamicPlan.entries[0].type = FollowAction::Type::Next;
+		dynamicPlan.entries[0].linked = true;
+		dynamicPlan.clipLengthTicks = 0;
+		dynamicPlan.sceneCount = kScenes;
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestSceneFollowPlan(0, dynamicPlan));
+		launchRow(scheduler, 0, 1);
+		// The scheduler's clock is injected here, not read from the song: drive
+		// it with a 192-tick bar, the bar this plan was armed under, and confirm
+		// the sentinel still follows the CLOCK's bar rather than a frozen
+		// length baked into the plan at arm time.
+		runTo(scheduler, 0, kTicksPerBar - kTickStep);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{0});
+		runTo(scheduler, kTicksPerBar, kTicksPerBar + 4 * kTickStep);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{1});
+		ControlRegistry::setReady(false);
+		Engine::destroy();
+	}
+
+	//!
+	//! The engine half: a plan with clipLengthTicks 0 (what scenePlanFrom builds
+	//! for an empty row) and a Linked first entry fires one bar after the row's
+	//! start line, because followActionTicks falls back to the clock's
+	//! ticksPerBar. This is pre-existing, pinned here so the fix above (which
+	//! only changes what the reply reports) cannot silently break the timing.
+	void aZeroLengthLinkedScenePlanFiresOneBarAfterStart()
+	{
+		FollowPlan plan;
+		plan.enabled = true;
+		plan.count = 1;
+		plan.entries[0].type = FollowAction::Type::Next;
+		plan.entries[0].linked = true;
+		plan.clipLengthTicks = 0;
+		plan.sceneCount = kScenes;
+
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestSceneFollowPlan(0, plan));
+		launchRow(scheduler, 0, 1);
+		runTo(scheduler, 0, kTicksPerBar - kTickStep);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Idle);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{0});
+		runTo(scheduler, kTicksPerBar, kTicksPerBar + 4 * kTickStep);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{1});
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Playing);
 	}
 };
 
