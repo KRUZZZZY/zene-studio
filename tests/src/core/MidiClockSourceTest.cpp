@@ -38,7 +38,10 @@
  *  10. the state reply's session counters (`emitted_total`, the per-message counts
  *      and `slave.ignored`) stay non-negative above INT_MAX (BUG 9, new-p14-173).
  *      No public path reaches that count in a test, so the counters are written
- *      through the LMMS_TESTING friend seam and read back as the reply's text.
+ *      through the LMMS_TESTING friend seam and read back as the reply's text;
+ *  11. the reported time code is the quarter-frame NIBBLE the API names, not the
+ *      whole seven-bit F1 data byte (BUG 11, new-p10-243), held through the real
+ *      byte assembler and through the reply a client reads.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -593,6 +596,36 @@ private slots:
 		{
 			QCOMPARE(it.value().toDouble(), static_cast<double>(Big));
 		}
+	}
+
+	//! BUG 11 (new-p10-243): the value reported as MTC `time_code` was the whole
+	//! seven-bit F1 data byte. A quarter frame packs the frame part in bits 4-6
+	//! and the value in bits 0-3, so 25h is frame part 2 of value 5, and the API
+	//! names a nibble (include/MidiClock.h). Held through the real byte assembler
+	//! a raw client feeds and through the state reply a client reads, plus both
+	//! ends of the nibble's range and the "none yet" sentinel.
+	void theReportedTimeCodeIsTheQuarterFrameNibble()
+	{
+		MidiClock* clock = MidiClock::instance();
+		NamingRawClient client;
+
+		client.feed(0xF1);
+		client.feed(0x25);                      // frame part 2, value 5
+		QCOMPARE(clock->tracker().lastTimeCode(), 5);
+		QCOMPARE(slaveJson().value(QStringLiteral("time_code")).toInt(), 5);
+
+		client.feed(0xF1);
+		client.feed(0x0F);                      // the top of the nibble's range
+		QCOMPARE(clock->tracker().lastTimeCode(), 15);
+
+		client.feed(0xF1);
+		client.feed(0x70);                      // frame part 7, value 0
+		QCOMPARE(clock->tracker().lastTimeCode(), 0);
+
+		MidiClockTracker fresh;
+		QCOMPARE(fresh.lastTimeCode(), -1);
+		fresh.received(MidiClockMessage::TimeCode, 0x3A, 1000);
+		QCOMPARE(fresh.lastTimeCode(), 0x0A);
 	}
 
 	/*! BUG 2 (new-p16-116). An UNRECOGNIZED clock message is not a message, and
