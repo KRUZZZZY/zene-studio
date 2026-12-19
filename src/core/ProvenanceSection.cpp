@@ -162,24 +162,43 @@ QString targetFrom(const QJsonObject& before)
 	return QString();
 }
 
-//! The bytes one character costs as it sits inside a serialised attribute:
-//! five for each of the five entities QDom escapes (&amp; &lt; &gt; &quot;
-//! &apos; - one character, five bytes), otherwise its own UTF-8 width.
-int escapedCharBytes(const QChar character)
+//! The extra bytes QDom adds beyond a character's own UTF-8 width when it
+//! writes the character inside an attribute - the escaping of encodeText
+//! in qtbase's qdom.cpp (identical in Qt 5 and Qt 6), which writeTo's
+//! setAttribute goes through with quotes encoded and attribute-value
+//! normalisation on: '&' becomes &amp; (5 bytes), '<' becomes &lt; (4),
+//! '"' becomes &quot; (6), '>' becomes &gt; (4) only as part of "]]>" and
+//! is written raw otherwise, '\'' is written raw, and tab/CR/LF become
+//! &#x9;/&#xd;/&#xa; (5 each). Every character QDom rewrites is ASCII, so
+//! its raw width is one byte and the extra is the entity's length minus 1.
+int attributeEscapeExtraBytes(const char16_t code, const bool afterTwoBrackets)
 {
-	const char16_t code = character.unicode();
-	const bool escaped = code == u'&' || code == u'<' || code == u'>'
-		|| code == u'"' || code == u'\'';
-	if (escaped) { return 5; }
-	return code < 0x80 ? 1 : QString(character).toUtf8().size();
+	if (code == u'&') { return 4; }
+	if (code == u'<') { return 3; }
+	if (code == u'"') { return 5; }
+	if (code == u'>') { return afterTwoBrackets ? 3 : 0; }
+	if (code == u'\t' || code == u'\n' || code == u'\r') { return 4; }
+	return 0;
 }
 
-//! The value's length as QDom ESCAPES it inside an attribute. Counting the
-//! raw QString would undercount an ampersand by four bytes per occurrence.
+//! The value's length as QDom ESCAPES it inside an attribute: its UTF-8
+//! width, plus the entity expansion above. The width is taken over the
+//! WHOLE string, so a supplementary character - one UTF-16 surrogate
+//! pair - counts as its single 4-byte UTF-8 sequence. Measuring each
+//! code unit alone instead counts a lone surrogate half, whose own
+//! toUtf8() is empty, and undercounts every supplementary character by
+//! four bytes. Counting the raw QString would also undercount each
+//! escaped character by its expansion.
 int escapedAttributeBytes(const QString& value)
 {
-	int bytes = 0;
-	for (const QChar character : value) { bytes += escapedCharBytes(character); }
+	int bytes = value.toUtf8().size();
+	for (int i = 0; i < value.size(); ++i)
+	{
+		const bool afterTwoBrackets = i >= 2
+			&& value.at(i - 1).unicode() == u']'
+			&& value.at(i - 2).unicode() == u']';
+		bytes += attributeEscapeExtraBytes(value.at(i).unicode(), afterTwoBrackets);
+	}
 	return bytes;
 }
 
