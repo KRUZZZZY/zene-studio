@@ -522,11 +522,7 @@ ControlResult queueBounceImpl(const QJsonObject& args, bool allowOutputOnly, boo
 		return ControlResult::failure(ControlErrorKind::Refused, error);
 	}
 	const int id = queue.add(std::move(job));
-	if (id < 0)
-	{
-		BounceInPlace::discardPreparedRender(&job.bounce);
-		return capacityError(queue);
-	}
+	if (id < 0) { return capacityError(queue); }
 	if (startImmediately) { queue.start(); }
 	const RenderJob* accepted = queue.job(id);
 	return ControlResult::success({{QStringLiteral("job"), id}, {QStringLiteral("task"), QStringLiteral("render-%1").arg(id)}, {QStringLiteral("kind"), QStringLiteral("bounce")},
