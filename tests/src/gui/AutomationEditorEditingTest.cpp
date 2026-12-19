@@ -242,6 +242,51 @@ private slots:
 			{QStringLiteral("visible"), false}}).ok);
 	}
 
+	//! new-p23-125: keyPoint() and the time map are both clip-local, so on a clip starting at
+	//! song tick 384 the point at local tick 48 shows as row 1 in the item list and picking
+	//! row 0 chooses local tick 0 - the song-tick display column (origin + local) changes
+	//! neither direction. Regression guard: converting keyPoint by the clip origin would
+	//! break both directions on a clip that does not start at 0.
+	void itemListSelectionFollowsTheKeyPointOnAClipThatStartsLater()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* automation = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+		QVERIFY(automation != nullptr);
+		auto* clip = dynamic_cast<AutomationClip*>(automation->createClip(TimePos(384)));
+		QVERIFY(clip != nullptr);
+		clip->addObject(track->volumeModel(), false);  // seeds one point at local 0
+		clip->putValue(TimePos(48), 40.f, false, true);  // local 48; song tick 432
+		QCOMPARE(ticksOf(clip), (QList<int>{0, 48}));
+		AutomationEditor* editor = getGUI()->automationEditor()->m_editor;
+		AutomationClip* opened = editor->editedClip();
+		editor = open(clip);
+		QCOMPARE(editor->currentClip(), static_cast<const AutomationClip*>(clip));
+		QCOMPARE(clip->startPosition().getTicks(), 384);
+		const ControlResult openedPanel = invoke(QStringLiteral("window.item_list"), {{QStringLiteral("surface"), QStringLiteral("automation")}});
+		QVERIFY2(openedPanel.ok, qPrintable(openedPanel.errorMessage));
+		QCOMPARE(openedPanel.result.value(QStringLiteral("count")).toInt(), 2);
+		ItemListPanel* panel = ItemListPanel::find(editor, QStringLiteral("automation"));
+		QVERIFY(panel != nullptr);
+		ItemListSource* source = panel->source();
+		QVERIFY(source->tracksSelection());
+		// The display column is song ticks; selection is by local tick.
+		QCOMPARE(source->value(1, 0), 432);  // 384 + 48
+		QCOMPARE(source->selectedRows(), QList<int>{});  // no point chosen yet
+		source->select({1});
+		QCOMPARE(editor->keyPoint(), 48);  // local, not 432
+		QCOMPARE(source->selectedRows(), (QList<int>{1}));
+		source->select({0});
+		QCOMPARE(editor->keyPoint(), 0);
+		QCOMPARE(source->selectedRows(), (QList<int>{0}));
+		source->select({});
+		QCOMPARE(editor->keyPoint(), -1);
+		QCOMPARE(source->selectedRows(), QList<int>{});
+		QVERIFY(invoke(QStringLiteral("window.item_list"), {{QStringLiteral("surface"), QStringLiteral("automation")},
+			{QStringLiteral("visible"), false}}).ok);
+		editor->setCurrentClip(opened);
+	}
+
 	//! ED-180: a sample clip's fades (clip.fade_curve's gain curve) are drawn in the automation editor, over the clip
 	//! drawn behind the automation; nothing drew them before.
 	void aSampleClipsFadesAreDrawnBehindTheCurve()
