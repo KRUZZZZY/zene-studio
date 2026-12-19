@@ -47,11 +47,18 @@
 #include <chrono>
 #include <functional>
 #include <future>
+#include <map>
+#include <memory>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include <ableton/discovery/MessageTypes.hpp>
+#include <ableton/discovery/PeerGateway.hpp>
 #include <ableton/platforms/asio/Context.hpp>
+#include <ableton/util/Injected.hpp>
+#include <ableton/util/Log.hpp>
 
 namespace
 {
@@ -111,6 +118,147 @@ struct ReportingHandler
 	}
 };
 
+// --- Peer-gateway removal fakes (cluster new-p15-147) ---------------------
+// A PeerGateway driven by fakes: a messenger that records every receive()
+// and delivers on demand, a timer that never fires, an io context that only
+// hands out that timer, and an observer that counts callbacks. Delivery is a
+// direct call - no network, no wall clock, no thread.
+
+struct FakeId
+{
+	int value{};
+	bool operator==(const FakeId& other) const { return value == other.value; }
+	bool operator<(const FakeId& other) const { return value < other.value; }
+};
+
+struct FakeNodeState
+{
+	FakeId id{};
+	FakeId ident() const { return id; }
+};
+
+struct FakeObserverState
+{
+	int sawPeer{};
+	int peerLeft{};
+	int peerTimedOut{};
+};
+
+struct FakeObserver
+{
+	using GatewayObserverNodeState = FakeNodeState;
+	using GatewayObserverNodeId = FakeId;
+
+	explicit FakeObserver(std::shared_ptr<FakeObserverState> state)
+		: mState(std::move(state))
+	{
+	}
+
+	friend void sawPeer(FakeObserver& observer, const FakeNodeState&)
+	{
+		++observer.mState->sawPeer;
+	}
+
+	friend void peerLeft(FakeObserver& observer, const FakeId&)
+	{
+		++observer.mState->peerLeft;
+	}
+
+	friend void peerTimedOut(FakeObserver& observer, const FakeId&)
+	{
+		++observer.mState->peerTimedOut;
+	}
+
+	std::shared_ptr<FakeObserverState> mState;
+};
+
+struct FakeTimer
+{
+	using ErrorCode = std::error_code;
+	using TimePoint = std::chrono::system_clock::time_point;
+
+	TimePoint now() const { return std::chrono::system_clock::now(); }
+	void expires_at(TimePoint) {}
+	template <typename Duration>
+	void expires_from_now(Duration) {}
+	void cancel() {}
+	template <typename Handler>
+	void async_wait(Handler) {}
+};
+
+struct FakeIoContext
+{
+	using Timer = FakeTimer;
+	using Log = ableton::util::NullLog;
+
+	FakeTimer makeTimer() const { return {}; }
+	ableton::util::NullLog& log() { return mLog; }
+	template <typename Handler>
+	void async(Handler handler) { handler(); }
+
+	ableton::util::NullLog mLog;
+};
+
+struct FakeMessengerState
+{
+	int receiveCount{};
+	std::function<void(ableton::discovery::PeerState<FakeNodeState>)> peerHandler;
+	std::function<void(ableton::discovery::ByeBye<FakeId>)> byeHandler;
+};
+
+struct FakeMessenger
+{
+	explicit FakeMessenger(std::shared_ptr<FakeMessengerState> state)
+		: mState(std::move(state))
+	{
+	}
+
+	void updateState(FakeNodeState) {}
+	void broadcastState() {}
+
+	template <typename Handler>
+	void receive(Handler handler)
+	{
+		++mState->receiveCount;
+		mState->peerHandler = [handler](ableton::discovery::PeerState<FakeNodeState> msg) mutable
+		{ handler(std::move(msg)); };
+		mState->byeHandler = [handler](ableton::discovery::ByeBye<FakeId> msg) mutable
+		{ handler(std::move(msg)); };
+	}
+
+	std::shared_ptr<FakeMessengerState> mState;
+};
+
+using TestGateway = ableton::discovery::PeerGateway<
+	FakeMessenger, FakeObserver, FakeIoContext&>;
+
+struct GatewayFixture
+{
+	std::shared_ptr<FakeMessengerState> messenger{std::make_shared<FakeMessengerState>()};
+	std::shared_ptr<FakeObserverState> observer{std::make_shared<FakeObserverState>()};
+	FakeIoContext io;
+	std::unique_ptr<TestGateway> gateway;
+
+	void construct()
+	{
+		gateway = std::make_unique<TestGateway>(
+			ableton::util::injectVal(FakeMessenger{messenger}),
+			ableton::util::injectVal(FakeObserver{observer}),
+			ableton::util::injectRef(io));
+	}
+};
+
+void deliverPeerState(FakeMessengerState& messenger, int id)
+{
+	messenger.peerHandler(
+		ableton::discovery::PeerState<FakeNodeState>{FakeNodeState{FakeId{id}}, 60});
+}
+
+void deliverByeBye(FakeMessengerState& messenger, int id)
+{
+	messenger.byeHandler(ableton::discovery::ByeBye<FakeId>{FakeId{id}});
+}
+
 } // namespace
 
 class AbletonLinkContextStopTest : public QObject
@@ -125,6 +273,9 @@ private slots:
 	void stopFromAnotherThreadJoinsTheWorker();
 	void theWorkerSurvivesAnExceptionItHandles();
 	void aMovedFromContextStopsAsANoOp();
+	void liveGatewayReportsPeerAndRearms();
+	void removedGatewayDoesNotReportOrRearm();
+	void erasedFromMapDoesNotReportOrRearm();
 };
 
 //! RED without the fix: stop() joins the calling thread, std::thread::join throws
@@ -221,6 +372,64 @@ void AbletonLinkContextStopTest::aMovedFromContextStopsAsANoOp()
 
 	moved.stop();
 	QCOMPARE(ObservedThreadFactory::workerReturned.load(), 1);
+}
+
+//! Negative control for the removal slots below: while owned, a delivered
+//! peer state reaches the observer and re-arms the receive loop.
+void AbletonLinkContextStopTest::liveGatewayReportsPeerAndRearms()
+{
+	GatewayFixture fixture;
+	fixture.construct();
+	QCOMPARE(fixture.messenger->receiveCount, 1);
+
+	deliverPeerState(*fixture.messenger, 7);
+	QCOMPARE(fixture.observer->sawPeer, 1);
+	QCOMPARE(fixture.messenger->receiveCount, 2);
+
+	deliverByeBye(*fixture.messenger, 7);
+	QCOMPARE(fixture.observer->peerLeft, 1);
+	QCOMPARE(fixture.messenger->receiveCount, 3);
+}
+
+//! Cluster new-p15-147: after the PeerGateway is destroyed (erased from
+//! PeerGateways), a pending delivery must not reach the observer and must
+//! not re-arm. The pending SafeAsyncHandler is weak, so destruction alone
+//! must drop it; a strong temporary in listen()/operator() would keep Impl
+//! alive and report the peer.
+void AbletonLinkContextStopTest::removedGatewayDoesNotReportOrRearm()
+{
+	GatewayFixture fixture;
+	fixture.construct();
+	QCOMPARE(fixture.messenger->receiveCount, 1);
+
+	fixture.gateway.reset();
+
+	deliverPeerState(*fixture.messenger, 7);
+	QCOMPARE(fixture.observer->sawPeer, 0);
+	QCOMPARE(fixture.messenger->receiveCount, 1);
+
+	deliverByeBye(*fixture.messenger, 7);
+	QCOMPARE(fixture.observer->peerLeft, 0);
+	QCOMPARE(fixture.messenger->receiveCount, 1);
+}
+
+//! Reconfiguration: erasure from a gateway map (the stale-address and
+//! repair paths in PeerGateways) behaves the same.
+void AbletonLinkContextStopTest::erasedFromMapDoesNotReportOrRearm()
+{
+	GatewayFixture fixture;
+	fixture.construct();
+
+	std::map<int, TestGateway> gateways;
+	gateways.emplace(1, std::move(*fixture.gateway));
+	fixture.gateway.reset();
+
+	QCOMPARE(fixture.messenger->receiveCount, 1);
+	gateways.erase(1);
+
+	deliverPeerState(*fixture.messenger, 9);
+	QCOMPARE(fixture.observer->sawPeer, 0);
+	QCOMPARE(fixture.messenger->receiveCount, 1);
 }
 
 QTEST_GUILESS_MAIN(AbletonLinkContextStopTest)
