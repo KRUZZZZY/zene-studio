@@ -69,6 +69,8 @@ ControlResult invoke(const QString& id, const QJsonObject& args = {})
 
 bool undo() { return invoke(QStringLiteral("control.undo")).ok; }
 
+bool redo() { return invoke(QStringLiteral("control.redo")).ok; }
+
 Note* noteAt(MidiClip* clip, int position, int key)
 {
 	for (Note* note : clip->notes())
@@ -678,8 +680,27 @@ private slots:
 		QVERIFY(a11y::shouldAnnounce(QStringLiteral("Not done: locked"), a11y::Politeness::Assertive));
 		QVERIFY(undo());
 		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
+		QVERIFY2(redo(), "redo re-applies the stored level through the same pull path");
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::Errors);
+		QVERIFY(!a11y::shouldAnnounce(QStringLiteral("Recording stopped"), a11y::Politeness::Polite));
+		QVERIFY(undo());
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
 		QCOMPARE(invoke(QStringLiteral("view.announcements"), {{QStringLiteral("level"), QStringLiteral("loud")}}).errorKind,
 			ControlErrorKind::InvalidArgs);
+
+		const ControlResult off = invoke(QStringLiteral("view.announcements"), {{QStringLiteral("level"), QStringLiteral("off")}});
+		QVERIFY2(off.ok, qPrintable(off.errorMessage));
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::Off);
+		QVERIFY2(!a11y::shouldAnnounce(QStringLiteral("Not done: muted"), a11y::Politeness::Assertive),
+			"off suppresses even assertive messages");
+		QVERIFY(!a11y::shouldAnnounce(QStringLiteral("Opened tune"), a11y::Politeness::Polite));
+		QVERIFY(undo());
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
+		QVERIFY2(redo(), "redo after undo re-applies off");
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::Off);
+		QVERIFY(!a11y::shouldAnnounce(QStringLiteral("Not done: muted"), a11y::Politeness::Assertive));
+		QVERIFY(undo());
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
 	}
 
 	void returningToLastAnnouncedValueCancelsPendingAnnouncement()
