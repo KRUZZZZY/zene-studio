@@ -604,6 +604,79 @@ private slots:
 			{{QStringLiteral("name"), QStringLiteral("be")}}).ok);
 	}
 
+	//! The inverse groove.remove ADVERTISES must restore the pool ORDER when a
+	//! reader re-issues it by hand, not only when control.undo unwinds the
+	//! recorded checkpoint. A groove.set replay APPENDS a groove the pool no
+	//! longer holds (GroovePool::set), so removing the MIDDLE groove of three
+	//! and replaying its inverse put the groove at the END - a different
+	//! serialized order than the pool had before the removal.
+	void removeInverseRestoresPoolOrderWhenReissued()
+	{
+		const QString first = QStringLiteral("ordfirst");
+		const QString middle = QStringLiteral("ordmiddle");
+		const QString last = QStringLiteral("ordlast");
+		for (const QString& name : {first, middle, last})
+		{
+			run(QStringLiteral("groove.remove"), {{QStringLiteral("name"), name}});
+			QVERIFY(projectPool().find(name) == nullptr);
+		}
+		QVERIFY(run(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), first}, {QStringLiteral("length_ticks"), 12},
+				{QStringLiteral("step_ticks"), 12}}).ok);
+		QVERIFY(run(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), middle}, {QStringLiteral("length_ticks"), 12},
+				{QStringLiteral("step_ticks"), 12},
+				{QStringLiteral("steps"), QJsonArray{QJsonObject{
+					{QStringLiteral("slot"), 0}, {QStringLiteral("timing"), 2},
+					{QStringLiteral("velocity"), 7}}}}}).ok);
+		QVERIFY(run(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), last}, {QStringLiteral("length_ticks"), 12},
+				{QStringLiteral("step_ticks"), 12}}).ok);
+		const QStringList before = namesInPool();
+		const int firstAt = before.indexOf(first);
+		const int middleAt = before.indexOf(middle);
+		const int lastAt = before.indexOf(last);
+		QVERIFY(firstAt >= 0 && middleAt == firstAt + 1 && lastAt == middleAt + 1);
+
+		// Remove the MIDDLE groove, then re-issue the advertised inverse
+		// exactly as a client reading the record would: its op and its args.
+		QVERIFY(run(QStringLiteral("groove.remove"),
+			{{QStringLiteral("name"), middle}}).ok);
+		QCOMPARE(namesInPool().size(), before.size() - 1);
+		const ControlRegistry::Transaction* recorded =
+			ControlRegistry::instance()->lastTransaction();
+		QVERIFY(recorded != nullptr);
+		const ControlRegistry::Transaction tx = *recorded;
+		const QString op = tx.inverse.value(QStringLiteral("op")).toString();
+		QVERIFY2(!op.isEmpty(), "groove.remove advertised no inverse command");
+		const ControlResult replayed =
+			run(op, tx.inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(namesInPool(), before);
+		QVERIFY2((stepsOf(middle) == QVector<NoteAt>{{2, 7}}),
+			qPrintable(describe(stepsOf(middle))));
+
+		// The same for the FIRST groove: an appended replay would move it to
+		// the end even though the pool's remaining order never changed.
+		QVERIFY(run(QStringLiteral("groove.remove"),
+			{{QStringLiteral("name"), first}}).ok);
+		const ControlRegistry::Transaction* recorded2 =
+			ControlRegistry::instance()->lastTransaction();
+		QVERIFY(recorded2 != nullptr);
+		const ControlRegistry::Transaction tx2 = *recorded2;
+		const QString op2 = tx2.inverse.value(QStringLiteral("op")).toString();
+		QVERIFY2(!op2.isEmpty(), "groove.remove advertised no inverse command");
+		const ControlResult replayed2 =
+			run(op2, tx2.inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replayed2.ok, qPrintable(replayed2.errorMessage));
+		QCOMPARE(namesInPool(), before);
+
+		for (const QString& name : {first, middle, last})
+		{
+			run(QStringLiteral("groove.remove"), {{QStringLiteral("name"), name}});
+		}
+	}
+
 	//! A clip edit reverses through the CLIP's journal checkpoint: one
 	//! control.undo restores every position and velocity the command moved.
 	void clipEditsAreReversibleThroughTheClipCheckpoint()
