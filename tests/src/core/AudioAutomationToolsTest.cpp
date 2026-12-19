@@ -174,6 +174,71 @@ private slots:
 		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
 	}
 
+	/*! A speed percent past int's range is still the caller's request, so it
+	 *  clamps to the limit (400 up, 25 down) and is one undo step - not a silent
+	 *  success with the value the clip already had, which is what
+	 *  QJsonValue::toInt() answers for it. */
+	void aHugeSpeedPercentClampsToTheLimit()
+	{
+		SampleClip* clip = aClip(m_track, 8640);
+		const QString id = control::clipIdOf(clip);
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult fast = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), 3000000000.0}});
+		QVERIFY2(fast.ok, qPrintable(fast.errorMessage));
+		QCOMPARE(clip->clipEdits().speedFrom, 400);
+		QCOMPARE(clip->clipEdits().speedTo, 400);  // 'to' follows 'from': a fixed varispeed
+		QVERIFY(Engine::projectJournal()->undoDepth() > depthBefore);  // the clamp is a real edit, one checkpoint
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), -3000000000.0}}).ok);
+		QCOMPARE(clip->clipEdits().speedFrom, 25);
+	}
+
+	/*! 'to' and the tape fades read the same way, so a request past int's range
+	 *  clamps to their limit (400 percent, the clip's own length in ticks)
+	 *  instead of standing still. Adapted to this branch's fit check: one huge
+	 *  fade at a time (both at the clip length would overlap and be refused). */
+	void aHugeSpeedFadeClampsToTheClipLength()
+	{
+		SampleClip* clip = aClip(m_track, 10560);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		const ControlResult r = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("to"), 3000000000.0}, {QStringLiteral("fade_in"), 3000000000.0}});
+		QVERIFY2(r.ok, qPrintable(r.errorMessage));
+		QCOMPARE(clip->clipEdits().speedFrom, 100);  // the ramp's start was not asked for
+		QCOMPARE(clip->clipEdits().speedTo, 400);
+		QCOMPARE(clip->clipEdits().speedInTicks, length);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("fade_in"), 0}, {QStringLiteral("fade_out"), 3000000000.0}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, 0);
+		QCOMPARE(clip->clipEdits().speedOutTicks, length);
+	}
+
+	/*! Representable out-of-range values keep the handler's pre-existing
+	 *  clamping: 401 -> 400, 24 -> 25, a negative fade -> 0. */
+	void representableSpeedArgumentsStillClamp()
+	{
+		SampleClip* clip = aClip(m_track, 12480);
+		const QString id = control::clipIdOf(clip);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), 401},
+			{QStringLiteral("to"), 24}, {QStringLiteral("fade_in"), -1}, {QStringLiteral("fade_out"), -1}}).ok);
+		QCOMPARE(clip->clipEdits().speedFrom, 400);
+		QCOMPARE(clip->clipEdits().speedTo, 25);
+		QCOMPARE(clip->clipEdits().speedInTicks, 0);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+	}
+
+	/*! The schema still owns "is this an integer": a fractional percent stays
+	 *  invalid_args and writes nothing. */
+	void aFractionalSpeedIsRejected()
+	{
+		SampleClip* clip = aClip(m_track, 14400);
+		const ControlResult r = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("from"), 100.5}});
+		QCOMPARE(r.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(clip->clipEdits().speedFrom, 100);
+	}
+
 	void theFadeCurve()
 	{
 		SampleClip* clip = aClip(m_track, 3840);
