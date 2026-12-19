@@ -44,6 +44,7 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "Engine.h"
+#include "MidiPlayback.h"
 #include "Song.h"
 #include "TimePos.h"
 #include "Timeline.h"
@@ -164,6 +165,56 @@ private slots:
 
 		song->stop();
 		timeline.setLoopEnabled(false);
+	}
+
+	//! Cluster new-p9-440-port: the loop-wrap count is per-project playback
+	//! state. clearProject() resets every other piece of per-document state
+	//! (tempo map, groove pool, punch region, ...) but left m_loopWraps
+	//! counting up from the previous project, so a fresh project opened with
+	//! the count already at however many loops the last one played.
+	void aProjectResetRestartsTheLoopWrapCount()
+	{
+		Song* song = Engine::getSong();
+		Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+		// A failed QCOMPARE returns early; leave the transport stopped and
+		// the loop off on every path, as the sibling loop tests do.
+		struct RestoreTransport
+		{
+			Song* song;
+			Timeline& timeline;
+			~RestoreTransport()
+			{
+				song->stop();
+				timeline.setLoopEnabled(false);
+			}
+		} restore{song, timeline};
+
+		song->stop();
+		timeline.setLoopEnabled(false);
+		// Playback state as a paused transport leaves it in MidiPlayback:
+		// the restart flag consumed, the wrap baseline at the old project's
+		// count. clearProject() does not stop() a paused transport
+		// (m_playing is false while paused), so the reset must raise the
+		// flag itself, or the first tick of the new project would subtract
+		// the new zero count from the stale baseline and count a pass that
+		// never happened.
+		song->setLoopWrapsForTest(5);
+		MidiPlayback::instance().tickPlayed(0, 5);
+
+		song->clearProject();
+
+		QCOMPARE(song->loopWraps(), std::uint64_t{0});
+
+		timeline.setLoopPoints(TimePos(0), TimePos(48));
+		timeline.setLoopEnabled(true);
+		song->setPlayPos(0, Song::PlayMode::Song);
+		song->playSong();
+		for (int period = 0; period < 2000 && song->loopWraps() == 0; ++period)
+		{
+			song->processNextBuffer();
+		}
+		QCOMPARE(song->loopWraps(), std::uint64_t{1});
+		QCOMPARE(MidiPlayback::instance().pass(), 1);
 	}
 
 	//! A reversed range never reaches the transport as a reversed range: every
