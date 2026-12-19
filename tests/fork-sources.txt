@@ -4822,3 +4822,4 @@ docs/qwen-fixes-2026-10/cluster-new-p14-244.md
 # cluster new-p14-80 (2026-11): undoing plugin.load / plugin.replace puts the chains own on/off switch back (fork-NEW regression).
 tests/src/core/EffectLoadSwitchUndoTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-80-port.md
+tests/src/core/ScriptLuaQtTypesTest.cpp
