@@ -133,6 +133,20 @@ private slots:
 		QVERIFY(program.empty());
 	}
 
+	//! Cluster new-p15-136: a non-finite intermediate reads as 0 where it is
+	//! produced (as div/mod/sqrt already do), so min/max cannot hide it and
+	//! the result does not depend on operand position.
+	void nonFiniteIntermediatesReadAsZeroBeforeMinMax()
+	{
+		QCOMPARE(value(QStringLiteral("min(0.5, (-1)^0.5)"), 0.0), 0.0);   // NaN -> 0, min(0.5, 0)
+		QCOMPARE(value(QStringLiteral("max(-0.5, (-1)^0.5)"), 0.0), 0.0);  // NaN -> 0, max(-0.5, 0)
+		QCOMPARE(value(QStringLiteral("min((-1)^0.5, 0.5) + 1"), 0.0), 1.0);  // swapped operands agree
+		QCOMPARE(value(QStringLiteral("max((-1)^0.5, -0.5) + 1"), 0.0), 1.0); // swapped operands agree
+		QCOMPARE(value(QStringLiteral("min(0.5, 10^400)"), 0.0), 0.0);     // Inf from pow overflow -> 0
+		QCOMPARE(value(QStringLiteral("min(0.5, floor(10^400))"), 0.0), 0.0); // scrubbed before the unary too
+		QCOMPARE(value(QStringLiteral("1 / (t - t)"), 0.3), 0.0);          // precedent still holds
+	}
+
 	//! Cluster 5171: an exponent with no sign is read whole. "1e3" is 1000 and
 	//! "1e30" is 1e30, both clamped to 1 - not a parse failure and not 1e0.
 	void positiveExponentsAreReadWhole()
