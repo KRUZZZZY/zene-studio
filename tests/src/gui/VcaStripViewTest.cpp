@@ -141,6 +141,49 @@ private slots:
 		QVERIFY2(made->contains(2), "control.undo did not restore the membership the menu removed");
 	}
 
+	// new-p15-234: the channel menu's actions must resolve membership when TRIGGERED, not
+	// when the menu was built. Another client (the control socket, undo, a second window)
+	// can change membership while the menu is open; clicking the entry must then dispatch
+	// the operation matching the CURRENT state, not the stale state captured at construction.
+	void aMemberToggleFollowsMembershipAtTriggerTime()
+	{
+		Mixer* mixer = Engine::mixer();
+		mixer->clearVcaGroups();
+		VcaGroup* group = mixer->createVcaGroup(QStringLiteral("Keys"));
+		QVERIFY(!group->contains(2));
+
+		// Menu built while NOT a member (entry unchecked). Another client assigns the
+		// channel before the click: the click must UNassign, not re-assign.
+		QMenu assignedElsewhere;
+		populateVcaMenu(&assignedElsewhere, 2, [] {});
+		QAction* entry = assignedElsewhere.actions().first();
+		QVERIFY(entry->isCheckable() && !entry->isChecked());
+		QVERIFY(group->addMember(2));
+		entry->trigger();
+		QVERIFY2(!group->contains(2),
+			"menu built unassigned then assigned elsewhere: clicking must unassign, not assign");
+
+		// Menu built while a member (entry checked). Another client unassigns before the
+		// click: the click must ASSIGN, not unassign.
+		QVERIFY(group->addMember(2));
+		QMenu unassignedElsewhere;
+		populateVcaMenu(&unassignedElsewhere, 2, [] {});
+		QAction* checked = unassignedElsewhere.actions().first();
+		QVERIFY(checked->isCheckable() && checked->isChecked());
+		QVERIFY(group->removeMember(2));
+		checked->trigger();
+		QVERIFY2(group->contains(2),
+			"menu built assigned then unassigned elsewhere: clicking must assign, not unassign");
+
+		// Proof shot of the widget this test drives: the channel's VCA menu as built, with
+		// the entry reflecting the membership the toggle above left behind.
+		QMenu proof;
+		populateVcaMenu(&proof, 2, [] {});
+		QVERIFY2(saveMenuProofPng(&proof, QStringLiteral("vca-menu-member-toggle.png")),
+			"the proof screenshot was not written");
+		mixer->clearVcaGroups();
+	}
+
 	// Q050-171: "New VCA group" is TWO command invocations (vca.create, then vca.assign), so it
 	// is two undo steps - not the one step every other menu line takes. Held here because the
 	// limitation note states it.
@@ -669,6 +712,17 @@ private:
 		dialog->resize(1100, 420);  // every column, its title and the member names in one image
 		QCoreApplication::processEvents();
 		return dialog->grab().save(dir + QLatin1Char('/') + name);
+	}
+
+	//! new-p15-234 proof shot: with VCA_MENU_PROOF_DIR set, @a widget as drawn is written there as
+	//! @a name (the channel's VCA menu after the trigger-time toggle); without it a no-op.
+	static bool saveMenuProofPng(QWidget* widget, const QString& name)
+	{
+		const QString dir = qEnvironmentVariable("VCA_MENU_PROOF_DIR");
+		if (dir.isEmpty()) { return true; }
+		widget->show();
+		QCoreApplication::processEvents();
+		return widget->grab().save(dir + QLatin1Char('/') + name);
 	}
 
 	QTemporaryDir m_home;
