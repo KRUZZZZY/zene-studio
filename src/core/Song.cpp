@@ -2104,6 +2104,19 @@ void Song::clearProject()
 	m_recordLatched = false;
 	m_recording = false;
 
+	// The loop-wrap count is playback state of the project being cleared: the
+	// Song object survives project replacement, so without this a new project
+	// opens with m_loopWraps already at however many loops the previous one
+	// played. It is reset after the stop() above, so no period can count a
+	// wrap of the old project into the new count. MidiPlayback keeps its own
+	// wrap baseline (its loop pass is the wraps since the last tick), and
+	// stop() only re-raises its restart flag when the transport was playing;
+	// a paused transport keeps the stale baseline, against which the new
+	// zero would count as a huge modular pass. stopped() is one atomic
+	// store, and the next tick re-baselines from the reset count.
+	m_loopWraps.store( 0, std::memory_order_relaxed );
+	MidiPlayback::instance().stopped();
+
 	// The punch region is project state too, and capture is gated by it: a
 	// region armed in one project must not cut the next one's takes to a range
 	// nobody asked for (BUGS new-p17-183 BUG 15). Nothing else resets it on this
