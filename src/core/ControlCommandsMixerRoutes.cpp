@@ -158,7 +158,6 @@ ControlResult handleRouteWrite(const QJsonObject& args, bool auxiliary)
 	const bool preFader = args.value(QStringLiteral("pre_fader")).toBool(false);
 
 	const QJsonObject before = mixerRouteBeforeState(findMixerRoute(fromIndex, toIndex));
-	recordMixerRouteStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, preFader);
 	MixerRoute* route = mixer->createChannelSend(fromIndex, toIndex, amount, preFader);
 	if (route == nullptr)
 	{
@@ -166,6 +165,7 @@ ControlResult handleRouteWrite(const QJsonObject& args, bool auxiliary)
 			QStringLiteral("the mixer refused to create %1 -> %2")
 				.arg(channelIdOf(ends.from), channelIdOf(ends.to)));
 	}
+	recordMixerRouteStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, preFader);
 	Engine::getSong()->setModified();
 
 	QJsonObject result = mixerRouteResult(ends, route, before);
@@ -221,7 +221,6 @@ ControlResult handleSidechainWrite(const QJsonObject& args)
 	const float amount = static_cast<float>(wanted);
 	const QJsonObject before =
 		mixerSidechainBeforeState(mixer->channelSidechainSend(fromIndex, toIndex));
-	recordMixerSidechainStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, mode);
 	MixerSidechainRoute* route = mixer->createSidechainSend(fromIndex, toIndex, amount, mode);
 	if (route == nullptr)
 	{
@@ -231,6 +230,7 @@ ControlResult handleSidechainWrite(const QJsonObject& args)
 				"never creates a circular wait, so the mixer refuses that one outright)")
 				.arg(channelIdOf(ends.from), channelIdOf(ends.to)));
 	}
+	recordMixerSidechainStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, mode);
 	Engine::getSong()->setModified();
 
 	QJsonObject result;
