@@ -242,6 +242,23 @@ QString reportedMode(const QString& parameterId)
 	return QStringLiteral("<absent>");
 }
 
+//! Whether automation.ramp_get lists @a parameterId in @a mode.
+bool reportedInMode(const QString& parameterId, const QString& mode)
+{
+	const ControlResult listed = run(QStringLiteral("automation.ramp_get"), QJsonObject());
+	if (!listed.ok) { return false; }
+	for (const QJsonValue& value : listed.result.value(QStringLiteral("parameters")).toArray())
+	{
+		const QJsonObject entry = value.toObject();
+		if (entry.value(QStringLiteral("parameter")).toString() == parameterId
+			&& entry.value(QStringLiteral("mode")).toString() == mode)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 //! Write kCurve into the parameter's clip through the commands a client uses.
 bool writeCurveThroughTheSurface(const QString& parameterId, QString* why)
 {
@@ -1229,6 +1246,78 @@ private slots:
 				.arg(reportedMode(pan.id()))
 				.arg(result.result.value(QStringLiteral("changed")).toBool())
 				.arg(refused.errorKind == ControlErrorKind::Refused));
+	}
+
+	/*! BUG (new-p17-264): `automation.ramp_get` counted CLEARED automation as active.
+	 *
+	 *  `automation.clear` empties the clip's time map but leaves the clip BOUND to
+	 *  the model (src/core/ControlCommandsAutomationEdit.cpp:156-158), so the clip
+	 *  still appears in `clip->objects()`. `automation.ramp_get` enumerated those
+	 *  objects without checking `hasAutomation()`, so a cleared parameter still
+	 *  appeared in `parameters` and still bumped `count`/`sample_accurate_count` -
+	 *  while every sibling reader disagrees: `ramp_set` refuses an empty clip
+	 *  (ControlCommandsAutomationRamp.cpp:183-189), `automationParameterJson`
+	 *  reports `automated:false` for one (ControlAutomationSupport.cpp:434), and
+	 *  `Song::buildAutomationRamps` publishes no ramp for one (Song.cpp:1715-1717).
+	 *
+	 *  Pinned here through the surface a client uses: write a curve, put it in
+	 *  sample mode, clear it, and that clip's sample entry must vanish from
+	 *  `ramp_get` while `count`/`sample_accurate_count` each drop by exactly one
+	 *  - then `control.undo` of the clear brings the curve (and the entry) back,
+	 *  proving the clip stayed bound and only its reporting changed. (By the time
+	 *  this runs the shared fixture also holds a second, block-mode clip with
+	 *  points bound to the same parameter, which ramp_get rightly still reports.)
+	 *  Nothing is timed. */
+	void clearedAutomationIsNotReportedByRampGet()
+	{
+		control::AutomationParameter gain;
+		QString why;
+		QVERIFY2(channelGainParameter(&gain, &why), qPrintable(why));
+		QVERIFY2(writeCurveThroughTheSurface(gain.id(), &why), qPrintable(why));
+
+		ControlResult modeResult;
+		QVERIFY2(setMode(gain.id(), QStringLiteral("sample"), &modeResult),
+			qPrintable(modeResult.errorMessage));
+		QCOMPARE(reportedMode(gain.id()), QStringLiteral("sample"));
+
+		const ControlResult beforeGet = run(QStringLiteral("automation.ramp_get"), QJsonObject());
+		QVERIFY2(beforeGet.ok, qPrintable(beforeGet.errorMessage));
+		const int countBefore = beforeGet.result.value(QStringLiteral("count")).toInt();
+		const int sampleBefore =
+			beforeGet.result.value(QStringLiteral("sample_accurate_count")).toInt();
+
+		const ControlResult cleared = run(QStringLiteral("automation.clear"),
+			QJsonObject{{QStringLiteral("track"), channelIdOf()},
+				{QStringLiteral("parameter"), gain.id()}});
+		QVERIFY2(cleared.ok, qPrintable(cleared.errorMessage));
+
+		// The state the bug is about: bound, but empty.
+		AutomationClip* clip = control::existingAutomationClip(gain.model);
+		QVERIFY(clip != nullptr);
+		QVERIFY2(!clip->hasAutomation(), "the cleared clip still holds points");
+
+		// The cleared clip's own entry was the sample one (above); it must be gone.
+		// (The shared fixture also leaves a second, block-mode clip bound to this
+		// parameter by the time this runs - 13 points, a different track - so the
+		// assertions pin that sample entry and the count deltas, not total absence.
+		// That second clip still HAS points, so reporting it is correct.)
+		QVERIFY2(!reportedInMode(gain.id(), QStringLiteral("sample")),
+			"the cleared clip is still reported by automation.ramp_get");
+		const ControlResult afterGet = run(QStringLiteral("automation.ramp_get"), QJsonObject());
+		QVERIFY2(afterGet.ok, qPrintable(afterGet.errorMessage));
+		QCOMPARE(afterGet.result.value(QStringLiteral("count")).toInt(), countBefore - 1);
+		QCOMPARE(afterGet.result.value(QStringLiteral("sample_accurate_count")).toInt(),
+			sampleBefore - 1);
+
+		// Undoing the clear restores the points, so the entry comes back.
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "undo of automation.clear failed");
+		QVERIFY2(clip->hasAutomation(), "undo of the clear did not restore the points");
+		QVERIFY2(reportedInMode(gain.id(), QStringLiteral("sample")),
+			"undo did not bring the cleared clip's entry back");
+
+		evidence("cleared-ramp-get",
+			QStringLiteral("count %1 -> %2 on clear, entry back after undo")
+				.arg(countBefore).arg(afterGet.result.value(QStringLiteral("count")).toInt()));
 	}
 };
 
