@@ -65,11 +65,7 @@ using VisibleFlag = std::pair<int, bool>;
 //! apply (a set writes EVERY track's flag, not only its members').
 std::shared_ptr<std::vector<VisibleFlag>> captureVisibleFlags(TrackContainer* song)
 {
-	auto flags = std::make_shared<std::vector<VisibleFlag>>();
-	for (Track* track : song->tracks())
-	{
-		flags->push_back(VisibleFlag{track->id(), track->isVisible()});
-	}
+	auto flags = std::make_shared<std::vector<VisibleFlag>>(song->visibleFlags());
 	return flags;
 }
 
@@ -233,14 +229,7 @@ ControlResult applySet(const QJsonObject& args)
 	// the step is a recorded action covering both - one agent command, one undo.
 	control::addUndoStep(
 		[song, flags, previousActive]() {
-			for (const VisibleFlag& flag : *flags)
-			{
-				if (Track* track = song->findTrackById(flag.first))
-				{
-					track->setVisible(flag.second);
-				}
-			}
-			song->setActiveVisibilitySet(previousActive);
+			song->restoreVisibleFlags(*flags, previousActive);
 			emit song->visibilityChanged();
 		},
 		[song, name]() {
@@ -285,11 +274,7 @@ ControlResult showAll(const QJsonObject&)
 	// The apply shape: every track's flag and the active name are one recorded action.
 	control::addUndoStep(
 		[song, flags, previousActive]() {
-			for (const VisibleFlag& flag : *flags)
-			{
-				if (Track* track = song->findTrackById(flag.first)) { track->setVisible(flag.second); }
-			}
-			song->setActiveVisibilitySet(previousActive);
+			song->restoreVisibleFlags(*flags, previousActive);
 			emit song->visibilityChanged();
 		},
 		[song]() { song->showAllTracks(nullptr); });

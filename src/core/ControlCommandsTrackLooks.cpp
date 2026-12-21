@@ -79,9 +79,8 @@ void paintTrack(int id, const std::optional<QColor>& color)
 
 void showTrack(int id, bool visible)
 {
-	if (Track* track = trackWithId(id))
+	if (Engine::getSong()->setTrackVisibleById(id, visible))
 	{
-		track->setVisible(visible);
 		emit Engine::getSong()->visibilityChanged();
 	}
 }

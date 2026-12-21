@@ -41,6 +41,8 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 
+#include <thread>
+
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -194,6 +196,37 @@ QDomElement folderZeroChildElement(QDomDocument& doc, const QString& folderValue
 	element.setAttribute(QStringLiteral("folder"), folderValue);
 	element.appendChild(doc.createElement(QStringLiteral("instrumenttrack")));
 	return element;
+}
+
+} // namespace
+
+namespace
+{
+
+//! The visibility-lock probe's shared state (cluster new-p9-490). Written by the
+//! probe thread, read after its join, so the join is the synchronisation.
+TrackContainer* s_visibilityProbeContainer = nullptr;
+bool s_visibilityProbeRan = false;
+bool s_visibilityProbeReaderAdmitted = false;
+
+//! Runs INSIDE the visibility mutator's lock (the LMMS_TESTING seam): a second
+//! thread tries to take the tracks lock for reading. Admitted means the mutator
+//! holds only a read lock, so another visibility update could run at once.
+void visibilityLockProbe()
+{
+	s_visibilityProbeRan = true;
+	std::thread probe([]() {
+		QReadWriteLock& mutex = s_visibilityProbeContainer->tracksMutexForTest();
+		const bool admitted = mutex.tryLockForRead();
+		if (admitted) { mutex.unlock(); }
+		s_visibilityProbeReaderAdmitted = admitted;
+	});
+	probe.join();
+}
+
+bool visibilityProbeSawWriteLock()
+{
+	return s_visibilityProbeRan && !s_visibilityProbeReaderAdmitted;
 }
 
 } // namespace
@@ -2053,6 +2086,94 @@ private slots:
 		removeAll(name);
 	}
 
+	//! (o) applyVisibilitySet writes EVERY track's flag, so it must hold the
+	//! WRITE lock: under a read lock a second visibility update could run at
+	//! once and interleave its flags between this one's (cluster new-p9-490).
+	//! The probe runs inside the lock on a second thread - no sleeps, no timing.
+	void visibilityApplyHoldsTheWriteLock()
+	{
+		const QString name = QStringLiteral("o-lock-apply");
+		Track* first = addTrack(Track::Type::Instrument, name);
+		Track* second = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		QVERIFY(song->saveVisibilitySet(QStringLiteral("LockFocus"), {first->id()}));
+		QVERIFY(!song->applyVisibilitySet(QStringLiteral("NoSuchSet"), nullptr, nullptr));
+		int shown = 0;
+		int hidden = 0;
+		armVisibilityProbe();
+		const bool applied = song->applyVisibilitySet(QStringLiteral("LockFocus"), &shown, &hidden);
+		disarmVisibilityProbe();
+		QVERIFY(applied);
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"applyVisibilitySet wrote the visible flags under a read lock");
+		QCOMPARE(shown, 1);
+		QCOMPARE(hidden, static_cast<int>(song->tracks().size()) - 1);
+		QVERIFY(first->isVisible());
+		QVERIFY(!second->isVisible());
+		song->removeVisibilitySet(QStringLiteral("LockFocus"));
+		removeAll(name);
+	}
+
+	//! (o2) The same for showAllTracks: every flag to visible, under the write lock.
+	void visibilityShowAllHoldsTheWriteLock()
+	{
+		const QString name = QStringLiteral("o-lock-showall");
+		Track* first = addTrack(Track::Type::Instrument, name);
+		Track* second = addTrack(Track::Type::Instrument, name);
+		first->setVisible(false);
+		second->setVisible(false);
+		Song* song = Engine::getSong();
+		int shown = 0;
+		armVisibilityProbe();
+		song->showAllTracks(&shown);
+		disarmVisibilityProbe();
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"showAllTracks wrote the visible flags under a read lock");
+		QCOMPARE(shown, static_cast<int>(song->tracks().size()));
+		QVERIFY(first->isVisible());
+		QVERIFY(second->isVisible());
+		removeAll(name);
+	}
+
+	//! (o3) The sibling writers of the same flags - the undo restore of an
+	//! apply and the single-track track.set_visible - hold the write lock too,
+	//! so no visibility path can interleave with another.
+	void visibilitySiblingsHoldTheWriteLock()
+	{
+		const QString name = QStringLiteral("o-lock-siblings");
+		Track* first = addTrack(Track::Type::Instrument, name);
+		Track* second = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		const QString setName = QStringLiteral("LockUndo");
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(first)}}}).ok,
+			qPrintable(QStringLiteral("track.visibility_set_save failed")));
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.visibility_set_apply"),
+			QJsonObject{{QStringLiteral("name"), setName}}).ok,
+			qPrintable(QStringLiteral("track.visibility_set_apply failed")));
+		QVERIFY(!second->isVisible());
+		armVisibilityProbe();
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("control.undo")).ok,
+			qPrintable(QStringLiteral("control.undo failed")));
+		disarmVisibilityProbe();
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"the undo restore wrote the visible flags without the write lock");
+		QVERIFY(first->isVisible());
+		QVERIFY(second->isVisible());
+		armVisibilityProbe();
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_visible"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(first)},
+				{QStringLiteral("visible"), false}}).ok,
+			qPrintable(QStringLiteral("track.set_visible failed")));
+		disarmVisibilityProbe();
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"track.set_visible wrote the visible flag without the write lock");
+		QVERIFY(!first->isVisible());
+		song->removeVisibilitySet(setName);
+		removeAll(name);
+	}
+
 	//! (n) Text that is NOT a number takes the DECLARED DEFAULT of the schema
 	//! table, never the 0 a silent toInt() answers: 0 is a value this vocabulary
 	//! already MEANS (the file HID the track), so reading `visible="bad"` as 0 hid
@@ -2133,6 +2254,22 @@ private slots:
 	}
 
 private:
+	//! Installs the visibility-lock probe on the song container with fresh state.
+	void armVisibilityProbe()
+	{
+		s_visibilityProbeContainer = Engine::getSong();
+		s_visibilityProbeRan = false;
+		s_visibilityProbeReaderAdmitted = false;
+		TrackContainer::setVisibilityLockProbeForTest(&visibilityLockProbe);
+	}
+
+	//! Removes the probe and drops the container pointer it captured.
+	void disarmVisibilityProbe()
+	{
+		TrackContainer::setVisibilityLockProbeForTest(nullptr);
+		s_visibilityProbeContainer = nullptr;
+	}
+
 	//! The state the visibility-set commands change: the active name, every set
 	//! with its members, and every track's visible flag. One string so a replay can
 	//! be asserted against the state the command found.
