@@ -214,6 +214,66 @@ private slots:
 		QCOMPARE(changed.count(), 0);
 		QCOMPARE(stepCount(), stepsBefore);
 	}
+
+	//! A 'device' call refreshes the stored name from the catalogue. When the entry is stored
+	//! (non-default) that refresh changes the persisted config, so it is a real edit: one undo
+	//! step and a transaction carrying the previous entry, undo restoring the stale name.
+	//! When no entry is stored the refresh is discarded by setEntry (a default entry is removed),
+	//! so the same call changes nothing and must not shadow the edit under it with a step.
+	void aNameOnlyRefreshOfAStoredEntryIsOneUndoStep()
+	{
+		const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
+		int index = -1;
+		QString key;
+		QString displayName;
+		for (int i = 0; i < catalogue.size() && index < 0; ++i)
+		{
+			const QString candidateKey = pluginorganiser::keyOf(catalogue.at(i));
+			if (!candidateKey.isEmpty() && !catalogue.at(i).displayName.isEmpty())
+			{
+				index = i;
+				key = candidateKey;
+				displayName = catalogue.at(i).displayName;
+			}
+		}
+		QVERIFY(index >= 0);
+		QVERIFY(displayName != QStringLiteral("Stale Display Name"));
+
+		pluginorganiser::Entry stale;
+		stale.favourite = true;
+		stale.name = QStringLiteral("Stale Display Name");
+		pluginorganiser::setEntry(key, stale);
+		QCOMPARE(pluginorganiser::entry(key).name, QStringLiteral("Stale Display Name"));
+
+		const auto stepCount = [] {
+			return revtest::run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size();
+		};
+		const int stepsBefore = stepCount();
+		const QString device = QStringLiteral("dev-%1").arg(index);
+
+		const ControlResult refreshed = run(QStringLiteral("plugin.organise"),
+			{{QStringLiteral("device"), device}, {QStringLiteral("favourite"), true}});
+		QVERIFY2(refreshed.ok, qPrintable(refreshed.errorMessage));
+		QCOMPARE(pluginorganiser::entry(key).name, displayName);
+		QCOMPARE(stepCount(), stepsBefore + 1);
+		const QJsonObject tx = revtest::stateOf(QStringLiteral("plugin.organise"));
+		QVERIFY2(!tx.isEmpty(), "the name-only refresh recorded no transaction");
+		QCOMPARE(tx.value(QStringLiteral("before")).toObject().value(QStringLiteral("name")).toString(),
+			QStringLiteral("Stale Display Name"));
+		QCOMPARE(tx.value(QStringLiteral("before")).toObject().value(QStringLiteral("favourite")).toBool(), true);
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(pluginorganiser::entry(key).name, QStringLiteral("Stale Display Name"));
+		QVERIFY(pluginorganiser::entry(key).favourite);
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(pluginorganiser::entry(key).name, displayName);
+
+		pluginorganiser::setEntry(key, pluginorganiser::Entry{});
+		const int stepsBeforeDefault = stepCount();
+		QVERIFY(run(QStringLiteral("plugin.organise"), {{QStringLiteral("device"), device}}).ok);
+		QCOMPARE(stepCount(), stepsBeforeDefault);
+		QVERIFY(pluginorganiser::entry(key).isDefault());
+	}
 };
 
 QTEST_MAIN(DeviceOrganiserTest)
