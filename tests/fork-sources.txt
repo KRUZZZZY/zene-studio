@@ -4500,6 +4500,16 @@ tests/Qt5QStringListSizeCheck.py
 # QStringList count+value build regression check.
 docs/qwen-fixes-2026-10/cluster-ci-b71ed146fd535ea5-port.md
 
+# cluster ci-a70284ef7d26941c-port: macOS x86_64 build; RowTableViewTest's Qt 6-only
+# itemDelegateForIndex. The rowDelegate helper selects itemDelegateForIndex on Qt 6 and
+# itemDelegate(index) on Qt 5, and Train51Portability compiles both with -Werror and keeps
+# both failing controls.
+docs/qwen-fixes-2026-10/cluster-ci-a70284ef7d26941c-port.md
+# The committed red control: materialises bb6b77b17a^'s RowTableViewTest.cpp into a scratch
+# source root and runs the HEAD Train51Portability checker there (exit 1 = defect reproduced).
+tests/row-delegate-prefix-control.py
+docs/qwen-fixes-2026-10/cluster-ci-a70284ef7d26941c-port.proof.json
+
 # Cluster ci-3eb9bda8aa6785a3-port: mingw64 unused gig allocation helper; report records the guard and the no-POSIX-hook compile check.
 docs/qwen-fixes-2026-10/cluster-ci-3eb9bda8aa6785a3-port.md
 # cluster ci-c487f7d0c9f0a1ac (2026-11): every target compiling the NAM engine must carry the Eigen
