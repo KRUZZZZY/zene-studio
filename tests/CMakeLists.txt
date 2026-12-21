@@ -1734,6 +1734,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/AutomationEditorEditingTest.cpp
 	# The arranger disconnect path waits until render has finished traversing automation targets.
 	src/gui/AutomationClipDisconnectTest.cpp
+	# Cluster new-p14-409: a parameter dropped onto an automation lane is one undo step.
+	src/gui/AutomationDropUndoTest.cpp
 	# BUGS_FOUND 11.12: a removed VCA group's strip never paints its freed fader model.
 	src/gui/VcaStripLifetimeTest.cpp
 	# cluster 5210: deleting a pattern track removes exactly its own pattern views from the Pattern Editor.
@@ -5378,6 +5380,7 @@ set_tests_properties(KnobAccessibleNullItemTest PROPERTIES
 set_tests_properties(AutomationModeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AutomationEditorEditingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AutomationClipDisconnectTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(AutomationDropUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VcaStripLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatternTrackViewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackViewDeferredLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
