@@ -91,6 +91,23 @@ QString scenePlanFrom(const SessionModel& model, int scene, const QJsonObject& a
 	return QString();
 }
 
+/*! The length `row_length_ticks` reports for @a plan: the length the chain
+ *  actually follows. The plan carries the raw longest-loop length (0 = the
+ *  sentinel for "no model length", see SessionFollow.h) and Linked timing
+ *  falls back to one bar of the CURRENT clock at evaluation time, so an
+ *  enabled Linked chain with no model length reports one bar of @a
+ *  ticksPerBar rather than the sentinel — an empty row's 0 would read as a
+ *  zero-length row while step_ticks is one bar. Unlinked and disarmed plans
+ *  never consult clipLengthTicks, so they keep reporting the raw longest loop. */
+tick_t reportedRowLength(const FollowPlan& plan, tick_t ticksPerBar)
+{
+	if (plan.enabled && plan.count > 0 && plan.entries[0].linked && plan.clipLengthTicks <= 0)
+	{
+		return ticksPerBar;
+	}
+	return plan.clipLengthTicks;
+}
+
 ControlResult sceneFollowSet(const QJsonObject& args)
 {
 	ControlResult error;
@@ -116,6 +133,7 @@ ControlResult sceneFollowSet(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("the session command queue is full: the plan was dropped"));
 	}
+	const tick_t ticksPerBar = clockOf(*song).ticksPerBar;
 	QJsonObject result;
 	result.insert(QStringLiteral("scene"), scene);
 	result.insert(QStringLiteral("enabled"), plan.enabled);
@@ -124,8 +142,9 @@ ControlResult sceneFollowSet(const QJsonObject& args)
 	result.insert(QStringLiteral("entries"), plan.count);
 	result.insert(QStringLiteral("chain"), chainJson(plan));
 	result.insert(QStringLiteral("step_ticks"),
-		static_cast<int>(followActionTicks(plan, clockOf(*song).ticksPerBar)));
-	result.insert(QStringLiteral("row_length_ticks"), static_cast<int>(plan.clipLengthTicks));
+		static_cast<int>(followActionTicks(plan, ticksPerBar)));
+	result.insert(QStringLiteral("row_length_ticks"),
+		static_cast<int>(reportedRowLength(plan, ticksPerBar)));
 	result.insert(QStringLiteral("armed_scenes"), scheduler.armedFollowScenes());
 	return ControlResult::success(result);
 }
