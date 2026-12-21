@@ -2043,6 +2043,9 @@ src/core/ControlPathRulesTest.cpp
 	# it on another cell plays the same frames. The failure matrix (missing/empty/damaged/over-decoded source,
 	# duplicate, allocation and write failures) and the realtime render check are in the same file.
 	src/gui/SessionLibrarySaveTest.cpp
+	# cluster new-p23-7-port: browser.save_clip's default folder sits inside the samples directory (own executable:
+	# SessionLibrarySaveTest.cpp is at the 500-code-line file-length cap).
+	src/gui/SessionLibraryDefaultFolderTest.cpp
 	# Q050-493: an audio cell's Playback and Warp menu - every set_slot playback field from the GUI, one undo step,
 	# saved and reloaded, shown on the cell, rendered as the Q050-013 engine tests expect.
 	src/gui/SessionCellPlaybackMenuTest.cpp
@@ -5312,6 +5315,7 @@ set_tests_properties(SessionGridViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 set_tests_properties(SessionGridEnterHoldTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionGridRecordTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionLibrarySaveTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(SessionLibraryDefaultFolderTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionCellPlaybackMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionTransportBarTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PerformViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
