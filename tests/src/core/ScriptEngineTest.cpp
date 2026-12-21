@@ -28,6 +28,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <atomic>
 #include <cmath>
@@ -807,6 +808,93 @@ lmms.log():info('queued a model write')
 	}
 
 	// --- command queue ---
+
+	/*! Cluster new-p12-246: processCommands() must report the number of
+	 *  commands drain() actually applied, not a before/after pending()
+	 *  delta. When the producer enqueues while the apply side drains, the
+	 *  depth difference undercounts: pending() before the drain misses the
+	 *  commands added during it.
+	 *
+	 *  Deterministic seam, no threads or sleeps: the first command renames
+	 *  a track, and Track::setName() emits nameChanged() while that command
+	 *  is being applied. A one-shot slot connected to nameChanged()
+	 *  enqueues one more command - the same interleaving as a script worker
+	 *  pushing while the apply side drains, but replayed synchronously on
+	 *  this thread. drain() keeps consuming until the queue is empty, so
+	 *  BOTH commands are applied by this one processCommands() call: the
+	 *  correct report is 2. The old depth-delta report is before(1) -
+	 *  after(0) = 1, silently swallowing the second command - it was
+	 *  applied, but neither the return value nor commandsApplied says so. */
+	void testProcessCommandsCountsCommandsAppliedWhileDraining()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		engine->setAutoApply(false);
+		engine->processCommands(); // start from an empty queue
+		QCOMPARE(engine->pendingCommandCount(), 0);
+
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create(Track::Type::Instrument, Engine::patternStore()));
+		QVERIFY(track != nullptr);
+
+		// Producer-during-drain, replayed synchronously: when the first
+		// command's rename is applied, enqueue one more command.
+		bool enqueuedDuringDrain = false;
+		QObject::connect(track, &Track::nameChanged, engine,
+			[engine, &enqueuedDuringDrain]() {
+				if (!enqueuedDuringDrain)
+				{
+					enqueuedDuringDrain = true;
+					ScriptCommand extra;
+					extra.type = ScriptCommand::Type::AddCheckPoint;
+					extra.object0 = nullptr;
+					engine->enqueue(extra);
+				}
+			});
+
+		ScriptCommand rename;
+		rename.type = ScriptCommand::Type::SetTrackName;
+		setCommandTarget(rename, track);
+		QVERIFY(setCommandText(rename, QStringLiteral("drained")));
+		QVERIFY(engine->enqueue(rename));
+		QCOMPARE(engine->pendingCommandCount(), 1);
+
+		QSignalSpy appliedSpy(engine, &ScriptEngine::commandsApplied);
+		QCOMPARE(engine->processCommands(), 2);
+		QCOMPARE(appliedSpy.count(), 1);
+		QCOMPARE(appliedSpy.at(0).at(0).toInt(), 2);
+		QCOMPARE(engine->pendingCommandCount(), 0);
+		QCOMPARE(track->name(), QStringLiteral("drained"));
+		engine->setAutoApply(true);
+	}
+
+	/*! The quiet paths of the same contract: an empty queue applies
+	 *  nothing and says nothing, and a plain drain reports exactly the
+	 *  commands it took. */
+	void testProcessCommandsOnAnEmptyQueueReportsZero()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		engine->setAutoApply(false);
+		engine->processCommands();
+		QCOMPARE(engine->pendingCommandCount(), 0);
+
+		QSignalSpy appliedSpy(engine, &ScriptEngine::commandsApplied);
+		QCOMPARE(engine->processCommands(), 0);
+		QCOMPARE(appliedSpy.count(), 0);
+
+		ScriptCommand noOp;
+		noOp.type = ScriptCommand::Type::AddCheckPoint;
+		noOp.object0 = nullptr;
+		QVERIFY(engine->enqueue(noOp));
+		QVERIFY(engine->enqueue(noOp));
+		QCOMPARE(engine->pendingCommandCount(), 2);
+		QCOMPARE(engine->processCommands(), 2);
+		QCOMPARE(appliedSpy.count(), 1);
+		QCOMPARE(appliedSpy.at(0).at(0).toInt(), 2);
+		QCOMPARE(engine->pendingCommandCount(), 0);
+		engine->setAutoApply(true);
+	}
 
 	void testCommandQueueOverflowDropsWithoutBlocking()
 	{
