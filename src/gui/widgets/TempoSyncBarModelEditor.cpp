@@ -62,6 +62,18 @@ TempoSyncBarModelEditor::~TempoSyncBarModelEditor()
 
 void TempoSyncBarModelEditor::modelChanged()
 {
+	// ModelView::setModel() disconnects the old model as a sender to this widget, but not
+	// this widget as a sender to the old model: without dropping it here, a rebound or
+	// detached editor would keep calling disableSync() on the previous model. A QPointer
+	// already-made-null by the old model's destruction needs no disconnect (Qt has removed
+	// its connections with it).
+	if(TempoSyncKnobModel * previousModel = m_boundModel)
+	{
+		disconnect(previousModel, &TempoSyncKnobModel::syncModeChanged, this, &TempoSyncBarModelEditor::updateDescAndIcon);
+		disconnect(this, SIGNAL(sliderMoved(float)), previousModel, SLOT(disableSync()));
+		m_boundModel = nullptr;
+	}
+
 	TempoSyncKnobModel * tempoSyncModel = model();
 
 	if(tempoSyncModel == nullptr)
@@ -77,6 +89,7 @@ void TempoSyncBarModelEditor::modelChanged()
 
 	connect(tempoSyncModel, &TempoSyncKnobModel::syncModeChanged, this, &TempoSyncBarModelEditor::updateDescAndIcon);
 	connect(this, SIGNAL(sliderMoved(float)), tempoSyncModel, SLOT(disableSync()));
+	m_boundModel = tempoSyncModel;
 
 	updateDescAndIcon();
 }
