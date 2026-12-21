@@ -168,6 +168,8 @@ OpulenzInstrument::OpulenzInstrument( InstrumentTrack * _instrument_track ) :
 	// Some kind of sane defaults
 	pitchbend = 0;
 	pitchBendRange = 100; // cents
+	pitchBendRangeSemitones = 1;
+	pitchBendRangeCents = 0;
 	RPNcoarse = RPNfine = 255;
 
 	tuneEqual(69, 440);
@@ -358,16 +360,32 @@ bool OpulenzInstrument::handleMidiEvent( const MidiEvent& event, const TimePos& 
 		break;
 	case MidiControlChange:
 		switch (event.controllerNumber()) {
+		// Selecting a parameter starts a new data-entry transaction, so
+		// the cents part starts again at zero: a sender that transmits
+		// only the MSB (InstrumentTrack does) must not inherit stale
+		// cents from an earlier transaction.
 		case MidiControllerRegisteredParameterNumberLSB:
 			RPNfine = event.controllerValue();
+			pitchBendRangeCents = 0;
 			break;
 		case MidiControllerRegisteredParameterNumberMSB:
 			RPNcoarse = event.controllerValue();
+			pitchBendRangeCents = 0;
+			break;
+		// Selecting a non-registered parameter replaces the registered
+		// parameter selection: invalidate it (the 255 sentinel used at
+		// construction) so data entry meant for the NRPN cannot move
+		// the pitch-bend range via a stale RPN 0,0 selection.
+		case MidiControllerNonRegisteredParameterNumberLSB:
+		case MidiControllerNonRegisteredParameterNumberMSB:
+			RPNcoarse = RPNfine = 255;
+			pitchBendRangeCents = 0;
 			break;
 		case MidiControllerDataEntry:
-			if( (RPNcoarse << 8) + RPNfine == MidiPitchBendSensitivityRPN) {
-				pitchBendRange = event.controllerValue() * 100;
-			}
+		case MidiControllerDataEntryLSB:
+			setPitchBendRangeFromDataEntry(
+				event.controllerNumber() == MidiControllerDataEntry,
+				event.controllerValue());
 			break;
 		default:
 #ifdef LMMS_DEBUG
@@ -384,6 +402,24 @@ bool OpulenzInstrument::handleMidiEvent( const MidiEvent& event, const TimePos& 
 		}
 	emulatorMutex.unlock();
 	return true;
+}
+
+// Pitch-bend sensitivity (RPN 0,0): the Data Entry MSB is the range in
+// semitones and the LSB is the additional range in cents, so MSB 2 with
+// LSB 50 means +/-250 cents. Either byte may arrive first; each updates
+// its own part and the total above is rebuilt from both. Data entry for
+// any other selected parameter leaves the range alone.
+void OpulenzInstrument::setPitchBendRangeFromDataEntry(bool msb, int value)
+{
+	if( (RPNcoarse << 8) + RPNfine != MidiPitchBendSensitivityRPN) {
+		return;
+	}
+	if( msb ) {
+		pitchBendRangeSemitones = value;
+	} else {
+		pitchBendRangeCents = value;
+	}
+	pitchBendRange = pitchBendRangeSemitones * 100 + pitchBendRangeCents;
 }
 
 QString OpulenzInstrument::nodeName() const
