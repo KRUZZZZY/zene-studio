@@ -3069,6 +3069,7 @@ tests/src/core/ControlSampleGenerateArgsTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlSampleStereoTest.cpp
 tests/src/core/ControlServerDrainTest.cpp
+tests/src/core/ControlServerStaleSocketRaceTest.cpp
 tests/src/core/ControlSessionRecordLandLoopTest.cpp
 tests/src/core/ControlSessionRecordLandPatternTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
