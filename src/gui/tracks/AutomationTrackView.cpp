@@ -79,6 +79,10 @@ void AutomationTrackView::dropEvent( QDropEvent * _de )
 				pos.setTicks( 0 );
 			}
 
+			// One pre-state checkpoint on the track covers both mutations below:
+			// the track serialises its clips (with the seeded point and the
+			// <object id> link addObject writes), so the drop is one undo step.
+			getTrack()->addJournalCheckPoint();
 			Clip * clip = getTrack()->createClip( pos );
 			auto autoClip = dynamic_cast<AutomationClip*>(clip);
 			autoClip->addObject( mod );
