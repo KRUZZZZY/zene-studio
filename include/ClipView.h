@@ -27,6 +27,7 @@
 
 #include <optional>
 
+#include <QHash>
 #include <QVector>
 
 #include "ModelView.h"
@@ -213,7 +214,9 @@ private:
 	Action m_action;
 	QPoint m_initialMousePos;
 	QPoint m_initialMouseGlobalPos;
-	QVector<TimePos> m_initialOffsets;
+	//! Offsets from the grabbed clip, keyed by clip: the selection may hold other
+	//! selectableObjects, so a positional index need not name the same clip here.
+	QHash<Clip *, TimePos> m_initialOffsets;
 
 	TextFloat * m_hint;
 
