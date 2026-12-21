@@ -15,6 +15,13 @@ that normal notes select the keyboard zone matching their MIDI key. Zone zero
 contains a tone and zone one is silent, making a stale zone selection audible
 to the regression.
 
+`random-dimension.gig` is an eight-zone fixture used by the same test to check
+that the random dimension selects from its zone count, not its bit width. It
+declares 3 bits / 8 zones: zones 0-2 are silent and zones 3-7 carry a constant
+level, so a player that multiplies its random fraction by the bit width (3)
+instead of the zone count (8) can only ever select the silent zones 0-2
+(cluster new-p10-163).
+
 `one-frame-release.gig` gives the sustained note a silent one-second sample
 and its release-trigger dimension a sample containing one non-zero frame.
 This makes a release sample dropped before rendering distinguishable from a
@@ -37,6 +44,7 @@ UNPROVEN.
 | `single-frame-loop.gig` | generated one-frame directional-loop regression fixture |
 | `zero-length-loop.gig` | generated malformed zero-length forward-loop regression fixture (cluster new-p10-165) |
 | `keyboard-dimension.gig` | 376 KiB, sha256 `f3412f85f7e6763e837b77271df2c07725a3d792d239097170360c3631009239` |
+| `random-dimension.gig` | generated random-dimension regression fixture (3 bits / 8 zones, zones 0-2 silent, zones 3-7 constant level; cluster new-p10-163) |
 | `one-frame-release.gig` | generated one-frame release-sample regression fixture |
 | `layered12.gig` | generated twelve-layer regression fixture: twelve regions, all matching one key |
 | `dc.gig` | generated constant-level fixture: the summed level is exactly the voices that play |
@@ -88,6 +96,8 @@ sha256sum pingpong.gig  # expect d83de8483b5168af623187b214829f715efcaa5082997ae
 ./make_gig --zero-length-loop zero-length-loop.gig
 ./make_gig keyboard-dimension.gig --keyboard
 sha256sum keyboard-dimension.gig  # expect f3412f85f7e6763e837b77271df2c07725a3d792d239097170360c3631009239
+./make_gig --random random-dimension.gig
+sha256sum random-dimension.gig  # expect 052c4aae63113121c2a65b053f5f84130b9bb032faed65203f8865be97446c3f
 ./make_gig --one-frame-release one-frame-release.gig
 ```
 

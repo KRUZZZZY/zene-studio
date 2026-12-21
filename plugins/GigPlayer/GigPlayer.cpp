@@ -1731,8 +1731,12 @@ Dimension GigInstrument::getDimensions( gig::Region * pRegion, int velocity, boo
 			case gig::dimension_random:
 				// From LinuxSampler, untested
 				m_RandomSeed = m_RandomSeed * 1103515245 + 12345;
+				// zones is the zone count; bits is only the width that
+				// encodes it (3 bits encode 8 zones). The division is in
+				// double so the fraction stays below 1 for every seed,
+				// keeping the result inside [0, zones).
 				dim.DimValues[i] = uint(
-					m_RandomSeed / 4294967296.0f * pRegion->pDimensionDefinitions[i].bits );
+					m_RandomSeed / 4294967296.0 * pRegion->pDimensionDefinitions[i].zones );
 				break;
 			case gig::dimension_samplechannel:
 			case gig::dimension_channelaftertouch:
