@@ -207,6 +207,10 @@ def check_lookup(session, instance, listing, problems):
     empty = session.typed_error("plugin.scan_cache_lookup", {"path": ""})
     problems.require(empty.get("kind") == "invalid_args",
                      "an empty path is invalid_args, not a silent miss: %r" % (empty,))
+    relative = session.typed_error("plugin.scan_cache_lookup", {"path": "plugins/effect.so"})
+    problems.require(relative.get("kind") == "invalid_args",
+                     "a relative path is invalid_args, not a misleading miss "
+                     "(cached:false/file_exists:false against the CWD): %r" % (relative,))
 
     record = first_descriptor_record(listing)
     if record is None:
