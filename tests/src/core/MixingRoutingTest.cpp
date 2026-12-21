@@ -611,6 +611,7 @@ private slots:
 		QVERIFY2(run(QStringLiteral("mixer.route_remove"), sidechainRemove).ok, "sidechain route_remove failed");
 		QVERIFY2(song->isModified(), "mixer.route_remove removed a sidechain without marking the song modified");
 	}
+
 };
 
 QTEST_MAIN(MixingRoutingTest)

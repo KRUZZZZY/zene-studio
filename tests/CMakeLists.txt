@@ -1100,6 +1100,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/SurroundExportTest.cpp
 	# 0.5.0 L09: send pan, sends from many channels, nested / linked / shared VCA groups, mixer view modes.
 	src/core/MixingRoutingTest.cpp
+	# cluster 5711: a refused route creation leaves no undo step behind.
+	src/core/RouteRefusalUndoTest.cpp
 	# 0.5.0 L08: the strip stages (trim, polarity, mono, pan modes), meters, solo safe, mute / solo many.
 	src/core/MixerStripTest.cpp
 	# 0.5.0 L10: plugin.copy / chain.copy / plugin.ab, the plug-in organiser and folders.
