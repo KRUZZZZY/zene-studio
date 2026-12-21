@@ -3629,6 +3629,7 @@ tests/src/gui/ArrangerKeysNavigatorTest.cpp
 tests/src/gui/TimeLineWidgetTest.cpp
 tests/src/gui/ToolMenuAtPointerTest.cpp
 tests/src/gui/ArrangerClipboardKeysTest.cpp
+tests/src/gui/ArrangerMixedSelectionMoveTest.cpp
 tests/src/gui/NoteBackgroundAudioTest.cpp
 tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
 tests/src/gui/ArrangerTakePunchTest.cpp
