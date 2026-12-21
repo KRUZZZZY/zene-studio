@@ -2879,6 +2879,7 @@ tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
 # loops stop when a peer reports zero bytes with no error, as their asynchronous twins already do.
 tests/src/core/AbletonLinkZeroProgressWriteTest.cpp
 tests/src/core/AbletonLinkIocpRecvOpTest.cpp
+tests/src/core/AbletonLinkPipeExecutorTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp
 tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp
