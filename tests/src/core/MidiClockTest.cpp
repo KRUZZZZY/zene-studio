@@ -315,7 +315,7 @@ private slots:
 		tracker.received(MidiClockMessage::SongPosition, 97, 1000);
 		tracker.received(MidiClockMessage::TimeCode, 0x12, 1001);
 		QCOMPARE(tracker.lastSongPosition(), 97);
-		QCOMPARE(tracker.lastTimeCode(), 0x12);
+		QCOMPARE(tracker.lastTimeCode(), 0x02);
 		QCOMPARE(tracker.messageCount(MidiClockMessage::SongPosition), 1u);
 		QCOMPARE(tracker.messageCount(MidiClockMessage::TimeCode), 1u);
 		QCOMPARE(tracker.messageCount(MidiClockMessage::Clock), 0u);
@@ -682,17 +682,17 @@ private slots:
 		QCOMPARE(tracker.lastSongPosition(), 97);
 
 		// A time-code quarter frame carries ONE nibble, and it must be the
-		// value the engine reports. 0x25 is chosen so a stale index-0 byte from
-		// the message above would read back as something else entirely.
+		// value the engine reports. 0x25 has value 5 in its low nibble; a stale
+		// index-0 byte from the message above (0x61) would report 1 instead.
 		client.feed(0xF1);
 		client.feed(0x25);
-		QCOMPARE(tracker.lastTimeCode(), 0x25);
+		QCOMPARE(tracker.lastTimeCode(), 0x05);
 
 		// A second time code, different nibble, still reports itself rather than
 		// the first one's value.
 		client.feed(0xF1);
 		client.feed(0x3A);
-		QCOMPARE(tracker.lastTimeCode(), 0x3A);
+		QCOMPARE(tracker.lastTimeCode(), 0x0A);
 	}
 
 	//! An empty 'port' means "keep the current subscription", so the recorded REDO must
