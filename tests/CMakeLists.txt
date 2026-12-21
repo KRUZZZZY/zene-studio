@@ -3900,6 +3900,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 
+	# Cluster new-p8-28: the name-refresh regression drives plugin.organise by 'device', so a
+	# catalogue device with a real organiser key (the built-in amplifier) has to exist beside
+	# the test binary; a targeted build of this test alone must build that module.
+	if(LMMS_TEST_NAME STREQUAL "DeviceOrganiserTest" AND TARGET amplifier)
+		add_dependencies(${LMMS_TEST_NAME} amplifier)
+	endif()
+
 	# SfzPlayerTest exercises sfizz's state saver directly, including its Abseil dependencies.
 	if(LMMS_TEST_NAME STREQUAL "SfzPlayerTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
