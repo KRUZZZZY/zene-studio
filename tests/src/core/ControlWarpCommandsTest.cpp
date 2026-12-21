@@ -49,6 +49,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "RubberBandStretch.h"
 #include "WarpMarkers.h"
 
@@ -666,6 +667,44 @@ private slots:
 		QCOMPARE(markerCountOf(clip), 1);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(markerCountOf(clip), 0);
+	}
+
+	/*! BUG 13 (new-p20-27-port): a move to the offset the marker already has took a
+	 *  clip checkpoint anyway, so the next control.undo spent itself on that
+	 *  no-op and the edit before it stayed in place. warp.stretch has always
+	 *  left `changed: false` with no step; warp.move now does the same. */
+	void aMoveToTheMarkersOwnOffsetTakesNoUndoStep()
+	{
+		const QString clip = makeWarpClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY2(run(QStringLiteral("warp.add"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 44100},
+				{QStringLiteral("offset_ticks"), 24}}).ok, "warp.add refused the first marker");
+
+		// A real move: ONE step, and the map shows it.
+		const int beforeReal = Engine::projectJournal()->undoDepth();
+		QVERIFY2(run(QStringLiteral("warp.move"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 44100},
+				{QStringLiteral("offset_ticks"), 48}}).ok, "warp.move refused the real move");
+		QCOMPARE(offsetOf(clip, 44100), qint64(48));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), beforeReal + 1);
+
+		// The requested offset IS the current one: nothing is written, so
+		// nothing may enter the undo history.
+		const int beforeNoOp = Engine::projectJournal()->undoDepth();
+		const ControlResult noOp = run(QStringLiteral("warp.move"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("source_frame"), 44100},
+				{QStringLiteral("offset_ticks"), 48}});
+		QVERIFY2(noOp.ok, qPrintable(noOp.errorMessage));
+		QCOMPARE(offsetOf(clip, 44100), qint64(48));
+		QCOMPARE(noOp.result.value(QStringLiteral("moved")).toObject()
+			.value(QStringLiteral("previous_offset_ticks")).toInt(), 48);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), beforeNoOp);  // no step for a move that changed nothing
+		QVERIFY(!noOp.result.contains(QStringLiteral("__transaction")));
+
+		// ONE undo reaches the real edit, not the no-op.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(offsetOf(clip, 44100), qint64(24));
 	}
 };
 

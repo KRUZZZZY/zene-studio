@@ -236,16 +236,27 @@ ControlResult warpMove(const QJsonObject& args)
 	int count = 0;
 	MarkerArray next = markerArrayOf(clip->warpMarkers(), &count);
 	const tick_t previous = next[static_cast<std::size_t>(addressed.index)].offsetTicks;
-	next[static_cast<std::size_t>(addressed.index)].offsetTicks = wanted;
-
-	const QJsonObject before = warpBefore(ref, *clip);
-	clip->addJournalCheckPoint();
-	if (!applyMarkers(clip, next, count, &error)) { return error; }
 
 	QJsonObject moved;
 	moved.insert(QStringLiteral("source_frame"), static_cast<qlonglong>(addressed.sourceFrame));
 	moved.insert(QStringLiteral("offset_ticks"), static_cast<qlonglong>(wanted));
 	moved.insert(QStringLiteral("previous_offset_ticks"), static_cast<qlonglong>(previous));
+
+	// A move to the offset the marker already has changes nothing, so it takes
+	// no checkpoint and writes nothing: with one it would spend the next
+	// control.undo on an edit that never happened and leave the real one in
+	// place. Same rule as warp.stretch's changed-value guard.
+	if (wanted == previous)
+	{
+		QJsonObject unchanged = warpState(ref, *clip);
+		unchanged.insert(QStringLiteral("moved"), moved);
+		return ControlResult::success(unchanged);
+	}
+	next[static_cast<std::size_t>(addressed.index)].offsetTicks = wanted;
+
+	const QJsonObject before = warpBefore(ref, *clip);
+	clip->addJournalCheckPoint();
+	if (!applyMarkers(clip, next, count, &error)) { return error; }
 
 	QJsonObject result = warpState(ref, *clip);
 	result.insert(QStringLiteral("moved"), moved);
