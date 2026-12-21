@@ -818,6 +818,34 @@ assert(string.match(lmms.version(), '^%3%.%4$') ~= nil, 'version is not major.mi
 		QVERIFY(ScriptPackages::parseManifest(
 			QStringLiteral("--! lmms-package ../escape 1.0")).name.isEmpty());
 	}
+
+	//! cluster new-p12-230: the sibling manifest parser has the same defect
+	//! shape - a `--! lmms-package` line inside a Lua string must not become
+	//! the package declaration, and a declaration after code is not one.
+	void manifestIgnoresStringContents()
+	{
+		using namespace lmms;
+		QCOMPARE(ScriptPackages::parseManifest(QStringLiteral(
+			"local s = [[\n--! lmms-package fake 9.9\n]]\n--! lmms-package arp 0.2\n")).name,
+			QStringLiteral("arp"));
+		QVERIFY(ScriptPackages::parseManifest(QStringLiteral(
+			"--x[\nlocal s = [[\n--! lmms-package fake 9.9\n]]\n")).name.isEmpty());
+		QVERIFY(ScriptPackages::parseManifest(QStringLiteral(
+			"-- comment\rlocal s = [[\n--! lmms-package fake 9.9\n]]\n")).name.isEmpty());
+		QCOMPARE(ScriptPackages::parseManifest(QStringLiteral(
+			"--! lmms-api 0.1\n--! lmms-package arp 0.2\nlocal s = [[\n--! lmms-package evil 9.9\n]]\n")).name,
+			QStringLiteral("arp"));
+		QVERIFY(ScriptPackages::parseManifest(QStringLiteral(
+			"local s = [[\n--! lmms-package evil 9.9\n]]\n")).name.isEmpty());
+		// Placement outside strings is unchanged: a manifest after code
+		// still declares; only string contents are excluded.
+		QCOMPARE(ScriptPackages::parseManifest(QStringLiteral(
+			"print(1)\n--! lmms-package evil 9.9\n")).name, QStringLiteral("evil"));
+		// Inside a block COMMENT the line is still comment text: it declares.
+		QCOMPARE(ScriptPackages::parseManifest(QStringLiteral(
+			"--[[ note\n--! lmms-package evil 9.9\n]]\n--! lmms-package arp 0.2\n")).name,
+			QStringLiteral("evil"));
+	}
 };
 
 QTEST_GUILESS_MAIN(ScriptStabilisationTest)
