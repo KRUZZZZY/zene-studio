@@ -78,6 +78,28 @@ QString bestMatch( const QStringList& livePorts, const QString& identity,
 	return !exact.isEmpty() ? exact : first;
 }
 
+//! The live->lost transition, counted ONCE (it is not every pass that
+//! reports a controller left unplugged). Split out of reconcile() for the
+//! same complexity reason as subscribeAssignment(); returns whether the
+//! transition counted this pass.
+bool markAssignmentLost( MidiReconnectAssignment& assignment, int& lostCount )
+{
+	if ( !assignment.live ) { return false; }
+	assignment.live = false;
+	assignment.lost = true;
+	++lostCount;
+	return true;
+}
+
+//! Whether the backend no longer holds \a assignment's subscription
+//! (cluster new-p12-129). A null client, or the base client's answer,
+//! trusts the name list exactly as before.
+bool subscriptionMissing( MidiClient* client, const MidiReconnectAssignment& assignment )
+{
+	return client != nullptr
+		&& !client->subscriptionPresent( assignment.port, assignment.readable, assignment.name );
+}
+
 //! Subscribe \a assignment's port at the name the assignment now holds.
 /*!
  * Split out of reconcile() so the loop carries the decisions and this carries
@@ -208,12 +230,7 @@ int MidiReconnect::reconcile( const QStringList& readablePorts, const QStringLis
 		{
 			// The transition, not every pass: a controller left unplugged must
 			// count as lost once, and the memory stays so it can come back.
-			if ( assignment.live )
-			{
-				assignment.live = false;
-				assignment.lost = true;
-				++m_lostCount;
-			}
+			markAssignmentLost( assignment, m_lostCount );
 			continue;
 		}
 
@@ -224,11 +241,24 @@ int MidiReconnect::reconcile( const QStringList& readablePorts, const QStringLis
 		// port drops a selection whose port left its list
 		// (MidiPort::updateReadablePorts), so "the name is the same again" is
 		// not the same as "the subscription is there again".
-		const bool wasLost = assignment.lost;
+		bool wasLost = assignment.lost;
 		if ( !wasLost && target == assignment.name )
 		{
-			assignment.live = true;
-			continue;
+			// "Same name again" is only "still subscribed" while the backend
+			// still holds the connection. A device unplugged and replugged
+			// BETWEEN inventory polls (the ALSA poll is one second) never
+			// shows an observed loss and comes back at the same address and
+			// name, but the old subscription died with the old client
+			// (cluster new-p12-129). Ask independently of the name list: a
+			// positively absent subscription is a loss, counted once here,
+			// and the re-establishment below then applies unchanged.
+			if ( !assignment.live || !subscriptionMissing( m_client, assignment ) )
+			{
+				assignment.live = true;
+				continue;
+			}
+			markAssignmentLost( assignment, m_lostCount );
+			wasLost = true;
 		}
 
 		if ( !enabled )
