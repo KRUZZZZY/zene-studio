@@ -336,10 +336,22 @@ private:
 					.arg(clip->length().getTicks()).arg(reinterpret_cast<quintptr>(clip)));
 			}
 		}
-		if (shown == m_shown) { return; }
+		if (shown == m_shown && samePointers(now)) { return; }
 		m_shown = shown;
 		m_clips = now;
 		emit changed();
+	}
+
+	//! Whether the cached pointers are still the live clips: a clip deleted and recreated at the same address
+	//! with the same displayed properties reproduces the signature above, but its stored QPointer has nulled.
+	bool samePointers(const QList<QPointer<Clip>>& now) const
+	{
+		if (m_clips.size() != now.size()) { return false; }
+		for (int row = 0; row < m_clips.size(); ++row)
+		{
+			if (m_clips.at(row).data() != now.at(row).data()) { return false; }
+		}
+		return true;
 	}
 
 	QList<QPointer<Clip>> m_clips;
