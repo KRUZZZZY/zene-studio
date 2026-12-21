@@ -49,19 +49,94 @@ double progressFraction(double value)
 	return value < 0.0 ? -1.0 : std::min(value, 1.0);
 }
 
+std::mutex& affinityMutex()
+{
+	static std::mutex mutex;
+	return mutex;
+}
+
+bool& affinityCorrectionQueued()
+{
+	static bool queued = false;  //!< guarded by affinityMutex()
+	return queued;
+}
+
+//! Queue the move onto a thread that may perform it: the application thread pulls an affinity-less centre, and a
+//! centre on a worker is pushed by that worker. Qt allows moveToThread only from the object's own thread, except
+//! that an object with no affinity may be pulled to the current (application) thread.
+void queueMoveToApplicationThread(TaskCenter* center, QCoreApplication* app, QThread* appThread)
+{
+	affinityCorrectionQueued() = true;
+	const auto clearQueued = [] {
+		std::lock_guard lock(affinityMutex());
+		affinityCorrectionQueued() = false;
+	};
+	if (center->thread() == nullptr)
+	{
+		const bool posted = QMetaObject::invokeMethod(app,
+			[center, appThread, clearQueued] {
+				if (center->thread() == nullptr) { center->moveToThread(appThread); }
+				clearQueued();
+				// Deliver what was queued before the application existed, now that the centre lives here.
+				QMetaObject::invokeMethod(center, "flushPending", Qt::QueuedConnection);
+			},
+			Qt::QueuedConnection);
+		if (!posted) { clearQueued(); }
+		return;
+	}
+	const bool posted = QMetaObject::invokeMethod(center,
+		[center, appThread, clearQueued] {
+			if (center->thread() == QThread::currentThread()) { center->moveToThread(appThread); }
+			clearQueued();
+		},
+		Qt::QueuedConnection);
+	if (!posted) { clearQueued(); }
+}
+
+//! Hand @a center to the application thread when it already exists, correcting a centre first made before it did.
+void moveToApplicationThread(TaskCenter* center)
+{
+	QCoreApplication* const app = QCoreApplication::instance();
+	if (app == nullptr) { return; }
+	QThread* const appThread = app->thread();
+	if (center->thread() == appThread) { return; }
+	std::lock_guard lock(affinityMutex());
+	const QThread* const affinity = center->thread();
+	const QThread* const current = QThread::currentThread();
+	if (affinity == current || (affinity == nullptr && current == appThread))
+	{
+		// Synchronous even when a correction is already queued: that queued move then finds the centre
+		// already home and does nothing, while this caller can rely on the affinity from here on.
+		center->moveToThread(appThread);  // a push from its own thread, or a pull of an affinity-less object
+		// Work queued before this move (a begin made before the application existed) has no report behind it to
+		// wake the application thread: deliver it, in order, from the application's own loop.
+		QMetaObject::invokeMethod(center, "flushPending", Qt::QueuedConnection);
+		return;
+	}
+	if (affinity == appThread || affinityCorrectionQueued()) { return; }
+	queueMoveToApplicationThread(center, app, appThread);
+}
+
 } // namespace
 
 TaskCenter& TaskCenter::instance()
 {
-	// Made on first use and handed to the main thread, wherever that use was: its slots run there.
+	// Made on first use and handed to the application thread, wherever that use was: its slots run there. Made
+	// before any application existed it is left with no affinity at all, so the application thread can pull it
+	// later instead of its maker - whose event loop may never run - keeping it. Every call reconsiders the move.
 	static TaskCenter* center = [] {
 		auto* made = new TaskCenter;
-		if (QCoreApplication::instance() != nullptr && made->thread() != QCoreApplication::instance()->thread())
+		if (QCoreApplication* const app = QCoreApplication::instance())
 		{
-			made->moveToThread(QCoreApplication::instance()->thread());
+			if (made->thread() != app->thread()) { made->moveToThread(app->thread()); }
+		}
+		else
+		{
+			made->moveToThread(nullptr);
 		}
 		return made;
 	}();
+	moveToApplicationThread(center);
 	return *center;
 }
 
@@ -83,12 +158,56 @@ QJsonObject TaskCenter::toJson(const TaskInfo& task)
 
 void TaskCenter::onMainThread(std::function<void()> work)
 {
-	if (QThread::currentThread() == thread())
+	QCoreApplication* const app = QCoreApplication::instance();
+	QThread* const target = app != nullptr ? app->thread() : thread();
+	if (target != nullptr && QThread::currentThread() == target)
 	{
+		flushPending();  // older posted work first: nothing may overtake a begin queued before this call
 		work();
 		return;
 	}
-	QMetaObject::invokeMethod(this, std::move(work), Qt::QueuedConnection);
+	// One queue for every poster, in call order. Posting each operation separately (to the centre, or straight
+	// to the application while its affinity is still a worker's) let a later progress overtake an earlier begin
+	// that was still waiting for its thread, and the progress was then lost as belonging to no task.
+	bool queueFlush = false;
+	{
+		std::lock_guard lock(m_pendingMutex);
+		m_pending.push_back(std::move(work));
+		if (app != nullptr && !m_flushQueued) { m_flushQueued = true; queueFlush = true; }
+	}
+	if (!queueFlush) { return; }
+	moveToApplicationThread(this);
+	if (!QMetaObject::invokeMethod(app, [this] { flushPending(); }, Qt::QueuedConnection))
+	{
+		std::lock_guard lock(m_pendingMutex);
+		m_flushQueued = false;
+	}
+}
+
+void TaskCenter::flushPending()
+{
+	{
+		std::lock_guard lock(m_pendingMutex);
+		if (m_flushing) { return; }  // the flush already running will pick up anything queued meanwhile
+		m_flushing = true;
+	}
+	for (;;)
+	{
+		std::deque<std::function<void()>> batch;
+		{
+			std::lock_guard lock(m_pendingMutex);
+			batch.swap(m_pending);
+		}
+		if (batch.empty())
+		{
+			std::lock_guard lock(m_pendingMutex);
+			if (!m_pending.empty()) { continue; }
+			m_flushing = false;
+			m_flushQueued = false;
+			return;
+		}
+		for (const auto& operation : batch) { operation(); }
+	}
 }
 
 TaskCenter::Entry* TaskCenter::findActive(const void* owner, int localId)
