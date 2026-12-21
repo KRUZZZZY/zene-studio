@@ -159,49 +159,39 @@ def close_enough(left, right):
 
 
 def limits_are_the_abi_ones(limits):
-    return (limits.get("channels") == 2 and limits.get("params") == 16
-            and limits.get("instances") == 1 and limits.get("memories") == 1)
+    return (limits.get("channels") == 2 and limits.get("params") == 16 and limits.get("instances") == 1 and limits.get("memories") == 1)
 def exports_are_the_documented_ones(exports):
     named = {entry.get("name"): entry for entry in exports or []}
     required = (named.get("process") or {}, named.get("memory") or {})
-    return (required[0].get("type") == "(i32 i32 i32 f32) -> i32"
-            and required[0].get("required") is True and required[1].get("required") is True)
+    return (required[0].get("type") == "(i32 i32 i32 f32) -> i32" and required[0].get("required") is True and required[1].get("required") is True)
 def imports_are_the_documented_ones(imports):
     names = {entry.get("name") for entry in imports or []}
     return names == {"env.host_get_param", "env.host_log", "env.host_get_transport_state"}
 def demos_are_all_wat(listed):
     modules = listed.get("modules") or []
-    return (listed.get("count") == DEMO_COUNT and len(modules) == DEMO_COUNT
-            and all(entry.get("format") == "wat" for entry in modules))
+    return (listed.get("count") == DEMO_COUNT and len(modules) == DEMO_COUNT and all(entry.get("format") == "wat" for entry in modules))
 def plane_is_the_clipped_ramp(output):
     expected = [round(clamped(sample, GAIN), 6) for sample in PROCESS_INPUT]
     return len(output) == FRAMES and [round(v, 6) for v in output] == expected
 def block_ran_on_both_planes(ran):
-    return (ran.get("status") == "ok" and ran.get("planes_run") == 2
-            and ran.get("channels") == 2)
+    return (ran.get("status") == "ok" and ran.get("planes_run") == 2 and ran.get("channels") == 2)
 def call_result_was_recorded(ran):
     return close_enough(ran.get("return_value", -1), 0) and ran.get("trap_code") == -1
 def load_reported_the_example(loaded, state):
-    return (loaded.get("previous_path") == "" and state.get("loaded") is True
-            and state.get("format") == "wat" and loaded.get("bytes", 0) > 0)
+    return (loaded.get("previous_path") == "" and state.get("loaded") is True and state.get("format") == "wat" and loaded.get("bytes", 0) > 0)
 def the_example_is_stereo_and_undelayed(state):
-    return (state.get("channels") == 2 and state.get("latency") == 0
-            and state.get("has_process") is True)
+    return (state.get("channels") == 2 and state.get("latency") == 0 and state.get("has_process") is True)
 def no_process_is_loadable(state):
     return state.get("loaded") is True and state.get("has_process") is False
 def growth_kept_the_later_write(grown):
     output = grown.get("output") or []
-    return (len(output) == 2 and close_enough(output[0], 42.0)
-            and close_enough(output[1], 7.0))
+    return (len(output) == 2 and close_enough(output[0], 42.0) and close_enough(output[1], 7.0))
 def a_mutated_channels_global_was_not_reread(mutated):
     output = mutated.get("output") or []
     state = mutated.get("state") or {}
-    return (state.get("channels") == 1 and mutated.get("planes_run") == 1
-            and len(output) == 1 and close_enough(output[0], 2.0))
+    return (state.get("channels") == 1 and mutated.get("planes_run") == 1 and len(output) == 1 and close_enough(output[0], 2.0))
 def rehost_used_the_recorded_inverse(undone, state):
-    return (undone.get("undone") is True and undone.get("restored_by") == "wasm.load"
-            and state.get("loaded") is True
-            and str(state.get("path", "")).endswith("softclip.wat"))
+    return (undone.get("undone") is True and undone.get("restored_by") == "wasm.load" and state.get("loaded") is True and str(state.get("path", "")).endswith("softclip.wat"))
 def slots_were_invalidated_by_the_rehost(state):
     params = state.get("params") or []
     return len(params) == 16 and all(close_enough(value, 0.0) for value in params)
@@ -230,15 +220,12 @@ def a_replayable_inverse_exists(records):
 
 def overflow_write_was_refused_without_mutation(reply, params):
     error = reply.get("error") or {}
-    return (reply.get("ok") is not True and error.get("kind") == "invalid_args"
-            and len(params) > 0 and isinstance(params[0], (int, float))
-            and close_enough(params[0], 0.25))
+    return (reply.get("ok") is not True and error.get("kind") == "invalid_args" and len(params) > 0 and isinstance(params[0], (int, float)) and close_enough(params[0], 0.25))
 
 
 def check_registered(session, recorder):
     """The group is in the surface an agent sees, not only in the source."""
-    registered = [entry.get("id") for entry in
-                  (session.result("control.commands_list").get("commands") or [])]
+    registered = [entry.get("id") for entry in (session.result("control.commands_list").get("commands") or [])]
     missing = [entry for entry in WASM_IDS if entry not in registered]
     recorder.check("every wasm.* id is in control.commands_list", not missing,
                    "missing=%s" % missing)
@@ -265,10 +252,8 @@ def check_listing(session, recorder):
     recorder.check("wasm.list enumerates the eight demo modules",
                    demos_are_all_wat(demos), "count=%r" % demos.get("count"))
     recorder.check("wasm.list reports the ABI surface, not just files",
-                   demos.get("import_module") == "env" and demos.get("abi_version") == 1
-                   and limits_are_the_abi_ones(demos.get("limits") or {}),
-                   "import_module=%r limits=%s" % (demos.get("import_module"),
-                                                   json.dumps(demos.get("limits"))))
+                   demos.get("import_module") == "env" and demos.get("abi_version") == 1 and limits_are_the_abi_ones(demos.get("limits") or {}),
+                   "import_module=%r limits=%s" % (demos.get("import_module"), json.dumps(demos.get("limits"))))
     recorder.check("the required exports are named with their wasm types",
                    exports_are_the_documented_ones(demos.get("exports")),
                    "exports=%s" % json.dumps(demos.get("exports")))
@@ -299,8 +284,7 @@ def check_load_example(session, recorder):
                    "bytes=%r format=%r" % (loaded.get("bytes"), state.get("format")))
     recorder.check("the example's own channels/latency globals are read (§4.1, §4.2)",
                    the_example_is_stereo_and_undelayed(state),
-                   "channels=%r latency=%r has_process=%r"
-                   % (state.get("channels"), state.get("latency"), state.get("has_process")))
+                   "channels=%r latency=%r has_process=%r" % (state.get("channels"), state.get("latency"), state.get("has_process")))
     recorder.check("three pages of linear memory are exported (§5)",
                    state.get("memory_bytes", 0) >= 3 * 65536,
                    "memory_bytes=%r" % state.get("memory_bytes"))
@@ -310,8 +294,7 @@ def check_param(session, recorder):
     """A parameter slot, its previous value, and the refusal past the range."""
     first = session.result("wasm.set_param", {"index": 0, "value": GAIN})
     recorder.check("wasm.set_param reports the slot's previous value",
-                   close_enough(first.get("value", -1), GAIN)
-                   and close_enough(first.get("previous", -1), 0.0),
+                   close_enough(first.get("value", -1), GAIN) and close_enough(first.get("previous", -1), 0.0),
                    "value=%r previous=%r" % (first.get("value"), first.get("previous")))
     second = session.result("wasm.set_param", {"index": 0, "value": 0.25})
     recorder.check("the second write reports the first value as previous",
@@ -340,8 +323,7 @@ def check_process_block(session, recorder):
                    % (ran.get("status"), ran.get("planes_run"), ran.get("channels")))
     recorder.check("the call's own result object is recorded (§8)",
                    call_result_was_recorded(ran),
-                   "return_value=%r trap_code=%r" % (ran.get("return_value"),
-                                                     ran.get("trap_code")))
+                   "return_value=%r trap_code=%r" % (ran.get("return_value"), ran.get("trap_code")))
     recorder.check("plane 0 reads back clamp(in[i] * host_get_param(0)) (§5, §6)",
                    plane_is_the_clipped_ramp(output), "output=%s" % json.dumps(output))
     recorder.check("clipping actually happened, so the check is not vacuous",
@@ -357,8 +339,7 @@ def check_process_arguments(session, recorder):
     """frames and sample_rate arrive per call: there is no setter and no global."""
     later = session.result("wasm.process", {"frames": 3, "sample_rate": SECOND_RATE})
     recorder.check("frames and sample_rate arrive per call (§7)",
-                   later.get("frames") == 3
-                   and close_enough(later.get("sample_rate", 0), SECOND_RATE),
+                   later.get("frames") == 3 and close_enough(later.get("sample_rate", 0), SECOND_RATE),
                    "frames=%r sample_rate=%r" % (later.get("frames"), later.get("sample_rate")))
 
 
@@ -384,8 +365,7 @@ def check_caller_sample_arrays(session, recorder, render_module):
         kind = session.error_kind("wasm.render_offline", args)
         recorder.check(label, kind == "invalid_args", "kind=%s" % kind)
 
-    valid = session.result("wasm.render_offline",
-                           dict(common, frames=2, input=[0.25, 0.5]))
+    valid = session.result("wasm.render_offline", dict(common, frames=2, input=[0.25, 0.5]))
     recorder.check("a finite in-range render input still renders",
                    "error" not in valid and valid.get("frames") == 2,
                    "reply=%s" % json.dumps(valid))
@@ -406,8 +386,7 @@ def check_caller_sample_arrays(session, recorder, render_module):
     ran = session.result("wasm.process", {"frames": 2, "input": [0.25, 0.5]})
     recorder.check("a valid process input still runs after a refused one",
                    ran.get("status") == "ok" and len(ran.get("output") or []) == 2,
-                   "status=%r output=%s" % (ran.get("status"),
-                                            json.dumps(ran.get("output"))))
+                   "status=%r output=%s" % (ran.get("status"), json.dumps(ran.get("output"))))
 
 
 def check_non_finite_output(session, recorder):
@@ -424,14 +403,12 @@ def check_non_finite_output(session, recorder):
                    "output=%s status=%r" % (json.dumps(ran.get("output")), ran.get("status")))
     recorder.check("wasm.process marks the output peak as non-finite",
                    ran.get("output_has_non_finite") is True and ran.get("output_peak") is None,
-                   "output_has_non_finite=%r output_peak=%r"
-                   % (ran.get("output_has_non_finite"), ran.get("output_peak")))
+                   "output_has_non_finite=%r output_peak=%r" % (ran.get("output_has_non_finite"), ran.get("output_peak")))
 
 
 def check_probes(session, recorder):
     """What the document derived from the source, executed."""
-    loaded = session.result("wasm.load",
-                            {"path": PROBE_CHANNELS_FUNCTION})
+    loaded = session.result("wasm.load", {"path": PROBE_CHANNELS_FUNCTION})
     state = loaded.get("state") or {}
     recorder.check("a FUNCTION named channels is ignored, so the default 1 applies (§4.1)",
                    state.get("channels") == 1, "channels=%r" % state.get("channels"))
@@ -439,8 +416,7 @@ def check_probes(session, recorder):
                    state.get("latency") == 64, "latency=%r" % state.get("latency"))
     recorder.check("a module with no process() LOADS but is not an effect (§1)",
                    no_process_is_loadable(state),
-                   "loaded=%r has_process=%r" % (state.get("loaded"),
-                                                 state.get("has_process")))
+                   "loaded=%r has_process=%r" % (state.get("loaded"), state.get("has_process")))
     probe_kind = session.error_kind("wasm.process")
     recorder.check("wasm.process against that module refuses, typed",
                    probe_kind == "refused", "kind=%s" % probe_kind)
@@ -465,16 +441,13 @@ def check_growth_and_mutable_globals(session, recorder):
     grown = session.result("wasm.process", {"frames": 2})
     recorder.check("a module may grow its memory inside process() and keep writing (UNKNOWN 2)",
                    growth_kept_the_later_write(grown),
-                   "status=%r output=%s" % (grown.get("status"),
-                                            json.dumps(grown.get("output"))))
+                   "status=%r output=%s" % (grown.get("status"), json.dumps(grown.get("output"))))
 
     session.result("wasm.load", {"path": PROBE_MUTABLE_CHANNELS})
     mutated = session.result("wasm.process", {"frames": 1})
     recorder.check("a channels global mutated at run time is NOT re-read (UNKNOWN 4)",
                    a_mutated_channels_global_was_not_reread(mutated),
-                   "channels=%r planes_run=%r output=%s"
-                   % ((mutated.get("state") or {}).get("channels"), mutated.get("planes_run"),
-                      json.dumps(mutated.get("output"))))
+                   "channels=%r planes_run=%r output=%s" % ((mutated.get("state") or {}).get("channels"), mutated.get("planes_run"), json.dumps(mutated.get("output"))))
 
     # Put the example back: the checks that follow - the parameter undo and the
     # unload - are about the module this transcript is really about.
@@ -488,11 +461,47 @@ def check_undo_of_param(session, recorder):
     params = (session.result("wasm.get_state").get("state") or {}).get("params") or []
     restored = len(params) > 3 and close_enough(params[3], 0.0)
     recorder.check("control.undo restores the previous parameter value",
+                   undone.get("undone") is True and undone.get("restored_by") == "wasm.set_param" and restored,
+                   "undone=%r restored_by=%r params[3]=%r" % (undone.get("undone"), undone.get("restored_by"), params[3] if len(params) > 3 else None))
+
+
+CUSTOM_FUEL = 12345
+
+
+def _undo_to_state(session):
+    undone = session.result("control.undo")
+    state = session.result("wasm.get_state").get("state") or {}
+    return undone, state
+
+
+def _check_fuel_restored(recorder, label, undone, state):
+    """One undo variant: the module AND its custom budget both come back."""
+    recorder.check("undo of %s restores the previous module" % label,
                    undone.get("undone") is True
-                   and undone.get("restored_by") == "wasm.set_param" and restored,
-                   "undone=%r restored_by=%r params[3]=%r"
-                   % (undone.get("undone"), undone.get("restored_by"),
-                      params[3] if len(params) > 3 else None))
+                   and str(state.get("path", "")).endswith("softclip.wat"),
+                   "undone=%r path=%r" % (undone.get("undone"), state.get("path")))
+    recorder.check("undo of %s restores its custom fuel budget" % label,
+                   state.get("fuel_budget") == CUSTOM_FUEL,
+                   "fuel_budget=%r" % state.get("fuel_budget"))
+
+
+def check_undo_keeps_fuel_budget(session, recorder):
+    """Undoing a later load or unload restores the displaced custom fuel budget.
+
+    Regression for cluster 2153: the transaction recorded only the previous
+    path, so the inverse wasm.load re-hosted under the ABI default (1000000).
+    """
+    hosted = session.result("wasm.load", {"path": EXAMPLE, "fuel": CUSTOM_FUEL}).get("state") or {}
+    recorder.check("wasm.load with a custom fuel hosts under that budget",
+                   hosted.get("fuel_budget") == CUSTOM_FUEL,
+                   "fuel_budget=%r" % hosted.get("fuel_budget"))
+    session.result("wasm.load", {"path": PROBE_CHANNELS_CLAMPED})
+    undone, state = _undo_to_state(session)
+    _check_fuel_restored(recorder, "load-over-load", undone, state)
+    session.result("wasm.load", {"path": EXAMPLE, "fuel": CUSTOM_FUEL})
+    session.result("wasm.unload")
+    undone, state = _undo_to_state(session)
+    _check_fuel_restored(recorder, "unload", undone, state)
 
 
 def check_unload(session, recorder):
@@ -501,8 +510,7 @@ def check_unload(session, recorder):
     state = unloaded.get("state") or {}
     dropped = str(unloaded.get("path", ""))
     recorder.check("wasm.unload reports what it dropped",
-                   unloaded.get("unloaded") is True and state.get("loaded") is False
-                   and dropped.endswith("softclip.wat"),
+                   unloaded.get("unloaded") is True and state.get("loaded") is False and dropped.endswith("softclip.wat"),
                    "unloaded=%r path=%r" % (unloaded.get("unloaded"), dropped))
     gone_kind = session.error_kind("wasm.process")
     recorder.check("a module that is not hosted cannot be run",
@@ -515,8 +523,7 @@ def check_rehost_undo(session, recorder):
     state = session.result("wasm.get_state").get("state") or {}
     recorder.check("control.undo RE-HOSTS the module through the recorded inverse",
                    rehost_used_the_recorded_inverse(undone, state),
-                   "undone=%r restored_by=%r path=%r"
-                   % (undone.get("undone"), undone.get("restored_by"), state.get("path")))
+                   "undone=%r restored_by=%r path=%r" % (undone.get("undone"), undone.get("restored_by"), state.get("path")))
     # The inverse restores the PATH, not the module's memory: a fresh instantiation
     # has its parameter slots at their defaults again. That is what the A16 row's
     # mechanism string says, so it is checked rather than glossed over.
@@ -591,7 +598,8 @@ def main(argv):
                       functools.partial(check_caller_sample_arrays, render_module=render_module),
                       check_non_finite_output, check_probes,
                       check_growth_and_mutable_globals,
-                      check_undo_of_param, check_unload, check_rehost_undo, check_transactions):
+                      check_undo_of_param, check_undo_keeps_fuel_budget,
+                      check_unload, check_rehost_undo, check_transactions):
             check(session, recorder)
         check_quit(session, instance, recorder)
 

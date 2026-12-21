@@ -74,8 +74,12 @@ using wasm::WasmSandboxHost;
 // ---------------------------------------------------------------------------
 
 //! The inverse of a load: the module that was hosted before it, or an unload
-//! when there was none. `applies: command` is what control.undo dispatches.
-QJsonObject loadTransaction(const QString& previous)
+//! when there was none. `applies: command` is what control.undo dispatches. The
+//! previous module's fuel budget rides along in before.fuel and in the inverse
+//! wasm.load args, so undo re-hosts it under the budget it was displaced with,
+//! not the ABI default. When nothing was hosted the inverse is wasm.unload and
+//! the budget is meaningless, so it is recorded but never replayed.
+QJsonObject loadTransaction(const QString& previous, std::uint64_t previousFuel)
 {
 	QJsonObject inverse;
 	inverse.insert(QStringLiteral("applies"), QStringLiteral("command"));
@@ -88,37 +92,42 @@ QJsonObject loadTransaction(const QString& previous)
 	{
 		inverse.insert(QStringLiteral("op"), QStringLiteral("wasm.load"));
 		inverse.insert(QStringLiteral("args"),
-			QJsonObject{{QStringLiteral("path"), previous}});
+			QJsonObject{{QStringLiteral("path"), previous},
+				{QStringLiteral("fuel"), static_cast<double>(previousFuel)}});
 	}
 
 	QJsonObject transaction;
 	transaction.insert(QStringLiteral("before"),
-		QJsonObject{{QStringLiteral("path"), previous}});
+		QJsonObject{{QStringLiteral("path"), previous},
+			{QStringLiteral("fuel"), static_cast<double>(previousFuel)}});
 	transaction.insert(QStringLiteral("inverse"), inverse);
 	transaction.insert(QStringLiteral("reversible"), true);
 	transaction.insert(QStringLiteral("mechanism"), QStringLiteral(
-		"snapshot: the module hosted before this call is in before.path, and the recorded inverse "
-		"- wasm.load with that path, or wasm.unload when nothing was hosted - is dispatched by "
-		"control.undo. What the inverse does NOT restore is the module's own linear memory and its "
-		"16 parameter slots: a re-host instantiates from a cold memory image (ABI doc section 7), "
-		"so a stateful module starts over"));
+		"snapshot: the module hosted before this call is in before.path (with its fuel budget in "
+		"before.fuel), and the recorded inverse - wasm.load with that path and budget, or "
+		"wasm.unload when nothing was hosted - is dispatched by control.undo. What the inverse "
+		"does NOT restore is the module's own linear memory and its 16 parameter slots: a re-host "
+		"instantiates from a cold memory image (ABI doc section 7), so a stateful module starts over"));
 	return transaction;
 }
 
-QJsonObject unloadTransaction(const QString& unloaded)
+QJsonObject unloadTransaction(const QString& unloaded, std::uint64_t unloadedFuel)
 {
 	QJsonObject transaction;
 	transaction.insert(QStringLiteral("before"),
-		QJsonObject{{QStringLiteral("path"), unloaded}});
+		QJsonObject{{QStringLiteral("path"), unloaded},
+			{QStringLiteral("fuel"), static_cast<double>(unloadedFuel)}});
 	transaction.insert(QStringLiteral("inverse"),
 		QJsonObject{{QStringLiteral("op"), QStringLiteral("wasm.load")},
 			{QStringLiteral("applies"), QStringLiteral("command")},
-			{QStringLiteral("args"), QJsonObject{{QStringLiteral("path"), unloaded}}}});
+			{QStringLiteral("args"), QJsonObject{{QStringLiteral("path"), unloaded},
+				{QStringLiteral("fuel"), static_cast<double>(unloadedFuel)}}}});
 	transaction.insert(QStringLiteral("reversible"), true);
 	transaction.insert(QStringLiteral("mechanism"), QStringLiteral(
-		"snapshot: the path of the module this call dropped is in before.path and the recorded "
-		"inverse is wasm.load with it, dispatched by control.undo. The module is re-instantiated "
-		"from a cold memory image, so its own state and its parameter slots do not come back"));
+		"snapshot: the path of the module this call dropped is in before.path (with its fuel "
+		"budget in before.fuel) and the recorded inverse is wasm.load with it and that budget, "
+		"dispatched by control.undo. The module is re-instantiated from a cold memory image, so "
+		"its own state and its parameter slots do not come back"));
 	return transaction;
 }
 
@@ -139,7 +148,11 @@ ControlResult handleLoad(const QJsonObject& args)
 		fuel = static_cast<std::uint64_t>(args.value(QStringLiteral("fuel")).toDouble());
 	}
 
+	// Captured BEFORE host.load(): a successful load overwrites the budget
+	// (WasmSandboxHost.cpp:147), so the displaced module's budget is only
+	// readable here.
 	const QString previous = wasmText(host.modulePath());
+	const std::uint64_t previousFuel = host.fuelBudget();
 	const wasm::HostLoadOutcome outcome = host.load(path.toStdString(), fuel);
 	if (!outcome.ok)
 	{
@@ -156,7 +169,7 @@ ControlResult handleLoad(const QJsonObject& args)
 	result.insert(QStringLiteral("state"), wasmStateJson());
 	result.insert(QStringLiteral("previous_path"), previous);
 	result.insert(QStringLiteral("bytes"), static_cast<double>(outcome.bytes));
-	result.insert(QStringLiteral("__transaction"), loadTransaction(previous));
+	result.insert(QStringLiteral("__transaction"), loadTransaction(previous, previousFuel));
 	return ControlResult::success(result);
 }
 
@@ -164,6 +177,10 @@ ControlResult handleUnload(const QJsonObject&)
 {
 	WasmSandboxHost& host = WasmSandboxHost::instance();
 	const QString previous = wasmText(host.modulePath());
+	// Captured BEFORE host.unload() resets the budget to the ABI default
+	// (WasmSandboxHost.cpp:165): the dropped module's own budget only exists
+	// while it is still hosted.
+	const std::uint64_t previousFuel = host.fuelBudget();
 	if (previous.isEmpty())
 	{
 		return ControlResult::failure(ControlErrorKind::NotFound,
@@ -177,7 +194,7 @@ ControlResult handleUnload(const QJsonObject&)
 	result.insert(QStringLiteral("state"), wasmStateJson());
 	result.insert(QStringLiteral("unloaded"), true);
 	result.insert(QStringLiteral("path"), previous);
-	result.insert(QStringLiteral("__transaction"), unloadTransaction(previous));
+	result.insert(QStringLiteral("__transaction"), unloadTransaction(previous, previousFuel));
 	return ControlResult::success(result);
 }
 
