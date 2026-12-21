@@ -56,6 +56,8 @@
 
 #include <atomic>
 
+#include <QByteArray>
+#include <QFileInfo>
 #include <QHash>
 #include <QList>
 #include <QString>
@@ -105,6 +107,9 @@ public:
 		QString path;
 		qint64 modifiedMs = 0;
 		qint64 sizeBytes = 0;
+		//! Content fingerprint: a sample of the file bytes plus its metadata-change
+		//! time, so a same-size replacement with a restored mtime is not a hit.
+		QByteArray fingerprint;
 		int sampleRate = 0;
 		int channels = 0;
 		qint64 frames = 0;
@@ -161,6 +166,12 @@ public:
 	void clear();
 	//! Drops one entry (the file changed under us, or a test wants a cold cache).
 	void forget(const QString& path);
+
+	//! Fingerprint of the file named by \a info: sampled content bytes and the
+	//! metadata-change time. Empty when the file cannot be sampled (the caller
+	//! then computes fresh peaks rather than trusting a cached entry). Shared by
+	//! the peak cache, the background PeakJobs worker and the PNG thumbnail path.
+	static QByteArray fingerprintFor(const QFileInfo& info);
 
 private:
 	BrowserPeakCache() = default;

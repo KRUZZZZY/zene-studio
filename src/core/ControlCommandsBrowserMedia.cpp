@@ -95,9 +95,15 @@ constexpr int kThumbnailRevision = 2;
 QString thumbnailPath(const QString& key, int width, int height)
 {
 	const QFileInfo info(key);
-	const QByteArray identity = QStringLiteral("%1|%2|%3|%4x%5|r%6").arg(key).arg(info.size())
-		.arg(info.lastModified().toMSecsSinceEpoch()).arg(width).arg(height).arg(kThumbnailRevision).toUtf8();
-	const QString name = QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha1).toHex()) + QStringLiteral(".png");
+	const QByteArray fingerprint = BrowserPeakCache::fingerprintFor(info);
+	QByteArray identityCore(QStringLiteral("%1|%2|%3|%4x%5|r%6|").arg(key).arg(info.size())
+		.arg(info.lastModified().toMSecsSinceEpoch()).arg(width).arg(height).arg(kThumbnailRevision).toUtf8());
+	// A same-size replacement with a restored mtime gets a different cache file;
+	// when the file cannot be sampled the fingerprint is empty and the identity
+	// still differs from any sampled one only by that empty component, so the
+	// reuse gate below re-derives from the file rather than trusting the name.
+	identityCore += fingerprint;
+	const QString name = QString::fromLatin1(QCryptographicHash::hash(identityCore, QCryptographicHash::Sha1).toHex()) + QStringLiteral(".png");
 	return QDir(ConfigManager::inst()->workingDir()).filePath(QStringLiteral("browser-thumbnails/") + name);
 }
 

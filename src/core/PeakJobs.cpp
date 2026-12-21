@@ -133,6 +133,7 @@ void PeakJobs::runOnWorker(const std::shared_ptr<Job>& job)
 	const QFileInfo info(job->path);
 	entry->modifiedMs = info.lastModified().toMSecsSinceEpoch();
 	entry->sizeBytes = info.size();
+	entry->fingerprint = BrowserPeakCache::fingerprintFor(info);
 	const bool ok = BrowserPeakCache::computeFor(job->path, &job->cancel, &job->progress, entry.get(), &error);
 
 	QMetaObject::invokeMethod(this, [this, job, entry, ok, error] {
