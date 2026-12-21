@@ -179,6 +179,14 @@ void recordLoopPasses(SampleClip* clip)
 	}
 }
 
+//! The composite's segments as comp.get_state reports them: what the panel's Consolidate
+//! button is gated on.
+QJsonArray compSegmentsOf(const QString& trackId)
+{
+	return run(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}})
+		.result.value(QStringLiteral("composite")).toObject().value(QStringLiteral("segments")).toArray();
+}
+
 //! The single-window shell floats every sub-window, and a floated window closes by its own rule
 //! (SubWindow::eventFilter reads the flag at close time), so the flag stays set for the whole test.
 struct FloatOutsideWorkspace
@@ -321,6 +329,55 @@ private slots:
 		QVERIFY2(done.contains(QStringLiteral("done")), qPrintable(done));
 		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-done"));
 		QCOMPARE(static_cast<int>(track->getClips().size()), 1);
+	}
+
+	//! new-p17-184-port: "Consolidate the comp" is offered only when there is a comp to consolidate.
+	//! With lanes but no comp it used to be enabled, and a click ran clip.consolidate with no
+	//! start or end - which consolidates EVERY unmuted clip of the track (clip.consolidate's
+	//! "neither means every unmuted clip"), not the comp the button names, right under the line
+	//! that says "No comp yet".
+	void consolidateIsOfferedOnlyWhenTheCompHasSegments()
+	{
+		const QString id = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+			.result.value(QStringLiteral("track")).toString();
+		ControlResult error;
+		Track* track = control::resolveTrack(id, &error);
+		QVERIFY(track != nullptr);
+		SampleClip* first = addTake(track, 0.5f);
+		addTake(track, 0.25f);
+		const int length = first->length().getTicks();
+		QVERIFY(length > 1);
+
+		TakeLanesPanel panel(id);
+		QVERIFY2(!panel.consolidateButton()->isEnabled(), "no lanes and no comp, yet Consolidate is offered");
+		QTest::mouseClick(panel.addLaneButton(), Qt::LeftButton);
+		panel.refresh();
+		QCOMPARE(compSegmentsOf(id).size(), 0);
+		QVERIFY2(!panel.consolidateButton()->isEnabled(), "a lane but no comp, yet Consolidate is offered");
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-off"));
+
+		// Off means off: the click sends nothing, so the track keeps both takes and the status
+		// line still says what the last thing that ran said.
+		const QString before = panel.statusText();
+		QTest::mouseClick(panel.consolidateButton(), Qt::LeftButton);
+		QCOMPARE(panel.statusText(), before);
+		QVERIFY2(!before.contains(QStringLiteral("Consolidate")), qPrintable(before));
+		QCOMPARE(static_cast<int>(track->getClips().size()), 2);
+
+		// The comp is what turns the button on ...
+		panel.beginBox()->setValue(0);
+		panel.endBox()->setValue(length / 2);
+		panel.laneBox()->setCurrentIndex(0);
+		QTest::mouseClick(panel.compButton(), Qt::LeftButton);
+		QCOMPARE(compSegmentsOf(id).size(), 1);
+		QVERIFY2(panel.consolidateButton()->isEnabled(), "the comp is there, yet Consolidate is off");
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-on"));
+
+		// ... and undoing the comp turns it off again.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		panel.refresh();
+		QCOMPARE(compSegmentsOf(id).size(), 0);
+		QVERIFY2(!panel.consolidateButton()->isEnabled(), "the comp was undone, yet Consolidate is offered");
 	}
 
 	void deletingSeveralCompRowsKeepsTheirOriginalRanges()

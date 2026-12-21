@@ -95,7 +95,7 @@ private:
 	void showLanes(const QJsonArray& lanes);
 	void showTakeGroups(const QJsonArray& groups);
 	void showTakeChoices(const QJsonObject& group);
-	void showComposite(const QJsonObject& composite, bool hasLanes);
+	void showComposite(const QJsonObject& composite);
 
 	QString m_trackId;
 	QVBoxLayout* m_lanes = nullptr;
