@@ -33,7 +33,11 @@
  *  - 'amount' had no bound, and the handler narrowed it with toInt(), so a value outside int
  *    became 0 and the transform silently did nothing;
  *  - note.select_where set the notes' own selection flags but never wrote the selection INDEX
- *    store control::selectNotes owns, which note.select writes as well - so the two disagreed.
+ *    store control::selectNotes owns, which note.select writes as well - so the two disagreed;
+ *  - note.scale's preflight bounded the scaled positions only from ABOVE, so a clip whose
+ *    earliest note sits before tick 0 let it write in-contract notes at a negative tick (the
+ *    song's tick domain is 0..MaxSongLength - see the clipboard's fits(), the clip time scale's
+ *    fitsTick() and note.randomize's jitteredPosition()).
  *
  *  The commands themselves (scale, ratchet, list, the actions) are NoteEditingCommandsTest.
  *
@@ -115,6 +119,17 @@ private:
 		QStringList ids;
 		for (const Note* note : m_clip->notes()) { ids << control::noteIdOf(note); }
 		return ids;
+	}
+
+	//! Every note's position and length, in the clip's own order - "nothing moved" as one value.
+	QStringList noteShapes()
+	{
+		QStringList shapes;
+		for (const Note* note : m_clip->notes())
+		{
+			shapes << QStringLiteral("%1+%2").arg(note->pos().getTicks()).arg(note->length().getTicks());
+		}
+		return shapes;
 	}
 
 	//! An entry note.add_many takes, with @a field set to @a value: the four fields an entry reads
@@ -246,6 +261,39 @@ private slots:
 		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(note->pos().getTicks(), position);
 		QCOMPARE(note->length().getTicks(), 3);
+	}
+
+	//! Luna cluster new-p23-11: scaledFits() bounded a scaled note position only from ABOVE
+	//! (scaledPosition <= MaxSongLength), so the preflight never asked whether the note it is
+	//! about to write starts at or after tick 0 - the other half of the song's tick domain that
+	//! note.add_many, the clipboard's fits(), the clip time scale's fitsTick() and note.randomize
+	//! all enforce. A clip that already carries a note before tick 0 makes that pivot the scale's
+	//! origin, and a HALF-TIME scale then writes the clip's in-contract notes before tick 0:
+	//! here the note at 0 was written at -500 while the command reported success.
+	void scaleRefusesANoteThatWouldLandBeforeTickZero()
+	{
+		freshClip();
+		m_clip->addNote(Note(TimePos(48), TimePos(-1000), 72, 100), false);
+		m_clip->rearrangeAllNotes();
+		const QStringList before = noteShapes();
+
+		const ControlResult result = run(QStringLiteral("note.scale"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("time_factor"), 0.5}});
+		// The shapes are in the message because a scale that goes ahead writes them BEFORE tick 0.
+		QVERIFY2(result.errorKind == ControlErrorKind::InvalidArgs,
+			qPrintable(QStringLiteral("note.scale accepted a scale out of the song: %1, was %2")
+				.arg(noteShapes().join(QLatin1Char(',')), before.join(QLatin1Char(',')))));
+		// ...and nothing was moved: the preflight runs before the checkpoint and before any write.
+		QCOMPARE(noteShapes(), before);
+
+		// The bound itself stays reachable: scaling about a pivot at tick 0 keeps the note at 0
+		// where it is, so the refusal is on the negative result, not on the scale.
+		freshClip();
+		QVERIFY2(run(QStringLiteral("note.scale"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("time_factor"), 0.5}}).ok, "a scale inside the song must still be accepted");
+		const Note* atZero = m_clip->notes().front();
+		QCOMPARE(atZero->pos().getTicks(), 0);
+		QCOMPARE(static_cast<int>(atZero->length().getTicks()), 24);
 	}
 
 	//! Luna finding new-p8-32 (BUG 5): the position roll clamped a note's START to MaxSongLength
