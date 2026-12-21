@@ -2251,8 +2251,9 @@ private slots:
 	}
 
 	//! clip.set_record has its own undo step (an action keyed by the clip's id): control.undo disarms the
-	//! clip it armed. (Its redo does not re-arm: the flag is not in the clip's serialised state - a known
-	//! limit, recorded in the report, and not asserted here.)
+	//! clip it armed, and control.redo re-arms it (cluster new-p14-238). The flag is not in the clip's
+	//! serialised state, so redo replays the arming action against the clip re-resolved by id; the
+	//! capture taken for the redo side must still hold the clip, or that re-resolution finds nothing.
 	void clipSetRecordIsUndoneAndRedoneByControl()
 	{
 		auto* song = lmms::Engine::getSong();
@@ -2282,6 +2283,16 @@ private slots:
 		const auto undo = lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), {});
 		QVERIFY2(undo.ok, qPrintable(undo.errorMessage));
 		QVERIFY2(!armedOf(), "control.undo did not disarm the clip that clip.set_record armed");
+
+		// Redo restores the armed state (cluster new-p14-238): the clip must still exist and be armed.
+		const auto redo = lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.redo"), {});
+		QVERIFY2(redo.ok, qPrintable(redo.errorMessage));
+		QVERIFY2(armedOf(), "control.redo did not re-arm the clip that clip.set_record armed");
+
+		// A second undo disarms again: the redone step is one honest undo step.
+		const auto undoAgain = lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), {});
+		QVERIFY2(undoAgain.ok, qPrintable(undoAgain.errorMessage));
+		QVERIFY2(!armedOf(), "a second control.undo did not disarm the clip that control.redo re-armed");
 
 		// Leave it disarmed for the next test.
 		QVERIFY(lmms::ControlRegistry::instance()->invoke(QStringLiteral("clip.set_record"),
