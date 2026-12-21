@@ -132,7 +132,11 @@ public:
 	 * transition, not every pass). When re-connection is enabled, an assignment
 	 * that has been lost and is now live again at a DIFFERENT name has its
 	 * subscription re-established at the new name. An assignment that is already
-	 * live under the name it holds is left untouched.
+	 * live under the name it holds is left untouched ONLY while the backend
+	 * still holds its subscription (MidiClient::subscriptionPresent()): a
+	 * device that cycled between inventory polls keeps its name but loses
+	 * the connection, and that loss is detected and re-established here
+	 * exactly like an observed disappearance (cluster new-p12-129).
 	 *
 	 * \return how many subscriptions this pass re-established.
 	 */
