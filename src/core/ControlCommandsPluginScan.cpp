@@ -292,11 +292,11 @@ void appendLookupFields(PluginScanCache& cache, const QString& path, QJsonObject
 ControlResult handleScanCacheLookup(const QJsonObject& args)
 {
 	const QString path = args.value(QStringLiteral("path")).toString();
-	if (path.isEmpty())
+	if (path.isEmpty() || !QFileInfo(path).isAbsolute())
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("plugin.scan_cache_lookup needs 'path': the path of a plugin file, as the cache "
-				"stores it (absolute, exactly the path the scan saw)"));
+				"stores it (absolute, exactly the path the scan saw). Got '%1'").arg(path));
 	}
 	PluginScanCache* cache = scanCacheOrNull();
 	if (cache == nullptr)
