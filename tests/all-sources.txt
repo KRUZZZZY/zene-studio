@@ -3593,6 +3593,7 @@ tests/src/core/VstPeMachineTypeTest.cpp
 tests/src/core/VstShmHandoffTest.cpp
 tests/src/core/VstSubPluginFeaturesTest.cpp
 tests/src/core/W3EngineTest.cpp
+tests/src/core/W3EngineTestParts1.h
 tests/src/core/WarpMarkersTest.cpp
 tests/src/core/WarpQuantizeTest.cpp
 tests/src/core/WaveformDataTest.cpp
