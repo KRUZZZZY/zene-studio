@@ -177,6 +177,42 @@ private slots:
 		QVERIFY(!mixer->channelView(m_sender)->fader()->isEnabled());
 	}
 
+	// Regression (new-p17-103): the picker signature must not mistake different channel lists
+	// for the same list. With a flat "id=name;id=name;" signature, renaming the first return to
+	// "<name1>;<secondId>=<name2>" and un-bussing the second yields a byte-identical signature,
+	// so the rebuild was skipped and the picker still offered the second channel.
+	void thePickerSignatureDoesNotConfuseDifferentChannelLists()
+	{
+		const int first = createReturn(QStringLiteral("Alpha"));
+		const int second = createReturn(QStringLiteral("Beta"));
+		QVERIFY(first > 0);
+		QVERIFY(second > 0);
+		const QString firstName = Engine::mixer()->mixerChannel(first)->m_name;
+		const QString secondName = Engine::mixer()->mixerChannel(second)->m_name;
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), ch(first)}}).ok);
+		sync();
+		MixerView* mixer = getGUI()->mixerView();
+		QComboBox* picker = mixer->sendsBanner()->picker();
+		const int countBefore = picker->count();
+		QVERIFY(picker->findData(ch(second)) >= 0);
+
+		const QString collisionName = QStringLiteral("%1;%2=%3").arg(firstName, ch(second), secondName);
+		Engine::mixer()->mixerChannel(first)->m_name = collisionName;
+		Engine::mixer()->mixerChannel(second)->setIsBus(false);
+		sync();
+
+		QCOMPARE(picker->count(), countBefore - 1);
+		QCOMPARE(picker->findData(ch(second)), -1);
+		QCOMPARE(picker->itemText(picker->findData(ch(first))), collisionName);
+
+		Engine::mixer()->mixerChannel(first)->m_name = firstName;
+		Engine::mixer()->mixerChannel(second)->m_name = secondName;
+		Engine::mixer()->mixerChannel(second)->setIsBus(true);
+		sync();
+		QCOMPARE(picker->count(), countBefore);
+		QVERIFY(picker->findData(ch(second)) >= 0);
+	}
+
 	// A return's strip carries a bus-specific tooltip ("(return - sends into it are
 	// pre-fader)"). Renaming the strip rebuilds the tooltip from the name alone, so a
 	// renamed bus stopped reading as a return until the mixer was rebuilt.
