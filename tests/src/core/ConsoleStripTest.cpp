@@ -464,6 +464,20 @@ private slots:
 			mixerstrip::reset(*c);
 		}
 	}
+
+	//! Cluster new-p14-185-port: reset() returned every persisted strip setting to its default but left the
+	//! channel note behind (save/load round-trip it at MixerStrip.cpp:406/431), so a cleared or reused channel
+	//! kept showing the previous note in its tooltip (MixerStripInfo.cpp:264).
+	void resettingAStripClearsItsChannelNote()
+	{
+		for (int pass = 0; pass < 2; ++pass)  // 0: mixerstrip::reset, 1: Mixer::clearChannel
+		{
+			MixerChannel* c = channel(3);
+			c->m_note = QStringLiteral("Kick bus - watch clip");
+			if (pass == 0) { mixerstrip::reset(*c); } else { Engine::mixer()->clearChannel(3); }
+			QVERIFY(c->m_note.isEmpty());
+		}
+	}
 };
 
 QTEST_MAIN(ConsoleStripTest)
