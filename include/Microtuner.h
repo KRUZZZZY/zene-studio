@@ -28,6 +28,7 @@
 #include "AutomatableModel.h"
 #include "ComboBoxModel.h"
 #include "JournallingObject.h"
+#include "NamedModel.h"
 
 namespace lmms
 {
@@ -47,6 +48,8 @@ public:
 	ComboBoxModel *scaleModel() {return &m_scaleModel;}
 	ComboBoxModel *keymapModel() {return &m_keymapModel;}
 	BoolModel *keyRangeImportModel() {return &m_keyRangeImportModel;}
+	//! The tuning page's settings by the control surface's names (track.param_*).
+	NamedModels namedModels();
 
 	int firstKey() const;
 	int lastKey() const;

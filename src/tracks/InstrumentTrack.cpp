@@ -1180,6 +1180,23 @@ gui::TrackView* InstrumentTrack::createView( gui::TrackContainerView* tcv )
 
 
 
+NamedModels InstrumentTrack::namedModels()
+{
+	NamedModels models{{QStringLiteral("vol"), &m_volumeModel}, {QStringLiteral("pan"), &m_panningModel},
+		{QStringLiteral("pitch"), &m_pitchModel}, {QStringLiteral("pitchrange"), &m_pitchRangeModel},
+		{QStringLiteral("basenote"), &m_baseNoteModel}, {QStringLiteral("firstkey"), &m_firstKeyModel},
+		{QStringLiteral("lastkey"), &m_lastKeyModel}, {QStringLiteral("usemasterpitch"), &m_useMasterPitchModel}};
+	appendNamedModels(&models, QString(), m_soundShaping.namedModels());
+	appendNamedModels(&models, QStringLiteral("chord."), m_noteStacking.namedModels());
+	appendNamedModels(&models, QStringLiteral("arp."), m_arpeggio.namedModels());
+	appendNamedModels(&models, QStringLiteral("midi."), m_midiPort.namedModels());
+	appendNamedModels(&models, QStringLiteral("tuning."), m_microtuner.namedModels());
+	return models;
+}
+
+
+
+
 void InstrumentTrack::saveTrackSpecificSettings(QDomDocument& doc, QDomElement& thisElement, bool presetMode)
 {
 	m_volumeModel.saveSettings( doc, thisElement, "vol" );

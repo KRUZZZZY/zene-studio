@@ -227,6 +227,21 @@ void MidiPort::processOutEvent( const MidiEvent& event, const TimePos& time, f_c
 
 
 
+NamedModels MidiPort::namedModels()
+{
+	return {{QStringLiteral("in.enabled"), &m_readableModel},
+		{QStringLiteral("in.channel"), &m_inputChannelModel},
+		{QStringLiteral("in.velocity"), &m_fixedInputVelocityModel},
+		{QStringLiteral("out.enabled"), &m_writableModel},
+		{QStringLiteral("out.channel"), &m_outputChannelModel},
+		{QStringLiteral("out.velocity"), &m_fixedOutputVelocityModel},
+		{QStringLiteral("out.note"), &m_fixedOutputNoteModel},
+		{QStringLiteral("out.program"), &m_outputProgramModel},
+		{QStringLiteral("out.bank_msb"), &m_outputBankMsbModel},
+		{QStringLiteral("out.bank_lsb"), &m_outputBankLsbModel},
+		{QStringLiteral("base_velocity"), &m_baseVelocityModel}};
+}
+
 void MidiPort::saveSettings( QDomDocument& doc, QDomElement& thisElement )
 {
 	m_inputChannelModel.saveSettings( doc, thisElement, "inputchannel" );

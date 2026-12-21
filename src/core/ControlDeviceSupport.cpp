@@ -78,19 +78,10 @@ bool resolveTrackTarget(const QString& id, ControlTarget* target, ControlResult*
 		return false;
 	}
 	// By id, not by position (SPEC-stable-ids.md): the number names the track
-	// object, so a device chain is still addressable after a sibling moves.
-	const TrackContainer::TrackList& tracks = song->tracks();
-	Track* track = nullptr;
-	for (Track* candidate : tracks)
-	{
-		if (candidate->id() == wanted) { track = candidate; break; }
-	}
-	if (track == nullptr)
-	{
-		*error = ControlResult::failure(ControlErrorKind::NotFound,
-			QStringLiteral("no track %1 (the song has %2)").arg(id).arg(tracks.size()));
-		return false;
-	}
+	// object, so a device chain is still addressable after a sibling moves. The
+	// Pattern Editor's own tracks carry devices like the song's (Rune D11).
+	Track* track = control::resolveSongOrPatternTrack(id, error);
+	if (track == nullptr) { return false; }
 
 	target->id = id;
 	target->kind = QStringLiteral("track");

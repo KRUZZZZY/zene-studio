@@ -285,6 +285,13 @@ void InstrumentFunctionNoteStacking::processNote( NotePlayHandle * _n )
 
 
 
+NamedModels InstrumentFunctionNoteStacking::namedModels()
+{
+	return {{QStringLiteral("enabled"), &m_chordsEnabledModel},
+		{QStringLiteral("type"), &m_chordsModel},
+		{QStringLiteral("range"), &m_chordRangeModel}};
+}
+
 void InstrumentFunctionNoteStacking::saveSettings( QDomDocument & _doc, QDomElement & _this )
 {
 	m_chordsEnabledModel.saveSettings( _doc, _this, "chord-enabled" );
@@ -609,6 +616,21 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 
 
 
+
+NamedModels InstrumentFunctionArpeggio::namedModels()
+{
+	return {{QStringLiteral("enabled"), &m_arpEnabledModel},
+		{QStringLiteral("type"), &m_arpModel},
+		{QStringLiteral("range"), &m_arpRangeModel},
+		{QStringLiteral("repeats"), &m_arpRepeatsModel},
+		{QStringLiteral("cycle"), &m_arpCycleModel},
+		{QStringLiteral("skip"), &m_arpSkipModel},
+		{QStringLiteral("miss"), &m_arpMissModel},
+		{QStringLiteral("time"), &m_arpTimeModel},
+		{QStringLiteral("gate"), &m_arpGateModel},
+		{QStringLiteral("direction"), &m_arpDirectionModel},
+		{QStringLiteral("mode"), &m_arpModeModel}};
+}
 
 void InstrumentFunctionArpeggio::saveSettings( QDomDocument & _doc, QDomElement & _this )
 {

@@ -1,5 +1,5 @@
 /*
- * ControlCommandsTrackParams.cpp - track.param_list, track.param_get, track.param_set
+ * ControlCommandsNamedModels.cpp - track.param_list, track.param_get, track.param_set
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -25,21 +25,26 @@
 // A track's own knobs - an instrument track's volume, panning, pitch, pitch range, base note, key range and
 // master-pitch switch, a sample track's volume and panning - were out of reach of the socket: plugin.param_* reaches
 // the instrument and the effects, mixer.* the channel, and nothing the track's own models (Rune W7). The three
-// commands here list, read and write them, by the names the project file gives them (Track::saveState).
+// commands here list, read and write them by the names the class that owns each model gives it (NamedModel.h): the
+// track's own, and the pages of an instrument track's window - filter, envelopes and LFOs, chord stacking, arpeggio,
+// MIDI input and output, tuning (2026-12-21).
 
 #include <cmath>
 
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QVector>
 
 #include "AutomatableModel.h"
+#include "ComboBoxModel.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
 #include "ControlVocabulary.h"
+#include "Engine.h"
 #include "InstrumentTrack.h"
+#include "NamedModel.h"
 #include "SampleTrack.h"
+#include "Song.h"
 #include "Track.h"
 
 namespace lmms
@@ -50,24 +55,10 @@ using namespace control;
 namespace
 {
 
-//! One knob of a track: the name its value is saved under, and the model.
-struct TrackParam
+//! The track's own knobs, in the order the track's window shows them. Empty for a track type that has none.
+NamedModels trackParams(Track* track)
 {
-	QString name;
-	AutomatableModel* model = nullptr;
-};
-
-//! The track's own knobs, in the order the track saves them. Empty for a track type that has none.
-QVector<TrackParam> trackParams(Track* track)
-{
-	if (auto* instrument = dynamic_cast<InstrumentTrack*>(track))
-	{
-		return {{QStringLiteral("vol"), instrument->volumeModel()}, {QStringLiteral("pan"), instrument->panningModel()},
-			{QStringLiteral("pitch"), instrument->pitchModel()}, {QStringLiteral("pitchrange"), instrument->pitchRangeModel()},
-			{QStringLiteral("basenote"), instrument->baseNoteModel()}, {QStringLiteral("firstkey"), instrument->firstKeyModel()},
-			{QStringLiteral("lastkey"), instrument->lastKeyModel()},
-			{QStringLiteral("usemasterpitch"), instrument->useMasterPitchModel()}};
-	}
+	if (auto* instrument = dynamic_cast<InstrumentTrack*>(track)) { return instrument->namedModels(); }
 	if (auto* sample = dynamic_cast<SampleTrack*>(track))
 	{
 		return {{QStringLiteral("vol"), sample->volumeModel()}, {QStringLiteral("pan"), sample->panningModel()}};
@@ -82,10 +73,21 @@ QString typeOf(const AutomatableModel* model)
 	return QStringLiteral("float");
 }
 
-QJsonObject paramJson(const TrackParam& param)
+//! A selector's choices in the order its value counts them; empty for a knob that is none.
+QJsonArray choicesOf(const AutomatableModel* model)
+{
+	QJsonArray choices;
+	if (const auto* selector = dynamic_cast<const ComboBoxModel*>(model))
+	{
+		for (int i = 0; i < selector->size(); ++i) { choices.append(selector->itemText(i)); }
+	}
+	return choices;
+}
+
+QJsonObject paramJson(const NamedModel& param)
 {
 	const AutomatableModel* model = param.model;
-	return QJsonObject{{QStringLiteral("param"), param.name}, {QStringLiteral("display_name"), model->displayName()},
+	QJsonObject row{{QStringLiteral("param"), param.name}, {QStringLiteral("display_name"), model->displayName()},
 		{QStringLiteral("type"), typeOf(model)},
 		{QStringLiteral("value"), static_cast<double>(model->value<float>())},
 		{QStringLiteral("min"), static_cast<double>(model->minValue<float>())},
@@ -93,6 +95,8 @@ QJsonObject paramJson(const TrackParam& param)
 		{QStringLiteral("step"), static_cast<double>(model->step<float>())},
 		{QStringLiteral("default"), static_cast<double>(model->initValue<float>())},
 		{QStringLiteral("automated"), model->isAutomated()}};
+	if (const QJsonArray choices = choicesOf(model); !choices.isEmpty()) { row.insert(QStringLiteral("choices"), choices); }
+	return row;
 }
 
 QJsonObject paramProperties()
@@ -101,17 +105,18 @@ QJsonObject paramProperties()
 		{QStringLiteral("type"), enumProperty({QStringLiteral("float"), QStringLiteral("int"), QStringLiteral("bool")})},
 		{QStringLiteral("value"), numberProperty()}, {QStringLiteral("min"), numberProperty()},
 		{QStringLiteral("max"), numberProperty()}, {QStringLiteral("step"), numberProperty()},
-		{QStringLiteral("default"), numberProperty()}, {QStringLiteral("automated"), booleanProperty()}};
+		{QStringLiteral("default"), numberProperty()}, {QStringLiteral("automated"), booleanProperty()},
+		{QStringLiteral("choices"), arrayProperty()}};
 }
 
 //! The track `track` names and its knob `param`; false with \a error filled when either is missing.
-bool resolveParam(const QJsonObject& args, Track** track, TrackParam* param, ControlResult* error)
+bool resolveParam(const QJsonObject& args, Track** track, NamedModel* param, ControlResult* error)
 {
 	*track = resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), error);
 	if (*track == nullptr) { return false; }
 	const QString wanted = args.value(QStringLiteral("param")).toString();
 	QStringList names;
-	for (const TrackParam& candidate : trackParams(*track))
+	for (const NamedModel& candidate : trackParams(*track))
 	{
 		if (candidate.name == wanted) { *param = candidate; return true; }
 		names.append(candidate.name);
@@ -129,7 +134,7 @@ ControlResult paramList(const QJsonObject& args)
 	Track* track = resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), &error);
 	if (track == nullptr) { return error; }
 	QJsonArray params;
-	for (const TrackParam& param : trackParams(track)) { params.append(paramJson(param)); }
+	for (const NamedModel& param : trackParams(track)) { params.append(paramJson(param)); }
 	return ControlResult::success({{QStringLiteral("track"), trackIdOf(track)},
 		{QStringLiteral("type"), trackTypeNameOf(track->type())}, {QStringLiteral("count"), params.size()},
 		{QStringLiteral("params"), params}});
@@ -139,7 +144,7 @@ ControlResult paramGet(const QJsonObject& args)
 {
 	ControlResult error;
 	Track* track = nullptr;
-	TrackParam param;
+	NamedModel param;
 	if (!resolveParam(args, &track, &param, &error)) { return error; }
 	QJsonObject result = paramJson(param);
 	result.insert(QStringLiteral("track"), trackIdOf(track));
@@ -178,26 +183,45 @@ bool readValue(const QJsonValue& given, const AutomatableModel* model, float* ou
 	return true;
 }
 
+//! Writes \a value to the knob \a name of the track \a trackId, both found again: a step holds no pointer.
+void writeAgain(const QString& trackId, const QString& name, float value)
+{
+	ControlResult ignored;
+	Track* track = nullptr;
+	NamedModel param;
+	const QJsonObject where{{QStringLiteral("track"), trackId}, {QStringLiteral("param"), name}};
+	if (resolveParam(where, &track, &param, &ignored)) { param.model->setValue(value); }
+}
+
+//! The write as one undo step: the model's own checkpoint or, for a model that keeps none (a MIDI port's receive and
+//! send switches, MidiPort.cpp), an action step - a checkpoint of such a model records nothing.
+void writeAsOneStep(const QString& trackId, const NamedModel& param, float value)
+{
+	const float previous = param.model->value<float>();
+	if (param.model->isJournalling()) { param.model->addJournalCheckPoint(); }
+	else
+	{
+		const QString name = param.name;
+		addUndoStep([=]() { writeAgain(trackId, name, previous); }, [=]() { writeAgain(trackId, name, value); });
+	}
+	param.model->setValue(value);
+	Engine::getSong()->setModified();
+}
+
 ControlResult paramSet(const QJsonObject& args)
 {
 	ControlResult error;
 	Track* track = nullptr;
-	TrackParam param;
+	NamedModel param;
 	if (!resolveParam(args, &track, &param, &error)) { return error; }
 	float value = 0.0f;
 	if (!readValue(args.value(QStringLiteral("value")), param.model, &value, &error)) { return error; }
 	const float previous = param.model->value<float>();
 	// The value it has is not an edit: no checkpoint, so no undo step and no record.
 	const bool changed = value != previous;
-	if (changed)
-	{
-		// The model is a JournallingObject: its checkpoint is the inverse of exactly this write (mixer.set_volume's
-		// mechanism).
-		param.model->addJournalCheckPoint();
-		param.model->setValue(value);
-	}
-	QJsonObject result = paramJson(param);
 	const QString trackId = trackIdOf(track);
+	if (changed) { writeAsOneStep(trackId, param, value); }
+	QJsonObject result = paramJson(param);
 	result.insert(QStringLiteral("track"), trackId);
 	result.insert(QStringLiteral("previous"), static_cast<double>(previous));
 	result.insert(QStringLiteral("changed"), changed);
@@ -205,7 +229,7 @@ ControlResult paramSet(const QJsonObject& args)
 	const QJsonObject before{{QStringLiteral("track"), trackId}, {QStringLiteral("param"), param.name},
 		{QStringLiteral("value"), static_cast<double>(previous)}};
 	result.insert(QStringLiteral("__transaction"), transactionPayload(before, QStringLiteral("track.param_set"), before, true,
-		QStringLiteral("ProjectJournal (the track model's own checkpoint, taken before the write)")));
+		QStringLiteral("ProjectJournal (the model's own checkpoint, or an action step that writes the previous value back)")));
 	return ControlResult::success(result);
 }
 
@@ -217,7 +241,12 @@ void registerTrackParamCommands(ControlRegistry& registry)
 		"(pattern.get_state lists those).");
 	const QString names = QStringLiteral("An instrument track has vol (volume, percent), pan (panning, -100..100), pitch "
 		"(cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample "
-		"track has vol and pan. They are the names the project file saves them under.");
+		"track has vol and pan. An instrument track also has its window's other pages, a prefix each: filter.enabled, type, "
+		"cutoff, q; env.vol.*, env.cut.* and env.res.* (predelay, attack, hold, decay, sustain, release, amount, "
+		"lfo.predelay, lfo.attack, lfo.speed, lfo.amount, lfo.wave, lfo.x100, lfo.env_amount); chord.enabled, type, range; "
+		"arp.enabled, type, range, repeats, cycle, skip, miss, time, gate, direction, mode; midi.in.enabled, channel (0 "
+		"any), velocity (-1 as played); midi.out.enabled, channel, velocity, note, program, bank_msb, bank_lsb (-1 off); "
+		"midi.base_velocity; tuning.enabled, scale, keymap, range_import.");
 
 	ControlCommand list;
 	list.id = QStringLiteral("track.param_list");
@@ -225,7 +254,8 @@ void registerTrackParamCommands(ControlRegistry& registry)
 	list.verb = QStringLiteral("param_list");
 	list.description = QStringLiteral("A track's own knobs - not its instrument's or its effects' (plugin.param_get) and "
 		"not its mixer channel's (mixer.get_state). ") + names + QStringLiteral(" Each row: `param`, `display_name`, "
-		"`type` (float, int, bool), `value`, `min`, `max`, `step`, `default` and `automated`. A track type with no "
+		"`type` (float, int, bool), `value`, `min`, `max`, `step`, `default`, `automated` and, for a selector, "
+		"`choices` (their names; `value` counts them from 0). A track type with no "
 		"knobs of its own answers an empty list. Read-only.") + which;
 	list.argsSchema = objectSchema({{QStringLiteral("track"), stringProperty()}}, {QStringLiteral("track")});
 	list.resultSchema = objectSchema({{QStringLiteral("track"), stringProperty()}, {QStringLiteral("type"), stringProperty()},
@@ -257,7 +287,7 @@ void registerTrackParamCommands(ControlRegistry& registry)
 	set.description = QStringLiteral("Set one of a track's own knobs. ") + names + QStringLiteral(" 'value' is a number "
 		"inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is "
 		"refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and "
-		"`changed`. One undo step (the model's journal checkpoint); none when the knob already has that value.") + which;
+		"`changed`. One undo step; none when the knob already has that value.") + which;
 	set.argsSchema = objectSchema({{QStringLiteral("track"), stringProperty()}, {QStringLiteral("param"), stringProperty()},
 		{QStringLiteral("value"), numberProperty()}},
 		{QStringLiteral("track"), QStringLiteral("param"), QStringLiteral("value")});

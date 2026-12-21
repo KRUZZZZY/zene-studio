@@ -36,6 +36,7 @@
 #include "Midi.h"
 #include "TimePos.h"
 #include "AutomatableModel.h"
+#include "NamedModel.h"
 
 namespace lmms
 {
@@ -202,6 +203,9 @@ public:
 	}
 
 	void invalidateCilent();
+
+	//! The MIDI page's settings by the control surface's names (track.param_*).
+	NamedModels namedModels();
 
 	gui::MidiPortMenu* m_readablePortsMenu;
 	gui::MidiPortMenu* m_writablePortsMenu;

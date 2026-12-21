@@ -6313,3 +6313,21 @@ src/core/Song.cpp	Rune engine gaps (2026-12-03): insertController puts a control
 src/core/CMakeLists.txt	Rune engine gaps (2026-12-03): adds core/ControlCommandsSongController.cpp.
 README.md	Rune engine gaps (2026-12-03): canary 964 ids / 80 groups (songcontroller.list, add, remove, param_set, connect, disconnect).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine gaps (2026-12-03): A16 histogram re-taken for the six songcontroller rows (973 in the reference configuration).
+include/EnvelopeAndLfoParameters.h	Rune engine lane 3 (2026-12-21): declares namedModels(), the envelope and LFO knobs by name for track.param_* (tests/control-rune-engine-lane3.py window-params).
+include/InstrumentFunctions.h	Rune engine lane 3 (2026-12-21): declares namedModels() of note stacking (chord.*) and the arpeggio (arp.*) for track.param_*.
+include/InstrumentSoundShaping.h	Rune engine lane 3 (2026-12-21): declares namedModels(): the filter and the three envelopes for track.param_*.
+include/InstrumentTrack.h	Rune engine lane 3 (2026-12-21): declares namedModels(), every page of the instrument window for track.param_*.
+include/Microtuner.h	Rune engine lane 3 (2026-12-21): declares namedModels(): tuning.* for track.param_*.
+include/MidiPort.h	Rune engine lane 3 (2026-12-21): declares namedModels(): midi.* for track.param_*.
+include/Song.h	Rune engine lane 3 (2026-12-21): declares moveController(from, to), the reorder behind songcontroller.move.
+src/core/CMakeLists.txt	Rune engine lane 3 (2026-12-21): adds core/ControlCommandsMeterScope.cpp and core/ControlCommandsBrowserFavorites.cpp.
+src/core/EnvelopeAndLfoParameters.cpp	Rune engine lane 3 (2026-12-21): namedModels(): predelay to amount and the lfo.* knobs; no audio path touched.
+src/core/InstrumentFunctions.cpp	Rune engine lane 3 (2026-12-21): namedModels() of note stacking and the arpeggio.
+src/core/InstrumentSoundShaping.cpp	Rune engine lane 3 (2026-12-21): namedModels(): filter.* and env.vol/cut/res.*.
+src/core/Microtuner.cpp	Rune engine lane 3 (2026-12-21): namedModels(): enabled, scale, keymap, range_import.
+src/core/Song.cpp	Rune engine lane 3 (2026-12-21): moveController: a controller to another place of the list the saved connections number.
+src/core/midi/MidiPort.cpp	Rune engine lane 3 (2026-12-21): namedModels(): the in and out switches, channels, fixed velocities, note, program, bank, base velocity.
+src/tracks/InstrumentTrack.cpp	Rune engine lane 3 (2026-12-21): namedModels(): the track knobs, then the pages of its window with their prefixes.
+README.md	Rune engine lane 3 (2026-12-21): canary 970 ids / 80 groups (songcontroller.rename, move; meter.scope; browser.favorites_list, add, remove).
+docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine lane 3 (2026-12-21): A16 histogram re-taken for the six new rows.
+tests/CMakeLists.txt	Rune engine lane 3 (2026-12-21): registers ControlRuneEngineLane3 (tests/control-rune-engine-lane3.py).

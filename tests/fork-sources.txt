@@ -4311,3 +4311,9 @@ src/core/ControlCommandsTrackParams.cpp
 # 2026-12-03 (Rune engine lane 2): songcontroller.* - the song's LFO and peak controllers (fork-NEW), and their test.
 src/core/ControlCommandsSongController.cpp
 tests/control-song-controllers.py
+# 2026-12-21 (Rune engine lane 3): the instrument window's models by name, for track.param_* (fork-NEW).
+include/NamedModel.h
+# 2026-12-21 (Rune engine lane 3): meter.scope and browser.favorites_* (fork-NEW), and the lane's test.
+src/core/ControlCommandsMeterScope.cpp
+src/core/ControlCommandsBrowserFavorites.cpp
+tests/control-rune-engine-lane3.py

@@ -323,6 +323,17 @@ static void saveEnvelopeAndLFOParameters(EnvelopeAndLfoParameters& p, const QStr
 	p.saveState(_doc, _this).setTagName(tagName);
 }
 
+NamedModels InstrumentSoundShaping::namedModels()
+{
+	NamedModels models{{QStringLiteral("filter.enabled"), &m_filterEnabledModel},
+		{QStringLiteral("filter.type"), &m_filterModel}, {QStringLiteral("filter.cutoff"), &m_filterCutModel},
+		{QStringLiteral("filter.q"), &m_filterResModel}};
+	appendNamedModels(&models, QStringLiteral("env.vol."), m_volumeParameters.namedModels());
+	appendNamedModels(&models, QStringLiteral("env.cut."), m_cutoffParameters.namedModels());
+	appendNamedModels(&models, QStringLiteral("env.res."), m_resonanceParameters.namedModels());
+	return models;
+}
+
 void InstrumentSoundShaping::saveSettings( QDomDocument & _doc, QDomElement & _this )
 {
 	m_filterModel.saveSettings( _doc, _this, "ftype" );

@@ -345,6 +345,8 @@ void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume
 
 void silenceMeters(MixerChannel& channel)
 {
+	channel.m_speechPeakLeft.set(0.f);  // the post-fader peak meter.speak and mixer.meters read
+	channel.m_speechPeakRight.set(0.f);
 	channel.m_rmsLeft.set(0.f);
 	channel.m_rmsRight.set(0.f);
 	channel.m_livePeakLeft.set(0.f);

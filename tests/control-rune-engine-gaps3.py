@@ -458,7 +458,7 @@ def check_track_params(session, recorder, instance):
     listed = session.call("track.param_list", {"track": keys})
     names = [row.get("param") for row in res(listed).get("params", [])]
     recorder.check("track-params: track.param_list lists an instrument track's knobs",
-                   names == ["vol", "pan", "pitch", "pitchrange", "basenote", "firstkey", "lastkey", "usemasterpitch"],
+                   names[:8] == ["vol", "pan", "pitch", "pitchrange", "basenote", "firstkey", "lastkey", "usemasterpitch"],
                    "%r" % (listed if not names else names,))
     vol = knobs(session, keys).get("vol", {})
     recorder.check("track-params: a row carries the value, range, step, default and type",

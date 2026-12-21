@@ -1161,8 +1161,10 @@ after merging `050/m0-train-26`, 2026-11-12): `record.midi_capture_commit` adds 
 
 **Rune engine gaps, song controllers** (2026-12-03): `songcontroller.add`, `remove`, `param_set`, `connect` and `disconnect` add five `true_inverse` rows (each an action step that finds the controller by its place in the song's list and the parameter by the arguments that named it) and `songcontroller.list` one `not_mutating` row - `rows=973 true_inverse=480 snapshot=42 irreversible=24 not_mutating=427` in the block's reference configuration.
 
+**Rune engine lane 3** (2026-12-21): `songcontroller.rename` and `songcontroller.move` add two `true_inverse` rows (each an action step that finds the controller by its place in the song's list) and `meter.scope`, `browser.favorites_list`, `favorites_add` and `favorites_remove` four `not_mutating` rows (a read, and the user's own favourites, which no project holds) - `rows=979 true_inverse=482 snapshot=42 irreversible=24 not_mutating=431` in the block's reference configuration.
+
 <!-- A16-HISTOGRAM-BEGIN
-     measured: rows=973 true_inverse=480 snapshot=42 irreversible=24 not_mutating=427
+     measured: rows=979 true_inverse=482 snapshot=42 irreversible=24 not_mutating=431
      configuration: telemetry.status wasm.load session.get_state stem.get_state app.update_check_get
      option telemetry.status rows=2 not_mutating=2
      option wasm.load rows=9 true_inverse=1 snapshot=3 not_mutating=5

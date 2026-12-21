@@ -281,7 +281,8 @@ void registerBrowserCommands(ControlRegistry& registry)
 			"The walk is bounded by scan_limit entries and the probe by probe_limit files, "
 			"and a result that hit either bound says truncated: true. 'text' is one substring, or an "
 			"expression: words ANDed, OR (or |) between groups, -word to exclude, \"a phrase\", and the "
-			"fields name: path: tag: kind: ext: (e.g. kind:audio tag:drums -loop OR \"bass drum\"). Read-only.");
+			"fields name: path: tag: kind: ext: (e.g. kind:audio tag:drums -loop OR \"bass drum\"). 'hidden' "
+			"walks hidden files and folders too (left out by default). Read-only.");
 		cmd.argsSchema = objectSchema({
 			{QStringLiteral("text"), stringProperty()},
 			{QStringLiteral("tags"), browserStringListProperty()},
@@ -293,6 +294,7 @@ void registerBrowserCommands(ControlRegistry& registry)
 			{QStringLiteral("key"), stringProperty()},
 			{QStringLiteral("path"), stringProperty()},
 			{QStringLiteral("probe"), booleanProperty()},
+			{QStringLiteral("hidden"), booleanProperty()},
 			{QStringLiteral("limit"), integerProperty(1, 500)},
 			{QStringLiteral("offset"), integerProperty(0, 2147483647)},
 		});

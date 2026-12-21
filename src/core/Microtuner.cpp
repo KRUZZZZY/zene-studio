@@ -167,6 +167,14 @@ void Microtuner::updateKeymapList(int index)
 }
 
 
+NamedModels Microtuner::namedModels()
+{
+	return {{QStringLiteral("enabled"), &m_enabledModel},
+		{QStringLiteral("scale"), &m_scaleModel},
+		{QStringLiteral("keymap"), &m_keymapModel},
+		{QStringLiteral("range_import"), &m_keyRangeImportModel}};
+}
+
 void Microtuner::saveSettings(QDomDocument &document, QDomElement &element)
 {
 	m_enabledModel.saveSettings(document, element, "enabled");

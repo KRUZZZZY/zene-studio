@@ -606,6 +606,9 @@ set(LMMS_SRCS
 	core/ControlCommandsTrackParams.cpp
 	# Rune engine gaps (2026-12-03): the song's LFO and peak controllers (the Controller Rack).
 	core/ControlCommandsSongController.cpp
+	# Rune engine lane 3 (2026-12-21): the phase scope read and the file browser's favourites.
+	core/ControlCommandsBrowserFavorites.cpp
+	core/ControlCommandsMeterScope.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
 	# record.* group (the journalling verbs and the recovery verbs).
 	core/ControlCommandsRecording.cpp

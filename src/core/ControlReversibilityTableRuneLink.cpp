@@ -108,6 +108,26 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"all there is to put back",
 		"action checkpoint (control::addUndoStep: undo makes the controller again from its saved form at the place it "
 		"had, Song::insertController; redo removes it)", ""),
+	R("songcontroller.rename", RC::TrueInverse, true,
+		"the write changes one controller's name",
+		"action checkpoint (control::addUndoStep: undo gives the controller at that place its previous name; the recorded "
+		"inverse is songcontroller.rename)", ""),
+	R("songcontroller.move", RC::TrueInverse, true,
+		"the write changes the order of the song's list and nothing a controller holds or drives",
+		"action checkpoint (control::addUndoStep: undo moves the controller back to the place it had, Song::moveController; "
+		"the recorded inverse is songcontroller.move)", ""),
+	R("meter.scope", RC::NotMutating, false,
+		"a read of one channel's newest stereo frames: it chooses which channel the phase tap keeps, which is no project state",
+		"no write", ""),
+	R("browser.favorites_list", RC::NotMutating, false,
+		"a read of the file browser's favourites: it writes nothing",
+		"no write: browser.favorites_add and favorites_remove are the writers", ""),
+	R("browser.favorites_add", RC::NotMutating, false,
+		"it adds a path to the user's favourites in the config file, which the project does not hold",
+		"no write to the project; browser.favorites_remove takes it out again", ""),
+	R("browser.favorites_remove", RC::NotMutating, false,
+		"it takes a path out of the user's favourites in the config file, which the project does not hold",
+		"no write to the project; browser.favorites_add puts it back", ""),
 	R("songcontroller.param_set", RC::TrueInverse, true,
 		"the write changes one knob of one LFO controller",
 		"action checkpoint (control::addUndoStep: undo writes the previous value to the knob of the controller at that "

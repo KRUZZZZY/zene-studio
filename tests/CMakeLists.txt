@@ -9166,6 +9166,18 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 900
 	)
+	# Rune engine lane 3 (2026-12-21): the instrument window's pages, a Pattern Editor track's devices, controller names
+	# and order, track payloads, favourites, the post-fader peak and the phase scope read, through the socket. Dummy
+	# loopback, no sound. Also run in serve mode by tests/serve-mode-suite.py.
+	add_test(NAME ControlRuneEngineLane3
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-engine-lane3.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlRuneEngineLane3 PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 900
+	)
 	# Rune engine gaps (2026-12-03): songcontroller.* - the song's LFO and peak controllers (the Controller Rack) are
 	# listed, added, removed, written and connected through the socket, each write one undo step, kept by a save.
 	# Dummy loopback, no sound.

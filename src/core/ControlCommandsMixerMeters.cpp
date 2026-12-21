@@ -88,6 +88,8 @@ ControlResult sendMeters(const QJsonObject& args)
 QJsonObject meterFrameOf(const MixerChannel* c)
 {
 	return {{QStringLiteral("channel"), channelIdOf(c)},
+		{QStringLiteral("peak_left"), static_cast<double>(c->m_speechPeakLeft.get())},
+		{QStringLiteral("peak_right"), static_cast<double>(c->m_speechPeakRight.get())},
 		{QStringLiteral("rms_left"), static_cast<double>(c->m_rmsLeft.get())},
 		{QStringLiteral("rms_right"), static_cast<double>(c->m_rmsRight.get())},
 		{QStringLiteral("pre_peak_left"), static_cast<double>(c->m_prePeakLeft.get())},
@@ -228,7 +230,7 @@ void registerMixerMeterCommands(ControlRegistry& registry)
 		"send). A switched-off send or a muted sender reads silence. 'channel' limits it to that channel's sends. Read only."),
 		{{QStringLiteral("channel"), stringProperty()}}, {}, false, sendMeters);
 	defineCommand(registry, QStringLiteral("mixer.meters"), QStringLiteral("Every mixer channel's live meters and the play head in "
-		"one read, for a front end's frame: per channel the RMS after the fader (this period), the held pre-fader peak, the "
+		"one read, for a front end's frame: per channel the peak and the RMS after the fader (this period), the held pre-fader peak, the "
 		"latched clip light and the deepest gain reduction (dB), in mixer order (the master first); 'transport' is "
 		"transport.get_state's position with its sub-tick 'position'. The per-strip settings and the VU and loudness "
 		"readings stay in mixer.strip_get. Read only."),

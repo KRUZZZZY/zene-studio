@@ -291,3 +291,38 @@ against the interface build and `zene --engine`.
   step the Qt interface recorded on a controller's knob does not survive an undo of that controller's `add`
   followed by a redo (the redo makes a new object). Test: `tests/control-song-controllers.py` (ctest
   `ControlSongControllers`).
+
+## 10. Fourth list (2026-12-21, engine lane 3)
+
+The design decisions are D1 to D23 of `plans/RUNE-ENGINE-DESIGN-DECISIONS-2026-12-03.md` (program workspace). Each
+bullet has a check in `tests/control-rune-engine-lane3.py` (ctest `ControlRuneEngineLane3`; red before, green after).
+
+- **The instrument window's other pages are the track's knobs** (D10): `track.param_*` reach `filter.*`,
+  `env.vol.*` / `env.cut.*` / `env.res.*` (with `lfo.*` inside each), `chord.*`, `arp.*`, `midi.*` and `tuning.*`.
+  The first eight names are unchanged and still come first; a selector's row carries `choices`. Each owner names its
+  models itself (`namedModels()`, `include/NamedModel.h`), so there is one list and no second table to keep. A MIDI
+  port's receive and send switches keep no journal checkpoint, so their write is an action step that finds the track
+  and the knob again. Test: `window-params`.
+- **A Pattern Editor track's clips and devices** (D11): `clip.list {track}` and every `plugin.*` / `dsp.*` command
+  that takes a track resolve the ids `pattern.get_state` lists. `clip.list` without a track is still the
+  arrangement's list. Test: `pattern-devices`.
+- **`songcontroller.rename` and `songcontroller.move`** (D12): one undo step each, none when nothing changes. A
+  connection is by object while the song is open and by place in the file, so it survives a move and a save.
+  Test: `controller-order`.
+- **Tracks as text** (D4): `project.copy_tracks` answers a `payload` that `project.paste_tracks {payload}` takes, so
+  a front end without a clipboard, or a second instance, can paste. The payload is at most 1,000,000 characters (the
+  control server's request line is capped at 1 MiB); `clipboard` in the reply says whether the clipboard has it too.
+  Test: `track-payload`.
+- **`mixer.meters` carries the post-fader peak** (`peak_left`, `peak_right`) beside the RMS, and **`meter.scope`**
+  answers one channel's newest stereo frames and their correlation (D5). There is one tap in the engine, so one
+  channel is watched at a time: asking for another moves it, asking without a channel lets go, and it is refused
+  while the interface's own phase window holds the tap. Test: `scope-and-peak`.
+- **`browser.favorites_list` / `_add` / `_remove`** and **`browser.query {hidden}`** (D13), on the same list the
+  interface's file browser keeps. Test: `favorites`.
+- **Two reads that wrote** (D22): `track.set_routing` to the mode a folder has records nothing (it blocked the next
+  `control.undo` as `irreversible`), and `view.announcements` without `level` reports it. Tests:
+  `routing-unchanged`, `announcements-read`.
+
+**Already there, no work:** a parallel chain's devices answer to their own `fx-<n>` ids with the channel as target
+(ids are unique across the rack), so section 9's "not done" about a `chain` argument is closed (D15);
+`note.list` has `slide` and `lyric` (D14).

@@ -409,6 +409,24 @@ void EnvelopeAndLfoParameters::fillLevel( float * _buf, f_cnt_t _frame,
 
 
 
+NamedModels EnvelopeAndLfoParameters::namedModels()
+{
+	return {{QStringLiteral("predelay"), &m_predelayModel},
+		{QStringLiteral("attack"), &m_attackModel},
+		{QStringLiteral("hold"), &m_holdModel},
+		{QStringLiteral("decay"), &m_decayModel},
+		{QStringLiteral("sustain"), &m_sustainModel},
+		{QStringLiteral("release"), &m_releaseModel},
+		{QStringLiteral("amount"), &m_amountModel},
+		{QStringLiteral("lfo.predelay"), &m_lfoPredelayModel},
+		{QStringLiteral("lfo.attack"), &m_lfoAttackModel},
+		{QStringLiteral("lfo.speed"), &m_lfoSpeedModel},
+		{QStringLiteral("lfo.amount"), &m_lfoAmountModel},
+		{QStringLiteral("lfo.wave"), &m_lfoWaveModel},
+		{QStringLiteral("lfo.x100"), &m_x100Model},
+		{QStringLiteral("lfo.env_amount"), &m_controlEnvAmountModel}};
+}
+
 void EnvelopeAndLfoParameters::saveSettings( QDomDocument & _doc,
 							QDomElement & _parent )
 {

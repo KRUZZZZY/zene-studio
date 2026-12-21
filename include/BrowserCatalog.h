@@ -222,6 +222,8 @@ struct LMMS_EXPORT BrowserQuery
 	//! Read audio metadata for the candidates whose name/tags did not match, so
 	//! the query can match what the file SAYS it is.
 	bool probe = false;
+	//! Hidden files and folders too (names that begin with a dot): the Qt file browser's "Hidden content" filter.
+	bool hidden = false;
 	int limit = 25;
 	int offset = 0;
 };

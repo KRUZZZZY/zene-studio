@@ -329,6 +329,10 @@ public:
 		return &m_microtuner;
 	}
 
+	//! Every knob of the track's window - its own, then a page per prefix (env.*, filter.*, chord.*, arp.*, midi.*,
+	//! tuning.*) - by the control surface's names (track.param_*).
+	NamedModels namedModels();
+
 	bool isArpeggioEnabled() const
 	{
 		return m_arpeggio.m_arpEnabledModel.value();

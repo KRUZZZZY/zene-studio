@@ -236,19 +236,10 @@ ControlResult setRouting(const QJsonObject& args)
 	const bool previous = folder->isRouting();
 	if (previous == routing)
 	{
-		// A no-op still records an honest transaction: an undo of a call that
-		// changed nothing must change nothing, so the recorded inverse is the
-		// state the folder is already in rather than nothing at all.
+		// The mode it has is not an edit: no record and no step. (A record with an inverse and no journal step made the
+		// next control.undo answer `irreversible`, as project.notes_set did: RUNE-ENGINE-GAPS.md.)
 		QJsonObject unchanged = folderState(folder);
-		unchanged.insert(QStringLiteral("__transaction"),
-			control::transactionPayload(
-				QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)},
-					{QStringLiteral("routing"), previous}},
-				QStringLiteral("track.set_routing"),
-				QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)},
-					{QStringLiteral("routing"), previous}},
-				true, QStringLiteral("nothing changed: the folder was already in the requested "
-					"mode, so the recorded inverse is the state it is already in")));
+		unchanged.insert(QStringLiteral("previous_routing"), previous);
 		return ControlResult::success(unchanged);
 	}
 
@@ -379,7 +370,7 @@ void registerTrackSetRouting(ControlRegistry& registry)
 		"the organisational mode and the default - where each child keeps its own mixer channel, "
 		"and true is ROUTING, where the folder takes a mixer channel of its own and every child's "
 		"output is summed through it. Refused, typed, when the track is not a folder or when a "
-		"routing folder has no children to sum.");
+		"routing folder has no children to sum. The mode it already has is no undo step.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("routing"), control::booleanProperty()},

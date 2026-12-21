@@ -24,8 +24,8 @@
 
 // The song's controllers - the LFO and peak controllers of the Controller Rack, which any knob can be connected
 // to - had no command: nothing in the surface called Song::addController or read Song::controllers(), and
-// modulator.* is the fork's own modulator model, not these (Rune W7). The six commands here list them, add and
-// remove an LFO, write an LFO's knobs and connect or disconnect a parameter.
+// modulator.* is the fork's own modulator model, not these (Rune W7). The commands here list them, add,
+// remove, rename and reorder them, write an LFO's knobs and connect or disconnect a parameter.
 //
 // Every write is ONE action step that addresses the controller by its place in the list and the parameter by the
 // arguments that named it, never by pointer: an undo of `add` deletes the controller and a redo makes a new object,
@@ -238,6 +238,78 @@ ControlResult removeController(const QJsonObject& args)
 		QJsonObject{{QStringLiteral("type"), QStringLiteral("lfo")}, {QStringLiteral("name"), before.value(QStringLiteral("name"))}}, true,
 		QStringLiteral("action checkpoint: the recorded undo step makes the controller again from its saved form, at "
 			"the place it had")));
+	return ControlResult::success(result);
+}
+
+// ---------------------------------------------------------------------------
+// rename / move
+// ---------------------------------------------------------------------------
+
+void renameAt(int index, const QString& name)
+{
+	if (Controller* controller = controllerAt(index)) { controller->setName(name); emit controller->dataChanged(); }
+}
+
+ControlResult renameController(const QJsonObject& args)
+{
+	ControlResult error;
+	int index = -1;
+	Controller* controller = resolveController(args, &index, &error);
+	if (controller == nullptr) { return error; }
+	const QString name = args.value(QStringLiteral("name")).toString();
+	if (name.trimmed().isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'name' must not be empty"));
+	}
+	const QString previous = controller->name();
+	const bool changed = name != previous;
+	if (changed)
+	{
+		renameAt(index, name);
+		addUndoStep([index, previous]() { renameAt(index, previous); }, [index, name]() { renameAt(index, name); });
+		Engine::getSong()->setModified();
+	}
+	QJsonObject result = controllerJson(index, controller);
+	result.insert(QStringLiteral("previous"), previous);
+	result.insert(QStringLiteral("changed"), changed);
+	if (!changed) { return ControlResult::success(result); }
+	const QJsonObject before{{QStringLiteral("index"), index}, {QStringLiteral("name"), previous}};
+	result.insert(QStringLiteral("__transaction"), transactionPayload(before, QStringLiteral("songcontroller.rename"), before,
+		true, QStringLiteral("action checkpoint: the recorded undo step gives the previous name back")));
+	return ControlResult::success(result);
+}
+
+void moveStep(int from, int to)
+{
+	Engine::getSong()->moveController(static_cast<std::size_t>(from), static_cast<std::size_t>(to));
+}
+
+ControlResult moveController(const QJsonObject& args)
+{
+	ControlResult error;
+	int from = -1;
+	Controller* controller = resolveController(args, &from, &error);
+	if (controller == nullptr) { return error; }
+	const int to = args.value(QStringLiteral("to")).toInt(-1);
+	const int count = static_cast<int>(Engine::getSong()->controllers().size());
+	if (to < 0 || to >= count)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'to' is a place in the list, 0..%1").arg(count - 1));
+	}
+	const bool changed = from != to;
+	if (changed)
+	{
+		moveStep(from, to);
+		addUndoStep([from, to]() { moveStep(to, from); }, [from, to]() { moveStep(from, to); });
+	}
+	QJsonObject result = controllerJson(to, controller);
+	result.insert(QStringLiteral("previous"), from);
+	result.insert(QStringLiteral("changed"), changed);
+	if (!changed) { return ControlResult::success(result); }
+	const QJsonObject inverse{{QStringLiteral("index"), to}, {QStringLiteral("to"), from}};
+	result.insert(QStringLiteral("__transaction"), transactionPayload(inverse, QStringLiteral("songcontroller.move"), inverse,
+		true, QStringLiteral("action checkpoint: the recorded undo step moves the controller back to its place")));
 	return ControlResult::success(result);
 }
 
@@ -492,6 +564,15 @@ void registerSongControllerCommands(ControlRegistry& registry)
 		"back) and for a controller that is not an lfo (a peak controller goes with its effect). The controllers after "
 		"it move down one place. One undo step, which makes the controller again from its saved form at the same "
 		"place."), objectSchema({{QStringLiteral("index"), index}}, {QStringLiteral("index")}), removeController);
+	add(registry, "rename", true, QStringLiteral("Give the controller at 'index' the name 'name' (any type of controller). "
+		"The reply is its row with `previous` and `changed`. One undo step; none when it already has that name."),
+		objectSchema({{QStringLiteral("index"), index}, {QStringLiteral("name"), stringProperty()}},
+			{QStringLiteral("index"), QStringLiteral("name")}), renameController);
+	add(registry, "move", true, QStringLiteral("Move the controller at 'index' to place 'to' of the list; the ones between "
+		"close up, and what each one drives stays as it is. The reply is its row at its new `index`, with `previous` (the "
+		"place it had) and `changed`. One undo step; none when it is already there."),
+		objectSchema({{QStringLiteral("index"), index}, {QStringLiteral("to"), index}},
+			{QStringLiteral("index"), QStringLiteral("to")}), moveController);
 	add(registry, "param_set", true, QStringLiteral("Set one knob of the LFO controller at 'index'.") + knobs
 		+ QStringLiteral(" 'value' is a number inside the knob's range (a whole number for wave and multiplier); "
 		"anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back with "

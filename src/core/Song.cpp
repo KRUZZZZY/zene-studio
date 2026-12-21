@@ -3225,6 +3225,18 @@ void Song::insertController(Controller* controller, std::size_t index)
 
 
 
+void Song::moveController(std::size_t from, std::size_t to)
+{
+	if (from >= m_controllers.size() || to >= m_controllers.size() || from == to) { return; }
+	const auto at = [this](std::size_t place) { return m_controllers.begin() + static_cast<std::ptrdiff_t>(place); };
+	if (from < to) { std::rotate(at(from), at(from) + 1, at(to) + 1); }
+	else { std::rotate(at(to), at(from), at(from) + 1); }
+	setModified();
+}
+
+
+
+
 void Song::removeController( Controller * controller )
 {
 	auto it = std::find(m_controllers.begin(), m_controllers.end(), controller);

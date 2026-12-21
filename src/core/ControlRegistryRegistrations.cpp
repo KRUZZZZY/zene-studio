@@ -220,6 +220,8 @@ void registerControlCommands(ControlRegistry& registry)
 	registerPatternCommands(registry);  // Rune engine gaps: pattern.get_state, pattern.track_add, pattern.track_remove
 	registerTrackParamCommands(registry);  // Rune engine gaps: track.param_list, track.param_get, track.param_set
 	registerSongControllerCommands(registry);  // Rune engine gaps: songcontroller.* (the Controller Rack's controllers)
+	registerMeterScopeCommand(registry);  // Rune engine lane 3: meter.scope
+	registerBrowserFavoriteCommands(registry);  // Rune engine lane 3: browser.favorites_*
 	// The destructive waveform editor's first slice (board card #706): the
 	// sample.* group over SampleClip's non-destructive model - the generator,
 	// then the four bakers - each its own translation unit. No compile-time

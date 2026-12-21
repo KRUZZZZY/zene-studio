@@ -34,6 +34,7 @@
 #include "JournallingObject.h"
 #include "AutomatableModel.h"
 #include "SampleBuffer.h"
+#include "NamedModel.h"
 #include "TempoSyncKnobModel.h"
 #include "LmmsTypes.h"
 
@@ -183,6 +184,9 @@ public:
 	const BoolModel& getX100Model() const { return m_x100Model; }
 	const IntModel& getLfoWaveModel() const { return m_lfoWaveModel; }
 	std::shared_ptr<const SampleBuffer> getLfoUserWave() const;
+
+	//! Every knob of the envelope and its LFO by the control surface's name (track.param_*).
+	NamedModels namedModels();
 
 	/*! Replace the user-defined LFO wave and publish it. The wave travels with
 	 *  the published parameter snapshot, so a replacement takes effect at once

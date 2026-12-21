@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-03T01:48:17Z",
+  "captured_at": "2026-12-21T23:08:11Z",
   "commands": [
     {
       "args_schema": {
@@ -2450,6 +2450,66 @@
     {
       "args_schema": {
         "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "description": "Add the file or folder 'path' (absolute, and there) to the file browser's favourites. `changed` is false for one already listed. `favorites` lists every one: `path`, `name`, `folder` and `exists` (false for one that has been moved or deleted). They are the user's, kept in the config file and shared with the Qt file browser; not part of a project and no undo step.",
+      "group": "browser",
+      "id": "browser.favorites_add",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "The file browser's favourite files and folders, in the order they were added. `favorites` lists every one: `path`, `name`, `folder` and `exists` (false for one that has been moved or deleted). They are the user's, kept in the config file and shared with the Qt file browser; not part of a project and no undo step. Read only.",
+      "group": "browser",
+      "id": "browser.favorites_list",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "description": "Take 'path' out of the file browser's favourites; not_found for one that is not listed. `favorites` lists every one: `path`, `name`, `folder` and `exists` (false for one that has been moved or deleted). They are the user's, kept in the config file and shared with the Qt file browser; not part of a project and no undo step.",
+      "group": "browser",
+      "id": "browser.favorites_remove",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
         "properties": {},
         "required": [],
         "type": "object"
@@ -2762,6 +2822,9 @@
           "category": {
             "type": "string"
           },
+          "hidden": {
+            "type": "boolean"
+          },
           "key": {
             "type": "string"
           },
@@ -2806,7 +2869,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Find files in the browser by name, by tag, or - with 'probe' - by what the audio file itself says it is (sample rate, channels, length, and the embedded title/artist/album/comment/genre tags). Every 'tags' entry must be present (AND). 'category' narrows to the files carrying that one category (browser.category.set assigns it; empty matches every category). 'tempo_min' and 'tempo_max' narrow to the audio files whose MEASURED tempo is in that range (BPM, 0 = open) and 'key' to the measured pitch class (C, C#, Db ... B, 0..11, or 'any') - the same measurement browser.index_query filters on, so both answer the same files; a file whose tempo or key is unknown matches neither. Sorted by path, so paging with offset is stable. The walk is bounded by scan_limit entries and the probe by probe_limit files, and a result that hit either bound says truncated: true. 'text' is one substring, or an expression: words ANDed, OR (or |) between groups, -word to exclude, \"a phrase\", and the fields name: path: tag: kind: ext: (e.g. kind:audio tag:drums -loop OR \"bass drum\"). Read-only.",
+      "description": "Find files in the browser by name, by tag, or - with 'probe' - by what the audio file itself says it is (sample rate, channels, length, and the embedded title/artist/album/comment/genre tags). Every 'tags' entry must be present (AND). 'category' narrows to the files carrying that one category (browser.category.set assigns it; empty matches every category). 'tempo_min' and 'tempo_max' narrow to the audio files whose MEASURED tempo is in that range (BPM, 0 = open) and 'key' to the measured pitch class (C, C#, Db ... B, 0..11, or 'any') - the same measurement browser.index_query filters on, so both answer the same files; a file whose tempo or key is unknown matches neither. Sorted by path, so paging with offset is stable. The walk is bounded by scan_limit entries and the probe by probe_limit files, and a result that hit either bound says truncated: true. 'text' is one substring, or an expression: words ANDed, OR (or |) between groups, -word to exclude, \"a phrase\", and the fields name: path: tag: kind: ext: (e.g. kind:audio tag:drums -loop OR \"bass drum\"). 'hidden' walks hidden files and folders too (left out by default). Read-only.",
       "group": "browser",
       "id": "browser.query",
       "mutating": false,
@@ -6363,7 +6426,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The arrangement's clips: id, name, track, start, length and kind - every one, a 'track''s, or those whose name holds 'name' (any case), at most 'limit' (500).",
+      "description": "The arrangement's clips: id, name, track, start, length and kind - every one, a 'track''s, or those whose name holds 'name' (any case), at most 'limit' (500). Naming a Pattern Editor track (pattern.get_state lists them) answers its clips, one a pattern; the arrangement's list leaves those out.",
       "group": "clip",
       "id": "clip.list",
       "mutating": false,
@@ -15316,6 +15379,36 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "points": {
+            "maximum": 512,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "stride": {
+            "maximum": 2048,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "One mixer channel's stereo picture, for a phase scope (goniometer): `points`, its newest frames as [left, right] pairs, oldest first - 'points' of them (2..512, 256 by default), every 'stride'-th frame (1 by default; points times stride at most 4096) - and `correlation` (+1 in phase, 0 unrelated, -1 out of phase; 1 for silence). The block is the one the strip's correlation is measured from, before the fader. The engine keeps one channel at a time: naming another starts over, so the first read of a channel answers `count` 0 until enough frames have come in; `written` counts them and stands still while the channel is muted or idle. Without 'channel' it stops keeping one. Refused while the Qt stereo phase window is open. Read only.",
+      "group": "meter",
+      "id": "meter.scope",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
           "enabled": {
             "type": "boolean"
           },
@@ -16702,7 +16795,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Every mixer channel's live meters and the play head in one read, for a front end's frame: per channel the RMS after the fader (this period), the held pre-fader peak, the latched clip light and the deepest gain reduction (dB), in mixer order (the master first); 'transport' is transport.get_state's position with its sub-tick 'position'. The per-strip settings and the VU and loudness readings stay in mixer.strip_get. Read only.",
+      "description": "Every mixer channel's live meters and the play head in one read, for a front end's frame: per channel the peak and the RMS after the fader (this period), the held pre-fader peak, the latched clip light and the deepest gain reduction (dB), in mixer order (the master first); 'transport' is transport.get_state's position with its sub-tick 'position'. The per-strip settings and the VU and loudness readings stay in mixer.strip_get. Read only.",
       "group": "mixer",
       "id": "mixer.meters",
       "mutating": false,
@@ -25254,7 +25347,7 @@
         ],
         "type": "object"
       },
-      "description": "Copy 'tracks' (trk-<n> ids) - device, effects, clips and automation - to the system clipboard, for project.paste_tracks in another open project (another instance) or in this one. Writes the clipboard, not the project.",
+      "description": "Copy 'tracks' (trk-<n> ids) - device, effects, clips and automation - to the system clipboard, for project.paste_tracks in another open project (another instance) or in this one, and as `payload`, one line of text project.paste_tracks takes instead of the clipboard - the only way on an instance without a clipboard (`clipboard` false). A payload over 1000000 characters is left out. Does not change the project.",
       "group": "project",
       "id": "project.copy_tracks",
       "mutating": false,
@@ -26066,11 +26159,15 @@
     {
       "args_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "payload": {
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
-      "description": "Paste the tracks project.copy_tracks put on the clipboard into this project, each keeping its mixer channel: the channel of the same name in this project, or a new one made with the source channel's name, colour, volume, pan and hardware routing (direct out, cue sends, insert send and return); 'created_channels' lists the new ones. A track on the master stays on it. Tracks get ids of their own. One undo step removes the tracks and the channels made for them.",
+      "description": "Paste the tracks of 'payload' (as project.copy_tracks answered it) or, without it, the tracks project.copy_tracks put on the clipboard, into this project, each keeping its mixer channel: the channel of the same name in this project, or a new one made with the source channel's name, colour, volume, pan and hardware routing (direct out, cue sends, insert send and return); 'created_channels' lists the new ones. A track on the master stays on it. Tracks get ids of their own. One undo step removes the tracks and the channels made for them.",
       "group": "project",
       "id": "project.paste_tracks",
       "mutating": true,
@@ -35196,6 +35293,32 @@
           "index": {
             "type": "integer"
           },
+          "to": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "to"
+        ],
+        "type": "object"
+      },
+      "description": "Move the controller at 'index' to place 'to' of the list; the ones between close up, and what each one drives stays as it is. The reply is its row at its new `index`, with `previous` (the place it had) and `changed`. One undo step; none when it is already there.",
+      "group": "songcontroller",
+      "id": "songcontroller.move",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
           "param": {
             "type": "string"
           },
@@ -35235,6 +35358,32 @@
       "description": "Remove the LFO controller at 'index'. Refused, with nothing removed, while a parameter is connected to it (disconnect each first: a removal would drop the connections with no way back) and for a controller that is not an lfo (a peak controller goes with its effect). The controllers after it move down one place. One undo step, which makes the controller again from its saved form at the same place.",
       "group": "songcontroller",
       "id": "songcontroller.remove",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name"
+        ],
+        "type": "object"
+      },
+      "description": "Give the controller at 'index' the name 'name' (any type of controller). The reply is its row with `previous` and `changed`. One undo step; none when it already has that name.",
+      "group": "songcontroller",
+      "id": "songcontroller.rename",
       "mutating": true,
       "requires": [],
       "result_schema": {
@@ -37244,6 +37393,9 @@
           "automated": {
             "type": "boolean"
           },
+          "choices": {
+            "type": "array"
+          },
           "default": {
             "type": "number"
           },
@@ -37294,7 +37446,7 @@
         ],
         "type": "object"
       },
-      "description": "A track's own knobs - not its instrument's or its effects' (plugin.param_get) and not its mixer channel's (mixer.get_state). An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. They are the names the project file saves them under. Each row: `param`, `display_name`, `type` (float, int, bool), `value`, `min`, `max`, `step`, `default` and `automated`. A track type with no knobs of its own answers an empty list. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+      "description": "A track's own knobs - not its instrument's or its effects' (plugin.param_get) and not its mixer channel's (mixer.get_state). An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. An instrument track also has its window's other pages, a prefix each: filter.enabled, type, cutoff, q; env.vol.*, env.cut.* and env.res.* (predelay, attack, hold, decay, sustain, release, amount, lfo.predelay, lfo.attack, lfo.speed, lfo.amount, lfo.wave, lfo.x100, lfo.env_amount); chord.enabled, type, range; arp.enabled, type, range, repeats, cycle, skip, miss, time, gate, direction, mode; midi.in.enabled, channel (0 any), velocity (-1 as played); midi.out.enabled, channel, velocity, note, program, bank_msb, bank_lsb (-1 off); midi.base_velocity; tuning.enabled, scale, keymap, range_import. Each row: `param`, `display_name`, `type` (float, int, bool), `value`, `min`, `max`, `step`, `default`, `automated` and, for a selector, `choices` (their names; `value` counts them from 0). A track type with no knobs of its own answers an empty list. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
       "group": "track",
       "id": "track.param_list",
       "mutating": false,
@@ -37340,7 +37492,7 @@
         ],
         "type": "object"
       },
-      "description": "Set one of a track's own knobs. An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. They are the names the project file saves them under. 'value' is a number inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and `changed`. One undo step (the model's journal checkpoint); none when the knob already has that value. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+      "description": "Set one of a track's own knobs. An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. An instrument track also has its window's other pages, a prefix each: filter.enabled, type, cutoff, q; env.vol.*, env.cut.* and env.res.* (predelay, attack, hold, decay, sustain, release, amount, lfo.predelay, lfo.attack, lfo.speed, lfo.amount, lfo.wave, lfo.x100, lfo.env_amount); chord.enabled, type, range; arp.enabled, type, range, repeats, cycle, skip, miss, time, gate, direction, mode; midi.in.enabled, channel (0 any), velocity (-1 as played); midi.out.enabled, channel, velocity, note, program, bank_msb, bank_lsb (-1 off); midi.base_velocity; tuning.enabled, scale, keymap, range_import. 'value' is a number inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and `changed`. One undo step; none when the knob already has that value. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
       "group": "track",
       "id": "track.param_set",
       "mutating": true,
@@ -37353,6 +37505,9 @@
           },
           "changed": {
             "type": "boolean"
+          },
+          "choices": {
+            "type": "array"
           },
           "default": {
             "type": "number"
@@ -38174,7 +38329,7 @@
         ],
         "type": "object"
       },
-      "description": "Switch a folder between its two modes: false is GROUP - the organisational mode and the default - where each child keeps its own mixer channel, and true is ROUTING, where the folder takes a mixer channel of its own and every child's output is summed through it. Refused, typed, when the track is not a folder or when a routing folder has no children to sum.",
+      "description": "Switch a folder between its two modes: false is GROUP - the organisational mode and the default - where each child keeps its own mixer channel, and true is ROUTING, where the folder takes a mixer channel of its own and every child's output is summed through it. Refused, typed, when the track is not a folder or when a routing folder has no children to sum. The mode it already has is no undo step.",
       "group": "track",
       "id": "track.set_routing",
       "mutating": true,
@@ -41148,12 +41303,10 @@
             "type": "string"
           }
         },
-        "required": [
-          "level"
-        ],
+        "required": [],
         "type": "object"
       },
-      "description": "What a screen reader is told without asking: 'level' all (errors, refused edits, recording starting and stopping, a project saved or opened, a finished job - the default), errors (errors and refusals only) or off. The same message is never spoken twice within a second, and values are spoken only for the focused control, never for meters or automation. A preference in the config file (ui/announcements); one undo step.",
+      "description": "What a screen reader is told without asking: 'level' all (errors, refused edits, recording starting and stopping, a project saved or opened, a finished job - the default), errors (errors and refusals only) or off. The same message is never spoken twice within a second, and values are spoken only for the focused control, never for meters or automation. A preference in the config file (ui/announcements); one undo step. Without 'level' it reports the level and writes nothing.",
       "group": "view",
       "id": "view.announcements",
       "mutating": true,
@@ -44018,7 +44171,7 @@
       }
     }
   ],
-  "count": 964,
+  "count": 970,
   "instance": {
     "binary": null,
     "binary_bytes": null,
@@ -44026,15 +44179,15 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-bwklgg2p/zene.sock",
-    "version": "0.4.0-alpha.8854+0274469"
+    "source_socket": "/tmp/zctl-run-9sl_7k_v/zene.sock",
+    "version": "0.4.0-alpha.8857+e100cbb"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 80,
-    "id_count": 964,
-    "ids_sha256": "0d857328adeecc84631d623ef973b10ab6bfd326f556e2288a621954da0bce45"
+    "id_count": 970,
+    "ids_sha256": "08725c41beb54af271b5cbd35d5b1e9837ffdc351cc514f6927c9b31575e3a8e"
   }
 }

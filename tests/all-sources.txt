@@ -675,6 +675,7 @@ include/MpscQueue.h
 include/MultiTrackRecorder.h
 include/MusicalTime.h
 include/NStateButton.h
+include/NamedModel.h
 include/NamespaceRegistry.h
 include/NeutralTrack.h
 include/NeutralTrackView.h
@@ -1693,6 +1694,7 @@ src/core/ControlCommandsAutomationTools.cpp
 src/core/ControlCommandsBounceLand.cpp
 src/core/ControlCommandsBrowser.cpp
 src/core/ControlCommandsBrowserCollections.cpp
+src/core/ControlCommandsBrowserFavorites.cpp
 src/core/ControlCommandsBrowserIndex.cpp
 src/core/ControlCommandsBrowserMedia.cpp
 src/core/ControlCommandsBrowserNavigation.cpp
@@ -1781,6 +1783,7 @@ src/core/ControlCommandsMasteringSequence.cpp
 src/core/ControlCommandsMcu.cpp
 src/core/ControlCommandsMeter.cpp
 src/core/ControlCommandsMeterFile.cpp
+src/core/ControlCommandsMeterScope.cpp
 src/core/ControlCommandsMeterSpeech.cpp
 src/core/ControlCommandsMidi.cpp
 src/core/ControlCommandsMidiReconnect.cpp

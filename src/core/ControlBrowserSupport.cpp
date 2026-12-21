@@ -418,6 +418,7 @@ bool readBrowserQueryArguments(const QJsonObject& args, BrowserQuery* query, Con
 {
 	query->text = args.value(QStringLiteral("text")).toString();
 	query->probe = args.value(QStringLiteral("probe")).toBool(false);
+	query->hidden = args.value(QStringLiteral("hidden")).toBool(false);
 	query->kind = args.value(QStringLiteral("kind")).toString().trimmed();
 	// The category facet (0.5.0 L11, WF-007): empty after trimming is "any
 	// category", like an empty 'kind' or 'root'; a label is held to the same

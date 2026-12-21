@@ -1040,6 +1040,10 @@ LMMS_EXPORT void registerTrackParamCommands(ControlRegistry& registry);
 //! Rune engine gaps (2026-12-03): songcontroller.list / add / remove / param_set / connect / disconnect - the song's
 //! LFO and peak controllers (ControlCommandsSongController.cpp).
 LMMS_EXPORT void registerSongControllerCommands(ControlRegistry& registry);
+//! Rune engine lane 3 (2026-12-21): meter.scope, one channel's stereo frames (ControlCommandsMeterScope.cpp), and
+//! browser.favorites_list / _add / _remove (ControlCommandsBrowserFavorites.cpp).
+LMMS_EXPORT void registerMeterScopeCommand(ControlRegistry& registry);
+LMMS_EXPORT void registerBrowserFavoriteCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

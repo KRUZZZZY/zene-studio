@@ -26,6 +26,7 @@
 #define LMMS_INSTRUMENT_SOUND_SHAPING_H
 
 #include "ComboBoxModel.h"
+#include "NamedModel.h"
 #include "EnvelopeAndLfoParameters.h"
 
 namespace lmms
@@ -65,6 +66,9 @@ public:
 	ComboBoxModel& getFilterModel() { return m_filterModel; }
 	FloatModel& getFilterCutModel() { return m_filterCutModel; }
 	FloatModel& getFilterResModel() { return m_filterResModel; }
+
+	//! The filter's and the three envelopes' knobs by the control surface's names (track.param_*).
+	NamedModels namedModels();
 
 	f_cnt_t envFrames( const bool _only_vol = false ) const;
 	f_cnt_t releaseFrames() const;

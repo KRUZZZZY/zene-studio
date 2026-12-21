@@ -313,20 +313,20 @@ void considerPath(const QString& path, BrowserKind kind, QueryContext* context)
 
 //! True when the walk may descend into \a entry: a symlinked directory is a loop
 //! the walk never ends on, a hidden one is not a sample library, and the depth
-//! limit is what keeps a deep tree finite.
-bool walkMayDescend(const QFileInfo& entry, int depth)
+//! limit is what keeps a deep tree finite. \a hidden: the query asked for hidden content too.
+bool walkMayDescend(const QFileInfo& entry, int depth, bool hidden)
 {
 	return !entry.isSymLink() && depth + 1 <= kMaxDepth
-		&& !entry.fileName().startsWith(QLatin1Char('.'));
+		&& (hidden || !entry.fileName().startsWith(QLatin1Char('.')));
 }
 
 //! True when \a entry is skipped only because the walk is out of depth. A hidden
 //! or symlinked directory is skipped BY DESIGN - nothing under a dot-directory
 //! or behind a link was ever going to be part of the answer - so only the depth
 //! limit means the answer is a prefix of what the directory holds.
-bool skippedForDepth(const QFileInfo& entry, int depth)
+bool skippedForDepth(const QFileInfo& entry, int depth, bool hidden)
 {
-	return !entry.isSymLink() && !entry.fileName().startsWith(QLatin1Char('.'))
+	return !entry.isSymLink() && (hidden || !entry.fileName().startsWith(QLatin1Char('.')))
 		&& depth + 1 > kMaxDepth;
 }
 
@@ -344,11 +344,12 @@ bool skippedForDepth(const QFileInfo& entry, int depth)
  *  depth limit alone, so the caller can report an incomplete answer even though
  *  the scan budget was nowhere near spent.
  */
-bool readDirectory(const QString& dirPath, int depth, int* remaining,
+bool readDirectory(const QString& dirPath, int depth, bool hidden, int* remaining,
 		QStringList* out, QList<QPair<QString, int>>* queue, bool* truncated)
 {
-	QDirIterator entries(dirPath,
-		QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable);
+	QDir::Filters filters = QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable;
+	if (hidden) { filters |= QDir::Hidden; }
+	QDirIterator entries(dirPath, filters);
 	while (entries.hasNext())
 	{
 		if (*remaining <= 0) { return false; }
@@ -362,11 +363,11 @@ bool readDirectory(const QString& dirPath, int depth, int* remaining,
 		}
 		if (entry.isDir())
 		{
-			if (walkMayDescend(entry, depth))
+			if (walkMayDescend(entry, depth, hidden))
 			{
 				queue->append({entry.absoluteFilePath(), depth + 1});
 			}
-			else if (skippedForDepth(entry, depth))
+			else if (skippedForDepth(entry, depth, hidden))
 			{
 				// There may be matching files below this directory that the walk
 				// will never look at. Reporting a complete answer would be a lie
@@ -380,11 +381,11 @@ bool readDirectory(const QString& dirPath, int depth, int* remaining,
 	return true;
 }
 
-//! Every file under \a root, breadth-first, skipping hidden directories and
-//! symlinked ones (a symlink loop is a walk that never ends). \a truncated is set
+//! Every file under \a root, breadth-first, skipping hidden entries (unless \a hidden) and
+//! symlinked directories (a symlink loop is a walk that never ends). \a truncated is set
 //! when the walk stopped early OR when it left a readable directory unread
 //! because it ran out of depth.
-QStringList filesUnder(const QString& root, int* remaining, bool* truncated)
+QStringList filesUnder(const QString& root, bool hidden, int* remaining, bool* truncated)
 {
 	QStringList out;
 	QList<QPair<QString, int>> queue{{root, 0}};
@@ -392,7 +393,7 @@ QStringList filesUnder(const QString& root, int* remaining, bool* truncated)
 	while (!queue.isEmpty() && *remaining > 0)
 	{
 		const QPair<QString, int> head = queue.takeFirst();
-		if (!readDirectory(head.first, head.second, remaining, &out, &queue, truncated))
+		if (!readDirectory(head.first, head.second, hidden, remaining, &out, &queue, truncated))
 		{
 			stoppedEarly = true;
 			break;
@@ -598,7 +599,7 @@ BrowserQueryResult runBrowserQuery(const BrowserQuery& query)
 	for (const QString& directory : directoriesFor(query, &result.roots))
 	{
 		if (remaining <= 0) { result.truncated = true; break; }
-		for (const QString& path : filesUnder(directory, &remaining, &context.truncated))
+		for (const QString& path : filesUnder(directory, query.hidden, &remaining, &context.truncated))
 		{
 			const BrowserKind pathKind = browserKindForPath(path);
 			if (kindFiltered && pathKind != kind) { continue; }

@@ -569,6 +569,9 @@ public:
 	//! Rune engine gaps: \a c takes place \a index of the list (the end when there are fewer), so the undo of a
 	//! removal puts a controller back where the saved connections number it. Nothing happens for one already listed.
 	void insertController(Controller* c, std::size_t index);
+	//! Moves the controller at place \a from to place \a to of the list; the ones between close up. Connections hold
+	//! the controller itself, so they keep driving what they drove.
+	void moveController(std::size_t from, std::size_t to);
 	void removeController( Controller * c );
 
 
