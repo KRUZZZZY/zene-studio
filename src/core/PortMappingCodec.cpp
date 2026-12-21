@@ -68,6 +68,22 @@ constexpr IPv4Subnet NonGlobalIPv4Subnets[] = {
 	{0xe0000000, 0xe0000000}, // 224.0.0.0/3 (multicast and reserved)
 };
 
+bool inSubnet(quint32 address, quint32 network, quint32 mask)
+{
+	return (address & mask) == network;
+}
+
+bool isPrivateLanIPv4Value(quint32 address)
+{
+	return inSubnet(address, 0x0a000000, 0xff000000) || inSubnet(address, 0xac100000, 0xfff00000)
+		|| inSubnet(address, 0xc0a80000, 0xffff0000);
+}
+
+bool isCgnatIPv4Value(quint32 address)
+{
+	return inSubnet(address, 0x64400000, 0xffc00000);
+}
+
 void put16(QByteArray& out, quint16 value)
 {
 	out.append(static_cast<char>(value >> 8));
@@ -361,6 +377,40 @@ bool isPublicIPv4(const QHostAddress& address)
 		if ((a & subnet.mask) == subnet.network) { return false; }
 	}
 	return true;
+}
+
+bool isUsableLanIPv4(const QHostAddress& address)
+{
+	bool isV4 = false;
+	const quint32 a = address.toIPv4Address(&isV4);
+	if (!isV4) { return false; }
+	if (a == 0xc0000009 || a == 0xc000000a) { return true; }
+	if (isPrivateLanIPv4Value(a) || isCgnatIPv4Value(a)) { return true; }
+	for (const IPv4Subnet& subnet : NonGlobalIPv4Subnets)
+	{
+		if ((a & subnet.mask) == subnet.network) { return false; }
+	}
+	return true;
+}
+
+QHostAddress preferredLanAddress(const QList<QHostAddress>& candidates)
+{
+	QHostAddress cgnatFallback;
+	QHostAddress publicFallback;
+	for (const QHostAddress& address : candidates)
+	{
+		if (!isUsableLanIPv4(address)) { continue; }
+		bool isV4 = false;
+		const quint32 a = address.toIPv4Address(&isV4);
+		if (isPrivateLanIPv4Value(a)) { return address; }
+		if (isCgnatIPv4Value(a))
+		{
+			if (cgnatFallback.isNull()) { cgnatFallback = address; }
+			continue;
+		}
+		if (publicFallback.isNull()) { publicFallback = address; }
+	}
+	return cgnatFallback.isNull() ? publicFallback : cgnatFallback;
 }
 
 } // namespace lmms::portmap
