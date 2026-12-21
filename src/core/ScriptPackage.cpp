@@ -45,7 +45,8 @@ namespace ScriptPackages
 namespace
 {
 
-//! `--! lmms-package <name> [<version>]` anywhere in the first 4 KB.
+//! `--! lmms-package <name> [<version>]` within the first 4 KB, outside
+//! any string literal (cluster new-p12-230).
 const QRegularExpression& manifestExpression()
 {
 	static const QRegularExpression expression(
@@ -123,6 +124,109 @@ bool packageDirectoryIsInsideRoot(const QString& directory, const QString& rootP
 //! entryScriptBytesReadForTesting()), not part of the package format.
 std::atomic<qint64> s_entryScriptBytesRead{0};
 
+// cluster new-p12-230 helpers (each CCN-checked): mark positions inside a
+// Lua string literal, so a `--!` line that is string CONTENT is never read
+// as a declaration. Same lexer as ScriptApiVersion.cpp's header parser.
+int levelledBracketLevel(const QString& head, int open)
+{
+	if (open >= head.size() || head.at(open) != QLatin1Char('[')) { return -1; }
+	int j = open + 1;
+	int lvl = 0;
+	while (j < head.size() && head.at(j) == QLatin1Char('='))
+	{
+		++lvl;
+		++j;
+	}
+	return (j < head.size() && head.at(j) == QLatin1Char('[')) ? lvl : -1;
+}
+
+int levelledEndAt(const QString& head, int content, int level)
+{
+	const QString closer = QStringLiteral("]") + QString(level, QLatin1Char('=')) + QLatin1Char(']');
+	const int closeAt = head.indexOf(closer, content);
+	return closeAt >= 0 ? closeAt + closer.size() : head.size();
+}
+
+int skipLuaComment(const QString& head, int at)
+{
+	const int level = levelledBracketLevel(head, at + 2);
+	if (level >= 0)
+	{
+		return levelledEndAt(head, at + 2 + level + 2, level);
+	}
+	const int nl = head.indexOf(QLatin1Char('\n'), at + 2);
+	const int cr = head.indexOf(QLatin1Char('\r'), at + 2);
+	if (cr >= 0 && (nl < 0 || cr < nl)) { return cr + 1; }
+	return nl >= 0 ? nl + 1 : head.size();
+}
+
+int skipQuotedString(const QString& head, int at, QVector<bool>& inString)
+{
+	const QChar quote = head.at(at);
+	int j = at + 1;
+	while (j < head.size())
+	{
+		inString[j] = true;
+		if (head.at(j) == QLatin1Char('\\'))
+		{
+			if (j + 1 < head.size())
+			{
+				inString[j + 1] = true;
+			}
+			j += 2;
+			continue;
+		}
+		if (head.at(j) == quote)
+		{
+			return j + 1;
+		}
+		++j;
+	}
+	return j;
+}
+
+int skipLongBracket(const QString& head, int at, QVector<bool>& inString)
+{
+	const int level = levelledBracketLevel(head, at);
+	if (level < 0)
+	{
+		return at + 1;
+	}
+	const int end = levelledEndAt(head, at + level + 2, level);
+	for (int k = at; k < end; ++k)
+	{
+		inString[k] = true;
+	}
+	return end;
+}
+
+QVector<bool> stringLiteralMask(const QString& head)
+{
+	QVector<bool> inString(head.size(), false);
+	int i = 0;
+	while (i < head.size())
+	{
+		const QChar c = head.at(i);
+		if (c == QLatin1Char('-') && i + 1 < head.size() && head.at(i + 1) == QLatin1Char('-'))
+		{
+			i = skipLuaComment(head, i);
+		}
+		else if (c == QLatin1Char('"') || c == QLatin1Char('\''))
+		{
+			i = skipQuotedString(head, i, inString);
+		}
+		else if (c == QLatin1Char('['))
+		{
+			i = skipLongBracket(head, i, inString);
+		}
+		else
+		{
+			++i;
+		}
+	}
+	return inString;
+}
+
 /*! \brief Parse a manifest out of the raw bytes of an entry script.
  *
  *  \a sourceContinues says whether more of the file follows \a bytes; the
@@ -131,8 +235,20 @@ std::atomic<qint64> s_entryScriptBytesRead{0};
 ScriptPackage parseManifestBytes(const QByteArray& bytes, bool sourceContinues)
 {
 	ScriptPackage package;
-	const QRegularExpressionMatch match =
-		manifestExpression().match(QString::fromUtf8(manifestWindow(bytes, sourceContinues)));
+	// cluster new-p12-230: the manifest is a comment, not string contents -
+	// the sibling of the API-header fix in ScriptApiVersion.cpp. Only a
+	// match outside any string literal is honoured; the 4 KB byte window,
+	// its complete-line cut, placement, and name validation are unchanged.
+	const QString head = QString::fromUtf8(manifestWindow(bytes, sourceContinues));
+	const QVector<bool> inString = stringLiteralMask(head);
+	auto matches = manifestExpression().globalMatch(head);
+	QRegularExpressionMatch match;
+	while (matches.hasNext())
+	{
+		match = matches.next();
+		if (!inString[match.capturedStart(0)]) { break; }
+		match = QRegularExpressionMatch();
+	}
 	if (!match.hasMatch())
 	{
 		return package;
