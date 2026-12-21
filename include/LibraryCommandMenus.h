@@ -25,6 +25,8 @@
 #ifndef LMMS_GUI_LIBRARY_COMMAND_MENUS_H
 #define LMMS_GUI_LIBRARY_COMMAND_MENUS_H
 
+#include <functional>
+
 #include <QString>
 
 #include "lmms_export.h"
@@ -39,6 +41,8 @@ class Track;
 
 namespace lmms::gui
 {
+
+struct ListSpec;
 
 /*! 0.5.0 L11 / L12 (W3): the library and project entries, beside ShellCommandMenus (which holds the
  *  W1/W2 ones and calls these). Every entry runs a registered command through CommandForm or a
@@ -64,6 +68,9 @@ LMMS_EXPORT QString taggedTitle(const QString& title, const QString& type);
 //! Start-up wiring, once: a loaded project opens in its document type's view, a new document of a type
 //! (project.new_document) too; the window title shows the type; the reference panel follows the reference.
 LMMS_EXPORT void install();
+//! Test seam (cluster new-p23-136): an entry opening the list surface @a make builds, as the
+//! populate functions' own list entries do, so a test can supply a builder whose answer changes per call.
+LMMS_EXPORT void addListForTest(QMenu* menu, const char* label, std::function<ListSpec()> make);
 
 } // namespace LibraryCommandMenus
 

@@ -1688,6 +1688,9 @@ src/core/ControlPathRulesTest.cpp
 	# same files, and an unknown tempo never matches an active range. Its own executable
 	# because LibraryMenusTest is at the file-length ratchet.
 	src/gui/BrowserTempoKeyGuiTest.cpp
+	# cluster new-p23-136: a Project menu list entry evaluates its builder once (own executable,
+	# LibraryMenusTest being at the file-length ratchet).
+	src/gui/LibraryListOnceTest.cpp
 	# cluster new-p8-288 (round 2): the Search view shows the library index's own error - a
 	# damaged browser-index.json is reported on the scan line beside Rescan Library, not
 	# passed off as an index never built, and the same poll shows the index once the store
@@ -5328,6 +5331,7 @@ set_tests_properties(SideBarCloseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLA
 set_tests_properties(LibraryMenusTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(DocumentTypeMenuLabelsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserTempoKeyGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(LibraryListOnceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -3731,6 +3731,7 @@ tests/src/gui/LedCheckBoxColorTest.cpp
 tests/src/gui/LedCheckBoxLegacyCaptionTest.cpp
 tests/src/gui/LegacyVst2ProjectTest.cpp
 tests/src/gui/LfoGraphTest.cpp
+tests/src/gui/LibraryListOnceTest.cpp
 tests/src/gui/LibraryMenusTest.cpp
 tests/src/gui/LinkedModelGroupViewLifetimeTest.cpp
 tests/src/gui/LivecodePanelTest.cpp

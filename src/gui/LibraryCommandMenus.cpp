@@ -88,12 +88,13 @@ QAction* entry(QMenu* menu, const char* label, const char* id, const QJsonObject
 //! An entry opening the list surface @a make builds.
 void list(QMenu* menu, const char* label, std::function<ListSpec()> make)
 {
+	const ListSpec spec = make();
 	QAction* action = menu->addAction(tr(label));
-	action->setProperty("controlCommand", make().listId);
-	QObject::connect(action, &QAction::triggered, menu, [menu, make = std::move(make)] {
+	action->setProperty("controlCommand", spec.listId);
+	QObject::connect(action, &QAction::triggered, menu, [menu, spec] {
 		QWidget* host = menu;
 		while (qobject_cast<QMenu*>(host) != nullptr) { host = host->parentWidget(); }
-		showCommandList(host, make());
+		showCommandList(host, spec);
 	});
 }
 
@@ -239,6 +240,11 @@ void syncMenu(QMenu* menu)
 }
 
 } // namespace
+
+void addListForTest(QMenu* menu, const char* label, std::function<ListSpec()> make)
+{
+	list(menu, label, std::move(make));
+}
 
 void populateProject(QMenu* menu)
 {
