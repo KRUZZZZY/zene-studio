@@ -26,8 +26,8 @@
 //!
 //! A real project is written to a temporary directory by
 //! `stemsupport::writeDemoProject` and rendered through the real render path:
-//! Engine, RenderManager, ProjectRenderer, AudioFileWave. Everything asserted
-//! below is measured from the WAV files that come out, not from a mock.
+//! Engine, RenderManager, ProjectRenderer, AudioFileWave. The tests inspect the
+//! resulting WAV files and the Song settings left after export.
 //!
 //! The four questions:
 //!   1. is every stem non-silent, and none of them a copy of the mix?
@@ -298,6 +298,64 @@ private slots:
 		// The failed export still puts the Song's render settings back.
 		QCOMPARE(Engine::getSong()->exportLengthOverrideBars(), 0);
 		QCOMPARE(Engine::getSong()->exportTailBars(), 1);
+	}
+
+	void stemExportRestoresRenderLength_data()
+	{
+		QTest::addColumn<bool>("aligned");
+		QTest::addColumn<bool>("abort");
+		QTest::addColumn<bool>("refused");
+		QTest::addColumn<int>("priorTail");
+		QTest::newRow("aligned-completion") << true << false << false << 0;
+		QTest::newRow("unaligned-completion") << false << false << false << 3;
+		QTest::newRow("abort") << false << true << false << 4;
+		QTest::newRow("renderer-refusal") << true << false << true << 5;
+	}
+
+	void stemExportRestoresRenderLength()
+	{
+		QFETCH(bool, aligned);
+		QFETCH(bool, abort);
+		QFETCH(bool, refused);
+		QFETCH(int, priorTail);
+
+		QTemporaryDir dir(QDir(m_dir.path()).filePath("render-length-XXXXXX"));
+		QVERIFY(dir.isValid());
+		auto output = settings();
+		if (refused) { output.setChannelMode(OutputSettings::ChannelMode::Surround); }
+
+		auto* song = Engine::getSong();
+		const int originalOverride = song->exportLengthOverrideBars();
+		const int originalTail = song->exportTailBars();
+		constexpr int priorOverride = 11;
+		song->setExportLengthOverrideBars(priorOverride);
+		song->setExportTailBars(priorTail);
+
+		bool finished = false;
+		bool failed = false;
+		{
+			RenderManager manager(output, ProjectRenderer::ExportFileFormat::Wave, dir.path());
+			QEventLoop loop;
+			connect(&manager, &RenderManager::finished, &loop, [&] {
+				finished = true;
+				loop.quit();
+			});
+			manager.exportStems(StemExportOptions{2, aligned});
+			// Abort before delivering queued completion, or wait for the manager's signal.
+			if (abort) { manager.abortProcessing(); }
+			else if (!finished) { loop.exec(); }
+			failed = manager.hasWriteError();
+		}
+		stopHeadlessDevice();
+
+		const int actualOverride = song->exportLengthOverrideBars();
+		const int actualTail = song->exportTailBars();
+		song->setExportLengthOverrideBars(originalOverride);
+		song->setExportTailBars(originalTail);
+		QCOMPARE(finished, !abort);
+		if (!abort) { QCOMPARE(failed, refused); }
+		QCOMPARE(actualOverride, priorOverride);
+		QCOMPARE(actualTail, priorTail);
 	}
 
 	//! 1, plus the naming as it lands on disk: one file per track, named in track

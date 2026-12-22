@@ -7068,3 +7068,5 @@ tests/src/gui/CommandFormTest.cpp	cluster new-p21-225 (port): adds aChangedHeade
 include/SampleDecoder.h	cluster new-p9-96: declares prefix-only decode and a file-backed buffer factory that preserves sample path handling.
 src/core/SampleDecoder.cpp	cluster new-p9-96: shares bounded readers with convolution loading, retains source-frame lookahead, and avoids counting trailing audio for prefix-only requests.
 src/core/SampleBuffer.cpp	cluster new-p9-96: shares path resolution and load diagnostics between full sample loads and the convolution prefix loader.
+include/RenderManager.h	cluster new-p9-388: store the prior Song override and tail for the lifetime of a track export that changes them.
+src/core/RenderManager.cpp	cluster new-p9-388: restore the exact render-length settings after completion, renderer refusal or abort.
