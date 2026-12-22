@@ -74,6 +74,7 @@ enum class Gateway
 {
 	PmpOnly,  //!< "unsupported version" to PCP, then NAT-PMP
 	Pcp,      //!< a PCP MAP success
+	PcpShortError,  //!< a PCP MAP refusal carrying only the common header, then NAT-PMP
 	WrongPort, //!< NAT-PMP answers from another UDP port on the same host
 	Silent,   //!< never answers
 };
@@ -207,6 +208,8 @@ private slots:
 		QVERIFY(decodePcpReply(hex("00810001000003e8"), nonce).pmpOnly);
 	}
 
+	void pcpShortErrorDecode();
+
 	//! The fake gateway speaks NAT-PMP only: PCP is refused, the address and the mapping come from NAT-PMP.
 	void natPmpAgainstFakeGateway()
 	{
@@ -231,6 +234,8 @@ private slots:
 		QCOMPARE(result.externalPort, quint16(40001));
 		QCOMPARE(result.externalAddress, QHostAddress(QStringLiteral("203.0.113.8")));
 	}
+
+	void pcpShortErrorFallsBackToNatPmp();
 
 	//! A success answer that grants a zero lifetime grants the mapping's deletion, not a mapping (RFC 6886 3.3 lets
 	//! the gateway shorten the lease to nothing), and PortMapping never renews a zero lease, so reporting it as open

@@ -124,6 +124,9 @@ QHostAddress mappedFrom(const QByteArray& in, int at)
 
 bool decodePmpPayload(PmpReply& reply, const QByteArray& bytes)
 {
+	// A refusal carries only the 8-byte common header (its payload would name values no mapping has);
+	// a success needs the address or mapping fields, so a short success is truncated, not granted.
+	if (reply.result != 0) { return true; }
 	if (reply.opcode == (0x80 | PmpOpAddress))
 	{
 		if (bytes.size() < 12) { return false; }
@@ -136,6 +139,17 @@ bool decodePmpPayload(PmpReply& reply, const QByteArray& bytes)
 		reply.externalPort = get16(bytes, 10);
 		reply.lifetime = get32(bytes, 12);
 	}
+	return true;
+}
+
+//! The MAP fields of a full PCP reply: a success is only accepted with our nonce, and the granted
+//! port and address live past the common header.
+bool decodePcpMapFields(PcpReply& reply, const QByteArray& bytes, const QByteArray& nonce)
+{
+	if (bytes.size() < PcpHeaderBytes + PcpMapBytes) { return reply.result != 0; }
+	if (bytes.mid(PcpHeaderBytes, PcpNonceBytes) != nonce.left(PcpNonceBytes)) { return false; }
+	reply.externalPort = get16(bytes, PcpHeaderBytes + 18);
+	reply.externalAddress = mappedFrom(bytes, PcpHeaderBytes + 20);
 	return true;
 }
 
@@ -267,14 +281,18 @@ PcpReply decodePcpReply(const QByteArray& bytes, const QByteArray& nonce)
 		reply.pmpOnly = get16(bytes, 2) == 1;  // a NAT-PMP gateway answering "unsupported version"
 		return reply;
 	}
-	const bool shaped = bytes.size() >= PcpHeaderBytes + PcpMapBytes && static_cast<quint8>(bytes.at(0)) == PcpVersion;
-	if (!shaped || static_cast<quint8>(bytes.at(1)) != (PcpResponseBit | PcpOpMap)) { return reply; }
-	if (bytes.mid(PcpHeaderBytes, PcpNonceBytes) != nonce.left(PcpNonceBytes)) { return reply; }
+	if (bytes.size() < PcpHeaderBytes || static_cast<quint8>(bytes.at(0)) != PcpVersion
+		|| static_cast<quint8>(bytes.at(1)) != (PcpResponseBit | PcpOpMap))
+	{
+		return reply;
+	}
 	reply.result = static_cast<quint8>(bytes.at(3));
 	reply.lifetime = get32(bytes, 4);
 	reply.epoch = get32(bytes, 8);
-	reply.externalPort = get16(bytes, PcpHeaderBytes + 18);
-	reply.externalAddress = mappedFrom(bytes, PcpHeaderBytes + 20);
+	// A refusal may carry only the common header (opcode data is optional, RFC 6887 7.2): the result
+	// code then is the whole answer, and treating it as silence would spend the retries answering a
+	// gateway that already refused. A success needs the MAP fields, so a short success stays invalid.
+	if (!decodePcpMapFields(reply, bytes, nonce)) { return PcpReply(); }
 	reply.valid = true;
 	return reply;
 }
