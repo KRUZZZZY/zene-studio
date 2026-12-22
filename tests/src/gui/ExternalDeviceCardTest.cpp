@@ -31,17 +31,23 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QDir>
 #include <QJsonArray>
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
 #include <QSpinBox>
 
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "ExternalDeviceCard.h"
+#include "GroupBox.h"
+#include "InstrumentMidiIOView.h"
 #include "InstrumentTrack.h"
+#include "LcdSpinBox.h"
+#include "PixmapButton.h"
 #include "MidiClient.h"
 #include "MidiPort.h"
 #include "MenuTestSupport.h"
@@ -79,6 +85,38 @@ template<class W> W* part(const ExternalDeviceCard& card, const char* name)
 	return widget;
 }
 
+//! The LCD spin box in @a root whose model is the one named @a modelName, or nullptr.
+LcdSpinBox* spinBoxNamed(const QWidget* root, const QString& modelName)
+{
+	for (LcdSpinBox* box : root->findChildren<LcdSpinBox*>())
+	{
+		if (box->model() != nullptr && box->model()->displayName() == modelName) { return box; }
+	}
+	return nullptr;
+}
+
+//! The ENABLE MIDI OUTPUT LED in @a root: the group LED bound to the port's writable model
+//! (its display name, "Send MIDI-events"), or nullptr.
+PixmapButton* midiOutputLed(const QWidget* root)
+{
+	for (GroupBox* group : root->findChildren<GroupBox*>())
+	{
+		PixmapButton* led = group->ledButton();
+		if (led != nullptr && led->model() != nullptr
+			&& led->model()->displayName() == QStringLiteral("Send MIDI-events")) { return led; }
+	}
+	return nullptr;
+}
+
+//! With ZENE_UI_SHOT_DIR set, write @a widget's rendering to <dir>/<name> (the grab pattern
+//! InstrumentSetupUiTest uses where no control command opens the surface). Inert when unset.
+void captureMidiIoView(QWidget* widget, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
+	if (dir.isEmpty() || widget == nullptr) { return; }
+	widget->grab().save(QDir(dir).filePath(name));
+}
+
 } // namespace
 
 class ExternalDeviceCardTest : public QObject
@@ -107,6 +145,12 @@ private slots:
 	void initTestCase()
 	{
 		Engine::init(true);
+		// The theme pixmaps the LCD fields size themselves from, as GuiApplication registers
+		// them (src/gui/GuiApplication.cpp:148-150); without them the MIDI tab's fields
+		// collapse to nothing and the screenshot below would show no field at all.
+		QDir::addSearchPath(QStringLiteral("artwork"), ConfigManager::inst()->themeDir());
+		QDir::addSearchPath(QStringLiteral("artwork"), ConfigManager::inst()->defaultThemeDir());
+		QDir::addSearchPath(QStringLiteral("artwork"), QStringLiteral(":/artwork"));
 		ControlRegistry::setReady(true);
 	}
 
@@ -268,6 +312,62 @@ private slots:
 		QVERIFY(opened->isVisible());
 		QCOMPARE(opened->state().value(QStringLiteral("track")).toString(), control::trackIdOf(track));
 		opened->close();
+	}
+
+	//! cluster new-p23-123-port: the MIDI tab's output CHAN selector follows the ENABLE MIDI
+	//! OUTPUT LED like its siblings (VELOC, PROG, NOTE) and like the input CHAN does - disabled
+	//! while output is off (on open and on toggle), enabled while it is on, including for a view
+	//! first opened on an already-enabled port.
+	void midiOutputChannelFollowsMidiOutputEnable()
+	{
+		InstrumentTrack* track = newTrack();
+		MidiPort* port = track->midiPort();
+		port->setWritable(false);
+		InstrumentMidiIOView view(nullptr);
+		view.setModel(port);
+		LcdSpinBox* channel = spinBoxNamed(&view, QStringLiteral("Output channel"));
+		LcdSpinBox* velocity = spinBoxNamed(&view, QStringLiteral("Fixed output velocity"));
+		LcdSpinBox* program = spinBoxNamed(&view, QStringLiteral("Output MIDI program"));
+		LcdSpinBox* note = spinBoxNamed(&view, QStringLiteral("Fixed output note"));
+		QVERIFY(channel && velocity && program && note);
+		QVERIFY2(!channel->isEnabled(), "output CHAN stayed enabled while MIDI output was off");
+		QVERIFY(!velocity->isEnabled() && !program->isEnabled() && !note->isEnabled());
+
+		view.show();
+		view.resize(560, 340);
+		QCoreApplication::processEvents();
+		captureMidiIoView(&view, QStringLiteral("gui-midi-output-channel-disabled.png"));
+
+		// Clicking the ENABLE MIDI OUTPUT LED itself, the way a person turns output on.
+		PixmapButton* led = midiOutputLed(&view);
+		QVERIFY(led != nullptr);
+		QTest::mouseClick(led, Qt::LeftButton);
+		QVERIFY2(port->isWritable(), "clicking the LED did not turn MIDI output on");
+		QVERIFY2(channel->isEnabled(), "output CHAN stayed disabled while MIDI output was on");
+		QVERIFY(velocity->isEnabled() && program->isEnabled() && note->isEnabled());
+		captureMidiIoView(&view, QStringLiteral("gui-midi-output-channel-enabled.png"));
+
+		QTest::mouseClick(led, Qt::LeftButton);
+		QVERIFY2(!port->isWritable(), "clicking the LED again did not turn MIDI output off");
+		QVERIFY2(!channel->isEnabled(), "output CHAN stayed enabled after MIDI output was turned off");
+		QVERIFY(!velocity->isEnabled() && !program->isEnabled() && !note->isEnabled());
+
+		// Reconfiguration: a view first opened on an already-enabled port enables CHAN at once.
+		port->setWritable(true);
+		InstrumentMidiIOView freshView(nullptr);
+		freshView.setModel(port);
+		LcdSpinBox* freshChannel = spinBoxNamed(&freshView, QStringLiteral("Output channel"));
+		QVERIFY(freshChannel != nullptr);
+		QVERIFY2(freshChannel->isEnabled(), "a view opened on an enabled output kept CHAN disabled");
+
+		// And a view on another, disabled port keeps it disabled.
+		InstrumentTrack* other = newTrack();
+		other->midiPort()->setWritable(false);
+		InstrumentMidiIOView disabledView(nullptr);
+		disabledView.setModel(other->midiPort());
+		LcdSpinBox* disabledChannel = spinBoxNamed(&disabledView, QStringLiteral("Output channel"));
+		QVERIFY(disabledChannel != nullptr);
+		QVERIFY2(!disabledChannel->isEnabled(), "a view opened on a disabled output enabled CHAN");
 	}
 };
 
