@@ -24,11 +24,16 @@
 
 #include <QtTest>
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <vector>
 
+#include <QCoreApplication>
+#include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryFile>
 
@@ -53,8 +58,8 @@ std::shared_ptr<const SampleBuffer> makeSineMix(int seconds)
 	{
 		const auto t = static_cast<float>(i) / static_cast<float>(sampleRate);
 		data[static_cast<std::size_t>(i)] =
-			SampleFrame(0.4f * std::sin(2.0f * float(M_PI) * 220.0f * t),
-				0.4f * std::sin(2.0f * float(M_PI) * 330.0f * t));
+			SampleFrame(0.4f * std::sin(2.0f * std::numbers::pi_v<float> * 220.0f * t),
+				0.4f * std::sin(2.0f * std::numbers::pi_v<float> * 330.0f * t));
 	}
 	return std::make_shared<const SampleBuffer>(std::move(data), sampleRate);
 }
@@ -62,6 +67,17 @@ std::shared_ptr<const SampleBuffer> makeSineMix(int seconds)
 void throwFromPostRunValidation()
 {
 	throw Ort::Exception("injected post-Run output validation failure", ORT_FAIL);
+}
+
+//! A file of the source tree (the test binary runs from <build>/tests), or empty when it is not reachable.
+QString readSource(const QString& relative)
+{
+	for (const char* up : { "/../../", "/../../../" })
+	{
+		QFile file(QCoreApplication::applicationDirPath() + QString::fromLatin1(up) + relative);
+		if (file.open(QIODevice::ReadOnly | QIODevice::Text)) { return QString::fromUtf8(file.readAll()); }
+	}
+	return QString();
 }
 
 //! A StemSet as a successful run leaves it: four non-null buffers.
@@ -447,6 +463,35 @@ private slots:
 			[](float) { return true; }, stems, error);
 		QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Failed));
 		QVERIFY(error.contains(QStringLiteral("too long")));
+	}
+
+	/*! new-p17-119: the Hann window must not lean on M_PI. Standard C and C++ do not define it -
+	 *  MSVC only exposes it when _USE_MATH_DEFINES is set before <cmath> (and /Zc:cmath drops the
+	 *  macro outright), and glibc reaches it only through _GNU_SOURCE. The optional ONNX backend
+	 *  therefore failed to compile on such a toolchain. The check reads the backend's own
+	 *  translation unit because the replacement constant has the same value, so no runtime path can
+	 *  tell the two apart. */
+	void testWindowUsesTheStandardPiConstant()
+	{
+		const QString source = readSource(QStringLiteral("src/core/OnnxRuntimeStemSeparator.cpp"));
+		QVERIFY2(!source.isEmpty(), "src/core/OnnxRuntimeStemSeparator.cpp is not reachable from the test binary");
+		QVERIFY2(!source.contains(QStringLiteral("M_PI")),
+			"the ONNX backend still names the non-standard M_PI macro");
+		QVERIFY2(source.contains(QStringLiteral("#include <numbers>")),
+			"the ONNX backend does not include <numbers> for std::numbers::pi_v");
+		QVERIFY2(source.contains(QStringLiteral("std::numbers::pi_v<float>")),
+			"the window does not use std::numbers::pi_v<float>");
+	}
+
+	/*! new-p17-119: the swap is value preserving - std::numbers::pi_v<float> is the same float as
+	 *  the old static_cast<float>(M_PI) (the POSIX value 3.141592653589793238462643383279502884),
+	 *  so the window, the overlap-add and every stem written from it are bit-identical. */
+	void testStandardPiIsTheSameFloatAsTheLegacyConstant()
+	{
+		constexpr double legacyPi = 3.141592653589793238462643383279502884;
+		QCOMPARE(std::numbers::pi_v<float>, static_cast<float>(legacyPi));
+		QCOMPARE(std::bit_cast<std::uint32_t>(std::numbers::pi_v<float>),
+			std::bit_cast<std::uint32_t>(static_cast<float>(legacyPi)));
 	}
 };
 
