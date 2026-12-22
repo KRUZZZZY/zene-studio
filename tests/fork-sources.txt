@@ -4846,3 +4846,4 @@ docs/qwen-fixes-2026-10/cluster-new-p16-292.md
 # project counter can never re-hand the kept number out. Regression test and report are fork-NEW.
 tests/src/core/NegativeNoteIdTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p23-182.md
+docs/qwen-fixes-2026-10/cluster-new-p12-182.md

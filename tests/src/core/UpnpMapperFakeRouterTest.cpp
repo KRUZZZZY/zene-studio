@@ -100,6 +100,7 @@ enum class Mode
 	Refuse718,         //!< AddPortMapping: ConflictInMappingEntry
 	PermanentOnly,     //!< AddPortMapping with a lease: 725 OnlyPermanentLeasesSupported
 	NotAnIgd,          //!< a description without a WAN connection service
+	BadThenGood,       //!< the first SSDP answer describes a non-gateway; the second a working gateway (new-p12-182)
 	NoControlUrl,      //!< a WAN connection service with no <controlURL>
 	IpWithoutControlUrl,  //!< WANIPConnection without a <controlURL>, then a usable WANPPPConnection
 	DescriptionError,  //!< the description is an HTTP 500
@@ -195,16 +196,30 @@ public:
 	}
 
 private slots:
+	static QByteArray ssdpAnswer(const QString& uuidSuffix, quint16 httpPort, const char* path)
+	{
+		return "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=120\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n"
+			"USN: uuid:" + uuidSuffix.toLatin1() + "::urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLocation: http://127.0.0.1:"
+			+ QByteArray::number(httpPort) + path + "\r\n\r\n";
+	}
+
 	void onSearch()
 	{
 		while (m_ssdp.hasPendingDatagrams())
 		{
 			const QNetworkDatagram datagram = m_ssdp.receiveDatagram();
 			if (mode == Mode::Silent || !datagram.data().startsWith("M-SEARCH")) { continue; }
-			const QByteArray reply = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=120\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n"
-				"USN: uuid:fake-router::urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLocation: http://127.0.0.1:"
-				+ QByteArray::number(m_http.serverPort()) + "/rootDesc.xml\r\n\r\n";
-			m_ssdp.writeDatagram(reply, datagram.senderAddress(), datagram.senderPort());
+			if (mode == Mode::BadThenGood)
+			{
+				// One search, two responders: a broken device answers first, the working gateway second.
+				const QByteArray bad = ssdpAnswer(QStringLiteral("broken-router"), m_http.serverPort(), "/brokenDesc.xml");
+				const QByteArray good = ssdpAnswer(QStringLiteral("fake-router"), m_http.serverPort(), "/rootDesc.xml");
+				m_ssdp.writeDatagram(bad, datagram.senderAddress(), datagram.senderPort());
+				m_ssdp.writeDatagram(good, datagram.senderAddress(), datagram.senderPort());
+				continue;
+			}
+			m_ssdp.writeDatagram(ssdpAnswer(QStringLiteral("fake-router"), m_http.serverPort(), "/rootDesc.xml"),
+				datagram.senderAddress(), datagram.senderPort());
 		}
 	}
 
@@ -287,15 +302,16 @@ private:
 		}
 		int status = 200;
 		QByteArray body;
-		if (request.requestLine.startsWith("GET")) { body = describe(&status); }
+		if (request.requestLine.startsWith("GET")) { body = describe(&status, request.requestLine); }
 		else { body = act(request, &status); }
 		socket->write("HTTP/1.1 " + QByteArray::number(status) + (status == 200 ? " OK" : " Error") + "\r\nContent-Type: text/xml\r\nContent-Length: "
 			+ QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
 		socket->disconnectFromHost();
 	}
 
-	QByteArray describe(int* status) const
+	QByteArray describe(int* status, const QByteArray& requestLine = QByteArray()) const
 	{
+		if (mode == Mode::BadThenGood && requestLine.startsWith("GET /brokenDesc.xml")) { return QByteArray(NotAGateway); }
 		if (mode == Mode::DescriptionError) { *status = 500; return "oops"; }
 		if (mode == Mode::NoControlUrl) { return GatewayWithoutControlUrl; }
 		if (mode == Mode::IpWithoutControlUrl) { return GatewayWithIpAndPppConnection; }
@@ -418,6 +434,9 @@ private slots:
 
 	//! A WAN service with no <controlURL> is not addressable: the empty description-relative URL would put the SOAP
 	//! requests on rootDesc.xml, so the description must be refused and never talked to.
+	//! The first SSDP candidate is broken; a later working gateway must still be found (new-p12-182).
+	void aBadFirstCandidateDoesNotPreventFindingAWorkingGateway();
+
 	void aWanServiceWithoutControlUrlIsRefusedAndNeverTalkedTo();
 
 	//! Skipping it must not lose the device's other WAN service: the usable WANPPPConnection takes over.
