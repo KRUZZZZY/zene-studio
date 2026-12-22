@@ -34,6 +34,7 @@
 
 #include <QKeyEvent>
 #include <QLabel>
+#include <QPointer>
 #include <QLayout>
 #include <QMenu>
 #include <QScrollArea>
@@ -518,6 +519,63 @@ private slots:
 		}
 		QVERIFY2(checked >= 4, "too few rows were drawn to check");
 		QVERIFY2(belowTheFolder >= 1, "no row below the pinned folder's placeholder was checked");
+	}
+
+	/*! new-p15-230: TrackContainerView::clearAllTracks() (the Song::clearProject path,
+	 *  src/core/Song.cpp:2018) deletes every TrackView and its track but used to leave the
+	 *  pin strip holding the deleted pinned row: the strip stayed shown, its zero-height
+	 *  placeholder stayed in the scrolling list, and the placeholder map kept the dead
+	 *  view pointer as its key until the next realignTracks() sync. removeAllTrackViews()
+	 *  already synced after deleting; clearAllTracks() must too. Asserted synchronously,
+	 *  before any event processing could trigger that next sync. This slot runs last:
+	 *  it deletes the tracks the earlier slots accumulated. */
+	void clearingAllTracksDropsThePinnedStripState()
+	{
+		SongEditor* editor = getGUI()->songEditor()->m_editor;
+		TrackPinStrip* strip = editor->pinStrip();
+		Track* folder = Track::create(Track::Type::Folder, Engine::getSong());
+		Track::create(Track::Type::Sample, Engine::getSong());
+		QCoreApplication::processEvents();
+		TrackView* view = viewOf(folder);
+		QVERIFY(view != nullptr);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("track.set_pinned"),
+			{{QStringLiteral("track"), control::trackIdOf(folder)}, {QStringLiteral("pinned"), true}}).ok);
+		QTRY_VERIFY(strip->pinnedViews().contains(view));
+		QTRY_VERIFY(strip->isVisible());
+		saveShot("clear-pinned-before.png");
+
+		QWidget* content = editor->contentWidget()->widget();
+		QLayout* rows = content->layout();
+		const int index = editor->trackViews().indexOf(view);
+		QVERIFY(index >= 0);
+		QCOMPARE(rows->count(), editor->trackViews().count());
+		QPointer<QWidget> placeholder(rows->itemAt(index)->widget());
+		QVERIFY(placeholder != nullptr);
+		QCOMPARE(placeholder->height(), 0);
+
+		editor->clearAllTracks();
+
+		QCOMPARE(editor->trackViews().count(), 0);
+		QVERIFY2(placeholder.isNull(), "clearAllTracks left the pinned row's placeholder in the scrolling list");
+		QCOMPARE(rows->count(), 0);
+		QVERIFY2(!strip->isVisible(), "clearAllTracks left the empty pin strip shown");
+		QVERIFY2(strip->pinnedViews().isEmpty(), "clearAllTracks left a deleted view registered in the pin strip");
+		saveShot("clear-pinned-after.png");
+
+		// A second cycle on the emptied container: a fresh pinned folder still pins,
+		// and clearing again still drops it (a new view may reuse a deleted one's address).
+		Track* again = Track::create(Track::Type::Folder, Engine::getSong());
+		QCoreApplication::processEvents();
+		TrackView* againView = viewOf(again);
+		QVERIFY(againView != nullptr);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("track.set_pinned"),
+			{{QStringLiteral("track"), control::trackIdOf(again)}, {QStringLiteral("pinned"), true}}).ok);
+		QTRY_VERIFY(strip->pinnedViews().contains(againView));
+		editor->clearAllTracks();
+		QCOMPARE(editor->trackViews().count(), 0);
+		QVERIFY2(strip->pinnedViews().isEmpty(), "the second clearAllTracks left a deleted view in the pin strip");
+		QVERIFY(!strip->isVisible());
+		QCOMPARE(rows->count(), 0);
 	}
 
 private:
