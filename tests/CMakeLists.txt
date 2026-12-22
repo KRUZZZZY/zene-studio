@@ -1666,6 +1666,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/EffectRackAddTest.cpp
 	# 0.5.0 Q050-087: the device-chain patcher canvas - nodes, cables, add / connect / disconnect / reorder, Shift-click fan-out.
 	src/gui/PatcherCanvasTest.cpp
+	# Q050-443: the patcher canvas under one finger - touch drag connects, long press moves a node, cancel aborts.
+	src/gui/PatcherTouchTest.cpp
 	# 0.5.0 Q050-071: the in-process editor probe of the third-party plug-in compatibility matrix (skips unless ZENE_COMPAT_PROBE names a subject).
 	src/gui/PluginCompatEditorProbe.cpp
 	# BUG new-p9-242: LV2 help subwindows are destroyed with the view that owns them.
@@ -5317,6 +5319,7 @@ set_tests_properties(TrackManagerCpuColumnCaptureTest PROPERTIES ENVIRONMENT "QT
 set_tests_properties(NoteEditorLaneChooserCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PatcherTouchTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(Lv2ViewBaseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SideBarCloseLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

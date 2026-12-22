@@ -2609,6 +2609,7 @@ src/gui/NoteTransformActions.cpp
 src/gui/PanelShortcuts.cpp
 src/gui/ParameterGridDialog.cpp
 src/gui/PatcherCanvas.cpp
+src/gui/PatcherCanvasTouch.cpp
 src/gui/PatcherGraph.cpp
 src/gui/PeakControllerDialog.cpp
 src/gui/PerformView.cpp
@@ -3790,6 +3791,7 @@ tests/src/gui/OnlineHelpNoticeTest.cpp
 tests/src/gui/OscServerMenuTest.cpp
 tests/src/gui/PanelShortcutsTest.cpp
 tests/src/gui/PatcherCanvasTest.cpp
+tests/src/gui/PatcherTouchTest.cpp
 tests/src/gui/PatternTrackViewTeardownTest.cpp
 tests/src/gui/PerformViewTest.cpp
 tests/src/gui/PianoRollBenchmarkTest.cpp

@@ -11,6 +11,7 @@
 
 #include "PatcherCanvas.h"
 
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QLabel>
@@ -25,7 +26,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Appearance.h"
 #include "CommandForm.h"
+#include "DesignTokens.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -47,21 +50,34 @@ constexpr double Pitch = NodeWidth + NodeGap;
 constexpr double TopY = 52.0;
 constexpr double PortRadius = 6.0;
 constexpr double PortGrab = 10.0;
+constexpr double CableTouchGrab = 22.0;
 constexpr double PortSpacing = 16.0;
 constexpr double CableGrab = 6.0;
 constexpr double DragThreshold = 16.0;
 constexpr int CableSamples = 28;
-
+constexpr int LongPressMs = 500;
 } // namespace
 
 PatcherCanvas::PatcherCanvas(const QString& target, QWidget* parent)
 	: QWidget(parent)
 	, m_target(target)
+	, m_longPressTimer(new QTimer(this))
 {
 	setFocusPolicy(Qt::StrongFocus);
 	setMouseTracking(true);
+	// One finger is a chain gesture (Q050-443): accept touch ourselves (see PatcherCanvasTouch.cpp).
+	setAttribute(Qt::WA_AcceptTouchEvents, true);
 	setAccessibleName(tr("Chain canvas of %1").arg(target));
+	m_longPressTimer->setSingleShot(true);
+	connect(m_longPressTimer, &QTimer::timeout, this, &PatcherCanvas::touchLongPressed);
+	// The workspace applies at once (Appearance.h): re-size the buttons when it changes.
+	appearance::addWorkspaceListener(this, [this] { updateButtons(); });
 	refresh();
+}
+
+PatcherCanvas::~PatcherCanvas()
+{
+	appearance::removeWorkspaceListener(this);
 }
 
 QSize PatcherCanvas::sizeHint() const
@@ -172,21 +188,7 @@ int PatcherCanvas::inputPortAt(const QPointF& point, int* port) const
 
 int PatcherCanvas::edgeAt(const QPointF& point) const
 {
-	for (int e = 0; e < m_graph.edges.size(); ++e)
-	{
-		QPointF previous = cablePoint(m_graph.edges.at(e), 0.0);
-		for (int s = 1; s <= CableSamples; ++s)
-		{
-			const QPointF next = cablePoint(m_graph.edges.at(e), static_cast<double>(s) / CableSamples);
-			const QLineF segment(previous, next);
-			const QPointF toPoint = point - previous;
-			const double along = segment.length() > 0 ? QPointF::dotProduct(toPoint, next - previous) / (segment.length() * segment.length()) : 0.0;
-			const QPointF nearest = previous + std::clamp(along, 0.0, 1.0) * (next - previous);
-			if (QLineF(point, nearest).length() <= CableGrab) { return e; }
-			previous = next;
-		}
-	}
-	return -1;
+	return edgeAt(point, CableGrab);
 }
 
 // ------------------------------------------------------------------ painting
@@ -390,10 +392,10 @@ void PatcherCanvas::mouseMoveEvent(QMouseEvent* event)
 	if (m_drag != Drag::None) { update(); }
 }
 
-void PatcherCanvas::finishCable(const QPointF& point)
+void PatcherCanvas::finishCable(const QPointF& point, bool touch)
 {
 	int port = 0;
-	const int target = inputPortAt(point, &port);
+	const int target = touch ? inputPortInTouchTarget(point, &port) : inputPortAt(point, &port);
 	const int source = m_graph.indexOfNode(m_cableSource);
 	if (target < 0 || source < 0 || !m_graph.editable) { return; }
 	PatcherEdge edge;
@@ -415,7 +417,7 @@ void PatcherCanvas::mouseReleaseEvent(QMouseEvent* event)
 {
 	const Drag drag = m_drag;
 	m_drag = Drag::None;
-	if (event->button() == Qt::LeftButton && drag == Drag::Cable) { finishCable(QPointF(event->pos())); }
+	if (event->button() == Qt::LeftButton && drag == Drag::Cable) { finishCable(QPointF(event->pos()), false); }
 	else if (event->button() == Qt::LeftButton && drag == Drag::Node) { finishNodeDrag(QPointF(event->pos())); }
 	update();
 }
@@ -467,9 +469,16 @@ PatcherCanvasWindow::PatcherCanvasWindow(const QString& target, QWidget* parent)
 {
 	setWindowTitle(tr("Chain canvas - %1").arg(target));
 	auto* buttons = new QHBoxLayout;
+	buttons->setSpacing(tokens::targetSpacing(6));
 	const auto button = [&](const QString& text, const QString& name, auto slot) {
 		auto* b = new QPushButton(text, this);
 		b->setObjectName(name);
+		// Touch-workspace buttons are held to its side (44 px) by a per-widget stylesheet -
+		// the theme's min-height wins over setMinimumHeight; re-sized on workspace change.
+		if (tokens::touchWorkspace())
+		{
+			b->setStyleSheet(QStringLiteral("min-height: %1px").arg(tokens::tapTargetSize()));
+		}
 		connect(b, &QPushButton::clicked, m_canvas, slot);
 		buttons->addWidget(b);
 	};
@@ -488,7 +497,7 @@ PatcherCanvasWindow::PatcherCanvasWindow(const QString& target, QWidget* parent)
 	layout->addWidget(m_note);
 	const auto showNote = [this] {
 		const PatcherGraph& graph = m_canvas->graph();
-		m_note->setText(graph.editable ? tr("Drag from an output port to an input port to connect. Shift-click a cable to give it a second destination.")
+		m_note->setText(graph.editable ? tr("Drag from an output port to an input port to connect. Shift-click a cable to give it a second destination. On a touch screen, drag a finger the same way, and hold the finger on a node before dragging to move it.")
 			: tr("The cables are shown but cannot be changed here: %1").arg(graph.reason));
 	};
 	connect(m_canvas, &PatcherCanvas::changed, this, showNote);

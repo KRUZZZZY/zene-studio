@@ -230,6 +230,7 @@ SET(LMMS_SRCS
 	gui/shell/DeviceCardState.cpp
 	gui/shell/DevicePicker.cpp
 	gui/PatcherCanvas.cpp
+	gui/PatcherCanvasTouch.cpp
 	gui/PatcherGraph.cpp
 	gui/MissingDevicesNotice.cpp
 	gui/shell/DevicePanel.cpp
