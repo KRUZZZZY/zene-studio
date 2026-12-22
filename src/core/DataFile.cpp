@@ -1274,10 +1274,10 @@ bool DataFile::copyResources(const QString& resourcesDir)
  *        method whether this is the first call. If it is it will use the
  *        root element as the parent.
  */
-bool DataFile::hasLocalPlugins(QDomElement parent /* = QDomElement()*/, bool firstCall /* = true*/) const
+bool DataFile::hasLocalPluginsIn(const QDomDocument& doc)
 {
 	QVector<QDomElement> pending;
-	pending.append(firstCall ? documentElement() : parent);
+	pending.append(doc.documentElement());
 	while (!pending.isEmpty())
 	{
 		const QDomElement current = pending.takeLast();
@@ -1306,6 +1306,17 @@ bool DataFile::hasLocalPlugins(QDomElement parent /* = QDomElement()*/, bool fir
 		}
 	}
 	return false;
+}
+
+
+bool DataFile::hasLocalPlugins(QDomElement parent /* = QDomElement()*/, bool firstCall /* = true*/) const
+{
+	// The walk itself is hasLocalPluginsIn's; this member only chooses the
+	// starting element (the whole document, or a subtree when recursing).
+	if (firstCall) { return hasLocalPluginsIn(*this); }
+	QDomDocument subtree;
+	subtree.appendChild(parent.cloneNode(true));
+	return hasLocalPluginsIn(subtree);
 }
 
 
