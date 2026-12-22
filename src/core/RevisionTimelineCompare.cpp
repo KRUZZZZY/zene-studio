@@ -72,6 +72,31 @@ int indexPastTagEnd(const QString& text, int open)
 	return (close < 0) ? text.size() : close + 1;
 }
 
+//! The index just past \a delimiter, or the end of \a text when it never comes
+//! (the hand-edited tolerance: degrade to end-of-text, never hang or error).
+int indexPastDelimiter(const QString& text, int from, const QString& delimiter)
+{
+	const int close = text.indexOf(delimiter, from);
+	return (close < 0) ? text.size() : close + delimiter.size();
+}
+
+//! If the construct at \a open is a comment or a CDATA section, the index
+//! just past its real closing delimiter ('-->' / ']]>'); -1 otherwise. A
+//! '>' inside one of these precedes the close, so skipping only to the
+//! first '>' would resume inside it and count quoted tags as elements.
+int indexPastCommentOrCdata(const QString& text, int open)
+{
+	if (text.mid(open, 4) == QStringLiteral("<!--"))
+	{
+		return indexPastDelimiter(text, open + 4, QStringLiteral("-->"));
+	}
+	if (text.mid(open, 9) == QStringLiteral("<![CDATA["))
+	{
+		return indexPastDelimiter(text, open + 9, QStringLiteral("]]>"));
+	}
+	return -1;
+}
+
 //! Counts the element one '<' construct holds, if any, and returns the index the
 //! scan continues from. Split out of elementCounts() because the construct's
 //! kinds (a close tag, a declaration, a comment, an element, a stray '<') are
@@ -84,9 +109,11 @@ int countOneConstruct(const QString& text, int open, QHash<QString, int>* counts
 	if (first == QLatin1Char('/') || first == QLatin1Char('?') || first == QLatin1Char('!'))
 	{
 		// A close tag, a declaration or a comment: skipped whole. A comment
-		// carries no element, and skipping to the next '>' is what keeps
-		// "<note>" quoted inside one from counting as a note.
-		return indexPastTagEnd(text, nameStart);
+		// or CDATA section carries no element, and skipping past its real
+		// closing delimiter is what keeps "<note>" quoted inside one from
+		// counting as a note, even when a '>' precedes the quoted tag.
+		const int special = indexPastCommentOrCdata(text, open);
+		return (special >= 0) ? special : indexPastTagEnd(text, nameStart);
 	}
 	int end = nameStart;
 	while (end < text.size() && isNameChar(text.at(end))) { ++end; }
