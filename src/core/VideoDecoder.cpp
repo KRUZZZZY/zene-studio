@@ -124,6 +124,17 @@ struct VideoDecoder::Impl
 		return sought;
 	}
 
+	//! Whether the frame for @a seconds needs a seek first: nothing shown yet and the ask is past the start, the
+	//! ask is behind or far ahead of the shown frame, a seek already failed, or a demux read error stopped the
+	//! reading (cluster new-p14-360-port) - a seek that works clears that error, and one that does not is
+	//! remembered by seekFailed, so a failed read is never answered with the frame before it.
+	bool needsSeek(double at) const
+	{
+		if (seekFailed || media.readError != 0) { return true; }
+		if (!hasShown) { return at > Epsilon; }
+		return at < shownAt - Epsilon || at > shownAt + MaxDecodeAhead;
+	}
+
 	//! Decode forward until the shown frame is the last one at or before @a seconds (or the stream ends).
 	void advanceTo(double seconds)
 	{
@@ -201,10 +212,9 @@ QImage VideoDecoder::frameAt(double seconds, const QSize& box)
 	Impl& d = *m_impl;
 	double at = 0.0;
 	if (!d.timeInside(seconds, m_info.duration, &at)) { return QImage(); }  // no frame answers a request that is no time
-	const bool behind = d.seekFailed || (!d.hasShown ? at > Epsilon : at < d.shownAt - Epsilon);
-	const bool farAhead = d.hasShown && at > d.shownAt + MaxDecodeAhead;
-	if ((behind || farAhead) && !d.seek(at)) { return QImage(); }  // the demuxer refused the seek: no frame is the right one
+	if (d.needsSeek(at) && !d.seek(at)) { return QImage(); }  // the demuxer refused the seek: no frame is the right one
 	d.advanceTo(at);
+	if (d.media.readError != 0) { return QImage(); }  // reading stopped on an error: the next frame is unknown, not the shown one
 	return d.hasShown ? d.scaled(box) : QImage();
 }
 
