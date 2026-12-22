@@ -89,6 +89,13 @@ void PmpMapper::setServer(const QHostAddress& gateway, quint16 port)
 
 void PmpMapper::map(quint16 internalPort, quint16 externalPort, quint32 lifetime)
 {
+	// A PCP mapping is identified by the client address, the nonce, the protocol and the internal port, so a
+	// refresh of an open mapping must keep its nonce: a new one makes the router create a second mapping and
+	// leaves the first until its lease ends. PortMapping::renew() is the only caller that maps the same internal
+	// port again after a success; start() stops first, which forgets the result, so a distinct mapping - and
+	// every restart of a pending one - still gets a fresh nonce.
+	const bool refresh = m_result.ok && m_result.method == QLatin1String("pcp") && m_internal == internalPort;
+	m_refreshingPcp = refresh;
 	// A restart gets a new endpoint whenever the last attempt used one, whether it is still pending or was
 	// canceled by unmap(), which leaves the socket bound. NAT-PMP replies have no transaction id, so keep the
 	// old endpoint bound until the replacement has a different local port: the canceled attempt's late answers
@@ -128,8 +135,11 @@ void PmpMapper::map(quint16 internalPort, quint16 externalPort, quint32 lifetime
 	m_lifetime = lifetime;
 	m_result = MappingResult();
 	m_pcpFailure.clear();
-	m_nonce = QByteArray(PcpNonceBytes, Qt::Uninitialized);
-	QRandomGenerator::system()->fillRange(reinterpret_cast<quint32*>(m_nonce.data()), PcpNonceBytes / 4);
+	if (!refresh)
+	{
+		m_nonce = QByteArray(PcpNonceBytes, Qt::Uninitialized);
+		QRandomGenerator::system()->fillRange(reinterpret_cast<quint32*>(m_nonce.data()), PcpNonceBytes / 4);
+	}
 	advance(Step::Pcp);
 }
 
@@ -162,6 +172,8 @@ void PmpMapper::unmap()
 		}
 	}
 	m_result = MappingResult();
+	m_refreshingPcp = false;
+	m_nonce.clear();  // the next distinct mapping gets a fresh one
 }
 
 void PmpMapper::advance(Step next)
@@ -191,12 +203,24 @@ void PmpMapper::onTimeout()
 	if (++m_try < m_schedule.size()) { sendCurrent(); return; }
 	if (m_step == Step::Pcp)
 	{
-		m_pcpFailure = QStringLiteral("no PCP answer");
-		advance(Step::PmpAddress);
+		abandonPcp(QStringLiteral("no PCP answer"));
 		return;
 	}
 	finish(false, QStringLiteral("the router did not answer PCP or NAT-PMP on %1 port %2 (it may be off in the router's "
 		"settings)").arg(m_gateway.toString()).arg(m_serverPort));
+}
+
+//! PCP will not renew this attempt's mapping. A refresh reused an open mapping's nonce, and the NAT-PMP attempt
+//! that follows has no nonce to delete it with, so expire it here or it stays until its lease ends.
+void PmpMapper::abandonPcp(const QString& failure)
+{
+	m_pcpFailure = failure;
+	if (m_refreshingPcp)
+	{
+		m_socket->writeDatagram(encodePcpMapRequest(m_nonce, m_client, m_internal, 0, 0), m_gateway, m_serverPort);
+		m_refreshingPcp = false;
+	}
+	advance(Step::PmpAddress);
 }
 
 void PmpMapper::onReadyRead()
@@ -223,11 +247,11 @@ void PmpMapper::handle(const QByteArray& datagram)
 void PmpMapper::handlePcp(const QByteArray& datagram)
 {
 	const PcpReply reply = decodePcpReply(datagram, m_nonce);
-	if (reply.pmpOnly) { m_pcpFailure = QStringLiteral("the router speaks NAT-PMP only"); advance(Step::PmpAddress); return; }
+	if (reply.pmpOnly) { abandonPcp(QStringLiteral("the router speaks NAT-PMP only")); return; }
 	if (!reply.valid) { return; }
-	if (reply.result != 0) { m_pcpFailure = pcpResultText(reply.result); advance(Step::PmpAddress); return; }
+	if (reply.result != 0) { abandonPcp(pcpResultText(reply.result)); return; }
 	const QString missing = missingMappingReason(m_lifetime, reply.lifetime, reply.externalPort);
-	if (!missing.isEmpty()) { m_pcpFailure = missing; advance(Step::PmpAddress); return; }
+	if (!missing.isEmpty()) { abandonPcp(missing); return; }
 	m_result.method = QStringLiteral("pcp");
 	m_result.externalAddress = reply.externalAddress;
 	m_result.externalPort = reply.externalPort;

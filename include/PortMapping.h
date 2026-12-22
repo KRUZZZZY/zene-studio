@@ -91,6 +91,7 @@ private:
 	void handlePcp(const QByteArray& datagram);
 	void handlePmp(const QByteArray& datagram);
 	void advance(Step next);
+	void abandonPcp(const QString& failure);
 	void finish(bool ok, const QString& message);
 
 	QUdpSocket* m_socket;
@@ -107,6 +108,7 @@ private:
 	quint32 m_lifetime = 0;
 	MappingResult m_result;
 	QString m_pcpFailure;
+	bool m_refreshingPcp = false;  //!< this attempt reuses the nonce of an open PCP mapping
 };
 
 //! UPnP IGD: SSDP discovery, the device description, then SOAP AddPortMapping and GetExternalIPAddress.

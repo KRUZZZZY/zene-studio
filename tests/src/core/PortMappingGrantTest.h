@@ -1,6 +1,7 @@
 /*
- * PortMappingGrantTest.h - a gateway's success answer that grants no mapping, for
- *                          PortMappingCodecTest (0.5.0 F6, cluster new-p14-229)
+ * PortMappingGrantTest.h - split-out cases for PortMappingCodecTest: a gateway's
+ *                          success answer that grants no mapping, and the nonce a
+ *                          PCP renewal must keep (0.5.0 F6)
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -108,4 +109,89 @@ void PortMappingCodecTest::grantedPortZeroIsNotAMapping()
 	QVERIFY(!pcp.ok);
 	QVERIFY2(pcp.message.contains(QStringLiteral("external port")), qPrintable(pcp.message));
 	QVERIFY(pcp.method.isEmpty());
+}
+
+//! Endpoints that keep every socket on the loopback: the fake gateway, the UPnP search and this host.
+PortMapping::TestEndpoints PortMappingCodecTest::loopbackEndpoints()
+{
+	PortMapping::TestEndpoints endpoints;
+	endpoints.gateway = QHostAddress(QHostAddress::LocalHost);
+	endpoints.gatewayPort = m_gateway.localPort();
+	endpoints.local = QHostAddress(QStringLiteral("192.168.1.20"));
+	endpoints.upnpSearch = QHostAddress(QHostAddress::LocalHost);
+	endpoints.upnpSearchPort = m_gateway.localPort();
+	return endpoints;
+}
+
+//! Drops datagrams an earlier test left queued on the gateway (a PortMapping destructor's delete), so a test
+//! can count exactly the requests it sends.
+void PortMappingCodecTest::discardQueuedGatewayDatagrams()
+{
+	while (m_gateway.hasPendingDatagrams()) { m_gateway.receiveDatagram(); }
+	m_requests.clear();
+}
+
+//! A PCP renewal must extend the same mapping: the nonce is part of a PCP mapping's identity, so a renewal with
+//! a new one makes the router create a second mapping and leaves the first until its lease ends. The delete on
+//! stop must name the renewed mapping too, and a distinct mapping after stop must get a new nonce.
+void PortMappingCodecTest::pcpRenewalKeepsTheMappingNonce()
+{
+	m_mode = Gateway::Pcp;
+	discardQueuedGatewayDatagrams();
+	PortMapping mapping;
+	mapping.setTestEndpoints(loopbackEndpoints());
+	mapping.findChild<PmpMapper*>()->setRetrySchedule({60000});
+	QSignalSpy finished(&mapping, &PortMapping::finished);
+	mapping.start(41740);
+	QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+	QCOMPARE(m_requests.size(), 1);
+	const QByteArray nonce = m_requests.first().mid(24, 12);
+	QCOMPARE(nonce.size(), 12);
+	auto* renew = mapping.m_renew;
+	QVERIFY(renew);
+	QVERIFY(renew->isActive());  // armed at half the lease; the test never waits for its real-time timeout
+	renew->stop();
+	mapping.renew();
+	QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 5000);
+	QCOMPARE(m_requests.size(), 2);
+	QCOMPARE(m_requests.at(1).left(2), hex("0201"));
+	QCOMPARE(m_requests.at(1).mid(24, 12), nonce);  // the same PCP mapping, extended
+	mapping.stop();
+	QTRY_COMPARE_WITH_TIMEOUT(m_requests.size(), 3, 5000);
+	QCOMPARE(m_requests.at(2).left(2), hex("0201"));
+	QCOMPARE(m_requests.at(2).mid(4, 4), be32(0));  // the lifetime-0 delete ...
+	QCOMPARE(m_requests.at(2).mid(24, 12), nonce);  // ... names the mapping that was renewed
+	mapping.start(41740);  // a distinct mapping is a new identity
+	QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 5000);
+	QCOMPARE(m_requests.size(), 4);
+	QVERIFY(m_requests.at(3).mid(24, 12) != nonce);
+}
+
+//! A renewal whose PCP step is refused falls back to NAT-PMP, whose result has no nonce: the PCP mapping the
+//! renewal was extending must be expired first, or nothing can ever delete it and it stays until its lease ends.
+void PortMappingCodecTest::pcpRenewalFallingBackExpiresTheOldMapping()
+{
+	m_mode = Gateway::Pcp;
+	discardQueuedGatewayDatagrams();
+	PortMapping mapping;
+	mapping.setTestEndpoints(loopbackEndpoints());
+	mapping.findChild<PmpMapper*>()->setRetrySchedule({60000});
+	QSignalSpy finished(&mapping, &PortMapping::finished);
+	mapping.start(41740);
+	QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+	const QByteArray nonce = m_requests.first().mid(24, 12);
+	m_mode = Gateway::PmpOnly;  // the gateway stops speaking PCP: the renewal falls back
+	auto* renew = mapping.m_renew;
+	QVERIFY(renew);
+	renew->stop();
+	mapping.renew();
+	QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 5000);
+	const MappingResult renewed = finished.last().first().value<MappingResult>();
+	QVERIFY2(renewed.ok, qPrintable(renewed.message));
+	QCOMPARE(renewed.method, QStringLiteral("nat-pmp"));
+	QCOMPARE(m_requests.size(), 5);  // the PCP renewal, its delete, then NAT-PMP's address and map
+	QCOMPARE(m_requests.at(1).mid(24, 12), nonce);  // the renewal asked for the same PCP mapping
+	QCOMPARE(m_requests.at(2).left(2), hex("0201"));
+	QCOMPARE(m_requests.at(2).mid(4, 4), be32(0));  // and expired it before NAT-PMP took over
+	QCOMPARE(m_requests.at(2).mid(24, 12), nonce);
 }
