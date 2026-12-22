@@ -15,6 +15,7 @@
 #include <QPointF>
 #include <QRectF>
 #include <QString>
+#include <QTimer>
 #include <QWidget>
 
 #include "PatcherGraph.h"
@@ -22,6 +23,7 @@
 
 class QLabel;
 class QPainter;
+class QTouchEvent;
 
 namespace lmms::gui
 {
@@ -36,12 +38,21 @@ namespace lmms::gui
  *  give its source a second destination (the first cable stays); click a cable and press Delete to disconnect it;
  *  drag a node sideways to reorder the chain; right-click a node or a cable for its menu. The wiring can only be
  *  edited where the engine routes the chain through its graph (patcher.get_state's `editable`); on any other chain
- *  the canvas shows the cables read-only and says why, while adding, reordering and removing devices work as ever. */
+ *  the canvas shows the cables read-only and says why, while adding, reordering and removing devices work as ever.
+ *
+ *  Touch (Q050-443): one finger acts as the left mouse button - a touch drag from a port's touch target to another
+ *  node's input target connects, as a mouse drag does - except that a node is moved only by holding the finger on
+ *  it first (a long press) and then dragging, so a tap or a quick slide that selects a node never reorders the
+ *  chain by accident. In the touch workspace a port's hit target is at least 44 x 44 logical pixels (the workspace's
+ *  touchTargetSide), so a finger does not have to find the drawn dot; in the standard workspace it is the small
+ *  mouse-sized target the mouse path has always had. A TouchCancel aborts the gesture in flight - no cable drawn
+ *  in, no node moved, nothing written - and two fingers are not a chain gesture, so they are left untouched. */
 class LMMS_EXPORT PatcherCanvas : public QWidget
 {
 	Q_OBJECT
 public:
 	explicit PatcherCanvas(const QString& target, QWidget* parent = nullptr);
+	~PatcherCanvas() override;
 
 	const QString& target() const { return m_target; }
 	const PatcherGraph& graph() const { return m_graph; }
@@ -52,6 +63,10 @@ public:
 	QRectF nodeRect(int node) const;
 	QPointF outputPort(int node, int port = 0) const;
 	QPointF inputPort(int node, int port = 0) const;
+	//! The square a finger aims at: a port's centre with the side the workspace in force demands - at least
+	//! 44 px in the touch workspace, the small mouse-sized square otherwise. The mouse hit test is the
+	//! circular radius of the mouse path and does not widen with the workspace.
+	QRectF portTouchTarget(bool output, int node, int port) const;
 	//! The point of cable \a edge nearest to its middle, where a click lands on it.
 	QPointF cableMiddle(int edge) const;
 	int selectedEdge() const { return m_selectedEdge; }
@@ -82,6 +97,7 @@ protected:
 	void mouseReleaseEvent(QMouseEvent* event) override;
 	void keyPressEvent(QKeyEvent* event) override;
 	void contextMenuEvent(QContextMenuEvent* event) override;
+	bool event(QEvent* event) override;
 
 private:
 	enum class Drag { None, Cable, Node };
@@ -89,10 +105,17 @@ private:
 	int nodeAt(const QPointF& point) const;
 	int outputPortAt(const QPointF& point, int* port) const;
 	int inputPortAt(const QPointF& point, int* port) const;
+	//! The touch workspace's square port targets (portTouchTarget), for a finger only; the mouse keeps
+	//! the small circular radius above in every workspace (Q050-443 round 2).
+	int outputPortInTouchTarget(const QPointF& point, int* port) const;
+	int inputPortInTouchTarget(const QPointF& point, int* port) const;
 	int edgeAt(const QPointF& point) const;
+	int edgeAt(const QPointF& point, double grab) const;
 	QPointF cablePoint(const PatcherEdge& edge, double t) const;
 	void beginCable(const QString& sourceRef, int sourcePort);
-	void finishCable(const QPointF& point);
+	//! Land a dragged cable at \a point: the finger releases onto the square touch target, the mouse
+	//! onto its small circular radius - the same hit test that started the drag (Q050-443 round 2).
+	void finishCable(const QPointF& point, bool touch);
 	void finishNodeDrag(const QPointF& point);
 	bool applyWiring(const PatcherGraph& wiring);
 	bool dispatch(const QString& command, const QJsonObject& args);
@@ -100,6 +123,17 @@ private:
 	void paintCables(QPainter& painter) const;
 	void paintNodes(QPainter& painter) const;
 	void paintDraggedCable(QPainter& painter) const;
+	bool touchBegin(QTouchEvent* event);
+	bool touchMove(QTouchEvent* event);
+	bool touchEnd(QTouchEvent* event);
+	void touchCancel();
+	void touchLongPressed();
+	void resetTouch();
+	void updateButtons();
+	QPointF touchPosition(const QTouchEvent* event) const;
+	//! The side of a port's square finger target now: the workspace's touch minimum in the touch workspace,
+	//! the small mouse-sized square otherwise (re-read each press, so it follows the workspace in force).
+	double portTargetSide() const;
 
 	QString m_target;
 	PatcherGraph m_graph;
@@ -111,6 +145,11 @@ private:
 	QPointF m_pressed;
 	int m_selectedNode = -1;
 	int m_selectedEdge = -1;
+	bool m_touchActive = false;		//!< one finger is down and its gesture is ours
+	bool m_touchSuppressed = false;	//!< a second finger took the sequence: a gesture, not a chain edit
+	int m_touchId = -1;			//!< the accepted finger, so a later finger never steers its drag
+	bool m_nodeArmed = false;		//!< a long press armed the node under the finger for moving
+	QTimer* m_longPressTimer = nullptr;	//!< fires the long press that arms the node (Q050-443)
 };
 
 //! The window around a canvas: its target's name, an Add device button, Move Left / Move Right / Remove for the
