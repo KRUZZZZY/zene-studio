@@ -37,6 +37,7 @@
 
 #include "ArrangerClipKeys.h"
 #include "Clip.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "DesignTokens.h"
@@ -182,11 +183,59 @@ int FolderSummaryLane::spanAt(const QPoint& pos) const
 
 bool FolderSummaryLane::moveSpan(const FolderSpan& span, tick_t delta)
 {
+	// new-p17-57: the copy path clamps its destination to zero; a move clamps the same way, so a drag
+	// left past the song's start lands at zero (one undo step) instead of being refused. The commands
+	// still refuse a delta that would pass zero (a caller naming its own delta), so nothing here can
+	// place a clip before tick zero - span.start is the earliest clip of a summary clip.
+	const tick_t clamped = std::max<tick_t>(-span.start, delta);
 	const bool done = run(QStringLiteral("track.folder_move"), {{QStringLiteral("folder"), control::trackIdOf(m_folder)},
-		{QStringLiteral("delta"), static_cast<int>(delta)}, {QStringLiteral("start"), static_cast<int>(span.start)},
+		{QStringLiteral("delta"), static_cast<int>(clamped)}, {QStringLiteral("start"), static_cast<int>(span.start)},
 		{QStringLiteral("end"), static_cast<int>(span.end)}});
 	update();
 	return done;
+}
+
+//! new-p17-57: the earliest clip of the selected summary spans (-1 when none holds a clip).
+tick_t selectedSpansEarliest()
+{
+	tick_t earliest = -1;
+	for (const FolderSpanSelection::Selected& each : FolderSpanSelection::instance().selected())
+	{
+		if (each.folder == nullptr) { continue; }
+		for (const Clip* clip : folderSpanClips(*each.folder, each.span))
+		{
+			const tick_t start = clip->startPosition().getTicks();
+			if (earliest < 0 || start < earliest) { earliest = start; }
+		}
+	}
+	return earliest;
+}
+
+//! new-p17-57: the earliest of the arranger's ordinary selected clips (-1 when none).
+tick_t selectedOrdinaryEarliest()
+{
+	tick_t earliest = -1;
+	for (const QJsonValue& id : arrangerkeys::selectedClipIds())
+	{
+		control::ClipRef ref;
+		ControlResult error;
+		if (!control::resolveClip(id.toString(), &ref, &error) || ref.clip == nullptr) { continue; }
+		const tick_t start = ref.clip->startPosition().getTicks();
+		if (earliest < 0 || start < earliest) { earliest = start; }
+	}
+	return earliest;
+}
+
+/*! new-p17-57: the clamp for a selected-span drag - the earliest clip of EVERY target the move takes
+ *  (all selected spans plus the arranger's ordinary selected clips), so dragging a later span left
+ *  still lands the whole group at tick zero. -1 when the targets hold no clip (the command refuses). */
+tick_t selectedEarliest()
+{
+	const tick_t spans = selectedSpansEarliest();
+	const tick_t ordinary = selectedOrdinaryEarliest();
+	if (spans < 0) { return ordinary; }
+	if (ordinary < 0) { return spans; }
+	return std::min(spans, ordinary);
 }
 
 bool FolderSummaryLane::copySpan(const FolderSpan& span, tick_t position)
@@ -398,8 +447,14 @@ void FolderSummaryLane::finishDrag(const FolderSpan& span, Drag drag, tick_t del
 	else if (!FolderSpanSelection::instance().holds(m_folder, span)) { moveSpan(span, delta); }
 	else
 	{
+		// new-p17-57: clamp against the earliest clip of the WHOLE selection (every selected span
+		// and the arranger's ordinary selected clips), not just the dragged span - dragging a
+		// later span left would otherwise still pass zero for an earlier held clip and the command
+		// would refuse the whole move. One clamped delta, one undo step.
+		const tick_t earliest = selectedEarliest();
+		const tick_t clamped = earliest >= 0 ? std::max<tick_t>(-earliest, delta) : delta;
 		QJsonObject args = targetsOf(span);
-		args.insert(QStringLiteral("delta"), static_cast<int>(delta));
+		args.insert(QStringLiteral("delta"), static_cast<int>(clamped));
 		run(QStringLiteral("track.folder_span_move"), args);
 	}
 }
