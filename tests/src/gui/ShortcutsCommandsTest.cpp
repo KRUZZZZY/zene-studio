@@ -33,6 +33,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QMenu>
+#include <QMenuBar>
 #include <QTemporaryDir>
 
 #include "ControlRegistry.h"
@@ -120,6 +122,34 @@ bool listed(QJsonArray array, const QString& id)
 {
 	for (const QJsonValue& value : array) { if (value.toString() == id) { return true; } }
 	return false;
+}
+
+//! The top-level menu whose label (mnemonic '&' aside) is @a text, or nullptr.
+QMenu* topMenu(const QString& text)
+{
+	for (QAction* top : gui::getGUI()->mainWindow()->menuBar()->actions())
+	{
+		if (top->menu() != nullptr && top->text().remove(QLatin1Char('&')) == text) { return top->menu(); }
+	}
+	return nullptr;
+}
+
+//! The action in @a menu labelled @a text, or nullptr.
+QAction* actionNamed(QMenu* menu, const QString& text)
+{
+	for (QAction* action : menu->actions())
+	{
+		if (action->text() == text) { return action; }
+	}
+	return nullptr;
+}
+
+//! @a menu's action labelled @a text after the menu rebuilt itself as it does on show. Reading the
+//! live QAction directly (not shortcuts.list, which repairs bindings as it lists them) is the oracle.
+QAction* rebuiltAction(QMenu* menu, const QString& text)
+{
+	emit menu->aboutToShow();
+	return actionNamed(menu, text);
 }
 
 } // namespace
@@ -416,6 +446,58 @@ private slots:
 		QVERIFY2(forced.ok, qPrintable(forced.errorMessage));
 		QCOMPARE(binding(two.second.id).keys, key);
 		QVERIFY(binding(two.first.id).keys != key);
+	}
+
+	//! BUG (cluster new-p14-321): the View menu rebuilds itself on show (MainWindow::updateViewMenu
+	//! clears it and creates new actions), so an override set on one of its recreated actions must
+	//! still be on the new action after the next rebuild - without shortcuts.list being called to
+	//! repair it (bindings() repairs only when bindings are listed).
+	void aRebuiltViewMenuKeepsItsShortcutOverride()
+	{
+		QMenu* view = topMenu(QStringLiteral("View"));
+		QVERIFY(view != nullptr);
+		QVERIFY(rebuiltAction(view, QStringLiteral("Smooth scroll")) != nullptr);
+		QVERIFY2(run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), QStringLiteral("View ▸ Smooth scroll")},
+			{QStringLiteral("keys"), QStringLiteral("Ctrl+Alt+F12")}}).ok,
+			"setting the override on the recreated View action was refused");
+		QAction* after = rebuiltAction(view, QStringLiteral("Smooth scroll"));
+		QVERIFY(after != nullptr);
+		QCOMPARE(after->shortcut().toString(QKeySequence::PortableText), QStringLiteral("Ctrl+Alt+F12"));
+
+		// Proof capture (new-p14-321): only when asked, grab the rebuilt View menu showing the kept
+		// override. Driver: ZENE_GUI_PROOF_DIR=<dir> ./ShortcutsCommandsTest aRebuiltViewMenuKeepsItsShortcutOverride
+		const QString proofDir = qEnvironmentVariable("ZENE_GUI_PROOF_DIR");
+		if (!proofDir.isEmpty())
+		{
+			view->ensurePolished();
+			view->resize(view->sizeHint());
+			view->popup(QPoint(0, 0));
+			QCoreApplication::processEvents();
+			const QString path = proofDir + QStringLiteral("/view-menu-shortcut-override.png");
+			const bool saved = view->grab().save(path, "PNG");
+			qInfo() << "view menu proof screenshot:" << path << "grab saved=" << saved;
+			view->close();
+		}
+	}
+
+	//! The same for a lazily rebuilt SUBMENU: Edit > Controller Templates re-reads its templates on
+	//! show (populateControllerTemplateMenu clears and recreates its actions), so its "Save current
+	//! mappings as..." action must keep its override across a rebuild.
+	void aRebuiltSubmenuKeepsItsShortcutOverride()
+	{
+		QMenu* edit = topMenu(QStringLiteral("Edit"));
+		QVERIFY(edit != nullptr);
+		QAction* host = actionNamed(edit, QStringLiteral("Controller Templates"));
+		QVERIFY(host != nullptr && host->menu() != nullptr);
+		QMenu* templates = host->menu();
+		QVERIFY(rebuiltAction(templates, QStringLiteral("Save current mappings as...")) != nullptr);
+		QVERIFY2(run(QStringLiteral("shortcuts.set"),
+			{{QStringLiteral("id"), QStringLiteral("Edit ▸ Controller Templates ▸ Save current mappings as...")},
+				{QStringLiteral("keys"), QStringLiteral("Ctrl+Alt+F11")}}).ok,
+			"setting the override on the recreated submenu action was refused");
+		QAction* after = rebuiltAction(templates, QStringLiteral("Save current mappings as..."));
+		QVERIFY(after != nullptr);
+		QCOMPARE(after->shortcut().toString(QKeySequence::PortableText), QStringLiteral("Ctrl+Alt+F11"));
 	}
 };
 
