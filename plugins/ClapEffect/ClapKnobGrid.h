@@ -46,11 +46,12 @@ inline int fillClapKnobGrid(QGridLayout* grid, const std::vector<ClapParamModel*
 	constexpr int KnobsPerRow = 4;
 	while (QLayoutItem* item = grid->takeAt(0))
 	{
-		if (QWidget* widget = item->widget())
-		{
-			widget->hide();
-			widget->deleteLater();
-		}
+		// cluster new-p9-6: destroy, do not queue. sync() has already deleted a removed
+		// parameter's model by the time this runs (parametersChanged), so a hidden knob
+		// left alive until the deferred-deletion event could still take a queued widget
+		// event with its dead model. Deleting here - off this call stack, not inside a
+		// knob signal - leaves no window in which an event can reach it bound to nothing.
+		delete item->widget();
 		delete item;
 	}
 	int visible = 0;
