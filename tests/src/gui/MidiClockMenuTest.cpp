@@ -33,11 +33,19 @@
 #include <QtTest>
 
 #include <QAction>
+#include <QActionGroup>
+#include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
+#include <QFont>
 #include <QJsonArray>
+#include <QLabel>
 #include <QJsonObject>
 #include <QMenu>
+#include <QPointer>
 #include <QTemporaryDir>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include <functional>
 
@@ -83,6 +91,12 @@ QMenu* sourceMenu(QMenu* clock)
 {
 	QAction* entry = item(clock, QStringLiteral("Clock Source"));
 	return entry != nullptr ? entry->menu() : nullptr;
+}
+
+//! The exclusive QActionGroup holding the Clock Source entries of \a source, or nullptr.
+QActionGroup* sourceGroup(QMenu* source)
+{
+	return source != nullptr ? source->findChild<QActionGroup*>() : nullptr;
 }
 
 //! A clock-source name the follower can hold, exactly at its capacity: the
@@ -165,6 +179,78 @@ void saveShot(QMenu* menu, const QString& name)
 	menu->ensurePolished();
 	menu->resize(menu->sizeHint());
 	menu->grab().save(QDir(dir).filePath(name));
+}
+
+//! Retired generation-1 lines read from the live QPointers: still in the group, already
+//! detached from the submenu (parent()==nullptr), and already out of any group
+//! (actionGroup()==nullptr). With the fix: 0 / 2 / 2 of 2; reverted: 2 / 0 / 0 of 2.
+QStringList retiredLines(QActionGroup* group, const QList<QPointer<QAction>>& retired)
+{
+	int inGroup = 0;
+	int parentNull = 0;
+	int groupNull = 0;
+	for (const QPointer<QAction>& old : retired)
+	{
+		if (old.isNull()) { continue; }
+		if (group->actions().contains(old.data())) { ++inGroup; }
+		if (old->parent() == nullptr) { ++parentNull; }
+		if (old->actionGroup() == nullptr) { ++groupNull; }
+	}
+	return {QStringLiteral("retired gen1 still in group: %1 of %2").arg(inGroup).arg(retired.size()),
+		QStringLiteral("retired gen1 parent==nullptr: %1 of %2").arg(parentNull).arg(retired.size()),
+		QStringLiteral("retired gen1 actionGroup==nullptr: %1 of %2").arg(groupNull).arg(retired.size())};
+}
+
+//! Observed membership of the live objects after a rebuild: the submenu's own action
+//! texts, the exclusive group's action texts and checked texts, and the retired
+//! generation-1 counts above. Computed from the objects at capture time - with the fix
+//! reverted this reads group=6 / retired-in-group=2, with it group=2 / retired-in-group=0,
+//! while the submenu line is 2 either way.
+QString rebuildMembershipText(QMenu* source, QActionGroup* group,
+	const QList<QPointer<QAction>>& retired)
+{
+	QStringList menuTexts;
+	for (QAction* action : source->actions()) { menuTexts.append(action->text()); }
+	QStringList groupTexts;
+	QStringList checkedTexts;
+	for (QAction* action : group->actions())
+	{
+		groupTexts.append(action->text());
+		if (action->isChecked()) { checkedTexts.append(action->text()); }
+	}
+	QStringList lines{
+		QStringLiteral("submenu actions: %1 [%2]").arg(source->actions().size()).arg(menuTexts.join(QStringLiteral(", "))),
+		QStringLiteral("group actions: %1 [%2]").arg(group->actions().size()).arg(groupTexts.join(QStringLiteral(", "))),
+		QStringLiteral("checked in group: [%1]").arg(checkedTexts.join(QStringLiteral(", ")))};
+	lines.append(retiredLines(group, retired));
+	return lines.join(QLatin1Char('\n'));
+}
+
+//! Evidence only (cluster new-p21-243 round 2): with ZENE_MIDI_CLOCK_SHOT_DIR set, save
+//! a panel showing the rendered submenu beside its observed group membership. The menu
+//! alone cannot show group membership - the old code also rendered two entries - so the
+//! membership lines, read from the live group/submenu/retired actions, are the evidence.
+void saveRebuildShot(QMenu* source, QActionGroup* group, const QList<QPointer<QAction>>& retired)
+{
+	const QString dir = qEnvironmentVariable("ZENE_MIDI_CLOCK_SHOT_DIR");
+	if (dir.isEmpty()) { return; }
+	source->ensurePolished();
+	source->resize(source->sizeHint());
+	QWidget panel;
+	QVBoxLayout layout(&panel);
+	QLabel heading(QStringLiteral("Clock Source rebuilt twice - no DeferredDelete between rebuilds"));
+	QLabel menuShot;
+	menuShot.setPixmap(source->grab());
+	QLabel membership(rebuildMembershipText(source, group, retired));
+	membership.setFont(QFont(QStringLiteral("DejaVu Sans Mono")));
+	layout.addWidget(&heading);
+	layout.addWidget(&menuShot);
+	layout.addWidget(&membership);
+	panel.setMinimumWidth(560);
+	panel.ensurePolished();
+	panel.resize(panel.sizeHint());
+	panel.show();
+	panel.grab().save(QDir(dir).filePath(QStringLiteral("clock-source-group-rebuilt.png")));
 }
 
 } // namespace
@@ -523,6 +609,55 @@ private slots:
 		QVERIFY2(!refused.ok, "the withheld name must be one clock.slave_set refuses");
 		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(clockPart("slave").value(QStringLiteral("source_port")).toString(), holdable);
+	}
+
+	//! cluster new-p21-243: a rebuild must retire the old entries SYNCHRONOUSLY from the
+	//! submenu, from the exclusive group and from the submenu's child list. Deferred
+	//! deletion alone leaves them in items.sources (and as children of the menu) until
+	//! the event loop turns, so a second rebuild before that turn accumulates stale
+	//! checked entries in the group. No event loop turn happens between the rebuilds
+	//! below - that absence is the point, not a timing race.
+	void rebuildRetiresOldSourceActionsSynchronously()
+	{
+		DeviceListReply devices({QStringLiteral("PortA")});
+		QVERIFY2(devices.installed(), "midi.device_list is not registered");
+		QMenu parent;
+		QMenu* clock = addMidiClockMenu(&parent);
+		QMenu* source = sourceMenu(clock);
+		QVERIFY(source != nullptr);
+		QActionGroup* group = sourceGroup(source);
+		QVERIFY(group != nullptr);
+		QCOMPARE(source->actions().size(), 2);   // "Any Input" and PortA
+		QCOMPARE(group->actions().size(), 2);
+		QList<QPointer<QAction>> retired;
+		for (QAction* action : source->actions()) { retired.append(action); }
+
+		// Two rebuilds, exactly as opening Clock Source twice runs rebuildSourceItems,
+		// but with no processEvents in between to honour the pending deleteLaters.
+		emit source->aboutToShow();
+		emit source->aboutToShow();
+
+		// Capture the observed membership BEFORE the assertions, so a failing run
+		// (product fix reverted) records group=6/stale-retirees in the same shot
+		// shape that a passing run records group=2/no-stale-retirees.
+		saveRebuildShot(source, group, retired);
+
+		QCOMPARE(source->actions().size(), 2);
+		QCOMPARE(group->actions().size(), 2);
+		for (const QPointer<QAction>& old : retired)
+		{
+			QVERIFY(!old.isNull());
+			QVERIFY2(old->parent() == nullptr, "retired source action is still a child of the submenu");
+			QVERIFY2(old->actionGroup() == nullptr, "retired source action is still in the exclusive group");
+			QVERIFY(!group->actions().contains(old.data()));
+		}
+		saveShot(source, QStringLiteral("clock-source-rebuilt.png"));
+
+		// Deferred deletion still reaps the reparented retirees once dispatched.
+		// (processEvents() alone does not deliver DeferredDelete events; Qt's
+		// documented dispatcher workaround is sendPostedEvents for them.)
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		for (const QPointer<QAction>& old : retired) { QVERIFY(old.isNull()); }
 	}
 
 private:
