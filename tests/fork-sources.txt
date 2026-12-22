@@ -4902,3 +4902,8 @@ tests/src/gui/MixerChannelColorUndoTest.cpp
 # (the agent's plugin.unload, the rack's own Remove, a cleared chain) - the precondition behind the finding
 # that the dialog's XY pad could read a freed FloatModel. Drives the real device, rack and dialog.
 tests/src/plugins/DelayControlsDialogTeardownTest.cpp
+tests/src/tracks/InstrumentLoadRefusalTest.cpp
+tests/src/gui/InstrumentLoadRefusalGuiTest.cpp
+tests/src/plugins/Q359RefuserTestInstrument.cpp
+docs/qwen-fixes-2026-10/cluster-Q050-359-forward.md
+docs/050-features/Q050-359-forward.md

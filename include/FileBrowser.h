@@ -170,6 +170,9 @@ public slots:
 	//! Hands the widget a handle without starting a preview - the state a browser is in when it is
 	//! destroyed while a preview plays, or when the engine is already gone and it cannot start one.
 	void setPreviewPlayHandleForTest(PlayHandle* handle) { m_previewPlayHandle = handle; }
+	//! Test seam (Q050-359): the real handleFile() - what "Send to active instrument-track" runs once it has found
+	//! the open instrument window's track - without the context menu and the workspace lookup in front of it.
+	void handleFileForTest(FileItem* file, InstrumentTrack* track) { handleFile(file, track); }
 #endif
 
 protected:

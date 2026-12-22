@@ -140,8 +140,10 @@ PresetPreviewPlayHandle::PresetPreviewPlayHandle( const QString & _preset_file, 
 		{
 			const PluginFactory::PluginInfoAndKey& infoAndKey =
 				getPluginFactory()->pluginSupportingExtension(ext);
+			bool refused = false;
 			i = s_previewTC->previewInstrumentTrack()->
-				loadInstrument(infoAndKey.info.name(), &infoAndKey.key);
+				loadInstrument(infoAndKey.info.name(), &infoAndKey.key, false, &refused);
+			if( refused ) { i = nullptr; }  // Q050-359: the kept instrument does not open this file
 		}
 		if( i != nullptr )
 		{

@@ -2904,6 +2904,20 @@ list(APPEND LMMS_TESTS src/core/JournalBeginGuardTest.cpp)
 # `ctest -N`, and only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/core/ControlSessionRecordLandPlaybackTest.cpp)
 
+# Q050-359 forward fix: a refused instrument load keeps the track's instrument, and an accepted one keeps its own
+# stream across the old hosted instrument's sweeping teardown. The accepted case loads the build's lb302 module.
+# Registered LAST for the same reason as the tests above: the mechanical negative control (qwen/negctl.py) reads the
+# test NAMES out of `ctest -N`, and only the high-numbered ones are visible.
+if(TARGET lb302)
+	list(APPEND LMMS_TESTS src/tracks/InstrumentLoadRefusalTest.cpp)
+endif()
+# Q050-359 forward fix, round 2: nothing is loaded into the instrument a refused load kept (the instrument window's
+# preset-file drop, the file browser's load, and plugin.load for a device of the module the track already holds).
+# It copies the build's audiofileprocessor module and the Q359 refuser fixture module into a plug-in directory of its own.
+if(TARGET audiofileprocessor)
+	list(APPEND LMMS_TESTS src/gui/InstrumentLoadRefusalGuiTest.cpp)
+endif()
+
 # cluster gui-1129-session-c-multichannel-surround-device-c-34b5e30a245f: the Inspector's own
 # "Add Insert..." opened the generic plugin.load command form (its help, 'fx-<n>' and "Command ID:
 # plugin.load" on screen) instead of an effect picker. It now opens the DevicePicker the Device
@@ -3209,6 +3223,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# The vstbase module resolves the LMMS core symbols from its host process,
 		# so the test binary has to export its symbols exactly like the zene
 		# executable does.
+		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
+	endif()
+	# Q050-359: the accepted-load case loads the build's own lb302 module, so it is built before the test runs and the
+	# test binary exports the LMMS symbols the module resolves from its host (MpePlaybackTest's reason).
+	if(LMMS_TEST_NAME STREQUAL "InstrumentLoadRefusalTest")
+		add_dependencies(${LMMS_TEST_NAME} lb302)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
 		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 	endif()
 	# cluster new-p9-329-port: OpulenZLifetimeTest compiles the OpulenZ plug-in's
@@ -4618,6 +4640,28 @@ target_compile_definitions(ImportFilterTest PRIVATE
 add_dependencies(ImportFilterTest throwing_import_filter_test_plugin)
 set_tests_properties(ImportFilterTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Q050-359 round 2: a TEST SUBJECT module that opens ".q359" files and can decline to load (tests/src/plugins/
+# Q359RefuserTestInstrument.cpp). It is built into a directory of its own and never installed; the GUI test copies it
+# into the plug-in directory it assembles, beside the build's audiofileprocessor module.
+if(TARGET InstrumentLoadRefusalGuiTest)
+	add_library(q359_refuser_test_instrument MODULE src/plugins/Q359RefuserTestInstrument.cpp)
+	target_include_directories(q359_refuser_test_instrument PRIVATE
+		$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	)
+	target_link_libraries(q359_refuser_test_instrument PRIVATE zene ${QT_LIBRARIES})
+	target_compile_features(q359_refuser_test_instrument PRIVATE cxx_std_20)
+	target_compile_definitions(q359_refuser_test_instrument PRIVATE PLUGIN_NAME=q359_refuser_test_instrument)
+	set_target_properties(q359_refuser_test_instrument PROPERTIES
+		LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/q359-refuser"
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/q359-refuser"
+	)
+	set_target_properties(InstrumentLoadRefusalGuiTest PROPERTIES ENABLE_EXPORTS ON)
+	target_compile_definitions(InstrumentLoadRefusalGuiTest PRIVATE
+		LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins"
+		LMMS_Q359_REFUSER_DIR="${CMAKE_CURRENT_BINARY_DIR}/q359-refuser")
+	add_dependencies(InstrumentLoadRefusalGuiTest audiofileprocessor q359_refuser_test_instrument)
+endif()
 
 # A source-contract check for the spectrum view's first-paint decay state. The
 # view needs GuiApplication to construct, so this test checks the initializer

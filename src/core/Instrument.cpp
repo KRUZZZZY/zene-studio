@@ -79,13 +79,21 @@ Instrument::~Instrument()
 	emit aboutToBeDestroyed();
 	// MX-157: the latency was this instrument's; the next one on the track reports its own. The output
 	// buses (a member of the hosting class) have already taken themselves off the mixer's list.
-	if (m_instrumentTrack != nullptr) { m_instrumentTrack->audioBusHandle()->setSourceLatencyFrames(0); }
+	if (drivesTrackLatency()) { m_instrumentTrack->audioBusHandle()->setSourceLatencyFrames(0); }
+}
+
+bool Instrument::drivesTrackLatency() const
+{
+	if (m_instrumentTrack == nullptr) { return false; }
+	const Instrument* const live = m_instrumentTrack->instrument();
+	return live == nullptr || live == this;
 }
 
 void Instrument::reportLatency(int frames)
 {
 	frames = std::max(0, frames);
-	if (m_instrumentTrack != nullptr) { m_instrumentTrack->audioBusHandle()->setSourceLatencyFrames(frames); }
+	m_reportedLatency.store(frames, std::memory_order_relaxed);
+	if (drivesTrackLatency()) { m_instrumentTrack->audioBusHandle()->setSourceLatencyFrames(frames); }
 	if (InstrumentOutputBuses* buses = outputBuses()) { buses->setSourceLatencyFrames(frames); }
 }
 

@@ -28,6 +28,7 @@
 
 #include <QString>
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -228,6 +229,10 @@ public:
 	void reportLatency(int frames);
 	//! MX-157: what the last reportLatency() published on this instrument's track; 0 by default.
 	int reportedLatencyFrames() const;
+	/*! Q050-359: what THIS instrument last reported through reportLatency(), whether or not it was the track's
+	 *  instrument at the time. A candidate that is still being loaded reports while the live instrument keeps the
+	 *  track's latency; InstrumentTrack::loadInstrument() publishes this value when it adopts the candidate. */
+	int lastReportedLatencyFrames() const noexcept { return m_reportedLatency.load(std::memory_order_relaxed); }
 
 	bool isBendable() const
 	{
@@ -334,8 +339,13 @@ protected:
 
 
 private:
+	//! Q050-359: true when this instrument may write the track's source latency - it is the track's instrument, or
+	//! the track has none. A candidate being loaded beside the live instrument may not.
+	bool drivesTrackLatency() const;
+
 	InstrumentTrack * m_instrumentTrack;
 	Flags m_flags;
+	std::atomic<int> m_reportedLatency{0};
 };
 
 

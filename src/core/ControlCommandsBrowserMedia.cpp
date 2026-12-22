@@ -328,7 +328,9 @@ Track* loadAsInstrument(const QString& path, ControlResult* error)
 		track->replaceInstrument(DataFile(path));
 		return track;
 	}
-	if (Instrument* instrument = track->loadInstrument(plugin.info.name(), &plugin.key)) { instrument->loadFile(path); }
+	bool refused = false;
+	Instrument* instrument = track->loadInstrument(plugin.info.name(), &plugin.key, false, &refused);
+	if (instrument != nullptr && !refused) { instrument->loadFile(path); }  // Q050-359: nothing loads into a refusal's answer
 	return track;
 }
 

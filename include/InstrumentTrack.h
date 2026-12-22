@@ -312,10 +312,44 @@ public:
 	using Track::setJournalling;
 
 
-	// load instrument whose name matches given one
+	/*! load instrument whose name matches given one.
+	 *  Q050-359: the instrument is built BEFORE the track's own is touched. A module that cannot be created (an
+	 *  unknown name, a host with no runtime, a plug-in binary that is not installed) is refused: the track keeps its
+	 *  instrument, its state, its name, its stream and its reported latency, and the answer is that unchanged
+	 *  instrument - never null, so a caller that loads a file into the result cannot dereference a null. A track
+	 *  with no instrument at all has nothing to keep: it gets the empty placeholder (descriptor "dummy"), which is
+	 *  the answer, as it always was. A caller tells a refusal by what it got: its descriptor name is not the one
+	 *  it asked for. An empty name asks for the placeholder and is honoured.
+	 *
+	 *  The answer alone cannot tell a refusal from a success - the kept instrument may be of the very module that
+	 *  was asked for (two CLAP or VST3 devices share one module name) - so a caller that must know passes
+	 *  @a refused: it is set to true exactly when the load was refused (the answer is then the instrument the
+	 *  track already had, and nothing may be loaded into it on the request's behalf), false otherwise. */
 	Instrument * loadInstrument(const QString & _instrument_name,
 				const Plugin::Descriptor::SubPluginFeatures::Key* key = nullptr,
-				bool keyFromDnd = false);
+				bool keyFromDnd = false, bool* refused = nullptr);
+
+	/*! Q050-359: while a load is in flight, the play handles of @a instrument survive this track's removal sweeps
+	 *  (AudioEngine::removePlayHandlesOfTypes -> InstrumentPlayHandle::isFromTrack). A hosted instrument registers
+	 *  its stream in its constructor and sweeps every instrument handle of its track in its destructor, so without
+	 *  this the candidate's stream and the live instrument's stream would each be taken away by the other's
+	 *  teardown. Control thread only; nullptr ends the retention. */
+	void retainStreamOf(const Instrument* instrument) noexcept
+	{
+		m_retainedStreamOwner.store(instrument, std::memory_order_relaxed);
+	}
+	bool retainsStreamOf(const Instrument* instrument) const noexcept
+	{
+		return instrument != nullptr && m_retainedStreamOwner.load(std::memory_order_relaxed) == instrument;
+	}
+	/*! Q050-359: true while a load keeps ANOTHER instrument's stream on this track. The stream of a candidate that
+	 *  is still being built, or of the instrument it is about to replace, stays silent for that moment - two
+	 *  streams of one track would process its effect chain at the same time. Audio thread: one relaxed load. */
+	bool suspendsStreamOf(const Instrument* instrument) const noexcept
+	{
+		const Instrument* const owner = m_retainedStreamOwner.load(std::memory_order_relaxed);
+		return owner != nullptr && owner != instrument;
+	}
 
 	AudioBusHandle* audioBusHandle()
 	{
@@ -486,6 +520,14 @@ private:
 	 *  FIRST, so the audio thread's block can no longer call into an instrument that is tearing
 	 *  down: the base destructor is too late for that, because it runs after the derived one. */
 	void destroyInstrument();
+
+	//! Q050-359: the loadInstrument() steps, all on the control thread.
+	Instrument * trialInstrument(const QString & name, const Plugin::Descriptor::SubPluginFeatures::Key* key,
+		bool keyFromDnd);
+	void adoptInstrument(Instrument * candidate);
+	Instrument * refuseLoad(bool* refused);
+	//! Q050-359: the instrument whose play handles retainStreamOf() keeps out of this track's removal sweeps.
+	std::atomic<const Instrument*> m_retainedStreamOwner{nullptr};
 
 	void processCCEvent(int controller);
 	//! Cluster 5200: who is sending a pressure/CC74 (see processMpeExpressionOutEvent). Plain is
