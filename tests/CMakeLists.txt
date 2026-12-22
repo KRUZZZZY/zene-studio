@@ -1282,6 +1282,9 @@ src/core/ControlPathRulesTest.cpp
 	src/core/NotePlaybackTest.cpp
 	# cluster new-p11-38-port: the reversibility record the note commands leave behind.
 	src/core/NoteCommandTransactionsTest.cpp
+	# cluster new-p14-63: the transaction record the video.*, chain.receive, clip.pre_fade and
+	# automation.latency_compensation mutations leave behind.
+	src/core/ReversibleMutationTransactionsTest.cpp
 	# 0.5.0 Q050-040 (L07): a note under the playhead starts when its track or clip is unmuted.
 	src/core/UnmuteChaseTest.cpp
 	# cluster new-p16-235: an enabled loop whose begin equals its end renders no range and must
@@ -3914,6 +3917,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "AutomationLaneUndoOrderGuiTest"
 		# 0.5.0 W3 engine: post-fader inserts and chain.receive load the build's amplifier and receiver modules.
 		OR LMMS_TEST_NAME STREQUAL "W3EngineTest"
+		# cluster new-p14-63: chain.receive loads the build's receiver module.
+		OR LMMS_TEST_NAME STREQUAL "ReversibleMutationTransactionsTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTimeSignatureTest"
 		# 0.5.0 wave 2: layers and parts load a real instrument; the reference project copies a real effect.
@@ -4294,6 +4299,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "W3EngineTest")
 		add_dependencies(${LMMS_TEST_NAME} amplifier receiver)
+	endif()
+	# cluster new-p14-63: chain.receive loads the build's receiver module, so a targeted build
+	# of this test alone must build it beside the test binary or the case cannot run.
+	if(LMMS_TEST_NAME STREQUAL "ReversibleMutationTransactionsTest")
+		if(TARGET receiver)
+			add_dependencies(${LMMS_TEST_NAME} receiver)
+		endif()
 	endif()
 	# ControlMidiReconnectSharedTest drives the inline helpers of a header private to src/core.
 	if(LMMS_TEST_NAME STREQUAL "ControlMidiReconnectSharedTest")
