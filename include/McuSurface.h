@@ -108,7 +108,13 @@ private:
 	QString m_input;
 	QString m_output;
 	int m_bank = 0;
-	std::array<bool, mcu::MasterStrip + 1> m_touched{};
+	//! Fader touch is level state the feedback timer reads. processInEvent (the MIDI thread)
+	//! is its sole writer for queued input - it stores here and never queues touch, so a
+	//! release cannot be lost to a full inbox nor overwritten by a stale queued press
+	//! (cluster new-p9-257-port). Atomic, so the MIDI thread stores without a lock.
+	//! applyMix's store covers only direct public apply() callers (tests).
+	std::array<std::atomic<bool>, mcu::MasterStrip + 1> m_touched;
+
 	std::array<int, mcu::MasterStrip + 1> m_sentFader{};
 	QHash<int, bool> m_sentLeds;  //!< note -> lit, the LEDs last sent
 	QTimer m_feedback;
