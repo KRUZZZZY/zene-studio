@@ -3162,6 +3162,8 @@ tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
 tests/src/core/MidiClockExpiryTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
+# Cluster new-p9-274: long MIDI delta times and positions are refused by the export writer.
+tests/src/core/MidiExportRangeTest.cpp
 tests/src/core/MidiExportTest.cpp
 # MIDI export write-failure test: scoped POSIX file-size limit helper.
 tests/src/core/FileSizeLimitTestSupport.h
