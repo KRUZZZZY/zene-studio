@@ -98,7 +98,7 @@ inline auto absFraction(std::floating_point auto x) noexcept
 
 
 //! @brief Returns a pseudorandom integer within [0, 32768).
-//! @returns A pseudorandom integer greater than or equal to 0 and less than 32767.
+//! @returns A pseudorandom integer greater than or equal to 0 and less than or equal to 32767.
 inline int fastRand() noexcept
 {
 	thread_local unsigned long s_next = 1;
@@ -235,9 +235,15 @@ inline auto fastRandInc(T from, T to) noexcept
 		if (fastRandRangeOverflows(from, to))
 		{
 			constexpr auto FAST_RAND_RATIO = 1.0L / 32767;
+			const int draw = fastRand();
+			// Preserve the exact endpoint even when long double cannot represent it.
+			if (draw == 32767)
+			{
+				return static_cast<ReturnType>(std::max(from, to));
+			}
 			const auto low = static_cast<long double>(std::min(from, to));
 			const auto high = static_cast<long double>(std::max(from, to));
-			const auto offset = std::trunc(fastRand() * (high - low) * FAST_RAND_RATIO);
+			const auto offset = std::trunc(draw * (high - low) * FAST_RAND_RATIO);
 			const auto result = low + offset;
 			if (result <= static_cast<long double>(std::numeric_limits<T>::min()))
 			{
