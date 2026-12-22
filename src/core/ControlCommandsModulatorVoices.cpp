@@ -265,7 +265,8 @@ void registerInstrumentTargetSet(ControlRegistry& registry)
 		{QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("depth"), numberProperty()},
 		{QStringLiteral("per_sample"), booleanProperty()},
-	}, {QStringLiteral("modulator"), QStringLiteral("target"), QStringLiteral("parameter")});
+	}, {QStringLiteral("modulator"), QStringLiteral("target"), QStringLiteral("parameter"),
+		QStringLiteral("depth")});
 	cmd.resultSchema = resultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {

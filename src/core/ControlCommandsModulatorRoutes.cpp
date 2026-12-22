@@ -225,7 +225,7 @@ void registerTargetSet(ControlRegistry& registry)
 		"ProjectJournal.");
 	cmd.argsSchema = objectSchema(routeSchema(true),
 		{QStringLiteral("modulator"), QStringLiteral("channel"), QStringLiteral("effect"),
-			QStringLiteral("parameter")});
+			QStringLiteral("parameter"), QStringLiteral("depth")});
 	cmd.resultSchema = routeResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
