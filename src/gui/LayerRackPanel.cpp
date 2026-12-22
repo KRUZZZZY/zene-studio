@@ -56,6 +56,16 @@ QString layerName(int layer)
 	return QStringLiteral("layer-%1").arg(layer);
 }
 
+//! The stable identity of layer @a layer of @a trackId: its hosted track (the track itself for
+//! layer-0), guarded so it nulls when that layer is removed. nullptr when the track is gone.
+QPointer<InstrumentTrack> layerIdentity(const QString& trackId, int layer)
+{
+	ControlResult ignored;
+	InstrumentTrack* track = control::resolveInstrumentTarget(trackId, &ignored);
+	if (track == nullptr) { return nullptr; }
+	return layer == 0 ? QPointer<InstrumentTrack>(track) : QPointer<InstrumentTrack>(track->layers().layer(layer));
+}
+
 //! The row's caption: the layer, then its instrument ("the track's own" for layer-0).
 QString caption(const QJsonObject& layer)
 {
@@ -123,8 +133,50 @@ ControlResult LayerRackPanel::run(const QString& label, const QString& command, 
 }
 
 
-void LayerRackPanel::setMix(int layer, const QString& label, const char* key, const QJsonValue& value)
+int LayerRackPanel::resolveLayer(const QPointer<InstrumentTrack>& layerTrack) const
 {
+	if (layerTrack.isNull()) { return -1; }
+	ControlResult ignored;
+	InstrumentTrack* track = control::resolveInstrumentTarget(m_trackId, &ignored);
+	if (track == nullptr) { return -1; }
+	if (layerTrack.data() == track) { return 0; }
+	for (int layer = 1; layer <= track->layers().layerCount(); ++layer)
+	{
+		if (track->layers().layer(layer) == layerTrack.data()) { return layer; }
+	}
+	return -1;
+}
+
+
+bool LayerRackPanel::rowsStale() const
+{
+	ControlResult ignored;
+	InstrumentTrack* track = control::resolveInstrumentTarget(m_trackId, &ignored);
+	if (track == nullptr) { return !m_rows.empty(); }
+	for (int layer = 0; layer < rowCount(); ++layer)
+	{
+		InstrumentTrack* hosted = layer == 0 ? track : track->layers().layer(layer);
+		if (hosted != m_rows[static_cast<std::size_t>(layer)].layerTrack.data()) { return true; }
+	}
+	return false;
+}
+
+
+bool LayerRackPanel::currentLayer(const QPointer<InstrumentTrack>& layerTrack, int& layer)
+{
+	layer = resolveLayer(layerTrack);
+	if (layer >= 0) { return true; }
+	m_signature.clear();  // force the rebuild even if a replacement layer carries the same caption
+	refresh();
+	m_status->setText(tr("That layer is no longer in the rack"));
+	return false;
+}
+
+
+void LayerRackPanel::setMix(const QPointer<InstrumentTrack>& layerTrack, const QString& label, const char* key, const QJsonValue& value)
+{
+	int layer = -1;
+	if (!currentLayer(layerTrack, layer)) { return; }
 	run(label, QStringLiteral("rack.layer_set"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("layer"), layerName(layer)},
 		{QLatin1String(key), value}});
 }
@@ -178,7 +230,7 @@ void LayerRackPanel::refresh()
 	const QJsonArray layers = state.result.value(QStringLiteral("layers")).toArray();
 	QStringList signature;
 	for (const QJsonValue& value : layers) { signature << caption(value.toObject()); }
-	if (signature != m_signature) { rebuild(layers, signature); }
+	if (signature != m_signature || rowsStale()) { rebuild(layers, signature); }
 	showMix(layers);
 	m_add->setEnabled(state.result.value(QStringLiteral("layer_count")).toInt() < state.result.value(QStringLiteral("max_layers")).toInt());
 }
@@ -202,14 +254,16 @@ void LayerRackPanel::rebuild(const QJsonArray& layers, const QStringList& signat
 void LayerRackPanel::addRow(int layer)
 {
 	Row row;
+	row.layerTrack = layerIdentity(m_trackId, layer);
+	const QPointer<InstrumentTrack> identity = row.layerTrack;  // resolved against the rack as it is when clicked
 	row.name = new QLabel(m_signature.value(layer), this);
 	row.mute = makeButton(QStringLiteral("rack.layer_set"), tr("Mute"));
 	row.solo = makeButton(QStringLiteral("rack.layer_set"), tr("Solo"));
 	row.mute->setAccessibleName(tr("Mute %1").arg(layerName(layer)));
 	row.solo->setAccessibleName(tr("Solo %1").arg(layerName(layer)));
 	for (QToolButton* toggle : {row.mute, row.solo}) { toggle->setCheckable(true); }
-	connect(row.mute, &QToolButton::clicked, this, [this, layer](bool on) { setMix(layer, tr("Mute layer"), "muted", on); });
-	connect(row.solo, &QToolButton::clicked, this, [this, layer](bool on) { setMix(layer, tr("Solo layer"), "solo", on); });
+	connect(row.mute, &QToolButton::clicked, this, [this, identity](bool on) { setMix(identity, tr("Mute layer"), "muted", on); });
+	connect(row.solo, &QToolButton::clicked, this, [this, identity](bool on) { setMix(identity, tr("Solo layer"), "solo", on); });
 	m_grid->addWidget(row.name, layer, 0);
 	m_grid->addWidget(row.mute, layer, 1);
 	m_grid->addWidget(row.solo, layer, 2);
@@ -220,16 +274,23 @@ void LayerRackPanel::addRow(int layer)
 		row.level->setSuffix(QStringLiteral(" %"));
 		row.level->setAccessibleName(tr("Level of %1").arg(layerName(layer)));
 		row.level->setProperty("controlCommand", QStringLiteral("rack.layer_set"));
-		connect(row.level, &QDoubleSpinBox::editingFinished, this, [this, layer, box = row.level] {
-			setMix(layer, tr("Set the level"), "level", box->value() / PercentPerUnit);
+		connect(row.level, &QDoubleSpinBox::editingFinished, this, [this, identity, box = row.level] {
+			setMix(identity, tr("Set the level"), "level", box->value() / PercentPerUnit);
 		});
 		row.open = makeButton(QStringLiteral("rack.layers"), tr("Open"));
 		row.open->setAccessibleName(tr("Open %1's instrument").arg(layerName(layer)));
-		connect(row.open, &QToolButton::clicked, this, [this, layer] { openLayer(layer); });
+		connect(row.open, &QToolButton::clicked, this, [this, identity] {
+			int layer = -1;
+			if (currentLayer(identity, layer)) { openLayer(layer); }
+		});
 		row.remove = makeButton(QStringLiteral("rack.layer_remove"), tr("Remove"));
 		row.remove->setAccessibleName(tr("Remove %1").arg(layerName(layer)));
-		connect(row.remove, &QToolButton::clicked, this, [this, layer] {
-			run(tr("Remove layer"), QStringLiteral("rack.layer_remove"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("layer"), layerName(layer)}});
+		connect(row.remove, &QToolButton::clicked, this, [this, identity] {
+			int layer = -1;
+			if (currentLayer(identity, layer))
+			{
+				run(tr("Remove layer"), QStringLiteral("rack.layer_remove"), {{QStringLiteral("target"), m_trackId}, {QStringLiteral("layer"), layerName(layer)}});
+			}
 		});
 		m_grid->addWidget(row.level, layer, 3);
 		m_grid->addWidget(row.open, layer, 4);

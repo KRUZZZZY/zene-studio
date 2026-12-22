@@ -29,6 +29,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPointer>
 #include <QStringList>
 #include <QTimer>
 #include <QWidget>
@@ -40,6 +41,13 @@ class QDoubleSpinBox;
 class QGridLayout;
 class QLabel;
 class QToolButton;
+
+namespace lmms
+{
+
+class InstrumentTrack;
+
+} // namespace lmms
 
 namespace lmms::gui
 {
@@ -80,6 +88,10 @@ public:
 private:
 	struct Row
 	{
+		//! The layer this row was built for, by its hosted track: a layer's stable identity.
+		//! A removal elsewhere shifts numeric positions, never this pointer, and it nulls when
+		//! the layer itself is gone - so a stale row resolves (or refuses) by identity, not index.
+		QPointer<InstrumentTrack> layerTrack;
 		QLabel* name = nullptr;
 		QToolButton* mute = nullptr;
 		QToolButton* solo = nullptr;
@@ -91,7 +103,15 @@ private:
 	QToolButton* makeButton(const QString& command, const QString& text);
 	//! Runs @a command, its outcome in the status line under @a label - the words on the control a person used.
 	ControlResult run(const QString& label, const QString& command, const QJsonObject& args);
-	void setMix(int layer, const QString& label, const char* key, const QJsonValue& value);
+	void setMix(const QPointer<InstrumentTrack>& layerTrack, const QString& label, const char* key, const QJsonValue& value);
+	//! The current index of the layer hosted on @a layerTrack, or -1 when that layer (or the track) is gone.
+	int resolveLayer(const QPointer<InstrumentTrack>& layerTrack) const;
+	//! @a layerTrack's current index in @a layer and true, resolved against the rack as it is now;
+	//! when the layer is gone, refreshes the rows and says so in the status line instead.
+	bool currentLayer(const QPointer<InstrumentTrack>& layerTrack, int& layer);
+	//! A row's layer was destroyed or recreated elsewhere (a save/restore re-creates the layer tracks
+	//! under the same captions), so the rows no longer name the layers they sit on.
+	bool rowsStale() const;
 	//! The rows again when the layers changed (their ids and instruments): @a signature is that list.
 	void rebuild(const QJsonArray& layers, const QStringList& signature);
 	void addRow(int layer);
