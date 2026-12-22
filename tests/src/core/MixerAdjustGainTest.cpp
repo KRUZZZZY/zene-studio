@@ -119,6 +119,25 @@ private slots:
 		QCOMPARE(channel(2)->m_volumeModel.value(), 0.5f);
 	}
 
+	//! new-p15-18 (ported by new-p15-18-port): the adjust step records journal ids, not model pointers
+	//! (ProjectJournal::restoreStep resolves each id through m_joIDs, and JournallingObject's
+	//! destructor frees it). A channel deleted after the adjust is therefore skipped by undo and redo,
+	//! and the live one is still put back and moved again. Characterisation: it passes on the base,
+	//! there is no defect.
+	void undoAndRedoSkipAChannelDeletedAfterTheAdjust()
+	{
+		setChannelCount(4);
+		channel(1)->m_volumeModel.setValue(1.f);
+		channel(3)->m_volumeModel.setValue(1.f);
+		QVERIFY(adjust(QJsonArray{ch(1), ch(3)}, -6.0206, 0.0).ok);
+		Engine::mixer()->deleteChannel(3);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(channel(1)->m_volumeModel.value(), 1.f);
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QVERIFY(std::abs(channel(1)->m_volumeModel.value() - 0.5f) < 1e-3f);
+		QCOMPARE(static_cast<int>(Engine::mixer()->numChannels()), 3);
+	}
+
 	//! The other end of the same range: a finite but hugely negative 'volume_db' underflows the gain to
 	//! zero, which silences every channel and leaves no NaN behind either.
 	void anExtremeNegativeGainSilencesTheChannels()
