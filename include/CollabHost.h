@@ -68,7 +68,10 @@ constexpr qint64 MaxBacklogBytes = 8 * 1024 * 1024;
 
 /*! Join attempts per source address: more than MaxAttempts connections, or MaxFailures failed handshakes,
  *  inside WindowMs bans the address for BanMs. A 128-bit key is not guessable, so this is about load, not
- *  about the key: a flood of handshakes costs the host CPU, and a refused address costs one accept. */
+ *  about the key: a flood of handshakes costs the host CPU, and a refused address costs one accept.
+ *  Entries for addresses that stop returning are dropped once their window and any ban have expired, and
+ *  the number tracked is capped at MaxTrackedAddresses (the oldest entry is evicted past the cap), so a
+ *  flood of distinct source addresses cannot grow the table without bound. */
 class LMMS_EXPORT JoinLimiter
 {
 public:
@@ -76,10 +79,13 @@ public:
 	static constexpr int MaxFailures = 5;
 	static constexpr qint64 WindowMs = 60000;
 	static constexpr qint64 BanMs = 120000;
+	static constexpr int MaxTrackedAddresses = 1024;
 
 	//! Counts an attempt from \a address; false when the address is refused (over a limit, or banned).
 	bool admit(const QString& address, qint64 nowMs);
 	void recordFailure(const QString& address, qint64 nowMs);
+	//! How many source addresses are currently tracked (diagnostics and tests).
+	int trackedCount() const { return static_cast<int>(m_entries.size()); }
 
 private:
 	struct Entry
@@ -90,6 +96,10 @@ private:
 		qint64 bannedUntil = 0;
 	};
 	Entry& entryFor(const QString& address, qint64 nowMs);
+	//! Drops entries whose window and ban have both expired at \a nowMs.
+	void pruneExpired(qint64 nowMs);
+	//! Drops expired entries, then evicts the oldest entry if the table is at the cap.
+	void makeRoom(qint64 nowMs);
 	QHash<QString, Entry> m_entries;
 };
 
