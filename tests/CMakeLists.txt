@@ -1379,6 +1379,8 @@ src/core/ControlPathRulesTest.cpp
 	# 0.5.0 Q050-103: the sampler's attack/release envelope and its voice-reuse policy, rendered through the real module.
 	src/core/SamplerEnvelopeTest.cpp
 	src/core/SamplerVoiceReuseTest.cpp
+	# Cluster new-p9-367: a preset preview must not keep a note the engine has released to the manager's pool.
+	src/core/PresetPreviewNoteLifetimeTest.cpp
 	# 0.5.0 Q050-484: the SFZ instrument (sfizz) - layers, round robins, key switches, state, the command and window routes.
 	src/plugins/SfzPlayerTest.cpp
 	src/plugins/SfzPlayerRealtimeTest.cpp
