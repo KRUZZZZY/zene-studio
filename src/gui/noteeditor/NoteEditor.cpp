@@ -104,27 +104,48 @@ NoteEditor::NoteEditor(QWidget* parent)
 		}
 	});
 	setClip(nullptr);
-	// The playhead: the song position inside the clip, refreshed at 30 Hz while the song plays.
-	// The same tick follows a scale changed elsewhere (the socket, a script, undo).
+	// The playhead: the song position inside the clip, refreshed at 30 Hz while the song plays and held
+	// where a seek put it while it is stopped. The same tick follows a scale changed elsewhere (the
+	// socket, a script, undo).
 	m_playheadTimer = new QTimer(this);
 	m_playheadTimer->setInterval(33);
 	connect(m_playheadTimer, &QTimer::timeout, this, [this]() {
-		updatePlayhead(false);
+		tickPlayhead();
 		followScale();
 	});
 	m_playheadTimer->start();
 }
 
+void NoteEditor::tickPlayhead()
+{
+	// BUG new-p17-114: a seek's playhead stays where the seek put it while the song is stopped. The tick
+	// lets it go only once the transport moves off that tick - a play-through, or another seek elsewhere.
+	if (m_seekTick >= 0 && playheadTick() != m_seekTick) { m_seekTick = -1; }
+	refreshPlayhead();
+}
+
 void NoteEditor::updatePlayhead(bool always)
 {
+	// `always` is a seek: it holds the playhead at the transport while the song is stopped. Without it the
+	// caller clears the playhead, and the hold with it.
+	m_seekTick = always ? playheadTick() : -1;
+	refreshPlayhead();
+}
+
+int NoteEditor::playheadTick() const
+{
 	const Song* song = Engine::getSong();
-	if (m_state.clip == nullptr || song == nullptr || (!always && !song->isPlaying()))
-	{
-		if (!always) { showPlayhead(-1); }
-		return;
-	}
+	if (m_state.clip == nullptr || song == nullptr) { return -1; }
 	const int tick = song->getPlayPos(Song::PlayMode::Song).getTicks() - m_state.clip->startPosition().getTicks();
-	showPlayhead(tick >= 0 && tick <= m_state.clip->length().getTicks() ? tick : -1);
+	return tick >= 0 && tick <= m_state.clip->length().getTicks() ? tick : -1;
+}
+
+void NoteEditor::refreshPlayhead()
+{
+	const Song* song = Engine::getSong();
+	const int tick = playheadTick();
+	const bool playing = song != nullptr && song->isPlaying();
+	showPlayhead(tick >= 0 && (playing || tick == m_seekTick) ? tick : -1);
 }
 
 void NoteEditor::showPlayhead(int tick)
@@ -220,6 +241,9 @@ void NoteEditor::setClip(MidiClip* clip)
 		ShellSelection::instance()->setClip(clip);
 	}
 	readScale();
+	// A seek's hold belongs to the clip it was made in: the playhead follows the transport, so another
+	// clip opens with it where it always was - shown while the song plays, and out of sight otherwise.
+	m_seekTick = -1;
 	refresh();
 	// Q050-211: Step input and Record follow the clip that is open now (a no-op when the mode is off).
 	followStepInput();

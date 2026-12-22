@@ -29,6 +29,7 @@
 
 #include <QtTest>
 #include <QMouseEvent>
+#include <QTimer>
 
 #include "ControlRegistry.h"
 #include "ControllerLaneView.h"
@@ -41,6 +42,7 @@
 #include "NoteCanvas.h"
 #include "NoteEditor.h"
 #include "NoteEditorParts.h"
+#include "NoteGrid.h"
 #include "NotePlayHandle.h"
 #include "Song.h"
 
@@ -259,6 +261,36 @@ private slots:
 		m_editor->setControllerLane(QString());
 		QCOMPARE(playheadRows(m_editor->laneView(), x), 0);
 		Engine::getSong()->setPlayPos(0, Song::PlayMode::Song);
+	}
+
+	//! BUG new-p17-114: a stopped seek's playhead stays. The ruler's click is the seek; the editor's 30 Hz tick
+	//! is driven by hand - the timer's own timeout signal - so the test waits for nothing and races nothing.
+	void aStoppedSeekPlayheadSurvivesThePlayheadTick()
+	{
+		QVERIFY(Engine::getSong()->isStopped());
+		const QList<QTimer*> timers = m_editor->findChildren<QTimer*>();
+		QCOMPARE(timers.size(), 1);  // the playhead's 30 Hz tick is the editor's only timer
+		QTimer* ticker = timers.first();
+		QVERIFY(ticker->isActive());
+		ticker->stop();  // the tick comes at the point this test chooses, not on the clock
+		NoteRuler* ruler = m_editor->findChild<NoteRuler*>();
+		QVERIFY(ruler != nullptr);
+		const NoteGrid& grid = m_editor->state().grid;
+		const int x = static_cast<int>(grid.xOfTick(96));
+		const int sought = NoteGrid::snapDown(static_cast<int>(grid.tickAtX(x)), m_editor->state().gridTicks);
+		QVERIFY(sought > 0 && static_cast<tick_t>(sought + 48) < m_clip->length().getTicks());
+		QTest::mouseClick(ruler, Qt::LeftButton, Qt::NoModifier, QPoint(x, ruler->height() / 2));
+		QCOMPARE(Engine::getSong()->getPlayPos(Song::PlayMode::Song).getTicks(), static_cast<tick_t>(sought));
+		QCOMPARE(m_editor->canvas()->playhead(), sought);  // the seek shows it while the song is stopped
+		QVERIFY(QMetaObject::invokeMethod(ticker, "timeout", Qt::DirectConnection));
+		QCOMPARE(m_editor->canvas()->playhead(), sought);  // ... and the tick keeps it there
+		QVERIFY(m_editor->playheadX() >= 0);  // the lanes draw it too
+		// The transport moving off the seek's tick ends the hold: the playhead leaves on the next tick.
+		Engine::getSong()->setPlayPos(static_cast<tick_t>(sought + 48), Song::PlayMode::Song);
+		QVERIFY(QMetaObject::invokeMethod(ticker, "timeout", Qt::DirectConnection));
+		QCOMPARE(m_editor->canvas()->playhead(), -1);
+		Engine::getSong()->setPlayPos(0, Song::PlayMode::Song);
+		ticker->start();
 	}
 
 	void aShortProbabilisticNoteHasAVisibleCue()
