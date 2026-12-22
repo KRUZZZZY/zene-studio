@@ -65,7 +65,7 @@ void PeakIndicator::updatePeak(float peak)
 
 void PeakIndicator::mousePressEvent(QMouseEvent* e)
 {
-	if (e->buttons() & Qt::LeftButton)
+	if (e->button() == Qt::LeftButton)
 	{
 		resetPeakToMinusInf();
 	}
