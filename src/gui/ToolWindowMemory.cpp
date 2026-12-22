@@ -31,6 +31,7 @@
 #include <QEvent>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QScreen>
 #include <QWidget>
 
@@ -65,17 +66,32 @@ void store(const QString& key, const QWidget* window)
 }
 
 //! Keeps a tool window's place: a move or a resize of the shown window, not maximised, is remembered.
+//! The watcher follows the content's actual top-level window (new-p10-430): it is installed on the
+//! content (for its ParentChange, so reparenting into a window wrapper moves it) and on the content's
+//! current window() (for Move/Resize). Normally the content is its own window, so both are the same
+//! widget and one filter does both jobs. Gating on the watched widget being a window silently stored
+//! nothing once a tool lived inside a wrapper; observing window() stores the wrapper's geometry.
 class Watcher : public QObject
 {
 public:
-	Watcher(QString key, QObject* parent) : QObject(parent), m_key(std::move(key)) { setObjectName(QLatin1String(kWatcherName)); }
+	Watcher(QString key, QWidget* content) : QObject(content), m_key(std::move(key)), m_content(content)
+	{
+		setObjectName(QLatin1String(kWatcherName));
+		m_window = content->window();
+		if (m_window != nullptr && m_window != content) { m_window->installEventFilter(this); }
+	}
 
 protected:
 	bool eventFilter(QObject* watched, QEvent* event) override
 	{
-		if (event->type() == QEvent::Move || event->type() == QEvent::Resize)
+		const QEvent::Type type = event->type();
+		if (type == QEvent::ParentChange && watched == m_content.data())
 		{
-			const auto* window = static_cast<QWidget*>(watched);
+			followWindow();
+		}
+		else if (type == QEvent::Move || type == QEvent::Resize)
+		{
+			const auto* window = static_cast<QWidget*>(watched)->window();  // m_content's window, or itself
 			const bool normal = (window->windowState() & (Qt::WindowMaximized | Qt::WindowMinimized | Qt::WindowFullScreen)) == 0;
 			if (window->isWindow() && window->isVisible() && normal) { store(m_key, window); }
 		}
@@ -83,7 +99,24 @@ protected:
 	}
 
 private:
+	//! Move the filter to the content's window after a reparenting: off the old window (if any),
+	//! on the new one (unless it is the content itself, which already carries the filter).
+	void followWindow()
+	{
+		if (m_window.data() != nullptr && m_window.data() != m_content.data())
+		{
+			m_window.data()->removeEventFilter(this);
+		}
+		m_window = m_content.data() != nullptr ? m_content.data()->window() : nullptr;
+		if (m_window.data() != nullptr && m_window.data() != m_content.data())
+		{
+			m_window.data()->installEventFilter(this);
+		}
+	}
+
 	QString m_key;
+	QPointer<QWidget> m_content;
+	QPointer<QWidget> m_window;
 };
 
 } // namespace
@@ -160,12 +193,20 @@ bool placeRemembered(QWidget* content)
 
 void remember(QWidget* content)
 {
-	const QString key = keyOf(content);
-	if (key.isEmpty() || content->findChild<QObject*>(QLatin1String(kWatcherName), Qt::FindDirectChildrenOnly) != nullptr)
+	if (content == nullptr)
 	{
 		return;
 	}
-	content->installEventFilter(new Watcher(key, content));
+	const QString key = keyOf(content);
+	// Once per content: the watcher is the content's direct child named kWatcherName, whether it
+	// currently filters the content, its window, or both (Watcher installs itself on both).
+	if (key.isEmpty()
+		|| content->findChild<QObject*>(QLatin1String(kWatcherName), Qt::FindDirectChildrenOnly) != nullptr)
+	{
+		return;
+	}
+	auto* watcher = new Watcher(key, content);
+	content->installEventFilter(watcher);
 }
 
 } // namespace lmms::gui::toolwindows
