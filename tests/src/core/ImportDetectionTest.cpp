@@ -366,6 +366,34 @@ private slots:
 				.arg(onsets.front())));
 	}
 
+	//! A burst that only the final complete analysis window sees is still a transient:
+	//! its novelty peak has no following frame, so the boundary must be reported.
+	void aTransientInTheFinalFrameIsFound()
+	{
+		constexpr std::size_t frameCount = 8;
+		constexpr std::size_t total = static_cast<std::size_t>(detection::TempoFrameSize)
+			+ (frameCount - 1) * static_cast<std::size_t>(detection::TempoHopSize);
+		constexpr std::int64_t expectedCentre =
+			static_cast<std::int64_t>((frameCount - 1) * detection::TempoHopSize
+				+ detection::TempoFrameSize / 2);
+		std::vector<float> mono(total, 0.0f);
+		// Start at the final window's centre (its Hann peak): every burst sample
+		// lies past the previous window's end, so only the final frame sees it.
+		const std::size_t burstStart = static_cast<std::size_t>(expectedCentre);
+		constexpr int burstLength = 256;
+		for (int i = 0; i < burstLength && burstStart + static_cast<std::size_t>(i) < mono.size(); ++i)
+		{
+			const double envelope = std::exp(-8.0 * i / burstLength);
+			mono[burstStart + static_cast<std::size_t>(i)] = static_cast<float>(0.8 * envelope
+				* std::sin(2.0 * std::numbers::pi * 1000.0 * i / kSampleRate));
+		}
+		const std::vector<std::int64_t> onsets =
+			detection::detectOnsetFrames(mono.data(), mono.size(), kSampleRate, 1.0);
+
+		QCOMPARE(onsets.size(), std::size_t{1});
+		QCOMPARE(onsets.front(), expectedCentre);
+	}
+
 	//! right = -left cancels in 0.5 * (L + R); the analysis must still hear the music.
 	void anAntiPhaseStereoFileIsNotAnalysedAsSilence()
 	{
