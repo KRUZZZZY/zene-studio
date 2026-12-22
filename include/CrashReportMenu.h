@@ -44,7 +44,8 @@ namespace lmms::gui
  *  reporter (crash.enable / crash.disable - disarming deletes nothing); a disabled line re-reads
  *  crash.list_reports each time the submenu opens; Show Reports... opens the list itself (every
  *  report the reporter holds, or a line saying there is none - createCrashReportList below); Show
- *  Report Folder opens its directory; Stop Offering the Report acknowledges a pending one
+ *  Report Folder opens its directory, and a notice says so when the system has no program that
+ *  opens it; Stop Offering the Report acknowledges a pending one
  *  (crash.acknowledge_report, the file stays) and Delete the Report... discards it
  *  (crash.discard_report) after a confirmation, because the report's content cannot be recovered.
  *  There is no Send: this build has no upload. */
@@ -61,9 +62,11 @@ LMMS_EXPORT QDialog* createCrashReportList(QWidget* parent);
 LMMS_EXPORT QString crashReportStatusText(const QJsonObject& state);
 
 //! Tests replace the confirmation (default: a question box) and the folder opener (default:
-//! QDesktopServices). Passing an empty function restores the default.
+//! QDesktopServices::openUrl). Passing an empty function restores the default. The opener answers
+//! whether the folder opened, the way openUrl does: a false answer is SHOWN to the user, because a
+//! system with no program that opens a folder would otherwise do nothing and say nothing.
 LMMS_EXPORT void setCrashReportDeleteConfirm(std::function<bool(const QString& reportPath)> confirm);
-LMMS_EXPORT void setCrashReportFolderOpener(std::function<void(const QString& directory)> opener);
+LMMS_EXPORT void setCrashReportFolderOpener(std::function<bool(const QString& directory)> opener);
 
 } // namespace lmms::gui
 
