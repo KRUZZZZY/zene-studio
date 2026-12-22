@@ -43,6 +43,10 @@ namespace lmms::collab
 constexpr int MaxPeerLineBytes = 1024 * 1024;
 //! Largest line the host may send a peer: the project snapshot travels base64-encoded in one line.
 constexpr int MaxHostLineBytes = 64 * 1024 * 1024;
+//! Bytes one read step takes out of the socket before the lines in them are dispatched, and the size of the
+//! socket's own read buffer. The line caps above bound one line; this bounds what one connection holds on top
+//! of that, so a peer that sends a burst of short lines is handled as it arrives instead of being buffered whole.
+constexpr int MaxReadChunkBytes = 64 * 1024;
 //! Bytes queued for one slow reader before it is dropped, so a peer that stops reading cannot grow memory.
 constexpr qint64 MaxQueuedBytes = 160 * 1024 * 1024;
 //! A connection whose TLS-PSK handshake has not completed by then is dropped (and counted against its address).
@@ -58,8 +62,10 @@ LMMS_EXPORT QString tlsPskUnavailableReason();
 LMMS_EXPORT QString tlsBackendName();
 
 /*! One encrypted connection after its handshake: reads complete lines (bounded by \a maxLineBytes, over which
- *  the connection is closed), parses each as a JSON object and writes JSON lines. Built only once the socket
- *  reports `encrypted`, so nothing that arrives before the handshake completes is ever read. */
+ *  the connection is closed), parses each as a JSON object and writes JSON lines. Input is read in steps of at
+ *  most MaxReadChunkBytes, which is also the socket's read-buffer size, so a burst of short lines is dispatched
+ *  as it arrives instead of being buffered whole. Built only once the socket reports `encrypted`, so nothing that
+ *  arrives before the handshake completes is ever read. */
 class LMMS_EXPORT CollabLink : public QObject
 {
 	Q_OBJECT
@@ -84,9 +90,13 @@ private:
 	void onReadyRead();
 	void onDisconnected();
 	bool takeLine(QByteArray* line);
+	//! Dispatches every complete line in the buffer; false when that closed the link.
+	bool dispatchLines();
 
 	QSslSocket* m_socket;
 	QByteArray m_buffer;
+	//! How far into m_buffer the search for a line end already ran; there is no newline before it.
+	qsizetype m_scanned = 0;
 	int m_maxLineBytes;
 	bool m_closed = false;
 };

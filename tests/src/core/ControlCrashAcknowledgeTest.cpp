@@ -61,6 +61,9 @@
 #include <QTemporaryDir>
 
 #ifndef Q_OS_WIN
+#include <csignal>
+#include <cstring>
+#include <signal.h>
 #include <unistd.h>
 
 namespace
@@ -103,6 +106,15 @@ private slots:
 	void cleanup()
 	{
 		if (!m_engineStarted) { return; }
+#ifndef Q_OS_WIN
+		// Restore the default disposition the regression test replaced, so no
+		// other case in this binary inherits a stray handler.
+		struct sigaction dfl;
+		std::memset(&dfl, 0, sizeof(dfl));
+		dfl.sa_handler = SIG_DFL;
+		sigemptyset(&dfl.sa_mask);
+		::sigaction(SIGSEGV, &dfl, nullptr);
+#endif
 		lmms::crashreporter::uninstall();
 		lmms::ControlRegistry::setReady(false);
 		lmms::Engine::destroy();
@@ -310,6 +322,87 @@ private slots:
 				"a refused arm must not install the reporter");
 			QCOMPARE(QString::fromStdString(lmms::crashreporter::reportDirectory()), root);
 		}
+	}
+
+	// -----------------------------------------------------------------------
+	// THE REGRESSION (cluster new-p10-31-port): crash.disable must trust the
+	// KERNEL when the install flag and the kernel disagree. The file's own
+	// doctrine is "THE HONEST PREDICATE IS THE KERNEL'S, NOT A FLAG" - the
+	// result reports `armed` from handlersArmed() and `installed` from the
+	// flag, with `agree` naming a disagreement. But handleDisable() gated on
+	// the FLAG alone (`if (!crashreporter::isInstalled())`): with the flag set
+	// and every handler already replaced (kernel disarmed), a disable still
+	// ran uninstall(), cleared the flag, recorded an enable-inverse and
+	// reported a successful disarm of a reporter that was never armed - and
+	// the recorded inverse re-arms a reporter the pre-state said was disarmed.
+	// Disagreement is discoverable: a test can install a dummy handler over
+	// SIGSEGV (the mechanism the flag/kernel split exists to detect: some
+	// other code replaced our handler).
+	//
+	// The fix: the refusal gates on the kernel (`!handlersArmed()`), the same
+	// predicate crash.enable uses for "already armed", and names both facts.
+	// And the sibling writers (acknowledge/discard) get the same gate, so no
+	// crash verb believes the flag where the kernel says disarmed.
+	// -----------------------------------------------------------------------
+	void disable_refuses_when_kernel_says_disarmed_despite_flag()
+	{
+		lmms::Engine::init(true);
+		m_engineStarted = true;
+		lmms::ControlRegistry::setReady(true);
+
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(lmms::crashreporter::install(dir.path().toStdString()));
+		QVERIFY(lmms::crashreporter::handlersArmed());
+		QVERIFY(lmms::crashreporter::isInstalled());
+
+		// Someone replaced our handler: the flag still says installed, the
+		// kernel says disarmed (handlersArmed() reads sigaction()).
+		auto dummyHandler = [](int) {};
+		struct sigaction dummy;
+		std::memset(&dummy, 0, sizeof(dummy));
+		dummy.sa_handler = dummyHandler;
+		sigemptyset(&dummy.sa_mask);
+		QVERIFY2(::sigaction(SIGSEGV, &dummy, nullptr) == 0,
+			"could not replace the crash handler with a dummy");
+		struct sigaction current;
+		QVERIFY(::sigaction(SIGSEGV, nullptr, &current) == 0);
+		QVERIFY2(current.sa_handler == dummyHandler,
+			"the kernel disposition must be the dummy handler");
+		QVERIFY2(!lmms::crashreporter::handlersArmed(),
+			"the kernel must read disarmed once our handler is replaced");
+		QVERIFY2(lmms::crashreporter::isInstalled(),
+			"the flag must still say installed: this is the disagreement state");
+
+		// crash.disable must REFUSE (the kernel is the predicate), not report
+		// a successful disarm that also records a re-arm inverse.
+		const lmms::ControlResult result = lmms::ControlRegistry::instance()->invoke(
+			QStringLiteral("crash.disable"));
+		QVERIFY2(!result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.errorKind, lmms::ControlErrorKind::Refused);
+		QVERIFY2(result.errorMessage.contains(QStringLiteral("not armed")),
+			qPrintable(result.errorMessage));
+		QVERIFY2(!result.result.contains(QStringLiteral("__transaction")),
+			"a refused disable must record no inverse");
+
+		// The sibling writers refuse on the same disagreement, not on the flag.
+		const lmms::ControlResult ack = lmms::ControlRegistry::instance()->invoke(
+			QStringLiteral("crash.acknowledge_report"));
+		QVERIFY2(!ack.ok, qPrintable(ack.errorMessage));
+		QCOMPARE(ack.errorKind, lmms::ControlErrorKind::Refused);
+		const lmms::ControlResult discard = lmms::ControlRegistry::instance()->invoke(
+			QStringLiteral("crash.discard_report"));
+		QVERIFY2(!discard.ok, qPrintable(discard.errorMessage));
+		QCOMPARE(discard.errorKind, lmms::ControlErrorKind::Refused);
+
+		// The refusal changed nothing: the flag still says installed and the
+		// kernel still names the dummy (uninstall() was never called).
+		QVERIFY2(lmms::crashreporter::isInstalled(),
+			"a refused disable must not clear the installed flag");
+		struct sigaction after;
+		QVERIFY(::sigaction(SIGSEGV, nullptr, &after) == 0);
+		QVERIFY2(after.sa_handler == dummyHandler,
+			"a refused disable must not touch the dispositions");
 	}
 
 	// -----------------------------------------------------------------------

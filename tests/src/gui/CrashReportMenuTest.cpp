@@ -26,13 +26,15 @@
  *  socket, a report file written where a crash would write it, then from the menu - the line
  *  names the report as not yet offered, Stop Offering acknowledges it (the file stays), Delete
  *  asks first (a No keeps it) and then discards it, Show Report Folder opens the report
- *  directory, and Report Crashes disarms. Show Reports... opens the list itself: every report
- *  the reporter holds with its size and last-written time, or a line saying there is none.
+ *  directory (and says so when the system cannot open it), and Report Crashes disarms. Show
+ *  Reports... opens the list itself: every report the reporter holds with its size and
+ *  last-written time, or a line saying there is none.
  *  POSIX only: on Windows the module is a documented no-op and every writer refuses
  *  (include/CrashReporter.h). */
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QAction>
 #include <QDateTime>
 #include <QDialog>
@@ -44,6 +46,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -161,6 +164,29 @@ void saveShot(QWidget* widget, const QString& name)
 	QVERIFY2(shot.save(QDir(directory).filePath(name)), qPrintable(name));
 }
 
+/*! The product's own window.screenshot of the failure notice while it is shown (window=active), gated
+ *  on the same ZENE_UITEST_SHOTS directory and named to match its grab() twin. The offscreen platform
+ *  keeps no active-window bookkeeping of its own, so a refusal here changes nothing: the grab() twin
+ *  stands and the assertions are the verdicts.
+ */
+void captureWindowScreenshot(QWidget* notice)
+{
+	const QString directory = qEnvironmentVariable("ZENE_UITEST_SHOTS");
+	if (directory.isEmpty()) { return; }
+	QVERIFY(QDir().mkpath(directory));
+	const QString path = QDir(directory).filePath(QStringLiteral("6-crash-report-folder-failure-window-screenshot.png"));
+	QCoreApplication::processEvents();
+	if (qApp != nullptr && qApp->activeWindow() == notice)
+	{
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok) { return; }
+	}
+	const QPixmap shot = notice->grab();
+	QVERIFY2(!shot.isNull(), qPrintable(path));
+	QVERIFY2(shot.save(path), qPrintable(path));
+}
+
 } // namespace
 
 class CrashReportMenuTest : public QObject
@@ -246,7 +272,7 @@ private slots:
 		QVERIFY(!discard->isEnabled());
 
 		QString opened;
-		setCrashReportFolderOpener([&opened](const QString& dir) { opened = dir; });
+		setCrashReportFolderOpener([&opened](const QString& dir) { opened = dir; return true; });
 		folder->trigger();
 		QCOMPARE(opened, reports().value(QStringLiteral("report_directory")).toString());
 		QVERIFY(!opened.isEmpty());
@@ -359,7 +385,58 @@ private slots:
 		QVERIFY(arm->isChecked() == wasArmed);
 	}
 
+	/*! The finding: Show Report Folder discarded the opener's answer, so a system with no program
+	 *  that opens a folder answered the click with nothing at all. The failure is what the user
+	 *  reads - a notice naming the directory - and a folder that opens leaves no notice behind.
+	 *  The opener is INJECTED (`setCrashReportFolderOpener`): whether this machine happens to have
+	 *  a folder handler is not the subject, the menu's answer to "it did not open" is.
+	 */
+	void theFolderFailureIsShown()
+	{
+		const QString directory = directoryForTheFolderItem();
+		// A build with no reporter (Windows is a documented no-op, include/CrashReporter.h) names no
+		// directory: the item is disabled there and there is no open that could fail.
+		if (directory.isEmpty()) { return; }
+		QWidget host;
+		QMenu* help = new QMenu(&host);
+		QAction* folder = item(addCrashReportMenu(help), QStringLiteral("Show Report Folder"));
+		QVERIFY(folder != nullptr);
+		QVERIFY2(folder->isEnabled(), "Show Report Folder is disabled although the reply names a directory");
+
+		QString attempted;
+		setCrashReportFolderOpener([&attempted](const QString& dir) { attempted = dir; return false; });
+		folder->trigger();
+		QCOMPARE(attempted, directory);
+		const QList<QMessageBox*> notices = host.findChildren<QMessageBox*>(QStringLiteral("crashReportFolderFailure"));
+		QVERIFY2(notices.size() == 1, "a folder that did not open was reported by nothing at all");
+		QVERIFY2(notices.at(0)->text().contains(directory), qPrintable(notices.at(0)->text()));
+		QVERIFY2(notices.at(0)->text().startsWith(QStringLiteral("Could not open")),
+			qPrintable(notices.at(0)->text()));
+		saveShot(notices.at(0), QStringLiteral("5-crash-report-folder-failure.png"));
+		captureWindowScreenshot(notices.at(0));
+		notices.at(0)->hide();
+
+		// A folder that DID open says nothing, and adds no second notice.
+		setCrashReportFolderOpener([&attempted](const QString& dir) { attempted = dir; return true; });
+		folder->trigger();
+		QCOMPARE(attempted, directory);
+		QVERIFY2(host.findChildren<QMessageBox*>(QStringLiteral("crashReportFolderFailure")).size() == 1,
+			"a folder that opened was reported as a failure");
+		setCrashReportFolderOpener({});
+	}
+
 private:
+	//! The directory Show Report Folder opens, arming the reporter when this build has none yet:
+	//! the item reads crash.list_reports, which names no directory until the reporter was installed.
+	QString directoryForTheFolderItem()
+	{
+		QString directory = reports().value(QStringLiteral("report_directory")).toString();
+		if (!directory.isEmpty()) { return directory; }
+		ControlRegistry::instance()->invoke(QStringLiteral("crash.enable"),
+			{{QStringLiteral("directory"), m_reports.path()}});
+		return reports().value(QStringLiteral("report_directory")).toString();
+	}
+
 	QTemporaryDir m_home;
 	QTemporaryDir m_reports;
 };

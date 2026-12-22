@@ -51,7 +51,7 @@ namespace
 {
 
 std::function<bool(const QString&)> s_confirm;
-std::function<void(const QString&)> s_opener;
+std::function<bool(const QString&)> s_opener;
 
 bool confirmDelete(const QString& reportPath)
 {
@@ -61,10 +61,32 @@ bool confirmDelete(const QString& reportPath)
 		QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
 }
 
-void openFolder(const QString& directory)
+//! Opens @a directory, and answers whether it opened: openUrl reports that, so the seam does too.
+bool openFolder(const QString& directory)
 {
-	if (s_opener) { s_opener(directory); return; }
-	QDesktopServices::openUrl(QUrl::fromLocalFile(directory));
+	if (s_opener) { return s_opener(directory); }
+	return QDesktopServices::openUrl(QUrl::fromLocalFile(directory));
+}
+
+/*! The visible answer to a folder that did not open. The popup closes on the click that asked for
+ *  the folder (the reason Show Reports... opens a window of its own), so the submenu's line cannot
+ *  carry it: a non-modal notice, parented to @a parent, which owns it (WA_DeleteOnClose). Until this
+ *  existed the answer was dropped, and a system with no program that opens a folder did nothing.
+ */
+void showFolderFailure(QWidget* parent, const QString& directory)
+{
+	QMessageBox* notice = new QMessageBox(QMessageBox::Warning, QMenu::tr("Crash Reports"), QString(),
+		QMessageBox::Ok, parent);
+	notice->setObjectName(QStringLiteral("crashReportFolderFailure"));
+	// A path is data, not markup: an unescaped '<' in it would be read as rich text.
+	notice->setTextFormat(Qt::PlainText);
+	notice->setText(QMenu::tr("Could not open the report folder %1: this system has no program that "
+		"opens a folder.").arg(directory));
+	notice->setAttribute(Qt::WA_DeleteOnClose);
+	// Window-modal rather than exec(): the window is blocked until the user reads it, and the menu's
+	// own event loop is not.
+	notice->setWindowModality(Qt::WindowModal);
+	notice->show();
 }
 
 struct CrashItems
@@ -147,7 +169,7 @@ void fillReportList(QTableWidget* table, QLabel* empty, const ControlResult& sta
 } // namespace
 
 void setCrashReportDeleteConfirm(std::function<bool(const QString&)> confirm) { s_confirm = std::move(confirm); }
-void setCrashReportFolderOpener(std::function<void(const QString&)> opener) { s_opener = std::move(opener); }
+void setCrashReportFolderOpener(std::function<bool(const QString&)> opener) { s_opener = std::move(opener); }
 
 QString crashReportStatusText(const QJsonObject& state)
 {
@@ -243,8 +265,11 @@ QMenu* addCrashReportMenu(QMenu* menu)
 		list->show();
 		list->raise();
 	});
-	QObject::connect(folder, &QAction::triggered, crash, [] {
-		openFolder(invoke("crash.list_reports").result.value(QStringLiteral("report_directory")).toString());
+	QObject::connect(folder, &QAction::triggered, crash, [menu] {
+		const QString directory =
+			invoke("crash.list_reports").result.value(QStringLiteral("report_directory")).toString();
+		if (directory.isEmpty() || openFolder(directory)) { return; }
+		showFolderFailure(menu->parentWidget(), directory);
 	});
 	QObject::connect(acknowledge, &QAction::triggered, crash, [items] {
 		showState(items, refusalOf(invoke("crash.acknowledge_report")));

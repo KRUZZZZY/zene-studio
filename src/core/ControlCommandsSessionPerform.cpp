@@ -102,17 +102,24 @@ ControlResult jump(const QJsonObject& args)
 		{QStringLiteral("position_ticks"), static_cast<int>(position)}});
 }
 
-//! Arm each of @a scenes' follow chain in the scheduler when the model has one there, disarm it when not.
-void armScenes(const std::vector<int>& scenes)
+/*! Arm each of @a scenes' follow chain in the scheduler when the model has one there, disarm it when not.
+ *  One queue entry per scene. Returns how many of the plans the scheduler refused (4929): a refusal that is
+ *  only counted would let the caller report a playlist armed that the engine never got. */
+int armScenes(const std::vector<int>& scenes)
 {
 	Song* song = Engine::getSong();
-	if (song == nullptr) { return; }
+	if (song == nullptr) { return 0; }
 	SessionModel& grid = song->sessionModel();
+	int refused = 0;
 	for (const int scene : scenes)
 	{
 		const bool chained = scene < grid.sceneCount() && !grid.scene(scene).followActions().empty();
-		invoke(QStringLiteral("session.scene_follow_set"), {{QStringLiteral("scene"), scene}, {QStringLiteral("enabled"), chained}});
+		if (!invoke(QStringLiteral("session.scene_follow_set"), {{QStringLiteral("scene"), scene}, {QStringLiteral("enabled"), chained}}).ok)
+		{
+			++refused;
+		}
 	}
+	return refused;
 }
 
 ControlResult captureScene(const QJsonObject& args)
@@ -152,28 +159,68 @@ FollowAction playlistStep(const std::vector<int>& scenes, std::size_t i, bool lo
 	return step;
 }
 
+//! The scenes a playlist names, in play order, or false with @a error set: each inside the grid, none named twice.
+bool playlistScenes(const QJsonObject& args, const SessionModel& model, std::vector<int>* scenes, ControlResult* error)
+{
+	for (const QJsonValue& value : args.value(QStringLiteral("scenes")).toArray())
+	{
+		const int scene = value.toInt(-1);
+		if (scene < 0 || scene >= model.sceneCount())
+		{
+			*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("scene %1 is not in the grid").arg(scene));
+			return false;
+		}
+		// A step is the scene's own chain, so a scene named twice would keep only its last step.
+		if (std::find(scenes->begin(), scenes->end(), scene) != scenes->end())
+		{
+			*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("scene %1 is named twice; a playlist plays each scene once").arg(scene));
+			return false;
+		}
+		scenes->push_back(scene);
+	}
+	if (!scenes->empty()) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("name the 'scenes', in the order they play"));
+	return false;
+}
+
+/*! 4929: the refusal a playlist gets when the scheduler's bounded command queue cannot take ONE plan per scene
+ *  (arming and disarming alike), or an empty success when it can. Asked BEFORE the model is written: the plans'
+ *  arming is one queue entry each, and the model thread is the queue's only producer, so room seen here is room for
+ *  every plan - a playlist that could arm only some of its steps would play those and stop. */
+ControlResult playlistFitsQueue(const std::vector<int>& scenes)
+{
+	const std::size_t space = Engine::getSong()->sessionScheduler().commandQueueSpace();
+	if (scenes.size() <= space) { return ControlResult::success(); }
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("the session command queue cannot take this playlist: its %1 scenes need %2 queue entries and "
+			"%3 are free. Nothing was written; retry once the queue drains").arg(scenes.size()).arg(scenes.size()).arg(space));
+}
+
+/*! 4929: a failure when the scheduler refused @a unarmed of @a plans, so no caller reports a chain the engine never
+ *  got; an empty success when every plan landed. Out of reach while the room counted above is kept, and said rather
+ *  than hidden if a future producer takes it away: the chains are already written, so the undo is what takes them off. */
+ControlResult armRefusal(int unarmed, std::size_t plans)
+{
+	if (unarmed == 0) { return ControlResult::success(); }
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("the chains are written, but %1 of %2 plans were dropped: the session command queue filled. "
+			"control.undo takes them back off").arg(unarmed).arg(plans));
+}
+
 ControlResult setPlaylist(const QJsonObject& args)
 {
 	ControlResult error;
 	SessionModel* model = sessionModelOrNull(&error);
 	if (model == nullptr) { return error; }
 	std::vector<int> scenes;
-	for (const QJsonValue& value : args.value(QStringLiteral("scenes")).toArray())
-	{
-		const int scene = value.toInt(-1);
-		if (scene < 0 || scene >= model->sceneCount()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("scene %1 is not in the grid").arg(scene)); }
-		// A step is the scene's own chain, so a scene named twice would keep only its last step.
-		if (std::find(scenes.begin(), scenes.end(), scene) != scenes.end())
-		{
-			return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("scene %1 is named twice; a playlist plays each scene once").arg(scene));
-		}
-		scenes.push_back(scene);
-	}
-	if (scenes.empty()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("name the 'scenes', in the order they play")); }
+	if (!playlistScenes(args, *model, &scenes, &error)) { return error; }
 	// A left-out 'bars' links the chain to the row's length; an explicit negative one is not a duration.
 	const double bars = args.value(QStringLiteral("bars")).toDouble(0.0);
 	if (bars < 0.0) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'bars' must not be negative")); }
 	const bool clear = args.value(QStringLiteral("clear")).toBool(false);
+	const ControlResult room = playlistFitsQueue(scenes);
+	if (!room.ok) { return room; }
 	const QString before = sessionBlockXml(*model);
 	for (std::size_t i = 0; i < scenes.size(); ++i)
 	{
@@ -183,7 +230,8 @@ ControlResult setPlaylist(const QJsonObject& args)
 	// Armed (or, cleared, disarmed) now, and again from whatever model an undo or redo puts back (review W3-batchA #5).
 	const auto arm = [scenes]() { armScenes(scenes); };
 	recordSessionEdit(before, *model, arm);
-	arm();
+	const ControlResult armed = armRefusal(armScenes(scenes), scenes.size());
+	if (!armed.ok) { return armed; }
 	return ControlResult::success({{QStringLiteral("scenes"), args.value(QStringLiteral("scenes"))}, {QStringLiteral("cleared"), clear}});
 }
 

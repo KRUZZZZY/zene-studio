@@ -3008,6 +3008,7 @@ tests/src/core/CollabPolicyTest.cpp
 tests/src/core/CollabTransportTest.cpp
 tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
+tests/src/core/CollabTransportTestParts3.h
 tests/src/core/CompSlipNonFiniteScaleTest.cpp
 tests/src/core/ConfigMigrationTest.cpp
 tests/src/core/ConsoleStripTest.cpp
@@ -3076,6 +3077,7 @@ tests/src/core/ControlServerDrainTest.cpp
 tests/src/core/ControlSessionRecordLandLoopTest.cpp
 tests/src/core/ControlSessionRecordLandPatternTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
+tests/src/core/ControlSessionRecordLandRowWithoutClipsTest.h
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
@@ -3787,6 +3789,7 @@ tests/src/gui/NoteBackgroundAudioTest.cpp
 tests/src/gui/NoteEditorAccessibleSchemaTest.cpp
 tests/src/gui/NoteEditorFlTest.cpp
 tests/src/gui/NoteEditorLaneChooserCaptureTest.cpp
+tests/src/gui/NoteEditorShellClearCaptureTest.cpp
 tests/src/gui/NoteEditorStepInputTest.cpp
 tests/src/gui/NoteEditorTest.cpp
 tests/src/gui/NoteGridTest.cpp
