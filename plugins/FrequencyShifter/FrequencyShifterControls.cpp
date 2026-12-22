@@ -84,6 +84,8 @@ void FrequencyShifterControls::loadSettings(const QDomElement& e)
 	m_glide.loadSettings(e, "glide");
 	m_tone.loadSettings(e, "tone");
 	m_phase.loadSettings(e, "phase");
+	m_resetShifter.loadSettings(e, "resetShifter");
+	m_resetLfo.loadSettings(e, "resetLfo");
 }
 
 void FrequencyShifterControls::saveSettings(QDomDocument& doc, QDomElement& e)
@@ -106,6 +108,8 @@ void FrequencyShifterControls::saveSettings(QDomDocument& doc, QDomElement& e)
 	m_glide.saveSettings(doc, e, "glide");
 	m_tone.saveSettings(doc, e, "tone");
 	m_phase.saveSettings(doc, e, "phase");
+	m_resetShifter.saveSettings(doc, e, "resetShifter");
+	m_resetLfo.saveSettings(doc, e, "resetLfo");
 }
 
 } // namespace lmms
