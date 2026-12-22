@@ -3353,6 +3353,7 @@ tests/src/core/PitchTrackGateTest.cpp
 tests/src/core/PitchTrackShortClipTest.cpp
 tests/src/core/PluginAudioPortsTest.cpp
 tests/src/core/PluginEditorHostTest.cpp
+tests/src/core/PluginHostChunkingLockFreeTest.cpp
 tests/src/core/PluginHostChunkingTest.cpp
 tests/src/core/PluginHostMetadataTest.cpp
 tests/src/core/PluginLogoResourceTest.cpp
