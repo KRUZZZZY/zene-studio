@@ -4637,6 +4637,12 @@ tests/control-accessible-shell.py
 tests/src/gui/ShellFloatButtonTest.cpp
 tests/src/gui/ShellSecondScreenTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f.md
+# cluster new-p14-312 (2026-12): the "stale focused panel" report is a false positive - detached
+# descendant focus updates focused() and focused is session-only, never saved (fork-NEW test slots
+# in existing tests + report).
+tests/src/gui/ShellFloatButtonTest.cpp
+tests/src/gui/ShellLayoutTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-312.md
 tests/src/gui/AudioOutputNoticeTest.cpp
 # cluster gui-1201 (2026-12): the channel picker's empty state - the Mixer bar's Pick... on a project with
 # only the master channel now says why it has nothing to tick, and the capture is the product's own screenshot.
