@@ -32,6 +32,7 @@
 #include <QHash>
 #include <QImage>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QStyle>
@@ -89,6 +90,17 @@ QComboBox* laneChooser(NoteEditor* editor)
 	for (QComboBox* box : editor->findChildren<QComboBox*>())
 	{
 		if (box->accessibleName() == NoteEditor::tr("Expression lane")) { return box; }
+	}
+	return nullptr;
+}
+
+//! The toolbar's clip-title label: the visible label the toolbar bounds between 120 and 240 px
+//! (NoteEditorToolbar::buildToolbar), which no other toolbar label has.
+QLabel* clipTitleLabel(NoteEditor* editor)
+{
+	for (QLabel* label : editor->findChildren<QLabel*>())
+	{
+		if (label->isVisible() && label->minimumWidth() == 120 && label->maximumWidth() == 240) { return label; }
 	}
 	return nullptr;
 }
@@ -1151,6 +1163,58 @@ private slots:
 		}
 		QCOMPARE(tools, 7);
 		QCOMPARE(m_editor->state().tool, NoteTool::Audition);  // the last button, Play
+	}
+
+	//! new-p17-116: a long clip name is elided to the width the label actually has, not to its
+	//! 240 px maximum. In a narrow editor the toolbar gives the label less than that maximum, so
+	//! eliding to the maximum clips the name with no ellipsis; widening the editor again must
+	//! show more of the name, and a short name must stay whole.
+	void aLongClipNameIsElidedToTheLabelsCurrentWidth()
+	{
+		const QString longName = QStringLiteral("A very long clip name that keeps going and going 0123456789");
+		m_clip->setName(longName);
+		m_editor->refresh();
+		QCoreApplication::processEvents();
+		QLabel* label = clipTitleLabel(m_editor);
+		QVERIFY2(label != nullptr, "the toolbar has no clip-title label");
+		const QChar ellipsis(0x2026);
+		QVERIFY2(label->text().contains(ellipsis), "a long name is elided at the wide width");
+		QVERIFY2(label->fontMetrics().horizontalAdvance(label->text()) <= label->contentsRect().width(),
+			qPrintable(QStringLiteral("the wide title (%1 px of text in %2 px)").arg(label->fontMetrics().horizontalAdvance(label->text())).arg(label->contentsRect().width())));
+		QVERIFY2(label->toolTip().startsWith(longName), "the tooltip keeps the whole name");
+
+		// Shrink the editor until the layout gives the label well below its maximum (at most
+		// 180 px, still at or above its 120 px minimum): the width the finding describes. No
+		// waits: processEvents delivers the resize the shrink asked for.
+		bool narrowed = false;
+		for (int width = 760; width >= 280 && !narrowed; width -= 5)
+		{
+			m_editor->resize(width, 640);
+			QCoreApplication::processEvents();
+			narrowed = label->width() <= 180;
+		}
+		QVERIFY2(narrowed, "precondition: no editor width gave the title label 180 px or less");
+		const QString narrowText = label->text();
+		// Evidence for the report's screenshot, not an assertion: the editor at this narrow
+		// width, its title elided with an ellipsis inside the label.
+		const QString shot = qEnvironmentVariable("ZENE_TITLE_SHOT");
+		if (!shot.isEmpty()) { QVERIFY(m_editor->grab().save(shot, "PNG")); }
+		QVERIFY2(narrowText.contains(ellipsis), "the narrowed title still signals the cut with an ellipsis");
+		QVERIFY2(label->fontMetrics().horizontalAdvance(narrowText) <= label->contentsRect().width(),
+			qPrintable(QStringLiteral("elided to the maximum, not the label: %1 px of text (%2) in a %3 px label")
+				.arg(label->fontMetrics().horizontalAdvance(narrowText)).arg(narrowText).arg(label->width())));
+
+		// Widening again gives the name its room back: more of it shows, still elided to fit.
+		m_editor->resize(1200, 640);
+		QCoreApplication::processEvents();
+		QVERIFY2(label->text().size() > narrowText.size(), "widening the editor shows more of the name");
+		QVERIFY2(label->fontMetrics().horizontalAdvance(label->text()) <= label->contentsRect().width(),
+			"the widened title fits its label");
+
+		m_clip->setName(QStringLiteral("Lead"));
+		m_editor->refresh();
+		QCoreApplication::processEvents();
+		QCOMPARE(label->text(), QStringLiteral("Lead"));
 	}
 
 	void noteEditIsValidatedWholeBeforeAnythingIsWritten()
