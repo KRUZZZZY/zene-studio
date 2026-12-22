@@ -93,8 +93,15 @@ QJsonObject stateSchema()
 		{QStringLiteral("oversize"), booleanProperty()},
 		{QStringLiteral("last_save"), objectProperty()},
 		{QStringLiteral("last_load"), objectProperty()},
-		{QStringLiteral("previous_setting"), stringProperty()},
 	});
+}
+
+//! The setter's result: the readable state plus the value it replaced.
+QJsonObject setSchema()
+{
+	QJsonObject properties = stateSchema().value(QStringLiteral("properties")).toObject();
+	properties.insert(QStringLiteral("previous_setting"), stringProperty());
+	return objectSchema(properties);
 }
 
 void registerGet(ControlRegistry& registry)
@@ -164,7 +171,7 @@ void registerSet(ControlRegistry& registry)
 		"cap (undohistory/capmb, 64 MB); steps made before it was turned on cannot be saved.");
 	cmd.mutating = true;
 	cmd.argsSchema = objectSchema({{QStringLiteral("setting"), stringProperty()}}, {QStringLiteral("setting")});
-	cmd.resultSchema = stateSchema();
+	cmd.resultSchema = setSchema();
 	cmd.handler = [](const QJsonObject& args) { return handleSet(args); };
 	registry.registerCommand(cmd);
 }
