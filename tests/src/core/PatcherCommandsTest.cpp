@@ -963,6 +963,60 @@ private slots:
 		bypassed->deltaTap().setEnabled(false, fpp);
 	}
 
+	//! BUG 9: re-applying the wiring a chain already has changes nothing, so it
+	//! records nothing. The handler computes `changed` and used to attach its
+	//! reversible transaction regardless, so the no-op's record became the TOP
+	//! one - `before` = the wiring still in force - and the next control.undo
+	//! spent its single step restoring exactly that, leaving the real edit in
+	//! place and its derived route unreachable.
+	//!
+	//! Last slot on purpose: it drives the shared fixture chain to the DERIVED
+	//! route and leaves it there, and no later slot depends on where it started.
+	void reapplyingTheWiringItAlreadyHasRecordsNoUndoStep()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+
+		// Entry state is whatever the slots above left; start from the derivation
+		// so the real edit below is one, and its record's `before` is "derived".
+		appliedWiring(QJsonArray(), QString());
+		const QJsonArray authored{inputTo(QStringLiteral("effect:1"))};
+
+		// The real edit: the derived chain takes an authored wiring.
+		appliedWiring(authored, QStringLiteral("effect:1"));
+		const ControlRegistry::Transaction* real = registry->lastTransaction();
+		QVERIFY2(real != nullptr, "the real wiring change recorded no transaction");
+		QCOMPARE(real->command, QStringLiteral("patcher.set_wiring"));
+		QCOMPARE(real->before.value(QStringLiteral("wiring")).toString(), QStringLiteral("derived"));
+		const QJsonObject records = registry->transactionsReport();
+
+		// The same wiring and output again: the reply says nothing changed.
+		const ControlResult same = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), channel()},
+			 {QStringLiteral("edges"), authored},
+			 {QStringLiteral("output"), QStringLiteral("effect:1")}});
+		QVERIFY2(same.ok, qPrintable(same.errorMessage));
+		QVERIFY2(!same.result.value(QStringLiteral("changed")).toBool(),
+			"a repeated wiring was reported as a change");
+		QVERIFY2(chainUnderTest()->patchActive(), "the repeated wiring dropped the authored patch");
+
+		// Nothing recorded, so the top record is still the real change's. A
+		// no-op record would put the wiring still in force in `before`.
+		QVERIFY2(registry->transactionsReport() == records,
+			"re-applying the wiring already in force recorded a transaction");
+		const ControlRegistry::Transaction* after = registry->lastTransaction();
+		QVERIFY2(after != nullptr, "the no-op left no record at all, not even the real one");
+		QCOMPARE(after->before.value(QStringLiteral("wiring")).toString(), QStringLiteral("derived"));
+
+		// And control.undo takes the REAL edit back. A no-op record would restore
+		// the same authored wiring: undo would report success and change nothing,
+		// which is exactly what a client saw.
+		const ControlResult undone = invoke(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(!chainUnderTest()->patchActive(),
+			"control.undo restored the same wiring instead of taking the real edit back");
+		QCOMPARE(readState().value(QStringLiteral("wiring")).toString(), QStringLiteral("derived"));
+	}
+
 private:
 	EffectChain* chainUnderTest() { return &Engine::mixer()->mixerChannel(kChannel)->m_fxChain; }
 
