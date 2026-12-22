@@ -32,6 +32,8 @@
 
 #include <QString>
 
+#include "AudioDevice.h"
+#include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "DawProjectInterchange.h"
 #include "Engine.h"
@@ -50,6 +52,17 @@ private slots:
 	{
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+		// This fixture edits channel flags directly; keep the render thread out.
+		Engine::stopAudioEngine();
+		QVERIFY2(!Engine::audioEngine()->audioDev()->isRunning(),
+			"the mixer role fixture must not race a rendering device");
+	}
+
+	void cleanupTestCase()
+	{
+		ControlRegistry::setReady(false);
+		Engine::destroy();
+		QVERIFY(Engine::audioEngine() == nullptr);
 	}
 
 	//! Export a master, a regular strip and a bus, wipe the mixer, import: the
