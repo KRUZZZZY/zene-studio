@@ -184,8 +184,11 @@ public:
 	QJsonObject describe() const;
 
 	//! Show the song position inside the clip on the note area (and follow it while playing);
-	//! @a always shows it even when stopped (after a seek).
+	//! @a always shows it even when stopped (after a seek), and holds it there.
 	void updatePlayhead(bool always = false);
+	//! The playhead's 30 Hz tick: follow the transport, keep a stopped seek's playhead where the seek put
+	//! it, and let it go once the transport moves off that tick. The timer's work, and a test's seam.
+	void tickPlayhead();
 	//! 0.5.0 theme 11: where the lanes draw the playhead - the note area's x of it, or -1 when it is not shown.
 	int playheadX() const;
 
@@ -251,6 +254,11 @@ private:
 	void finishRecordTake();
 	//! Show the playhead at @a tick (-1: none) in the note area and the lanes under it.
 	void showPlayhead(int tick);
+	//! The transport's tick inside the open clip, or -1 when there is no clip or song or the transport
+	//! is outside the clip.
+	int playheadTick() const;
+	//! Show the playhead at the transport while the song plays or while a seek holds it there (-1 otherwise).
+	void refreshPlayhead();
 	void onClipDestroyed();
 	//! The clip changed or went: every gesture in flight is dropped (none commits to another clip)
 	//! and a held audition key is released on the instrument it sounds on.
@@ -290,6 +298,10 @@ private:
 	QMetaObject::Connection m_recordConnection;
 	QMetaObject::Connection m_recordOffConnection;
 	class QTimer* m_playheadTimer = nullptr;
+	//! BUG new-p17-114: the tick a seek put the playhead at while the song was stopped (-1: none). The
+	//! 30 Hz tick keeps the playhead there until the transport moves off that tick, so a seek is not
+	//! erased one frame after the click.
+	int m_seekTick = -1;
 };
 
 } // namespace lmms::gui
