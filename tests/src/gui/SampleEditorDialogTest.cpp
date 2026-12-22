@@ -565,6 +565,29 @@ private slots:
 		QCOMPARE(m_dialog->view()->from(), Rate / 4);
 	}
 
+	//! A refused huge time must not write a partial or wrapped value into the caller's frame.
+	//! The checked conversion refuses before llround, so the sentinel survives every overflow shape.
+	void hugeTypedTimesAreRefusedWithoutChangingTheFrame()
+	{
+		using samplerange::Unit;
+		const samplerange::Context ctx{Rate, 0};
+		const qint64 sentinel = 1234567;
+		qint64 frame = sentinel;
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("999999999999999999999:00:00"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, sentinel);
+		QVERIFY(!samplerange::frameFromText(QString(400, QLatin1Char('9')) + QStringLiteral(" sec"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, sentinel);
+		// At one frame a second, the next double past 2^63 is refused while the boundary below it is an exact frame.
+		const samplerange::Context perSecond{1, 0};
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("2562047788015216:00:00"), perSecond, Unit::Time, &frame));
+		QCOMPARE(frame, sentinel);
+		QVERIFY(samplerange::frameFromText(QStringLiteral("2562047788015215:00:00"), perSecond, Unit::Time, &frame));
+		QCOMPARE(frame, Q_INT64_C(9223372036854773760));
+		// Zero is still a valid time and replaces the sentinel.
+		QVERIFY(samplerange::frameFromText(QStringLiteral("0"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{0});
+	}
+
 	//! The clock's three shapes: only a larger part leading a smaller one bounds it. A bare number
 	//! is seconds of any size, "m:ss" bounds the seconds, and "h:mm:ss" bounds both the minutes and
 	//! the seconds. The helpers that read each shape must keep exactly that.
