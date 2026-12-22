@@ -122,6 +122,18 @@ bool readQuantizeMode(const QJsonObject& args, NoteTransform::QuantizeMode* out,
 	return false;
 }
 
+//! The mode name readQuantizeMode accepts, for echoing the applied mode in the reply.
+QString quantizeModeName(NoteTransform::QuantizeMode mode)
+{
+	switch (mode)
+	{
+	case NoteTransform::QuantizeMode::Floor: return QStringLiteral("floor");
+	case NoteTransform::QuantizeMode::Ceil: return QStringLiteral("ceil");
+	case NoteTransform::QuantizeMode::Nearest: return QStringLiteral("nearest");
+	}
+	return QStringLiteral("nearest");
+}
+
 
 /*! The notes a quantise may move: which ones ('scope') and where they may start
  *  ('start'..'end', half-open).
@@ -155,6 +167,12 @@ bool readQuantizeWindow(const QJsonObject& args, QuantizeWindow* out, ControlRes
 		return false;
 	}
 	return true;
+}
+
+//! The scope name readQuantizeWindow accepts, for echoing the applied scope in the reply.
+QString quantizeScopeName(const QuantizeWindow& window)
+{
+	return window.selection ? QStringLiteral("selection") : QStringLiteral("clip");
 }
 
 
@@ -423,6 +441,16 @@ ControlResult grooveQuantize(const QJsonObject& args)
 	result.insert(QStringLiteral("track"), trackIdOf(ref.track));
 	result.insert(QStringLiteral("grid"), static_cast<qint64>(options.grid));
 	result.insert(QStringLiteral("strength"), static_cast<double>(options.strength));
+	// The other applied options, so a caller can inspect the settings that
+	// determined the targets and timing - as groove.apply already reports its
+	// jitter (random_ticks / random_velocity / seed) above. Defaults echo the
+	// parsers: swing 0, mode 'nearest', scope 'clip', start 0, end INT_MAX
+	// (which tickProperty's 0..INT_MAX range carries exactly).
+	result.insert(QStringLiteral("swing"), swing);
+	result.insert(QStringLiteral("mode"), quantizeModeName(options.mode));
+	result.insert(QStringLiteral("scope"), quantizeScopeName(window));
+	result.insert(QStringLiteral("start"), static_cast<qint64>(window.start));
+	result.insert(QStringLiteral("end"), static_cast<qint64>(window.end));
 	result.insert(QStringLiteral("humanise_ticks"), static_cast<qint64>(options.humaniseTicks));
 	result.insert(QStringLiteral("humanise_velocity"), options.humaniseVelocity);
 	result.insert(QStringLiteral("seed"), static_cast<qint64>(options.seed));
@@ -515,6 +543,12 @@ void registerGrooveQuantize(ControlRegistry& registry)
 		{QStringLiteral("track"), stringProperty()},
 		{QStringLiteral("grid"), integerProperty(1, kMaxSchemaInteger)},
 		{QStringLiteral("strength"), numberProperty()},
+		{QStringLiteral("swing"), numberProperty()},
+		{QStringLiteral("mode"), enumProperty({QStringLiteral("nearest"), QStringLiteral("floor"),
+			QStringLiteral("ceil")})},
+		{QStringLiteral("scope"), enumProperty({QStringLiteral("clip"), QStringLiteral("selection")})},
+		{QStringLiteral("start"), tickProperty()},
+		{QStringLiteral("end"), tickProperty()},
 		{QStringLiteral("humanise_ticks"), integerProperty(0, kMaxSchemaInteger)},
 		{QStringLiteral("humanise_velocity"), integerProperty(0, static_cast<int>(MaxVolume))},
 		{QStringLiteral("seed"), integerProperty(0, kMaxSchemaInteger)},
