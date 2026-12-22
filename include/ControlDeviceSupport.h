@@ -183,8 +183,39 @@ LMMS_EXPORT Effect* resolveControlEffect(const ControlTarget& target, const QStr
 //! thread only.
 LMMS_EXPORT QList<AutomatableModel*> controlEffectParameters(Effect* effect);
 
-//! The same list for an instrument, through Instrument's own parameter API.
+//! The same list for an instrument, through Instrument's own parameter API: the live parameters a
+//! panel shows or a knob drives, in stable order. It carries no index, so use
+//! controlInstrumentParameterSlots() for anything that addresses a parameter by index.
 LMMS_EXPORT QList<AutomatableModel*> controlInstrumentParameters(Instrument* instrument);
+
+//! Appends the named ports of \a device's LinkedModelGroups in their stable order (the order the
+//! slot list and controlEffectParameters() both use; not a command surface). Allocates.
+LMMS_EXPORT void controlAppendLinkedModelGroupParameters(QObject* device,
+	QList<AutomatableModel*>* models);
+
+/*! One device parameter and the index the indexed commands address it by (cluster new-p14-118).
+ *
+ * \a index is the parameter's stable slot: it names the same model for as long as the device lives,
+ * so an index a client read in one reply still names that model in the next one. A parameter that is
+ * destroyed keeps its index (it then names nothing, and the index is never given to another model),
+ * and a parameter the device gains later takes the next free index - never one already handed out,
+ * and never one of the linked-model-group ports a hosted device publishes. \a model is null for a
+ * destroyed slot, so a caller that walks the list must skip it.
+ *
+ * These accessors walk the QObject tree and allocate: control/GUI thread only, never the audio thread.
+ */
+struct ControlParameter
+{
+	int index = -1;
+	AutomatableModel* model = nullptr;
+};
+
+//! The instrument's parameters as stable slots, destroyed slots included (model null).
+LMMS_EXPORT QList<ControlParameter> controlInstrumentParameterSlots(Instrument* instrument);
+
+//! The effect's parameters as (index, model) pairs; an effect keeps today's rule, where the index is
+//! the position in controlEffectParameters().
+LMMS_EXPORT QList<ControlParameter> controlEffectParameterSlots(Effect* effect);
 
 //! One parameter as plugin.param_get reports it.
 LMMS_EXPORT QJsonObject controlParameterJson(const AutomatableModel* model, int index);
@@ -192,10 +223,17 @@ LMMS_EXPORT QJsonObject controlParameterJson(const AutomatableModel* model, int 
 //! Every parameter of \a effect (or of any model list).
 LMMS_EXPORT QJsonArray controlParameterList(Effect* effect);
 LMMS_EXPORT QJsonArray controlParameterList(const QList<AutomatableModel*>& models);
+//! Every live parameter of \a parameters, each carrying its own stable index; destroyed slots are
+//! not reported (the entries that are keep the index they were handed out with).
+LMMS_EXPORT QJsonArray controlParameterList(const QList<ControlParameter>& parameters);
 
 //! Resolves a parameter by \a name or \a index (exactly one must be given).
 //! An ambiguous name is a typed invalid_args naming the candidate indexes.
 LMMS_EXPORT AutomatableModel* controlResolveParameterIn(const QList<AutomatableModel*>& models,
+	const QString& name, int index, bool hasIndex, ControlResult* error);
+//! The same resolution against stable slots: \a index is a control index, and a slot whose parameter
+//! was destroyed is a typed not_found naming that index instead of a different parameter.
+LMMS_EXPORT AutomatableModel* controlResolveParameterIn(const QList<ControlParameter>& parameters,
 	const QString& name, int index, bool hasIndex, ControlResult* error);
 LMMS_EXPORT AutomatableModel* controlResolveParameter(Effect* effect, const QString& name,
 	int index, bool hasIndex, ControlResult* error);
@@ -204,6 +242,10 @@ LMMS_EXPORT AutomatableModel* controlResolveParameter(Effect* effect, const QStr
 //! fx-<n>), plus the device's plugin name - what plugin.param_get lists. False and *error otherwise.
 LMMS_EXPORT bool controlDeviceParameters(const ControlTarget& target, const QString& pluginId,
 	QList<AutomatableModel*>* models, QString* pluginName, ControlResult* error);
+
+//! The same device's parameters as stable slots, in the order the indexed commands address them.
+LMMS_EXPORT bool controlDeviceParameterSlots(const ControlTarget& target, const QString& pluginId,
+	QList<ControlParameter>* parameters, QString* pluginName, ControlResult* error);
 
 //! The effect as dsp.get_state reports it, addressing it as "fx-<index>".
 LMMS_EXPORT QJsonObject controlEffectJson(Effect* effect, int index);

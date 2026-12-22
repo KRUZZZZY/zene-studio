@@ -158,39 +158,6 @@ bool resolveChannelTarget(const QString& id, ControlTarget* target, ControlResul
 	return true;
 }
 
-//! Appends the parameters a device keeps in LinkedModelGroups.
-//!
-//! A built-in effect puts its controls on itself as QObject children, so
-//! findChildren() above finds them. A hosted LV2 device does not:
-//! Lv2Proc::createPort() constructs each control-port model with a nullptr
-//! parent and Lv2Proc::addModel() only names it (src/core/lv2/Lv2Proc.cpp:608,
-//! :749), while the Lv2Proc itself - a LinkedModelGroup, i.e. a Model, i.e. a
-//! QObject - *is* parented to the device (Lv2ControlBase::init(meAsModel)).
-//! Without this walk an LV2 device reports zero parameters and plugin.param_get
-//! could not address one of its ports at all - measured, not assumed.
-//!
-//! Order: groups in QObject child order (one Lv2Proc for a stereo plugin, two
-//! for a mono one, in construction order) and, inside a group, the order of
-//! LinkedModelGroup::m_models - a std::map<std::string, ModelInfo>
-//! (include/LinkedModelGroups.h:136) keyed by the model's object name, which
-//! Lv2Proc::addModel() sets to the port's symbol (Lv2Ports::PortBase::uri() is
-//! lilv_port_get_symbol) - i.e. ascending port symbol. Both are deterministic
-//! for a binary, which is what makes the parameter index stable.
-void appendLinkedModelGroupParameters(QObject* device, QList<AutomatableModel*>* models)
-{
-	if (device == nullptr) { return; }
-	for (LinkedModelGroup* group : device->findChildren<LinkedModelGroup*>(
-			QString(), Qt::FindChildrenRecursively))
-	{
-		group->foreach_model([models](const std::string&, LinkedModelGroup::ModelInfo& info) {
-			if (info.m_model != nullptr && !info.m_model->displayName().isEmpty())
-			{
-				models->append(info.m_model);
-			}
-		});
-	}
-}
-
 } // namespace
 
 bool controlPluginIsInstantiable(const QString& name, ControlResult* error)
@@ -338,7 +305,7 @@ QList<AutomatableModel*> controlEffectParameters(Effect* effect)
 	{
 		if (!model->displayName().isEmpty()) { models.append(model); }
 	}
-	appendLinkedModelGroupParameters(effect, &models);
+	controlAppendLinkedModelGroupParameters(effect, &models);
 	return models;
 }
 
@@ -388,13 +355,10 @@ QJsonArray controlParameterList(Effect* effect)
 QList<AutomatableModel*> controlInstrumentParameters(Instrument* instrument)
 {
 	QList<AutomatableModel*> models;
-	if (instrument == nullptr) { return models; }
-	for (int i = 0; i < instrument->parameterCount(); ++i)
+	for (const ControlParameter& parameter : controlInstrumentParameterSlots(instrument))
 	{
-		AutomatableModel* model = instrument->parameterModel(i);
-		if (model != nullptr) { models.append(model); }
+		if (parameter.model != nullptr) { models.append(parameter.model); }
 	}
-	appendLinkedModelGroupParameters(instrument, &models);
 	return models;
 }
 

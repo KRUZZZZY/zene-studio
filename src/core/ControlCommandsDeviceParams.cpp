@@ -198,19 +198,28 @@ struct SearchScope
 	QJsonArray* hits = nullptr;
 };
 
-//! @a effect is the device whose aliases count, or nullptr (an instrument has none).
+//! @a effect is the device whose aliases count, or nullptr (an instrument has none). The hit names
+//! the parameter's stable control index, and a destroyed slot (model null) is not a hit.
 void searchModels(const SearchScope& scope, const QString& targetId, const QString& pluginId, const QString& device,
-	const QList<AutomatableModel*>& models, Effect* effect)
+	const QList<ControlParameter>& parameters, Effect* effect)
 {
-	const QStringList aliases = effect != nullptr ? parameteraliases::aliasesOf(effect, models, effect->deviceOptions()) : QStringList();
-	for (int i = 0; i < models.size() && scope.hits->size() <= kMaxSearchHits; ++i)  // one past the cap tells "there are more"
+	QList<AutomatableModel*> live;
+	for (const ControlParameter& parameter : parameters)
 	{
-		const QString name = models.at(i)->displayName();
-		const QString alias = aliases.value(i);
+		if (parameter.model != nullptr) { live.append(parameter.model); }
+	}
+	const QStringList aliases = effect != nullptr ? parameteraliases::aliasesOf(effect, live, effect->deviceOptions()) : QStringList();
+	int position = 0;
+	for (const ControlParameter& parameter : parameters)
+	{
+		if (scope.hits->size() > kMaxSearchHits) { return; }  // one past the cap tells "there are more"
+		if (parameter.model == nullptr) { continue; }
+		const QString name = parameter.model->displayName();
+		const QString alias = aliases.value(position++);
 		if (!name.contains(scope.query, Qt::CaseInsensitive) && !alias.contains(scope.query, Qt::CaseInsensitive)) { continue; }
 		scope.hits->append(QJsonObject{{QStringLiteral("target"), targetId}, {QStringLiteral("plugin"), pluginId},
-			{QStringLiteral("device"), device}, {QStringLiteral("index"), i}, {QStringLiteral("name"), name},
-			{QStringLiteral("alias"), alias}});
+			{QStringLiteral("device"), device}, {QStringLiteral("index"), parameter.index},
+			{QStringLiteral("name"), name}, {QStringLiteral("alias"), alias}});
 	}
 }
 
@@ -219,7 +228,7 @@ void searchChain(const SearchScope& scope, const QString& targetId, const Effect
 	if (chain == nullptr) { return; }
 	for (Effect* effect : chain->effects())
 	{
-		searchModels(scope, targetId, effectIdOf(effect), effect->displayName(), controlEffectParameters(effect), effect);
+		searchModels(scope, targetId, effectIdOf(effect), effect->displayName(), controlEffectParameterSlots(effect), effect);
 	}
 }
 
@@ -231,7 +240,7 @@ void searchTarget(const SearchScope& scope, const QString& targetId)
 	if (target.instrumentTrack != nullptr && target.instrumentTrack->instrument() != nullptr)
 	{
 		Instrument* instrument = target.instrumentTrack->instrument();
-		searchModels(scope, targetId, QStringLiteral("inst"), instrument->displayName(), controlInstrumentParameters(instrument), nullptr);
+		searchModels(scope, targetId, QStringLiteral("inst"), instrument->displayName(), controlInstrumentParameterSlots(instrument), nullptr);
 	}
 	searchChain(scope, targetId, target.chain);
 	if (!targetId.startsWith(QLatin1String("ch-"))) { return; }

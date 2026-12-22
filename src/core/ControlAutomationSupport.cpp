@@ -159,11 +159,14 @@ QList<AutomationParameter> automationParameters(const ControlTarget& target)
 	if (target.instrumentTrack != nullptr && target.instrumentTrack->instrument() != nullptr)
 	{
 		Instrument* instrument = target.instrumentTrack->instrument();
-		const QList<AutomatableModel*> models = controlInstrumentParameters(instrument);
+		// The stable control index (cluster new-p14-118): an automation id "inst/<index>" keeps naming
+		// the same model after another parameter is destroyed or added. A destroyed slot is not offered.
+		const QList<ControlParameter> parameters = controlInstrumentParameterSlots(instrument);
 		const QString name = QString::fromUtf8(instrument->descriptor()->name);
-		for (int i = 0; i < models.size(); ++i)
+		for (const ControlParameter& parameter : parameters)
 		{
-			out.append({QStringLiteral("inst"), name, i, models[i]});
+			if (parameter.model == nullptr) { continue; }
+			out.append({QStringLiteral("inst"), name, parameter.index, parameter.model});
 		}
 	}
 	if (target.chain == nullptr) { return out; }

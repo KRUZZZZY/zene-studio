@@ -1991,6 +1991,7 @@ src/core/ControlMixerSupport.cpp
 src/core/ControlModulationSupport.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlNoteShared.cpp
+src/core/ControlParameterSlots.cpp
 src/core/ControlPathRules.cpp
 src/core/ControlPipePath.cpp
 src/core/ControlProjectAssets.cpp
@@ -3044,6 +3045,7 @@ tests/src/core/ControlEventHubTest.cpp
 tests/src/core/ControlGrooveCommandsTest.cpp
 tests/src/core/ControlHostedBusLayoutTest.cpp
 tests/src/core/ControlHostedDeviceCatalogueTest.cpp
+tests/src/core/ControlInstrumentParameterStabilityTest.cpp
 tests/src/core/ControlLinkCommandsTest.cpp
 tests/src/core/ControlLinkCommandsTestParts.h
 tests/src/core/ControlMidiReconnectSharedTest.cpp
@@ -3188,6 +3190,7 @@ tests/src/core/InstrumentLayerZonePublishTest.cpp
 tests/src/core/InstrumentLayersCommandsTest.cpp
 tests/src/core/InstrumentLowLatencyMonitorTest.cpp
 tests/src/core/InstrumentNoteOffProbe.h
+tests/src/core/InstrumentParameterStabilityTest.cpp
 tests/src/core/InstrumentRoutingTest.cpp
 tests/src/core/InstrumentRoutingTestParts1.h
 tests/src/core/InstrumentRoutingTestParts2.h

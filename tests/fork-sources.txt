@@ -2113,6 +2113,7 @@ src/core/ControlMasteringSupport.cpp
 src/core/ControlMixerSupport.cpp
 src/core/ControlModulationSupport.cpp
 src/core/ControlNoteShared.cpp
+src/core/ControlParameterSlots.cpp
 src/core/ControlProjectAssets.cpp
 src/core/ControlProjectAssetsDocument.cpp
 src/core/ControlProjectAssetsRelink.cpp
@@ -3003,6 +3004,7 @@ tests/src/core/ControlDeviceCatalogueTest.cpp
 tests/src/core/ControlEditCommandsTest.cpp
 tests/src/core/ControlEffectStateIdentityTest.cpp
 tests/src/core/ControlHostedDeviceCatalogueTest.cpp
+tests/src/core/ControlInstrumentParameterStabilityTest.cpp
 tests/src/core/ControlLinkCommandsTest.cpp
 tests/src/core/ControlLinkCommandsTestParts.h
 tests/src/core/ControlMidiReconnectSharedTest.cpp
@@ -3101,6 +3103,7 @@ tests/src/core/ImportFilterTest.cpp
 tests/src/core/InstrumentLayersCommandsTest.cpp
 tests/src/core/InstrumentLayerZonePublishTest.cpp
 tests/src/core/InstrumentNoteOffProbe.h
+tests/src/core/InstrumentParameterStabilityTest.cpp
 tests/src/core/InstrumentRoutingTest.cpp
 tests/src/core/JournalBeginGuardTest.cpp
 tests/src/core/JournallingObjectIdReleaseTest.cpp
@@ -4913,3 +4916,5 @@ tests/src/gui/InstrumentLoadRefusalGuiTest.cpp
 tests/src/plugins/Q359RefuserTestInstrument.cpp
 docs/qwen-fixes-2026-10/cluster-Q050-359-forward.md
 docs/050-features/Q050-359-forward.md
+# cluster new-p14-118-port (2026-12): an instrument parameter index keeps its model for its lifetime.
+docs/qwen-fixes-2026-10/cluster-new-p14-118-port.md

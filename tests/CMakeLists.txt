@@ -882,6 +882,12 @@ src/core/ControlPathRulesTest.cpp
 	src/core/InstrumentLayersCommandsTest.cpp
 	# cluster new-p8-131-port: a layer insert or removal publishes its zones and its layer slot as one edit.
 	src/core/InstrumentLayerZonePublishTest.cpp
+	# cluster new-p14-118: a parameter index keeps its model for the instrument's lifetime while the
+	# instrument's own model tree changes (a parameter appears under an earlier child, or is destroyed).
+	src/core/InstrumentParameterStabilityTest.cpp
+	# cluster new-p14-118: plugin.param_get/param_set keep naming the same model while a
+	# device's parameters are destroyed and added (the indexed control-command path).
+	src/core/ControlInstrumentParameterStabilityTest.cpp
 	# MX-157 (BUGS 11.34): a hosted instrument's latency reaches PDC, measured on rendered audio
 	src/core/InstrumentLatencyPdcTest.cpp
 	# cluster new-p18-39: a layer's mute, solo and level reach its routed extra output buses (real CLAP host)

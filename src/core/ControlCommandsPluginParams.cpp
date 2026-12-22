@@ -43,8 +43,8 @@ namespace lmms
 using namespace control;  // the shared vocabulary lives in ControlVocabulary.h
 
 //! MX-112: the parameters of the instrument layered on @a target as @a pluginId ("layer-<n>").
-static bool layerParameters(const ControlTarget& target, const QString& pluginId,
-	QList<AutomatableModel*>* models, QString* pluginName, ControlResult* error)
+static bool layerParameterSlots(const ControlTarget& target, const QString& pluginId,
+	QList<ControlParameter>* parameters, QString* pluginName, ControlResult* error)
 {
 	InstrumentTrack* layer = target.instrumentTrack->layers().layer(idToIndex(pluginId, QStringLiteral("layer-")));
 	Instrument* instrument = layer != nullptr ? layer->instrument() : nullptr;
@@ -54,14 +54,15 @@ static bool layerParameters(const ControlTarget& target, const QString& pluginId
 			QStringLiteral("target %1 has no layer '%2'").arg(target.id, pluginId));
 		return false;
 	}
-	*models = controlInstrumentParameters(instrument);
+	*parameters = controlInstrumentParameterSlots(instrument);
 	*pluginName = QString::fromUtf8(instrument->descriptor()->name);
 	return true;
 }
 
-// Declared in ControlDeviceSupport.h (0.5.0 L10: remote-control pages read the same list).
-bool controlDeviceParameters(const ControlTarget& target, const QString& pluginId,
-	QList<AutomatableModel*>* models, QString* pluginName, ControlResult* error)
+// Declared in ControlDeviceSupport.h. The slots are what the indexed commands resolve against; each
+// index is stable for the device's lifetime (cluster new-p14-118).
+bool controlDeviceParameterSlots(const ControlTarget& target, const QString& pluginId,
+	QList<ControlParameter>* parameters, QString* pluginName, ControlResult* error)
 {
 	if (pluginId == QLatin1String("inst"))
 	{
@@ -72,7 +73,7 @@ bool controlDeviceParameters(const ControlTarget& target, const QString& pluginI
 			return false;
 		}
 		Instrument* instrument = target.instrumentTrack->instrument();
-		*models = controlInstrumentParameters(instrument);
+		*parameters = controlInstrumentParameterSlots(instrument);
 		*pluginName = QString::fromUtf8(instrument->descriptor()->name);
 		return true;
 	}
@@ -80,13 +81,27 @@ bool controlDeviceParameters(const ControlTarget& target, const QString& pluginI
 	// 0.5.0 MX-112: "layer-<n>" is an instrument layered on the track (rack.layer_add).
 	if (pluginId.startsWith(QLatin1String("layer-")) && target.instrumentTrack != nullptr)
 	{
-		return layerParameters(target, pluginId, models, pluginName, error);
+		return layerParameterSlots(target, pluginId, parameters, pluginName, error);
 	}
 
 	Effect* effect = resolveControlEffect(target, pluginId, error);
 	if (effect == nullptr) { return false; }
-	*models = controlEffectParameters(effect);
+	*parameters = controlEffectParameterSlots(effect);
 	*pluginName = QString::fromUtf8(effect->descriptor()->name);
+	return true;
+}
+
+// Declared in ControlDeviceSupport.h (0.5.0 L10: remote-control pages read the same list).
+bool controlDeviceParameters(const ControlTarget& target, const QString& pluginId,
+	QList<AutomatableModel*>* models, QString* pluginName, ControlResult* error)
+{
+	QList<ControlParameter> parameters;
+	if (!controlDeviceParameterSlots(target, pluginId, &parameters, pluginName, error)) { return false; }
+	models->clear();
+	for (const ControlParameter& parameter : parameters)
+	{
+		if (parameter.model != nullptr) { models->append(parameter.model); }
+	}
 	return true;
 }
 
@@ -107,20 +122,17 @@ QJsonObject parameterSchema()
 	});
 }
 
-//! Index of a model within a list of non-const models, from a const view of it.
-//! `QList::indexOf`'s Qt5 overload takes `AutomatableModel* const&`, so calling it with a
-//! `const AutomatableModel*` is a hard error on every Qt5 CI job (the Qt6 build on the
-//! development box accepts it through its templated overload, which is why this only ever
-//! failed in CI):
-//!   ControlCommandsPluginParams.cpp:89:72: error: binding reference of type
-//!     'lmms::AutomatableModel* const&' to 'const lmms::AutomatableModel*' discards qualifiers
-//! Comparing the pointers directly is independent of both the Qt version and the overload set,
-//! and needs no const_cast.
-int indexOfModel(const QList<AutomatableModel*>& models, const AutomatableModel* model)
+//! The stable control index of \a model among \a parameters, or -1 when it is not one of them.
+//!
+//! Comparing the pointers directly rather than calling `QList::indexOf` is deliberate: Qt5's
+//! `QList::indexOf` overload takes `AutomatableModel* const&`, so passing a `const AutomatableModel*`
+//! is a hard error there (Qt6 accepts it through its templated overload, which is why that only ever
+//! failed in CI). The index is the slot the device's list handed out, not a position.
+int indexOfModel(const QList<ControlParameter>& parameters, const AutomatableModel* model)
 {
-	for (int i = 0; i < models.size(); ++i)
+	for (const ControlParameter& parameter : parameters)
 	{
-		if (models.at(i) == model) { return i; }
+		if (parameter.model == model) { return parameter.index; }
 	}
 	return -1;
 }
@@ -128,9 +140,9 @@ int indexOfModel(const QList<AutomatableModel*>& models, const AutomatableModel*
 //! One parameter plus the plugin it belongs to.
 ControlResult parameterResult(const QString& target, const QString& pluginId,
 	const QString& pluginName, const AutomatableModel* model,
-	const QList<AutomatableModel*>& models)
+	const QList<ControlParameter>& parameters)
 {
-	QJsonObject entry = controlParameterJson(model, indexOfModel(models, model));
+	QJsonObject entry = controlParameterJson(model, indexOfModel(parameters, model));
 	QJsonObject result;
 	result.insert(QStringLiteral("target"), target);
 	result.insert(QStringLiteral("plugin"), pluginId);
@@ -142,7 +154,7 @@ ControlResult parameterResult(const QString& target, const QString& pluginId,
 //! The reply of a successful parameter write: the parameter as the model holds it now, and the value it held.
 ControlResult parameterSetResult(const QString& target, const QString& pluginId,
 	const QString& pluginName, const AutomatableModel* model,
-	const QList<AutomatableModel*>& models, float previous)
+	const QList<ControlParameter>& parameters, float previous)
 {
 	QJsonObject result;
 	result.insert(QStringLiteral("target"), target);
@@ -150,7 +162,7 @@ ControlResult parameterSetResult(const QString& target, const QString& pluginId,
 	result.insert(QStringLiteral("device_plugin"), pluginName);
 	result.insert(QStringLiteral("previous"), static_cast<double>(previous));
 	result.insert(QStringLiteral("parameter"),
-		controlParameterJson(model, indexOfModel(models, model)));
+		controlParameterJson(model, indexOfModel(parameters, model)));
 	return ControlResult::success(result);
 }
 
@@ -184,16 +196,16 @@ void registerParamGet(ControlRegistry& registry)
 			return error;
 		}
 		const QString pluginId = args.value(QStringLiteral("plugin")).toString();
-		QList<AutomatableModel*> models;
+		QList<ControlParameter> parameters;
 		QString pluginName;
-		if (!controlDeviceParameters(target, pluginId, &models, &pluginName, &error)) { return error; }
+		if (!controlDeviceParameterSlots(target, pluginId, &parameters, &pluginName, &error)) { return error; }
 
 		const bool hasIndex = args.contains(QStringLiteral("index"));
-		AutomatableModel* model = controlResolveParameterIn(models,
+		AutomatableModel* model = controlResolveParameterIn(parameters,
 			args.value(QStringLiteral("name")).toString(),
 			args.value(QStringLiteral("index")).toInt(), hasIndex, &error);
 		if (model == nullptr) { return error; }
-		return parameterResult(target.id, pluginId, pluginName, model, models);
+		return parameterResult(target.id, pluginId, pluginName, model, parameters);
 	};
 	registry.registerCommand(cmd);
 }
@@ -268,12 +280,12 @@ void registerParamSet(ControlRegistry& registry)
 			return error;
 		}
 		const QString pluginId = args.value(QStringLiteral("plugin")).toString();
-		QList<AutomatableModel*> models;
+		QList<ControlParameter> parameters;
 		QString pluginName;
-		if (!controlDeviceParameters(target, pluginId, &models, &pluginName, &error)) { return error; }
+		if (!controlDeviceParameterSlots(target, pluginId, &parameters, &pluginName, &error)) { return error; }
 
 		const bool hasIndex = args.contains(QStringLiteral("index"));
-		AutomatableModel* model = controlResolveParameterIn(models,
+		AutomatableModel* model = controlResolveParameterIn(parameters,
 			args.value(QStringLiteral("name")).toString(),
 			args.value(QStringLiteral("index")).toInt(), hasIndex, &error);
 		if (model == nullptr) { return error; }
@@ -303,7 +315,7 @@ void registerParamSet(ControlRegistry& registry)
 		if (static_cast<float>(value) == previous)
 		{
 			model->setValue(static_cast<float>(value));
-			return parameterSetResult(target.id, pluginId, pluginName, model, models, previous);
+			return parameterSetResult(target.id, pluginId, pluginName, model, parameters, previous);
 		}
 		// The model is a JournallingObject, so the checkpoint is a real inverse
 		// for the engine's own undo stack (SPEC A16) - the same mechanism
@@ -311,12 +323,13 @@ void registerParamSet(ControlRegistry& registry)
 		model->addJournalCheckPoint();
 		model->setValue(stored);
 
-		ControlResult success = parameterSetResult(target.id, pluginId, pluginName, model, models, previous);
+		const int stableIndex = indexOfModel(parameters, model);
+		ControlResult success = parameterSetResult(target.id, pluginId, pluginName, model, parameters, previous);
 
 		QJsonObject inverseArgs;
 		inverseArgs.insert(QStringLiteral("target"), target.id);
 		inverseArgs.insert(QStringLiteral("plugin"), pluginId);
-		inverseArgs.insert(QStringLiteral("index"), models.indexOf(model));
+		inverseArgs.insert(QStringLiteral("index"), stableIndex);
 		inverseArgs.insert(QStringLiteral("value"), static_cast<double>(previous));
 		QJsonObject transaction;
 		transaction.insert(QStringLiteral("before"),
