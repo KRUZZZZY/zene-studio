@@ -132,6 +132,67 @@ void ProjectContainerSaveTest::aContainerIsRefusedForAPathThatIsNotMmpz() {
 	QVERIFY( file.writeFile( dir.filePath( QStringLiteral( "asked.mmp" ) ) ) );
 	QVERIFY( !file.containerV2Written() );
 }
+void ProjectContainerSaveTest::aContainerWriteLeavesTheIndexRequestAsItFoundIt() {
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	buildSession();
+
+	// ONE document, written twice: first as a v2 container - whose entries are cut
+	// along the <z:index>, so that write turns an index on for itself - then as a
+	// plain .mmp nobody asked an index for. The index is opt-in per write, so the
+	// second file must carry none.
+	DataFile document( DataFile::Type::SongProject );
+	Engine::getSong()->buildProjectDocument( document );
+	document.setContainerV2( true );
+	QVERIFY( document.writeFile( dir.filePath( QStringLiteral( "container.mmpz" ) ) ) );
+	QVERIFY( document.containerV2Written() );
+	QByteArray containerDocument;
+	QString error;
+	QVERIFY2( projectcontainer::readDocumentContainer( dir.filePath( QStringLiteral( "container.mmpz" ) ),
+		QStringLiteral( "song" ), &containerDocument, &error ), qPrintable( error ) );
+	QVERIFY2( containerDocument.contains( "<z:index" ),
+		"the container write did not carry the index its own entries are cut along" );
+
+	QVERIFY( document.writeFile( dir.filePath( QStringLiteral( "plain.mmp" ) ) ) );
+	QVERIFY( !document.containerV2Written() );
+	const QByteArray plain = readBytes( dir.filePath( QStringLiteral( "plain.mmp" ) ) );
+	QVERIFY( !plain.isEmpty() );
+	QVERIFY2( !plain.contains( "<z:index" ),
+		"the container write left the index on: this plain save carries one nobody asked for" );
+
+	// The opposite direction, which is what makes the flag a RESTORED request and
+	// not one the writer clears: a caller that asked for an index keeps it across
+	// the container write, exactly once.
+	DataFile asked( DataFile::Type::SongProject );
+	Engine::getSong()->buildProjectDocument( asked );
+	asked.setDocumentIndexEnabled( true );
+	asked.setContainerV2( true );
+	QVERIFY( asked.writeFile( dir.filePath( QStringLiteral( "asked.mmpz" ) ) ) );
+	QVERIFY( asked.containerV2Written() );
+	QVERIFY( asked.writeFile( dir.filePath( QStringLiteral( "asked.mmp" ) ) ) );
+	QCOMPARE( readBytes( dir.filePath( QStringLiteral( "asked.mmp" ) ) ).count( "<z:index>" ), 1 );
+}
+void ProjectContainerSaveTest::indexedWritePreservesExistingIndexElements() {
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	buildSession();
+	DataFile document( DataFile::Type::SongProject );
+	Engine::getSong()->buildProjectDocument( document );
+	QDomElement root = document.documentElement();
+	QDomElement first = document.createElement( QStringLiteral( "z:index" ) );
+	QDomElement second = document.createElement( QStringLiteral( "z:index" ) );
+	root.appendChild( first );
+	root.appendChild( second );
+	document.setDocumentIndexEnabled( true );
+	QVERIFY( document.writeFile( dir.filePath( QStringLiteral( "indexed.mmp" ) ) ) );
+	QVERIFY( first.parentNode() == root );
+	QVERIFY( second.parentNode() == root );
+	QCOMPARE( root.elementsByTagName( QStringLiteral( "z:index" ) ).count(), 2 );
+	// ...and the write really did insert one: three `<z:index` in the bytes (the
+	// two empty ones render self-closing) against two left in the document.
+	// Without this the slot would also pass for a writer that renders no index.
+	QCOMPARE( readBytes( dir.filePath( QStringLiteral( "indexed.mmp" ) ) ).count( "<z:index" ), 3 );
+}
 void ProjectContainerSaveTest::theGlobalSettingMakesBareSavesContainersForMmpzOnly() {
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );
@@ -262,19 +323,19 @@ void ProjectContainerSaveTest::anInterruptedV2SaveIsRecoveredLikeALegacyOne() {
 	const QString path = dir.filePath( QStringLiteral( "interrupted.mmpz" ) );
 	Engine::getSong()->clearProject();
 	QVERIFY( saveTo( path, QStringLiteral( "legacy" ) ).ok );
-	QVERIFY( writeBytes( path + QStringLiteral( ".new" ), container ) );
+	QVERIFY( writeBytes( path + QStringLiteral( ".zene-new" ), container ) );
 	QVERIFY( run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), path }} ).ok );
 	QCOMPARE( stateOf(), expected );
-	QVERIFY( !QFile::exists( path + QStringLiteral( ".new" ) ) );
+	QVERIFY( !QFile::exists( path + QStringLiteral( ".zene-new" ) ) );
 	QVERIFY( projectcontainer::isContainer( readBytes( path ) ) );
 
 	const QString torn = dir.filePath( QStringLiteral( "torn.mmpz" ) );
 	QVERIFY( writeBytes( torn, container ) );
-	QVERIFY( writeBytes( torn + QStringLiteral( ".new" ), container.left( container.size() / 2 ) ) );
+	QVERIFY( writeBytes( torn + QStringLiteral( ".zene-new" ), container.left( container.size() / 2 ) ) );
 	Engine::getSong()->clearProject();
 	QVERIFY( run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), torn }} ).ok );
 	QCOMPARE( stateOf(), expected );
-	QVERIFY( !QFile::exists( torn + QStringLiteral( ".new" ) ) );
+	QVERIFY( !QFile::exists( torn + QStringLiteral( ".zene-new" ) ) );
 }
 void ProjectContainerSaveTest::anUppercaseSuffixIsRefusedForV2AndNeverMislabelled() {
 	QTemporaryDir dir;
@@ -319,10 +380,10 @@ void ProjectContainerSaveTest::recoveryMeasuresTheContainersDocumentNotItsFile()
 	const QString path = dir.filePath( QStringLiteral( "bound.mmpz" ) );
 	Engine::getSong()->clearProject();
 	QVERIFY( saveTo( path, QStringLiteral( "legacy" ) ).ok );
-	QVERIFY( writeBytes( path + QStringLiteral( ".new" ), container ) );
+	QVERIFY( writeBytes( path + QStringLiteral( ".zene-new" ), container ) );
 	QVERIFY( run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), path }} ).ok );
 	QVERIFY2( projectcontainer::isContainer( readBytes( path ) ), "a complete container within the document limit was not adopted" );
-	QVERIFY( !QFile::exists( path + QStringLiteral( ".new" ) ) );
+	QVERIFY( !QFile::exists( path + QStringLiteral( ".zene-new" ) ) );
 
 	// And the bound still bites: a document over the limit is refused, and left in place.
 	qputenv( "ZENE_TEST_MAX_RECOVERED_BYTES", QByteArray::number( document.size() - 1 ) );
@@ -330,10 +391,10 @@ void ProjectContainerSaveTest::recoveryMeasuresTheContainersDocumentNotItsFile()
 	Engine::getSong()->clearProject();
 	QVERIFY( saveTo( over, QStringLiteral( "legacy" ) ).ok );
 	const QByteArray legacyBefore = readBytes( over );
-	QVERIFY( writeBytes( over + QStringLiteral( ".new" ), container ) );
+	QVERIFY( writeBytes( over + QStringLiteral( ".zene-new" ), container ) );
 	run( QStringLiteral( "project.open" ), {{ QStringLiteral( "path" ), over }} );
 	qunsetenv( "ZENE_TEST_MAX_RECOVERED_BYTES" );
-	QVERIFY( QFile::exists( over + QStringLiteral( ".new" ) ) );
+	QVERIFY( QFile::exists( over + QStringLiteral( ".zene-new" ) ) );
 	QCOMPARE( readBytes( over ), legacyBefore );
 }
 void ProjectContainerSaveTest::aDamagedContainerIsRefusedAndTheSessionSurvives() {
@@ -420,4 +481,32 @@ void ProjectContainerSaveTest::aRefusedUndoRestoreKeepsTheContainerFormat() {
 	QVERIFY( !song->restoreUndoSnapshot( unreadable ) );
 	QVERIFY( song->isContainerV2Project() );
 	QCOMPARE( stateOf(), state );
+}
+void ProjectContainerSaveTest::aCancelledRestoreIsNotReportedAsASuccess() {
+	buildSession();
+	Song* song = Engine::getSong();
+	const std::shared_ptr<const QByteArray> before = song->captureUndoSnapshot();
+	QVERIFY( before && !before->isEmpty() );
+	const QStringList snapshotState = stateOf();
+	QVERIFY( run( QStringLiteral( "transport.set_tempo" ), {{ QStringLiteral( "bpm" ), 90 }} ).ok );
+	QVERIFY( stateOf() != snapshotState );
+
+	// The loading dialog's Cancel button calls this (TrackContainer::loadSettings ->
+	// Song::loadingCancelled). A test run creates no such dialog, so the flag is set
+	// directly - the same seam the button uses, so the element and track walks stop where
+	// they stop for a real cancel and Song::loadProject takes its cancellation path.
+	song->loadingCancelled();
+	const bool restored = song->restoreUndoSnapshot( *before );
+
+	QVERIFY2( !restored, "a cancelled restore reported success" );
+	// It was a CANCELLATION, not a refusal: no refusal reason is recorded, which is exactly
+	// why the old test - "is m_loadRefusal empty?" - could not tell the two apart.
+	QVERIFY2( song->loadRefusal().isEmpty(), qPrintable( song->loadRefusal() ) );
+	// ...and the snapshot really was not put back, so the success report was a lie.
+	QVERIFY2( stateOf() != snapshotState, "the cancelled restore left the snapshot's session in place" );
+
+	// Control: without the cancellation the same snapshot restores for real, so the
+	// assertion above is about the cancellation and not about the snapshot.
+	QVERIFY( song->restoreUndoSnapshot( *before ) );
+	QCOMPARE( stateOf(), snapshotState );
 }

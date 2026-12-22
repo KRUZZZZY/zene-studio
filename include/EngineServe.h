@@ -24,9 +24,12 @@
 #ifndef LMMS_ENGINE_SERVE_H
 #define LMMS_ENGINE_SERVE_H
 
+#include <QByteArray>
 #include <QString>
 
 #include "lmms_export.h"
+
+class QCoreApplication;
 
 // Serve mode (Q050-517, Rune engine item E1; docs/ENGINE-SERVE.md).
 //
@@ -70,6 +73,46 @@ LMMS_EXPORT QString startRefusal(const StartOptions& options);
 //! What a clean quit owes the project: true when control.quit asked for a save and there is a file to
 //! save to. Pure, for the same reason.
 LMMS_EXPORT bool quitShouldSave(bool quitPending, bool saveAnswer, bool hasProjectFile);
+
+// ---- Q050-522: plug-in editors in serve mode (`zene --engine --editors`) ----
+//
+// Plain `--engine` never constructs a GUI application object: a QCoreApplication, as above, whatever the desktop
+// offers. `--engine --editors` asks for plug-in editor windows: the process then constructs a QApplication instead -
+// still no gui::GuiApplication, no main window, no other widget - when, and only when, a display editors can embed in
+// is there. Editors embed only in X11 windows (PluginWindowPlatform.h), so on Linux that is an X server the process
+// can reach on DISPLAY, through Qt's xcb platform (XWayland on a Wayland desktop, as the application does). Otherwise
+// it starts core-only, says why on stderr, and control.ping reports `editors:false` with that reason.
+
+//! What createApplication() reads: the environment the decision depends on.
+struct DisplayEnvironment
+{
+	QByteArray qpaPlatform;      //!< QT_QPA_PLATFORM as the supervisor left it
+	QByteArray x11Display;       //!< DISPLAY
+	bool platformArgument = false;  //!< -platform/--platform on the command line
+	bool displayReachable = false;  //!< an X server answers a connection on DISPLAY
+};
+
+struct EditorsDecision
+{
+	bool editors = false;   //!< construct a QApplication for editors
+	QByteArray qpaPlatform; //!< the value to set QT_QPA_PLATFORM to, or empty to leave it alone
+	QString reason;         //!< why there are no editors (editors false), for stderr and control.ping
+};
+
+//! The decision for `--engine --editors` in @a environment on Linux; pure. (`--editors` not given: no decision is
+//! made at all - createApplication() constructs the QCoreApplication directly.)
+LMMS_EXPORT EditorsDecision decideEditors(const DisplayEnvironment& environment);
+
+//! True when an X server accepts a connection on @a display (":N", "unix:N", "host:N", with an optional ".screen"):
+//! a local display is its socket under /tmp/.X11-unix (or the abstract one), a remote one is TCP port 6000+N. Bounded
+//! to about a second. This proves a server is there, not that it will authorise us; Qt then reports that itself.
+LMMS_EXPORT bool x11DisplayReachable(const QByteArray& display);
+
+/*! The application object for serve mode: `new QCoreApplication(argc, argv)` unless @a editors (`--editors`), and
+ *  then a QApplication when decideEditors() says so - which also sets isEngineServeEditors() - or the
+ *  QCoreApplication with the reason recorded. Says on stderr which it built. Called by main() instead of
+ *  constructing the object itself; before anything else needs the application. */
+LMMS_EXPORT QCoreApplication* createApplication(int& argc, char** argv, bool editors);
 
 } // namespace lmms::engineserve
 

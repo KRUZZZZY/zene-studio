@@ -39,6 +39,7 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "ProjectIds.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackContainer.h"
@@ -77,6 +78,14 @@ Clip::Clip( Track * track ) :
 	movePosition( 0 );
 	changeLength( 0 );
 	setJournalling( true );
+
+	// gui-1129: the clip's mute is announced as the CLIP's change. Every writer of it goes through
+	// m_mutedModel - the song editor's own toggle and the clip.set_mute command it dispatches, the
+	// journal's undo of the BoolModel's checkpoint, a loader - and ClipView repaints on
+	// Clip::dataChanged (ModelView::doConnections), never on the model's own signal. Clip::toggleMute
+	// used to emit it by hand, for the one writer that existed then; the announcement belongs where
+	// every write passes, or a mute written any other way (the command above all) paints nothing.
+	connect( &m_mutedModel, &BoolModel::dataChanged, this, &Clip::dataChanged );
 }
 
 
@@ -122,6 +131,9 @@ Clip::Clip(const Clip& other):
 	{
 		getTrack()->addClip(this);
 	}
+	// gui-1129: a copy announces its own mute too - clone() (split, paste, duplicate) builds through
+	// this constructor, and a copy whose mute never reached its views would paint stale.
+	connect(&m_mutedModel, &BoolModel::dataChanged, this, &Clip::dataChanged);
 }
 
 /*! The clip's own element, plus the STABLE ID as an `id` attribute
@@ -153,7 +165,14 @@ Clip::Clip(const Clip& other):
  */
 QDomElement Clip::saveState( QDomDocument & doc, QDomElement & parent )
 {
+	// A clip is always written. Its journalling switch withholds UNDO STEPS while it is off (a clip armed to
+	// record keeps it off until its take lands, a dragged clip until the drag ends), but
+	// JournallingObject::saveState also writes nothing for an object whose switch is off - so a project saved,
+	// rendered (the render child loads a saved copy) or checkpointed while a clip was armed lost that clip and
+	// whatever audio it already held (Q050-514). The switch is put back exactly as it was.
+	const bool journalling = testAndSetJournalling( true );
 	QDomElement element = JournallingObject::saveState( doc, parent );
+	setJournalling( journalling );
 
 	// The `<warp>` child (SPEC-ARCH-4 census row 5: warp is native to the base
 	// clip; formerly written by SampleClip::saveSettings). Deliberately BEFORE
@@ -367,18 +386,16 @@ bool Clip::manuallyResizable() const
 
 
 
-/*! \brief Mutes this Clip
+/*! \brief Mutes this Clip, or unmutes it: the pair the song editor's gesture and clip.set_mute flip
  *
- *  Restore the previous state of this clip. This will
- *  restore the position or the length of the clip
- *  depending on what was changed.
- *
- * \param _je The journal entry to undo
+ *  The value is the clip's mute BoolModel, so the write journals the same one-step checkpoint either
+ *  way, and the model's own change is announced as Clip::dataChanged by the constructor (gui-1129:
+ *  the announcement used to be made here, which left every other writer - the clip.set_mute command
+ *  the song editor dispatches above all - painting nothing).
  */
 void Clip::toggleMute()
 {
-	m_mutedModel.setValue( !m_mutedModel.value() );
-	emit dataChanged();
+	setMuted( !isMuted() );
 }
 
 
@@ -735,6 +752,26 @@ void Clip::loadClipEdits(const QDomElement& element)
 	const int takeGroupId = element.attribute("takegroup", clipRestoreDefault("takegroup")).toInt(&takeGroupOk);
 	m_takeGroupId = element.hasAttribute("takegroup") && takeGroupOk && takeGroupId >= 0
 		? takeGroupId : -1;
+	/* A take-group id is an id READ FROM THE FILE, so it is observed here for
+	 * the same reason `link` is below (SPEC-stable-ids.md R3: a number that has
+	 * been handed out is never handed out again). The number comes from this
+	 * same project counter - a recorded take group is named after the clip that
+	 * started it (MidiTakeRecorder::commitLoopTakes), a sample take group after
+	 * its source clip (SampleClip::newLaneClip) - and it outlives that clip:
+	 * delete the armed take clip and the takes remaining still wear its number
+	 * while no clip in the file names it any more. A file does not always carry
+	 * the counter either (an older build drops `next-id`, which it does not
+	 * know, and keeps `takegroup`), so without this reservation the counter is
+	 * only the walk's high-water mark and a NEW take group can be handed the
+	 * number those takes carry - which merges unrelated takes into one comp.
+	 * Only a POSITIVE id is observed, exactly like `link` below: a file that
+	 * writes the group number 0 necessarily holds a clip, and that clip's own
+	 * id has already lifted the counter to 1, so 0 cannot come back anyway and
+	 * observing it would only move a `next-id` the file already wrote. */
+	if (m_takeGroupId > 0)
+	{
+		ProjectIds::observe(m_takeGroupId);
+	}
 	m_activeTakeLane.store(-1, std::memory_order_relaxed); // rebound from TakeLaneModel after load
 	/* An id read from a file is OBSERVED by the project-scoped counter
 	 * (SPEC-stable-ids.md R3), so a group number that a project already uses can

@@ -99,6 +99,11 @@ ControlResult presetLoad(const QJsonObject& args)
 	const QString name = track->name();
 	track->loadPreset(content);
 	track->setName(name);  // a preset brings the sound, the track keeps its name
+	// A load is an edit like any other: the project has changed and has to be saved to keep it.
+	// Nothing else marks it - the checkpoint above is taken before the change and setModified()s
+	// nothing, and setName() only answers when the preset's name differs from the track's own.
+	// InstrumentTrack::replaceInstrument, the window's own path into loadPreset, marks it too.
+	Engine::getSong()->setModified();
 	QJsonObject result{{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("path"), path}};
 	// Q050-331: which of the preset's controller bindings the loaded devices carry now, and which were skipped.
 	const QList<presetbindings::Binding> saved = presetbindings::read(content);
@@ -128,12 +133,15 @@ ControlResult pluginReplace(const QJsonObject& args)
 	EffectChain* chain = old->effectChain();  // a rack chain's device too (MX-102)
 	const std::vector<Effect*>& effects = chain->effects();
 	const int slot = static_cast<int>(std::find(effects.begin(), effects.end(), old) - effects.begin());
+	// The switch before this command's append: appending switches the chain on, and the replace's undo (the old
+	// device back, the new one out) must put the switch back as it was (new-p14-80).
+	const bool chainWasEnabled = chain->isEnabled();
 	Effect* fresh = controlInstantiateDevice(entry, chain, &error);
 	if (fresh == nullptr) { return error; }
 	placeEffect(chain, fresh, slot);
 	// The new device's step first, so the undo takes the old one back before it takes the new one out. Neither keeps
 	// the chain or a device: a track.remove and its undo rebuild them, so both find them again by id and slot.
-	journalEffectLoad(chain, fresh, entry, slot);
+	journalEffectLoad(chain, fresh, entry, slot, chainWasEnabled);
 	journalEffectRemoval(chain, old, slot + 1);
 	chain->removeEffect(old);
 	old->deleteLater();

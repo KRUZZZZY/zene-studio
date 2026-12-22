@@ -28,6 +28,7 @@
 #include <QList>
 #include <QVector>
 #include <QMutex>
+#include <array>
 #include <span>
 #include <vector>
 
@@ -66,6 +67,11 @@ public:
 	using Types = Flags<Type>;
 
 	constexpr static std::size_t MaxNumber = 1024;
+
+	//! Frames of period buffer a handle holds inline, so constructing one on the audio thread allocates nothing. The
+	//! engine's period never exceeds AudioEngine.h's DEFAULT_BUFFER_SIZE (checked in PlayHandle.cpp); a longer
+	//! period (a test may ask for one) falls back to a heap buffer.
+	constexpr static f_cnt_t InlineBufferFrames = 256;
 
 	PlayHandle( const Type type, f_cnt_t offset = 0 );
 
@@ -174,7 +180,11 @@ private:
 	f_cnt_t m_offset;
 	QThread* m_affinity;
 	QMutex m_processingLock;
-	std::vector<SampleFrame> m_playHandleBuffer;
+	// The buffer() view points into this object (the inline storage or the overflow vector), so the handle is not
+	// copyable: QMutex already deletes the copy constructor, and operator= above copies no buffer state.
+	std::array<SampleFrame, InlineBufferFrames> m_playHandleStorage{};
+	std::vector<SampleFrame> m_playHandleOverflow;	// only filled for a period longer than InlineBufferFrames
+	std::span<SampleFrame> m_playHandleBuffer;
 	bool m_bufferReleased;
 	bool m_usesBuffer;
 	AudioBusHandle* m_audioBusHandle{nullptr};

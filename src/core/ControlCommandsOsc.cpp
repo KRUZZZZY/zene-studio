@@ -59,6 +59,20 @@ QJsonObject stopped()
 
 #ifdef ZENE_HAVE_COLLAB
 
+//! A running server's reply with its answer in brief, for the State entry's notice. Customise > OSC Control Server
+//! > State floats the reply as the first eight "Label: value" lines resultSummary reads from it in key order
+//! (gui/CommandRun.cpp's announce), and this reply has eleven fields: "running" sorts after eight of them, so the
+//! one flag the entry exists for was the line the notice dropped (gui-1129). A nested "summary" object is read
+//! first, as the accessibility audit's counts are, so the notice says whether the server runs and on which port.
+//! A stopped reply is three fields already and needs no headline; osc.start's is the form's uncapped answer panel.
+QJsonObject runningReply(const osc::OscServer& server)
+{
+	QJsonObject out = server.state();
+	out.insert(QStringLiteral("available"), true);
+	out.insert(QStringLiteral("summary"), QJsonObject{{QStringLiteral("running"), out.value(QStringLiteral("running"))}});
+	return out;
+}
+
 ControlResult oscStart(const QJsonObject& args)
 {
 	osc::Scope scope = osc::Scope::Remote;
@@ -86,7 +100,8 @@ ControlResult oscStop(const QJsonObject&)
 ControlResult oscState(const QJsonObject&)
 {
 	osc::OscServer* server = osc::OscServer::instance();
-	QJsonObject out = server != nullptr ? server->state() : stopped();
+	if (server != nullptr) { return ControlResult::success(runningReply(*server)); }
+	QJsonObject out = stopped();
 	out.insert(QStringLiteral("available"), true);
 	return ControlResult::success(out);
 }

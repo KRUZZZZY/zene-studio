@@ -21,6 +21,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <limits>
+
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -103,9 +105,9 @@ void registerClipAdd(ControlRegistry& registry)
 		{QStringLiteral("length"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("auto_resize"), control::booleanProperty()},
 		{QStringLiteral("fade_in"), control::numberProperty()},
-		{QStringLiteral("fade_in_shape"), control::stringProperty()},
+		{QStringLiteral("fade_in_shape"), fadeShapeProperty()},
 		{QStringLiteral("fade_out"), control::numberProperty()},
-		{QStringLiteral("fade_out_shape"), control::stringProperty()},
+		{QStringLiteral("fade_out_shape"), fadeShapeProperty()},
 		{QStringLiteral("gain_db"), control::numberProperty()},
 		{QStringLiteral("inverted"), control::booleanProperty()},
 		{QStringLiteral("id"), control::stringProperty()},
@@ -182,6 +184,42 @@ bool movedToAnotherTrack(const control::ClipRef& ref, const QJsonObject& args, t
 	return true;
 }
 
+/*! Whether a move of @a clip to @a target ends past the largest tick; @a out then holds the refusal and @a end the 64-bit end.
+ *
+ *  The destination END is summed in 64 bits: the position is schema-bounded (0..MaxSongLength), a clip's length is not -
+ *  MidiClip::loadSettings reads `len` with toInt() and does not bound it (src/tracks/MidiClip.cpp:553) - so `target + length`
+ *  can wrap in tick_t. A wrapped end hides the clips the move lands on from the overlap mode and hands a wrapped `from` to a
+ *  ripple; the move is refused instead, before any checkpoint, so the arrangement stays as it was. */
+bool endsPastLastTick(const Clip& clip, tick_t target, qint64* end, ControlResult* out)
+{
+	const tick_t length = clip.length().getTicks();
+	*end = static_cast<qint64>(target) + static_cast<qint64>(length);
+	if (*end <= std::numeric_limits<tick_t>::max()) { return false; }
+	*out = ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("a move would put the clip's end past the largest tick: position %1 + length %2 ends at %3 ticks; "
+			"nothing was changed").arg(target).arg(length).arg(*end));
+	return true;
+}
+
+//! clip.move's reply: where the clip is, why a crossfade was not made (@a skipped), and what takes the move back.
+QJsonObject clipMoveReply(int clip, tick_t position, tick_t previous, const QString& skipped, bool trackWide)
+{
+	QJsonObject result;
+	result.insert(QStringLiteral("clip"), control::clipId(clip));
+	result.insert(QStringLiteral("position"), position);
+	if (!skipped.isEmpty()) { result.insert(QStringLiteral("overlap_skipped"), skipped); }  // why a crossfade was not made
+	QJsonObject inverseArgs;
+	inverseArgs.insert(QStringLiteral("clip"), control::clipId(clip));
+	inverseArgs.insert(QStringLiteral("position"), previous);
+	QJsonObject before;
+	before.insert(QStringLiteral("clip"), control::clipId(clip));
+	before.insert(QStringLiteral("position"), previous);
+	result.insert(QStringLiteral("__transaction"),  // track-wide: moving back would trim or ripple again
+		control::transactionPayload(before, trackWide ? QStringLiteral("control.undo") : QStringLiteral("clip.move"),
+			trackWide ? QJsonObject() : inverseArgs, true, trackWide ? ClauseTrackJournalled : ClauseClipJournalled));
+	return result;
+}
+
 void registerClipMove(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -221,6 +259,8 @@ void registerClipMove(ControlRegistry& registry)
 		const tick_t previous = ref.clip->startPosition().getTicks();
 		const auto target = static_cast<tick_t>(args.value(QStringLiteral("position")).toDouble());
 		if (ControlResult moved; movedToAnotherTrack(ref, args, target, &moved)) { return moved; }  // Q050-521
+		qint64 destinationEnd = 0;
+		if (endsPastLastTick(*ref.clip, target, &destinationEnd, &error)) { return error; }
 		// ED-044: a move that trims or crossfades the clips under it changes them too, so the
 		// track's checkpoint (which carries every clip) is taken instead of the clip's.
 		// ED-043: so does a ripple, which moves the clips after it. 0.5.0 theme 2: trim is the default
@@ -228,7 +268,7 @@ void registerClipMove(ControlRegistry& registry)
 		const arrangement::Overlap overlap = arrangement::modes().overlap;
 		const bool ripple = arrangement::modes().ripple != arrangement::Ripple::Off;
 		const bool landsOnClips = overlap != arrangement::Overlap::Free
-			&& !arrangement::overlapEffects(ref.clip, target, target + ref.clip->length().getTicks()).isEmpty();
+			&& !arrangement::overlapEffects(ref.clip, target, static_cast<tick_t>(destinationEnd)).isEmpty();
 		const bool trackWide = landsOnClips || ripple;
 		if (trackWide) { ref.track->addJournalCheckPoint(); } else { ref.clip->addJournalCheckPoint(); }
 		ref.clip->movePosition(TimePos(target));
@@ -239,20 +279,7 @@ void registerClipMove(ControlRegistry& registry)
 		arrangement::moveFollowingAutomation(ref.track, previous, ref.clip->length().getTicks(),
 			ref.clip->startPosition().getTicks() - previous, true);
 
-		QJsonObject result;
-		result.insert(QStringLiteral("clip"), control::clipId(ref.id));
-		result.insert(QStringLiteral("position"), ref.clip->startPosition().getTicks());
-		if (!overlapSkipped.isEmpty()) { result.insert(QStringLiteral("overlap_skipped"), overlapSkipped); }  // why a crossfade was not made
-		QJsonObject inverseArgs;
-		inverseArgs.insert(QStringLiteral("clip"), control::clipId(ref.id));
-		inverseArgs.insert(QStringLiteral("position"), previous);
-		QJsonObject before;
-		before.insert(QStringLiteral("clip"), control::clipId(ref.id));
-		before.insert(QStringLiteral("position"), previous);
-		result.insert(QStringLiteral("__transaction"),  // track-wide: moving back would trim or ripple again
-			control::transactionPayload(before, trackWide ? QStringLiteral("control.undo") : QStringLiteral("clip.move"),
-				trackWide ? QJsonObject() : inverseArgs, true, trackWide ? ClauseTrackJournalled : ClauseClipJournalled));
-		return ControlResult::success(result);
+		return ControlResult::success(clipMoveReply(ref.id, ref.clip->startPosition().getTicks(), previous, overlapSkipped, trackWide));
 	};
 	registry.registerCommand(cmd);
 }
@@ -404,9 +431,9 @@ void registerClipDelete(ControlRegistry& registry)
 		{QStringLiteral("dry_run"), control::booleanProperty()},
 		{QStringLiteral("auto_resize"), control::booleanProperty()},
 		{QStringLiteral("fade_in"), control::numberProperty()},
-		{QStringLiteral("fade_in_shape"), control::stringProperty()},
+		{QStringLiteral("fade_in_shape"), fadeShapeProperty()},
 		{QStringLiteral("fade_out"), control::numberProperty()},
-		{QStringLiteral("fade_out_shape"), control::stringProperty()},
+		{QStringLiteral("fade_out_shape"), fadeShapeProperty()},
 		{QStringLiteral("gain_db"), control::numberProperty()},
 		{QStringLiteral("inverted"), control::booleanProperty()},
 		{QStringLiteral("id"), control::stringProperty()},
@@ -414,7 +441,10 @@ void registerClipDelete(ControlRegistry& registry)
 		{QStringLiteral("length"), control::numberProperty()},
 		{QStringLiteral("muted"), control::booleanProperty()},
 		{QStringLiteral("name"), control::stringProperty()},
-		{QStringLiteral("note_count"), control::numberProperty()},
+		// null for an audio clip, which has no note list: control::clipState()
+		// reports that fact as null rather than 0, and the dry-run reply carries
+		// the whole clip state back. The same pair clip.add declares.
+		{QStringLiteral("note_count"), control::nullable(control::numberProperty())},
 		{QStringLiteral("channels"), control::nullable(control::numberProperty())},
 		{QStringLiteral("layout"), control::nullable(control::stringProperty())},
 		{QStringLiteral("position"), control::numberProperty()},

@@ -88,7 +88,27 @@ QString modeName(bool sampleAccurate)
 	return sampleAccurate ? QStringLiteral("sample") : QStringLiteral("block");
 }
 
-/*! One parameter's line: what the clip asked for, and what the audio thread
+/*! Whether a RAMP can serve this clip at all - the mode the engine really renders, as opposed
+ *  to what the clip's own flag says.
+ *
+ *  A clip in a PATTERN is never sample-accurate. Its automation is re-read against the
+ *  pattern's own tick grid, and the only producer of ramps is Song::buildAutomationRamps(),
+ *  which walks the track list it is handed and keeps Automation/HiddenAutomation tracks of
+ *  the SONG; a pattern's automation track lives in the pattern store, so it never reaches that
+ *  loop and no ramp is ever published for its targets. The clip's own flag can still read On
+ *  there, twice over: R1.2 resolves `RampSetting::Default` to ON for a Linear or CubicHermite
+ *  clip (include/AutomationClip.h:332-339), and a project file's `sample_accurate` attribute
+ *  loads as an explicit On whatever holds the clip (src/core/AutomationClip.cpp:1296-1297).
+ *
+ *  Resolved in ONE place, so automation.ramp_get's entry, its sample_accurate_count and
+ *  automation.ramp_set's before-state cannot disagree with each other or with the engine.
+ */
+bool rampCanServe(const AutomationClip* clip)
+{
+	return !clip->isInPattern() && clip->sampleAccurate();
+}
+
+/*! One parameter's line: the mode the ramp can serve for the clip, and what the audio thread
  *  actually did with it.
  *
  *  The ramp fields are the engine's own record - knot count, the frames the
@@ -106,7 +126,9 @@ QJsonObject rampStateJson(const QString& targetId, const AutomationParameter& pa
 	entry.insert(QStringLiteral("parameter"), parameter.id());
 	entry.insert(QStringLiteral("clip"), clip->name());
 	entry.insert(QStringLiteral("clip_type"), clip->nodeName());
-	entry.insert(QStringLiteral("mode"), modeName(clip->sampleAccurate()));
+	// The mode the ENGINE has for this clip: a pattern clip is block-rendered whatever its
+	// flag says, and reporting the flag there named a mode no caller could take back.
+	entry.insert(QStringLiteral("mode"), modeName(rampCanServe(clip)));
 	// R1.2: whether the mode was set on this clip or is the default for its progression.
 	entry.insert(QStringLiteral("mode_source"), clip->rampSetting() == AutomationClip::RampSetting::Default
 		? QStringLiteral("default") : QStringLiteral("explicit"));
@@ -143,13 +165,20 @@ ControlResult automationRampSet(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("mode must be 'sample' or 'block', not '%1'").arg(mode));
 	}
-	if (clip->isInPattern())
+	if (control::automationClipIsUnsaved(clip)) { return control::unsavedAutomationClipRefusal(parameter.id()); }
+	/*! Only the request that CANNOT work is refused here. A pattern clip is block-rendered by
+	 *  construction (rampCanServe), so `mode:"block"` asks for the mode it is already in: it
+	 *  falls through to the `changed` test below and is answered "nothing to change" - the
+	 *  state a client has to be able to reach, and one that records no checkpoint and so
+	 *  consumes no undo step. Turning sample accuracy ON for a pattern clip is the refusal
+	 *  docs/KNOWN-LIMITATIONS.md documents, and it keeps its typed error. */
+	if (mode == QStringLiteral("sample") && clip->isInPattern())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("%1 lives in a pattern clip: a pattern's automation is re-read "
-				"against the pattern's own tick grid and has no single block timeline to "
-				"ramp over, so its sample accuracy cannot be turned on "
-				"(docs/KNOWN-LIMITATIONS.md).").arg(parameter.id()));
+				"against the pattern's own tick grid, so the clip has no single block timeline "
+				"to ramp over and always renders at block precision - its sample accuracy "
+				"cannot be turned on (docs/KNOWN-LIMITATIONS.md).").arg(parameter.id()));
 	}
 	if (!clip->hasAutomation())
 	{
@@ -160,7 +189,7 @@ ControlResult automationRampSet(const QJsonObject& args)
 	}
 
 	const bool requested = mode == QStringLiteral("sample");
-	const bool before = clip->sampleAccurate();
+	const bool before = rampCanServe(clip);
 	const bool changed = before != requested;
 	if (changed)
 	{
@@ -200,8 +229,56 @@ ControlResult automationRampSet(const QJsonObject& args)
 	return ControlResult::success(result);
 }
 
+//! The accumulated result of walking every automation clip for automation.ramp_get.
+struct RampGetState
+{
+	QJsonArray entries;
+	int sampleAccurateCount = 0;
+	int liveRampCount = 0;
+	int unaddressableCount = 0;
+};
+
+/*! The clip in a track that ramp_get reports on, or nullptr when there is none
+ *  to report: not an automation clip, or an automation clip holding no points.
+ *
+ *  A cleared clip stays bound to its model but holds no points
+ *  (automation.clear): it drives nothing, so it is not an automated parameter -
+ *  the same hasAutomation() test ramp_set, automationParameterJson and
+ *  Song::buildAutomationRamps apply. */
+AutomationClip* usableRampClip(Clip* clipInTrack)
+{
+	AutomationClip* clip = dynamic_cast<AutomationClip*>(clipInTrack);
+	return clip != nullptr && clip->hasAutomation() ? clip : nullptr;
+}
+
+/*! One clip's contribution to automation.ramp_get: one entry per object the
+ *  surface can address (subject to the track filter and include_block_mode),
+ *  plus the counts. Objects with no surface id are counted, not dropped. */
+void appendRampEntriesForClip(AutomationClip* clip, const QString& trackFilter,
+	bool includeBlockMode, RampGetState* state)
+{
+	for (const QPointer<AutomatableModel>& object : clip->objects())
+	{
+		if (object == nullptr) { continue; }
+		control::ParameterAddress address;
+		if (!control::addressableParameterForModel(object, &address))
+		{
+			++state->unaddressableCount;
+			continue;
+		}
+		if (!trackFilter.isEmpty() && trackFilter != address.target) { continue; }
+		if (rampCanServe(clip)) { ++state->sampleAccurateCount; }
+		else if (!includeBlockMode) { continue; }
+
+		const AutomationRamp* ramp = address.parameter.model->automationRamp();
+		if (ramp != nullptr) { ++state->liveRampCount; }
+		state->entries.append(rampStateJson(address.target, address.parameter, clip, ramp));
+	}
+}
+
 /*! automation.ramp_get - the read half: every automation clip in the project,
- *  per parameter it drives, the mode the clip asked for and the ramp the audio
+ *  per parameter it drives, the mode the ramp can serve for that clip (a clip in
+ *  a pattern is block-rendered, whatever its flag says) and the ramp the audio
  *  thread published for it.
  *
  *  THE ENUMERATION IS THE CLIPS, not the holder track's device chain. A clip
@@ -240,42 +317,23 @@ ControlResult automationRampGet(const QJsonObject& args)
 	const QString trackFilter = args.value(QStringLiteral("track")).toString();
 	const bool includeBlockMode = args.value(QStringLiteral("include_block_mode")).toBool(true);
 
-	QJsonArray entries;
-	int sampleAccurateCount = 0;
-	int liveRampCount = 0;
-	int unaddressableCount = 0;
+	RampGetState state;
 	for (Track* holder : control::automationTracks())
 	{
 		for (Clip* clipInTrack : holder->getClips())
 		{
-			AutomationClip* clip = dynamic_cast<AutomationClip*>(clipInTrack);
+			AutomationClip* clip = usableRampClip(clipInTrack);
 			if (clip == nullptr) { continue; }
-			for (const QPointer<AutomatableModel>& object : clip->objects())
-			{
-				if (object == nullptr) { continue; }
-				control::ParameterAddress address;
-				if (!control::addressableParameterForModel(object, &address))
-				{
-					++unaddressableCount;
-					continue;
-				}
-				if (!trackFilter.isEmpty() && trackFilter != address.target) { continue; }
-				if (clip->sampleAccurate()) { ++sampleAccurateCount; }
-				else if (!includeBlockMode) { continue; }
-
-				const AutomationRamp* ramp = address.parameter.model->automationRamp();
-				if (ramp != nullptr) { ++liveRampCount; }
-				entries.append(rampStateJson(address.target, address.parameter, clip, ramp));
-			}
+			appendRampEntriesForClip(clip, trackFilter, includeBlockMode, &state);
 		}
 	}
 
 	QJsonObject result;
-	result.insert(QStringLiteral("parameters"), entries);
-	result.insert(QStringLiteral("count"), entries.size());
-	result.insert(QStringLiteral("sample_accurate_count"), sampleAccurateCount);
-	result.insert(QStringLiteral("live_ramp_count"), liveRampCount);
-	result.insert(QStringLiteral("unaddressable_object_count"), unaddressableCount);
+	result.insert(QStringLiteral("parameters"), state.entries);
+	result.insert(QStringLiteral("count"), state.entries.size());
+	result.insert(QStringLiteral("sample_accurate_count"), state.sampleAccurateCount);
+	result.insert(QStringLiteral("live_ramp_count"), state.liveRampCount);
+	result.insert(QStringLiteral("unaddressable_object_count"), state.unaddressableCount);
 	result.insert(QStringLiteral("ramp_capacity"), AutomationRamp::MaxKnots);
 	return ControlResult::success(result);
 }

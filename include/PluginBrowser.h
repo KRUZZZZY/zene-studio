@@ -26,6 +26,7 @@
 #define LMMS_GUI_PLUGIN_BROWSER_H
 
 #include <QPixmap>
+#include <QPoint>
 
 #include "SideBarWidget.h"
 #include "Plugin.h"
@@ -55,8 +56,12 @@ private slots:
 
 private:
 	void addPlugins();
-	//! addPlugins() again after an organiser change, keeping the search, the roots' expansion and the scroll position.
+	//! addPlugins() again after an organiser change, keeping the search, the roots' expansion, the scroll position and the current row.
 	void rebuildKeepingView();
+	//! Rebuild on the next event-loop turn, or after the active row context menu closes (see m_contextMenusActive).
+	void scheduleRebuild();
+	void contextMenuOpened();
+	void contextMenuClosed();
 	void updateRootVisibility( int index );
 	void updateRootVisibilities();
 
@@ -64,6 +69,11 @@ private:
 	QTreeWidget * m_descTree;
 	bool m_pluginsAdded = false;
 	QString m_filter;  //!< the search text, applied again when the tree is rebuilt
+	//! Row context menus currently inside QMenu::exec() (a nested event loop): a rebuild would clear the
+	//! tree and delete the row - and the stack menu it owns - under its own contextMenuEvent(), so it waits.
+	int m_contextMenusActive = 0;
+	bool m_rebuildPending = false;  //!< an organiser change arrived while a menu was active
+	bool m_rebuildScheduled = false;  //!< a zero-delay rebuild timer is already posted
 };
 
 
@@ -74,6 +84,8 @@ public:
 	using PluginKey = Plugin::Descriptor::SubPluginFeatures::Key;
 	PluginDescWidget( const PluginKey & _pk, QWidget * _parent );
 	QString name() const;
+	//! The row's stable organiser key (cluster new-p8-187: the browser rebuild restores the current row by it).
+	QString organiserKey() const;
 	//! 0.5.0 theme 12: what the row says beside the name, in words - "Instrument · LV2", "· Favourite" for a favourite.
 	QString details() const { return m_details; }
 	void openInNewInstrumentTrack(QString value);
@@ -85,6 +97,10 @@ public:
 signals:
 	//! 0.5.0 L10 (MX-166): the plug-in was marked a favourite, hidden or filed (the browser redraws).
 	void organised();
+	//! The row's context menu is about to run in its nested exec() loop...
+	//! ...and has returned. The browser defers its rebuild between the two (see PluginBrowser).
+	void contextMenuOpened();
+	void contextMenuClosed();
 
 protected:
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
@@ -94,6 +110,10 @@ protected:
 #endif
 	void leaveEvent( QEvent * _e ) override;
 	void mousePressEvent( QMouseEvent * _me ) override;
+	void mouseMoveEvent( QMouseEvent * _me ) override;
+	void mouseReleaseEvent( QMouseEvent * _me ) override;
+	//! A double click on the row loads its instrument on a new track, as Enter on the tree's current row does.
+	void mouseDoubleClickEvent( QMouseEvent * _me ) override;
 	void paintEvent( QPaintEvent * _pe ) override;
 	void contextMenuEvent(QContextMenuEvent* e) override;
 
@@ -103,6 +123,8 @@ private:
 	PluginKey m_pluginKey;
 	QPixmap m_logo;
 	QString m_details;
+	QPoint m_pressPos;  //!< where the left press landed: the point the drag must move away from
+	bool m_leftPressed = false;
 
 	bool m_mouseOver;
 	bool m_current = false;

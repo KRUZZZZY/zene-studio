@@ -48,6 +48,8 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
+#include "Engine.h"
+#include "InstrumentTrack.h"
 #include "Song.h"
 
 namespace lmms
@@ -73,6 +75,7 @@ bool sameRateSetSource(const ModulatorSource& a, const ModulatorSource& b)
 //! own index, so the layer and the modulator-<n> ids come back exactly.
 void recordRemoval(int index, const Modulator& captured)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[index, captured]() {
 			editModulationLayer([index, captured](ModulationLayer& layer, ModulationRuntime&) {
@@ -91,6 +94,7 @@ void recordRemoval(int index, const Modulator& captured)
 //! cannot make the undo eat one nobody asked about.
 void recordCreation(int index, const Modulator& created)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[index]() {
 			editModulationLayer([index](ModulationLayer& layer, ModulationRuntime&) {
@@ -108,6 +112,7 @@ void recordCreation(int index, const Modulator& created)
 //! value, so the step never reads the layer it is about to change.
 void recordSource(int index, const ModulatorSource& previous, const ModulatorSource& written)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[index, previous]() {
 			editModulationLayer([index, previous](ModulationLayer& layer, ModulationRuntime&) {
@@ -132,6 +137,11 @@ QJsonObject layerSchema()
 		{QStringLiteral("phase"), numberProperty()},
 		{QStringLiteral("unipolar"), booleanProperty()},
 		{QStringLiteral("active"), booleanProperty()},
+		// new-p9-197 r3: born per-voice on a track, like voice_set. Both optional; omitting them
+		// creates today's unbound modulator (the Modulators panel, scripts). 'per_voice' true still
+		// needs a 'trigger' - refused exactly as voiceSource refuses it.
+		{QStringLiteral("per_voice"), booleanProperty()},
+		{QStringLiteral("trigger"), nullable(stringProperty())},
 	});
 }
 
@@ -189,6 +199,29 @@ void registerGetState(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+/*! new-p9-197 r3: the (perVoice, triggerTrack) create was born with, resolved exactly as
+ *  voiceSource resolves voice_set (ControlCommandsModulatorVoices.cpp:90). False with @a error
+ *  set - an unknown trigger, or per_voice with no track to follow. */
+bool createVoice(const QJsonObject& args, bool* perVoice, int* triggerTrack, ControlResult* error)
+{
+	*perVoice = args.value(QStringLiteral("per_voice")).toBool(false);
+	*triggerTrack = -1;
+	if (args.contains(QStringLiteral("trigger")) && !args.value(QStringLiteral("trigger")).isNull())
+	{
+		InstrumentTrack* trigger = resolveInstrumentTarget(
+			args.value(QStringLiteral("trigger")).toString(), error);
+		if (trigger == nullptr) { return false; }
+		*triggerTrack = trigger->id();
+	}
+	if (*perVoice && *triggerTrack < 0)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("a per-voice modulator runs a cycle per note of a track: give 'trigger' (trk-<n>)"));
+		return false;
+	}
+	return true;
+}
+
 void registerCreate(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -197,19 +230,27 @@ void registerCreate(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("create");
 	cmd.description = QStringLiteral("Create a modulator: a timeline-locked LFO. Returns its "
 		"modulator-<n> id. It drives nothing until modulator.target_set binds a parameter to it. "
+		"Optional 'trigger' (trk-<n>, the track whose notes it follows) and 'per_voice' true make it "
+		"born per-voice on that track, as modulator.voice_set would (a per-voice modulator needs a "
+		"trigger); omitting them creates an unbound one. "
 		"Reversible through the ProjectJournal (an action checkpoint removes the modulator this "
 		"command created).");
 	cmd.argsSchema = layerSchema();
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		if (layer.modulatorCount() >= ModulationLayer::MaxModulators)
 		{
 			return ControlResult::failure(ControlErrorKind::Refused,
 				QStringLiteral("the modulation layer is full (%1 modulators)")
 					.arg(ModulationLayer::MaxModulators));
 		}
+		// new-p9-197 r3: born per-voice on a track when asked. Resolved before anything is added.
+		bool perVoice = false;
+		int triggerTrack = -1;
+		ControlResult voiceError;
+		if (!createVoice(args, &perVoice, &triggerTrack, &voiceError)) { return voiceError; }
 		const QString name = args.value(QStringLiteral("name")).toString().trimmed();
 		if (name.isEmpty())
 		{
@@ -232,6 +273,8 @@ void registerCreate(ControlRegistry& registry)
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs, why);
 		}
+		source.perVoice = perVoice;          // new-p9-197 r3: born as asked; persistence already sends both
+		source.triggerTrack = triggerTrack;
 
 		int index = -1;
 		const QJsonObject before = modulationLayerJson(layer);
@@ -272,7 +315,7 @@ void registerRemove(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
@@ -289,13 +332,13 @@ void registerRemove(ControlRegistry& registry)
 		result.insert(QStringLiteral("removed"), modulatorJson(captured, index));
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(modulatorJson(captured, index),
-				QStringLiteral("modulator.create"),
-				QJsonObject{{QStringLiteral("modulator"), modulatorId(index)}}, true,
+				QStringLiteral("control.undo"),
+				QJsonObject{}, true,
 				QStringLiteral("action checkpoint: the recorded undo step re-inserts the captured "
 					"modulator - name, source and every route - at its own index, so the layer "
-					"and the modulator-<n> ids come back exactly; a hand replay is "
-					"modulator.create followed by one modulator.target_set per entry of "
-					"removed.targets")));
+					"and the modulator-<n> ids come back exactly; replaying control.undo (no "
+					"arguments) runs that step in one undo, which modulator.create with only "
+					"an id could not do - it needs a name and source and carries no routes")));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -313,7 +356,8 @@ QJsonObject rateSetInverse(int index, const ModulatorSource& previous)
 		{QStringLiteral("active"), previous.active},
 		{QStringLiteral("attack"), static_cast<double>(previous.attack)}};
 	QJsonArray steps;
-	for (int i = 0; i < previous.stepCount; ++i) { steps.append(static_cast<double>(previous.steps[static_cast<std::size_t>(i)])); }
+	const int count = std::clamp(previous.stepCount, 0, ModulatorSource::MaxSteps);
+	for (int i = 0; i < count; ++i) { steps.append(static_cast<double>(previous.steps[static_cast<std::size_t>(i)])); }
 	if (!steps.isEmpty()) { args.insert(QStringLiteral("steps"), steps); }  // an empty list is no valid 'steps'
 	return args;
 }
@@ -343,7 +387,7 @@ void registerRateSet(ControlRegistry& registry)
 	cmd.resultSchema = layerResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);

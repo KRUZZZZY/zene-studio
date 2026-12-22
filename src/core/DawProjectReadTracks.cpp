@@ -91,6 +91,15 @@ QString noteFieldRangeError(const DawProjectNote& note)
 	return {};
 }
 
+//! A note's MIDI channel cannot be applied to the session: LMMS' Note carries
+//! none - a note plays on its TRACK's channel (NotePlayHandle.cpp's
+//! m_midiChannel) - so a value the document gives is COUNTED here rather than
+//! dropped in silence (LOSSY #12). The model keeps the value either way.
+void countUnappliedNoteChannel(ReadState& state, const DawProjectNote& note)
+{
+	if (note.channel != 0) { state.report->loss.noteChannelsNotApplied++; }
+}
+
 //! Refuse clip and note endpoints past tick_t; never wrap them or silently alter the document.
 qint64 durationWithinTickRange(ReadState& state, qint64 startTicks, qint64 durationTicks,
 	const QString& kind)
@@ -150,7 +159,11 @@ void parseNoteElement(QXmlStreamReader& reader, ReadState& state, DawProjectClip
 	{
 		if (state.error.isEmpty()) { state.error = rangeError; }
 	}
-	else { clip->notes.append(note); }
+	else
+	{
+		countUnappliedNoteChannel(state, note);
+		clip->notes.append(note);
+	}
 }
 
 void parseNotes(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip)
@@ -168,6 +181,115 @@ void parseNotes(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip
 	}
 }
 
+//! A clip in a lane that names no track has nowhere to go; skipping it would
+//! lose it silently, so it is a refusal. True when the clip was refused/skipped.
+bool skipClipWithoutTrack(QXmlStreamReader& reader, ReadState& state)
+{
+	if (state.currentTrack >= 0) { return false; }
+	if (state.error.isEmpty())
+	{
+		state.error = QStringLiteral("a <Clip> sits in a lane that names no track, so it has "
+			"no track to belong to");
+	}
+	skipElement(reader);
+	return true;
+}
+
+//! One <Clip>'s header attributes, with its start/duration also returned in
+//! ticks (the tick-range check on a kept clip needs the unrounded pair).
+DawProjectClip readClipHeader(QXmlStreamReader& reader, ReadState& state,
+	qint64* startTicks, qint64* durationTicks)
+{
+	const QXmlStreamAttributes attributes = reader.attributes();
+	*startTicks = ticksFromBeats(state,
+		doubleAttribute(attributes, state, QStringLiteral("time"), 0.0));
+	*durationTicks = ticksFromBeats(state,
+		doubleAttribute(attributes, state, QStringLiteral("duration"), 0.0));
+	DawProjectClip clip;
+	clip.time = static_cast<double>(*startTicks) / DawProjectTicksPerQuarterNote;
+	clip.duration = static_cast<double>(*durationTicks) / DawProjectTicksPerQuarterNote;
+	clip.playStart = static_cast<double>(ticksFromBeats(state,
+		doubleAttribute(attributes, state, QStringLiteral("playStart"), 0.0)))
+		/ DawProjectTicksPerQuarterNote;
+	clip.name = attribute(attributes, QStringLiteral("name"));
+	clip.color = attribute(attributes, QStringLiteral("color"));
+	return clip;
+}
+
+//! What a <Clip>'s children carried: its notes (what this module keeps) and the
+//! uncarried media/automation content that classifies its loss count.
+struct ClipContent
+{
+	bool hasNotes = false;
+	bool hasAudio = false;
+	bool hasAutomation = false;
+};
+
+//! Media children of a clip: <Audio>, <Warps>, <Video>, a nested <Clips> for an
+//! audio clip's events, and <Lanes>.
+bool isAudioClipChild(const QXmlStreamReader& reader)
+{
+	return reader.name() == QLatin1String("Clips") || reader.name() == QLatin1String("Audio")
+		|| reader.name() == QLatin1String("Warps") || reader.name() == QLatin1String("Video")
+		|| reader.name() == QLatin1String("Lanes");
+}
+
+//! Point/timeline children of a clip are automation content.
+bool isAutomationClipChild(const QXmlStreamReader& reader)
+{
+	return reader.name() == QLatin1String("Points")
+		|| reader.name() == QLatin1String("Timeline");
+}
+
+//! Read one <Clip>'s children through its end tag: <Notes> into @a clip, the
+//! rest skipped and only REMEMBERED (cluster new-p8-116) - the loss is counted
+//! once per clip by countSkippedClipOnce, never per element.
+ClipContent parseClipContent(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip)
+{
+	ClipContent content;
+	while (!reader.atEnd())
+	{
+		reader.readNext();
+		if (reader.isEndElement() && reader.name() == QLatin1String("Clip")) { break; }
+		if (!reader.isStartElement()) { continue; }
+		if (reader.name() == QLatin1String("Notes"))
+		{
+			content.hasNotes = true;
+			parseNotes(reader, state, clip);
+		}
+		else if (isAudioClipChild(reader)) { content.hasAudio = true; skipElement(reader); }
+		else if (isAutomationClipChild(reader)) { content.hasAutomation = true; skipElement(reader); }
+		else { skipElement(reader); }
+	}
+	return content;
+}
+
+//! The track a clip belongs to is a sample track (its declared contentType was
+//! audio): the fallback classification for a contentless clip.
+bool trackIsSampleTrack(const ReadState& state)
+{
+	return state.currentTrack < state.model->tracks.size()
+		&& state.model->tracks[state.currentTrack].typeName == QLatin1String("sample");
+}
+
+//! Count a clip's uncarried content ONCE (cluster new-p8-116): content this
+//! module does not carry on a kept <Notes> clip, or a clip with no <Notes> and
+//! a positive duration (counted as before, so a contentless clip is not dropped
+//! silently). Classified by its content elements - never by its name; a
+//! contentless clip falls back to its track's declared type (the sample-track
+//! rule the session writer uses, DawProjectSession.cpp), else automation.
+void countSkippedClipOnce(ReadState& state, const DawProjectClip& clip, const ClipContent& content)
+{
+	const bool hasUncarried = content.hasAudio || content.hasAutomation
+		|| (!content.hasNotes && clip.duration > 0.0);
+	if (!hasUncarried) { return; }
+	if (content.hasAudio || (!content.hasAutomation && trackIsSampleTrack(state)))
+	{
+		state.report->loss.audioClipsSkipped++;
+	}
+	else { state.report->loss.automationClipsSkipped++; }
+}
+
 void parseClips(QXmlStreamReader& reader, ReadState& state)
 {
 	while (!reader.atEnd())
@@ -176,71 +298,18 @@ void parseClips(QXmlStreamReader& reader, ReadState& state)
 		if (reader.isEndElement() && reader.name() == QLatin1String("Clips")) { break; }
 		if (!reader.isStartElement()) { continue; }
 		if (reader.name() != QLatin1String("Clip")) { skipElement(reader); continue; }
-		if (state.currentTrack < 0)
-		{
-			// A clip in a lane that names no track has nowhere to go; skipping it
-			// would lose it silently, so it is a refusal.
-			if (state.error.isEmpty())
-			{
-				state.error = QStringLiteral("a <Clip> sits in a lane that names no track, so it has "
-					"no track to belong to");
-			}
-			skipElement(reader);
-			continue;
-		}
-		const QXmlStreamAttributes attributes = reader.attributes();
-		const qint64 startTicks = ticksFromBeats(state,
-			doubleAttribute(attributes, state, QStringLiteral("time"), 0.0));
-		const qint64 durationTicks = ticksFromBeats(state,
-			doubleAttribute(attributes, state, QStringLiteral("duration"), 0.0));
-		DawProjectClip clip;
-		clip.time = static_cast<double>(startTicks) / DawProjectTicksPerQuarterNote;
-		clip.duration = static_cast<double>(durationTicks) / DawProjectTicksPerQuarterNote;
-		clip.playStart = static_cast<double>(ticksFromBeats(state,
-			doubleAttribute(attributes, state, QStringLiteral("playStart"), 0.0)))
-			/ DawProjectTicksPerQuarterNote;
-		clip.name = attribute(attributes, QStringLiteral("name"));
-		clip.color = attribute(attributes, QStringLiteral("color"));
-
-		// The clip's own children: <Notes> is what this module carries, and the
-		// rest (a nested <Clips> for an audio clip's events, <Audio>, <Warps>,
-		// <Video>, <Points>, a <ClipSlot>) is counted and skipped.
-		bool hasNotes = false;
-		while (!reader.atEnd())
-		{
-			reader.readNext();
-			if (reader.isEndElement() && reader.name() == QLatin1String("Clip")) { break; }
-			if (!reader.isStartElement()) { continue; }
-			const auto child = reader.name();  // QStringRef on Qt 5, QStringView on Qt 6
-			if (child == QLatin1String("Notes"))
-			{
-				hasNotes = true;
-				parseNotes(reader, state, &clip);
-			}
-			else if (child == QLatin1String("Clips") || child == QLatin1String("Audio")
-				|| child == QLatin1String("Warps") || child == QLatin1String("Video")
-				|| child == QLatin1String("Points") || child == QLatin1String("Lanes")
-				|| child == QLatin1String("Timeline"))
-			{
-				state.report->loss.audioClipsSkipped++;
-				skipElement(reader);
-			}
-			else { skipElement(reader); }
-		}
-		if (hasNotes)
+		if (skipClipWithoutTrack(reader, state)) { continue; }
+		qint64 startTicks = 0;
+		qint64 durationTicks = 0;
+		DawProjectClip clip = readClipHeader(reader, state, &startTicks, &durationTicks);
+		const ClipContent content = parseClipContent(reader, state, &clip);
+		if (content.hasNotes)
 		{
 			clip.duration = static_cast<double>(durationWithinTickRange(state, startTicks,
 				durationTicks, QStringLiteral("clip"))) / DawProjectTicksPerQuarterNote;
 			state.model->tracks[state.currentTrack].clips.append(clip);
 		}
-		else if (clip.duration > 0.0)
-		{
-			// A clip with no <Notes> is a clip whose content this module does not
-			// carry (audio, automation). It is counted, not silently dropped, and
-			// the count distinguishes the two shapes the writer also names.
-			if (!clip.name.isEmpty()) { state.report->loss.audioClipsSkipped++; }
-			else { state.report->loss.automationClipsSkipped++; }
-		}
+		countSkippedClipOnce(state, clip, content);
 	}
 }
 
@@ -386,6 +455,16 @@ struct ChannelValues
 	int audioChannels = 2;
 };
 
+//! A <Channel>'s audioChannels. LMMS' mixer strips are stereo, so any other count is
+//! read but cannot be applied: it is counted in the loss report instead of vanishing
+//! (a track's own channel as well as a mixer strip).
+int channelCountAttribute(const QXmlStreamAttributes& attributes, ReadState& state)
+{
+	const int count = intAttribute(attributes, state, QStringLiteral("audioChannels"), 2);
+	if (count != 2) { state.report->loss.audioChannelsNotApplied++; }
+	return count;
+}
+
 //! Read the <Channel> element the reader is standing on, through its end tag.
 ChannelValues parseChannel(QXmlStreamReader& reader, ReadState& state)
 {
@@ -395,7 +474,7 @@ ChannelValues parseChannel(QXmlStreamReader& reader, ReadState& state)
 	values.name = attribute(attributes, QStringLiteral("name"));
 	values.role = attribute(attributes, QStringLiteral("role"));
 	values.destination = attribute(attributes, QStringLiteral("destination"));
-	values.audioChannels = intAttribute(attributes, state, QStringLiteral("audioChannels"), 2);
+	values.audioChannels = channelCountAttribute(attributes, state);
 	values.solo = flagAttribute(attributes, state, QStringLiteral("solo"));
 
 	while (!reader.atEnd())

@@ -10,7 +10,9 @@ set_target_properties(clap-test-gain PROPERTIES
 	C_STANDARD_REQUIRED ON
 )
 
-target_link_libraries(clap-test-gain PRIVATE lmms_clap)
+find_package(Threads REQUIRED)
+# CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD: the fixture requests a resize from another thread.
+target_link_libraries(clap-test-gain PRIVATE lmms_clap Threads::Threads)
 
 # The INSTRUMENT subject (feature row 79, board task #669): the same kind of
 # real CLAP module, but a generator - clap.note-ports with one CLAP-dialect

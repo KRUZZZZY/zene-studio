@@ -157,7 +157,7 @@ public:
     return cancel_after_timer<decay_t<CompletionToken>,
       Clock, WaitTraits, Executor>(
         static_cast<CompletionToken&&>(completion_token),
-        timeout_, cancel_type_);
+        timer_, timeout_, cancel_type_);
   }
 
 //private:

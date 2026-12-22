@@ -33,12 +33,26 @@
 namespace lmms
 {
 
+namespace
+{
+
+//! \a total more \a frames frames, saturated at the largest count f_cnt_t can name: a take longer
+//! than that reports the maximum instead of wrapping round to a small count.
+f_cnt_t saturatingAdd( const f_cnt_t total, const f_cnt_t frames ) noexcept
+{
+	const f_cnt_t largest = std::numeric_limits<f_cnt_t>::max();
+	return frames > largest - total ? largest : total + frames;
+}
+
+} // namespace
+
 
 AudioSampleRecorder::AudioSampleRecorder( const ch_cnt_t _channels,
 							bool & _success_ful,
 							AudioEngine * _audioEngine ) :
 	AudioDevice( _channels, _audioEngine ),
-	m_buffers()
+	m_buffers(),
+	m_framesRecorded( 0 )
 {
 	_success_ful = true;
 }
@@ -60,18 +74,10 @@ AudioSampleRecorder::~AudioSampleRecorder()
 
 f_cnt_t AudioSampleRecorder::framesRecorded() const
 {
-	f_cnt_t frames = 0;
-	for (const auto& buffer : m_buffers)
-	{
-		// Saturating, not wrapping: a total past what f_cnt_t can name is reported as the
-		// largest nameable count, so no caller reads a small number out of a big take.
-		if( buffer.second > std::numeric_limits<f_cnt_t>::max() - frames )
-		{
-			return std::numeric_limits<f_cnt_t>::max();
-		}
-		frames += buffer.second;
-	}
-	return frames;
+	// The published total, not a walk of m_buffers: writeBuffer() appends to that list on the
+	// capture thread, so summing it here would iterate a container another thread is mutating
+	// (cluster new-p14-406).
+	return m_framesRecorded.load( std::memory_order_acquire );
 }
 
 
@@ -140,6 +146,17 @@ void AudioSampleRecorder::writeBuffer(const SampleFrame* _ab, const f_cnt_t _fra
 		}
 	}
 	m_buffers.push_back( qMakePair( buf, _frames ) );
+
+	// Publish the new total only once the block is in the list, so a reader that sees N frames can
+	// rely on the blocks behind them having been appended. Release pairs with the acquire in
+	// framesRecorded(); the capture thread is the only writer, so the loop below lands on its
+	// first try and is there only to keep the add correct if that ever stops being true.
+	f_cnt_t published = m_framesRecorded.load( std::memory_order_relaxed );
+	while( !m_framesRecorded.compare_exchange_weak( published, saturatingAdd( published, _frames ),
+			std::memory_order_release, std::memory_order_relaxed ) )
+	{
+		// `published` now holds the total another writer stored: retry from there.
+	}
 }
 
 

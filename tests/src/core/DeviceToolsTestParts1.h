@@ -145,6 +145,31 @@ void DeviceToolsTest::reapplyingAnUnchangedRackSplitDoesNotAddUndoStep() {
 	QCOMPARE(rack.split().mode, RackSplitMode::None);
 	QVERIFY(noExtraStep);
 }
+void DeviceToolsTest::aNonArrayCrossoverIsRefusedBeforeTheHandler() {
+	const int index = Engine::mixer()->createChannel();
+	Rack& rack = channel(index)->m_rack;
+	QVERIFY(rack.addChain() >= 0);  // bands would apply below if a non-array were read as "no crossovers"
+	const QJsonArray notArrays{QJsonValue(440.0), QJsonValue(QStringLiteral("440")), QJsonValue(true),
+		QJsonValue(QJsonValue::Null), QJsonValue(QJsonObject{{QStringLiteral("hz"), 440}})};
+	for (const QJsonValue& value : notArrays)
+	{
+		const ControlResult refused = run(QStringLiteral("rack.split"), {{QStringLiteral("channel"), ch(index)},
+			{QStringLiteral("mode"), QStringLiteral("bands")}, {QStringLiteral("crossovers"), value}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		// The registry's schema says "array" for 'crossovers', so the refusal is that check, not a handler test.
+		QVERIFY2(refused.errorMessage.startsWith(QStringLiteral("crossovers: expected array")),
+			qPrintable(refused.errorMessage));
+		QCOMPARE(rack.split().mode, RackSplitMode::None);  // nothing was applied on the way to the refusal
+	}
+	// An empty array is the legitimate "no crossovers", and a list of frequencies still applies.
+	QVERIFY2(run(QStringLiteral("rack.split"), {{QStringLiteral("channel"), ch(index)},
+		{QStringLiteral("mode"), QStringLiteral("bands")}, {QStringLiteral("crossovers"), QJsonArray{}}}).ok, "an empty list");
+	const ControlResult made = run(QStringLiteral("rack.split"), {{QStringLiteral("channel"), ch(index)},
+		{QStringLiteral("mode"), QStringLiteral("bands")}, {QStringLiteral("crossovers"), QJsonArray{1000.0}}});
+	QVERIFY2(made.ok, qPrintable(made.errorMessage));
+	QCOMPARE(rack.split().mode, RackSplitMode::Bands);
+	QCOMPARE(rack.split().crossoverCount, 1);
+}
 void DeviceToolsTest::anOverlongCrossoverCountIsClampedAndSavedSafely() {
 	RackSplit split;
 	split.mode = RackSplitMode::Bands;
@@ -398,6 +423,28 @@ void DeviceToolsTest::aNonFiniteSeedIsRefusedBeforeItIsRead() {
 		QCOMPARE(run(QStringLiteral("plugin.randomise"), random).errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 100.0);
 	}
+	channel(1)->m_fxChain.clear();
+}
+void DeviceToolsTest::aNonFiniteParameterValueIsRefusedBeforeItIsStored() {
+	NonFiniteParameterEffect* effect = new NonFiniteParameterEffect(&channel(1)->m_fxChain);
+	channel(1)->m_fxChain.appendEffect(effect);
+	const QString device = control::effectIdOf(effect);
+	const QJsonObject where{{QStringLiteral("target"), ch(1)}, {QStringLiteral("plugin"), device},
+		{QStringLiteral("name"), QStringLiteral("Volume")}};
+	// new-p22-48: the schema's "number" type is isDouble(), which a NaN passes, so the type check is not the
+	// gate - the handler's range check is. NaN fails BOTH comparisons of an outside-range test, so that form
+	// accepted it and stored it; the inside-range form refuses it, and the infinities stay refused as before.
+	for (const double value : {std::numeric_limits<double>::quiet_NaN(),
+		 std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()})
+	{
+		QJsonObject call = where;
+		call.insert(QStringLiteral("value"), value);
+		QCOMPARE(run(QStringLiteral("plugin.param_set"), call).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(parameterValue(ch(1), device, QStringLiteral("Volume")), 100.0);
+	}
+	// Inside the range is still accepted, so a refusal above is the value's and not the command's.
+	QVERIFY(setParameter(ch(1), device, QStringLiteral("Volume"), 40.0));
+	QCOMPARE(parameterValue(ch(1), device, QStringLiteral("Volume")), 40.0);
 	channel(1)->m_fxChain.clear();
 }
 void DeviceToolsTest::aRandomiseThatChangesNothingIsAnEmptyUndoStep() {

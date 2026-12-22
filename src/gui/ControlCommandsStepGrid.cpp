@@ -38,6 +38,7 @@
 #include "MidiClip.h"
 #include "ShellSelection.h"
 #include "StepGridPanel.h"
+#include "UnattendedRun.h"
 
 namespace lmms
 {
@@ -91,8 +92,9 @@ ControlResult applyView(gui::StepGridPanel* panel, const QJsonObject& args)
 
 ControlResult openStepGrid(const QJsonObject& args)
 {
-	// A widget application is the interface this needs; a main window is optional (it parents the grid).
-	if (qobject_cast<QApplication*>(QCoreApplication::instance()) == nullptr) { return noInterface(kId); }
+	// A widget application is the interface this needs; a main window is optional (it parents the grid). A served
+	// engine's QApplication (zene --engine --editors, Q050-522) is there for plug-in editors only.
+	if (qobject_cast<QApplication*>(QCoreApplication::instance()) == nullptr || isEngineServe()) { return noInterface(kId); }
 	const QString clip = targetClip(args);
 	if (clip.isEmpty())
 	{

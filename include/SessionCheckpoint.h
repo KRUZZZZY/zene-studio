@@ -24,6 +24,7 @@
 #ifndef LMMS_SESSION_CHECKPOINT_H
 #define LMMS_SESSION_CHECKPOINT_H
 
+#include <functional>
 #include <memory>
 
 #include <QByteArray>
@@ -98,6 +99,29 @@ LMMS_EXPORT SessionCheckpoint takeSessionCheckpoint(const QString& action, bool 
  *  \a refusal set and NOTHING changed, when both retained snapshots do not fit. */
 LMMS_EXPORT bool loadProjectWithCheckpoint(const QString& path, const QStringList& skipSections,
 	SessionCheckpoint* checkpoint, QString* refusal);
+
+/*! The file half of an action that also reloads the session from that file (a revision
+ *  restore): the one undo step the reload leaves undoes the file change AND puts the
+ *  displaced session back, so the person gets one honest step, not two. */
+struct SessionFileStep
+{
+	//! Changes the file, after the session is captured and before it is loaded. False (with the
+	//! reason) means nothing was changed and the whole action is refused.
+	std::function<bool(QString*)> prepare;
+	std::function<void()> undo; //!< puts the file back; runs before the displaced session is restored
+	std::function<void()> redo; //!< changes the file again; runs after the loaded session is restored
+};
+
+/*! A restore that reloads: capture the session (always, saved or not - the file it was saved to is
+ *  about to change), run \a step.prepare, load \a path and push ONE undo step that puts the file
+ *  and the displaced session back. False, with \a note set and NOTHING changed, when the
+ *  capture does not fit the undo budget or \a step.prepare refuses. True once the file was
+ *  changed: \a checkpoint->pushed says whether the session was reloaded with its step; when it
+ *  was not (no journal to hold a step, a file this build refuses to load, a snapshot pair over the
+ *  budget) \a note says why, the session is as it was, and the caller records the file's own
+ *  undo step. */
+LMMS_EXPORT bool reloadProjectWithFileStep(const QString& path, const SessionFileStep& step,
+	SessionCheckpoint* checkpoint, QString* note);
 
 /*! After a script ran: when the project differs from \a checkpoint, replace the
  *  finer journal steps the script pushed (everything newer than

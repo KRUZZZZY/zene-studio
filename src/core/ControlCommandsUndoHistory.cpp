@@ -84,7 +84,7 @@ QJsonObject stateSchema()
 {
 	return objectSchema({
 		{QStringLiteral("enabled"), booleanProperty()},
-		{QStringLiteral("setting"), stringProperty()},
+		{QStringLiteral("setting"), enumProperty({QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("default")})},
 		{QStringLiteral("default_enabled"), booleanProperty()},
 		{QStringLiteral("max_steps"), integerProperty()},
 		{QStringLiteral("cap_bytes"), numberProperty()},
@@ -163,7 +163,9 @@ void registerSet(ControlRegistry& registry)
 		"written by project.save and the interface's Save as compressed whole-project snapshots under a "
 		"cap (undohistory/capmb, 64 MB); steps made before it was turned on cannot be saved.");
 	cmd.mutating = true;
-	cmd.argsSchema = objectSchema({{QStringLiteral("setting"), stringProperty()}}, {QStringLiteral("setting")});
+	// Rune W5: the allowed values as a schema enum, not only in the description.
+	const QJsonObject setting = enumProperty({QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("default")});
+	cmd.argsSchema = objectSchema({{QStringLiteral("setting"), setting}}, {QStringLiteral("setting")});
 	cmd.resultSchema = stateSchema();
 	cmd.handler = [](const QJsonObject& args) { return handleSet(args); };
 	registry.registerCommand(cmd);

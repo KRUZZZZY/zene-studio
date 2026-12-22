@@ -367,6 +367,7 @@ void NoteCanvas::mouseReleaseEvent(QMouseEvent* event)
 	const QPoint from = m_currentPos;
 	m_currentPos = event->pos();
 	m_mods = event->modifiers();
+	if (m_drag == Drag::Erase || m_drag == Drag::Mute) { strokeAlong(from, m_currentPos); }
 	if (m_drag == Drag::Paint) { paintAlong(from, m_currentPos); }
 	if (m_drag == Drag::Draw) { m_drawnAt = event->timestamp(); }
 	commitDrag(m_drag);
@@ -547,9 +548,7 @@ void NoteCanvas::paintDrawPreview(QPainter& p) const
 	const int key = drawKey();
 	if (key < 0) { return; }
 	const auto [start, length] = drawSpan();
-	QColor fill = tokens::velocityColor(m_state.lastVelocity);
-	fill.setAlpha(170);
-	p.fillRect(rectFor(key, start, start + length), fill);
+	paintNewNotePreview(p, rectFor(key, start, start + length), tokens::velocityColor(m_state.lastVelocity));
 }
 
 void NoteCanvas::paintHoverPreview(QPainter& p) const
@@ -561,9 +560,8 @@ void NoteCanvas::paintHoverPreview(QPainter& p) const
 	if (row < 0 || noteAt(m_hoverPos) != nullptr) { return; }
 	const int start = std::max(0, NoteGrid::snapDown(static_cast<int>(m_state.grid.tickAtX(m_hoverPos.x())), m_state.gridTicks));
 	const int length = m_state.newLength > 0 ? m_state.newLength : m_state.lastLength;
-	QColor fill = tokens::velocityColor(m_state.lastVelocity);
-	fill.setAlpha(90);
-	p.fillRect(rectFor(scaleKey(row), start, start + std::max(1, length)), fill);
+	paintNewNotePreview(p, rectFor(scaleKey(row), start, start + std::max(1, length)),
+		tokens::velocityColor(m_state.lastVelocity));
 }
 
 int NoteCanvas::resizeDelta() const

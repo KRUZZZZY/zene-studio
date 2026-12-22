@@ -43,6 +43,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackContainer.h"
@@ -235,19 +236,10 @@ ControlResult setRouting(const QJsonObject& args)
 	const bool previous = folder->isRouting();
 	if (previous == routing)
 	{
-		// A no-op still records an honest transaction: an undo of a call that
-		// changed nothing must change nothing, so the recorded inverse is the
-		// state the folder is already in rather than nothing at all.
+		// The mode it has is not an edit: no record and no step. (A record with an inverse and no journal step made the
+		// next control.undo answer `irreversible`, as project.notes_set did: RUNE-ENGINE-GAPS.md.)
 		QJsonObject unchanged = folderState(folder);
-		unchanged.insert(QStringLiteral("__transaction"),
-			control::transactionPayload(
-				QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)},
-					{QStringLiteral("routing"), previous}},
-				QStringLiteral("track.set_routing"),
-				QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)},
-					{QStringLiteral("routing"), previous}},
-				true, QStringLiteral("nothing changed: the folder was already in the requested "
-					"mode, so the recorded inverse is the state it is already in")));
+		unchanged.insert(QStringLiteral("previous_routing"), previous);
 		return ControlResult::success(unchanged);
 	}
 
@@ -257,6 +249,15 @@ ControlResult setRouting(const QJsonObject& args)
 	// action that switches the mode back through the same call, which restores
 	// the mode AND every child's channel as one undo.
 	// The folder by its stable id, found again when the step runs (see reparent()).
+	// A refusal known up front (a folder with no child to sum) comes BEFORE the step is recorded: a refused command
+	// changes nothing, so it leaves no undo step and keeps the redo stack (Rune W13: the step was recorded first).
+	if (routing)
+	{
+		if (const QString upFront = folder->routingRefusal(); !upFront.isEmpty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, upFront);
+		}
+	}
 	const QJsonObject where{{QStringLiteral("track"), control::trackIdOf(folder)}};
 	control::addUndoStep(
 		[where, previous]() { setLiveMode(where, previous); },
@@ -266,6 +267,9 @@ ControlResult setRouting(const QJsonObject& args)
 	const QJsonArray before = childChannels(folder);
 	if (!folder->setMode(routing ? TrackFolder::Mode::Routing : TrackFolder::Mode::Group, &refusal))
 	{
+		// A refusal only the attempt could find (the mixer gave no channel): nothing changed, so the step recorded
+		// above is taken back.
+		if (ProjectJournal* journal = Engine::projectJournal()) { journal->withdrawTopStep(journal->topStepSerial()); }
 		return ControlResult::failure(ControlErrorKind::Refused, refusal);
 	}
 
@@ -301,15 +305,16 @@ void registerTrackSetFolder(ControlRegistry& registry)
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("set_folder");
 	cmd.description = QStringLiteral("Put a track into a folder, or take it out of one with an "
-		"empty 'folder' (the container root). The folder relation is an attribute on the child's "
-		"own <track> element and the child keeps its row in the flat track list, so this changes "
-		"membership only. A folder is a track of type folder (track.add type=folder); a target "
-		"that is not one is refused, typed, and a relation that would close a cycle is refused "
-		"too.");
+		"empty 'folder' (the container root). 'folder' is required: omitting it is refused rather "
+		"than silently moving the track to the root. The folder relation is an attribute on the "
+		"child's own <track> element and the child keeps its row in the flat track list, so this "
+		"changes membership only. A folder is a track of type folder (track.add type=folder); a "
+		"target that is not one is refused, typed, and a relation that would close a cycle is "
+		"refused too.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("folder"), control::stringProperty()},
-	}, {QStringLiteral("track")});
+	}, {QStringLiteral("track"), QStringLiteral("folder")});
 	cmd.resultSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("index"), control::integerProperty(0, MaxSongLength)},
@@ -366,7 +371,7 @@ void registerTrackSetRouting(ControlRegistry& registry)
 		"the organisational mode and the default - where each child keeps its own mixer channel, "
 		"and true is ROUTING, where the folder takes a mixer channel of its own and every child's "
 		"output is summed through it. Refused, typed, when the track is not a folder or when a "
-		"routing folder has no children to sum.");
+		"routing folder has no children to sum. The mode it already has is no undo step.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("routing"), control::booleanProperty()},

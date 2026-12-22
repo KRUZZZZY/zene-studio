@@ -138,8 +138,13 @@ fn stepped(t: &Theme, key: &str, name: &str, v: i64, big: i64, shown: String, f:
 }
 
 /// The zone form shared by rack zones and layer zones: chain/layer chips, keys and velocities.
+/// What the zone form holds: owner, low and high key, low and high velocity.
+pub fn zone_values(s: &App) -> (i64, i64, i64, i64, i64) {
+    if s.desk.rack.zone_set { s.desk.rack.zone } else { (0, 0, 127, 0, 200) }
+}
+
 pub fn zone_form(s: &App, t: &Theme, kp: &str, owners: &[(i64, String)], add: impl Fn(i64, (i64, i64, i64, i64)) -> Command) -> El {
-    let (o, lk, hk, lv, hv) = if s.desk.rack.zone_set { s.desk.rack.zone } else { (0, 0, 127, 0, 200) };
+    let (o, lk, hk, lv, hv) = zone_values(s);
     let mut who = row().w_full().flex_wrap().gap(2.0).key(format!("{kp}-owner")).role("radiogroup").label("The zone plays");
     for (i, n) in owners {
         let i = *i;
@@ -175,11 +180,13 @@ pub fn key_map(t: &Theme, key: &str, zones: &[Value], who: &str) -> El {
 }
 
 /// A zone row of the list: its ranges and what it plays, with Remove.
-pub fn zone_row(t: &Theme, key: String, z: &Value, who: &str, remove: Command) -> El {
+/// `change`: the button that gives the zone the form's ranges, for a list whose zones the engine changes in place.
+pub fn zone_row(t: &Theme, key: String, z: &Value, who: &str, change: Option<El>, remove: Command) -> El {
     let id = z["zone"].as_str().unwrap_or("").to_string();
     let what = format!("{id}: keys {}..{}, velocity {}..{}, {who} {}", note_name(z["low_key"].as_i64().unwrap_or(0)), note_name(z["high_key"].as_i64().unwrap_or(127)), z["low_velocity"], z["high_velocity"], z[who].as_str().map(String::from).unwrap_or_else(|| z[who].to_string()));
     row().gap(3.0).center_y().role("listitem").label(what.clone())
         .child(label(what.clone(), T_SMALL, t.text).grow(1.0).wrap())
+        .children(change)
         .child(btn(t, key, "Remove", format!("Remove zone {id}"), remove))
 }
 
@@ -189,7 +196,7 @@ fn zones_col(s: &App, t: &Theme, ch: &str, r: &Value) -> El {
     c = c.child(key_map(t, "rk-keymap", &zones, "chain"));
     for z in &zones {
         let id = z["zone"].as_str().unwrap_or("").to_string();
-        c = c.child(zone_row(t, format!("rk-zone-rm-{id}"), z, "chain", act("rack.zone_remove", json!({"channel": ch, "zone": id}), "Remove Zone")));
+        c = c.child(zone_row(t, format!("rk-zone-rm-{id}"), z, "chain", None, act("rack.zone_remove", json!({"channel": ch, "zone": id}), "Remove Zone")));
     }
     if zones.is_empty() {
         c = c.child(note(t, "No zones: every note reaches every chain. A note uses the first zone that matches it."));

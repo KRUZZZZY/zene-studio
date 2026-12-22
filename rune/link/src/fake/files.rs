@@ -183,6 +183,19 @@ fn switch(st: &mut State, args: &Value) -> Reply {
     Ok(v)
 }
 
+/// The session replaced by the file `revisions.restore {reload: true}` just wrote. As the engine (measured on
+/// `688da601a9`): the journal then holds that one step, for a session with nothing unsaved too.
+pub fn reopen_restored(st: &mut State, path: &Path) -> Result<(), (&'static str, String)> {
+    let p = FProject::load(path).map_err(|e| ("refused", format!("{}: {e}", path.display())))?;
+    let displaced = replace(st, p);
+    clear_journal(st);
+    st.undo.push(displaced);
+    st.undo_cmds.push("revisions.restore".into());
+    st.undo_n.push(1);
+    st.partial = None;
+    Ok(())
+}
+
 fn open(st: &mut State, args: &Value) -> Reply {
     let raw = args["path"].as_str().unwrap_or("");
     let path = PathBuf::from(raw);

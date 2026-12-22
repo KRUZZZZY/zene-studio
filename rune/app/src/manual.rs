@@ -80,7 +80,7 @@ pub struct Section {
     /// The heading's id (`quickstart`, `task-first-beat`); `intro` for the text under the title.
     pub id: String,
     pub title: String,
-    /// 1 the title, 2 a section, 3 a guide inside a section (the quick start's six).
+    /// 1 the title, 2 a section, 3 a guide inside a section (the quick start's).
     pub level: u8,
     /// The level-2 section this one belongs to (its own id for a level-2 section).
     pub parent: String,
@@ -338,7 +338,7 @@ mod tests {
         let m = Manual::shipped();
         let ids: Vec<&str> = m.sections.iter().filter(|s| s.level == 2).map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["quickstart", "window", "arrange", "notes", "mix", "devices", "record", "launch", "workflows", "projects", "agents", "customise", "access"]);
-        assert_eq!(m.quick_start().len(), 6, "six quick start guides");
+        assert_eq!(m.quick_start().len(), 11, "eleven quick start guides");
         assert_eq!(m.quick_start()[0].title, "Make a first beat");
         let first = &m.quick_start()[0];
         assert!(first.blocks.iter().any(|b| b.item == Some(1)), "an ordered list keeps its numbers");

@@ -906,8 +906,10 @@ LMMS_EXPORT void registerNoteHarmonyCommands(ControlRegistry& registry);
 //! midi_options (ControlCommandsNotePlayback.cpp).
 LMMS_EXPORT void registerNotePlaybackCommands(ControlRegistry& registry);
 //! 0.5.0 L08 (W3): mixer.options / send_enable / create_return / find / adjust / order_by_tracks,
-//! vca.color_members, chain.bypass_all / clean (ControlCommandsMixerTools.cpp).
+//! vca.color_members (ControlCommandsMixerTools.cpp).
 LMMS_EXPORT void registerMixerToolCommands(ControlRegistry& registry);
+//! chain.bypass_all and chain.clean (ControlCommandsChainTools.cpp).
+LMMS_EXPORT void registerChainToolCommands(ControlRegistry& registry);
 //! 0.5.0 L02 (W3): session.release_slot / jump_slot / capture_scene / set_playlist / launch_group /
 //! setlist / setlist_go (ControlCommandsSessionPerform.cpp).
 LMMS_EXPORT void registerSessionPerformCommands(ControlRegistry& registry);
@@ -1025,6 +1027,39 @@ LMMS_EXPORT void registerTransportLoopCommands(ControlRegistry& registry);
 //! Q050-521 (Rune E5): clip.get_state / clip.rename, and clip.move's move to another track
 //! (ControlCommandsClipState.cpp).
 LMMS_EXPORT void registerClipStateCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): project.notes_get / notes_set - the project notes, also without the interface
+//! (ControlCommandsProjectNotes.cpp).
+LMMS_EXPORT void registerProjectNotesCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): note.audition_start / audition_stop - one note, as a key of the track's keyboard
+//! (ControlCommandsNoteAudition.cpp).
+LMMS_EXPORT void registerNoteAuditionCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): pattern.get_state / track_add / track_remove - the Pattern Editor's own tracks
+//! (ControlCommandsPattern.cpp).
+LMMS_EXPORT void registerPatternCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-03): track.param_list / param_get / param_set - a track's own knobs
+//! (ControlCommandsTrackParams.cpp).
+LMMS_EXPORT void registerTrackParamCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-03): songcontroller.list / add / remove / param_set / connect / disconnect - the song's
+//! LFO and peak controllers (ControlCommandsSongController.cpp).
+LMMS_EXPORT void registerSongControllerCommands(ControlRegistry& registry);
+//! Rune engine lane 3 (2026-12-21): meter.scope, one channel's stereo frames (ControlCommandsMeterScope.cpp), and
+//! browser.favorites_list / _add / _remove (ControlCommandsBrowserFavorites.cpp).
+LMMS_EXPORT void registerMeterScopeCommand(ControlRegistry& registry);
+//! Rune engine lane 3 (D6): midi.test_inject / midi.test_sent, the two ends of the test MIDI client (include/MidiTest.h).
+LMMS_EXPORT void registerMidiTestCommands(ControlRegistry& registry);
+//! Rune engine lane 3 (D7, D8): midi.learn_start / _cancel / _get_state and note.step_input_set / _get.
+LMMS_EXPORT void registerMidiEntryCommands(ControlRegistry& registry);
+//! The parameter controller.map's arguments name: track + param (a track's own knob, or a mixer channel's volume or pan),
+//! track + parameter (as automation.* address it), else 'target' by name; null with \a error, when given, filled.
+class AutomatableModel;
+struct ControlResult;
+AutomatableModel* controllerMapParameter(const QJsonObject& args, ControlResult* error);
+//! The arguments of @a args that name the parameter, for an undo step to find it again.
+QJsonObject controllerMapAddress(const QJsonObject& args);
+//! Those arguments for @a model: track + param (a track's own knob, a mixer channel's volume or pan) or track + parameter
+//! (a device's); empty for a model that has neither.
+QJsonObject controllerAddressOf(const AutomatableModel* model);
+LMMS_EXPORT void registerBrowserFavoriteCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

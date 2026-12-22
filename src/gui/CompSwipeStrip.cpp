@@ -24,6 +24,8 @@
 #include "CompSwipeStrip.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 
 #include <QJsonArray>
 #include <QKeyEvent>
@@ -465,13 +467,17 @@ bool CompSwipeStrip::moveKey(const QKeyEvent* event)
 
 int CompSwipeStrip::movedTick(int key, bool byBar) const
 {
-	const int step = byBar ? TimePos::ticksPerBar() : beatTicks();
+	// A comp's span may end at the top of the tick range (comp.select takes any tick a project can
+	// hold), so the step is added in 64-bit: a signed 32-bit add there would overflow, and the clamp
+	// in moveKey() cannot repair undefined behaviour. The sum saturates, moveKey() then clamps it.
+	const std::int64_t step = byBar ? TimePos::ticksPerBar() : beatTicks();
+	const std::int64_t cursor = m_keyTick;
 	switch (key)
 	{
 		case Qt::Key_Home: return m_begin;
 		case Qt::Key_End: return m_end;
-		case Qt::Key_Left: return std::max(0, m_keyTick - step);
-		case Qt::Key_Right: return m_keyTick + step;
+		case Qt::Key_Left: return static_cast<int>(std::max<std::int64_t>(0, cursor - step));
+		case Qt::Key_Right: return static_cast<int>(std::min<std::int64_t>(cursor + step, std::numeric_limits<int>::max()));
 		default: return -1;
 	}
 }
@@ -499,7 +505,10 @@ void CompSwipeStrip::compAtCursor()
 {
 	// The marked range, else the segment under the cursor, else the beat there: to the cursor's lane, ONE comp.select.
 	int begin = m_keyAnchor >= 0 ? std::min(m_keyAnchor, m_keyTick) : m_keyTick;
-	int end = m_keyAnchor >= 0 ? std::max(m_keyAnchor, m_keyTick) : std::min(m_keyTick + beatTicks(), m_end);
+	// The beat is added in 64-bit and clamped to the span there: at the top of the tick range a signed
+	// 32-bit add would overflow and the clamp could not repair it.
+	int end = m_keyAnchor >= 0 ? std::max(m_keyAnchor, m_keyTick)
+		: static_cast<int>(std::min<std::int64_t>(static_cast<std::int64_t>(m_keyTick) + beatTicks(), m_end));
 	if (const Segment* under = segmentAt(m_keyTick); under != nullptr && m_keyAnchor < 0)
 	{
 		begin = under->begin;

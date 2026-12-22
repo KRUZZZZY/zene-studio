@@ -45,13 +45,14 @@ namespace lmms
  *  (nothing allocated or locked there; a realtime callback on some backends) and handed through a
  *  lock-free queue that a UI-thread timer drains, where the registry and the models live. The
  *  derived surface says what an event means (decode) and what it does (apply), and calls close() in
- *  its destructor. */
+ *  its destructor so the port is released before its own members die; the base destructor calls
+ *  close() too, as a backstop for a derived surface that forgets. */
 template <typename Item>
 class MidiSurfaceInput : public MidiEventProcessor
 {
 public:
 	MidiSurfaceInput() { QObject::connect(&m_timer, &QTimer::timeout, [this] { drain(); }); }
-	~MidiSurfaceInput() override = default;
+	~MidiSurfaceInput() override { close(); }
 
 	//! Open the port named @a name and subscribe it to @a input (and @a output for feedback).
 	void open(const QString& name, const QString& input, const QString& output)
@@ -84,6 +85,10 @@ public:
 	}
 
 	bool isOpen() const { return m_port != nullptr; }
+	//! The port this surface opened, or nullptr when it has none (no engine before startup or after
+	//! teardown). A surface that answers a controller points its channel here: MidiPort::processOutEvent
+	//! sends only an out-event whose channel is the port's own (see MidiPort::pointOutputChannelAt).
+	MidiPort* port() const { return m_port.get(); }
 	//! Whether the input names a port the MIDI client has (review L10-L03-L02-1 #7: an empty or unknown
 	//! name opens the surface but nothing will ever arrive - said so, not hidden).
 	bool subscribed() const

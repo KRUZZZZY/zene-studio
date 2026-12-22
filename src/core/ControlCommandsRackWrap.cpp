@@ -150,6 +150,24 @@ QJsonObject wrapResult(const QString& channelId, int index, const QJsonArray& id
 	return result;
 }
 
+//! Drop the chain @a index was made at and put the selection back, after a wrap that could not be recorded.
+//! Both refused paths (new-p22-93, new-p22-94) leave the channel exactly as it was.
+ControlResult unwrapped(Rack& rack, int index, int selectedBefore)
+{
+	for (int c = rack.chainCount() - 1; c >= index; --c) { rack.removeChain(c); }
+	rack.setSelectedChain(selectedBefore);
+	return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the undo journal is not recording, so the devices were not wrapped"));
+}
+
+//! Whether the recreation on the new chain was refused wholesale by the JOURNAL (its step not recorded, so
+//! nothing is on the new chain and nothing needs an inverse): the recreate's typed outcome says so, and devices
+//! were named (new-p22-94). Any other ending — a device that could not be built — is NOT this: it takes the
+//! documented partial result below, whose recorded removal step stays for control.undo (rounds 2-3).
+bool recreationRefused(const QJsonArray& ids, RecreationOutcome outcome, const QStringList& states)
+{
+	return ids.isEmpty() && outcome == RecreationOutcome::JournalRefused && !states.isEmpty();
+}
+
 ControlResult wrap(const QJsonObject& args)
 {
 	ControlTarget target;
@@ -166,13 +184,28 @@ ControlResult wrap(const QJsonObject& args)
 	const QString id = channelIdOf(channel);
 	const int index = rack.chainCount();
 	const int selected = all ? index : Rack::Parallel;
+	const int selectedBefore = rack.selectedChain();
 	addWrappingChain(id, selected);
-	removeDevicesRecorded(target.chain, devices);
+	if (removeDevicesRecorded(target.chain, devices) < static_cast<int>(devices.size()))
+	{
+		// The journal would not record the removal, so the devices stayed: the chain made for them goes again and
+		// the selection returns, rather than a copy of the devices beside the originals (new-p22-93).
+		return unwrapped(rack, index, selectedBefore);
+	}
+	RecreationOutcome outcome = RecreationOutcome::Recorded;
 	const QJsonArray ids = recreateDevices([id, index]() -> EffectChain* {
 		ControlResult unused;
 		Rack* current = resolveRack(id, &unused);
 		return current != nullptr && index < current->chainCount() ? current->chain(index) : nullptr;
-	}, states, -1, &error);
+	}, states, -1, &error, &outcome);
+	if (recreationRefused(ids, outcome, states))
+	{
+		// The journal refused the recreation's step (nothing was recorded, so nothing is on the new chain): the
+		// devices that were taken off the channel chain cannot come back from here (new-p22-94). Drop the new
+		// chain and say so plainly instead of claiming a wrap with no inverse. Any OTHER empty recreation falls
+		// through to wrapResult's partial result, whose recorded removal step stays for control.undo.
+		return unwrapped(rack, index, selectedBefore);
+	}
 	return ControlResult::success(wrapResult(id, index, ids, selected, static_cast<int>(states.size()), error));
 }
 

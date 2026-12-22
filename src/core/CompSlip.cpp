@@ -36,11 +36,92 @@
 namespace lmms
 {
 
+namespace
+{
+
+//! @a ticks at @a framesPerTick as frames, rounded; false (frames untouched) when the product is not a finite,
+//! non-negative number below 2^62 - llround of NaN, infinity or an out-of-range value is unspecified.
+bool framesFromTicks(int ticks, double framesPerTick, f_cnt_t& frames) noexcept
+{
+	const double product = static_cast<double>(ticks) * framesPerTick;
+	if (!std::isfinite(product) || product < 0.0 || product >= 0x1p62) { return false; }
+	frames = static_cast<f_cnt_t>(std::llround(product));
+	return true;
+}
+
+} // namespace
+
+void CompSpanWindow::configure(int lane, int clipStartTick, int clipEndTick, double framesPerTick) noexcept
+{
+	m_lane = lane;
+	m_startTick = clipStartTick;
+	m_endTick = clipEndTick;
+	m_framesPerTick = framesPerTick;
+	m_count = 0;
+	m_hasMore = false;
+}
+
+void CompSpanWindow::setWhole(f_cnt_t frames) noexcept
+{
+	m_spans[0] = {0, frames};
+	m_count = 1;
+	m_hasMore = false;
+}
+
+bool CompSpanWindow::segmentFrames(const TakeLaneSegment& segment, f_cnt_t& frameFrom, f_cnt_t& frameTo) const noexcept
+{
+	if (segment.laneIndex != m_lane) { return false; }
+	const int from = std::max(segment.beginTick, m_startTick);
+	const int to = std::min(segment.endTick, m_endTick);
+	if (to <= from) { return false; }
+	return framesFromTicks(from - m_startTick, m_framesPerTick, frameFrom) && framesFromTicks(to - m_startTick, m_framesPerTick, frameTo);
+}
+
+bool CompSpanWindow::appendRun(const Span& run, f_cnt_t fromFrame) noexcept
+{
+	if (run.second <= fromFrame) { return true; }  // already played past
+	if (m_count >= Capacity)
+	{
+		m_hasMore = true;
+		return false;
+	}
+	m_spans[static_cast<std::size_t>(m_count++)] = run;
+	return true;
+}
+
+void CompSpanWindow::fill(const std::vector<TakeLaneSegment>& segments, f_cnt_t fromFrame) noexcept
+{
+	m_count = 0;
+	m_hasMore = false;
+	// Fold contiguous spans of THIS lane for the gate. The model keeps a same-lane pair apart when their slips
+	// differ (a seam in what the take reads), but the take itself is one continuous run there: ramping at their
+	// shared tick would fade the take out and back in although its lane never changed. Genuine lane switches stay
+	// holes between runs and keep their ramps at the run's edges. A run is appended only once complete, so the
+	// capacity never cuts a stored run short.
+	Span pending{};
+	bool hasPending = false;
+	for (const TakeLaneSegment& segment : segments)
+	{
+		f_cnt_t frameFrom = 0;
+		f_cnt_t frameTo = 0;
+		if (!segmentFrames(segment, frameFrom, frameTo)) { continue; }
+		if (hasPending && pending.second == frameFrom)
+		{
+			pending.second = frameTo;
+			continue;
+		}
+		if (hasPending && !appendRun(pending, fromFrame)) { return; }
+		pending = {frameFrom, frameTo};
+		hasPending = true;
+	}
+	if (hasPending) { appendRun(pending, fromFrame); }
+}
+
 std::unique_ptr<CompSlipReaders> CompSlipReaders::create(const TakeLaneModel& comp, const SampleClip& clip,
 	f_cnt_t sourceIn, double outputFramesPerTick)
 {
 	// An auditioned lane sounds whole and unslipped; the comp is set aside (R3.1).
-	if (comp.auditionLane() >= 0 || outputFramesPerTick <= 0.0) { return nullptr; }
+	if (comp.auditionLane() >= 0 || !(outputFramesPerTick > 0.0) || !std::isfinite(outputFramesPerTick)) { return nullptr; }
 	std::unique_ptr<CompSlipReaders> readers(new CompSlipReaders());
 	const int start = clip.startPosition().getTicks();
 	const int end = clip.endPosition().getTicks();
@@ -70,10 +151,13 @@ int CompSlipReaders::readerFor(int slipTicks)
 void CompSlipReaders::addSpan(int fromTick, int toTick, int slipTicks, double outputFramesPerTick)
 {
 	if (m_spanCount >= MaxSpans) { return; }
+	f_cnt_t fromFrame = 0;
+	f_cnt_t toFrame = 0;
+	// A span whose bounds are not finite frame counts is dropped (before it claims a reader), not stored garbled.
+	if (!framesFromTicks(fromTick, outputFramesPerTick, fromFrame) || !framesFromTicks(toTick, outputFramesPerTick, toFrame)) { return; }
 	const int reader = readerFor(slipTicks);
 	if (reader < 0) { return; }  // a fifth distinct slip plays unslipped (the header's bound)
-	m_spans[static_cast<std::size_t>(m_spanCount++)] = {static_cast<f_cnt_t>(std::llround(fromTick * outputFramesPerTick)),
-		static_cast<f_cnt_t>(std::llround(toTick * outputFramesPerTick)), reader};
+	m_spans[static_cast<std::size_t>(m_spanCount++)] = {fromFrame, toFrame, reader};
 }
 
 void CompSlipReaders::openReaders(f_cnt_t sourceIn, float sourceFramesPerTick)

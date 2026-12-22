@@ -10,6 +10,7 @@
 #include <QTest>
 #include <QLoggingCategory>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <stdexcept>
@@ -79,6 +80,58 @@ bool readPendingError(Synth& synth, std::string& message)
 	}
 }
 
+//! Reseeds the per-expression rand() generator of front, when it has one. The
+//! unfixed code keeps rand() on a shared global generator, so there is nothing
+//! per-expression to reseed and this reports false; the interleaving checks in
+//! the slot then also fail because every front draws from that one sequence.
+template <typename Front>
+bool reseedSimpleRand(Front& front, unsigned int seed)
+{
+	auto* const data = front.getData();
+	if (data == nullptr)
+	{
+		return false;
+	}
+	if constexpr (requires { data->m_simple_rand.m_generator.seed(seed); })
+	{
+		data->m_simple_rand.m_generator.seed(seed);
+		if constexpr (requires { data->m_simple_rand.m_dist.reset(); })
+		{
+			data->m_simple_rand.m_dist.reset();
+		}
+		return true;
+	}
+	return false;
+}
+
+//! Records four successive rand() values of an expression.
+std::array<float, 4> recordRandSequence(lmms::ExprFront& front)
+{
+	std::array<float, 4> values{};
+	for (float& value : values)
+	{
+		value = front.evaluate();
+	}
+	return values;
+}
+
+bool randValuesInRange(const std::array<float, 4>& values)
+{
+	for (const float value : values)
+	{
+		if (!(value >= -1.0f && value < 1.0f))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool keepOk(bool ok, bool condition)
+{
+	return ok && condition;
+}
+
 //! Takes the render error a second time. The error must be reported once, even
 //! though the broken expression throws in every period.
 template <typename Synth>
@@ -98,6 +151,56 @@ bool takePendingErrorAgain(Synth& synth)
 
 namespace lmms
 {
+
+namespace
+{
+
+/*! The hash word the plug-in's table and mixing produce for one index and seed.
+ *
+ * The mixing is repeated here on purpose: the expectation below must come from
+ * the table, not from the normalisation under test. `random_data` and
+ * `rotateLeft` are the product's own, because this file compiles
+ * ExprSynth.cpp.
+ */
+unsigned int randvHash(const unsigned int index, const int seed)
+{
+	const int dataSize = RandomVectorSeedFunction::data_size;
+	const unsigned int si = seed % dataSize;
+	const unsigned int sa = seed / dataSize;
+	unsigned int res = rotateLeft(random_data[(index + 23 * si + 1) % dataSize]
+		^ random_data[(index / dataSize + sa) % dataSize], sa % 31 + 1);
+	res ^= rotateLeft(random_data[(3 * index + si + 13) % dataSize], (index + 2 * si) % 32)
+		^ rotateLeft(random_data[(index / dataSize + 2 * sa) % dataSize], index % 31 + 1);
+	return res;
+}
+
+/*! The documented value of `randv(index, seed)`: the signed 32-bit hash over
+ *  the positive 2^31.
+ *
+ * The top bit of the hash is its sign, so the signed value is the hash reduced
+ * modulo 2^32 into `int` range. The divisor is the positive 2^31: `1 << 31` is
+ * `INT_MIN` on a 32-bit `int`, and dividing by that inverts every value.
+ */
+float randvUnit(const unsigned int index, const int seed)
+{
+	const unsigned int hash = randvHash(index, seed);
+	const double signedHash = hash < 0x80000000u ? static_cast<double>(hash)
+		: static_cast<double>(hash) - 4294967296.0;
+	return static_cast<float>(signedHash / 2147483648.0);
+}
+
+//! Checks one index/seed pair against the documented normalisation.
+void verifyRandvUnit(const unsigned int index, const int seed)
+{
+	const float expected = randvUnit(index, seed);
+	const float actual = RandomVectorSeedFunction::randv(static_cast<float>(index), seed);
+	QVERIFY2(std::fabs(actual - expected) < 1e-6f,
+		qPrintable(QString("randsv(%1,%2) returned %3, but the signed hash over the "
+			"positive 2^31 is %4 (a negative divisor returns %5)")
+			.arg(index).arg(seed).arg(actual).arg(expected).arg(-expected)));
+}
+
+} // namespace
 
 class ExprSynthTimeTest : public QObject
 {
@@ -181,6 +284,30 @@ private slots:
 			"the release time restarted instead of counting on from the release position");
 		QVERIFY2(synth.m_note_rel_sample == 0,
 			"the release position was moved to the start of the second render period");
+	}
+
+	void aliasedExprFrontIsDeletedOnce()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		Note note(TimePos(1), TimePos(0));
+		NotePlayHandle noteHandle(track, 0, 64, note);
+
+		WaveSample wave(1);
+		wave.setInterpolate(false);
+		FloatModel pan1(0.f, -1.f, 1.f, 0.01f);
+		FloatModel pan2(0.f, -1.f, 1.f, 0.01f);
+		constexpr sample_rate_t sampleRate = 48000;
+		SampleFrame output[64];
+		{
+			auto* front = new ExprFront("1", 8);
+			ExprSynth synth(&wave, &wave, &wave, front, front,
+				&noteHandle, sampleRate, &pan1, &pan2, 10.f);
+			synth.renderOutput(64, output);
+			QCOMPARE(output[0].left(), 1.f);
+			QCOMPARE(output[63].left(), 1.f);
+		}
 	}
 
 	void expressionRenderErrorIsNotLoggedOnTheAudioThread()
@@ -277,6 +404,55 @@ private slots:
 		QCOMPARE(expr.evaluate(), 0.f);
 	}
 
+	void randSequencesAreIndependentBetweenExpressions()
+	{
+		// rand() used one mutable global generator: evaluating one expression
+		// (audio thread) while another thread constructed an ExprFront (GUI
+		// preview, or another note) or evaluated rand() mutated the same state.
+		// Each expression must own its generator, so reseeding two fronts to
+		// the same seed makes them replay the same sequence, and neither
+		// interleaved evaluations of another front nor constructing a third
+		// front between evaluations may change a front's sequence. Fresh
+		// fronts still differ, because each takes a fresh seed at construction.
+		ExprFront first("rand()", 8);
+		ExprFront second("rand()", 8);
+		QVERIFY(first.compile());
+		QVERIFY(second.compile());
+
+		bool ok = first.evaluate() != second.evaluate();
+
+		ok = keepOk(ok, reseedSimpleRand(first, 12345u));
+		ok = keepOk(ok, reseedSimpleRand(second, 12345u));
+		const std::array<float, 4> firstAlone = recordRandSequence(first);
+		ok = keepOk(ok, randValuesInRange(firstAlone));
+
+		ok = keepOk(ok, reseedSimpleRand(first, 12345u));
+		std::array<float, 4> firstInterleaved{};
+		for (float& value : firstInterleaved)
+		{
+			value = first.evaluate();
+			(void) second.evaluate();
+		}
+		ok = keepOk(ok, firstInterleaved == firstAlone);
+
+		ok = keepOk(ok, reseedSimpleRand(first, 12345u));
+		std::array<float, 4> firstAroundThird{};
+		firstAroundThird[0] = first.evaluate();
+		firstAroundThird[1] = first.evaluate();
+		{
+			ExprFront third("rand()", 8);
+			ok = keepOk(ok, third.compile());
+			(void) third.evaluate();
+		}
+		firstAroundThird[2] = first.evaluate();
+		firstAroundThird[3] = first.evaluate();
+		ok = keepOk(ok, firstAroundThird == firstAlone);
+
+		QVERIFY2(ok,
+			"rand() sequences are not independent per expression: "
+			"a shared generator is perturbed by other evaluations or constructions");
+	}
+
 	void waveTableCopyFromShorterGraphStaysInGraphSamples()
 	{
 		// A graph shorter than its table takes only its own samples. The graph's buffer
@@ -322,6 +498,49 @@ private slots:
 		{
 			QCOMPARE(wave.m_samples[i], samples[i]);
 		}
+	}
+
+	void randvNormalizesTheHashAgainstPositiveTwoPow31()
+	{
+		// randv/randsv turn a 32-bit hash into [-1,1) by dividing the signed hash
+		// by 2^31. `1 << 31` is INT_MIN on a 32-bit int, so dividing by it
+		// reversed the sign of every value the plug-in generates.
+		constexpr unsigned int indexes[] = {0u, 1u, 2u, 65535u, 100000u};
+		constexpr int seeds[] = {0, 1, 3, 7};
+		for (const unsigned int index : indexes)
+		{
+			for (const int seed : seeds)
+			{
+				verifyRandvUnit(index, seed);
+			}
+		}
+	}
+
+	void randomVectorFunctionUsesThePositiveNormalization()
+	{
+		// randv() is a per-note RandomVectorFunction: the same normalisation
+		// reaches it through its own seed.
+		RandomVectorFunction vector(12345u);
+		const float expected = randvUnit(7u, 12345);
+		const float actual = vector(7.0f);
+		QVERIFY2(std::fabs(actual - expected) < 1e-6f,
+			qPrintable(QString("randv(7) returned %1, but the signed hash over the "
+				"positive 2^31 is %2 (a negative divisor returns %3)")
+				.arg(actual).arg(expected).arg(-expected)));
+	}
+
+	void randsvExpressionUsesThePositiveNormalization()
+	{
+		// The expression's randsv() must reach the same normalisation as the
+		// direct call, so a saved expression renders the documented value.
+		ExprFront expression("randsv(100000,3)", 8);
+		QVERIFY(expression.compile());
+		const float value = expression.evaluate();
+		const float expected = randvUnit(100000u, 3);
+		QVERIFY2(std::fabs(value - expected) < 1e-6f,
+			qPrintable(QString("randsv(100000,3) returned %1, but the signed hash over the "
+				"positive 2^31 is %2 (a negative divisor returns %3)")
+				.arg(value).arg(expected).arg(-expected)));
 	}
 };
 

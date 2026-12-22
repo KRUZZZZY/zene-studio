@@ -33,9 +33,12 @@
 #include <QDesktopServices>
 #include <QDomElement>
 #include <QFileInfo>
+#include <QLabel>
+#include <QLayout>
 #include <QMdiArea>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
@@ -48,6 +51,7 @@
 #include "SessionAnnouncements.h"
 #include "AboutDialog.h"
 #include "ArrangerFileDrop.h"
+#include "AudioDummy.h"
 #include "AudioEngine.h"
 #include "AutomationEditor.h"
 #include "BrowserPanel.h"
@@ -109,6 +113,7 @@
 #include "ShellChrome.h"
 #include "ShellPanel.h"
 #include "ShellSelection.h"
+#include "Song.h"
 #include "TransportReadouts.h"
 #include "SongEditor.h"
 #include "SubWindow.h"
@@ -158,6 +163,22 @@ QAction* windowToggleAction(QMenu* menu, const QPixmap& icon, const QString& tex
 	return action;
 }
 
+//! The transport toggle a Space press runs when no Editor has played yet (gui-1201-session-transport-space):
+//! the same two commands the header's Play and Stop buttons dispatch, so the key and the button are one
+//! implementation. Shift+Space pauses, as it does in an Editor, and a paused transport is resumed (as
+//! SongEditorWindow::play() resumes it) instead of restarted from the play-start position.
+void toggleShellTransport(bool pauseKey)
+{
+	Song* song = Engine::getSong();
+	if (song == nullptr) { return; }
+	if (pauseKey || (!song->isPlaying() && song->playMode() == Song::PlayMode::Song))
+	{
+		song->togglePause();
+		return;
+	}
+	dispatchShellCommand(song->isPlaying() ? QStringLiteral("transport.stop") : QStringLiteral("transport.play"));
+}
+
 } // namespace
 
 
@@ -177,6 +198,10 @@ MainWindow::MainWindow() :
 	// dialogs, the controller rack, project notes), which float as top-level windows.
 	m_shell = new Shell( this );
 	setCentralWidget( m_shell );
+	// The window's own minimum is minimumSizeHint() below, which never asks for more room than the screen has. A
+	// layout left at its default constraint also pins an explicit minimum on the window that the hint cannot
+	// lower, and that minimum is what grew the window past a 1600x1000 display in accessible mode.
+	layout()->setSizeConstraint( QLayout::SetNoConstraint );
 	connect( this, &MainWindow::periodicUpdate, m_shell->header()->readouts(), &TransportReadouts::tick );
 	m_toolBar = m_shell->toolStrip();
 	m_workspace = new MovableQMdiArea( this );
@@ -291,6 +316,20 @@ MainWindow::~MainWindow()
 	Engine::destroy();
 }
 
+/*! No window is ever smaller than its layout's minimum, and Qt grows a window that asked for less - at the
+ *  start, or when the window manager places it - up to that minimum. In accessible mode the shell's minimum
+ *  (its 44 px targets, the region tabs and the docked note editor) can come out taller than the screen: on a
+ *  1600x1000 display the window opened 1600x1055 and its bottom controls were cut by the lower edge (GUI sweep
+ *  050/m0-train-61). The room the screen itself has is the ceiling then: the window is exactly the screen it
+ *  opens on, and a layout that still needs more squeezes its own panels rather than hanging off the display. */
+QSize MainWindow::minimumSizeHint() const
+{
+	const QSize needed = QMainWindow::minimumSizeHint();
+	const QScreen* target = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
+	if (target == nullptr) { return needed; }
+	return needed.boundedTo(target->availableGeometry().size());
+}
+
 void MainWindow::finalize()
 {
 	resetWindowTitle();
@@ -401,7 +440,11 @@ void MainWindow::finalize()
 	m_redoAction = addAction(edit_menu, "edit_redo", tr("Redo"),
 		QKeySequence::Redo, &MainWindow::redo);
 
-	// A11/A15: these two actions declare the registry commands they implement.
+	// A11/A15: these two actions declare the registry commands they implement. The "controlCommand" property is
+	// the channel the shortcut table, the preset maps and the command palette read; setData() is not.
+	declares(m_undoAction, "control.undo");
+	declares(m_redoAction, "control.redo");
+	// Preserve the existing action-data contract for consumers that identify these commands.
 	m_undoAction->setData(QStringLiteral("control.undo"));
 	m_redoAction->setData(QStringLiteral("control.redo"));
 	m_undoAction->setShortcutContext(Qt::ApplicationShortcut);
@@ -443,9 +486,17 @@ void MainWindow::finalize()
 	connect(templatesMenu, &QMenu::aboutToShow, templatesMenu, [templatesMenu] { populateControllerTemplateMenu(templatesMenu); });
 
 	// Global MIDI learn: arm this, touch a control, move a hardware knob.
-	m_midiLearnAction = edit_menu->addAction(embed::getIconPixmap("setup_midi"), tr("MIDI Learn"),
-		this, SLOT(toggleMidiLearn()));
+	//
+	// gui-1129: deliberately no icon. This theme paints a checkable item's
+	// QMenu::indicator in the column the action's icon would take, so an icon
+	// here hides the only evidence of the armed state - the sweep armed learn
+	// from this item and saw identical pixels before and after (0 differing
+	// pixels, tests/src/gui/MidiLearnMenuTest.cpp). The iconless checkable
+	// items beside it ("MPE Input", "Auto-Warp Dropped Loops") do show their
+	// box, and the tick MidiLearnGui keeps honest is what the user reads.
+	m_midiLearnAction = edit_menu->addAction(tr("MIDI Learn"));
 	m_midiLearnAction->setCheckable(true);
+	connect(m_midiLearnAction, &QAction::triggered, this, &MainWindow::toggleMidiLearn);
 	m_midiLearnAction->setToolTip(tr("Arm MIDI learn, then touch a control and move a hardware knob"));
 	// A11/A15: the action declares the registry command it implements, and
 	// toggleMidiLearn() below invokes that same command - one implementation for
@@ -569,15 +620,23 @@ void MainWindow::finalize()
 	// already resolves; see tests/agent-surface-gate.py).
 	//
 	// telemetry.consent declares `requires: display, human`, so the registry
-	// refuses it for any unattended caller before the handler runs: an agent can
+	// refuses it for any automated caller before the handler runs: an agent can
 	// read the telemetry state with telemetry.status but can never consent on
-	// the user's behalf, and can never open a modal screen nobody is there to
-	// answer.
+	// the user's behalf. The direct menu call bypasses that refusal (the
+	// browseHelp arrangement): a person clicked, and the handler refuses only
+	// where no display exists to answer the screen.
 	telemetryAction->setProperty( "controlCommand", QStringLiteral( "telemetry.consent" ) );
-	connect( telemetryAction, &QAction::triggered, this, [] {
-		openTelemetryConsentScreen();
+	connect( telemetryAction, &QAction::triggered, this, [this] {
+		const ControlResult opened = openTelemetryConsentScreen();
+		if (!opened.ok)
+		{
+			// The screen stays refused only on a display-less run; say so on the
+			// status bar, as dispatchShellCommand does, instead of closing the
+			// menu on nothing. Never a modal box: this code also runs there.
+			statusBar()->showMessage( tr( "Could not run telemetry.consent: %1" ).arg( opened.errorMessage ), 8000 );
+		}
 	} );
-#endif
+#endif // ZENE_TELEMETRY_ENABLED
 
 	// The header's project and metronome buttons. Each names the command it implements
 	// (M3.2), and the window switches that used to sit beside them are the footer's now.
@@ -670,6 +729,9 @@ void MainWindow::finalize()
 			fflush( stderr );
 		}
 	}
+	// gui-1201 / D-FRS4: a configured Dummy device is a VALID device, so the check above stays
+	// quiet for it and the workspace used to say nothing at all about an output nobody can hear.
+	showAudioOutputNotice();
 
 	// Every editor is a panel's content now (docs/UI-SHELL.md §3): the shell decides which
 	// region shows it, per view, and the footer and View menu switch it.
@@ -700,6 +762,40 @@ void MainWindow::finalize()
 		}
 	}
 	m_shell->restoreConfiguredLayout();
+}
+
+
+QString MainWindow::audioOutputNotice(const QString& runningDevice, bool startFailed)
+{
+	if (startFailed)
+	{
+		return tr("No sound output: the audio device did not start. "
+			"Nothing you play can be heard - Settings > Audio changes it.");
+	}
+	// The Dummy device is valid, so it never reaches the warning above; it is the other half of
+	// audio.test_tone's `audible` (ControlCommandsAudioTestTone.cpp). A device you can hear adds
+	// nothing to the window: this is a notice about silence, not an output meter.
+	if (runningDevice != AudioDummy::name()) { return QString(); }
+	return tr("No sound output: %1. Nothing you play can be heard - Settings > Audio changes it.")
+		.arg(runningDevice);
+}
+
+
+void MainWindow::showAudioOutputNotice()
+{
+	const QString text = audioOutputNotice(Engine::audioEngine()->audioDevName(),
+		Engine::audioEngine()->audioDevStartFailed());
+	if (text.isEmpty()) { return; }
+	// Persistent and part of this window: not the eight-second status message the rest of this
+	// file shows, and not the modal the interactive fallback opens, which an unattended run (and
+	// the GUI sweep) never sees. The running device is fixed for the whole session - audio.device_set
+	// stores the preference for the NEXT start (applied=next_start, live_switch=false), as the
+	// product's own settings dialog does - so one notice computed here cannot go stale.
+	m_audioOutputNotice = new QLabel(text, this);
+	m_audioOutputNotice->setObjectName(QStringLiteral("audioOutputNotice"));
+	m_audioOutputNotice->setToolTip(tr("Running audio output: %1. Choose a device in Settings > Audio "
+		"and restart Zene Studio to hear anything.").arg(Engine::audioEngine()->audioDevName()));
+	statusBar()->addPermanentWidget(m_audioOutputNotice);
 }
 
 
@@ -838,8 +934,14 @@ bool MainWindow::mayChangeProject(bool stopPlayback)
 		| QMessageBox::Discard
 		| QMessageBox::Cancel;
 
-	auto mb = QMessageBox{QMessageBox::Question, title, text, buttons, this};
-	int answer = mb.exec();
+	int answer = QMessageBox::Cancel;
+	{
+		auto mb = QMessageBox{QMessageBox::Question, title, text, buttons, this};
+		answer = mb.exec();
+	}
+	// A closed modal box leaves no active window, and the application-wide Undo shortcut only fires
+	// while one of the application's windows is active: hand focus back before anything else runs.
+	activateWindow();
 
 	if( answer == QMessageBox::Save )
 	{
@@ -1002,6 +1104,10 @@ void MainWindow::openProjectFile(const QString& path)
 	{
 		QMessageBox::warning( this, tr( "Project not opened" ), refusal );
 	}
+	// The load can raise windows of its own (the missing-devices notice shows itself and takes the
+	// active window; the refusal box above does the same): the shortcut for Undo only reaches the
+	// displaced session while this window is the active one, so every open path ends here.
+	activateWindow();
 }
 
 
@@ -1011,17 +1117,28 @@ void MainWindow::openProject()
 {
 	if( mayChangeProject(false) )
 	{
-		FileDialog ofd( this, tr( "Open Project" ), "", tr( "Zene Studio (*.mmp *.mmpz)" ) );
+		// The dialog lives only inside this lambda: it is gone before focus is handed back below.
+		const QString file = [this]() -> QString
+		{
+			FileDialog ofd( this, tr( "Open Project" ), "", tr( "Zene Studio (*.mmp *.mmpz)" ) );
 
-		ofd.setDirectory( ConfigManager::inst()->userProjectsDir() );
-		ofd.setFileMode( FileDialog::ExistingFiles );
-		if( ofd.exec () == QDialog::Accepted &&
-						!ofd.selectedFiles().isEmpty() )
+			ofd.setDirectory( ConfigManager::inst()->userProjectsDir() );
+			ofd.setFileMode( FileDialog::ExistingFiles );
+			if( ofd.exec() == QDialog::Accepted && !ofd.selectedFiles().isEmpty() )
+			{
+				return ofd.selectedFiles()[0];
+			}
+			return QString();
+		}();
+		// Chosen or cancelled, the closed file dialog leaves no active window: Ctrl+Z (the displaced
+		// session after an Open, or the previous edit after a cancel) needs this window active.
+		activateWindow();
+		if( !file.isEmpty() )
 		{
 			Song *song = Engine::getSong();
 
 			song->stop();
-			openProjectFile( ofd.selectedFiles()[0] );
+			openProjectFile( file );
 		}
 	}
 }
@@ -1655,13 +1772,20 @@ void MainWindow::updateMidiRetroCaptureActions()
 	if( !status.ok )
 	{
 		m_armRetroCaptureAction->setChecked(false);
-		m_captureMidiAction->setEnabled(false);
+		// Keep enabled (see below): the command reports the missing capture.
+		m_captureMidiAction->setEnabled(true);
+		m_captureMidiAction->setText(tr("Capture MIDI"));
 		return;
 	}
 	m_armRetroCaptureAction->setChecked(
 		status.result.value(QStringLiteral("armed")).toBool());
 	const int buffered = status.result.value(QStringLiteral("events_buffered")).toInt();
-	m_captureMidiAction->setEnabled(buffered > 0);
+	// Keep enabled regardless of the count at menu-open time: events can arrive
+	// while the menu is closed, and a disabled QAction never fires its
+	// Ctrl+Shift+C shortcut, so the capture would stay unreachable until the
+	// menu happened to reopen. An empty/unreadable window is reported by
+	// midi.retro_capture_to_clip through captureMidiToClip's refusal path.
+	m_captureMidiAction->setEnabled(true);
 	// What the window holds, on the item itself: how many events and how many seconds back.
 	m_captureMidiAction->setText(buffered > 0
 		? tr("Capture MIDI (%n event(s), %1 s)", nullptr, buffered)
@@ -1695,13 +1819,15 @@ void MainWindow::closeEvent( QCloseEvent * _ce )
 		// back into the workspace so it closes with the main window instead of
 		// keeping the application alive (and a Qt6 quit from being cancelled).
 		setAllSubWindowsDetached(false);
-		// delete recovery file
-		if( ConfigManager::inst()->
-				value( "ui", "enableautosave" ).toInt() )
-		{
-			sessionCleanup();
-			_ce->accept();
-		}
+		// Delete the recovery file and accept the close unconditionally:
+		// the autosave setting must not gate either. It is read here, at
+		// close time, so it can differ from the setting the session started
+		// with (autosave switched off in Settings mid-session) - and a
+		// recovery file written while it was on must not survive a clean
+		// close just because the setting now reads off. sessionCleanup()
+		// is idempotent when no recovery file exists.
+		sessionCleanup();
+		_ce->accept();
 	}
 	else
 	{
@@ -1776,6 +1902,14 @@ void MainWindow::keyPressEvent( QKeyEvent * _ke )
 			{
 				if (m_keyMods.m_shift) { Editor::lastPlayedEditor()->togglePause(); }
 				else { Editor::lastPlayedEditor()->togglePlayStop(); }
+			}
+			else
+			{
+				// gui-1201-session-transport-space: a panel of this window that is not an Editor
+				// (the note editor among them) has no editor to play through, and the header's
+				// Play button starts the transport through transport.play without ever setting
+				// lastPlayedEditor(). The key therefore runs the header's own transport here.
+				toggleShellTransport( m_keyMods.m_shift );
 			}
 			break;
 		}

@@ -242,6 +242,15 @@ void AutomationEditor::updateAfterClipChange()
 
 void AutomationEditor::update()
 {
+	// ED-194 (new-p9-582): a clip change can take the chosen point out of the map and put it back
+	// within the same edit - a Draw click or drag removes it and applyDragValue reinserts it
+	// (AutomationClip.cpp:809/827), a value nudge removes and reinserts it (AutomationPointEdit.h,
+	// moveInPlace), and a journal restore clears the map before rebuilding it
+	// (AutomationClip.cpp:1281/1540). Clearing here would drop the choice on the way through, so the
+	// check waits for the change to settle (scheduleKeyPointCheck) and drops the tick only when no
+	// point came back at it.
+	if (m_keyTick >= 0 && keyPoint() < 0) { scheduleKeyPointCheck(); }
+
 	QWidget::update();
 
 	// Note detuning?
@@ -714,6 +723,11 @@ void AutomationEditor::mouseReleaseEvent(QMouseEvent * mouseEvent )
 	}
 
 	m_action = Action::None;
+
+	// ED-194 (new-p9-582): the gesture that can take the chosen point away has ended -
+	// applyDragValue above has put a dragged point back, so ask now whether it is still at the
+	// stored tick.
+	revalidateKeyPoint();
 
 	if (mustRepaint) { repaint(); }
 }
@@ -2268,6 +2282,14 @@ void AutomationEditorWindow::dropEvent( QDropEvent *_de )
 		auto mod = dynamic_cast<AutomatableModel*>(Engine::projectJournal()->journallingObject(val.toInt()));
 		if (mod != nullptr)
 		{
+			// Symmetric with AutomationClipView::dropEvent: one journal
+			// checkpoint before the connect, only for a new target.
+			bool isTarget = false;
+			for (const auto& target : m_editor->m_clip->objectsSnapshot())
+			{
+				if (target.data() == mod) { isTarget = true; break; }
+			}
+			if (!isTarget) { m_editor->m_clip->addJournalCheckPoint(); }
 			bool added = m_editor->m_clip->addObject( mod );
 			if ( !added )
 			{

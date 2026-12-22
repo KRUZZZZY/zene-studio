@@ -232,7 +232,7 @@ private slots:
 		// child lanes, as one all-or-nothing group.
 		const QJsonObject tx = lastTransaction(QStringLiteral("track.remove"));
 		QCOMPARE(tx.value(QStringLiteral("reversible")).toBool(), true);
-		QVERIFY2(tx.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("op")).toString()
+		QVERIFY2(tx.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("describes")).toString()
 			.contains(QStringLiteral("child automation lanes")),
 			"track.remove's inverse does not name the lanes it captures");
 		QVERIFY2(tx.value(QStringLiteral("mechanism")).toString().contains(QStringLiteral("automation lanes")),
@@ -410,6 +410,55 @@ private slots:
 		QCOMPARE(clip->getTimeMap().value(20).getOutValue(), 0.25f);
 	}
 
+	/*! A clip's points are keyed by CLIP-LOCAL ticks, but automation.move_point takes SONG ticks: movePoint added
+	 *  the clip's start to both in plain int. A clip that starts late in the tick range makes that sum leave the
+	 *  type - undefined for signed int, and the command was handed the wrapped (negative) tick, which its schema
+	 *  refuses (tickProperty is 0..INT_MAX): the key press did nothing at all. The move is clip-local all along, so
+	 *  it goes the in-place way the function already takes for a control no command can name: the point moves, one
+	 *  undo step each, and no wrapped tick reaches the command. Both operands are checked - the destination's sum
+	 *  and, moving the point back, the source's. */
+	void movePointKeepsAMoveWhoseSongTickDoesNotFitTheTickType()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		QVERIFY(!parameter.isEmpty());
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		// A clip whose last tick still fits (start + 960 < INT_MAX): one grid step past it does not.
+		const int origin = std::numeric_limits<int>::max() - 1000;
+		auto* track = dynamic_cast<AutomationTrack*>(Track::create(Track::Type::Automation, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<AutomationClip*>(track->createClip(TimePos(origin)));
+		QVERIFY(clip != nullptr);
+		clip->addObject(model);
+		clip->setAutoResize(false);  // the step past the clip's end must not grow the clip past the type too
+		clip->changeLength(TimePos(960));
+		clip->putValue(TimePos(864), model->minValue<float>(), false, true);
+		QCOMPARE(control::existingAutomationClip(model), clip);  // the command path is the one under test
+		const float value = clip->getTimeMap().value(TimePos(864)).getInValue();
+		QString error;
+
+		// Both song ticks fit: the move goes through automation.move_point, exactly as it did.
+		QVERIFY2(gui::automationedit::movePoint(clip, 864, 960, value, &error), qPrintable(error));
+		QVERIFY(clip->getTimeMap().contains(960));
+		QVERIFY(!clip->getTimeMap().contains(864));
+
+		// One grid step more: origin + 1056 is past INT_MAX, so the move happens in place instead.
+		QVERIFY2(gui::automationedit::movePoint(clip, 960, 1056, value, &error), qPrintable(error));
+		QVERIFY(clip->getTimeMap().contains(1056));
+		QVERIFY(!clip->getTimeMap().contains(960));
+
+		// Moving it back makes the SOURCE's song tick the one that does not fit.
+		QVERIFY2(gui::automationedit::movePoint(clip, 1056, 96, value, &error), qPrintable(error));
+		QVERIFY(clip->getTimeMap().contains(96));
+		QVERIFY(!clip->getTimeMap().contains(1056));
+
+		// Each move is one undo step: the last one puts the point back where the one before left it.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(clip->getTimeMap().contains(1056));
+		QVERIFY(!clip->getTimeMap().contains(96));
+	}
+
 	/*! The command's own range check is two comparisons, and NaN passes both, so an in-process caller's NaN new_value
 	 *  (a script's 0/0, say) was stored as the moved point's value. The command refuses it with the points as they were. */
 	void movePointCommandRefusesANonFiniteValue()
@@ -428,6 +477,41 @@ private slots:
 		QVERIFY(clip->getTimeMap().contains(10));  // the source survived the refusal
 		QVERIFY(!clip->getTimeMap().contains(20));
 		QVERIFY(!std::isnan(clip->getTimeMap().value(10).getOutValue()));
+	}
+
+	/*! Cluster new-p16-293 (characterization, no product change): gui::automationedit::movePoint takes a
+	 *  STORED value (include/AutomationPointEdit.h:56; its callers pass getInValue()/storedAt). The in-place
+	 *  path stores it directly (AutomationPointEdit.cpp:96); the command path sends scaledValue(toValue) as
+	 *  new_value (:78) and automation.move_point stores inverseScaledValue(new_value)
+	 *  (ControlCommandsAutomationTools.cpp:199) - exact inverses for a logarithmic model
+	 *  (AutomatableModel.cpp:569/:577), so both paths must land on the same stored value, whose scaled
+	 *  (playback/model-unit) value is the requested one. Dropping the scaledValue() pre-scaling would make
+	 *  the command leg store inverseScaledValue(stored) instead, and this fails. */
+	void movePointStoresTheSameStoredValueThroughBothPathsOnALogControl()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		QVERIFY(!parameter.isEmpty());
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		model->setRange(20.f, 20000.f, 1.f);
+		model->setScaleLogarithmic(true);
+		const float modelUnit = 10010.f;
+		const float stored = model->inverseScaledValue(modelUnit);
+		AutomationClip* commandClip = freshClip(model);
+		AutomationClip* inPlaceClip = freshClip(model);
+		QCOMPARE(control::existingAutomationClip(model), commandClip);  // first clip: the command path
+		commandClip->putValue(TimePos(10), 100.f, false, true);
+		inPlaceClip->putValue(TimePos(10), 100.f, false, true);
+		QString error;
+		QVERIFY2(gui::automationedit::movePoint(commandClip, 10, 20, stored, &error), qPrintable(error));
+		QVERIFY2(gui::automationedit::movePoint(inPlaceClip, 10, 20, stored, &error), qPrintable(error));
+		const float commandStored = commandClip->getTimeMap().value(TimePos(20)).getInValue();
+		const float inPlaceStored = inPlaceClip->getTimeMap().value(TimePos(20)).getInValue();
+		const float tolerance = stored * 1e-3f;
+		QVERIFY(qAbs(commandStored - stored) <= tolerance);
+		QVERIFY(qAbs(inPlaceStored - stored) <= tolerance);
+		QVERIFY(qAbs(model->scaledValue(commandStored) - modelUnit) <= 1.f);
 	}
 
 	/*! automation.add_point checks its value with the same two comparisons as move_point, so a NaN value passed and was
@@ -477,6 +561,31 @@ private slots:
 				{QStringLiteral("step"), 48}, {QStringLiteral("min"), std::numeric_limits<double>::quiet_NaN()}}));
 		QVERIFY(!drawn.ok);  // refused
 		QVERIFY(control::existingAutomationClip(model) == nullptr);  // and the refusal recorded nothing
+	}
+
+	/*! AutomationClip::drawShape refuses a draw that would name more than its point cap whole and without
+	 *  editing, but it returned void, so automation.draw_shape acknowledged such a draw as a success that
+	 *  changed nothing. The command must refuse it (before it makes the automation track or clip), while a
+	 *  draw inside the limit still succeeds. */
+	void drawShapeCommandRefusesAnOversizedDraw()
+	{
+		const QString id = control::trackIdOf(m_track);
+		const QString parameter = firstParameter(id);
+		QVERIFY(!parameter.isEmpty());
+		AutomatableModel* model = modelOf(id, parameter);
+		QVERIFY(model != nullptr);
+		const ControlResult drawn = run(QStringLiteral("automation.draw_shape"), addressed(id, parameter,
+			{{QStringLiteral("start"), 0}, {QStringLiteral("end"), 200000}, {QStringLiteral("shape"), QStringLiteral("saw")},
+				{QStringLiteral("step"), 1}}));
+		QVERIFY(!drawn.ok);  // refused, not acknowledged as a success that drew nothing
+		QCOMPARE(drawn.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(control::existingAutomationClip(model) == nullptr);  // and the refusal recorded nothing
+
+		const ControlResult inside = run(QStringLiteral("automation.draw_shape"), addressed(id, parameter,
+			{{QStringLiteral("start"), 0}, {QStringLiteral("end"), 192}, {QStringLiteral("shape"), QStringLiteral("triangle")},
+				{QStringLiteral("step"), 48}}));
+		QVERIFY2(inside.ok, qPrintable(inside.errorMessage));  // a draw inside the limit still draws
+		QVERIFY(control::existingAutomationClip(model) != nullptr);
 	}
 
 private:

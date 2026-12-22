@@ -167,13 +167,14 @@ ControlResult itemList(const QJsonObject& args)
 
 ControlResult announcements(const QJsonObject& args)
 {
+	const QString before = a11y::announceLevelNames().at(static_cast<int>(a11y::announceLevel()));
+	if (!args.contains(QStringLiteral("level"))) { return ControlResult::success({{QStringLiteral("level"), before}}); }
 	const QString level = args.value(QStringLiteral("level")).toString();
 	if (!a11y::announceLevelNames().contains(level))
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("'level' is one of %1").arg(a11y::announceLevelNames().join(QStringLiteral(", "))));
 	}
-	const QString before = a11y::announceLevelNames().at(static_cast<int>(a11y::announceLevel()));
 	return gui::uistore::write(QStringLiteral("announcements"), {{QStringLiteral("level"), level}},
 		{{QStringLiteral("level"), level}, {QStringLiteral("previous"), before}},
 		{QStringLiteral("view.announcements"), {{QStringLiteral("level"), before}}}, [] {});
@@ -210,8 +211,8 @@ void registerAccessibleEditingCommands(ControlRegistry& registry)
 		"refused edits, recording starting and stopping, a project saved or opened, a finished job - the default), errors "
 		"(errors and refusals only) or off. The same message is never spoken twice within a second, and values are spoken "
 		"only for the focused control, never for meters or automation. A preference in the config file (ui/announcements); "
-		"one undo step."),
-		objectSchema({{QStringLiteral("level"), enumProperty(a11y::announceLevelNames())}}, {QStringLiteral("level")}), announcements, true);
+		"one undo step. Without 'level' it reports the level and writes nothing."),
+		objectSchema({{QStringLiteral("level"), enumProperty(a11y::announceLevelNames())}}), announcements, true);
 }
 
 } // namespace lmms

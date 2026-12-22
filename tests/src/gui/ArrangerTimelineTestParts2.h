@@ -126,6 +126,87 @@ void ArrangerTimelineTest::aZeroLengthMidiClipWithNotesPreviewsWithoutDividingBy
 	}
 	QVERIFY2(notePixelX >= 0, "the note of a zero-length MIDI clip was not painted");
 }
+void ArrangerTimelineTest::aHugePatternNotePositionStillPreviewsItsNote() {
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 64},
+		{QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	auto* instrumentTrack = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::patternStore()));
+	QVERIFY(instrumentTrack != nullptr);
+	QCoreApplication::processEvents();
+
+	PatternTrack* patternTrack = nullptr;
+	for (Track* track : Engine::getSong()->tracks())
+	{
+		patternTrack = dynamic_cast<PatternTrack*>(track);
+		if (patternTrack != nullptr) { break; }
+	}
+	QVERIFY(patternTrack != nullptr);
+
+	auto* midiClip = dynamic_cast<MidiClip*>(instrumentTrack->getClip(patternTrack->patternIndex()));
+	QVERIFY(midiClip != nullptr);
+	midiClip->setAutoResize(false);
+	midiClip->addNote(Note(TimePos(36), TimePos(384), 60, 100), false); // length, pos
+	midiClip->rearrangeAllNotes();
+	QVERIFY(!midiClip->notes().empty());
+	auto* patternClip = dynamic_cast<PatternClip*>(patternTrack->createClip(TimePos(0)));
+	QVERIFY(patternClip != nullptr);
+	QCoreApplication::processEvents();
+
+	PatternClipView* view = nullptr;
+	for (PatternClipView* candidate : m_editor->findChildren<PatternClipView*>())
+	{
+		if (candidate->getClip() == patternClip) { view = candidate; break; }
+	}
+	QVERIFY(view != nullptr);
+	view->setGradient(false);
+	view->setProperty("noteColor", QColor(255, 0, 255));
+	view->setFixedWidth(256);
+	view->setFixedHeight(40);
+
+	// 11184809 bars: the pattern length in ticks (2147483328) plus the note's
+	// 384 ticks takes the old int32 note-plus-offset sum past INT_MAX, and
+	// wrapping it put the repeated note off-screen. The length still leaves
+	// room for lengthOfPattern's round-up to a bar. Both length changes widen
+	// their views as a side effect; shrink this one again before any paint
+	// of that natural width is delivered.
+	const tick_t longLength = 2147483328;
+	midiClip->changeLength(TimePos(longLength));
+	QCOMPARE(midiClip->length().getTicks(), longLength);
+	patternClip->changeLength(TimePos(longLength));
+	QCOMPARE(patternClip->length().getTicks(), longLength);
+	view->setFixedWidth(256);
+	view->setFixedHeight(40);
+	view->setNeedsUpdate(true);
+
+	QImage image(view->size(), QImage::Format_ARGB32_Premultiplied);
+	image.fill(Qt::transparent);
+	QPainter painter(&image);
+	view->render(&painter);
+	painter.end();
+
+	int notePixelX = -1;
+	for (int y = 3; y < image.height() - 3 && notePixelX < 0; ++y)
+	{
+		for (int x = 0; x < image.width(); ++x)
+		{
+			if (image.pixelColor(x, y) == QColor(255, 0, 255)) { notePixelX = x; break; }
+		}
+	}
+	// Tick 384 lands at tick * pixelsPerBar / ticksPerBar (the horizontal
+	// note spacing is 0 at this zoom); the previous-bar repetition of the
+	// wrapped offset lands it there.
+	const int expectedX = static_cast<int>(384.0 * m_editor->pixelsPerBar() / TimePos::ticksPerBar());
+	QCOMPARE(notePixelX, expectedX);
+
+	// The proof pictures: the clip preview itself, and the main window around
+	// it through the product's own screenshot command (off by default).
+	if (qEnvironmentVariableIsSet("NEW_P10_312_PROOF_PNG"))
+	{
+		const QString base = qEnvironmentVariable("NEW_P10_312_PROOF_PNG");
+		QVERIFY2(view->grab().save(base + QStringLiteral("-clip.png"), "PNG"), qPrintable(base));
+		QVERIFY2(run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), base + QStringLiteral("-window.png")}}).ok,
+			qPrintable(base));
+	}
+}
 void ArrangerTimelineTest::theDragPreviewShowsWhatTheDropWillDo() {
 	QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("overlap"), QStringLiteral("trim")}}).ok);
 	Clip* under = clipAt(m_track, 0, 2 * Bar);
@@ -437,4 +518,48 @@ void ArrangerTimelineTest::aCrowdedLaneNamesWhatItLeftOutInItsTooltip() {
 	const QString tip = lanes->tempoTip(QPoint(x, lanes->laneRect(ArrangerRulerLanes::Lane::Tempo).center().y()));
 	QVERIFY2(tip.contains(QString::number(Engine::getSong()->getTempo())), qPrintable(tip));
 	QVERIFY(lanes->tempoTip(QPoint(x, lanes->laneRect(ArrangerRulerLanes::Lane::Markers).center().y())).isEmpty());
+}
+/*! Cluster new-p17-214: the description a screen reader reads for the ruler lanes named sections, markers and tempo
+ *  and their actions, but never the chord lane or its click-to-seek. The text names the chords and what a click on
+ *  one does; the click itself moves the play position to where the chord starts. Like the other three lanes the
+ *  chords stay described while the lane takes no room or is hidden: the description says what the widget can show,
+ *  and the lanes' menu brings it back. */
+void ArrangerTimelineTest::theChordLaneIsInTheAccessibleDescription() {
+	auto* lanes = m_editor->findChild<ArrangerRulerLanes*>();
+	QVERIFY(lanes != nullptr);
+	using Lane = ArrangerRulerLanes::Lane;
+	const int without = lanes->height();
+	QVERIFY(run(QStringLiteral("chord.set"), {{QStringLiteral("pos"), 2 * Bar}, {QStringLiteral("chord"), QStringLiteral("Major")},
+		{QStringLiteral("root"), 7}, {QStringLiteral("length"), 2 * Bar}}).ok);
+	QTRY_VERIFY(!lanes->laneRect(Lane::Chords).isEmpty());
+	QTRY_COMPARE(lanes->height(), without + lanes->laneRect(Lane::Chords).height());
+
+	// The string a screen reader is handed, through the interface it asks (AccessibilityWalkTest reads names the same way).
+	QAccessibleInterface* face = QAccessible::queryAccessibleInterface(lanes);
+	QVERIFY(face != nullptr);
+	const QString description = face->text(QAccessible::Description);
+	QVERIFY2(description.contains(QStringLiteral("chord"), Qt::CaseInsensitive), qPrintable(description));
+	QVERIFY2(description.contains(QStringLiteral("play position")), qPrintable(description));
+	for (const char* named : {"section", "marker", "tempo"}) { QVERIFY2(description.contains(QLatin1String(named), Qt::CaseInsensitive), qPrintable(description)); }
+
+	// What the description promises: a click on a chord moves the play position to where the chord starts.
+	const QRect lane = lanes->laneRect(Lane::Chords);
+	const int x = m_editor->timeLine()->markerX(TimePos(3 * Bar));
+	QTest::mouseClick(lanes, Qt::LeftButton, Qt::NoModifier, QPoint(x, lane.center().y()));
+	QCOMPARE(Engine::getSong()->getPlayPos().getTicks(), 2 * Bar);
+	// The proof picture the report names, off by default like GUI_1201_PROOF_PNG: the lanes the finding is about and
+	// the description QAccessible hands a screen reader for them, read live from this widget.
+	saveRulerLanesProofPicture(lanes);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the seek
+
+	// An empty chord track takes the lane's room, not its description: the reader is told what may appear.
+	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the chord
+	QTRY_VERIFY(lanes->laneRect(Lane::Chords).isEmpty());
+	QCOMPARE(face->text(QAccessible::Description), description);
+
+	// Hiding the lane is the preference, not the description: it still names the lane the menu brings back.
+	QVERIFY(run(QStringLiteral("arrangement.ruler_lanes"), {{QStringLiteral("chords"), false}}).ok);
+	QVERIFY(lanes->laneRect(Lane::Chords).isEmpty());
+	QCOMPARE(face->text(QAccessible::Description), description);
+	QVERIFY(run(QStringLiteral("arrangement.ruler_lanes"), {{QStringLiteral("chords"), true}}).ok);
 }

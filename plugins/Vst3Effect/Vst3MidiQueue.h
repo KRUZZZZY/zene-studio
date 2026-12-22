@@ -110,9 +110,20 @@ private:
  * every operation is one compare-exchange, one plain store and one release
  * store. It allocates nothing, never grows, never blocks and never spins
  * unboundedly - a full queue refuses the event, and the caller counts it.
+ *
+ * An event the consumer could not take during ITS block - the plug-in's event
+ * list was full - is marked carried with carryRemainingToNextBlock(): its
+ * frame offset is relative to a block that has passed, so pop() rebases it to
+ * the first frame of the block that finally has room for it. The mark counts
+ * events, it does not remember a position: the carried events are the first
+ * ones popped, so the count is spent exactly by them and a queue that was
+ * never marked keeps every offset it is given, however far its positions
+ * advance. Same cost, same guarantees, consumer side only.
  */
 class MidiQueue
 {
+	friend struct MidiQueueTestAccess;
+
 public:
 	MidiQueue()
 	{
@@ -136,8 +147,9 @@ public:
 		{
 			auto& cell = m_cells[position & kMask];
 			const auto sequence = cell.sequence.load(std::memory_order_acquire);
-			const auto difference = static_cast<std::int32_t>(sequence) -
-				static_cast<std::int32_t>(position);
+			// Subtract as uint32 (wraps, defined), then reinterpret: no signed overflow
+			// when the counters sit at the 0x7fffffff / 0x80000000 boundary.
+			const auto difference = static_cast<std::int32_t>(sequence - position);
 			if (difference == 0)
 			{
 				if (m_enqueue.compare_exchange_weak(position, position + 1,
@@ -167,8 +179,8 @@ public:
 		{
 			auto& cell = m_cells[position & kMask];
 			const auto sequence = cell.sequence.load(std::memory_order_acquire);
-			const auto difference = static_cast<std::int32_t>(sequence) -
-				static_cast<std::int32_t>(position + 1);
+			// Same unsigned subtraction as push(): defined at the 0x7fffffff / 0x80000000 boundary.
+			const auto difference = static_cast<std::int32_t>(sequence - (position + 1));
 			if (difference == 0)
 			{
 				if (m_dequeue.compare_exchange_weak(position, position + 1,
@@ -177,6 +189,8 @@ public:
 					*event = cell.event;
 					cell.sequence.store(position + kMidiQueueCapacity,
 						std::memory_order_release);
+					// Carried from an earlier block: its offset names no instant in this one.
+					if (consumeCarried()) { event->frameOffset = 0; }
 					return true;
 				}
 			}
@@ -189,6 +203,27 @@ public:
 				position = m_dequeue.load(std::memory_order_relaxed);
 			}
 		}
+	}
+
+	//! Marks every event still queued as carried into the next block.
+	//!
+	//! The consumer calls this when it could not take everything that was queued: the frame
+	//! offsets those events carry are relative to the block that has just ended, so in the next
+	//! block they name a different instant - a note-on left at 200 would sound 200 frames into
+	//! the NEXT block, and the note-off that block pushes for the same key at 100 would sort
+	//! before it and never release the note. A carried event is popped with frameOffset 0
+	//! instead, so it reaches the plug-in at the first frame of the block that finally has room
+	//! for it.
+	//!
+	//! What is recorded is how many events are carried, not which positions they sit at: pops are
+	//! FIFO, so the carried ones are exactly the next pops, and the count is spent by them. It is
+	//! bounded by kMidiQueueCapacity, it cannot outlive its events, and there is no position
+	//! comparison to wrap - a queue that is never marked carries nothing, forever.
+	//! Consumer side only, allocation free, no lock, no wait.
+	void carryRemainingToNextBlock()
+	{
+		m_carried.store(m_enqueue.load(std::memory_order_relaxed) -
+			m_dequeue.load(std::memory_order_relaxed), std::memory_order_relaxed);
 	}
 
 	//! The consumer's note ids (NoteIds). Only the audio thread's drain may use it, and only while it pops.
@@ -207,10 +242,22 @@ public:
 		}
 		m_enqueue.store(0, std::memory_order_relaxed);
 		m_dequeue.store(0, std::memory_order_relaxed);
+		m_carried.store(0, std::memory_order_relaxed);
 		m_noteIds.reset();
 	}
 
 private:
+	//! @returns true for an event that was still queued when carryRemainingToNextBlock() marked
+	//! the queue, and spends one of that mark. The carried events are the first ones popped, so
+	//! the count reaches 0 exactly when the last of them is taken - and stays 0 afterwards.
+	auto consumeCarried() -> bool
+	{
+		const auto remaining = m_carried.load(std::memory_order_relaxed);
+		if (remaining == 0) { return false; }
+		m_carried.store(remaining - 1, std::memory_order_relaxed);
+		return true;
+	}
+
 	static constexpr std::uint32_t kMask =
 		static_cast<std::uint32_t>(kMidiQueueCapacity) - 1;
 
@@ -223,6 +270,11 @@ private:
 	std::array<Cell, kMidiQueueCapacity> m_cells;
 	std::atomic<std::uint32_t> m_enqueue{0};
 	std::atomic<std::uint32_t> m_dequeue{0};
+	//! How many of the events still queued were queued when the last drain ran out of room (see
+	//! carryRemainingToNextBlock()): their offset is an earlier block's, so pop() delivers them
+	//! at 0. Bounded by kMidiQueueCapacity and spent one pop at a time, so it cannot go stale and
+	//! there is no position to wrap. Written by the consumer, cleared by reset().
+	std::atomic<std::uint32_t> m_carried{0};
 	NoteIds m_noteIds;
 };
 

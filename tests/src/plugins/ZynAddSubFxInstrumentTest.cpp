@@ -28,6 +28,10 @@
  *     hand-off. The queue used to drop it (offset 0), so every event was applied at
  *     the period start instead of at its scheduled position.
  *
+ * Four more cases cover the track's pitch bend range (cluster new-p17-212): the range is set
+ * on the track before the instrument exists, with no patch data, over a saved patch, and across
+ * a plugin reload - in every case the synth must end up at the track's range, not its default.
+ *
  * Three more cases cover MIDI sent during a preset load (Q050-313): the sender does not wait for
  * the mutex, a period gives up at once, and what the full queue refuses is counted and recovered
  * without leaving a note stuck. They do use a timeout, which only runs out when the sender blocks.
@@ -71,12 +75,16 @@
 #include <thread>
 #include <vector>
 
+#include <QDomDocument>
+
 #include "AudioBufferView.h"
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "LocalZynAddSubFx.h"
 #include "MidiEvent.h"
+#include "Misc/Master.h"
+#include "Misc/Part.h"
 #include "SampleFrame.h"
 #include "Song.h"
 #include "ZynAddSubFx.h"
@@ -95,6 +103,7 @@ public:
 	using ZynAddSubFxInstrument::audioLockWaitMs;
 	using ZynAddSubFxInstrument::forwardQueuedMidi;
 	using ZynAddSubFxInstrument::processImpl;
+	using ZynAddSubFxInstrument::m_localPlugin;
 	using ZynAddSubFxInstrument::m_midiHandoff;
 	using ZynAddSubFxInstrument::m_midiOverflow;
 	using ZynAddSubFxInstrument::playImpl;
@@ -137,6 +146,92 @@ private slots:
 		// Only what this test started: Engine::destroy() dereferences the project
 		// journal, which only Engine::init() ever sets.
 		if (m_engineInitialised) { Engine::destroy(); }
+	}
+
+	//! The synth's pitch-wheel bend range, in cents, as the parts hold it now.
+	//! -1 when there is no in-process synth to ask (the remote hosting path), which
+	//! no case here uses.
+	static int bendRangeCents(TestInstrument& instrument)
+	{
+		if (instrument.m_localPlugin == nullptr) { return -1; }
+		return instrument.m_localPlugin->master()->part[0]->ctl.pitchwheel.bendrange;
+	}
+
+	//! The track's pitch range is loaded before the instrument exists (project load
+	//! order), so no dataChanged can reach the synth after it is created: the
+	//! instrument itself has to apply the range it finds when it initializes.
+	//! Cluster new-p17-212: the constructor created the synth before connecting the
+	//! range model, so a saved non-default range never reached Zyn.
+	void thePitchRangeSetBeforeConstructionReachesTheSynth()
+	{
+		InstrumentTrack track{Engine::getSong()};
+		track.pitchRangeModel()->setValue(12);
+		QCOMPARE(track.midiPitchRange(), 12);
+
+		TestInstrument instrument{&track};
+		QCOMPARE(bendRangeCents(instrument), 1200);
+	}
+
+	//! Settings with no patch data: loadSettings used to return at once, so a
+	//! freshly initialized synth (defaults, bend range included) kept the default
+	//! range although the track carried another one.
+	void thePitchRangeReachesTheSynthWhenSettingsCarryNoPatchData()
+	{
+		InstrumentTrack track{Engine::getSong()};
+		TestInstrument instrument{&track};
+		track.pitchRangeModel()->setValue(12);
+		QCOMPARE(bendRangeCents(instrument), 1200);
+
+		// A re-initialized synth starts from its defaults; loadSettings with an
+		// element that carries no patch data must still apply the track's range.
+		instrument.m_localPlugin->setPitchWheelBendRange(1);
+		QCOMPARE(bendRangeCents(instrument), 100);
+
+		QDomDocument doc;
+		const QDomElement emptySettings = doc.createElement(QStringLiteral("ZynAddSubFX"));
+		instrument.loadSettings(emptySettings);
+
+		QCOMPARE(bendRangeCents(instrument), 1200);
+	}
+
+	//! With patch data the saved XML carries a bend range of its own. Loading the
+	//! patch resets the parts to it, so the track's range has to be applied again
+	//! after the load or the saved 2 semitones replace the track's 12.
+	void theTrackPitchRangeWinsOverTheSavedPatchBendRange()
+	{
+		InstrumentTrack donorTrack{Engine::getSong()};
+		TestInstrument donor{&donorTrack};
+		donor.m_localPlugin->setPitchWheelBendRange(2);
+		QCOMPARE(bendRangeCents(donor), 200);
+
+		QDomDocument doc;
+		QDomElement savedSettings = doc.createElement(QStringLiteral("ZynAddSubFX"));
+		donor.saveSettings(doc, savedSettings);
+
+		InstrumentTrack track{Engine::getSong()};
+		track.pitchRangeModel()->setValue(12);
+		QCOMPARE(track.midiPitchRange(), 12);
+		TestInstrument instrument{&track};
+		instrument.loadSettings(savedSettings);
+
+		QCOMPARE(bendRangeCents(instrument), 1200);
+	}
+
+	//! Re-initializing the plugin (a hosting-mode switch, a sample-rate change)
+	//! creates a new synth at the defaults and reloads the settings: the track's
+	//! range has to survive that round-trip.
+	void thePitchRangeSurvivesAPluginReload()
+	{
+		InstrumentTrack track{Engine::getSong()};
+		track.pitchRangeModel()->setValue(12);
+		QCOMPARE(track.midiPitchRange(), 12);
+		TestInstrument instrument{&track};
+
+		// reloadPlugin is a private slot; drive it through the meta-object, which is
+		// also how the sample-rate connection reaches it.
+		QVERIFY(QMetaObject::invokeMethod(&instrument, "reloadPlugin", Qt::DirectConnection));
+
+		QCOMPARE(bendRangeCents(instrument), 1200);
 	}
 
 	//! The export path must not wait for the plugin mutex.
@@ -288,6 +383,17 @@ private slots:
 		return true;
 	}
 
+	//! Whether the two renders carry the same samples at one frame, on both channels.
+	static bool sameSamplesAtFrame(const std::array<std::vector<float>, 2>& a,
+		const std::array<std::vector<float>, 2>& b, f_cnt_t frame)
+	{
+		for (ch_cnt_t channel = 0; channel < 2; ++channel)
+		{
+			if (std::fabs(a[channel][frame] - b[channel][frame]) > 1e-9f) { return false; }
+		}
+		return true;
+	}
+
 	//! The first frame in [from, to) at which the two renders differ, or `to` when they
 	//! do not differ at all.
 	static f_cnt_t firstDifference(const std::array<std::vector<float>, 2>& a,
@@ -335,28 +441,83 @@ private slots:
 
 	//! A note scheduled exactly on a block boundary starts in THAT block: Zyn generates
 	//! the block that starts at a boundary when the render reaches the boundary, so an
-	//! event that sits on one has to be applied before the render gets there.
+	//! event that sits on one has to be applied before the render gets there. That
+	//! copy-before-generate lookahead means the event cannot sound before its
+	//! boundary - not even at boundary-1 - and it must sound inside the block that
+	//! starts there.
 	void theScheduledFrameOnABlockBoundaryStartsInThatBlock()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		const auto block = static_cast<f_cnt_t>(LocalZynAddSubFx::SynthBlockSize);
+
+		// Every block boundary inside the period: 64, 128 and 192 when the block is
+		// SynthBlockSize (64) frames. A fresh instrument per boundary, so no note
+		// from an earlier boundary is still sounding in this boundary's reference.
+		for (const auto boundary : {block, 2 * block, 3 * block})
+		{
+			QVERIFY2(boundary > 0 && boundary + block <= frames,
+				"the period is too small for this block boundary");
+
+			InstrumentTrack track{Engine::getSong()};
+			TestInstrument instrument{&track};
+
+			const auto reference = renderPeriod(instrument, frames);
+
+			// The note, scheduled exactly on this block boundary.
+			const MidiEvent noteOn{MidiNoteOn, 0, 60, 100};
+			QVERIFY(instrument.handleMidiEvent(noteOn, TimePos(), boundary));
+			const auto withNote = renderPeriod(instrument, frames);
+
+			// Nothing before the boundary may change - explicitly including the
+			// frame just before it, which the copy-before-generate lookahead
+			// guarantees was generated before the event was applied at the split.
+			QVERIFY2(sameSamples(reference, withNote, 0, boundary),
+				"the note started before the block it was scheduled on");
+			QVERIFY2(sameSamplesAtFrame(reference, withNote, boundary - 1),
+				"the note changed the frame just before its scheduled block boundary");
+			const auto first = firstDifference(reference, withNote, 0, frames);
+			QVERIFY2(first >= boundary && first < boundary + block,
+				"the note did not start in the block it was scheduled on");
+		}
+	}
+
+	//! Whether both planes hold nothing but zeros.
+	static bool isSilent(const std::array<std::vector<float>, 2>& planes)
+	{
+		for (const auto& plane : planes)
+		{
+			for (const float sample : plane)
+			{
+				if (sample != 0.f) { return false; }
+			}
+		}
+		return true;
+	}
+
+	//! A period that is too large to render is silence, and the events scheduled for it do not
+	//! survive into the next period: they were due in a period that never played, so keeping them
+	//! applies them later at frames that belong to another period.
+	void anOversizedPeriodDropsItsScheduledEvents()
 	{
 		InstrumentTrack track{Engine::getSong()};
 		TestInstrument instrument{&track};
 
 		const auto frames = Engine::audioEngine()->framesPerPeriod();
-		const auto block = static_cast<f_cnt_t>(LocalZynAddSubFx::SynthBlockSize);
 
+		// The reference: one period of this instrument, with nothing scheduled.
 		const auto reference = renderPeriod(instrument, frames);
 
-		// The note, scheduled exactly on the boundary of the first block.
-		const MidiEvent noteOn{MidiNoteOn, 0, 60, 100};
-		QVERIFY(instrument.handleMidiEvent(noteOn, TimePos(), block));
-		const auto withNote = renderPeriod(instrument, frames);
+		// A note due 128 frames into the next period, which is rendered at twice the configured
+		// transport size: the guard renders it as silence instead of overrunning the planes.
+		QVERIFY(instrument.handleMidiEvent(MidiEvent{MidiNoteOn, 0, 60, 100}, TimePos(), 128));
+		const auto oversized = renderPeriod(instrument, 2 * frames);
+		QVERIFY2(isSilent(oversized), "the oversized period was not rendered as silence");
 
-		// The note starts in the block that begins at the scheduled frame.
-		QVERIFY2(sameSamples(reference, withNote, 0, block),
-			"the note started before the block it was scheduled on");
-		const auto first = firstDifference(reference, withNote, 0, frames);
-		QVERIFY2(first < block + block,
-			"the note started in the block after the one it was scheduled on");
+		// The period after it is the reference again: the note was due in the period that was not
+		// rendered, so it is gone, not applied at the start of this one.
+		const auto after = renderPeriod(instrument, frames);
+		QVERIFY2(sameSamples(reference, after, 0, frames),
+			"a note scheduled for the oversized period was applied in the next period");
 	}
 
 	//! Runs the host's audio entry point for one period: the lock attempt, the drain and the render.

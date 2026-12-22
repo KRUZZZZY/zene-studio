@@ -39,9 +39,11 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
+#include "Engine.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
 #include "ModulationLayer.h"
+#include "Song.h"
 
 namespace lmms
 {
@@ -126,6 +128,7 @@ ControlResult setVoice(const QJsonObject& args)
 	const QJsonObject before = modulationLayerJson(layer);
 	editModulationLayer([index, wanted](ModulationLayer& target, ModulationRuntime&) { target.setSource(index, wanted); });
 	addUndoStep(sourceWriter(index, previous), sourceWriter(index, wanted));
+	Engine::getSong()->setModified();
 	QJsonObject inverse{{QStringLiteral("modulator"), modulatorId(index)}, {QStringLiteral("per_voice"), previous.perVoice}};
 	if (previous.triggerTrack >= 0) { inverse.insert(QStringLiteral("trigger"), trackId(previous.triggerTrack)); }
 	else { inverse.insert(QStringLiteral("trigger"), QJsonValue(QJsonValue::Null)); }
@@ -194,6 +197,7 @@ ModulationRoute instrumentRoute(InstrumentTrack* track, const QJsonObject& args)
 
 void recordInstrumentRoute(int modulator, int index, const ModulationRoute& route)
 {
+	Engine::getSong()->setModified();
 	addUndoStep([modulator, index]() {
 		editModulationLayer([modulator, index](ModulationLayer& layer, ModulationRuntime&) { layer.removeRoute(modulator, index); });
 	}, [modulator, index, route]() {

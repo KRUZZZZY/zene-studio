@@ -211,7 +211,7 @@ const InstrumentFunctionNoteStacking::Chord & InstrumentFunctionNoteStacking::Ch
 
 InstrumentFunctionNoteStacking::InstrumentFunctionNoteStacking( Model * _parent ) :
 	Model( _parent, tr( "Chords" ) ),
-	m_chordsEnabledModel( false, this ),
+	m_chordsEnabledModel( false, this, tr( "Chords on / off" ) ),
 	m_chordsModel( this, tr( "Chord type" ) ),
 	m_chordRangeModel( 1.0f, 1.0f, 9.0f, 1.0f, this, tr( "Chord range" ) )
 {
@@ -285,6 +285,13 @@ void InstrumentFunctionNoteStacking::processNote( NotePlayHandle * _n )
 
 
 
+NamedModels InstrumentFunctionNoteStacking::namedModels()
+{
+	return {{QStringLiteral("enabled"), &m_chordsEnabledModel},
+		{QStringLiteral("type"), &m_chordsModel},
+		{QStringLiteral("range"), &m_chordRangeModel}};
+}
+
 void InstrumentFunctionNoteStacking::saveSettings( QDomDocument & _doc, QDomElement & _this )
 {
 	m_chordsEnabledModel.saveSettings( _doc, _this, "chord-enabled" );
@@ -310,7 +317,7 @@ void InstrumentFunctionNoteStacking::loadSettings( const QDomElement & _this )
 
 InstrumentFunctionArpeggio::InstrumentFunctionArpeggio( Model * _parent ) :
 	Model( _parent, tr( "Arpeggio" ) ),
-	m_arpEnabledModel( false ),
+	m_arpEnabledModel( false, this, tr( "Arpeggio on / off" ) ),
 	m_arpModel( this, tr( "Arpeggio type" ) ),
 	m_arpRangeModel( 1.0f, 1.0f, 9.0f, 1.0f, this, tr( "Arpeggio range" ) ),
 	m_arpRepeatsModel( 1.0f, 1.0f, 8.0f, 1.0f, this, tr( "Note repeats" ) ),
@@ -481,7 +488,9 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 	// used for calculating remaining frames for arp-note, we have to add
 	// arp_frames-1, otherwise the first arp-note will not be setup
 	// correctly... -> arp_frames frames silence at the start of every note!
-	int cur_frame = (arpMode != ArpMode::Free ?
+	// cluster new-p10-173: kept in f_cnt_t (64-bit). It was an int, so once a sustained note had
+	// played past INT_MAX frames it went negative and the step index below was wrong.
+	f_cnt_t cur_frame = (arpMode != ArpMode::Free ?
 						firstNote->totalFramesPlayed() :
 						_n->totalFramesPlayed()) + arp_frames - 1;
 	// used for loop
@@ -522,7 +531,7 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 		// process according to arpeggio-direction...
 		if (dir == ArpDirection::Up || dir == ArpDirection::Down)
 		{
-			cur_arp_idx = (cur_frame / arp_frames) % range;
+			cur_arp_idx = static_cast<int>((cur_frame / arp_frames) % static_cast<f_cnt_t>(range));
 		}
 		else if ((dir == ArpDirection::UpAndDown || dir == ArpDirection::DownAndUp) &&
 			range > repeats)
@@ -531,7 +540,8 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 			// once down -> makes 2 * range possible notes...
 			// because we don't play the lower and upper notes
 			// twice, we have to subtract 2
-			cur_arp_idx = (cur_frame / arp_frames) % (range * 2 - (2 * repeats));
+			cur_arp_idx = static_cast<int>((cur_frame / arp_frames)
+				% static_cast<f_cnt_t>(range * 2 - (2 * repeats)));
 			// if greater than range, we have to play down...
 			// looks like the code for arp_dir==DOWN... :)
 			if (cur_arp_idx >= range)
@@ -609,6 +619,21 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 
 
 
+
+NamedModels InstrumentFunctionArpeggio::namedModels()
+{
+	return {{QStringLiteral("enabled"), &m_arpEnabledModel},
+		{QStringLiteral("type"), &m_arpModel},
+		{QStringLiteral("range"), &m_arpRangeModel},
+		{QStringLiteral("repeats"), &m_arpRepeatsModel},
+		{QStringLiteral("cycle"), &m_arpCycleModel},
+		{QStringLiteral("skip"), &m_arpSkipModel},
+		{QStringLiteral("miss"), &m_arpMissModel},
+		{QStringLiteral("time"), &m_arpTimeModel},
+		{QStringLiteral("gate"), &m_arpGateModel},
+		{QStringLiteral("direction"), &m_arpDirectionModel},
+		{QStringLiteral("mode"), &m_arpModeModel}};
+}
 
 void InstrumentFunctionArpeggio::saveSettings( QDomDocument & _doc, QDomElement & _this )
 {

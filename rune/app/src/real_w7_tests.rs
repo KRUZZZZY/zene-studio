@@ -301,7 +301,7 @@ fn real_engine_take_lanes_and_comping_w7() {
     // sends the same span); comp the rest of the takes' length, then it renders one clip.
     r.click("takes-consolidate");
     r.check("consolidate across the takes' edges: refused", 0, None);
-    assert!(r.rt.state.status.contains("crosses the region's edge"), "{}", r.rt.state.status);
+    assert!(r.rt.state.status.contains("crosses the edge of"), "{}", r.rt.state.status);
     r.w7(WCmd::Comp { lane: 1, begin: 192, end: 384 });
     r.check("comp lane 1 over bar 2", 1, Some(comp(&t)));
     r.click("takes-consolidate");

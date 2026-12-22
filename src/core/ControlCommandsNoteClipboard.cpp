@@ -1,5 +1,5 @@
 /*
- * ControlCommandsNoteClipboard.cpp - note.remove_many, note.slice and the note clipboard
+ * ControlCommandsNoteClipboard.cpp - note.remove_many, note.slice, note.glue and the note clipboard
  *                                    (note.copy, note.cut, note.paste, note.duplicate)
  *
  * Copyright (c) 2026 Zene Studio contributors
@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include <QJsonArray>
@@ -113,15 +114,19 @@ ControlResult removeMany(const QJsonObject& args)
 		{QStringLiteral("note_count"), static_cast<int>(clip->notes().size())}}));
 }
 
-//! The notes to slice: 'notes' when given, else every note of the clip - only those @a at falls strictly inside.
+//! 'notes' when given, else every note of the clip.
+bool namedNotes(MidiClip* clip, const QJsonObject& args, std::vector<Note*>* out, ControlResult* error)
+{
+	if (args.contains(QStringLiteral("notes"))) { return resolveIds(clip, args.value(QStringLiteral("notes")).toArray(), out, error); }
+	out->assign(clip->notes().begin(), clip->notes().end());
+	return true;
+}
+
+//! The notes to slice: those namedNotes() gives that @a at falls strictly inside.
 bool sliceTargets(MidiClip* clip, const QJsonObject& args, tick_t at, std::vector<Note*>* out, ControlResult* error)
 {
 	std::vector<Note*> named;
-	if (args.contains(QStringLiteral("notes")))
-	{
-		if (!resolveIds(clip, args.value(QStringLiteral("notes")).toArray(), &named, error)) { return false; }
-	}
-	else { named.assign(clip->notes().begin(), clip->notes().end()); }
+	if (!namedNotes(clip, args, &named, error)) { return false; }
 	for (Note* note : named)
 	{
 		if (note->pos().getTicks() < at && note->endPos().getTicks() > at) { out->push_back(note); }
@@ -155,10 +160,72 @@ ControlResult sliceNotes(const QJsonObject& args)
 		half.setPos(TimePos(at));
 		half.setLength(TimePos(note->endPos().getTicks() - at));
 		note->setLength(TimePos(at - note->pos().getTicks()));
+		// The pitch curve is cut with the note (new-p15-21): a curve point is a tick from its own note's
+		// start, so each half plays the part of it that falls inside it.
+		note->splitDetuning(at - note->pos().getTicks(), half);
 		made.append(noteIdOf(clip->addNote(half, false)));
 	}
 	return ControlResult::success(finish(ref, clip, QStringLiteral("note.slice"),
 		{{QStringLiteral("sliced"), static_cast<int>(targets.size())}, {QStringLiteral("notes"), made}}));
+}
+
+//! What a glue does: each kept note with its new end, and the notes it swallows.
+struct GluePlan
+{
+	std::vector<std::pair<Note*, tick_t>> kept;
+	std::vector<Note*> swallowed;
+};
+
+//! The note editor's Glue: on one key, a note that starts inside the note before it, or where that one ends, joins it.
+GluePlan gluePlan(std::vector<Note*> notes)
+{
+	std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b) {
+		return a->key() != b->key() ? a->key() < b->key() : a->pos() < b->pos();
+	});
+	GluePlan plan;
+	Note* first = nullptr;  // the note the run in progress goes into, and the run's end so far
+	tick_t end = 0;
+	bool open = false;            // plan.kept already ends with `first`
+	for (Note* note : notes)
+	{
+		const tick_t noteEnd = std::max(note->pos().getTicks(), note->endPos().getTicks());
+		if (first == nullptr || note->key() != first->key() || note->pos().getTicks() > end)
+		{
+			first = note;
+			end = noteEnd;
+			open = false;
+			continue;
+		}
+		end = std::max(end, noteEnd);
+		if (open) { plan.kept.back().second = end; }
+		else { plan.kept.emplace_back(first, end); open = true; }
+		plan.swallowed.push_back(note);
+	}
+	return plan;
+}
+
+ControlResult glueNotes(const QJsonObject& args)
+{
+	ClipRef ref;
+	ControlResult error;
+	MidiClip* clip = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+	if (clip == nullptr) { return error; }
+	std::vector<Note*> named;
+	if (!namedNotes(clip, args, &named, &error)) { return error; }
+	const GluePlan plan = gluePlan(named);
+	QJsonArray kept;
+	for (const auto& [note, end] : plan.kept) { kept.append(noteIdOf(note)); }
+	const QJsonObject result{{QStringLiteral("notes"), kept}, {QStringLiteral("removed"), idsOf(plan.swallowed)}};
+	if (plan.kept.empty())  // no two notes meet: nothing changes, so no undo step (note.slice's rule)
+	{
+		QJsonObject unchanged = result;
+		unchanged.insert(QStringLiteral("clip"), clipId(ref.id));
+		return ControlResult::success(unchanged);
+	}
+	clip->addJournalCheckPoint();
+	for (const auto& [note, end] : plan.kept) { note->setLength(TimePos(end - note->pos().getTicks())); }
+	removeAll(clip, plan.swallowed);
+	return ControlResult::success(finish(ref, clip, QStringLiteral("note.glue"), result));
 }
 
 //! The notes 'scope' names (selection or clip), or a not_found refusal when there are none.
@@ -225,18 +292,43 @@ ControlResult cutNotes(const QJsonObject& args)
 		{QStringLiteral("removed"), ids}}));
 }
 
+//! The indices of @a added in @a clip's note list, in list order (for control::selectNotes).
+QVector<int> indicesOfAdded(MidiClip* clip, const std::vector<Note*>& added)
+{
+	QVector<int> indices;
+	for (int index = 0; index < static_cast<int>(clip->notes().size()); ++index)
+	{
+		if (std::find(added.begin(), added.end(), clip->notes()[static_cast<std::size_t>(index)]) != added.end())
+		{
+			indices.append(index);
+		}
+	}
+	return indices;
+}
+
 //! Add @a copies to @a clip moved by @a offset ticks, selected, the clip's other notes deselected; the new ids.
 QJsonArray addSelected(MidiClip* clip, const std::vector<Note>& copies, std::int64_t offset)
 {
 	for (Note* note : clip->notes()) { note->setSelected(false); }
 	QJsonArray ids;
+	std::vector<Note*> added;
 	for (Note copy : copies)
 	{
 		const std::int64_t position = static_cast<std::int64_t>(copy.pos().getTicks()) + offset;
 		copy.setPos(TimePos(static_cast<tick_t>(position)));
 		copy.setSelected(true);
-		ids.append(noteIdOf(clip->addNote(copy, false)));
+		Note* note = clip->addNote(copy, false);
+		added.push_back(note);
+		ids.append(noteIdOf(note));
 	}
+	// The flags above are only half of the selection: note.select and note.step_input
+	// write the notes' flags AND the selection store (control::selectNotes), because
+	// roll.get_state and the store-based selection scopes (control::scopeNotes) read
+	// the store. Without this call a paste or duplicate left the store naming the OLD
+	// selection while the flags named the new notes (Luna cluster new-p14-34). The
+	// store keeps note ids, so the re-sort finish() runs next cannot move it onto
+	// another note.
+	selectNotes(clipIdOf(clip), *clip, indicesOfAdded(clip, added));
 	return ids;
 }
 
@@ -333,6 +425,11 @@ void registerNoteClipboardCommands(ControlRegistry& registry)
 		"the slice tool's line. A line that crosses no note changes nothing (no undo step).") + step,
 		objectSchema({{QStringLiteral("clip"), clip}, {QStringLiteral("at"), integerProperty(1, MaxSongLength)},
 		{QStringLiteral("notes"), arrayProperty()}}, {QStringLiteral("clip"), QStringLiteral("at")}), true, sliceNotes);
+	add(registry, "glue", QStringLiteral("Join notes that meet: on each key, a note of 'notes' (ids; default every note of the "
+		"clip) that starts inside the one before it, or where that one ends, becomes part of it. The first note of a run keeps "
+		"its id and everything else it carries and grows to the run's end; the others are deleted ('removed'). 'notes' in the "
+		"reply are the notes that grew. Where no notes meet nothing changes (no undo step).") + step,
+		objectSchema({{QStringLiteral("clip"), clip}, {QStringLiteral("notes"), arrayProperty()}}, {QStringLiteral("clip")}), true, glueNotes);
 	add(registry, "copy", QStringLiteral("Copy the notes in 'scope' (selection, or the whole clip) to the note clipboard, "
 		"replacing what it held. The clipboard is this instance's, not the project's: nothing is written and there is no "
 		"undo step."), objectSchema({{QStringLiteral("clip"), clip}, {QStringLiteral("scope"), scope}},

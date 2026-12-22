@@ -26,6 +26,7 @@
 
 #include "ControlReversibility.h"
 
+#include <atomic>
 #include <utility>
 
 #include "Engine.h"
@@ -36,6 +37,20 @@ namespace lmms
 {
 namespace control
 {
+
+namespace
+{
+
+//! TEST SEAM state (setStructuralRefusalForTest): -1 disarmed; otherwise how many structural steps may still
+//! record before the next one is refused. Checked in addStructuralUndoStep, fired once, then disarmed.
+std::atomic<int> g_structuralStepsToAllowForTest{-1};
+
+} // namespace
+
+void setStructuralRefusalForTest(int allowSuccessfulSteps)
+{
+	g_structuralStepsToAllowForTest.store(allowSuccessfulSteps, std::memory_order_relaxed);
+}
 
 QString reversibilityClassName(ReversibilityClass cls)
 {
@@ -151,6 +166,11 @@ void addUndoStep(std::function<void()> undo, std::function<void()> redo)
 	journal->addJournalAction(std::move(undo), std::move(redo));
 }
 
+void markLastUndoStepSessionOnly()
+{
+	if (ProjectJournal* journal = Engine::projectJournal()) { journal->markTopStepSessionOnly(); }
+}
+
 void addUndoStep(const QVector<JournallingObject*>& journallingObjects)
 {
 	ProjectJournal* journal = Engine::projectJournal();
@@ -170,6 +190,19 @@ void addUndoStep(const QVector<JournallingObject*>& journallingObjects)
 bool addStructuralUndoStep(std::function<void()> undo, std::function<void()> redo,
 	qint64 payloadBytes)
 {
+	// TEST SEAM (setStructuralRefusalForTest): a one-shot refusal of a structural step, so a test can drive the
+	// journalling-on refusal path (the step recorded, the NEXT structural step refused) that un-journalling
+	// cannot reach — that refuses every step from the first. Checked before the journal, and disarmed by firing.
+	const int allow = g_structuralStepsToAllowForTest.load(std::memory_order_relaxed);
+	if (allow >= 0)
+	{
+		if (allow == 0)
+		{
+			g_structuralStepsToAllowForTest.store(-1, std::memory_order_relaxed);
+			return false;
+		}
+		g_structuralStepsToAllowForTest.store(allow - 1, std::memory_order_relaxed);
+	}
 	ProjectJournal* journal = Engine::projectJournal();
 	if (journal == nullptr || !undo || !journal->isJournalling()) { return false; }
 	journal->addJournalStructure(std::move(undo), std::move(redo), payloadBytes);

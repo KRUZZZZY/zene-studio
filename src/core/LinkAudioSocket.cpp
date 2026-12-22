@@ -122,10 +122,19 @@ bool failWith(std::string* error, const std::string& what)
 	return false;
 }
 
+//! configure() refuses a receive-from-anyone LAN endpoint; the socket layer checks again, so it is never opened.
+bool refusedAsReceiveFromAnyHost(const AudioStreamConfig& cfg, std::string* error)
+{
+	if (!receivesFromAnyHostOnTheNetwork(cfg)) { return false; }
+	if (error != nullptr) { *error = "receiving on " + cfg.bindAddress + " needs a peer address other than 0.0.0.0"; }
+	return true;
+}
+
 } // namespace
 
 bool LinkAudioStream::openSocket(const AudioStreamConfig& cfg, std::string* error)
 {
+	if (refusedAsReceiveFromAnyHost(cfg, error)) { return false; }
 	if (!networkReady(error)) { return false; }
 	std::uint32_t bindAddress = 0;
 	parseIpv4(cfg.bindAddress, bindAddress);   // configure() validated both literals
@@ -257,6 +266,9 @@ void LinkAudioStream::stopLocked()
 	if (s_active.load(std::memory_order_relaxed) == this) { s_active.store(nullptr, std::memory_order_release); }
 	m_sendOn.store(false, std::memory_order_relaxed);
 	m_receiveOn.store(false, std::memory_order_relaxed);
+	// Bump the epoch first: a period tap() already started may still publish its primed
+	// verdict when it finishes, but it carries the old epoch, so report() masks it.
+	storePrimedReport(m_epoch.fetch_add(1, std::memory_order_release) + 1, false);
 	m_stop.store(true, std::memory_order_release);
 	if (m_thread.joinable()) { m_thread.join(); }
 	if (m_socket != NoStoredSocket)

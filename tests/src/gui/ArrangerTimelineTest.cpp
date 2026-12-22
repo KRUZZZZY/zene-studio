@@ -45,14 +45,19 @@
 #include <vector>
 
 #include <QAbstractSlider>
+#include <QAccessible>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QFontMetrics>
 #include <QMenu>
 #include <QRegularExpression>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QImage>
 #include <QPainter>
+#include <QPixmap>
 #include <QScrollBar>
+#include <QStyleHints>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -102,6 +107,7 @@
 #include "TimeLineWidget.h"
 #include "Track.h"
 #include "TrackView.h"
+#include "TransportReadouts.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -146,6 +152,97 @@ ClipView* viewOf(const Clip* clip)
 	return nullptr;
 }
 
+//! gui-1201: a plain left drag on the ruler from @a from to @a to, as one press, one move and one release.
+void dragOnRuler(QWidget* ruler, const QPoint& from, const QPoint& to)
+{
+	QTest::mousePress(ruler, Qt::LeftButton, Qt::NoModifier, from);
+	QMouseEvent move(QEvent::MouseMove, QPointF(to), QPointF(ruler->mapToGlobal(to)), Qt::NoButton,
+		Qt::LeftButton, Qt::NoModifier);
+	QCoreApplication::sendEvent(ruler, &move);
+	QTest::mouseRelease(ruler, Qt::LeftButton, Qt::NoModifier, to);
+}
+
+//! gui-1201: a case that moves the loop brace puts the one-bar default back on the way out, whatever it
+//! asserted: the suite shares one Song and init() leaves the timeline's loop points alone.
+struct OneBarLoopAtExit
+{
+	Timeline& timeline;
+	~OneBarLoopAtExit()
+	{
+		timeline.setLoopPoints(TimePos(0), TimePos(TimePos::ticksPerBar()));
+		timeline.setLoopEnabled(false);
+	}
+};
+
+//! Counts the paint events one widget receives: a lane that shows a new tempo had to be repainted to show it.
+class PaintCounter final : public QObject
+{
+public:
+	explicit PaintCounter(QObject* parent = nullptr) : QObject(parent) {}
+
+	void reset() { m_count = 0; }
+	int count() const { return m_count; }
+
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() == QEvent::Paint) { ++m_count; }
+		return QObject::eventFilter(watched, event);
+	}
+
+private:
+	int m_count = 0;
+};
+
+/*! Delivers the repaint requests queued for @a widget and its window, and nothing else: no timer fires and no
+ *  other event-loop turn runs, so @a widget paints here only when it was itself asked to repaint. The chord
+ *  lane's poll is what else can ask (ArrangerRulerLanes::followChordTrack): delivering what it queued before a
+ *  measurement keeps it out of it. */
+void deliverQueuedRepaints(QWidget* widget)
+{
+	QCoreApplication::sendPostedEvents(widget, QEvent::UpdateRequest);
+	QCoreApplication::sendPostedEvents(widget->window(), QEvent::UpdateRequest);
+}
+
+/*! Cluster new-p17-214's proof picture, only when GUI_P17_214_PROOF_PNG names a file: the lanes as this widget paints
+ *  them, and beneath them the strings QAccessible hands a screen reader for that same live widget - its name and its
+ *  description, which is the behaviour the cluster is about. A screenshot cannot otherwise show text nobody paints. */
+void saveRulerLanesProofPicture(ArrangerRulerLanes* lanes)
+{
+	const QString path = qEnvironmentVariable("GUI_P17_214_PROOF_PNG");
+	if (path.isEmpty()) { return; }
+	QAccessibleInterface* face = QAccessible::queryAccessibleInterface(lanes);
+	if (face == nullptr) { return; }
+	const QString description = face->text(QAccessible::Description);
+	const QPixmap painted = lanes->grab();
+	QFont heading(QStringLiteral("Sans Serif"));
+	heading.setPointSize(10);
+	heading.setBold(true);
+	QFont body(heading);
+	body.setBold(false);
+	const QFontMetrics headingMetrics(heading);
+	const QFontMetrics bodyMetrics(body);
+	const int margin = 12;
+	const int width = painted.width() < 900 ? 900 : painted.width();
+	const QRect descriptionRect = bodyMetrics.boundingRect(QRect(margin, 0, width - 2 * margin, 4000), Qt::TextWordWrap, description);
+	const int line = bodyMetrics.height();
+	QPixmap picture(width, painted.height() + 3 * margin + headingMetrics.height() + descriptionRect.height() + 2 * line);
+	picture.fill(Qt::white);
+	QPainter p(&picture);
+	p.drawPixmap(0, 0, painted);
+	int y = painted.height() + margin;
+	p.setFont(heading);
+	p.setPen(Qt::black);
+	p.drawText(QRect(margin, y, width - 2 * margin, headingMetrics.height()), Qt::AlignLeft,
+		QStringLiteral("QAccessible for the ruler lanes above, read live from this widget (what a screen reader is handed):"));
+	y += headingMetrics.height();
+	p.setFont(body);
+	p.drawText(QRect(margin, y, width - 2 * margin, descriptionRect.height()), Qt::TextWordWrap, description);
+	y += descriptionRect.height();
+	p.drawText(QRect(margin, y, width - 2 * margin, line), Qt::AlignLeft,
+		QStringLiteral("Name: %1").arg(face->text(QAccessible::Name)));
+	QVERIFY2(picture.save(path, "PNG"), qPrintable(path));
+}
+
 } // namespace
 
 class TestTrackLabel final : public TrackLabelButton
@@ -186,6 +283,10 @@ private slots:
 
 	void theRulerHasALaneEachUnderTheBarRuler();
 
+	//! gui-1129: the tempo lane draws the song's tempo when it is painted, so a tempo change has to repaint it -
+	//! the lane kept the old tempo until an unrelated interaction repainted the arranger.
+	void aTempoChangeRepaintsTheTempoLane();
+
 	//! The numbered bar ruler, not the lanes, is what a click seeks on, so it has to be a band of its own with
 	//! a usable height: listed once in the song editor's layout, and clicked near bar 3 it puts the play position
 	//! there, and a drag along it follows the pointer.
@@ -196,9 +297,29 @@ private slots:
 	//! Checked with no test-side resize (the punch-band test below resizes the ruler itself to get a height).
 	void theRulerHasAUsableLayoutHeight();
 
+	//! gui-1201: the loop brace takes a plain drag on either edge (owner 2026-10-29), but at the minimum zoom a
+	//! one-bar brace is 4 px wide: its two 6 px handles covered each other and the ruler's first bars, so a press
+	//! there edited the loop instead of seeking and playback started from the old position. A press on a brace too
+	//! narrow for its handles to stand apart is a seek, and the arrangement playhead and the transport both move.
+	void aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace();
+
+	//! The other side of gui-1201: a brace with room for its two handles still takes that plain drag, disabled or
+	//! not, so the fix is only about a brace too narrow to aim an edge at.
+	void aLoopBraceWideEnoughKeepsItsPlainDrag();
+
+	//! gui-1201, the round-1 review: a brace NARROWER than its two handles keeps that plain edge drag too - a
+	//! drag still moves the loop, and it does so with the loop enabled as well - while a click there (a press
+	//! with no drag) seeks. Both edges are driven, because at that width the begin's handle reaches over the end.
+	void aNarrowLoopBraceStillMovesUnderAPlainDrag();
+
 	//! 0.5.0 E23: the chord track has a lane under Tempo - it takes room only while the chord track holds a
 	//! chord, follows a chord set and an undo without a signal, and a click on a chord seeks there.
 	void theChordTrackIsDrawnInItsLane();
+
+	//! Cluster new-p17-214: the lanes' accessible description named sections, markers and tempo only, so a
+	//! screen reader user with the chord lane on screen was told nothing about the lane or its click. It names
+	//! the chords and what a click on one does, and a click really moves the play position there.
+	void theChordLaneIsInTheAccessibleDescription();
 
 	//! Hiding every lane keeps the ruler on screen as a strip: its context menu is the only in-UI way to show a lane
 	//! again, and a hidden ruler takes no right-click.
@@ -219,6 +340,11 @@ private slots:
 
 	void aZeroLengthMidiClipWithNotesPreviewsWithoutDividingByItsLength();
 
+	//! new-p10-312: in a pattern millions of bars long, the note position plus
+	//! the wrapped pattern offset passed INT_MAX; the old int sum wrapped
+	//! negative and the note was drawn off-screen instead of at its place.
+	void aHugePatternNotePositionStillPreviewsItsNote();
+
 	void theDragPreviewShowsWhatTheDropWillDo();
 
 	void theDragPreviewDoesNotWrapAnEndNearTheTickLimit();
@@ -227,6 +353,11 @@ private slots:
 
 	//! Hidden rows keep QWidget height, but must not claim hit-test space in the arranger.
 	void hiddenTrackRowsDoNotClaimHitTestSpace();
+
+	//! new-p9-9: the clip context menu runs a nested event loop (exec); deleting its view
+	//! from inside that loop (a project load) must end the menu instead of deleting the
+	//! stack menu out from under exec().
+	void aClipContextMenuSurvivesItsViewBeingDeleted();
 
 	//! One Delete gesture over a selection is one undo step, even though each clip removal journals its track.
 	void deletingAClipSelectionCreatesOneUndoStep();
@@ -278,6 +409,10 @@ private slots:
 
 	void theLandmarksAreFoundAndNamed();
 
+	//! Cluster new-p9-560: a marker within a bar of the tick limit and no later marker spans up to the largest
+	//! representable tick, not to a wrapped end before its start - which made the navigator's zoom a silent no-op.
+	void aMarkerNearTheTickLimitKeepsARepresentableSpan();
+
 	//! Wave 3: the navigator keeps a readable size from the design tokens, rings its keyboard focus, and is a
 	//! slider - the arranger's start - that follows the arranger and that a screen reader can set.
 	void theNavigatorIsAReadableSliderOverTheSong();
@@ -317,6 +452,16 @@ private slots:
 
 	void oversizedScrollPositionsReachTheEndOfTheArranger();
 
+	/*! Cluster new-p15-247: the tick a ruler lane hit names is the arranger's own start plus the pointer's pixel
+	 *  offset. Scrolled to the last bar the tick range holds, that sum passes tick_t's limit - summed in tick_t it
+	 *  wrapped negative, so the hit test named no tick and a click on the chord in that very bar did nothing. */
+	void aRulerLaneClickAtTheTickLimitNamesTheChordThere();
+
+	/*! Cluster new-p9-31-port: a zoom span that starts at the maximum tick. The span's end is
+	 *  forced past its start with begin + 1, which wraps negative at INT_MAX, so the fit went to
+	 *  the song's start instead of staying at the span. */
+	void aZoomSpanAtTheMaximumTickDoesNotWrap();
+
 	/*! ED-150: the transient overlay of a sample clip shows the transients of the audio the clip
 	 *  PLAYS. A reversed clip sounds the MIRROR of its window (Sample::render reverses the whole
 	 *  buffer), so the overlay's analysed range moves with the direction - and the overlay's cache
@@ -328,6 +473,18 @@ private slots:
 	 *  source, so before the reversal the overlay shows the two bursts of that half and after it
 	 *  the two bursts of the other half, heard backwards. */
 	void aReversedTrimmedClipDrawsTheTransientsOfTheAudioItPlays();
+
+	//! Cluster 1652: "Reverse sample" must be ONE undo step. The action toggles the clip's
+	//! reversed flag and moves its start offset (length - offset - sampleLength); both are
+	//! serialised on the clip element, so one pre-change clip checkpoint restores both.
+	void reversingASampleIsOneUndoStep();
+
+	//! Cluster 1652 round 2 helpers: drive the real "Reverse sample" menu entry on @a view.
+	bool triggerReverseSampleMenu(SampleClipView* view);
+	//! Grab @a view into @a path's PNG (the proof stages); false on failure.
+	bool saveClipGrab(SampleClipView* view, const QString& path);
+	//! Compose the three proof stages side by side into @a path.
+	bool composeReverseSequence(const QString& dir, const QString& path);
 
 private:
 	//! Q050-219: the song the section-move cases share - a section over bars 4..8, material inside it on one track,
@@ -363,6 +520,41 @@ private:
 	SongEditor* m_editor = nullptr;
 	Track* m_track = nullptr;
 };
+
+void ArrangerTimelineTest::aClipContextMenuSurvivesItsViewBeingDeleted()
+{
+	Clip* clip = clipAt(m_track, 0, Bar);
+	QCoreApplication::processEvents();
+	ClipView* view = viewOf(clip);
+	QVERIFY(view != nullptr);
+	QPointer<ClipView> guard(view);
+	bool menuFound = false;
+	bool menuParentedToView = true;
+	QTimer::singleShot(0, view, [view, &menuFound, &menuParentedToView] {
+		QMenu* menu = nullptr;
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<QMenu*>(widget);
+			if (candidate != nullptr && candidate->isVisible()) { menu = candidate; break; }
+		}
+		if (menu == nullptr) { return; }
+		menuFound = true;
+		menuParentedToView = (menu->parentWidget() == view);
+		if (qEnvironmentVariableIsSet("NEW_P9_9_PROOF_PNG"))
+		{
+			menu->grab().save(qEnvironmentVariable("NEW_P9_9_PROOF_PNG"));
+		}
+		view->getTrackView()->getTrackContentWidget()->removeClipView(view);
+		delete view;
+	});
+	const QPoint at = view->rect().center();
+	QContextMenuEvent event(QContextMenuEvent::Mouse, at, view->mapToGlobal(at));
+	QCoreApplication::sendEvent(view, &event);
+	QVERIFY2(menuFound, "the clip context menu never opened");
+	QVERIFY2(!menuParentedToView, "the open menu was a child of the view, so deleting the view deletes the menu");
+	QVERIFY2(guard.isNull(), "the view was not deleted while its menu was open");
+	QVERIFY(viewOf(clip) == nullptr);
+}
 
 #include "ArrangerTimelineTestParts1.h"
 #include "ArrangerTimelineTestParts2.h"

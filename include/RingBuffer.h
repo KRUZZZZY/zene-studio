@@ -27,6 +27,7 @@
 #define LMMS_RING_BUFFER_H
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <QObject>
@@ -80,6 +81,9 @@ public:
 	void changeSize( float size );
 
 /** \brief Sets whether the ringbuffer size is adjusted for samplerate when samplerate changes
+ *	Enabling it rescales the buffer to the current samplerate when the rate changed while it was
+ *	disabled, so the buffer keeps its size in milliseconds and later changes scale from the
+ *	current rate. The buffered frames are dropped, as they are on any samplerate change.
  *	\param b True if samplerate should affect buffer size
  */
 	void setSamplerateAware( bool b );
@@ -236,7 +240,7 @@ private:
 	sample_rate_t m_samplerate;
 	size_t m_size;
 	SampleFrame* m_buffer;
-	volatile unsigned int m_position;
+	volatile std::size_t m_position; // invariant: m_position < m_size
 
 };
 

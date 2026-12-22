@@ -254,7 +254,9 @@ LuaMixer& mixerView();
 int viewPoolSize();
 
 //! Apply one queued command on the apply side. Returns true when \a type was
-//! a DAW-control op, i.e. when the caller must not look at it again.
+//! a DAW-control op, or when the command was dropped because the object it
+//! names has been deleted (ScriptCommand::lifetime), i.e. when the caller
+//! must not look at it again.
 bool applyQueuedCommand(const ScriptCommand& command);
 
 } // namespace ScriptDawBindings

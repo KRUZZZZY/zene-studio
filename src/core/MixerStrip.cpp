@@ -158,7 +158,8 @@ std::array<float, 2> sendLevel(MixerRoute& route)
 {
 	const MixerChannel* from = route.sender();
 	if (!route.enabled() || from->m_muted.load(std::memory_order_relaxed)) { return {0.f, 0.f}; }
-	if (!route.preFader() && !route.feedback() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
+	// A feedback send carries the baked signal too (postinserts::writeFeedback).
+	if (!route.preFader() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
 	{
 		const float amount = route.amount()->value();
 		return {from->m_liveBakedPeakLeft.get() * amount, from->m_liveBakedPeakRight.get() * amount};
@@ -345,6 +346,17 @@ void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume
 
 void silenceMeters(MixerChannel& channel)
 {
+	// The post-fader peak the GUI consumes each tick (MixerView::updateFaders) and its speech
+	// twin: an unmuted silent period republishes 0 every period (updateChannelMeters), so the
+	// GUI's -1 (consumed) decay path can fall. A muted worker never republishes, so silence
+	// here must - otherwise the bars freeze at the last unmuted level (gui-1211). The held
+	// pre-fader peak and the clip latch stay: detectors, cleared by mixer.clear_clips.
+	channel.m_peakLeft = 0.f;
+	channel.m_peakRight = 0.f;
+	channel.m_speechPeakLeft.set(0.f);
+	channel.m_speechPeakRight.set(0.f);
+	channel.m_preMeterLeft.set(0.f);
+	channel.m_preMeterRight.set(0.f);
 	channel.m_rmsLeft.set(0.f);
 	channel.m_rmsRight.set(0.f);
 	channel.m_livePeakLeft.set(0.f);
@@ -438,6 +450,8 @@ void reset(MixerChannel& c)
 	c.m_soloSafeModel.setValue(false);
 	stripmeters::setMode(c, 0);  // Q050-108
 	c.setOffsetFrames(0);  // Q050-339
+	c.m_eqState.fill(0.f);  // the EQ biquad memories go with the settings, so a reused channel starts clean
+	c.m_note.clear();  // the channel note (saved/loaded with the strip): a reset channel starts with none
 }
 
 bool additiveSolo()
@@ -462,12 +476,17 @@ void Mixer::applyAdditiveSolo()
 	// when the last solo goes.
 	std::vector<MixerChannel*> soloed;
 	// Luna cluster 1523: a channel solo now owns the mute state.
+	// cluster new-p15-130: a group solo owned it until now, so restore its
+	// saved mutes before activateSolo() overwrites them (toggledSolo()
+	// already ended the group solo on the way here; this covers the direct
+	// callers such as Mixer::deleteChannel).
+	const bool groupSoloActive = m_soloingGroup != nullptr;
 	m_soloingGroup = nullptr;
 	for (MixerChannel* channel : m_mixerChannels)
 	{
 		if (channel->m_soloModel.value()) { soloed.push_back(channel); }
 	}
-	if (m_lastSoloed != -1) { deactivateSolo(); }
+	if (m_lastSoloed != -1 || groupSoloActive) { deactivateSolo(); }
 	if (soloed.empty())
 	{
 		m_lastSoloed = -1;
@@ -475,6 +494,7 @@ void Mixer::applyAdditiveSolo()
 	}
 	activateSolo();
 	for (MixerChannel* channel : soloed) { channel->unmuteForSolo(); }
+	keepSidechainSourcesForSolo();
 	m_lastSoloed = soloed.front()->index();
 }
 

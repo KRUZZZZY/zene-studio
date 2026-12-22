@@ -106,6 +106,23 @@ QJsonObject activeSettingsJson()
 	return out;
 }
 
+/*! Whether \a requested - a store key, empty for the render path's own defaults -
+ *  already IS the selection in force: the same key AND the same settings.
+ *
+ *  The KEY is compared as well as the values, because two stored presets may name
+ *  identical settings and applying the other one still moves `applied_preset` (the
+ *  name the export dialog's picker shows). The values are the three scalars PLUS
+ *  the format and the channel mode, because those are what the dialog puts back on
+ *  an apply: a preset that only moved the channel mode is still an edit.
+ */
+bool sameSelection(const QString& activeName, const ControlExportPreset& active,
+	const QString& requested, const ControlExportPreset& preset)
+{
+	return activeName == requested && active.sampleRate == preset.sampleRate
+		&& active.bitDepth == preset.bitDepth && active.stereoMode == preset.stereoMode
+		&& active.format == preset.format && active.channels == preset.channels;
+}
+
 /*! The recorded inverse of a store write: a document this command created is
  *  REMOVED, one it replaced gets its previous bytes back; the redo half re-writes
  *  what this command wrote (the chain-preset store's rule).
@@ -232,11 +249,13 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		"bit_depth is one of 16, 24 or 32 and stereo_mode one of mono, stereo or jointstereo; "
 		"the optional format (wav, flac, ogg, mp3 - the formats this build renders) and channels "
 		"(stereo or surround) are stored with the preset and put back by the export dialog when "
-		"the preset is applied; a value nothing could honour is refused here rather than discovered by a failed render. An "
+		"the preset is applied; the optional bit_rate (kbit/s, for mp3 and ogg) and compression_level (FLAC, 0 fastest "
+		"to 8 smallest) are used by every render to a format that has them, and refused beside a format that does not; "
+		"a value nothing could honour is refused here rather than discovered by a failed render. An "
 		"existing preset of that name is refused unless \"overwrite\":true. Reversible through a "
 		"recorded action checkpoint that removes the document - or writes back the revision it "
 		"replaced.");
-	cmd.argsSchema = objectSchema({
+	QJsonObject properties{
 		{QStringLiteral("name"), stringProperty()},
 		{QStringLiteral("sample_rate"), integerProperty(44100, 192000)},
 		{QStringLiteral("bit_depth"), enumProperty({QStringLiteral("16"), QStringLiteral("24"),
@@ -246,8 +265,10 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		{QStringLiteral("format"), enumProperty(controlRenderableFormats())},
 		{QStringLiteral("channels"), enumProperty(surroundexport::channelModeNames())},
 		{QStringLiteral("overwrite"), booleanProperty()},
-	}, {QStringLiteral("name"), QStringLiteral("sample_rate"), QStringLiteral("bit_depth"),
-		QStringLiteral("stereo_mode")});
+	};
+	controlAddEncoderProperties(&properties);
+	cmd.argsSchema = objectSchema(properties, {QStringLiteral("name"), QStringLiteral("sample_rate"),
+		QStringLiteral("bit_depth"), QStringLiteral("stereo_mode")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("name"), stringProperty()},
 		{QStringLiteral("path"), stringProperty()},
@@ -258,6 +279,8 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
 		{QStringLiteral("replaced"), booleanProperty()},
 		{QStringLiteral("dir"), stringProperty()},
 	});
@@ -282,6 +305,8 @@ void registerExportPresetAdd(ControlRegistry& registry)
 
 		preset.format = args.value(QStringLiteral("format")).toString();
 		preset.channels = args.value(QStringLiteral("channels")).toString();
+		preset.options.bitRate = args.value(QStringLiteral("bit_rate")).toInt(preset.options.bitRate);
+		preset.options.compressionLevel = args.value(QStringLiteral("compression_level")).toInt(preset.options.compressionLevel);
 
 		const QString invalid = controlExportPresetValidate(preset);
 		if (!invalid.isEmpty())
@@ -310,16 +335,27 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		result.insert(QStringLiteral("replaced"), existed);
 		result.insert(QStringLiteral("dir"), controlExportPresetDir());
 		// The store is a file tree outside the project and no Song checkpoint
-		// carries it, so the inverse is the recorded action step itself: it
-		// removes the document this call created, or writes the revision it
-		// replaced back to the same path.
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(snapshot, QStringLiteral("export.preset_remove"),
-				QJsonObject{{QStringLiteral("name"), preset.name}},
-				true,
-				QStringLiteral("action checkpoint: the recorded step removes the document this "
-					"command created, or writes the revision it replaced "
-					"(before.previous_sha256) back to the preset's own path")));
+		// carries it, so the inverse is the recorded action step itself. On an
+		// overwrite the advertised inverse is that step (control.undo):
+		// export.preset_remove would only delete the new document, not restore
+		// the revision it replaced.
+		if (existed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(snapshot, QStringLiteral("control.undo"), QJsonObject(),
+					true,
+					QStringLiteral("action checkpoint: the recorded step writes the revision this "
+						"command replaced (before.previous_sha256) back to the preset's own path")));
+		}
+		else
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(snapshot, QStringLiteral("export.preset_remove"),
+					QJsonObject{{QStringLiteral("name"), preset.name}},
+					true,
+					QStringLiteral("action checkpoint: the recorded step removes the document this "
+						"command created")));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -353,6 +389,8 @@ void registerExportPresetApply(ControlRegistry& registry)
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
@@ -373,39 +411,54 @@ void registerExportPresetApply(ControlRegistry& registry)
 			ControlExportPresetSettings::setActive(preset);
 		}
 
+		// An apply of the selection ALREADY in force is not an edit: nothing the
+		// render path or the export dialog reads has moved. It records no undo
+		// step and describes no transaction, the rule the store already follows
+		// for chain.rename onto the current name (cluster new-p17-8). The step it
+		// used to record was a no-op on the stack: the caller's next control.undo
+		// spent itself restoring the selection it already had, so the REAL apply
+		// below it needed a second one.
+		const bool changed = !sameSelection(previous, before, requested, preset);
+
 		// The inverse is a recorded undo STEP, the mechanism export.set_dither
 		// uses beside this one for the same reason: the selection is a
 		// process-wide scalar the project's journal does not carry. It carries
 		// the previous settings BY VALUE, so a preset removed between the apply
 		// and the undo still comes back on control.undo.
-		ControlExportPreset previousSettings = before;
-		previousSettings.name = previous;
-		addUndoStep(
-			[previousSettings, previous]() {
-				if (previous.isEmpty()) { ControlExportPresetSettings::clear(); }
-				else { ControlExportPresetSettings::setActive(previousSettings); }
-			},
-			[preset, requested]() {
-				if (requested.isEmpty()) { ControlExportPresetSettings::clear(); }
-				else { ControlExportPresetSettings::setActive(preset); }
-			});
+		if (changed)
+		{
+			ControlExportPreset previousSettings = before;
+			previousSettings.name = previous;
+			addUndoStep(
+				[previousSettings, previous]() {
+					if (previous.isEmpty()) { ControlExportPresetSettings::clear(); }
+					else { ControlExportPresetSettings::setActive(previousSettings); }
+				},
+				[preset, requested]() {
+					if (requested.isEmpty()) { ControlExportPresetSettings::clear(); }
+					else { ControlExportPresetSettings::setActive(preset); }
+				});
+		}
 
 		QJsonObject result = activeSettingsJson();
 		result.insert(QStringLiteral("name"), requested);
 		result.insert(QStringLiteral("path"), requested.isEmpty() ? QString() : preset.path);
 		result.insert(QStringLiteral("previous_preset"), previous);
 		result.insert(QStringLiteral("previous"), controlExportPresetJson(before, false));
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(QJsonObject{{QStringLiteral("preset"), previous},
-					{QStringLiteral("settings"), controlExportPresetJson(before, false)}},
-				QStringLiteral("export.preset_apply"),
-				QJsonObject{{QStringLiteral("name"), previous},
-					{QStringLiteral("note"), QStringLiteral("an empty name is the render path's "
-						"own defaults, so the inverse of the FIRST apply is the revert call")}},
-				true,
-				QStringLiteral("action checkpoint: the recorded step restores the selection this "
-					"command replaced - the preset that was applied before it, or the defaults "
-					"when none was")));
+		if (changed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(QJsonObject{{QStringLiteral("preset"), previous},
+						{QStringLiteral("settings"), controlExportPresetJson(before, false)}},
+					QStringLiteral("export.preset_apply"),
+					QJsonObject{{QStringLiteral("name"), previous},
+						{QStringLiteral("note"), QStringLiteral("an empty name is the render path's "
+							"own defaults, so the inverse of the FIRST apply is the revert call")}},
+					true,
+					QStringLiteral("action checkpoint: the recorded step restores the selection this "
+						"command replaced - the preset that was applied before it, or the defaults "
+						"when none was")));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -438,6 +491,8 @@ void registerExportPresetRemove(ControlRegistry& registry)
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {

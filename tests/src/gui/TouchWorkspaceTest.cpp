@@ -21,11 +21,11 @@
  * Boston, MA 02110-1301 USA.
  *
  */
-/*! Q050-235 (touch workspace, stage 1/3): the workspace is an appearance field read once at start,
- *  and in it the launcher's cells, scene buttons and stop buttons - Stop All included - have real hit
+/*! Q050-235 (touch workspace, stage 1/3): the workspace is an appearance field that applies at once
+ *  (a restart reads it too), and in it the launcher's cells, scene buttons and stop buttons - Stop All included - have real hit
  *  rectangles of at least 44 x 44 Qt logical pixels at 100% zoom, not just larger artwork. A press near
  *  a cell's corner still launches it, which is what makes the rectangle the target; the touch workspace
- *  does NOT turn accessible mode on, and choosing another workspace still applies from the next start.
+ *  does NOT turn accessible mode on, and choosing another workspace re-sizes the open launcher at once.
  *  The process starts with ui/workspace="touch" in its config, exactly as a restart after the choice.
  */
 
@@ -34,10 +34,13 @@
 #include <QAction>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLayout>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <algorithm>
 #include <utility>
+#include <vector>
 
 #include "Appearance.h"
 #include "ConfigManager.h"
@@ -65,6 +68,53 @@ bool reachesTouchMinimum(const QWidget* button)
 {
 	return button != nullptr && button->width() >= appearance::touchTargetSide
 		&& button->height() >= appearance::touchTargetSide;
+}
+
+//! Every launcher button - cells, scene buttons, stop buttons, Stop All and Undo Replace - as laid out now.
+std::vector<const QWidget*> launcherButtons(SessionGridView& view)
+{
+	// A minimum size changed: lay the grid out now. The grid host's own layout is re-laid out by a posted LayoutRequest,
+	// so deliver exactly those (no waiting, no timer) rather than leave them for the next event-loop turn.
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+	view.layout()->activate();
+	std::vector<const QWidget*> out{view.stopAllButton(), view.undoReplaceButton()};
+	for (int track = 0; track < 2; ++track)
+	{
+		out.push_back(view.stopButton(track));
+		out.push_back(view.sceneButton(track));
+		for (int scene = 0; scene < 2; ++scene) { out.push_back(view.cellButton(track, scene)); }
+	}
+	return out;
+}
+
+bool launcherIsTouch(SessionGridView& view)
+{
+	const auto buttons = launcherButtons(view);
+	return std::all_of(buttons.begin(), buttons.end(), [](const QWidget* button) {
+		return button != nullptr && button->minimumHeight() >= appearance::touchTargetSide
+			&& (button->isHidden() || reachesTouchMinimum(button));
+	});
+}
+
+bool launcherIsStandard(SessionGridView& view)
+{
+	const auto buttons = launcherButtons(view);
+	return std::all_of(buttons.begin(), buttons.end(), [](const QWidget* button) {
+		return button != nullptr && button->minimumHeight() < appearance::touchTargetSide
+			&& (button->isHidden() || button->height() < appearance::touchTargetSide);
+	});
+}
+
+//! The texts of the entries of @a menu that carry the tick - the one choice in force, when the
+//! submenu marks it.
+QStringList tickedTexts(QMenu* menu)
+{
+	QStringList out;
+	for (QAction* action : menu->actions())
+	{
+		if (action->isChecked()) { out.append(action->text().remove(QLatin1Char('&'))); }
+	}
+	return out;
 }
 
 //! The scene engine column @a track is playing, or -1 when it is idle (session.get_state's own reading).
@@ -186,32 +236,93 @@ private slots:
 		QCOMPARE(playingScene(1), 0);
 	}
 
+	//! The finding: choosing the workspace in Customise > Theme > Workspace re-sizes the launcher that is already
+	//! on screen - to Standard and back to Touch - without a restart, and one undo does the same.
+	void theRunningLauncherFollowsTheMenuChoice()
+	{
+		SessionGridView view;
+		view.resize(1024, 768);
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.refresh();
+		QVERIFY2(launcherIsTouch(view), "the process starts in the touch workspace");
+
+		QMenu menu;
+		populateCustomiseExtras(&menu);
+		QAction* standard = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"), QStringLiteral("Standard")});
+		QAction* touch = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"), QStringLiteral("Touch")});
+		QVERIFY(standard != nullptr && touch != nullptr);
+
+		standard->trigger();
+		QVERIFY2(launcherIsStandard(view), "choosing Standard shrinks the launcher that is already open");
+		QVERIFY(!tokens::touchWorkspace());
+		touch->trigger();
+		QVERIFY2(launcherIsTouch(view), "choosing Touch again enlarges it again");
+		QVERIFY(tokens::touchWorkspace());
+
+		standard->trigger();
+		QVERIFY(launcherIsStandard(view));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // back to touch: undo re-sizes it too
+		QVERIFY(launcherIsTouch(view));
+	}
+
 	//! The GUI entry point: Customise > Theme > Workspace lists the choices and runs the same command;
-	//! one undo puts the prior choice back, and the change is reported for the next start.
+	//! one undo puts the prior choice back, and the change applies to the running interface at once.
 	void theMenuChoosesTheWorkspaceThroughTheCommand()
 	{
 		QMenu menu;
 		populateCustomiseExtras(&menu);
 		QAction* standard = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"),
-			QStringLiteral("standard")});
-		QAction* touch = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"), QStringLiteral("touch")});
+			QStringLiteral("Standard")});
+		QAction* touch = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"), QStringLiteral("Touch")});
 		QVERIFY2(standard != nullptr && touch != nullptr, "Customise > Theme > Workspace should offer both choices");
 		QCOMPARE(standard->property("controlCommand").toString(), QStringLiteral("window.appearance"));
 		QCOMPARE(touch->property("controlCommand").toString(), QStringLiteral("window.appearance"));
 
 		standard->trigger();
 		QCOMPARE(appearance::options().workspace, QStringLiteral("standard"));
-		QCOMPARE(appearance::startedWith().workspace, QStringLiteral("touch"));  // this run still draws touch
-		QVERIFY(tokens::touchWorkspace());
+		QCOMPARE(appearance::startedWith().workspace, QStringLiteral("touch"));  // this run started in touch...
+		QVERIFY(!tokens::touchWorkspace());                                     // ...and now draws standard
 		const ControlResult read = run(QStringLiteral("window.appearance"));
 		QVERIFY2(read.ok, qPrintable(read.errorMessage));
 		QCOMPARE(read.result.value(QStringLiteral("workspace")).toString(), QStringLiteral("standard"));
-		QVERIFY(read.result.value(QStringLiteral("restart_pending")).toBool());
+		QCOMPARE(read.result.value(QStringLiteral("workspace_applies")).toString(), QStringLiteral("now"));
+		QVERIFY(!read.result.value(QStringLiteral("restart_pending")).toBool());  // the workspace needs no restart
 
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(appearance::options().workspace, QStringLiteral("touch"));
 		// And the choice was written to the user's config now, not only at quit.
 		QCOMPARE(ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("workspace")), QStringLiteral("touch"));
+	}
+
+	//! The submenu says which workspace is chosen: the tick follows the choice, and undo, when the
+	//! submenu is opened - the menu is built once, so it reads the preference as it shows.
+	void theWorkspaceSubmenuTicksTheChoiceInForce()
+	{
+		QMenu menu;
+		populateCustomiseExtras(&menu);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace")});
+		QVERIFY2(entry != nullptr && entry->menu() != nullptr, "Customise > Theme > Workspace is missing");
+		QMenu* workspace = entry->menu();
+		// This process's config says touch before any menu exists, and the submenu was built then:
+		// opening it says what is in force now, not what was in force when the window was made.
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("Touch")});
+		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
+
+		QAction* standard = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"),
+			QStringLiteral("Standard")});
+		QVERIFY2(standard != nullptr, "the standard choice is missing");
+		QVERIFY2(standard->isCheckable(), "a workspace entry has to be able to show that it is the one in force");
+		standard->trigger();
+		QCOMPARE(appearance::options().workspace, QStringLiteral("standard"));
+		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("Standard")});
+
+		// Set elsewhere - here by undo - the tick still follows the preference, not the last click.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(appearance::options().workspace, QStringLiteral("touch"));
+		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("Touch")});
 	}
 
 	//! 'touch' the density value keeps meaning accessible mode; it does not silently become the workspace.

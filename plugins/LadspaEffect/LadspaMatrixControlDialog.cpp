@@ -213,9 +213,14 @@ void LadspaMatrixControlDialog::updateEffectView(LadspaControls * ladspaControls
 		m_stereoLink->setModel(&ladspaControls->m_stereoLinkModel);
 	}
 
+	// Cluster new-p14-129: make the connection once per controls model (the
+	// same rule as LadspaControlDialog). A plain connect() here ran on every
+	// updateEffectView() call, so an emission naming the model this dialog is
+	// already wired to added another connection and every later emission
+	// rebuilt the matrix more times.
 	connect(ladspaControls, &LadspaControls::effectModelChanged,
 				this, &LadspaMatrixControlDialog::updateEffectView,
-				Qt::DirectConnection);
+				static_cast<Qt::ConnectionType>(Qt::DirectConnection | Qt::UniqueConnection));
 }
 
 LadspaControls * LadspaMatrixControlDialog::getLadspaControls() const

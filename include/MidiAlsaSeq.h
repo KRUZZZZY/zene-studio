@@ -77,6 +77,22 @@ public:
 	//! audio thread can stall an audio period, which is how the MIDI clock used to
 	//! reach the device from the audio path.
 	QMutex& seqMutexForTesting() noexcept { return m_seqMutex; }
+	//! Test seam (MidiOutTimingTest): the instant the sequencer worker treats as "now" when it turns a
+	//! queued command's due point into an ALSA real-time delay, instead of the steady clock. 0 (the
+	//! default) keeps the real clock. One relaxed atomic: a test sets it before letting the worker
+	//! schedule, so the scheduling arithmetic is exercised at a chosen lateness, not at host wake times.
+	void setNowNsForTesting(std::int64_t nowNs) noexcept
+	{
+		m_nowNsForTesting.store(nowNs, std::memory_order_relaxed);
+	}
+	//! Test seam (MidiAlsaSeqPortReuseTest): @a hook runs on the sequencer
+	//! thread between reading the source port id and submitting the event
+	//! to ALSA. A plain function pointer, set before the worker is allowed
+	//! to drain and cleared after; never set by the product.
+	void setAfterPortLookupHookForTesting(void (*hook)()) noexcept
+	{
+		m_afterPortLookupHookForTesting = hook;
+	}
 #endif
 	/*! Q050-277: the sequencer thread's drain, for a PipeOnlyForTesting client (whose thread does not run): pops what
 	 *  both output queues hold, the audio thread's first, and hands each command to @a sink with whether it came
@@ -168,6 +184,13 @@ public:
 	void subscribeWritablePort( MidiPort * _port,
 						const QString & _dest,
 						bool _subscribe = true ) override;
+	//! Whether the kernel still holds the \a _port <-> \a _portName
+	//! subscription (snd_seq_get_port_subscription(); cluster
+	//! new-p12-129). Unjudgeable states (no sequencer port ids, an
+	//! unparseable address) answer true, preserving the name-list-trusting
+	//! behaviour; only a positively absent subscription answers false.
+	bool subscriptionPresent( MidiPort * _port, bool _readable,
+						const QString & _portName ) override;
 	void connectRPChanged( QObject * _receiver,
 							const char * _member ) override
 	{
@@ -189,24 +212,39 @@ private slots:
 
 
 protected:
-	/*! Q050-277: the off-audio output (MidiClock's capture sender). It does NOT touch m_outQueue - that queue is
-	 *  single-producer and its producer is the audio thread - but pushes into m_nonAudioQueue, whose one producer is
-	 *  whoever holds MidiClient's off-audio mutex, and wakes the sequencer thread, which drains both queues: one
-	 *  consumer merges track MIDI and capture clock. False when that queue is full. */
+	/*! Q050-277: the off-audio output (MidiClock's capture sender). It does NOT touch m_outQueue but pushes into
+	 *  m_nonAudioQueue, whose one producer is whoever holds MidiClient's off-audio mutex, and wakes the sequencer
+	 *  thread, which drains both queues: one consumer merges track MIDI and capture clock. A queue of its own keeps
+	 *  the audio path's room for notes and its own refusal count (nonAudioQueueOverflowCount()). False when that
+	 *  queue is full. */
 	bool processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port ) override;
 
 private:
 	//! The shared, audio-path half of processOutEvent() / processOutEventAt(): @a dueNs 0 = no frame position.
 	void enqueueOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port, std::int64_t dueNs );
 	void run() override;
-	void processQueuedOutEvent(const MidiOutQueue::Command& command);
+	//! The steady-clock instant (ns) the worker schedules against: the injected seam value when a test
+	//! set one (LMMS_TESTING), otherwise the real steady clock.
+	std::int64_t workerNowNs() const;
+	//! One drain batch's spacing anchor: the previous real-time-scheduled event's due point and the
+	//! delivery instant it was given (see anchoredDeliverNs).
+	struct ScheduleAnchor
+	{
+		bool active = false;
+		std::int64_t prevDueNs = 0;
+		std::int64_t prevDeliverNs = 0;
+	};
+	void processQueuedOutEvent(const MidiOutQueue::Command& command, ScheduleAnchor* anchor);
+	//! The delivery instant for one due-point command in a drain batch, and the batch's anchor update.
+	std::int64_t anchoredDeliverNs(const MidiOutQueue::Command& command, std::int64_t nowNs, ScheduleAnchor* anchor);
 	//! Asks the worker to stop, wakes it out of its poll and joins it. Idempotent.
 	void stopWorker();
 	//! Sends what the output queue holds. Only with no worker left to consume it.
 	void drainOutQueue();
 
 #ifdef LMMS_HAVE_ALSA
-	QMutex m_seqMutex;
+	//! Mutable: the const sourcePortName() locks it around its handle lookup.
+	mutable QMutex m_seqMutex;
 	snd_seq_t * m_seqHandle;
 	struct Ports
 	{
@@ -219,6 +257,8 @@ private:
 #endif
 
 	int m_queueID;
+	//! The audio path's output queue. Its producers are the render thread (notes) and the main thread (a patch
+	//! change, MidiPort::sendOutputPatch), so it is multi-producer: see include/MidiOutQueue.h.
 	MidiOutQueue m_outQueue;
 	//! Q050-277: what processNonAudioOutEvent() hands the sequencer thread (one producer: MidiClient's off-audio mutex).
 	MidiOutQueue m_nonAudioQueue;
@@ -234,6 +274,13 @@ private:
 	int m_pipe[2] = {-1, -1};
 #ifdef LMMS_TESTING
 	std::atomic<bool> m_pollWaitActiveForTesting{false};
+	std::atomic<std::int64_t> m_nowNsForTesting{0};
+	//! Test seam (MidiAlsaSeqPortReuseTest): called on the sequencer thread
+	//! after the source port id has been read and before the event is
+	//! submitted, so a test can hold that window open and observe whether
+	//! another thread's removePort() can complete inside it. Null (unset)
+	//! everywhere outside a test.
+	void (*m_afterPortLookupHookForTesting)() = nullptr;
 #endif
 
 

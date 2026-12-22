@@ -192,7 +192,15 @@ public:
 	};
 
 	AudioPortsModel(bool isInstrument, Model* parent = nullptr);
-	AudioPortsModel(ch_cnt_t channelCountIn, ch_cnt_t channelCountOut, bool isInstrument, Model* parent = nullptr);
+	/**
+	 * BUG-PORTFIXED: @a countsAreFixed marks counts that are the owning processor's own
+	 * compile-time counts (`AudioPorts<settings>` with a static `AudioPortsSettings`) instead
+	 * of counts a processor declares at runtime. The processor's buffer views, its process
+	 * signature and the two-channel-only interleaved router are all built around them, so
+	 * loadSettings() refuses a project file that names other counts.
+	 */
+	AudioPortsModel(ch_cnt_t channelCountIn, ch_cnt_t channelCountOut, bool isInstrument, Model* parent = nullptr,
+		bool countsAreFixed = false);
 
 	/**
 	 * Getters
@@ -367,6 +375,15 @@ private:
 	auto setTrackChannelCountImpl(ch_cnt_t count) -> bool;
 	auto setProcessorChannelCountsImpl(ch_cnt_t inCount, ch_cnt_t outCount, bool silent) -> bool;
 
+	/**
+	 * BUG-PORTFIXED: whether the given port counts are ones this model can run with. Every
+	 * count is acceptable unless the processor declared its counts fixed at compile time
+	 * (m_countsAreFixed); then only the counts it was built with are, because its buffer
+	 * lays out one access-buffer slot per channel of the counts it is handed and the
+	 * interleaved router only exists for exactly 0 or 2 channels.
+	 */
+	auto acceptsChannelCounts(ch_cnt_t inCount, ch_cnt_t outCount) const -> bool;
+
 	void updateDirectRouting();
 
 	/**
@@ -423,6 +440,11 @@ private:
 	 * inputs is different from effects, even though they may both have the same channel counts.
 	 */
 	const bool m_isInstrument = false;
+
+	//! BUG-PORTFIXED: true when the counts above are the owning processor's compile-time
+	//! counts (AudioPorts<settings> with a static AudioPortsSettings), so a project file
+	//! cannot replace them. See acceptsChannelCounts().
+	const bool m_countsAreFixed = false;
 
 	/*
 	 * The following are cached values primarily meant to improve `AudioPorts::Router` performance

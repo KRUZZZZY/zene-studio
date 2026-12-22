@@ -315,12 +315,12 @@ QString LivecodePanel::undo()
 		if (read.ok)
 		{
 			const QString text = read.result.value(QStringLiteral("source")).toString();
-			if (text != source())
-			{
-				m_source->setPlainText(text);
-				setHook(read.result.value(QStringLiteral("hook")).toString());
-				m_budget->setValue(read.result.value(QStringLiteral("budget")).toInt());
-			}
+			if (text != source()) { m_source->setPlainText(text); }
+			// The hook and the budget are part of the definition too. An undo that restores the
+			// same TEXT under another hook or budget must move these controls as well, or the
+			// next Schedule sends a definition the clock no longer holds.
+			setHook(read.result.value(QStringLiteral("hook")).toString());
+			m_budget->setValue(read.result.value(QStringLiteral("budget")).toInt());
 		}
 	}
 	m_status->setText(tr("Undid the last edit - a schedule's previous script is back in place "

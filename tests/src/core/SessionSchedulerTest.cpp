@@ -41,6 +41,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -70,6 +71,22 @@ SessionClockContext clock( tick_t ticks, tick_t ticksPerBar = kTicksPerBar )
 	ctx.framesPerTick = kFramesPerTick;
 	ctx.transportRunning = true;
 	return ctx;
+}
+
+//! One bad period, then a valid one: the clock keeps its tick (it is not
+//! poisoned) and the transport-to-free-run re-sync still happens.
+void badTempoPeriodKeepsTheFreeRunClock( float framesPerTick )
+{
+	SessionScheduler scheduler;
+	scheduler.processAudio( clock( 100 ), kFramesPerPeriod );
+	SessionClockContext stopped = clock( 0 );
+	stopped.transportRunning = false;
+	stopped.framesPerTick = framesPerTick;
+	scheduler.processAudio( stopped, kFramesPerPeriod );
+	QCOMPARE( scheduler.positionTicks(), tick_t( 100 ) );
+	stopped.framesPerTick = kFramesPerTick;
+	scheduler.processAudio( stopped, kFramesPerPeriod );
+	QCOMPARE( scheduler.positionTicks(), tick_t( 104 ) );
 }
 
 //! Drives one slot the way the audio thread does: commands land whenever they
@@ -337,6 +354,89 @@ private slots:
 		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 0 );
 	}
 
+	//! A transport seek can skip several grid lines between two periods. The
+	//! clip has to land on the line the clock is actually on: advancing one
+	//! step per period restarts it on lines already in the past, once per
+	//! audio period, and leaves its phase behind the clock.
+	void repeatCatchesUpWithAClockThatJumpedSeveralLines()
+	{
+		SlotDriver slot( LaunchMode::Repeat );
+		slot.send( LaunchCommandType::Press, 0 );
+		slot.run( 0, 191 );
+		QCOMPARE( slot.countEvent( LaunchEvent::Started ), 1 );
+		QCOMPARE( slot.state.startedTick, tick_t( 0 ) );
+
+		// One period sees the transport jump to tick 1000 (bar six, 40 ticks
+		// in). The latest due line is 960, not the next one after 0.
+		slot.run( 1000, 1000 );
+		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 1 );
+		QCOMPARE( slot.state.startedTick, tick_t( 960 ) );
+		QVERIFY( slot.state.startCount == 2u );
+
+		// The rest of that bar is already on that line: no per-period catch-up,
+		// no second start for a bar the clip never played.
+		for( tick_t position = 1004; position < 1152; position += kTickStep )
+		{
+			slot.run( position, position );
+		}
+		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 1 );
+		QCOMPARE( slot.state.startedTick, tick_t( 960 ) );
+		QVERIFY( slot.state.startCount == 2u );
+
+		// A jump that lands on a line retriggers once, on that line.
+		slot.run( 1152, 1152 );
+		QCOMPARE( slot.countEvent( LaunchEvent::Retriggered ), 2 );
+		QCOMPARE( slot.state.startedTick, tick_t( 1152 ) );
+		QVERIFY( slot.state.startCount == 3u );
+	}
+
+	//! `tick_t` is 32-bit (include/LmmsTypes.h:35), so a retrigger line computed
+	//! as `startedTick + retriggerTicks` needs one bit more than its operands
+	//! near the end of the range. A line past the last representable tick can
+	//! never be reached - the clock it is compared against is a `tick_t` too -
+	//! so the slot keeps playing instead of wrapping: the old sum went negative,
+	//! and `positionTicks >= next` reads a negative line as "already reached",
+	//! which restarted the clip on every period from there on.
+	void repeatRetriggerStopsAtTheEndOfTheTickRange()
+	{
+		constexpr tick_t kMaxTick = std::numeric_limits<tick_t>::max();
+
+		// A held Repeat slot whose next grid line lies past the end of the range.
+		SlotLaunchState state;
+		state.phase = SlotPhase::Playing;
+		state.held = true;
+		state.startedTick = kMaxTick - 100;   // next line: 92 ticks past the end
+		state.retriggerTicks = kTicksPerBar;
+		state.startCount = 1;
+
+		QCOMPARE( int( advanceLaunchState( state, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::None ) );
+		QCOMPARE( state.startedTick, tick_t( kMaxTick - 100 ) );
+		QVERIFY( state.startCount == 1u );
+		// ...and it stays that way: a wrapped line would retrigger every period.
+		QCOMPARE( int( advanceLaunchState( state, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::None ) );
+		QVERIFY( state.startCount == 1u );
+
+		// The last grid line that does fit still retriggers, so the guard only
+		// rejects what cannot be represented.
+		SlotLaunchState last;
+		last.phase = SlotPhase::Playing;
+		last.held = true;
+		last.startedTick = kMaxTick - kTicksPerBar;   // next line: exactly kMaxTick
+		last.retriggerTicks = kTicksPerBar;
+		last.startCount = 1;
+
+		QCOMPARE( int( advanceLaunchState( last, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::Retriggered ) );
+		QCOMPARE( last.startedTick, kMaxTick );
+		QVERIFY( last.startCount == 2u );
+		// At the last tick there is no line after it: no further retrigger.
+		QCOMPARE( int( advanceLaunchState( last, LaunchMode::Repeat, clock( kMaxTick ) ) ),
+			int( LaunchEvent::None ) );
+		QVERIFY( last.startCount == 2u );
+	}
+
 	//! None quantisation fires on the very next period instead of waiting for a
 	//! bar line - the one setting whose whole point is not to wait.
 	void noneQuantisationLaunchesImmediately()
@@ -407,6 +507,29 @@ private slots:
 		scheduler.processAudio( stopped, kFramesPerPeriod );
 		QCOMPARE( int( scheduler.slotPhase( 0, 0 ) ), int( SlotPhase::Playing ) );
 		QCOMPARE( scheduler.positionTicks(), tick_t( 192 ) );
+	}
+
+	//! A NaN / infinite / non-positive framesPerTick must leave the free-running
+	//! clock where it was: converting NaN or inf to tick_t is undefined behaviour.
+	void freeRunClockIgnoresANonFiniteFramesPerTick()
+	{
+		const float bad[] = { std::numeric_limits<float>::quiet_NaN(),
+			std::numeric_limits<float>::infinity(), 0.0f, -4.0f };
+		for( const float framesPerTick : bad )
+		{
+			badTempoPeriodKeepsTheFreeRunClock( framesPerTick );
+		}
+	}
+
+	//! Free-running frames beyond tick_t's range saturate instead of overflowing.
+	void freeRunClockSaturatesAtTheTickLimit()
+	{
+		SessionScheduler scheduler;
+		SessionClockContext stopped = clock( 0 );
+		stopped.transportRunning = false;
+		stopped.framesPerTick = 1.0e-20f;
+		scheduler.processAudio( stopped, kFramesPerPeriod );
+		QCOMPARE( scheduler.positionTicks(), std::numeric_limits<tick_t>::max() );
 	}
 
 	//! While the transport runs, the session clock follows it rather than

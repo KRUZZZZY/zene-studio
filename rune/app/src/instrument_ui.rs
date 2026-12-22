@@ -81,9 +81,13 @@ fn layers_col(s: &App, t: &Theme, d: &DeskView, tr: &str, name: &str) -> El {
     // W9: the key and velocity zones that pick which layers a note plays (the Qt layer rack's Zones).
     let zones = v["zones"].as_array().cloned().unwrap_or_default();
     c = c.child(crate::ui::section(t, "Zones")).child(crate::rack_ui::key_map(t, "ins-keymap", &zones, "layer"));
+    let (_, lk, hk, lv, hv) = crate::rack_ui::zone_values(s);
     for z in &zones {
         let id = z["zone"].as_str().unwrap_or("").to_string();
-        c = c.child(crate::rack_ui::zone_row(t, format!("ins-zone-rm-{id}"), z, "layer", act("rack.layer_zone_remove", json!({"target": tr, "zone": id}), "Remove Layer Zone")));
+        let ranges = json!({"target": tr, "zone": id, "low_key": lk, "high_key": hk, "low_velocity": lv, "high_velocity": hv});
+        let what = format!("Change {id} to the ranges set below: keys {}..{}, velocities {lv}..{hv}; it keeps its layer and its place", crate::rack_ui::note_name(lk), crate::rack_ui::note_name(hk));
+        let change = btn(t, format!("ins-zone-set-{id}"), "Change", what, act("rack.layer_zone_set", ranges, "Change Layer Zone"));
+        c = c.child(crate::rack_ui::zone_row(t, format!("ins-zone-rm-{id}"), z, "layer", Some(change), act("rack.layer_zone_remove", json!({"target": tr, "zone": id}), "Remove Layer Zone")));
     }
     if zones.is_empty() {
         c = c.child(note(t, "No zones: every note plays every layer. A layer left with no zone plays no note once zones exist."));

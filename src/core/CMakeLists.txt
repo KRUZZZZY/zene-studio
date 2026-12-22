@@ -16,6 +16,9 @@ IF(LMMS_HAVE_STEM_SPLIT)
 		core/StemJobManager.cpp
 		core/StemModelStore.cpp
 		core/StemPythonDiscovery.cpp
+		# cluster 5399: the bound on the finished stem buffers a job manager keeps, in
+		# its own translation unit for the file-length ratchet.
+		core/StemResultRetention.cpp
 		core/StemTrackBuilder.cpp
 		# The agent surface of the same engine (feature row 26, task #653): the
 		# socket-facing half - the instance's one job manager, its availability
@@ -152,6 +155,8 @@ SET(LMMS_SESSION_SRCS
 		core/SessionAudioRecorder.cpp
 		# Q050-089.2: render.realtime's capture of the master mix (include/RealtimeExport.h).
 		core/RealtimeExport.cpp
+		# gui-1203: the memory the render thread touches is pinned in RAM (include/RealtimeMemory.h).
+		core/RealtimeMemory.cpp
 		# ...and a launched audio cell rendering its clip through its sample track (include/SessionAudioCells.h).
 		core/SessionAudioCells.cpp
 		core/SessionAudioBake.cpp
@@ -166,6 +171,8 @@ set(LMMS_SRCS
 	core/AudioEngine.cpp
 	# 0.5.0 L10 (Q050-156): the bounded input take recorded into a sampler (include/SamplerTakeRecorder.h).
 	core/SamplerTakeRecorder.cpp
+	# A record-armed sample track records into a clip when the transport records (include/ArmedTrackRecordClips.h).
+	core/ArmedTrackRecordClips.cpp
 	core/AudioEngineProfiler.cpp
 	core/AudioEngineWorkerThread.cpp
 	# The worker wake's platform half (Q050-167): compare-and-wait on the generation word,
@@ -207,6 +214,7 @@ set(LMMS_SRCS
 	core/ImportDetection.cpp
 	core/ProjectKey.cpp
 	core/BounceInPlace.cpp
+	core/BounceOutputs.cpp
 	core/BufferManager.cpp
 	core/Clipboard.cpp
 	core/ComboBoxModel.cpp
@@ -217,6 +225,11 @@ set(LMMS_SRCS
 	# baseline) by splitting that file: the async-signal-safe formatters and the
 	# Windows no-op half live in their own translation units.
 	core/CrashReporterFormat.cpp
+	# Q050-224.3: module attribution for the frames (table outside signals, rows in
+	# the handler, names in the next process).
+	core/CrashReporterModules.cpp
+	# Q050-224.4: the report text read back as data, for crash.list_reports.
+	core/CrashReporterContext.cpp
 	core/CrashReporterWindows.cpp
 	# Safe-start mode after a crash (feature row 77, board task #666): the crash
 	# MARKER and the load-time predicate. Beside the crash reporter because it is
@@ -391,6 +404,8 @@ set(LMMS_SRCS
 	core/ControlCommandsNoteExpression.cpp
 	core/ControlCommandsMidi.cpp
 	core/ControlCommandsMidiTakes.cpp
+	core/ControlCommandsMidiEntry.cpp
+	core/ControlCommandsMidiTest.cpp
 	core/ControlCommandsMidiReconnect.cpp
 	core/ControlCommandsMidiReconnectEdit.cpp
 	core/ControlCommandsNotes.cpp
@@ -433,6 +448,8 @@ set(LMMS_SRCS
 	core/ControlCommandsPluginParams.cpp
 	core/ControlCommandsPluginPreset.cpp
 	core/ControlCommandsPluginState.cpp
+# Cluster 2896: the host's own "absolute path" rule (plugin.state_save).
+core/ControlPathRules.cpp
 	# The crash reporter's agent surface (feature row 54) and the plugin scan
 	# cache + quarantine group (feature row 46: the read half, then the edit
 	# half). Separate translation units for the reason the automation and warp
@@ -441,6 +458,9 @@ set(LMMS_SRCS
 	# The reporter's ARM pair (crash.enable / crash.disable, feature row 54, board
 	# task #643), in its own TU: ControlCommandsCrash.cpp is at 476 lines.
 	core/ControlCommandsCrashControl.cpp
+	# Q050-224.4: the crash context (thread, fault address, frames, modules) in a
+	# crash.list_reports entry.
+	core/ControlCommandsCrashContext.cpp
 	core/ControlCommandsPluginScan.cpp
 	core/ControlCommandsPluginScanEdit.cpp
 	# Q050-090: the background rescan's three commands (scan_start /
@@ -490,6 +510,11 @@ set(LMMS_SRCS
 	core/ControlRenderJob.cpp
 	core/ControlRenderStaging.cpp
 	core/ControlCommandsProjectFiles.cpp
+	# Cluster 1175: the session half of a revision restore. The ledger records which session state a restore that
+	# undoes a project.save puts back; the steps file holds project.restore_revision's recorded undo/redo and its
+	# transaction (split out so the handler stays inside the complexity and file-length gates).
+	core/ControlSessionLedger.cpp
+	core/ControlRestoreSteps.cpp
 	# M3.2: the File menu / toolbar verbs the registry lacked (project.new, ...).
 	core/ControlCommandsProjectLifecycle.cpp
 	# The in-app revision timeline (feature-list row 76, OWNER-31 item 30): the
@@ -525,6 +550,7 @@ set(LMMS_SRCS
 	# (controlExportPresetRenderArgs), so there is no second render path.
 	core/ControlCommandsExportPresets.cpp
 	core/ControlExportPresetSupport.cpp
+	core/ControlRenderOptions.cpp
 	# board card #709: the feedback.* group - the cycle-permitted
 	# signal-graph submode (get_state / enable / disable) and its engine seam.
 	core/ControlCommandsFeedback.cpp
@@ -581,17 +607,37 @@ set(LMMS_SRCS
 	# The bounded-undo slice: the depth caps, the coalescing window, and the
 	# commands that expose them (SPEC A16, task #623).
 	core/ControlCommandsUndo.cpp
+	core/ControlUndoRefusal.cpp
+	core/SelfProcess.cpp
+	core/ControlInterfaceRequirement.cpp
+	core/ControlTransportEvents.cpp
+	core/ControlControllerEvents.cpp
 	# WF-033: the undo history saved with the project - the policy and section,
 	# its two commands, and the journal's snapshot carriage.
 	core/UndoHistory.cpp
 	core/ControlCommandsUndoHistory.cpp
 	core/ControlCommandsTransportMap.cpp
+	core/ControlTempoMapState.cpp
 	# Punch in/out (0.3.0): the transport's punch region, on the transport group.
 	core/ControlCommandsPunch.cpp
 	# Q050-521 (Rune E5): transport.loop_get / loop_set, and clip.get_state / clip.rename with clip.move's
 	# move to another track.
 	core/ControlCommandsTransportLoop.cpp
 	core/ControlCommandsClipState.cpp
+	# Rune engine gaps (2026-12-02): the project notes, also kept without the interface.
+	core/ControlCommandsProjectNotes.cpp
+	# Rune engine gaps (2026-12-02): one auditioned note.
+	core/ControlCommandsNoteAudition.cpp
+	# Rune engine gaps (2026-12-02): the Pattern Editor's own tracks.
+	core/ControlCommandsPattern.cpp
+	# Rune engine gaps (2026-12-03): a track's own knobs (volume, panning, pitch and the rest).
+	core/ControlCommandsTrackParams.cpp
+	# Rune engine gaps (2026-12-03): the song's LFO and peak controllers (the Controller Rack).
+	core/ControlCommandsSongController.cpp
+	core/ControlCommandsSongControllerConnect.cpp
+	# Rune engine lane 3 (2026-12-21): the phase scope read and the file browser's favourites.
+	core/ControlCommandsBrowserFavorites.cpp
+	core/ControlCommandsMeterScope.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
 	# record.* group (the journalling verbs and the recovery verbs).
 	core/ControlCommandsRecording.cpp
@@ -676,6 +722,7 @@ set(LMMS_SRCS
 	core/ControlModulationSupport.cpp
 	core/ControlRackSupport.cpp
 	core/ControlRegistry.cpp
+	core/ControlHandlerGuard.cpp
 	core/ControlRegistryShutdown.cpp
 	# The undo-record bookkeeping of nested and wrapped commands (aggregate records, merged runs).
 	core/ControlRegistryRecords.cpp
@@ -884,6 +931,7 @@ set(LMMS_SRCS
 	core/ControlSchema.cpp
 	core/ControlVocabulary.cpp
 	core/ControlServer.cpp
+	core/ControlRequestLine.cpp
 	core/ControlServerSocket.cpp
 	core/ControlServerEvents.cpp
 	core/ControlEventHub.cpp
@@ -895,6 +943,11 @@ set(LMMS_SRCS
 	# group's today, but the reader is the control layer's, and its regression
 	# test has to run in a build without the wasmtime C API.
 	core/ControlSampleArray.cpp
+	# The shape rules a Windows pipe path must satisfy before listenWin32()
+	# may report success (cluster 4083): pure Qt with no Win32 dependency, so
+	# it compiles on every platform and the regression test drives the very
+	# function the Windows listener calls.
+	core/ControlPipePath.cpp
 	# The Windows half of the control transport: the same JSON-RPC contract, the
 	# same command ids, served over a named pipe (CODE-9, feature row 83). Named
 	# here because LMMS_SRCS is an explicit list rather than a glob; on POSIX the
@@ -915,6 +968,7 @@ set(LMMS_SRCS
 	${CMAKE_SOURCE_DIR}/include/ControlEdit.h
 	${CMAKE_SOURCE_DIR}/include/ControlRegistry.h
 	${CMAKE_SOURCE_DIR}/include/ControlServer.h
+	${CMAKE_SOURCE_DIR}/include/ControlPipePath.h
 	core/Controller.cpp
 	core/ControllerConnection.cpp
 	core/DataFile.cpp
@@ -997,6 +1051,9 @@ set(LMMS_SRCS
 	core/VideoAudioExtract.cpp
 	core/VideoFramePump.cpp
 	core/ControlCommandsVideo.cpp
+	core/ControlCommandsInterface.cpp
+	core/ControlCommandsVideoFrame.cpp
+	core/ControlFrontEnd.cpp
 	core/ControlCommandsVideoRender.cpp
 	core/ControlReversibilityTableVideo.cpp
 	# 0.5.0 theme 24: the background task area's reporting API and task.* commands.
@@ -1067,6 +1124,7 @@ set(LMMS_SRCS
 	core/ProjectIds.cpp
 	core/OfflineRenderBarrier.cpp
 	core/ProjectRenderer.cpp
+	core/ProjectRevisionUndo.cpp
 	core/ProjectRevisions.cpp
 	core/ProjectVersion.cpp
 	core/RecordOptions.cpp
@@ -1084,6 +1142,7 @@ set(LMMS_SRCS
 	core/InstrumentOutputBuses.cpp
 	core/InstrumentMidiParts.cpp
 	core/InstrumentLayers.cpp
+	core/InstrumentLayerZoneRemap.cpp
 	core/ModulationVoices.cpp
 	core/ControlCommandsPluginBuses.cpp
 	core/ControlCommandsPluginParts.cpp
@@ -1121,7 +1180,9 @@ set(LMMS_SRCS
 	core/ScriptDawEdit.cpp
 	core/ScriptDawEffects.cpp
 	core/ScriptEngine.cpp
+	core/ScriptEngineAsync.cpp
 	core/ScriptImport.cpp
+	core/ScriptMidiOut.cpp
 	core/ScriptPackage.cpp
 	core/LmmsSemaphore.cpp
 	core/SerializingObject.cpp
@@ -1218,6 +1279,7 @@ set(LMMS_SRCS
 	core/ControlCommandsNoteHarmony.cpp
 	core/ControlCommandsNotePlayback.cpp
 	core/ControlCommandsMixerTools.cpp
+	core/ControlCommandsChainTools.cpp
 	core/ControlCommandsSessionPerform.cpp
 	core/ControlCommandsSessionSubScenes.cpp
 	core/SessionSubScenes.cpp
@@ -1347,6 +1409,7 @@ set(LMMS_SRCS
 	core/TimePos.cpp
 	core/TakeLane.cpp
 	core/TakeLanePersistence.cpp
+	core/TakeLaneLookup.cpp
 	core/CompSlip.cpp
 	core/ToolPlugin.cpp
 	core/Track.cpp
@@ -1403,6 +1466,7 @@ set(LMMS_SRCS
 	core/midi/MidiJack.cpp
 	core/midi/MidiOss.cpp
 	core/midi/MidiSndio.cpp
+	core/midi/MidiTest.cpp
 	core/midi/MidiApple.cpp
 	core/midi/MidiPort.cpp
 	core/midi/MidiReconnect.cpp
@@ -1454,6 +1518,7 @@ set(LMMS_SRCS
 # and register into the same registry from there.
 SET(ZENE_API_SRCS
 	core/ControlRegistry.cpp
+	core/ControlHandlerGuard.cpp
 	core/ControlRegistryShutdown.cpp
 	# The undo-record bookkeeping of nested and wrapped commands (aggregate records, merged runs).
 	core/ControlRegistryRecords.cpp

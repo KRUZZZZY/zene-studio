@@ -32,12 +32,18 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QJsonArray>
+#include <QMenu>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
+
+#include <functional>
 
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -72,6 +78,52 @@ Note* noteAt(MidiClip* clip, int position, int key)
 		if (note->pos().getTicks() == position && note->key() == key) { return note; }
 	}
 	return nullptr;
+}
+
+//! The toolbar's snap grid: the box it announces as "Grid".
+QComboBox* gridBox(QWidget* editor)
+{
+	for (QComboBox* box : editor->findChildren<QComboBox*>())
+	{
+		if (box->accessibleName() == NoteEditor::tr("Grid")) { return box; }
+	}
+	return nullptr;
+}
+
+//! What the snap control's right-click menu did while it was open.
+struct GridMenuRun
+{
+	bool opened = false;
+	QWidget* owner = nullptr;  //!< the menu's parent widget while it ran: an owner would delete it under exec()
+	QStringList entries;       //!< the entries it offered, in order
+	QStringList checked;       //!< the entries it showed as the length a new note takes
+};
+
+//! Right-click @a grid as a user does. @a whileOpen runs inside the event loop exec() runs, so it sees the menu
+//! as it is open; the menu is then closed and the click returns. Nothing waits on a clock: the hook is called
+//! from the menu's own loop, which is where the editor could be destroyed.
+GridMenuRun rightClickGrid(QComboBox* grid, const std::function<void(QMenu*)>& whileOpen)
+{
+	GridMenuRun run;
+	QObject hook;  // the timer's context: going out of scope cancels a timer that never fired
+	QTimer::singleShot(0, &hook, [&run, whileOpen]() {
+		auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		if (menu == nullptr) { return; }
+		run.opened = true;
+		run.owner = menu->parentWidget();
+		for (QAction* action : menu->actions())
+		{
+			const QString text = action->text().remove(QLatin1Char('&'));
+			run.entries.append(text);
+			if (action->isChecked()) { run.checked.append(text); }
+		}
+		whileOpen(menu);
+		menu->close();
+	});
+	const QPoint at(4, grid->height() / 2);
+	QContextMenuEvent request(QContextMenuEvent::Mouse, at, grid->mapToGlobal(at));
+	QApplication::sendEvent(grid, &request);
+	return run;
 }
 
 } // namespace
@@ -478,6 +530,21 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
+	//! gui-1202-session-piano-roll-draw-tool-shows-a-tra (sweep m0-train-60, "Draw preview is too faint and
+	//! hidden beneath the crosshair"): the Draw tool's idle preview must read as the note the click makes. It
+	//! is the same prospective note the press shows, so it paints at that weight, and it carries the note's
+	//! own edge - the outline a real note has (paintEdge, NoteCanvas.cpp:84-89) and the one thing that stays
+	//! legible where the crosshair sits on the middle of the cell. Before the fix the idle preview was a bare
+	//! fill at 90/255: under half the weight of the press's own preview (170/255) and with no edge, so on an
+	//! empty row it did not read as a note. The three steps are separate so that each one's branching stays
+	//! small (the complexity gate counts test functions too).
+	void theIdleDrawPreviewPaintsTheNoteTheClickMakes()
+	{
+		hoverAnEmptyCellAndPressWithoutDrawing();
+		theIdlePreviewWeighsAsMuchAsThePressShows();
+		thePreviewOutlinesTheNoteTheClickMakes();
+	}
+
 	//! gui-1106-main-slice: a real left-click on the Slice button of the toolbar selects the tool and the
 	//! button shows it (checked, painted differently), as the sweep expects.
 	void aClickOnTheSliceButtonSelectsItAndShowsIt()
@@ -577,6 +644,27 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
+	//! cluster new-p15-141: right-clicking the snap grid offers the lengths a new note can take, and the menu
+	//! that sets them is not owned by the editor. A stack menu parented to the editor is deleted by the editor's
+	//! destructor while exec() still runs in it - Qt's rule for a stack child ("sooner or later your program will
+	//! crash") - and the stack unwinding then destroys it a second time.
+	void theGridRightClickMenuSetsTheNewLengthAndTheEditorDoesNotOwnIt()
+	{
+		QComboBox* grid = gridBox(m_editor);
+		QVERIFY2(grid != nullptr, "the toolbar has no snap grid box");
+		const GridMenuRun opened = rightClickGrid(grid, [](QMenu*) {});
+		QVERIFY2(opened.opened, "a right-click on the snap grid opened no menu");
+		QCOMPARE(opened.entries.join(QLatin1Char('|')),
+			QStringLiteral("Last Note|1/32|1/16|1/8|1/4|1/2|1/1"));
+		QVERIFY2(opened.owner == nullptr, "the stack menu is owned by the editor: closing the editor during its loop frees it");
+
+		// Opened again, the menu marks the length the editor holds - one this menu set, or window.note_editor_set.
+		m_editor->setNewNote(24, 100);
+		const GridMenuRun again = rightClickGrid(grid, [](QMenu*) {});
+		QVERIFY2(again.opened, "the second right-click opened no menu");
+		QCOMPARE(again.checked.join(QLatin1Char('|')), QStringLiteral("1/8"));
+	}
+
 private:
 	QAction* toolAction(NoteTool tool) const
 	{
@@ -606,6 +694,69 @@ private:
 		QTest::mouseRelease(canvas, Qt::LeftButton, mods, to);
 	}
 
+	//! Hover an empty cell, then press without moving: the cell's picture before, under the idle pointer and
+	//! with the press's own preview, and the note the release leaves there. The pointer is injected
+	//! (QTest::mouseMove / mousePress) and every picture is the same widget's grab, so nothing waits.
+	void hoverAnEmptyCellAndPressWithoutDrawing()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		m_editor->setTool(NoteTool::Draw);
+		m_previewCell = canvas->rectFor(66, 396, 408);  // the cell the pointer's 12-tick note covers
+		QVERIFY2(!m_previewCell.isEmpty(), "the preview cell is on screen");
+		const QPoint at = point(400, 66);
+		QVERIFY2(canvas->noteAt(at) == nullptr, "the cell under the pointer is not empty");
+
+		m_emptyCell = canvas->grab().toImage();
+		QTest::mouseMove(canvas, at);
+		m_idlePreview = canvas->grab().toImage();
+		QVERIFY2(m_idlePreview.pixelColor(m_previewCell.center()) != m_emptyCell.pixelColor(m_previewCell.center()),
+			"the idle pointer paints no preview at all");
+		keepEvidence(m_idlePreview, QStringLiteral("idle-preview"));
+
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, at);
+		m_pressedPreview = canvas->grab().toImage();
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, at);
+		m_drawnNote = canvas->grab().toImage();
+		keepEvidence(m_drawnNote, QStringLiteral("drawn-note"));
+		QVERIFY2(noteAt(m_clip, 396, 66) != nullptr, "the press drew no note to compare the preview with");
+		QVERIFY(undo());
+	}
+
+	//! The idle preview and the preview the press shows are the same prospective note, so the pointer's own
+	//! pixel may not change when the press starts: a fainter idle preview is a preview that does not read.
+	void theIdlePreviewWeighsAsMuchAsThePressShows()
+	{
+		const QColor idle = m_idlePreview.pixelColor(m_previewCell.center());
+		const QColor pressed = m_pressedPreview.pixelColor(m_previewCell.center());
+		const QColor row = m_emptyCell.pixelColor(m_previewCell.center());
+		QVERIFY2(pressed != row, "the press paints no preview");
+		QVERIFY2(idle == pressed, qPrintable(QStringLiteral("the idle preview %1 is not the weight the press shows, %2 "
+			"(the empty row is %3)").arg(idle.name(), pressed.name(), row.name())));
+	}
+
+	//! The preview carries the note's own edge: the top border of the cell paints what the drawn note paints
+	//! there, so the preview reads as a bounded note and not as a tint under the crosshair.
+	void thePreviewOutlinesTheNoteTheClickMakes()
+	{
+		const QColor preview = m_idlePreview.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		const QColor note = m_drawnNote.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		const QColor row = m_emptyCell.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		QVERIFY2(note != row, "the drawn note paints no edge of its own");
+		QVERIFY2(preview == note, qPrintable(QStringLiteral("the idle preview's edge is %1, the note's is %2, the empty "
+			"row's is %3").arg(preview.name(), note.name(), row.name())));
+	}
+
+	//! The picture this scenario drove, kept for the record when ZENE_GUI_EVIDENCE names an existing
+	//! directory: the cell under the pointer and its row, as the interaction left it. A normal run writes
+	//! nothing, so the test stays a test.
+	void keepEvidence(const QImage& canvas, const QString& name) const
+	{
+		const QString dir = qEnvironmentVariable("ZENE_GUI_EVIDENCE");
+		if (dir.isEmpty()) { return; }
+		const QRect around = m_previewCell.adjusted(-48, -2 * m_previewCell.height(), 48, 2 * m_previewCell.height());
+		canvas.copy(around.intersected(canvas.rect())).save(dir + QLatin1Char('/') + name + QStringLiteral(".png"), "PNG");
+	}
+
 	//! Whether the note area claims @a key over a window shortcut while it has the focus.
 	bool claimed(Qt::Key key, Qt::KeyboardModifiers mods) const
 	{
@@ -633,6 +784,13 @@ private:
 	InstrumentTrack* m_track = nullptr;
 	MidiClip* m_clip = nullptr;
 	NoteEditor* m_editor = nullptr;
+	//! The gui-1202 scenario's pictures: the cell under the idle pointer, the empty row there, the idle
+	//! preview, the preview the press shows and the note the release paints.
+	QRect m_previewCell;
+	QImage m_emptyCell;
+	QImage m_idlePreview;
+	QImage m_pressedPreview;
+	QImage m_drawnNote;
 };
 
 QTEST_MAIN(NoteEditorFlTest)

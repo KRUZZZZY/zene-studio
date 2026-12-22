@@ -263,7 +263,8 @@ private slots:
 		unavailable.format = QStringLiteral("builtin");
 		unavailable.kind = QStringLiteral("effect");
 		unavailable.loadable = true;
-		control::journalEffectLoad(chain, loaded, unavailable, 0);
+		// The chain was switched off before this test appended the device: that is the switch the step puts back.
+		control::journalEffectLoad(chain, loaded, unavailable, 0, false);
 
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(chain->effects().empty());

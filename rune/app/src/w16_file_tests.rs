@@ -71,7 +71,21 @@ fn restore_and_reopen_makes_the_session_the_revision_in_one_engine_call() {
     assert_eq!(std::fs::read(d.join("song.mmpz.rev0")).unwrap(), at_133, "the replaced file is kept as rev0");
     assert!(!r.fe.modified());
     assert!(r.rt.state.status.contains("Put revision rev0 back") || r.rt.state.status.contains("reopened"), "{}", r.rt.state.status);
-    // Again with rev0: the replaced file comes back, nothing unsaved to warn about.
+    // One Undo puts the file and the session back, unsaved tempo included; one Redo does the restore again.
+    assert_eq!(r.rt.state.engine.history().and_then(|h| h.undo_label).as_deref(), Some("Restore Revision (puts back the file, and the session a reopen replaced)"));
+    r.run(Command::Undo);
+    r.settle();
+    assert_eq!((r.fe.project().tempo, r.rt.state.project.tempo), (99, 99.0), "{}", r.rt.state.status);
+    assert_eq!(std::fs::read(&song).unwrap(), at_133, "the replaced file is back");
+    assert!(r.fe.modified());
+    r.run(Command::Redo);
+    r.settle();
+    assert_eq!((r.fe.project().tempo, r.rt.state.project.tempo), (120, 120.0), "{}", r.rt.state.status);
+    assert_eq!(std::fs::read(&song).unwrap(), at_120);
+    r.run(Command::SaveProject);
+    r.settle();
+    std::fs::write(d.join("song.mmpz.rev0"), &at_133).unwrap();
+    // Again with rev0: the 133 file comes back, nothing unsaved to warn about.
     pc(&mut r, ProjCmd::Act("ver.restore_reopen".into(), "rev0".into()));
     let asked = r.rt.state.proj.confirm.as_ref().map(|c| c.text.clone()).expect("it asks first");
     assert!(!asked.contains("unsaved changes"), "{asked}");

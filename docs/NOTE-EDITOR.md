@@ -104,8 +104,11 @@ With the Draw (and Select) tool:
   column zooms the rows.
 - **Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B** copy, cut, paste and duplicate the selection (the whole clip
   when nothing is selected); a paste lands where the notes were copied from, and a duplicate
-  just after them; both leave the new notes selected. **Delete** removes the selection; the
-  arrow keys move it by a grid cell or a semitone (Shift: an octave). The Notes menu's Edit
+  just after them; both leave the new notes selected. **Delete** removes the selection (the
+  Notes > Edit > Delete entry follows the menu's scope instead, so with nothing selected it
+  removes every note of the clip); the arrow keys move it by a grid cell or a semitone
+  (Shift+Up / Shift+Down: an octave; Shift+Left / Shift+Right walk the notes and extend the
+  selection). The Notes menu's Edit
   submenu has the same verbs. On macOS Ctrl reads as Command and Alt as Option.
 - **New Note Length** (the Notes menu, or a right-click on the grid box) fixes the length a new
   note takes instead of the last note's.
@@ -173,11 +176,20 @@ project.
 ## 4. Rows, scale and folding
 
 - **Scale highlight:** rows in the scale context's scale (`scale.get_state`) are tinted, and the
-  key column marks them with an accent bar.
+  key column marks them with an accent bar. The tonic's rows read stronger than the other in-scale
+  rows - a deeper tint in the grid, a wider bar on the key - so the root is findable at a glance.
+- **Key names:** the key column names a key the track names (Notes > Key Names) at any row height,
+  every key once the rows are 16 px or taller, and the C of each octave below that, so a short column
+  does not become a wall of text. When no row shown whole would be named that way - a fold or a scroll
+  position whose visible rows hold no C - the first row shown whole carries the name, so a pitch
+  reference is always in view; a row clipped by an edge does not count, since its own label can fall
+  outside the column (gui-1201).
 - **Fold to scale:** shows only those keys. **Fold to used keys:** shows only the keys the clip
   plays. Folding hides rows, never notes. A fold with nothing to show, such as no scale set or an
-  empty clip, shows every key instead. A drag in a folded view moves by visible rows, so a move
-  stays in the scale.
+  empty clip, shows every key instead and is reported as no fold - `window.get_state`'s
+  `note_editor.fold` is `none` and the header's fold button is unchecked, since the fold did not
+  take; ask again once there is something to show. A drag in a folded view moves by visible rows, so
+  a move stays in the scale.
 - **Ghost notes:** the other MIDI clips on the same track are drawn as outlines at their
   arrangement offset.
 

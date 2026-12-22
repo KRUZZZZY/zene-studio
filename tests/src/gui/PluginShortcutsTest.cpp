@@ -89,10 +89,9 @@ const QString EffectAction = QStringLiteral("Arranger ▸ Open Selected Track's 
 //! The dev-<n> of the loadable catalogue entry @a name, or empty.
 QString deviceNamed(const QString& name)
 {
-	const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
-	for (int i = 0; i < catalogue.size(); ++i)
+	for (const ControlDeviceEntry& entry : controlDeviceCatalogue())
 	{
-		if (catalogue[i].name == name && catalogue[i].loadable) { return control::deviceId(i); }
+		if (entry.name == name && entry.loadable) { return control::deviceId(entry.number); }
 	}
 	return {};
 }

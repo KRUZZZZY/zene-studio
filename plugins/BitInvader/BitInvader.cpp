@@ -52,6 +52,38 @@ namespace lmms
 
 static const float defaultNormalizationFactor = 1.0f;
 
+namespace
+{
+
+//! Wavetable samples one output frame advances: one full period of the wavetable per cycle.
+//! A frequency, sample rate or length that is not usable holds the read position instead of
+//! giving a step the wrap below cannot reduce (cluster new-p10-542).
+float wavetableStep(float sample_length, float frequency, sample_rate_t sample_rate)
+{
+	if (!std::isfinite(frequency) || frequency <= 0.0f || sample_rate == 0 || sample_length <= 0.0f)
+	{
+		return 0.0f;
+	}
+	const float step = sample_length / (sample_rate / frequency);
+	// That division can still overflow for a frequency near the top of float's range.
+	return std::isfinite(step) ? step : 0.0f;
+}
+
+//! \a index wrapped into [0, \a length) in bounded time, or 0 when there is no length.
+float wrappedWavetableIndex(float index, float length)
+{
+	if (length > 0.0f)
+	{
+		index = std::fmod(index, length);
+		// std::fmod keeps the sign of the dividend, and its remainder can round up to length.
+		if (index < 0.0f) { index += length; }
+		if (index >= length) { index = 0.0f; }
+	}
+	return index >= 0.0f && index < length ? index : 0.0f;
+}
+
+} // namespace
+
 extern "C"
 {
 
@@ -99,12 +131,12 @@ BSynth::BSynth( float * _shape, NotePlayHandle * _nph, bool _interpolation,
 
 sample_t BSynth::nextStringSample( float sample_length )
 {
-	auto sample_step = static_cast<float>(sample_length / (sample_rate / nph->frequency()));
+	const float sample_step = wavetableStep(sample_length, nph->frequency(), sample_rate);
 
-	// check overflow
-	while (sample_realindex >= sample_length) {
-		sample_realindex -= sample_length;
-	}
+	// Wrap the read position in bounded time. The old loop subtracted one period per
+	// iteration, so an enormous step blocked the audio thread for millions of iterations on
+	// every frame and an infinite index never left the loop at all (cluster new-p10-542).
+	sample_realindex = wrappedWavetableIndex(sample_realindex, sample_length);
 
 	const auto currentRealIndex = sample_realindex;
 	const auto currentIndex = static_cast<int>(sample_realindex);

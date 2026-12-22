@@ -154,7 +154,8 @@ void HardwareInsert::setSettings(const Settings& settings, f_cnt_t frames)
 		m_ringFill = 0;
 	}
 	const bool routeChanged = settings.send != m_settings.send || settings.ret != m_settings.ret;
-	const bool waitingAtAnotherRate = pingState() == PingState::Waiting && m_pingSampleRate != rate;
+	const bool waitingAtAnotherRate = pingState() == PingState::Waiting
+		&& m_pingSampleRate.load(std::memory_order_relaxed) != rate;
 	if (routeChanged || !settings.enabled || waitingAtAnotherRate) { movePingTo(PingState::Idle); }
 	Settings applied = settings;
 	normalizeMeasurementContext(applied, rate);
@@ -168,14 +169,22 @@ void HardwareInsert::setSettings(const Settings& settings, f_cnt_t frames)
 int HardwareInsert::latencyFrames() const
 {
 	if (!m_settings.enabled) { return 0; }
-	if (m_settings.latencyOverride >= 0) { return m_settings.latencyOverride; }
+	// Bounded by what the dry delay line can hold: PDC sums this figure in an int, so a hand-edited
+	// project's latency="2147483647" must not reach it as it is.
+	if (m_settings.latencyOverride >= 0) { return std::min(m_settings.latencyOverride, LatencyCompensation::MaxFrames); }
 	const int measured = measuredFrames();
 	return measured >= 0 && m_measurementRate.load(std::memory_order_acquire) == currentOutputSampleRate()
-		? measured : 0;
+		? std::min(measured, LatencyCompensation::MaxFrames) : 0;
 }
 
 void HardwareInsert::requestPing()
 {
+	requestPingAt(currentOutputSampleRate());
+}
+
+void HardwareInsert::requestPingAt(sample_rate_t rate)
+{
+	m_pingSampleRate.store(rate, std::memory_order_relaxed);
 	movePingTo(PingState::Requested);
 }
 
@@ -219,12 +228,19 @@ void HardwareInsert::setMeasured(int measured) noexcept
 
 void HardwareInsert::process(SampleFrame* buffer, f_cnt_t frames, AudioEngine& engine) noexcept
 {
-	if (!m_settings.enabled || m_send.size() < static_cast<std::size_t>(frames)) { return; }
+	// A period that carries no frames has nothing to send and no return to take: it must not claim the
+	// ping (the click would be spent on a block nothing is played from) or write m_send[0].
+	if (!m_settings.enabled || frames == 0 || m_send.size() < static_cast<std::size_t>(frames)) { return; }
 	const sample_rate_t rate = engine.outputSampleRate();
 	invalidateMeasurementForRate(rate);
 	PingWord word = pingWord();
 	auto state = pingStateOf(word);
-	if (state == PingState::Waiting && m_pingSampleRate != rate)
+	// Load the rate only after the acquiring load of the state word: that edges with the release CAS
+	// in requestPingAt/movePingTo, so the rate published before the CAS is the one seen here.
+	// The rate the ping in flight was asked for: a ping requested or measured at another rate is
+	// dropped here, before the claim, so the click never goes out on a period it cannot measure.
+	const sample_rate_t pingRate = m_pingSampleRate.load(std::memory_order_relaxed);
+	if ((state == PingState::Requested || state == PingState::Waiting) && pingRate != rate)
 	{
 		cancelPing();
 		word = pingWord();
@@ -327,7 +343,7 @@ bool HardwareInsert::claimPing(PingWord expected, sample_rate_t rate) noexcept
 				std::memory_order_acq_rel, std::memory_order_acquire))
 		{
 			m_pingFrames = 0;
-			m_pingSampleRate = rate;
+			m_pingSampleRate.store(rate, std::memory_order_relaxed);
 			return true;
 		}
 		word = current;  // the failed swap wrote the word as it is now back
@@ -417,7 +433,7 @@ void HardwareInsert::load(const QDomElement& channelElement, f_cnt_t frames)
 		loaded.mix = mixOk && std::isfinite(mix) ? std::clamp(mix, 0.f, 1.f) : Settings{}.mix;  // unparsable or non-finite: the default
 		bool latencyOk = false;
 		const int latency = element.attribute(QStringLiteral("latency"), QStringLiteral("-1")).toInt(&latencyOk);
-		if (latencyOk) { loaded.latencyOverride = latency; }
+		if (latencyOk) { loaded.latencyOverride = std::min(latency, LatencyCompensation::MaxFrames); }
 		loadMeasurement(element, rate, loaded);
 		loaded.measuredSend = loaded.send;
 		loaded.measuredReturn = loaded.ret;

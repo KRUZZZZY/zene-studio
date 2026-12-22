@@ -56,6 +56,7 @@ class NoteKeyboardView;
 class NoteLaneView;
 class NoteRuler;
 class ShellButton;
+class ShellOverflowRow;
 
 //! The editor's tools (docs/NOTE-EDITOR.md §3): FL Studio's piano-roll tools and letters - Draw P, Select E,
 //! Slice C, Delete D (Erase), Play Y (Audition), Paint B, Mute T. Keys 1..7 pick them too, in this order.
@@ -202,12 +203,12 @@ protected:
 
 private:
 	QWidget* buildToolbar();
-	void addToolButtons(QWidget* bar, QHBoxLayout* row);
-	void addGridControls(QWidget* bar, QHBoxLayout* row);
-	void addFoldControls(QWidget* bar, QHBoxLayout* row);
-	void addScaleButton(QWidget* bar, QHBoxLayout* row);
-	void addViewButtons(QWidget* bar, QHBoxLayout* row);
-	void addNotesMenu(QWidget* bar, QHBoxLayout* row);
+	void addToolButtons(QWidget* bar, ShellOverflowRow* row);
+	void addGridControls(QWidget* bar, ShellOverflowRow* row);
+	void addFoldControls(QWidget* bar, ShellOverflowRow* row);
+	void addScaleButton(QWidget* bar, ShellOverflowRow* row);
+	void addViewButtons(QWidget* bar, ShellOverflowRow* row);
+	void addNotesMenu(QWidget* bar, ShellOverflowRow* row);
 	void fillNotesMenu(QMenu* menu);
 	void fillVelocityMenu(QMenu* menu, const QJsonObject& scoped);
 	void fillTimingMenu(QMenu* menu, const QJsonObject& scoped);
@@ -255,6 +256,9 @@ private:
 	//! and a held audition key is released on the instrument it sounds on.
 	void cancelGestures();
 	void fitIfPending();
+	//! gui-1211: the canvas retries the deferred fit from its own resize, when layout gives it
+	//! a usable size after this editor's resize check ran (the canvas is sized after its parent).
+	friend class NoteCanvas;
 
 	NoteEditorState m_state;
 	NoteRuler* m_ruler = nullptr;

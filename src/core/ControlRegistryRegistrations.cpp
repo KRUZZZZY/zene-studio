@@ -41,6 +41,7 @@
 
 #include "CollabCommands.h"
 #include "OscCommands.h"
+#include "ControlFrontEnd.h"
 #include "ControllerScript.h"
 #include "ControlHardwareIoSupport.h"
 #include "ControlRegistry.h"
@@ -144,6 +145,7 @@ void registerControlCommands(ControlRegistry& registry)
 	registerNoteHarmonyCommands(registry);
 	registerNotePlaybackCommands(registry);
 	registerMixerToolCommands(registry);
+	registerChainToolCommands(registry);
 	registerSessionPerformCommands(registry);
 	registerSessionSubSceneCommands(registry);
 	registerCompGroupCommands(registry);
@@ -215,6 +217,15 @@ void registerControlCommands(ControlRegistry& registry)
 	registerPluginEditorCommands(registry);
 	registerClipTrimCommands(registry);
 	registerClipStateCommands(registry);  // Q050-521: clip.get_state, clip.rename
+	registerProjectNotesCommands(registry);  // Rune engine gaps: project.notes_get, project.notes_set
+	registerNoteAuditionCommands(registry);  // Rune engine gaps: note.audition_start, note.audition_stop
+	registerPatternCommands(registry);  // Rune engine gaps: pattern.get_state, pattern.track_add, pattern.track_remove
+	registerTrackParamCommands(registry);  // Rune engine gaps: track.param_list, track.param_get, track.param_set
+	registerSongControllerCommands(registry);  // Rune engine gaps: songcontroller.* (the Controller Rack's controllers)
+	registerMeterScopeCommand(registry);  // Rune engine lane 3: meter.scope
+	registerMidiTestCommands(registry);  // Rune engine lane 3: midi.test_*
+	registerMidiEntryCommands(registry);  // Rune engine lane 3: midi.learn_start, note.step_input_set
+	registerBrowserFavoriteCommands(registry);  // Rune engine lane 3: browser.favorites_*
 	// The destructive waveform editor's first slice (board card #706): the
 	// sample.* group over SampleClip's non-destructive model - the generator,
 	// then the four bakers - each its own translation unit. No compile-time
@@ -273,6 +284,7 @@ void registerControlCommands(ControlRegistry& registry)
 	registerLivecodeCommands(registry);
 	// Q050-334.1: ordered, bounded project-change events for local control clients.
 	registerEventsCommands(registry);
+	registerInterfaceCommands(registry);
 	// board card #712: the session-wide dynamic-tuning table (MTS-ESP
 	// host-wide tuning) - the mts.* group over include/SessionTuning.h.
 	registerMtsCommands(registry);

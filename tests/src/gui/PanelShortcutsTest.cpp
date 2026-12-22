@@ -86,6 +86,16 @@ ControlResult run(const QString& id, const QJsonObject& args = QJsonObject())
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! The footer's switch for panel @a id.
+ShellButton* footerSwitch(Shell* shell, const QString& id)
+{
+	for (ShellButton* candidate : shell->findChildren<ShellButton*>())
+	{
+		if (candidate->defaultAction() == shell->panelAction(id)) { return candidate; }
+	}
+	return nullptr;
+}
+
 //! The key all four contexts get: one no menu action carries.
 const QString SharedKey = QStringLiteral("Ctrl+Alt+J");
 
@@ -123,6 +133,20 @@ QPushButton* button(CommandListDialog& dialog, const QString& text)
 		if (candidate->text() == text) { return candidate; }
 	}
 	return nullptr;
+}
+
+//! The first row of @a dialog that is a menu action carrying a key: a row "Set Keys..." edits.
+int firstKeyedMenuRow(CommandListDialog& dialog)
+{
+	for (int index = 0; index < dialog.rowCount(); ++index)
+	{
+		const QJsonObject row = dialog.row(index);
+		if (row.value(QStringLiteral("scope")).toString().isEmpty() && !row.value(QStringLiteral("keys")).toString().isEmpty())
+		{
+			return index;
+		}
+	}
+	return -1;
 }
 
 /*! Bind @a id in @a scope to @a keys the way the user does: select the row in the shortcuts page,
@@ -474,6 +498,70 @@ private slots:
 			QCOMPARE(shell->model().view(), view);
 			QVERIFY(views.at(index)->isChecked());
 		}
+	}
+
+	//! gui-1129-main-devices: the footer's Devices switch, clicked in the real main window (the sweep clicked it at
+	//! (306, 985) with the Note Editor open), opens Devices in the bottom region in place of the Note Editor - also
+	//! while the engine is still starting, because window.toggle is interface state and needs no engine.
+	void aFooterPanelSwitchOpensItsPanelBeforeTheEngineIsReady()
+	{
+		Shell* shell = getGUI()->mainWindow()->shell();
+		shell->setView(ShellView::Arrange);
+		getGUI()->mainWindow()->resize(1600, 1000);
+		QCoreApplication::processEvents();
+		ShellButton* devicesSwitch = footerSwitch(shell, QStringLiteral("devices"));
+		QVERIFY2(devicesSwitch != nullptr && devicesSwitch->isVisible(), "the footer has no visible Devices switch");
+		for (const bool ready : {true, false})
+		{
+			ControlRegistry::setReady(ready);
+			QVERIFY(shell->revealPanel(QStringLiteral("detail")));
+			QVERIFY(!shell->model().isVisible(QStringLiteral("devices")));
+			QTest::mouseClick(devicesSwitch, Qt::LeftButton);
+			QVERIFY2(shell->model().isVisible(QStringLiteral("devices")), "the Devices switch ignored the click");
+			QVERIFY(!shell->model().isVisible(QStringLiteral("detail")));
+			QCOMPARE(shell->model().openIn(ShellRegion::Bottom), QStringLiteral("devices"));
+			QVERIFY(devicesSwitch->isChecked());
+		}
+		ControlRegistry::setReady(true);
+	}
+
+	/*! cluster new-p15-296: the shortcut field of the real "Set Keys..." form refuses text that names
+	 *  no key sequence, and keeps the key the field already held. The row action opens the form for
+	 *  shortcuts.set with the row's id and scope; the field is written here the way a caller's default
+	 *  or a script writes it (CommandForm::setField), because the key-capture widget itself only takes
+	 *  key presses. Text Qt cannot read used to become one null key: the field read back blank, so the
+	 *  required 'keys' argument was gone while the write had answered true.
+	 *  ZENE_SET_KEYS_FORM_SHOT names a PNG the form is grabbed into after the refused write, so the
+	 *  picture is the field's own state; it is taken before the assertions on purpose, so the evidence
+	 *  run with the fix reverted still writes the picture it then fails on. */
+	void theSetKeysFormRefusesTextThatIsNoKeySequence()
+	{
+		CommandListDialog dialog(CommandLists::shortcuts());
+		dialog.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+		const int row = firstKeyedMenuRow(dialog);
+		QVERIFY2(row >= 0, "the shortcuts list has no bound menu action for Set Keys... to edit");
+		dialog.table()->selectDataRow(row);
+		QPushButton* set = button(dialog, QStringLiteral("Set Keys..."));
+		QVERIFY2(set != nullptr, "the shortcuts list offers no Set Keys... action");
+		QTest::mouseClick(set, Qt::LeftButton);
+		CommandForm* form = nullptr;
+		for (CommandForm* candidate : dialog.findChildren<CommandForm*>())
+		{
+			if (candidate->isVisible()) { form = candidate; }
+		}
+		QVERIFY2(form != nullptr, "Set Keys... opened no command form");
+		QVERIFY2(form->setField(QStringLiteral("keys"), QStringLiteral("ctrl+shift+k")),
+			"the shortcut field refused a real key sequence");
+		const bool taken = form->setField(QStringLiteral("keys"), QStringLiteral("not a key"));
+		const QString shot = qEnvironmentVariable("ZENE_SET_KEYS_FORM_SHOT");
+		if (!shot.isEmpty()) { QVERIFY2(form->grab().save(shot), qPrintable(shot)); }
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("keys")).toString(), QStringLiteral("Ctrl+Shift+K"));  // kept, not emptied
+		QVERIFY2(!taken, "the shortcut field took text that names no key sequence");
+		form->close();
 	}
 
 private:

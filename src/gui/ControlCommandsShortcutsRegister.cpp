@@ -76,7 +76,9 @@ void registerShortcutCommands(ControlRegistry& registry)
 		"command it declares, its current keys, the code's own default and whether the user overrode it; "
 		"'conflict' names the actions of the SAME scope already on those keys (a clash to resolve, while the "
 		"same key in another scope is not one). 'query' filters by id, keys, command or scope; 'scope' keeps "
-		"one context. 'conflict_count' is how many rows clash."),
+		"one context. 'conflict_count' is how many rows clash. Without a window the actions are the attached front end's "
+		"(interface.attach `actions`) and every other id a key is stored for; each change to the map is announced as a "
+		"`shortcuts_changed` event."),
 		objectSchema({{QStringLiteral("query"), stringProperty()}, {QStringLiteral("scope"), panelScope}}),
 		objectSchema({{QStringLiteral("bindings"), arrayProperty()}, {QStringLiteral("count"), integerProperty()},
 			{QStringLiteral("overridden_count"), integerProperty()}, {QStringLiteral("conflict_count"), integerProperty()},

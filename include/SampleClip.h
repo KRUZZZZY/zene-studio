@@ -152,6 +152,17 @@ public:
 	 *  outside the window is clamped to the window's nearest edge. */
 	TimePos timelinePosAt(f_cnt_t sourceFrame) const override;
 
+	/*! The SAME mapping, wide: the tick it means before it is narrowed into a
+	 *  TimePos, so a caller can tell a position outside `tick_t` from a real one.
+	 *
+	 *  The clip's origin is a timeline tick a project file chooses - `pos` goes
+	 *  through SampleClip::loadSettings to Clip::movePosition, which clamps at
+	 *  zero only - and a source frame's offset is added to it. In `tick_t` that
+	 *  sum overflowed for a clip loaded near the last tick, before any caller
+	 *  could see the position was out of range (BUG new-p15-33). timelinePosAt()
+	 *  is this value clamped into `tick_t`; the beat map reads this one. */
+	qint64 timelineTickAt(f_cnt_t sourceFrame) const;
+
 	/*! The clip's own rate: source frames per project tick (#597).
 	 *
 	 *  For a `FollowProject` clip this is exactly `Engine::framesPerTick()`, so
@@ -227,6 +238,17 @@ public:
 	 *  is unchanged for every existing project. */
 	int windowTicksFor(const SampleWindow& window) const;
 
+	/*! The ticks `frames` span under `framesPerTick`: THE division every length in
+	 *  this class makes, so a caller predicting a clip's length before it exists
+	 *  cannot come out a tick short of it, float rounding included (cluster
+	 *  new-p14-10). Zero for a nonpositive divisor. */
+	static int ticksForWindow(f_cnt_t frames, float framesPerTick);
+
+	/*! The frames one tick spans at `sampleRate`: the clip's own rate, rescaled by
+	 *  the tempo ratio a source-tempo (leader) clip plays at. A nonpositive
+	 *  `sourceTempo` or `projectTempo` answers the clip's own rate. */
+	static float framesPerTickFor(int sampleRate, float sourceTempo, float projectTempo);
+
 	/*! True while this clip's playback is the pre-warp linear one: no markers
 	 *  and the default (project-following) tempo. SamplePlayHandle uses it to
 	 *  keep the historical length arithmetic bit for bit. */
@@ -264,6 +286,11 @@ public:
 	//! Audio thread: take the take prepared for this clip (see prepareRecordTake), or nullptr
 	//! when none is ready. Allocates nothing; the caller owns the handle.
 	SampleRecordHandle* claimRecordHandle() noexcept;
+	//! Main thread: the input channel the clip's next takes record (a record route's selected channel,
+	//! gui-1129), or -1 for the engine's stereo input bus, which is what an armed clip always recorded.
+	//! Set it before arming: a take reads it when it is built. Disarming puts it back to -1. Not saved.
+	void setRecordInputChannel(int channel) noexcept { m_recordInputChannel = channel; }
+	int recordInputChannel() const noexcept { return m_recordInputChannel; }
 	//! Main thread: a recording pass ended with \a take (may be null) and \a droppedFrames lost
 	//! on overflow. While the transport still records (\a continues, a loop wrap or a jump) the
 	//! take becomes a new take clip on a take lane and the clip stays armed; otherwise a
@@ -273,6 +300,10 @@ public:
 	//! The arming this clip is in: it changes on every arm, so a take prepared under an earlier
 	//! arming can tell it no longer belongs to the current one.
 	std::uint64_t armGeneration() const noexcept { return m_armGeneration; }
+	//! Main thread: \a ended is set to true when the take that ENDS the current arming lands (the transport
+	//! stopped recording), and is then let go. clip.set_record's undo step holds it, so its redo puts the
+	//! clip back the way the recording left it - disarmed, holding the take - instead of arming it again.
+	void setArmEndWitness(std::shared_ptr<bool> ended) { m_armEndWitness = std::move(ended); }
 	//! Takes this clip holds ready for its next passes (0 to 2). Zero once disarmed.
 	int recordTakesReady() const noexcept { return (m_preparedRecord != nullptr) + (m_spareRecord != nullptr); }
 	//! Frames the last take of this clip lost to capture overflow (0 before any take).
@@ -323,6 +354,7 @@ private:
 	// to Clip with its `<warp>` serialisation (SPEC-ARCH-4 census row 5); the
 	// accessors and the mapping above read the inherited members unchanged.
 	BoolModel m_recordModel;
+	int m_recordInputChannel = -1;  //!< see setRecordInputChannel()
 	//! The take prepared for the next recording pass (main thread builds it, the audio thread
 	//! claims it through claimRecordHandle()). Written under the engine's change lock.
 	SampleRecordHandle* m_preparedRecord = nullptr;
@@ -332,10 +364,14 @@ private:
 	//! Recording passes of the current arming that became takes on the lanes.
 	int m_recordPasses = 0;
 	std::uint64_t m_armGeneration = 0;
+	//! See setArmEndWitness(). Main thread only; never copied with the clip.
+	std::shared_ptr<bool> m_armEndWitness;
 	//! Written on the main thread by the reaper; read by record.get_state, whichever thread asks.
 	std::atomic<std::uint64_t> m_lastTakeDroppedFrames{0};
 	//! Main thread: build the missing takes into m_preparedRecord / m_spareRecord.
 	void releaseRecordTakes();
+	//! Main thread: the `take_landed` interface event for the take acceptRecordedTake was handed.
+	void publishTakeLanded(qint64 frames, std::uint64_t droppedFrames, bool continues, bool earlierArming) const;
 	//! Main thread, at the arm: one journal step, a checkpoint of the track as it was before the arm.
 	void journalArmStep();
 	//! Main thread: an armed clip's take on a new take lane; \a newestIsActive makes it the active

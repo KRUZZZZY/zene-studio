@@ -186,6 +186,13 @@ void renderPeriod(lmms::Lb302Synth& synth)
 	renderPeriod(synth, std::span<lmms::SampleFrame>(buffer));
 }
 
+lmms::NotePlayHandle* acquireNote(lmms::InstrumentTrack& track, lmms::f_cnt_t frames)
+{
+	const lmms::Note note{lmms::TimePos{static_cast<lmms::tick_t>(frames)}, lmms::TimePos{0}, lmms::DefaultKey};
+	return lmms::NotePlayHandleManager::acquire(&track, 0, frames, note, nullptr, -1,
+		lmms::NotePlayHandle::Origin::MidiClip);
+}
+
 } // namespace
 
 // The watch has to see every allocation this binary makes, so the global
@@ -250,6 +257,12 @@ private slots:
 
 	//! Loaded project settings are likewise adopted at the next period.
 	void lb302LoadedFilterSettingsApplyAtTheNextBlock();
+
+	//! A note destroyed while still queued must not be played from the queue.
+	void lb302PendingNoteDestroyedBeforeConsumptionIsNotPlayed();
+
+	//! A live queued note still starts its voice when the queue is drained.
+	void lb302QueuedLiveNoteStartsWhenConsumed();
 
 private:
 	//! Enqueues enough notes to take the enqueue failsafe, and reports what the
@@ -572,6 +585,87 @@ void Lb302NotePathTest::lb302LoadedFilterSettingsApplyAtTheNextBlock()
 	QVERIFY(qFuzzyCompare(savedElement.attribute("vcf_dec").toFloat(), 0.75f));
 	QVERIFY(qFuzzyCompare(savedElement.attribute("dist").toFloat(), 0.2f));
 	QVERIFY(savedElement.attribute("db24").toFloat() != 0.f);
+}
+
+void Lb302NotePathTest::lb302PendingNoteDestroyedBeforeConsumptionIsNotPlayed()
+{
+	using namespace lmms;
+
+	InstrumentTrack track{Engine::getSong()};
+	// The track must own the synth so handle destruction forwards
+	// deleteNotePluginData() to it, as in the engine.
+	auto* synthOwner = new Lb302Synth{&track};
+	track.setInstrumentForTest(synthOwner);
+	Lb302Synth& synth = *synthOwner;
+
+	const auto frames = Engine::audioEngine()->framesPerPeriod();
+	std::vector<SampleFrame> data(static_cast<std::size_t>(frames));
+	const std::span<SampleFrame> buffer{data};
+
+	NotePlayHandle* handle = acquireNote(track, frames);
+	const float frequency = handle->frequency();
+	synth.playNote(handle, buffer);
+
+	// Enqueueing alone must arm the handle for deleteNotePluginData():
+	// NotePlayHandle::~NotePlayHandle only calls it when m_pluginData is
+	// non-null (NotePlayHandle.cpp), and playImpl() has not run yet.
+	const bool markedWhilePending = handle->m_pluginData != nullptr;
+
+	// Engine disposal: destructor runs (which must cancel the queued entry)
+	// and the pooled slot returns to the manager, exactly as on stop.
+	NotePlayHandleManager::release(handle);
+
+	renderPeriod(synth, buffer);
+
+	const bool stillPlaying = synth.m_playingNote == handle;
+	const bool frequencyAdopted = synth.m_trueFreq == frequency;
+	const bool voiceStarted = synth.m_vcoInc != 0.f;
+	QVERIFY2(markedWhilePending && !stillPlaying && !frequencyAdopted && !voiceStarted,
+		qPrintable(QString{"a note destroyed while queued was played: marked=%1 playing=%2 "
+			"freqAdopted=%3 voiceStarted=%4"}
+			.arg(markedWhilePending).arg(stillPlaying).arg(frequencyAdopted).arg(voiceStarted)));
+}
+
+void Lb302NotePathTest::lb302QueuedLiveNoteStartsWhenConsumed()
+{
+	using namespace lmms;
+
+	InstrumentTrack track{Engine::getSong()};
+	auto* synthOwner = new Lb302Synth{&track};
+	track.setInstrumentForTest(synthOwner);
+	Lb302Synth& synth = *synthOwner;
+
+	const auto frames = Engine::audioEngine()->framesPerPeriod();
+	std::vector<SampleFrame> data(static_cast<std::size_t>(frames));
+	const std::span<SampleFrame> buffer{data};
+
+	NotePlayHandle* handle = acquireNote(track, frames);
+	const float frequency = handle->frequency();
+	synth.playNote(handle, buffer);
+
+	// Pending state: marked so destruction notifies the synth, but not yet
+	// promoted to the synth's started-note marker.
+	const bool markedWhilePending = handle->m_pluginData != nullptr
+		&& handle->m_pluginData != static_cast<void*>(&synth);
+
+	renderPeriod(synth, buffer);
+	const bool startedOnConsumption = synth.m_playingNote == handle
+		&& handle->m_pluginData == static_cast<void*>(&synth)
+		&& synth.m_trueFreq == frequency && synth.m_vcoInc != 0.f;
+
+	// A second period for the same live note stays on the same voice.
+	synth.playNote(handle, buffer);
+	renderPeriod(synth, buffer);
+	const bool stillPlaying = synth.m_playingNote == handle && synth.m_trueFreq == frequency;
+
+	NotePlayHandleManager::release(handle);
+	const bool clearedOnDestruction = synth.m_playingNote == nullptr;
+
+	QVERIFY2(markedWhilePending && startedOnConsumption && stillPlaying && clearedOnDestruction,
+		qPrintable(QString{"a live queued note did not start/stay/clear correctly: pending=%1 "
+			"started=%2 still=%3 cleared=%4"}
+			.arg(markedWhilePending).arg(startedOnConsumption).arg(stillPlaying)
+			.arg(clearedOnDestruction)));
 }
 
 QTEST_MAIN(Lb302NotePathTest)

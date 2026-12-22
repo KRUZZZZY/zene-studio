@@ -150,15 +150,39 @@ Effect* restoreFailed(ControlErrorKind kind, const QString& message)
 
 /*! The track's XML, or an empty string when it could not be captured.
  *
- * Bounded at StructuralSnapshotLimit: a track whose serialized state is larger
+ * Bounded at \a maxChars (the control surface passes StructuralSnapshotLimit): a track whose serialized state is larger
  * than the bound is REFUSED rather than captured truncated, because the restore
  * would then rebuild a corrupt track.
  */
-QString captureTrack(const Track* track)
+QString captureTrack(const Track* track, int maxChars)
 {
 	QString xml;
-	if (!captureTrackXml(track, &xml, StructuralSnapshotLimit)) { return QString(); }
+	if (!captureTrackXml(track, &xml, maxChars)) { return QString(); }
 	return xml;
+}
+
+/*! Gives a just-restored track its own routing channel when it is a folder.
+ *
+ * A restored routing folder's `mixch` names the channel it had when the
+ * checkpoint was taken, and the delete this step reverses gave that channel
+ * back - so the index is somebody else's now (or past the end). The folder is
+ * given one of its own rather than left adopting a strip it does not own. The
+ * saved index is stale by construction, even when it is still in range: it then
+ * names whichever strip came down into it.
+ *
+ * Both restore paths need this: the single-track undo in journalTrackRemoval()
+ * and the grouped undo in restoreGroup() (new-p20-40 - the grouped path restored
+ * the saved index verbatim, so undoing a folder-plus-lanes delete put the
+ * folder back onto another strip's channel).
+ */
+void repairRestoredFolderRouting(Track* restored)
+{
+	if (auto* folder = dynamic_cast<TrackFolder*>(restored))
+	{
+		folder->setMixerChannel(-1);
+		QString error;
+		folder->ensureRoutingChannel(&error);
+	}
 }
 
 /*! True when \a xml is a device document that can rebuild \a effect: it parses,
@@ -243,6 +267,16 @@ bool journalTrackMove(Track* track, int fromIndex, int toIndex)
 	Song* song = Engine::getSong();
 	if (song == nullptr || track == nullptr || fromIndex < 0 || toIndex < 0) { return false; }
 
+	// BOTH indices are held to the list the step will replay against
+	// (new-p23-69). Each replay asks moveTrackToIndex(), which refuses an index
+	// past the end - so a step recorded for such an index can never do its
+	// work. It would still be pushed onto the undo stack, where the next
+	// control.undo consumes it and takes back no edit at all: the recorded pair
+	// would claim a reorder the container cannot make. The sibling's rule, at
+	// the moment the inverse is recorded.
+	const int count = static_cast<int>(song->tracks().size());
+	if (fromIndex >= count || toIndex >= count) { return false; }
+
 	// By id, never by pointer: a later removal and its undo rebuild the track as a new object (review W3-batchB #1).
 	const int id = track->id();
 	return addStructuralUndoStep(
@@ -255,7 +289,7 @@ bool journalTrackMove(Track* track, int fromIndex, int toIndex)
 		0);
 }
 
-bool journalTrackRemoval(Track* track)
+bool journalTrackRemoval(Track* track, int maxChars)
 {
 	Song* song = Engine::getSong();
 	if (song == nullptr || track == nullptr) { return false; }
@@ -263,7 +297,7 @@ bool journalTrackRemoval(Track* track)
 	const int index = trackIndexIn(song, track);
 	if (index < 0) { return false; }
 
-	const QString xml = captureTrack(track);
+	const QString xml = captureTrack(track, maxChars);
 	// No capture, no inverse: a step that claimed to restore the track but held
 	// no document would make control.undo take back an OLDER edit instead.
 	if (xml.isEmpty()) { return false; }
@@ -279,18 +313,7 @@ bool journalTrackRemoval(Track* track)
 			// ... and where it was, not at the end: the restore path appends,
 			// the same way the project loader does when it builds a song.
 			if (restored != nullptr) { moveTrackToIndex(restored, index); }
-			// A restored routing folder's `mixch` names the channel it had when the
-			// checkpoint was taken, and the delete this step reverses gave that
-			// channel back - so the index is somebody else's now. The folder is
-			// given one of its own rather than left adopting a strip it does not own.
-			if (auto* folder = dynamic_cast<TrackFolder*>(restored))
-			{
-				// The saved index is stale by construction (see above), even when it
-				// is still in range - it then names whichever strip came down into it.
-				folder->setMixerChannel(-1);
-				QString error;
-				folder->ensureRoutingChannel(&error);
-			}
+			repairRestoredFolderRouting(restored);
 		},
 		[id]() {
 			if (Track* live = trackWithId(*id)) { removeTrack(live); }
@@ -313,13 +336,13 @@ struct GroupCapture
 
 //! Captures every member of \a group, or nothing: a member that cannot be captured
 //! refuses the whole inverse rather than recording a step that restores only part.
-bool captureGroup(Song* song, const std::vector<Track*>& group, std::vector<GroupCapture>* captures)
+bool captureGroup(Song* song, const std::vector<Track*>& group, int maxChars, std::vector<GroupCapture>* captures)
 {
 	for (Track* each : group)
 	{
 		const int index = trackIndexIn(song, each);
 		if (index < 0) { return false; }
-		const QString xml = captureTrack(each);
+		const QString xml = captureTrack(each, maxChars);
 		if (xml.isEmpty()) { return false; }
 		captures->push_back({index, each->id(), xml, sessionCellsOfPatternTrack(each)});
 	}
@@ -334,6 +357,9 @@ void restoreGroup(Song* song, const std::vector<GroupCapture>& captures)
 		if (Track* restored = restoreTrackFromXml(capture.xml, song))
 		{
 			moveTrackToIndex(restored, capture.index);
+			// Same repair journalTrackRemoval()'s undo applies: a restored folder's
+			// saved `mixch` is stale by construction (new-p20-40).
+			repairRestoredFolderRouting(restored);
 			restoreSessionPatternCells(capture.cells, restored);
 		}
 	}
@@ -350,22 +376,22 @@ void removeGroup(const std::vector<GroupCapture>& captures)
 
 } // namespace
 
-bool journalTrackRemovalWithLanes(Track* owner)
+bool journalTrackRemovalWithLanes(Track* owner, int maxChars)
 {
 	Song* song = Engine::getSong();
 	if (song == nullptr || owner == nullptr) { return false; }
 
 	std::vector<Track*> group{owner};
 	for (Track* lane : owner->automationLaneChildren()) { group.push_back(lane); }
-	if (group.size() == 1) { return journalTrackRemoval(owner); }
+	if (group.size() == 1) { return journalTrackRemoval(owner, maxChars); }
 
 	std::vector<GroupCapture> captures;
-	if (!captureGroup(song, group, &captures)) { return false; }
+	if (!captureGroup(song, group, maxChars, &captures)) { return false; }
 	// Ascending index: the undo recreates in list order, exactly as the loader rebuilds a song.
 	std::sort(captures.begin(), captures.end(),
 		[](const GroupCapture& a, const GroupCapture& b) { return a.index < b.index; });
 
-	int bytes = 0;
+	qint64 bytes = 0;
 	for (const GroupCapture& capture : captures) { bytes += capture.xml.size(); }
 	return addStructuralUndoStep(
 		[song, captures]() { restoreGroup(song, captures); },
@@ -502,6 +528,7 @@ bool attachRecordedDevice(EffectChain* chain, Effect* effect, int index)
 	// device joins a chain from here on.
 	const QList<AutomatableModel*> models = effect->findChildren<AutomatableModel*>(
 		QString(), Qt::FindChildrenRecursively);
+	QList<AutomatableModel*> registeredByThisAttach;
 	for (AutomatableModel* model : models)
 	{
 		if (!model->isRegisteredWithAudioEngine())
@@ -509,13 +536,12 @@ bool attachRecordedDevice(EffectChain* chain, Effect* effect, int index)
 			if (!Engine::audioEngine()->registerAutomatableModel(model))
 			{
 				// A later model may fail after earlier ones were published. Remove
-				// every published model before discarding the unattached device.
-				for (AutomatableModel* registeredModel : models)
+				// only the models THIS attach published before discarding the
+				// unattached device: a model that was already registered when
+				// the attach started (skipped above) keeps its registration.
+				for (AutomatableModel* registeredModel : registeredByThisAttach)
 				{
-					if (registeredModel->isRegisteredWithAudioEngine())
-					{
-						Engine::audioEngine()->unregisterAutomatableModel(registeredModel);
-					}
+					Engine::audioEngine()->unregisterAutomatableModel(registeredModel);
 				}
 				effect->deleteLater();
 				restoreFailed(ControlErrorKind::Refused,
@@ -523,6 +549,7 @@ bool attachRecordedDevice(EffectChain* chain, Effect* effect, int index)
 						"so the structural restore was not applied"));
 				return false;
 			}
+			registeredByThisAttach.append(model);
 		}
 	}
 	// The only change to the chain, and the only part that needs the audio change
@@ -766,14 +793,26 @@ bool journalRemovalDocument(EffectChain* chain, Effect* effect, int index, const
 		xml.size() + static_cast<qint64>(abSlotsSnapshotSize(abSnapshot)));
 }
 
-void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot)
+void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot, bool chainWasEnabled)
 {
 	const auto chainOf = recordedChainFinder(chain);
 	const QString plugin = pluginNameOf(effect);
 	auto made = std::make_shared<QPointer<Effect>>(effect);
+	// The switch is part of the record (new-p14-80): taking the last device off
+	// switches a chain off, so the undo puts back the value the chain had before
+	// the load, and appending the device again is what switches it on after the
+	// load. Both closures run with the journal paused, so neither the removal,
+	// the append nor the restore pushes a checkpoint of its own: the step is the
+	// one checkpoint.
 	addUndoStep(
-		[chainOf, made, slot, plugin]() { removeRecordedEffect(chainOf(), *made, slot, plugin); },
+		[chainOf, made, slot, plugin, chainWasEnabled]() {
+			JournalPause quiet;
+			EffectChain* live = chainOf();
+			removeRecordedEffect(live, *made, slot, plugin);
+			if (live != nullptr) { live->setEnabledUnjournalled(chainWasEnabled); }
+		},
 		[chainOf, made, entry, slot]() {
+			JournalPause quiet;
 			EffectChain* live = chainOf();
 			ControlResult error;
 			Effect* restored = live != nullptr ? controlInstantiateDevice(entry, live, &error) : nullptr;

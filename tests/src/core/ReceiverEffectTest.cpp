@@ -31,6 +31,8 @@
 
 #include <QtTest>
 
+#include <system_error>
+
 #include <QDir>
 #include <QDomDocument>
 #include <QDomElement>
@@ -356,6 +358,50 @@ private slots:
 		QVERIFY(!take->recording());
 		QVERIFY(QFileInfo(folder).isDir());
 		QVERIFY(QDir(folder).isEmpty());
+		chain.clear();
+	}
+
+	//! A writer thread the OS refuses must leave no half take behind: start() reports the failure like its
+	//! other open failures, and the same path records once the OS gives a thread again.
+	void takeSurvivesAWriterThreadThatCannotStart()
+	{
+		EffectChain chain{nullptr};
+		Effect* recorder = Effect::instantiate(QStringLiteral("insertrecorder"), &chain, nullptr);
+		QVERIFY2(recorder != nullptr, "the InsertRecorder module did not load: it is built with this test, so this is a failure");
+		chain.appendEffect(recorder);
+		TakeRecorder* take = TakeRecorder::of(recorder);
+		QVERIFY(take != nullptr);
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("refused-thread.wav"));
+
+		// The seam fails the start the way the OS does when it cannot give a thread: start() says so
+		// instead of throwing out of itself with the opened file still in hand.
+		TakeRecorder::failNextWriterThreadStartForTesting();
+		QString why;
+		bool started = true;
+		bool escaped = false;
+		try
+		{
+			started = take->start(path, 44100, &why);
+		}
+		catch (const std::system_error&)
+		{
+			escaped = true;
+		}
+		QVERIFY2(!escaped, "a thread-creation failure escaped start() instead of being reported");
+		QVERIFY(!started);
+		QVERIFY(!take->recording());
+		QVERIFY(take->lastTake().isEmpty());
+		QVERIFY(!why.isEmpty());
+		QVERIFY2(why.contains(path), qPrintable(why));
+		// Nothing of the failed take stays: no empty WAV to leak a handle on or to claim the path.
+		QVERIFY(!QFileInfo::exists(path));
+
+		// The same path records now: the refused start closed what it opened and left nothing in the way.
+		recordTake(chain, *take, path, 10);
+		QCOMPARE(take->lastTake(), path);
+		QCOMPARE(wavFrames(path), static_cast<sf_count_t>(10 * Frames));
 		chain.clear();
 	}
 };

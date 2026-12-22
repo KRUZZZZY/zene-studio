@@ -32,6 +32,7 @@
 #include "ControlServer.h"
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 
 #include <QJsonDocument>
@@ -267,8 +268,12 @@ bool mayBindPath(const QString& path, const char* nativePath, bool* unlinkStale,
 	}
 	if (state == PathState::StaleSocket)
 	{
-		qWarning("control socket: unlinking the stale socket file %s left by an earlier instance",
-			qPrintable(path));
+		// The caller is told the socket it found was removed; see reportTypedError
+		// for why this goes to stderr with fprintf rather than through qWarning.
+		const QByteArray notice = QStringLiteral("control socket: unlinking the stale socket "
+			"file %1 left by an earlier instance\n").arg(path).toLocal8Bit();
+		std::fwrite(notice.constData(), 1, static_cast<std::size_t>(notice.size()), stderr);
+		std::fflush(stderr);
 		*unlinkStale = true;
 	}
 	return true;
@@ -328,8 +333,16 @@ void reportTypedError(ControlErrorKind kind, const QString& message)
 	reply.insert(QStringLiteral("ok"), false);
 	reply.insert(QStringLiteral("error"), error);
 	const QByteArray line = QJsonDocument(reply).toJson(QJsonDocument::Compact);
-	// "%s": the message is a path, which may contain '%'.
-	qWarning("control socket: %s", line.constData());
+	// stderr directly, NOT qWarning: this line is the contract's only output for a
+	// launcher whose instance refused to start (docs/CONTROL-SOCKET-PATH-SAFETY.md
+	// §3), and Qt's logging is CONFIGURABLE - QT_LOGGING_RULES, a qtlogging.ini, an
+	// installed message handler or journald redirection each drop or divert a
+	// qWarning, which left the refusal silent and read as "nothing was refused".
+	// "control socket: " is the prefix the qWarning shape had, kept byte-identical;
+	// the line is written as bytes ("%s" is unsafe for a path holding '%').
+	const QByteArray refusal = "control socket: " + line + "\n";
+	std::fwrite(refusal.constData(), 1, static_cast<std::size_t>(refusal.size()), stderr);
+	std::fflush(stderr);
 }
 
 //! The invalid_args refusal for a path listen() cannot accept, or an empty
@@ -482,6 +495,7 @@ void ControlServer::close()
 
 	if (m_notifier)
 	{
+		m_notifier->setEnabled(false);
 		m_notifier->deleteLater();
 		m_notifier = nullptr;
 	}
@@ -503,9 +517,10 @@ void ControlServer::close()
 			// The path was replaced while we were listening: that socket is somebody
 			// else's, and unlinking it would leave them listening where nothing can
 			// reach them (docs/CONTROL-SURFACE-FUZZ.md F1). Say so instead.
-			qWarning("control socket: not unlinking %s: the path now holds a different file "
-				"(it was replaced while this instance was listening)",
-				qPrintable(m_path));
+			const QByteArray notice = QStringLiteral("control socket: not unlinking %1: the path now holds a different file "
+				"(it was replaced while this instance was listening)\n").arg(m_path).toLocal8Bit();
+			std::fwrite(notice.constData(), 1, static_cast<std::size_t>(notice.size()), stderr);
+			std::fflush(stderr);
 		}
 		m_path.clear();
 	}

@@ -110,6 +110,8 @@ registry and `control.undo_depth`:
 | `clip.resize` | `clip` | dragging a clip's edge |
 | `mixer.set_volume` | `channel` | dragging a fader |
 | `plugin.param_set` | `target,plugin,name,index` | dragging a device knob |
+| `track.param_set` | `track,param` | dragging one of a track's own knobs |
+| `songcontroller.param_set` | `index,param` | dragging a controller's knob |
 | `rack.macro_set` | `channel,macro` | dragging a macro |
 | `rack.macro_set_pair` | `channel,x_macro,y_macro` | dragging the XY pad (two macros, one step) |
 | `chord.set` | `pos` | re-editing the chord event at one timeline position |
@@ -121,8 +123,9 @@ that declares `coalescesWrapped` (only `arrangement.nudge` today) joins its ONE 
 that call's target: a burst is one undo step and one record (extended per press, `commands` counts the presses), and
 a press after an unrelated command starts a new one. A wrapper with two or more nested calls never joins a run. A call
 a mutating command runs never coalesces into a step below that command (`ControlRegistry::runHandler`). The
-`arrangement.nudge` row is `not_mutating`, so the anti-drift test accepts a declaration on a wrapper only when the
-command is non-mutating and carries `coalescesWrapped`; every other declaration must still be `true_inverse`.
+`arrangement.nudge`'s registration is non-mutating (`cmd.mutating = false`) and carries `coalescesWrapped`, so the
+anti-drift test accepts the declaration on that wrapper; its TABLE row is `true_inverse` (cluster new-p14-75: a
+successful call changes project state through `clip.move`), and every other declaration is `true_inverse` too.
 
 Every one of them is `true_inverse` (a live `ProjectJournal` checkpoint), which is a requirement and not
 a coincidence: a step can only be merged into another step if both restore live state. The anti-drift
@@ -233,11 +236,19 @@ record said so truthfully. Two separate defects:
    and the TRACK's capture from the fourth move (`clip-10` at 480, `clip-11` at 768): different journal objects,
    so the merge's "earliest capture of each object wins" kept both. `ProjectJournal::restoreStep` restored them in
    push order - the clip to 0, then the track, whose reload re-creates every clip from its saved XML and put
-   `clip-10` back at 480. **The rule now:** a step's objects are restored newest capture first. That is exactly
-   undoing the merged steps one by one (the container comes back as it was before the later steps, then the
-   earlier capture of the clip puts it where the run started), and it holds for every merge - a command's own
-   checkpoints (`mergeCheckpointsSince`), a coalesced run, the canvas drag (`afterUserMove`). Nothing about WHICH
-   captures a merge keeps changed. Root cause `src/core/ProjectJournal.cpp` (`restoreStep`, the restore loop).
+   `clip-10` back at 480. **The rule now** (`restoreOrder`, `src/core/ProjectJournal.cpp`): a step's captures are
+   restored in push order, EXCEPT that a capture taken before a later capture of an object that contains it (its
+   QObject parents: a Track owns its clips and its models) is restored just after that container; captures moved
+   behind the same container go newest first. A container captured FIRST already holds every later member's
+   pre-state, so push order restores it and then members whose values are already right - nothing observable
+   happens twice. A container captured LATER holds a member's later state, so the member must come back after it,
+   which is what undoing the merged steps one by one would do. Nothing about WHICH captures a merge keeps changed.
+   *Correction (2026-11-28, same lane):* the first version of this fix restored every step newest capture first.
+   That broke `ExternalMidiDeviceTest` (`oneUndoRestoresTheDevice`, `anEmptyPortPresetRestoresOutputOff`):
+   `device.external_set` checkpoints its track and then each port model journals its own change, so newest-first
+   restored the models one at a time - three program changes went to the gear, on the newer channel, where the
+   undo owes one. The container rule keeps both: that step is container-first, the clip run is container-later.
+
 2. **The label of a second undo.** Records are never popped: after `control.undo` took back the move, the newest
    record was still the move's, whose step was now on the redo stack, so the next undo found the journal's top
    (`clip.add`'s step, serial 3) not matching it and called it an "unrecorded edit". The label is documented for

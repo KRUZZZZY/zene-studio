@@ -36,6 +36,7 @@
 #include "lmms_export.h"
 
 class QGridLayout;
+class QCloseEvent;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -98,8 +99,11 @@ private:
 	};
 
 	QString chooseSample();
-	ControlResult run(const QString& command, const QJsonObject& args);
-	void setPad(int pad, const QString& field, const QJsonValue& value);
+	//! Runs @a command and puts its outcome in the status line under @a label, the control's own
+	//! words: a musician reads "Add Pad: done", never the command's key.
+	ControlResult run(const QString& label, const QString& command, const QJsonObject& args);
+	//! Runs track.drum_rack_pad_set for @a field, its outcome in the status line under @a label.
+	void setPad(int pad, const QString& label, const QString& field, const QJsonValue& value);
 	void rebuild(const QJsonArray& pads, const QStringList& signature);
 	void addRow(int pad, const QString& track);
 	void showPads(const QJsonArray& pads);
@@ -107,6 +111,8 @@ private:
 	void fillEffectsMenu(QMenu* menu, const QJsonObject& pad);
 	const std::vector<Device>& effectDevices();
 	const Row* rowAt(int pad) const;
+	//! gui-1211: hands the activation back to the window the panel belongs to (see the .cpp).
+	void closeEvent(QCloseEvent* event) override;
 
 	QString m_folderId;
 	QGridLayout* m_grid = nullptr;

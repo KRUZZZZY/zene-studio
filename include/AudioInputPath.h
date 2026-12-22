@@ -64,8 +64,9 @@ namespace lmms
  *  - publishOpen()/publishUnavailable()/publishClosed() are called by a backend
  *    while it opens or closes the device - never from the audio thread and
  *    never from the capture thread;
- *  - addCapturedFrames()/addOverrun() are called from the CAPTURE thread: two
- *    relaxed atomic adds and nothing else - no allocation, no lock, no syscall;
+ *  - addCapturedFrames()/addOverrun()/markCaptureFailed() are called from the
+ *    CAPTURE thread: one atomic operation each and nothing else - no
+ *    allocation, no lock, no syscall;
  *  - live(), and the accessors below it, are called from the UI thread.
  *
  * The configuration keys live under the `audioinput` class
@@ -109,6 +110,11 @@ public:
 	{
 		bool captureCapable = false;   //!< does THIS backend implement capture at all
 		bool open = false;             //!< is the capture device open
+		//! The capture thread stopped on an unrecoverable error (cluster 5489) and
+		//! no publishOpen()/publishUnavailable()/publishClosed() has cleared it
+		//! since: it delivers no more frames, so a stereo-bus route must not read
+		//! as fed from frames that arrived before the failure (cluster new-p8-78).
+		int captureFailed = 0;         //!< the backend's error code; 0 while none
 		QString device;                //!< what was opened (or attempted)
 		QString reason;                //!< why it is not open; empty while it is
 		int channels = 0;              //!< channels the device actually granted
@@ -169,6 +175,11 @@ public:
 	static void addCapturedFrames(std::uint64_t frames) noexcept;
 	//! Capture thread only: one READI failure was recovered from.
 	static void addOverrun() noexcept;
+	//! Capture thread only: the capture stopped on \a errorCode (negative, the
+	//! backend's own code), an error it could not recover from. One atomic
+	//! store: live() reports the capture closed from now on, until the next
+	//! publishOpen()/publishUnavailable()/publishClosed() (cluster 5489).
+	static void markCaptureFailed(int errorCode) noexcept;
 
 	//! The channel count a record route may select from RIGHT NOW: what the open
 	//! capture delivers, or the engine bus's own width when none is open. This

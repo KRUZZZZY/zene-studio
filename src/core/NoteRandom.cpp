@@ -74,7 +74,12 @@ bool passesProbability( float probability, uint32_t seed, int key, int pos, int 
 {
 	// Fast paths first: a note that keeps the default probability takes
 	// exactly the code path it took before MIDI depth existed.
-	if( probability >= 1.f ) { return true; }
+	// A non-finite probability is not a probability either. NaN compares false
+	// against both bounds, so it would fall through to a roll it can never pass
+	// and the note would be silent in every pass; -inf would land on "never".
+	// Note::setProbability maps a non-finite value to 1, the documented
+	// "always plays" default, and so does this.
+	if( !std::isfinite( probability ) || probability >= 1.f ) { return true; }
 	if( probability <= 0.f ) { return false; }
 	return rollUnit( seed, key, pos, length, 0 ) < probability;
 }

@@ -49,11 +49,13 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
+#include "DeviceOptions.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "LatencyCompensation.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 #include "PlayHandle.h"
 #include "Plugin.h"
 #include "SampleFrame.h"
@@ -213,6 +215,27 @@ public:
 private:
 	int m_pos = 0;
 };
+
+//! One real period of a single handle feeding mixer channel 1: the optional ramp play handle, the
+//! alignment pass, then the mixer's own start-of-period reset of the channel bus (zeroed samples,
+//! every quiet flag set) before the handle mixes into it.
+void renderChannelOnePeriod(Mixer* mixer, AudioBusHandle& handle, RampPlayHandle* ramp)
+{
+	if (ramp != nullptr) { ramp->doProcessing(); }
+	mixer->prepareMasterMix();
+	mixer->mixerChannel(1)->m_bus.silenceAllChannels();
+	handle.doProcessing();
+	AutomatableModel::incrementPeriodCounter();
+}
+
+bool anyNonZero(const SampleFrame* frames, f_cnt_t count)
+{
+	for (f_cnt_t f = 0; f < count; ++f)
+	{
+		if (frames[f][0] != 0.0f || frames[f][1] != 0.0f) { return true; }
+	}
+	return false;
+}
 
 } // namespace
 
@@ -483,6 +506,12 @@ private slots:
 	//! the published total must be clamped to what the graph can actually
 	//! apply. At the cap the acceptance behaviour is unchanged: the null still
 	//! cancels to exact zero.
+	//!
+	//! cluster new-p8-167: the published total is the graph's LATENCY, not the
+	//! alignment it can honour. The chain reports (and really is) `over`, so
+	//! that path arrives at `over`; the clamped dry path arrives at the cap.
+	//! The last path is `over`, and that is what the total publishes - the
+	//! clamp shortens the applied DELAY, which no path's own latency follows.
 	void latencyAboveTheCapIsClampedAndDiagnosed()
 	{
 		auto mixer = Engine::mixer();
@@ -528,9 +557,10 @@ private slots:
 			cap, over, totalOverCap, combedDb, totalAtCap, cancelledDb,
 			rmsLinear(cancelled, from, to), warningsTotal, warningsAfterOverCap);
 
-		QVERIFY2(totalOverCap == cap,
-			qPrintable(QString("published total %1 was not clamped to the "
-				"applicable %2 frames").arg(totalOverCap).arg(cap)));
+		QVERIFY2(totalOverCap == over,
+			qPrintable(QString("published total %1 is not the last path (%2); the "
+				"delay-line cap %3 reduces the applied delay, not the latency of a "
+				"path that is already that late").arg(totalOverCap).arg(over).arg(cap)));
 		QVERIFY2(combedDb >= -20.0,
 			"the over-cap graph did not comb; the clamp is not real");
 		QVERIFY2(warningsAfterOverCap == 1,
@@ -545,6 +575,62 @@ private slots:
 				.arg(cancelledDb)));
 		QVERIFY2(warningsTotal == 1,
 			"a chain at the cap must not emit a capacity diagnostic");
+	}
+
+	/*! BUG 7 (cluster new-p8-167): a clamped compensation delay makes a path
+	 *  arrive EARLY; it does not shorten a path that is naturally that late.
+	 *  ch2's chain reports - and really is - 116 frames past
+	 *  LatencyCompensation::MaxFrames, so ch1's dry path cannot be delayed the
+	 *  whole 16500 and lands at the cap instead: measured on the rendered
+	 *  audio, the dry path arrives `cap` frames after its input and the latent
+	 *  path `cap + 116`. The LAST path is the graph's latency, so that is what
+	 *  Mixer::totalLatencyFrames() must publish: min(alignment, cap) understated
+	 *  it by the clamped-away remainder, and this number is what a null test's
+	 *  shift and a render's skip are set from. */
+	void thePublishedTotalIsTheLastPathWhenADelayIsClamped()
+	{
+		auto mixer = Engine::mixer();
+		const int cap = LatencyCompensation::MaxFrames;
+		const int over = cap + 116;  // a hosted instrument may report past the lines
+		const int fpp = static_cast<int>(periodFrames());
+		const int periods = (over + 6 * fpp) / fpp + 1;
+		const int from = over + 3 * fpp;
+		const int to = periods * fpp;
+
+		auto build = [mixer, over] {
+			mixer->clear();
+			while (mixer->numChannels() < 3) { mixer->createChannel(); }
+			EffectChain* chain = chainOf(mixer, 2);
+			chain->appendEffect(new LatentDelayEffect(chain, over, over));
+		};
+
+		// The late path: its own chain is as late as it reports, so it is the
+		// alignment point itself and no compensation delay is asked of it.
+		build();
+		const auto latePath = renderSignal(mixer, {2}, periods);
+		const double lateErrDb = residualDb(latePath, from, to, over, 1.0);
+		const int total = mixer->totalLatencyFrames();
+
+		// The early path: the dry channel asked for the whole alignment and the
+		// delay line clamped it to its capacity.
+		build();
+		const auto earlyPath = renderSignal(mixer, {1}, periods);
+		const double earlyErrDb = residualDb(earlyPath, from, to, cap, 1.0);
+
+		evidence("PDC_CLAMP_TOTAL cap=%d over=%d total=%d late_path_vs_%d_dbfs=%.2f "
+			"early_path_vs_%d_dbfs=%.2f periods=%d",
+			cap, over, total, over, lateErrDb, cap, earlyErrDb, periods);
+
+		QVERIFY2(lateErrDb <= -60.0,
+			qPrintable(QString("the latent path does not arrive at its own %1 frames "
+				"(residual %2 dBFS)").arg(over).arg(lateErrDb)));
+		QVERIFY2(earlyErrDb <= -60.0,
+			qPrintable(QString("the dry path is not clamped to the %1-frame capacity "
+				"(residual at that shift %2 dBFS)").arg(cap).arg(earlyErrDb)));
+		QVERIFY2(total == over,
+			qPrintable(QString("the published total is %1 frames, but the last path "
+				"arrives at %2: the clamp shortens the applied delay, not the graph's "
+				"latency").arg(total).arg(over)));
 	}
 
 	/*! Luna cluster 4871: `delay_line_clamped` must mean WHAT IT SAYS - that a
@@ -683,6 +769,42 @@ private slots:
 			"the compensated handle path is not decisively better than the control");
 		QVERIFY2(sha256(compensated) != sha256(control),
 			"the compensated and under-reported handle renders are identical");
+	}
+
+	//! Cluster new-p17-221: a track that plays and then goes silent keeps feeding its channel from the
+	//! compensation delay line for `kLatency` more frames. AudioBusHandle::doProcessing only refreshed
+	//! the bus quiet flags while m_bufferUsage was set (before compensation), so on the silent periods
+	//! the delayed samples were mixed in under all-quiet flags and the channel's own effect (which
+	//! reads the flags) treated the input as silence.
+	void handleInputPathTailIsNotMarkedSilent()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 2) { mixer->createChannel(); }
+
+		AudioBusHandle dry{QStringLiteral("pdc-tail-dry"), false};
+		dry.setNextMixerChannel(1);
+		AudioBusHandle latent{QStringLiteral("pdc-tail-latent"), true};
+		latent.setNextMixerChannel(1);
+		EffectChain* chain = latent.effects();
+		chain->appendEffect(new LatentDelayEffect(chain, kLatency, kLatency));
+
+		RampPlayHandle ph;
+		dry.addPlayHandle(&ph);
+		for (int p = 0; p < 4; ++p) { renderChannelOnePeriod(mixer, dry, &ph); }
+		QCOMPARE(mixer->channelInputLatency(1), kLatency);
+
+		// The play handle goes away: m_bufferUsage is false from here on, the delay line still holds audio.
+		dry.removePlayHandle(&ph);
+		renderChannelOnePeriod(mixer, dry, nullptr);
+
+		MixerChannel* channel = mixer->mixerChannel(1);
+		QVERIFY2(anyNonZero(channel->m_buffer, periodFrames()),
+			"premise: the compensation delay line did not output its tail");
+		const auto& quiet = channel->m_bus.quietChannels();
+		QVERIFY2(!quiet[0] && !quiet[1],
+			"delayed audio from the compensation line was mixed under all-quiet flags");
+		evidence("PDC_TAIL quiet0=%d quiet1=%d", static_cast<int>(quiet[0]), static_cast<int>(quiet[1]));
 	}
 
 	//! C2 (mixer audit): on a compensated send the receive loop skips the
@@ -875,6 +997,94 @@ private slots:
 				.arg(nonSilentFrames(firstAfterUnmute))));
 		QVERIFY2(levelDb(secondAfterUnmute) > -20.0,
 			"the compensated send did not resume after the mute");
+	}
+
+	//! Cluster new-p15-35-port: latency compensation undo and redo must refresh
+	//! the chain's cached latency. An in-place device-state restore (what the
+	//! ProjectJournal undo of a device-state checkpoint runs, and what a
+	//! structural undo of a device edit drives through addUndoStep) goes
+	//! through Effect::loadSettings, which restores the enabled flag and the
+	//! device options (latency override) without announcing the change to the
+	//! chain: the enabled model's load path reaches setInitValue, not
+	//! setValue, so no dataChanged fires, and the options load has no signal
+	//! at all. The chain's cached frames then describe the state BEFORE the
+	//! undo, so the mixer's per-period PDC graph compensates against the
+	//! wrong latency until something else happens to refresh it.
+	//!
+	//! The case drives the real journal: a checkpoint of the device is taken,
+	//! the override is changed (through the same assignment applyOptions
+	//! makes, plus its refresh), then undo and redo must each leave
+	//! chain->latencyFrames() describing the device in front of them. The
+	//! no-op control (the new value equals the old) pins that a refresh that
+	//! changes nothing still reads the device's own latency.
+	void latencyRefreshesOnDeviceStateUndoAndRedo()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 2) { mixer->createChannel(); }
+		EffectChain* chain = chainOf(mixer, 1);
+		auto* effect = new LatentDelayEffect(chain, kLatency);
+		chain->appendEffect(effect);
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const auto scopeGuard = qScopeGuard([journal] { journal->clearJournal(); });
+		journal->clearJournal();
+		journal->addJournalCheckPoint(effect);
+
+		QCOMPARE(effect->compensatedLatencyFrames(), kLatency);
+		effect->deviceOptions().latencyOverride = 64;
+		chain->refreshLatency();
+		QCOMPARE(chain->latencyFrames(), 64);
+
+		journal->undo();
+		QCOMPARE(effect->compensatedLatencyFrames(), kLatency);
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		journal->redo();
+		QCOMPARE(effect->compensatedLatencyFrames(), 64);
+		QCOMPARE(chain->latencyFrames(), 64);
+
+		journal->clearJournal();
+		chain->removeEffect(effect);
+		delete effect;
+	}
+
+	//! The bypass leg of the same defect: undoing a bypass restores the
+	//! enabled flag in place. SetValue would announce it (Effect.cpp connects
+	//! the model's dataChanged to refreshLatency); a load does not, because
+	//! the attribute form lands in setInitValue. The chain must still follow.
+	void latencyRefreshesOnBypassStateUndo()
+	{
+		auto mixer = Engine::mixer();
+		mixer->clear();
+		while (mixer->numChannels() < 2) { mixer->createChannel(); }
+		EffectChain* chain = chainOf(mixer, 1);
+		auto* effect = new LatentDelayEffect(chain, kLatency);
+		chain->appendEffect(effect);
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const auto scopeGuard = qScopeGuard([journal] { journal->clearJournal(); });
+		journal->clearJournal();
+		journal->addJournalCheckPoint(effect);
+
+		effect->setEnabled(false);
+		QCOMPARE(chain->latencyFrames(), 0);
+
+		journal->undo();
+		QVERIFY(effect->isEnabled());
+		QCOMPARE(chain->latencyFrames(), kLatency);
+
+		journal->redo();
+		QVERIFY(!effect->isEnabled());
+		QCOMPARE(chain->latencyFrames(), 0);
+
+		journal->clearJournal();
+		chain->removeEffect(effect);
+		delete effect;
 	}
 };
 

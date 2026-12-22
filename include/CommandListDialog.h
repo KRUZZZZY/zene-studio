@@ -56,6 +56,21 @@ struct RowAction
 	bool confirm = false;  //!< ask "are you sure" first, naming the row (on a screen; never headless)
 	bool showResult = false;  //!< show the reply (a comparison, an analysis)
 	QString caution;  //!< what the "are you sure" question adds (what is lost)
+	/*! Show the command's id at the foot of the form this action opens (CommandCall::showCommandId).
+	 *  Off for a row a person edits through a list that already names it in words: a table of zones is
+	 *  not the command surface, and the id is what a script, the socket or MCP would call
+	 *  (gui-1201-session-a-layer-rack-zones-t04: the layer zones' Edit...). */
+	bool showCommandId = true;
+};
+
+//! One entry of a menu button: what it reads as, the command it runs, what that does (a tooltip), and the
+//! objectName it is named by (a test or the accessibility walk); the name may be empty.
+struct ListMenuEntry
+{
+	QString label;
+	CommandCall call;
+	QString tip;
+	QString name;
 };
 
 //! A button under the list that is not about one row (Add, Collect, Refresh...).
@@ -64,6 +79,9 @@ struct ListExtra
 	QString label;
 	CommandCall call;
 	bool confirm = false;  //!< ask "are you sure" first (on a screen; never headless)
+	//! The entries of a menu button, by label; when not empty the button opens this menu instead of running
+	//! `call` in one go - one control for a family of related commands (the shipped keyboard maps, Q050-202).
+	QList<ListMenuEntry> menu;
 };
 
 /*! What a CommandListDialog shows: `listId` run with `listArgs`, the array `arrayKey` of its
@@ -73,7 +91,12 @@ struct ListExtra
  *  object), each row carrying its parent's `parentFields` (as `parent_<field>`), for a list
  *  grouped by owner - every chain's devices and its instrument, every track's take lanes.
  *  With `filterArg` a find field (named `filterLabel`) above the table sets that list argument
- *  and re-reads the list as it is typed in - the clip list's name, the settings' words. */
+ *  and re-reads the list as it is typed in - the clip list's name, the settings' words.
+ *  With `rowScopeField`/`rowScopeValue` (new-p9-197) a child row is shown only while it, or its
+ *  parent (by key), names the value - for a per-track list over the song's modulation layer,
+ *  whose command has no track argument. `parentScopeKeys` are the parent's own keys naming it.
+ *  A scoped list's `summaryKeys` are read from the unfiltered result, so declare only caps and
+ *  constants there - never a whole-layer total (new-p9-197 r3). */
 struct ListSpec
 {
 	QString title;
@@ -88,6 +111,9 @@ struct ListSpec
 	QStringList summaryKeys;
 	QList<RowAction> actions;
 	QList<ListExtra> extras;
+	QString rowScopeField;       //!< child field naming the owner this list is for; empty scopes nothing
+	QString rowScopeValue;       //!< the owner (a track id); never a list argument
+	QStringList parentScopeKeys; //!< the parent's own fields naming the owner (the source's trigger)
 };
 
 /*! The one dialog behind every "list of things, act on one" surface - revisions, missing
@@ -116,6 +142,8 @@ public:
 	//! Run action @a action on row @a index. A form action answers Busy (the form is open).
 	ControlResult runAction(int index, int action);
 	ControlResult runExtra(int index);
+	//! Run entry @a entry of the menu button @a index (the shipped keyboard maps, Q050-202).
+	ControlResult runMenuEntry(int index, int entry);
 	//! The line under the table: the last outcome.
 	QString statusText() const;
 	//! Every outcome so far, oldest first: the Results log's text.
@@ -139,6 +167,8 @@ private:
 	//! The line above the table: how many rows show, then the summary keys.
 	void showSummary();
 	void openRowMenu(int index, const QPoint& at);
+	//! The menu a menu extra's button opens: entry @a entry of extra @a index runs its own call.
+	QMenu* entryMenu(const ListExtra& extra, int index);
 	void report(const QString& label, const ControlResult& result);
 	//! A declined "are you sure": reported, and answered Refused.
 	ControlResult cancelled(const QString& label);

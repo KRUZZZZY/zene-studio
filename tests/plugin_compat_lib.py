@@ -14,6 +14,11 @@ registered commands an agent uses. Every cell is one of four outcomes, and the f
 
 Third-party rows are kept apart from the in-tree fixtures: the fixtures are tests (listed in the page's second section)
 and never appear as rows.
+
+The yabridge slice (Q050-098, tests/yabridge_compat_matrix.py, docs/plugin-compat/yabridge-subjects.json and
+results-yabridge-linux-x86_64.json) is the same matrix run through the Wine bridge: named yabridge and Wine
+versions, the Windows builds of pinned plug-ins, and a fifth step - a rendered-audio measurement. Only
+combinations that runner actually exercised appear as rows there, and the gate refuses any row the pins do not back.
 """
 import hashlib
 import json
@@ -25,11 +30,16 @@ import urllib.request
 
 OUTCOMES = ("pass", "fail", "unsupported", "not_run")
 STEPS = ("listed", "load", "editor", "state")
-STEP_TITLES = {"listed": "Listed", "load": "Load", "editor": "Editor", "state": "State round-trip"}
+# The yabridge slice (Q050-098) measures one step more than the native matrix: a rendered-audio step. It is a
+# separate step list, not a fifth native step, so the native rows keep their measured four outcomes untouched.
+YB_STEPS = ("listed", "load", "editor", "state", "audio")
+STEP_TITLES = {"listed": "Listed", "load": "Load", "editor": "Editor", "state": "State round-trip", "audio": "Audio render"}
 FORMAT_ORDER = {"vst3": 0, "clap": 1, "lv2": 2}
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SUBJECTS = REPO / "docs" / "plugin-compat" / "subjects.json"
 RESULTS = REPO / "docs" / "plugin-compat" / "results-linux-x86_64.json"
+YABRIDGE_SUBJECTS = REPO / "docs" / "plugin-compat" / "yabridge-subjects.json"
+YABRIDGE_RESULTS = REPO / "docs" / "plugin-compat" / "results-yabridge-linux-x86_64.json"
 PAGE = REPO / "docs" / "PLUGIN-COMPATIBILITY.md"
 
 
@@ -112,12 +122,12 @@ def case_names(subject):
     return ["%s/%s" % (subject["id"], step) for step in STEPS]
 
 
-def compare_results(baseline, current):
+def compare_results(baseline, current, steps=STEPS):
     """Per named case: what the baseline said, what this run says, for every case whose outcome moved."""
-    old = {"%s/%s" % (r["id"], s): outcome_of(r, s) for r in baseline["rows"] for s in STEPS}
+    old = {"%s/%s" % (r["id"], s): outcome_of(r, s) for r in baseline["rows"] for s in steps}
     changes = []
     for row in current["rows"]:
-        for step in STEPS:
+        for step in steps:
             name = "%s/%s" % (row["id"], step)
             now = outcome_of(row, step)
             if old.get(name) != now:
@@ -138,11 +148,11 @@ def package_line(row, packages):
     return line
 
 
-def known_failures(rows):
+def known_failures(rows, steps=STEPS):
     """Every non-pass, non-unsupported cell of the rows, with the subject and the detail that explains it."""
     out = []
     for row in rows:
-        for step in STEPS:
+        for step in steps:
             entry = row["steps"].get(step, cell("not_run", ""))
             if entry["outcome"] in ("fail", "not_run"):
                 out.append((row["id"], step, entry["outcome"], entry["detail"]))

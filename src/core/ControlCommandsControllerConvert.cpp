@@ -43,6 +43,7 @@
 #include <QJsonArray>
 
 #include "AutomationClip.h"
+#include "ClipLinks.h"
 #include "ComboBoxModel.h"
 #include "ControlAutomationSupport.h"
 #include "ControlCommandDef.h"
@@ -75,6 +76,22 @@ QJsonArray pointsJson(const std::vector<ControllerPoint>& points)
 		out.append(QJsonObject{{QStringLiteral("tick"), point.tick}, {QStringLiteral("value"), point.value}});
 	}
 	return out;
+}
+
+//! Every member of \p clip's link group with the points its \p controller lane
+//! held BEFORE the edit (see groupLaneBefore in ControlCommandsClipControllers.cpp).
+QJsonArray groupLaneBefore(const MidiClip* clip, int controller)
+{
+	QJsonArray group;
+	for (Clip* member : ClipLinks::groupOf(clip))
+	{
+		const auto* midi = dynamic_cast<const MidiClip*>(member);
+		if (midi == nullptr) { continue; }
+		const ControllerLane* lane = midi->controllers().lane(ControllerKind::ControlChange, controller);
+		group.append(QJsonObject{{QStringLiteral("clip"), clipIdOf(member)},
+			{QStringLiteral("points"), lane != nullptr ? pointsJson(lane->points) : QJsonArray()}});
+	}
+	return group;
 }
 
 //! The names automation.get_state reports a clip's progression by.
@@ -384,14 +401,20 @@ ControlResult convertFromAutomation(const QJsonObject& args)
 
 	const ControllerLane* existing = c.clip->controllers().lane(ControllerKind::ControlChange, c.controller);
 	const QJsonArray before = existing != nullptr ? pointsJson(existing->points) : QJsonArray();
+	const QJsonArray groupBefore = groupLaneBefore(c.clip, c.controller);
 	c.clip->addJournalCheckPoint();
 	c.clip->setControllerPoints(ControllerKind::ControlChange, c.controller, std::move(points));
 	const ControllerLane* now = c.clip->controllers().lane(ControllerKind::ControlChange, c.controller);
 	QJsonObject result = conversionReply(c, now != nullptr ? static_cast<int>(now->points.size()) : 0);
 	result.insert(QStringLiteral("source_progression"), progressionLabel(source->progressionType()));
 	result.insert(QStringLiteral("points"), now != nullptr ? pointsJson(now->points) : QJsonArray());
-	result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("points"), before}},
-		QStringLiteral("clip.controllers_set"), {{QStringLiteral("clip"), clipId(c.ref.id)}, {QStringLiteral("lane"), c.laneId}, {QStringLiteral("points"), before}},
+	// Journal inverse, as in clip.controllers_set (cluster 5138 round 2): the
+	// mirror's peer checkpoints fold into the same step, so undo restores every
+	// member's actual pre-edit lane instead of replaying the source's onto them.
+	result.insert(QStringLiteral("__transaction"), transactionPayload(
+		{{QStringLiteral("clip"), clipId(c.ref.id)}, {QStringLiteral("lane"), c.laneId},
+			{QStringLiteral("points"), before}, {QStringLiteral("group"), groupBefore}},
+		QStringLiteral("control.undo"), QJsonObject(),
 		true, QStringLiteral("MidiClip journal checkpoint: undo restores the clip's lanes")));
 	return ControlResult::success(result);
 }

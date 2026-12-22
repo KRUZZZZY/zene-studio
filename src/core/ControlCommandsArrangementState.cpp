@@ -23,8 +23,10 @@
  */
 
 #include <algorithm>
+#include <optional>
 
 #include <QDir>
+
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -247,6 +249,24 @@ ControlResult disarmTrackArm(TrackRecorder& target, const QString& trackId, int 
 	return ControlResult::success(result);
 }
 
+//! Why a caller-named take @a file cannot be armed onto, or nullopt. Relative is refused; so is a file that already
+//! exists unless the caller says `overwrite` (Q050-514: arming truncated it to a fresh WAV header without a word -
+//! a 1,004-byte file became 44 bytes).
+std::optional<ControlResult> takeFileRefusal(const QString& file, const QJsonObject& args)
+{
+	if (file.isEmpty()) { return std::nullopt; }
+	if (!QFileInfo(file).isAbsolute())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'file' must be absolute: a relative path names a different file in "
+				"the next process, and so does the take journal beside it"));
+	}
+	if (!QFileInfo::exists(file) || args.value(QStringLiteral("overwrite")).toBool()) { return std::nullopt; }
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("'file' %1 already exists: arming would overwrite it with the new take. Pass "
+			"overwrite: true to replace it, or name a new file (or none: the engine then names one)").arg(file));
+}
+
 //! `armed: true`: validate the take path and the input channel, then start a
 //! real capture. No inverse is recorded: the take file the capture writes stays
 //! on disk once the capture stops, so the contract row is irreversible and
@@ -264,12 +284,7 @@ ControlResult armTrackArm(MultiTrackRecorder& recorder, Track* track, const QStr
 	}
 
 	const QString file = args.value(QStringLiteral("file")).toString();
-	if (!file.isEmpty() && !QFileInfo(file).isAbsolute())
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs,
-			QStringLiteral("'file' must be absolute: a relative path names a different file in "
-				"the next process, and so does the take journal beside it"));
-	}
+	if (std::optional<ControlResult> refused = takeFileRefusal(file, args)) { return *refused; }
 	QString takePath;
 	if (file.isEmpty())
 	{
@@ -347,6 +362,13 @@ ControlResult setArm(const QJsonObject& args)
 	{
 		return disarmTrackArm(recorder.track(route), trackId, route);
 	}
+	if (track->isFrozen())
+	{
+		// gui-1129: a frozen track plays its take, not its clips, so a take recorded into it would not play.
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 is frozen: a take recorded into it would not play; freeze.unfreeze first")
+				.arg(control::trackIdOf(track)));
+	}
 	return armTrackArm(recorder, track, trackId, route, args,
 		static_cast<int>(engine->baseSampleRate()));
 }
@@ -362,6 +384,7 @@ void registerTrackSetArm(ControlRegistry& registry)
 		"input channel named by 'input_channel' (default: the route's own index) is written to a "
 		"24-bit WAV and the take is journalled beside it, so a crash mid-take is recoverable "
 		"(record.recovery_get_state). 'file' must be absolute and defaults to zene-take-trk<N>.wav "
+		"(a 'file' that already exists is refused unless 'overwrite' is true) "
 		"beside this instance's recovery file. The frames a route records come from the engine's "
 		"input path, so a route armed while nothing is staged records silence: "
 		"record.input_get_state reports whether a capture device is open and how many frames are "
@@ -369,11 +392,16 @@ void registerTrackSetArm(ControlRegistry& registry)
 		"Arming writes a take file that stays on disk when the capture stops, so it has no "
 		"complete inverse and control.undo refuses this command; stop the capture with this "
 		"command again, armed: false, or with record.disarm_track. Disarming records no inverse "
-		"either, because re-arming starts a NEW take.");
+		"either, because re-arming starts a NEW take. A frozen track is refused (it plays its "
+		"freeze take, not its clips, so a take recorded into it would not play): freeze.unfreeze "
+		"first. When the transport records, an armed sample track with no record clip of its own "
+		"gets a new clip at the play position that records this route's input channel.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("armed"), control::booleanProperty()},
 		{QStringLiteral("file"), control::stringProperty()},
+		// Q050-514: replace an existing 'file' (refused without it).
+		{QStringLiteral("overwrite"), control::booleanProperty()},
 		{QStringLiteral("input_channel"),
 			control::integerProperty(0, AudioInputPath::MaxChannels - 1)},
 	}, {QStringLiteral("track"), QStringLiteral("armed")});
@@ -516,23 +544,37 @@ void registerArrangementStateCommands(ControlRegistry& registry)
 namespace control
 {
 
+//! The route @a track's own arm holds, or -1: the route it armed, else the row it stands on when that route is
+//! armed by nobody else (a route armed by number binds no track and stays this row's, as it always was).
+int armedRouteOf(const MultiTrackRecorder& recorder, const Track* track)
+{
+	// The capture this track started outlives its row: ask the route it is bound to first
+	// (cluster 4736), so its arm button keeps showing state once other tracks move around it.
+	const int own = routeArmedByTrack(recorder, track);
+	if (own >= 0) { return own; }
+	const int route = trackRouteOf(track);
+	if (route < 0 || route >= recorder.trackCount()) { return -1; }
+	const TrackRecorder& target = recorder.track(route);
+	if (!target.isArmed()) { return -1; }
+	// A route armed by ANOTHER track is that track's capture, not this row's: this header must not claim it.
+	const int owner = target.armedTrackId();
+	return (owner < 0 || owner == track->id()) ? route : -1;
+}
+
 bool trackRecordArmed(const Track* track)
 {
 	AudioEngine* engine = Engine::audioEngine();
 	if (engine == nullptr) { return false; }
+	return armedRouteOf(engine->recorder(), track) >= 0;
+}
+
+int trackRecordInputChannel(const Track* track)
+{
+	AudioEngine* engine = Engine::audioEngine();
+	if (engine == nullptr) { return -1; }
 	const MultiTrackRecorder& recorder = engine->recorder();
-	// The capture this track started outlives its row: ask the route it is bound to first
-	// (cluster 4736), so its arm button keeps showing state once other tracks move around it.
-	if (routeArmedByTrack(recorder, track) >= 0) { return true; }
-	const int route = trackRouteOf(track);
-	if (route < 0 || route >= recorder.trackCount()) { return false; }
-	const TrackRecorder& target = recorder.track(route);
-	if (!target.isArmed()) { return false; }
-	// A route armed by ANOTHER track is that track's capture, not this row's: this header must not
-	// claim it. A route armed by number (record.arm_track) binds no track and stays this row's, as
-	// it always was.
-	const int owner = target.armedTrackId();
-	return owner < 0 || owner == track->id();
+	const int route = armedRouteOf(recorder, track);
+	return route >= 0 ? recorder.track(route).inputChannel() : -1;
 }
 
 } // namespace control

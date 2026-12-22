@@ -33,6 +33,7 @@
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ReversibilityTestSupport.h"
+#include "Song.h"
 
 using namespace lmms;
 using namespace revtest;
@@ -141,6 +142,74 @@ private slots:
 		QFile redone(path);
 		QVERIFY(redone.open(QIODevice::ReadOnly));
 		QCOMPARE(redone.readAll(), current);
+	}
+
+	//! project.save to \a path, asserted: the tests below need a session that HAS a
+	//! project file, because keeping that name is exactly what a template the
+	//! command refuses must do.
+	void saveSessionTo(const QString& path)
+	{
+		const ControlResult written = run(QStringLiteral("project.save"),
+			{{QStringLiteral("path"), path}});
+		QVERIFY2(written.ok, qPrintable(written.errorMessage));
+		QCOMPARE(Engine::getSong()->projectFileName(), path);
+	}
+
+	//! cluster new-p22-53: a DIRECTORY is not a template. QFileInfo::exists() is
+	//! true for one, so project.new handed it to Song::createNewProjectFromTemplate();
+	//! loadProject() refuses to read a directory, but that function clears the
+	//! session's file name regardless, and the command answered success for a
+	//! session it never replaced. Both halves are checked: the typed refusal, and
+	//! the session still naming its own file afterwards.
+	void projectNewRefusesADirectoryAsTemplate()
+	{
+		const QString directory = m_dir.path() + QStringLiteral("/a-directory.mpt");
+		QVERIFY(QDir().mkpath(directory));
+		QVERIFY(QFileInfo(directory).isDir());
+		const QString session = m_dir.path() + QStringLiteral("/open-session.mmpz");
+		saveSessionTo(session);
+
+		const ControlResult created = run(QStringLiteral("project.new"),
+			{{QStringLiteral("template"), directory}});
+
+		// The concrete damage first: the session is still the project it was, so
+		// it must still name it. The old code cleared the name here.
+		QCOMPARE(Engine::getSong()->projectFileName(), session);
+		QVERIFY2(!created.ok, "a directory was accepted as a template");
+		QVERIFY2(created.errorKind == ControlErrorKind::NotFound,
+			qPrintable(created.errorMessage));
+	}
+
+	//! The failure path the command already had: a path that is not there is still
+	//! refused, with the same kind and message. isFile() implies exists(), so the
+	//! stricter check cannot change this answer - this is the guard that says so.
+	void projectNewStillRefusesAMissingTemplate()
+	{
+		const QString missing = m_dir.path() + QStringLiteral("/not-there.mpt");
+		QVERIFY(!QFileInfo::exists(missing));
+
+		const ControlResult created = run(QStringLiteral("project.new"),
+			{{QStringLiteral("template"), missing}});
+
+		QVERIFY2(!created.ok, "a missing template was accepted");
+		QVERIFY2(created.errorKind == ControlErrorKind::NotFound,
+			qPrintable(created.errorMessage));
+	}
+
+	//! The other half of the same check: the very same path as a FILE is still a
+	//! template. The session is replaced by it - a new project has no file of its
+	//! own - so the refusal above is about the directory, not about templates.
+	void projectNewStillAcceptsATemplateFile()
+	{
+		const QString templatePath = m_dir.path() + QStringLiteral("/a-real.mpt");
+		saveSessionTo(templatePath);
+
+		const ControlResult created = run(QStringLiteral("project.new"),
+			{{QStringLiteral("template"), templatePath}});
+
+		QVERIFY2(created.ok, qPrintable(created.errorMessage));
+		QCOMPARE(created.result.value(QStringLiteral("template")).toString(), templatePath);
+		QCOMPARE(Engine::getSong()->projectFileName(), QString());
 	}
 };
 

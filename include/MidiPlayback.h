@@ -70,14 +70,17 @@ public:
 	//! Playback stopped: the next tick is a start, and the pass count starts again.
 	void stopped();
 	bool chasingNow() const { return m_chasingNow; }
-	int pass() const { return m_pass.load(std::memory_order_relaxed); }
+	/*! The loop pass since playback started, in the same wide type as Song::loopWraps(): a tick can
+	 *  legitimately be handed a wrap jump larger than INT_MAX, and narrowing that to int would wrap
+	 *  the pass negative, which a recurrence then shifts by (NoteConditions::recursOnPass). */
+	std::uint64_t pass() const { return m_pass.load(std::memory_order_relaxed); }
 
 	/*! The frames a note at song tick @a songTick waits before it starts: the swing of an off-beat
 	 *  plus the playback offset. 0 when neither is set. */
 	f_cnt_t delayFrames(tick_t songTick, float framesPerTick, sample_rate_t sampleRate) const;
 
 	QString elementName() const override;
-	bool shouldPersist() const override { return swing() > 0.f; }
+	bool shouldPersist() const override { return swing() > 0.f || swingGrid() != DefaultSwingGrid; }
 	void save(QDomDocument& doc, QDomElement& parent) const override;
 	void load(const QDomElement& element) override;
 	void clear() override { setSwing(0.f, DefaultSwingGrid); }
@@ -96,7 +99,7 @@ private:
 	std::uint64_t m_lastWraps = 0;  //!< Song::loopWraps() at the last tick: the passes are the wraps since the start
 	bool m_chasingNow = false;
 	std::atomic<bool> m_restart{true};
-	std::atomic<int> m_pass{0};
+	std::atomic<std::uint64_t> m_pass{0};
 };
 
 } // namespace lmms

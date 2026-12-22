@@ -23,6 +23,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
+#include <algorithm>
 #include <initializer_list>
 #include <utility>
 
@@ -33,11 +34,14 @@
 
 #include "AutomatableModel.h"
 #include "ControlEdit.h"
+#include "ControlAutomationSupport.h"
 #include "ControlRegistry.h"
 #include "ControllerConnection.h"
 #include "ControllerSurface.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "MidiController.h"
+#include "MidiLearn.h"
 #include "MidiPort.h"
 #include "Song.h"
 
@@ -59,31 +63,6 @@ namespace
 // the same address.
 // ---------------------------------------------------------------------------
 
-//! The model a connection drives, or nullptr when the connection is not in the
-//! song's object tree (a model deleted after its controller was created).
-//! Walks the same tree ControllerSurface::resolveTarget walks, but matches on
-//! the connection's IDENTITY rather than on a name, so two controls that share
-//! a display name cannot be swapped.
-AutomatableModel* modelOfConnection(const ControllerConnection* wanted)
-{
-	Song* song = Engine::getSong();
-	if (song == nullptr) { return nullptr; }
-
-	QList<QObject*> queue;
-	queue.append(song);
-	while (!queue.isEmpty())
-	{
-		QObject* obj = queue.takeFirst();
-		auto* model = dynamic_cast<AutomatableModel*>(obj);
-		if (model != nullptr && model->controllerConnection() == wanted)
-		{
-			return model;
-		}
-		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
-	}
-	return nullptr;
-}
-
 //! Every bound MidiController in the project, with the model it drives.
 struct BoundControl
 {
@@ -104,31 +83,11 @@ QVector<BoundControl> boundControls()
 		BoundControl bound;
 		bound.connection = connection;
 		bound.controller = controller;
-		bound.model = modelOfConnection(connection);
+		bound.model = ControllerSurface::modelOfConnection(connection);
 		if (bound.model != nullptr) { bound.name = bound.model->fullDisplayName(); }
 		result.append(bound);
 	}
 	return result;
-}
-
-//! Whether any model in the song answers to \a name. Used only to tell "no
-//! such control" from "that control exists but no MIDI controller drives it".
-bool modelNamedExists(const QString& name)
-{
-	if (name.isEmpty()) { return false; }
-	Song* song = Engine::getSong();
-	if (song == nullptr) { return false; }
-
-	QList<QObject*> queue;
-	queue.append(song);
-	while (!queue.isEmpty())
-	{
-		QObject* obj = queue.takeFirst();
-		auto* model = dynamic_cast<AutomatableModel*>(obj);
-		if (model != nullptr && model->fullDisplayName() == name) { return true; }
-		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
-	}
-	return false;
 }
 
 //! The other bound control in @a all that answers to @a name too, or nullptr when \a bound is the only one - i.e. when
@@ -203,7 +162,7 @@ BoundControl findBoundControl(const QString& spec, ControlResult* error)
 
 	// Distinguish "no such control" from "the control exists but is not bound
 	// to MIDI": only the first is a name the caller got wrong.
-	const bool exists = modelNamedExists(spec);
+	const bool exists = ControllerSurface::instance().resolveTarget(spec) != nullptr;
 	*error = ControlResult::failure(ControlErrorKind::NotFound,
 		exists
 			? QStringLiteral("'%1' is not driven by a MIDI controller: only a model whose "
@@ -213,11 +172,52 @@ BoundControl findBoundControl(const QString& spec, ControlResult* error)
 	return BoundControl();
 }
 
+//! The control 'track' + 'param' or 'parameter' names, as controller.map takes them and the listing gives them: with
+//! that there is no second one of its name. Without 'track', the one 'control' names (findBoundControl).
+BoundControl boundControlOf(const QJsonObject& args, ControlResult* error)
+{
+	if (!args.contains(QStringLiteral("track"))) { return findBoundControl(args.value(QStringLiteral("control")).toString(), error); }
+	const AutomatableModel* model = controllerMapParameter(args, error);
+	if (model == nullptr) { return {}; }
+	for (const BoundControl& bound : boundControls())
+	{
+		if (bound.model == model) { return bound; }
+	}
+	*error = ControlResult::failure(ControlErrorKind::NotFound,
+		QStringLiteral("'%1' is not driven by a MIDI controller").arg(model->fullDisplayName()));
+	return {};
+}
+
+//! The arguments that put a flag back: the address the call gave, or the name.
+QJsonObject sameControl(const QJsonObject& args, const BoundControl& bound, QJsonObject values)
+{
+	const QJsonObject address = controllerMapAddress(args);
+	for (auto it = address.begin(); it != address.end(); ++it)
+	{
+		if (it.key() != QLatin1String("target")) { values.insert(it.key(), it.value()); }
+	}
+	if (!address.contains(QStringLiteral("track"))) { values.insert(QStringLiteral("control"), bound.name); }
+	return values;
+}
+
+//! Rune W3: what a front end shows for a bound control. `control` is the model's fullDisplayName() - the key the
+//! group's commands take - which is empty for a model with no named parent (a controller.map target on an
+//! instrument); `display_name` is the model's own name, and `track` with `parameter` its surface address
+//! (plugin.param_set's), when it has one, or with `param` a track's own knob or a mixer channel's volume or pan.
+void insertControlAddress(QJsonObject* state, const AutomatableModel* model)
+{
+	state->insert(QStringLiteral("display_name"), model != nullptr ? model->displayName() : QString());
+	if (model == nullptr) { return; }
+	const QJsonObject address = controllerAddressOf(model);
+	for (auto it = address.begin(); it != address.end(); ++it) { state->insert(it.key(), it.value()); }
+}
+
 //! One bound control's state, as every command in this group reports it.
 QJsonObject controlState(const BoundControl& bound)
 {
 	QJsonObject state;
 	state.insert(QStringLiteral("control"), bound.name);
+	insertControlAddress(&state, bound.model);
 	state.insert(QStringLiteral("channel"), bound.controller->midiPort().inputChannel());
 	state.insert(QStringLiteral("controller"), bound.controller->midiPort().inputController());
 	state.insert(QStringLiteral("soft_takeover"), bound.controller->softTakeoverEnabled());
@@ -247,6 +247,10 @@ QJsonObject controlStateSchema(std::initializer_list<std::pair<QString, QJsonObj
 {
 	QJsonObject schema = objectSchema({
 		{QStringLiteral("control"), stringProperty()},
+		{QStringLiteral("display_name"), stringProperty()},
+		{QStringLiteral("track"), stringProperty()},
+		{QStringLiteral("parameter"), stringProperty()},
+		{QStringLiteral("param"), stringProperty()},
 		{QStringLiteral("channel"), integerProperty(0, 16)},
 		{QStringLiteral("controller"), integerProperty(-1, 127)},
 		{QStringLiteral("soft_takeover"), booleanProperty()},
@@ -254,6 +258,7 @@ QJsonObject controlStateSchema(std::initializer_list<std::pair<QString, QJsonObj
 		{QStringLiteral("takeover_target"), numberProperty()},
 		{QStringLiteral("feedback"), booleanProperty()},
 		{QStringLiteral("value"), numberProperty()},
+		{QStringLiteral("changed"), booleanProperty()},
 		{QStringLiteral("output_events_offered"), integerProperty(0, MaxSongLength)},
 		{QStringLiteral("output_events_written"), integerProperty(0, MaxSongLength)},
 	});
@@ -278,7 +283,9 @@ void registerControllerSurfaceState(ControlRegistry& registry)
 	cmd.group = QStringLiteral("controller");
 	cmd.verb = QStringLiteral("surface_state");
 	cmd.description = QStringLiteral("Read-only: every control in this project that a MIDI "
-		"controller drives, addressed by the model's fullDisplayName(). Each entry carries the "
+		"controller drives, addressed by the model's fullDisplayName(), and by 'track' with 'parameter' (a "
+		"device's) or 'param' (a track's own knob, a mixer channel's volume or pan), which tell two of one "
+		"name apart. Each entry carries the "
 		"MIDI channel and controller number, the soft-takeover flag and whether the hardware "
 		"has already taken the control over ('captured'), the value the takeover waits for "
 		"('takeover_target'), the LED/feedback flag and the port's two output counters. "
@@ -308,6 +315,72 @@ void registerControllerSurfaceState(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+//! The transaction whose inverse is the paired command, `applies: command` (the
+//! crash.enable / crash.disable shape): the ControllerConnection is not a
+//! JournallingObject, so no journal step holds the previous flag and target, and
+//! control.undo dispatches controller.soft_takeover with the captured values.
+//! \a restore is that command's arguments: they name the control the way the call did.
+QJsonObject softTakeoverTransaction(const QString& control, const QJsonObject& restore, bool wasEnabled, float wasTarget)
+{
+	QJsonObject transaction = transactionPayload(
+		QJsonObject{{QStringLiteral("control"), control},
+			{QStringLiteral("soft_takeover"), wasEnabled},
+			{QStringLiteral("takeover_target"), static_cast<double>(wasTarget)}},
+		QStringLiteral("controller.soft_takeover"),
+		restore,
+		true,
+		QStringLiteral("the flag is serialized in the project through the model's own "
+			"<connection> element; the ControllerConnection is not a JournallingObject, "
+			"so no ProjectJournal checkpoint holds the previous value and the inverse "
+			"is the paired command controller.soft_takeover carrying the captured flag "
+			"and target, which control.undo dispatches"));
+	QJsonObject inverse = transaction.value(QStringLiteral("inverse")).toObject();
+	inverse.insert(QStringLiteral("applies"), QStringLiteral("command"));
+	transaction.insert(QStringLiteral("inverse"), inverse);
+	return transaction;
+}
+
+/*! What a soft-takeover call asks the control for, read BEFORE anything is
+ *  written: the flag, whether the call would write the takeover point at all,
+ *  and the point it would leave the control on. Comparing this with the control
+ *  is what makes a call the control already satisfies a no-op - the rule
+ *  mixer.cue_send states as `if (after == before)` and comp.play_all_takes as
+ *  `if (previous != enabled)`. Reading the request first is what lets the two
+ *  commands below decide before the write instead of after it. */
+struct SoftTakeoverRequest
+{
+	bool enabled = true;
+	//! Whether the call writes the point: an explicit 'target', or the model's
+	//! own value when the call turns the gate on. Otherwise the point is kept.
+	bool retarget = false;
+	float target = 0.0f;
+};
+
+SoftTakeoverRequest readSoftTakeoverRequest(const QJsonObject& args, const BoundControl& bound)
+{
+	SoftTakeoverRequest request;
+	// No 'enabled' means "turn it on": the deterministic reading of a command
+	// whose subject is the feature itself.
+	request.enabled = args.contains(QStringLiteral("enabled"))
+		? args.value(QStringLiteral("enabled")).toBool() : true;
+	request.retarget = args.contains(QStringLiteral("target"))
+		|| (request.enabled && bound.model != nullptr);
+	if (!request.retarget) { return request; }
+
+	if (args.contains(QStringLiteral("target")))
+	{
+		// The clamp MidiController::setSoftTakeoverTarget applies, so what is
+		// compared below is the value a write would actually leave behind.
+		request.target = std::clamp(
+			static_cast<float>(args.value(QStringLiteral("target")).toDouble()), 0.0f, 1.0f);
+		return request;
+	}
+
+	// Where the controller's travel gives the value the model holds now: the takeover point a user is aiming at.
+	request.target = controllerPositionOf(*bound.model);
+	return request;
+}
+
 void registerControllerSoftTakeover(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -322,74 +395,80 @@ void registerControllerSoftTakeover(ControlRegistry& registry)
 		"MIDI step of it), and only then do that control-change and the ones after it move the "
 		"model. Without 'target' the value the model holds now is used, which is the reading a "
 		"user expects: the surface was in some position when the project was saved. 'control' "
-		"names the model's fullDisplayName() (controller.surface_state lists the names); an "
+		"names the model's fullDisplayName() (controller.surface_state lists the names), or 'track' "
+		"with its 'param' or 'parameter' names it as controller.map does; an "
 		"empty or absent 'control' means the project's only bound MIDI control. 'captured' "
 		"reports whether the hardware has already taken over - it is reset by the first "
 		"movement after enabling, which is what makes a fresh binding wait for the knob.");
 	cmd.argsSchema = objectSchema({
-		{QStringLiteral("control"), stringProperty()},
+		{QStringLiteral("control"), stringProperty()}, {QStringLiteral("track"), stringProperty()},
+		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("enabled"), booleanProperty()},
 		{QStringLiteral("target"), numberProperty()},
 	});
 	cmd.resultSchema = softTakeoverSchema();
 	// SPEC A16: the flag is serialized in the project (MidiController::saveSettings
 	// writes the 'softtakeover' attribute into the model's <connection> element), so
-	// the command IS mutating - but the ControllerConnection is not a
-	// JournallingObject, so no checkpoint holds the previous flag and the row is a
-	// snapshot with reversible=false (ControlReversibilityTableController.cpp).
+	// the command IS mutating - and the ControllerConnection is not a
+	// JournallingObject, so the row is a snapshot whose inverse is the paired
+	// command (applies=command, softTakeoverTransaction above).
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
-		const BoundControl bound = findBoundControl(
-			args.value(QStringLiteral("control")).toString(), &error);
+		const BoundControl bound = boundControlOf(args, &error);
 		if (bound.controller == nullptr) { return error; }
 
 		const bool wasEnabled = bound.controller->softTakeoverEnabled();
 		const float wasTarget = bound.controller->softTakeoverTarget();
+		const SoftTakeoverRequest request = readSoftTakeoverRequest(args, bound);
 
-		// No 'enabled' means "turn it on": the deterministic reading of a command
-		// whose subject is the feature itself.
-		const bool wanted = args.contains(QStringLiteral("enabled"))
-			? args.value(QStringLiteral("enabled")).toBool() : true;
-		bound.controller->setSoftTakeoverEnabled(wanted);
-
-		if (args.contains(QStringLiteral("target")))
+		// A call the control already satisfies changes nothing, so it marks the
+		// project nothing and records no transaction: the before-state it would
+		// carry is the state it finds, and a record for it would be a reversible
+		// no-op on top of the last real change (BUG 12's rule, the one
+		// ControlRegistry::changedNothing() applies to a snapshot row).
+		const bool changed = request.enabled != wasEnabled
+			|| (request.retarget && request.target != wasTarget);
+		if (changed)
 		{
-			bound.controller->setSoftTakeoverTarget(
-				static_cast<float>(args.value(QStringLiteral("target")).toDouble()));
+			bound.controller->setSoftTakeoverEnabled(request.enabled);
+			if (request.retarget) { bound.controller->setSoftTakeoverTarget(request.target); }
+			if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
 		}
-		else if (wanted && bound.model != nullptr)
-		{
-			// The value the model holds now, mapped onto the controller's 0..1
-			// domain. The model's own range is what the fader position means, so
-			// normalising by min/max is the takeover point a user is aiming at.
-			// The accessors are templates (AutomatableModel::value<T>()).
-			const float span = bound.model->maxValue<float>() - bound.model->minValue<float>();
-			const float normalized = span > 0.0f
-				? (bound.model->value<float>() - bound.model->minValue<float>()) / span : 0.0f;
-			bound.controller->setSoftTakeoverTarget(normalized);
-		}
-
-		if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
 
 		QJsonObject result = controlState(bound);
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("soft_takeover"), wasEnabled},
-					{QStringLiteral("takeover_target"), static_cast<double>(wasTarget)}},
-				QStringLiteral("controller.soft_takeover"),
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("enabled"), wasEnabled},
-					{QStringLiteral("target"), static_cast<double>(wasTarget)}},
-				false,
-				QStringLiteral("the flag is serialized in the project through the model's own "
-					"<connection> element; the ControllerConnection is not a JournallingObject, "
-					"so no ProjectJournal checkpoint holds the previous value and the inverse "
-					"is the recorded command, not control.undo")));
+		result.insert(QStringLiteral("changed"), changed);
+		if (changed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				softTakeoverTransaction(bound.name, sameControl(args, bound, {{QStringLiteral("enabled"), wasEnabled},
+					{QStringLiteral("target"), static_cast<double>(wasTarget)}}), wasEnabled, wasTarget));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
+}
+
+/*! Whether a feedback call would change anything this command owns. Turning
+ *  feedback ON performs up to three writes in MidiController::setFeedbackEnabled():
+ *  the flag itself, the port's output MODE (a port that is not output-enabled is
+ *  moved to Duplex, because a port that cannot carry the write would drop it),
+ *  and the port's output CHANNEL (pointed at the channel the control receives
+ *  on, or MidiPort::processOutEvent would filter the write out as "not the
+ *  channel the user selected"). The flag and the port mode are serialized in the
+ *  project, and so is the channel, so a call that would perform ANY of the three
+ *  is a change - including a re-enable after the control was re-learned onto
+ *  another channel: the flag is already on, but the output channel still points
+ *  at the old one and the LED would light on the wrong channel. Read before the
+ *  write, so a call that changes nothing writes nothing (the mixer.cue_send
+ *  rule). */
+bool feedbackWouldChange(const MidiController& controller, bool enabled)
+{
+	if (controller.feedbackEnabled() != enabled) { return true; }
+	if (!enabled) { return false; }
+	const MidiPort& port = controller.midiPort();
+	return !port.isOutputEnabled()
+		|| (port.inputChannel() > 0 && port.outputChannel() != port.inputChannel());
 }
 
 void registerControllerFeedback(ControlRegistry& registry)
@@ -399,7 +478,7 @@ void registerControllerFeedback(ControlRegistry& registry)
 	cmd.group = QStringLiteral("controller");
 	cmd.verb = QStringLiteral("feedback");
 	cmd.description = QStringLiteral("Turn LED/feedback output on or off for one MIDI-bound "
-		"control. With feedback on, every control-change that moves the model is written back "
+		"control (named as controller.soft_takeover names it). With feedback on, every control-change that moves the model is written back "
 		"to the controller as a control-change on the channel the hardware transmits on, so a "
 		"motorised fader or a lit ring follows the value the project holds - including after a "
 		"project load, a MIDI-learn binding or an automation step. Enabling it also moves the "
@@ -412,7 +491,8 @@ void registerControllerFeedback(ControlRegistry& registry)
 		"controller attached nothing consumes the bytes; the count is a write to the client, "
 		"not a proof that a lamp lit.");
 	cmd.argsSchema = objectSchema({
-		{QStringLiteral("control"), stringProperty()},
+		{QStringLiteral("control"), stringProperty()}, {QStringLiteral("track"), stringProperty()},
+		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("enabled"), booleanProperty()},
 	});
 	cmd.resultSchema = feedbackSchema();
@@ -422,8 +502,7 @@ void registerControllerFeedback(ControlRegistry& registry)
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
-		const BoundControl bound = findBoundControl(
-			args.value(QStringLiteral("control")).toString(), &error);
+		const BoundControl bound = boundControlOf(args, &error);
 		if (bound.controller == nullptr) { return error; }
 
 		const bool wasEnabled = bound.controller->feedbackEnabled();
@@ -435,29 +514,40 @@ void registerControllerFeedback(ControlRegistry& registry)
 
 		const bool wanted = args.contains(QStringLiteral("enabled"))
 			? args.value(QStringLiteral("enabled")).toBool() : true;
-		bound.controller->setFeedbackEnabled(wanted);
-
-		if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
+		// A call the control already satisfies writes nothing - no feedback
+		// control-change the hardware did not ask for, no dirty mark and no
+		// transaction. What the control owns is the flag, the port mode and the
+		// port's output channel (see feedbackWouldChange), so a re-enable that
+		// has to realign the channel is still a change.
+		const bool changed = feedbackWouldChange(*bound.controller, wanted);
+		if (changed)
+		{
+			bound.controller->setFeedbackEnabled(wanted);
+			if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
+		}
 
 		const quint64 writesAfter = bound.controller->midiPort().outputEventsWritten();
 
 		QJsonObject result = controlState(bound);
+		result.insert(QStringLiteral("changed"), changed);
 		result.insert(QStringLiteral("written"), writesAfter > writesBefore);
 		result.insert(QStringLiteral("mode"),
 			bound.controller->midiPort().mode() == MidiPort::Mode::Duplex
 				? QStringLiteral("duplex") : QStringLiteral("not-duplex"));
-		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("feedback"), wasEnabled},
-					{QStringLiteral("port_mode"), static_cast<int>(wasMode)}},
-				QStringLiteral("controller.feedback"),
-				QJsonObject{{QStringLiteral("control"), bound.name},
-					{QStringLiteral("enabled"), wasEnabled}},
-				false,
-				QStringLiteral("the flag and the port mode are serialized in the project "
-					"through the model's own <connection> element; neither is inside a "
-					"ProjectJournal checkpoint, so the inverse is the recorded command")));
+		if (changed)
+		{
+			result.insert(QStringLiteral("__transaction"),
+				transactionPayload(
+					QJsonObject{{QStringLiteral("control"), bound.name},
+						{QStringLiteral("feedback"), wasEnabled},
+						{QStringLiteral("port_mode"), static_cast<int>(wasMode)}},
+					QStringLiteral("controller.feedback"),
+					sameControl(args, bound, {{QStringLiteral("enabled"), wasEnabled}}),
+					false,
+					QStringLiteral("the flag and the port mode are serialized in the project "
+						"through the model's own <connection> element; neither is inside a "
+						"ProjectJournal checkpoint, so the inverse is the recorded command")));
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

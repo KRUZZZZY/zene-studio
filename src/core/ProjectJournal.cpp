@@ -22,10 +22,13 @@
  *
  */
 
+#include <algorithm>
 #include <cstdlib>
 #include <utility>
 
 #include <QDomElement>
+#include <QObject>
+#include <QVector>
 #include <QSet>
 
 #include "ProjectJournal.h"
@@ -34,6 +37,7 @@
 #include "lmms_math.h"
 #include "Song.h"
 #include "AutomationClip.h"
+#include "ConnectionRestoreScope.h"
 
 namespace lmms
 {
@@ -61,10 +65,52 @@ ProjectJournal::ProjectJournal() :
 
 
 
+namespace
+{
+
+//! cluster new-p14-238: sets \a on in \a state (a DataFile) and the top object's
+//! own journalling flag, so a capture serialises with the journal-only payload
+//! (s_capturingState) and turns journalling ON for the object being captured.
+//! An armed sample clip has journalling off (that is what stops its take's
+//! changes journaling), and JournallingObject::saveState() answers a null
+//! element for such an object - so a track captured for the redo side would
+//! omit the armed clip entirely, and the redo's restore would delete it
+//! instead of re-arming it. Forcing the top object does not reach the clips a
+//! track serialises below it; Clip::saveState() forces those, each with its
+//! own flag put back. The object's own flag is restored untouched on the way
+//! out: capture serialises, it does not re-enable the object it read.
+class CaptureScope
+{
+public:
+	explicit CaptureScope( JournallingObject * jo ) :
+		m_jo( jo ),
+		m_wasJournalling( jo->isJournalling() ),
+		m_wasCapturing( ProjectJournal::capturingState() )
+	{
+		ProjectJournal::setCapturingState( true );
+		m_jo->setJournalling( true );
+	}
+	~CaptureScope()
+	{
+		m_jo->setJournalling( m_wasJournalling );
+		ProjectJournal::setCapturingState( m_wasCapturing );
+	}
+	CaptureScope( const CaptureScope& ) = delete;
+	CaptureScope& operator=( const CaptureScope& ) = delete;
+
+private:
+	JournallingObject * m_jo;
+	bool m_wasJournalling;
+	bool m_wasCapturing;
+};
+
+} // namespace
+
 //! Captures \a jo's current state, which becomes the redo half of a step.
 void ProjectJournal::captureState( JournallingObject * jo, SavedObject * into ) const
 {
 	DataFile currentState( DataFile::Type::JournalData );
+	const CaptureScope scope( jo );
 	jo->saveState( currentState, currentState.content() );
 	*into = SavedObject( jo->id(), currentState, serialisedBytes( currentState ) );
 }
@@ -79,16 +125,91 @@ void ProjectJournal::restoreState( SavedObject & saved )
 
 	const bool previous = isJournalling();
 	setJournalling( false );
-	jo->restoreState( saved.data.content().firstChildElement() );
+	{
+		const UndoRestoreScope restoring;
+		jo->restoreState( saved.data.content().firstChildElement() );
+	}
 	setJournalling( previous );
 	Engine::getSong()->setModified();
 
-	// loading AutomationClip connections correctly
-	if( !saved.data.content().elementsByTagName( "automationclip" ).isEmpty() )
+	// Loading automationclip connections correctly. elementsByTagName on
+	// the JournalData content element searches only its DESCENDANTS, and
+	// the restored object element <em>is</em> a descendant of that content
+	// element (a checkpoint's content holds the clip element itself), so
+	// a bare clip checkpoint matches here too. The restored element is
+	// checked explicitly as well, so a checkpoint whose root is the clip
+	// resolves even if the content wrapper's shape ever changes.
+	const QDomElement restored = saved.data.content().firstChildElement();
+	const bool carriesClip = restored.tagName() == "automationclip"
+		|| !saved.data.content().elementsByTagName( "automationclip" ).isEmpty();
+	if( carriesClip )
 	{
 		AutomationClip::resolveAllIDs();
 	}
 }
+
+namespace
+{
+
+//! Whether @a inner is @a outer or lives inside it (its QObject parents): a Track owns its clips and its models,
+//! so reloading the track's capture rewrites theirs.
+bool isWithin( const JournallingObject * inner, const JournallingObject * outer )
+{
+	const auto * outerObject = dynamic_cast<const QObject *>( outer );
+	const auto * object = dynamic_cast<const QObject *>( inner );
+	for( ; object != nullptr && outerObject != nullptr; object = object->parent() )
+	{
+		if( object == outerObject ) { return true; }
+	}
+	return false;
+}
+
+//! The index of the newest capture after @a i whose object contains capture @a i's object, or @a i when none.
+//! A capture whose object is gone (a clip a later step deleted) is treated as contained by every later capture:
+//! one of them may re-create it, and restoring a dead object is otherwise a no-op.
+int newestContainerAfter( const QVector<JournallingObject *> & live, int i )
+{
+	int newest = i;
+	for( int j = i + 1; j < live.size(); ++j )
+	{
+		if( live[i] == nullptr || ( live[j] != nullptr && isWithin( live[i], live[j] ) ) ) { newest = j; }
+	}
+	return newest;
+}
+
+/*! Q050-520: the order a step's captures are restored in. Captures of one step are taken in push order, and a
+ *  container's capture holds the state of everything inside it AT ITS OWN TIME. Two cases follow:
+ *   - the container was captured FIRST (a command that checkpoints its track, then lets each model journal its
+ *     own change: device.external_set): its capture already holds every later-captured member's pre-state, so
+ *     push order restores the container and then members whose values are already right - nothing observable
+ *     happens twice (the old order, kept: ExternalMidiDeviceTest counts the program changes the gear is sent);
+ *   - the container was captured LATER than a member (a coalesced clip.move run: the clip at the first move,
+ *     the track at the move whose overlap rule trimmed a neighbour): reloading the container puts the member
+ *     back at the container's LATER state, so the member is restored AFTER it - which is what undoing the
+ *     merged steps one by one would do (the defect ClipMoveUndoTest reproduces).
+ *  So: push order, but a capture moves to just after the newest later capture that contains it; among captures
+ *  moved behind the same container, the newer goes first (a parent captured between a child and the container
+ *  is restored before the child). Returns indices into @a live. */
+QVector<int> restoreOrder( const QVector<JournallingObject *> & live )
+{
+	struct Slot { int after; bool moved; int index; };
+	QVector<Slot> entries;
+	for( int i = 0; i < live.size(); ++i )
+	{
+		const int after = newestContainerAfter( live, i );
+		entries.append( { after, after != i, i } );
+	}
+	std::stable_sort( entries.begin(), entries.end(), []( const Slot & a, const Slot & b ) {
+		if( a.after != b.after ) { return a.after < b.after; }
+		if( a.moved != b.moved ) { return !a.moved; }
+		return a.moved ? a.index > b.index : a.index < b.index;
+	} );
+	QVector<int> order;
+	for( const Slot & slot : entries ) { order.append( slot.index ); }
+	return order;
+}
+
+} // namespace
 
 //! Restores every live object of \a step in one go (SPEC A16: one agent command
 //! is one undoable step, however many objects it wrote).
@@ -114,14 +235,11 @@ bool ProjectJournal::restoreStep( CheckPoint & step, CheckPoint * redo )
 		restoredAny = true;
 	}
 	if( !restoredAny ) { return false; }
-	// Q050-520: restore NEWEST capture first. A merged step (a command's own checkpoints, or a coalesced
-	// run) can hold an object's capture AND a later capture of the object that contains it - a dragged
-	// clip from the first move, the track from a later move whose overlap rule trimmed a neighbour - and
-	// reloading the track re-creates the clip at its LATER position. Restoring in reverse push order is
-	// exactly undoing the merged steps one by one: the container comes back first, then the earlier
-	// capture of the clip puts it where the run started. (Push order left the clip at its third
-	// position and brought the neighbour back - the defect ClipMoveUndoTest reproduces.)
-	for( int i = step.objects.size() - 1; i >= 0; --i ) { restoreState( step.objects[i] ); }
+	// Q050-520: the order across objects (restoreOrder above): push order, except that an object captured
+	// BEFORE a later capture of an object that contains it is restored after that container.
+	QVector<JournallingObject*> live;
+	for( const SavedObject & saved : step.objects ) { live.append( m_joIDs.value( saved.joID, nullptr ) ); }
+	for( const int i : restoreOrder( live ) ) { restoreState( step.objects[i] ); }
 	return true;
 }
 
@@ -138,6 +256,19 @@ void ProjectJournal::setChangeListener( ChangeListener listener )
 void ProjectJournal::notifyChange( Change change )
 {
 	if( s_changeListener ) { s_changeListener( change ); }
+}
+
+/*! Runs one recorded operation of an undo or a redo with journalling off, as restoreState() restores an object.
+ *  Replaying a step must never record a new one: a step pushed mid-replay empties the redo stack (the steps after
+ *  the one being redone are lost) and lands above the step being replayed. Measured with clip.set_record (Q050-514):
+ *  its redo arms the clip, and the arm journals a track checkpoint of its own - so the third of three redos answered
+ *  `redone:false` and the take's clip was left armed. */
+void ProjectJournal::replayAction( const std::function<void()> & action )
+{
+	const bool previous = isJournalling();
+	setJournalling( false );
+	action();
+	setJournalling( previous );
 }
 
 void ProjectJournal::undo()
@@ -157,12 +288,18 @@ void ProjectJournal::undo()
 		redo.snapshotBytes = c.snapshotBytes;
 		redo.loaded = c.loaded;
 		redo.origin = c.originSerial();  // Q050-520: the same change, whichever stack it is on
+		redo.sessionOnly = c.sessionOnly;
 
 		// Objects first: an action may FREE one of them (deleting a MixerChannel
 		// frees its models, deleting a Track frees its clips), and a restore
 		// after the free would be a restore of a dead journal id.
 		bool did = restoreStep( c, &redo );
 		bool redoable = true;
+		// cluster new-p14-238: the actions replay with journalling suppressed
+		// (isReplayingAction): an action that arms a clip journals its arm as a
+		// track checkpoint, which mid-replay would clear the redo stack this
+		// undo is filling and leave a stray undo step behind the one it took.
+		++m_replayDepth;
 		for( int i = c.actions.size() - 1; i >= 0; --i )
 		{
 			// Undo is LIFO, so the recorded operations run in reverse push order
@@ -172,13 +309,14 @@ void ProjectJournal::undo()
 			if( !undoAction ) { continue; }
 			if( redoAction ) { redo.actions.prepend( qMakePair( undoAction, redoAction ) ); }
 			else { redoable = false; }
-			undoAction();
+			replayAction( undoAction );
 			did = true;
 		}
+		--m_replayDepth;
 		if( !did ) { continue; }
 		if( redoable ) { m_redoCheckPoints.push( redo ); }
 		else { m_redoCheckPoints.clear(); }
-		Engine::getSong()->setModified();
+		if( !c.sessionOnly ) { Engine::getSong()->setModified(); }
 		notifyChange( Change::Undo );
 		break;
 	}
@@ -198,27 +336,33 @@ void ProjectJournal::redo()
 		undoState.snapshotBytes = c.snapshotBytes;
 		undoState.loaded = c.loaded;
 		undoState.origin = c.origin;  // Q050-520: set by undo(); the fresh serial below does not change it
+		undoState.sessionOnly = c.sessionOnly;
 
 		bool did = restoreStep( c, &undoState );
 		// Redo replays the recorded operations in push order - the order the command ran them, so a
 		// later one finds what an earlier one made (a chain before the devices put on it) - and the
-		// undo record keeps that order for the next undo to run backwards.
+		// undo record keeps that order for the next undo to run backwards. cluster new-p14-238: the
+		// replay runs with journalling suppressed (isReplayingAction) - see undo().
 		bool declined = false;
+		++m_replayDepth;
 		for( const auto & action : c.actions )
 		{
 			if( !action.second ) { continue; }
 			undoState.actions.append( action );
-			action.second();
+			replayAction( action.second );
 			if( !m_redoDecline.isEmpty() ) { declined = true; break; }
 			did = true;
 		}
+		--m_replayDepth;
 		if( declined )
 		{
 			// The declining action changed nothing, and it is the last action appended. The actions this step
 			// replayed before it are taken back, in reverse, and the step goes back on the redo stack: a redo
 			// that did nothing is not an applied step, so the undo stack gets no entry for it.
 			undoState.actions.removeLast();
-			for( int i = undoState.actions.size() - 1; i >= 0; --i ) { undoState.actions.at( i ).first(); }
+			++m_replayDepth;
+			for( int i = undoState.actions.size() - 1; i >= 0; --i ) { replayAction( undoState.actions.at( i ).first ); }
+			--m_replayDepth;
 			m_redoCheckPoints.push( c );
 			break;
 		}
@@ -231,7 +375,7 @@ void ProjectJournal::redo()
 		m_undoCheckPoints.push( undoState );
 		m_retainedBytes += undoState.bytes;
 		trimUndoStack();
-		Engine::getSong()->setModified();
+		if( !c.sessionOnly ) { Engine::getSong()->setModified(); }
 		notifyChange( Change::Redo );
 		break;
 	}
@@ -247,6 +391,20 @@ QString ProjectJournal::takeRedoDecline()
 	const QString reason = m_redoDecline;
 	m_redoDecline.clear();
 	return reason;
+}
+
+bool ProjectJournal::withdrawTopStep( quint64 serial )
+{
+	const StackChangeNotice stackNotice( this );
+	if( m_undoCheckPoints.isEmpty() || m_undoCheckPoints.top().serial != serial ) { return false; }
+	m_retainedBytes -= m_undoCheckPoints.top().bytes;
+	m_undoCheckPoints.pop();
+	return true;
+}
+
+void ProjectJournal::markTopStepSessionOnly()
+{
+	if( !m_undoCheckPoints.isEmpty() ) { m_undoCheckPoints.top().sessionOnly = true; }
 }
 
 bool ProjectJournal::canUndo() const
@@ -269,12 +427,20 @@ void ProjectJournal::setStackObserver( std::function<void()> observer )
 void ProjectJournal::addJournalCheckPoint( JournallingObject *jo )
 {
 	const StackChangeNotice stackNotice( this );
-	if( !isJournalling() ) { return; }
+	// cluster new-p14-238: a checkpoint requested while undo()/redo() replays a
+	// recorded action is the replay's own journalling, not a new edit - taken,
+	// it would clear the redo stack and sit behind the step being traversed.
+	if( !isJournalling() || isReplayingAction() ) { return; }
 
 	// WF-033: taken before the object's own capture - both are pre-change.
 	const Snapshot before = snapshotForObjectStep();
 	DataFile dataFile( DataFile::Type::JournalData );
-	jo->saveState( dataFile, dataFile.content() );
+	// cluster new-p14-238: taken through captureState(), so a checkpoint of an
+	// object whose own journalling is off (an armed clip's track) still holds
+	// that object, with the journal-only payload a restore needs.
+	SavedObject captured;
+	captureState( jo, &captured );
+	dataFile = captured.data;
 
 	const int bytes = serialisedBytes( dataFile );
 	m_redoCheckPoints.clear();
@@ -292,7 +458,8 @@ void ProjectJournal::addJournalCheckPoint( JournallingObject *jo )
 void ProjectJournal::addJournalCheckPoint( const QVector<JournallingObject *> &objects )
 {
 	const StackChangeNotice stackNotice( this );
-	if( !isJournalling() ) { return; }
+	// cluster new-p14-238: see the single-object form above.
+	if( !isJournalling() || isReplayingAction() ) { return; }
 
 	// One checkpoint, N objects: undo() pops it once and restores all of them,
 	// which is what makes one agent command one Ctrl+Z (SPEC A16).
@@ -323,7 +490,8 @@ void ProjectJournal::addJournalCheckPoint( const QVector<JournallingObject *> &o
 void ProjectJournal::addJournalAction( std::function<void()> undoAction, std::function<void()> redoAction )
 {
 	const StackChangeNotice stackNotice( this );
-	if( !isJournalling() || !undoAction ) { return; }
+	// cluster new-p14-238: see addJournalCheckPoint above.
+	if( !isJournalling() || !undoAction || isReplayingAction() ) { return; }
 
 	m_redoCheckPoints.clear();
 	// An action-only step serialises nothing of its own (its bytes are 0): what
@@ -388,6 +556,7 @@ void ProjectJournal::mergeCheckpointsFrom( int depth )
 	// For each OBJECT, the earliest capture wins: that is the state before the
 	// command, and restoring a later capture would undo only part of it.
 	CheckPoint merged;
+	merged.sessionOnly = true;  // and-ed below: session-only only when every merged step is
 	QSet<jo_id_t> seen;
 	// The bytes of the window that are NOT captured object states: the document
 	// a STRUCTURAL step carries in its closure and was charged when it was
@@ -408,6 +577,7 @@ void ProjectJournal::mergeCheckpointsFrom( int depth )
 		}
 		// Every recorded operation is kept, in push order.
 		merged.actions += step.actions;
+		merged.sessionOnly = merged.sessionOnly && step.sessionOnly;
 		carriedDocuments += step.bytes - captured;
 	}
 	if( merged.empty() ) { m_undoCheckPoints.remove( depth, excess ); return; }

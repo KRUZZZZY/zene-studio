@@ -529,7 +529,8 @@ const ReversibilityRow kRows[] = {
 		"default, which is serialized as their absence",
 		"ProjectJournal (Timeline checkpoint: the same checkpoint and the same "
 		"reset-on-absence rule; the recorded inverse is transport.punch_set with "
-		"the region that was cleared)",
+		"the region that was cleared, or control.undo for a region punch_set must "
+		"refuse - one at or before the origin - which the checkpoint reinstates)",
 		""),
 };
 

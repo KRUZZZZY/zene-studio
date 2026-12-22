@@ -85,28 +85,28 @@ DynProcControlDialog::DynProcControlDialog(
 
 	auto resetButton = new PixmapButton(this, tr("Reset wavegraph"));
 	resetButton -> move( 162, 223 );
-	resetButton -> resize( 13, 48 );
+	resetButton -> resize( 46, 13 );
 	resetButton -> setActiveGraphic( PLUGIN_NAME::getIconPixmap( "reset_active" ) );
 	resetButton -> setInactiveGraphic( PLUGIN_NAME::getIconPixmap( "reset_inactive" ) );
 	resetButton->setToolTip(tr("Reset wavegraph"));
 
 	auto smoothButton = new PixmapButton(this, tr("Smooth wavegraph"));
 	smoothButton -> move( 162, 239 );
-	smoothButton -> resize( 13, 48 );
+	smoothButton -> resize( 46, 13 );
 	smoothButton -> setActiveGraphic( PLUGIN_NAME::getIconPixmap( "smooth_active" ) );
 	smoothButton -> setInactiveGraphic( PLUGIN_NAME::getIconPixmap( "smooth_inactive" ) );
 	smoothButton->setToolTip(tr("Smooth wavegraph"));
 
 	auto addOneButton = new PixmapButton(this, tr("Increase wavegraph amplitude by 1 dB"));
 	addOneButton -> move( 131, 223 );
-	addOneButton -> resize( 13, 29 );
+	addOneButton -> resize( 29, 13 );
 	addOneButton -> setActiveGraphic( PLUGIN_NAME::getIconPixmap( "add1_active" ) );
 	addOneButton -> setInactiveGraphic( PLUGIN_NAME::getIconPixmap( "add1_inactive" ) );
 	addOneButton->setToolTip(tr("Increase wavegraph amplitude by 1 dB"));
 
 	auto subOneButton = new PixmapButton(this, tr("Decrease wavegraph amplitude by 1 dB"));
 	subOneButton -> move( 131, 239 );
-	subOneButton -> resize( 13, 29 );
+	subOneButton -> resize( 29, 13 );
 	subOneButton -> setActiveGraphic( PLUGIN_NAME::getIconPixmap( "sub1_active" ) );
 	subOneButton -> setInactiveGraphic( PLUGIN_NAME::getIconPixmap( "sub1_inactive" ) );
 	subOneButton->setToolTip(tr("Decrease wavegraph amplitude by 1 dB"));

@@ -34,13 +34,18 @@
  */
 
 #include <QByteArray>
+#include <QDomDocument>
+#include <QDomElement>
 #include <QTest>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <span>
 #include <type_traits>
+#include <vector>
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
@@ -53,6 +58,7 @@
 #include "TimePos.h"
 #include "Track.h"
 
+#include "Graph.h"
 #include "Xpressive.h"
 
 namespace lmms
@@ -259,6 +265,39 @@ void runHeldExpressionCheck()
 	}
 }
 
+// --- cluster new-p15-244: a missing/malformed waveform must not keep an
+//     earlier waveform (see XpressiveLoadSettingsWaveformTest below) --------
+
+//! Encodes `values` the way `Xpressive::saveSettings` writes a graph sample.
+QString encodeSamples(const std::vector<float>& values)
+{
+	const QByteArray bytes{reinterpret_cast<const char*>(values.data()),
+		static_cast<int>(values.size() * sizeof(float))};
+	return QString::fromLatin1(bytes.toBase64());
+}
+
+//! A saved element holding only `attribute` (no O1/O2/W1.. expressions, no knobs).
+QDomElement waveformElement(QDomDocument& doc, const QString& attribute, const QString& payload)
+{
+	QDomElement element = doc.createElement(QStringLiteral("xpressive"));
+	if (!payload.isNull()) { element.setAttribute(attribute, payload); }
+	return element;
+}
+
+//! True when every sample of `graph` is the flat value `value`.
+bool allSamplesEqual(const graphModel& graph, float value)
+{
+	return std::all_of(graph.samples(), graph.samples() + graph.length(),
+		[value](float sample) { return sample == value; });
+}
+
+//! True when `graph` still holds `expected` sample for sample.
+bool holdsSamples(const graphModel& graph, const std::vector<float>& expected)
+{
+	return graph.length() == static_cast<int>(expected.size())
+		&& std::equal(graph.samples(), graph.samples() + graph.length(), expected.begin());
+}
+
 } // namespace
 
 class XpressiveExpressionHandoffTest : public QObject
@@ -388,6 +427,148 @@ private slots:
 			"a second publication did not reach the next note");
 
 		m_instrument.reset();
+	}
+
+private:
+	//! A fresh instrument on a fresh track of the song (load-settings cases do
+	//! not render notes, so each gets its own track and song state).
+	std::unique_ptr<Xpressive> startWaveformInstrument()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create(Track::Type::Instrument, Engine::getSong()));
+		if (track == nullptr) { return nullptr; }
+		return std::make_unique<Xpressive>(track);
+	}
+
+private slots:
+	/*! Seed W1 with a distinctive custom waveform (raw and active graphs alike,
+	 *  the way the GUI leaves them after a user draws or edits W1), then load an
+	 *  element whose W1sample attribute is absent. The load is a full settings
+	 *  load: it already resets the expressions and every knob model, so the
+	 *  waveform must go to its default (silence) instead of retaining the custom
+	 *  one. This is BUG 7 of cluster new-p15-244. */
+	void missingWaveformResetsToDefault()
+	{
+		auto instrument = startWaveformInstrument();
+		QVERIFY(instrument != nullptr);
+		const int length = instrument->rawgraphW1().length();
+		const std::vector<float> custom(static_cast<std::size_t>(length), 0.75f);
+		instrument->rawgraphW1().setSamples(custom.data());
+		instrument->graphW1().setSamples(custom.data());
+		QVERIFY(holdsSamples(instrument->rawgraphW1(), custom));
+
+		QDomDocument doc;
+		const QDomElement element = waveformElement(doc, QStringLiteral("W1sample"), {});
+		instrument->loadSettings(element);
+
+		QVERIFY2(allSamplesEqual(instrument->rawgraphW1(), 0.0f),
+			"a missing W1sample kept the earlier custom waveform in the raw graph");
+		QVERIFY2(allSamplesEqual(instrument->graphW1(), 0.0f),
+			"a missing W1sample kept the earlier custom waveform in the active graph");
+		QVERIFY2(std::all_of(instrument->W1().m_samples,
+				instrument->W1().m_samples + instrument->W1().m_length,
+				[](float sample) { return sample == 0.0f; }),
+			"a missing W1sample kept the earlier custom waveform in the audible W1");
+	}
+
+	/*! The same retention through a malformed payload: a W1sample holding one
+	 *  float instead of `length` is refused by the shared loader, and the
+	 *  refused load must still reset the waveform rather than keep the custom
+	 *  one (the smoothing copy after the load would otherwise resurrect it). */
+	void malformedWaveformResetsToDefault()
+	{
+		auto instrument = startWaveformInstrument();
+		QVERIFY(instrument != nullptr);
+		const int length = instrument->rawgraphW1().length();
+		const std::vector<float> custom(static_cast<std::size_t>(length), -0.5f);
+		instrument->rawgraphW1().setSamples(custom.data());
+		instrument->graphW1().setSamples(custom.data());
+
+		QDomDocument doc;
+		const QDomElement element = waveformElement(doc, QStringLiteral("W1sample"),
+			encodeSamples({0.25f}));
+		instrument->loadSettings(element);
+
+		QVERIFY2(allSamplesEqual(instrument->rawgraphW1(), 0.0f),
+			"a malformed W1sample kept the earlier custom waveform in the raw graph");
+		QVERIFY2(allSamplesEqual(instrument->graphW1(), 0.0f),
+			"a malformed W1sample kept the earlier custom waveform in the active graph");
+	}
+
+	/*! The non-finite refusal takes the same path: a W1sample of the right
+	 *  length but holding a NaN is refused, and the custom waveform goes. */
+	void nonFiniteWaveformResetsToDefault()
+	{
+		auto instrument = startWaveformInstrument();
+		QVERIFY(instrument != nullptr);
+		const int length = instrument->rawgraphW1().length();
+		const std::vector<float> custom(static_cast<std::size_t>(length), 0.5f);
+		instrument->rawgraphW1().setSamples(custom.data());
+		instrument->graphW1().setSamples(custom.data());
+
+		std::vector<float> nanWave(static_cast<std::size_t>(length), 0.0f);
+		nanWave[3] = std::numeric_limits<float>::quiet_NaN();
+		QDomDocument doc;
+		const QDomElement element = waveformElement(doc, QStringLiteral("W1sample"),
+			encodeSamples(nanWave));
+		instrument->loadSettings(element);
+
+		QVERIFY2(allSamplesEqual(instrument->rawgraphW1(), 0.0f),
+			"a non-finite W1sample kept the earlier custom waveform in the raw graph");
+		QVERIFY2(allSamplesEqual(instrument->graphW1(), 0.0f),
+			"a non-finite W1sample kept the earlier custom waveform in the active graph");
+	}
+
+	/*! Control: a valid W1sample loads exactly, so the checks above have the
+	 *  power to fail - the reset is tied to the refusal, not to every load. */
+	void validWaveformLoadsExactly()
+	{
+		auto instrument = startWaveformInstrument();
+		QVERIFY(instrument != nullptr);
+		const int length = instrument->rawgraphW1().length();
+		std::vector<float> valid(static_cast<std::size_t>(length));
+		for (int i = 0; i < length; ++i)
+		{
+			valid[static_cast<std::size_t>(i)] = -1.0f + 2.0f * static_cast<float>(i) / static_cast<float>(length);
+		}
+
+		QDomDocument doc;
+		const QDomElement element = waveformElement(doc, QStringLiteral("W1sample"),
+			encodeSamples(valid));
+		instrument->loadSettings(element);
+
+		QVERIFY2(holdsSamples(instrument->rawgraphW1(), valid),
+			"a valid W1sample did not load into the raw graph");
+		QVERIFY2(holdsSamples(instrument->graphW1(), valid),
+			"a valid W1sample did not load into the active graph (smoothing is 0)");
+		QVERIFY2(std::equal(instrument->W1().m_samples,
+				instrument->W1().m_samples + instrument->W1().m_length, valid.begin()),
+			"a valid W1sample did not reach the audible W1");
+	}
+
+	/*! The reset is per waveform: a missing W2sample resets W2 only, and a
+	 *  valid W2sample still loads - the three waves are independent. */
+	void missingWaveformResetsOnlyItsOwnWave()
+	{
+		auto instrument = startWaveformInstrument();
+		QVERIFY(instrument != nullptr);
+		const int length = instrument->rawgraphW2().length();
+		const std::vector<float> custom(static_cast<std::size_t>(length), 0.75f);
+		instrument->rawgraphW2().setSamples(custom.data());
+		instrument->graphW2().setSamples(custom.data());
+
+		QDomDocument doc;
+		const QDomElement element = waveformElement(doc, QStringLiteral("W2sample"), {});
+		instrument->loadSettings(element);
+		QVERIFY2(allSamplesEqual(instrument->rawgraphW2(), 0.0f),
+			"a missing W2sample kept the earlier custom waveform in W2");
+		QVERIFY2(allSamplesEqual(instrument->rawgraphW3(), 0.0f),
+			"loading W2 disturbed W3 (it was already the default, and stays it)");
+
+		// And W1, which this element does not carry either, also resets: a full
+		// load replaces every waveform the element does not supply.
+		QVERIFY2(allSamplesEqual(instrument->rawgraphW1(), 0.0f),
+			"a missing W1sample kept the earlier custom waveform in W1");
 	}
 
 private:

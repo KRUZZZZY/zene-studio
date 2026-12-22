@@ -23,6 +23,7 @@
  */
 
 #include "Song.h"
+#include "ArmedTrackRecordClips.h"
 #include <QTextStream>
 #include <QCoreApplication>
 #include <QDebug>
@@ -73,6 +74,7 @@
 #include "ProjectJournal.h"
 #include "ProjectIds.h"
 #include "ProjectNotes.h"
+#include "ProjectNotesText.h"
 #include "ProvenanceSection.h"
 #include "UndoHistory.h"
 #include "RecordOptions.h"
@@ -92,6 +94,30 @@ namespace lmms
 // 0.4 build wrote into after refusing the first as unclaimed (two provenance elements in one file) - is kept
 // verbatim as unclaimed and re-emitted on save: adopting it would REPLACE the first's entries in memory
 // (Section::load clears first), and the next save would lose them. Reset at the start of every load walk.
+namespace
+{
+#ifdef LMMS_TESTING
+//! new-p11-66 test seam (see Song::setTickStretchProbeForTest). Test builds only: a plain pointer
+//! test, never set in the product, allocating and locking nothing.
+void (*s_tickStretchProbeForTest)(Song*, f_cnt_t) = nullptr;
+#endif
+
+//! Calls the test seam, if one is set, with the first frame of the stretch the tick loop just played.
+inline void tickStretchProbe([[maybe_unused]] Song* song, [[maybe_unused]] f_cnt_t stretchStart)
+{
+#ifdef LMMS_TESTING
+	if (s_tickStretchProbeForTest != nullptr) { s_tickStretchProbeForTest(song, stretchStart); }
+#endif
+}
+} // namespace
+
+#ifdef LMMS_TESTING
+void Song::setTickStretchProbeForTest(void (*probe)(Song*, f_cnt_t))
+{
+	s_tickStretchProbeForTest = probe;
+}
+#endif
+
 static bool s_provenanceAdoptedThisLoad = false;
 static std::atomic<quint64> s_nextDocumentIdentity{0};
 
@@ -106,6 +132,35 @@ void setTempoMapMemoBoundaryHookForTest(void (*hook)(Song*)) noexcept
 	s_tempoMapMemoBoundaryHookForTest = hook;
 }
 #endif
+
+namespace
+{
+
+//! The modulation layer's song seconds at the play head (cluster 4481-port):
+//! with a tempo map in force, the pinned map's INTEGRATED seconds (its
+//! secondsAtTick) plus the frame offset inside the tick, all divided by the
+//! block's rate; without one (empty, inactive, or a pinned read that lost
+//! every attempt to a publication), the exact legacy whole-span product the
+//! modulation path has always used. The division stays with the caller, who
+//! divides by baseSampleRate. Bounded and allocation-free: three pinned
+//! attempts at most, no lock, no copy of the map (include/TempoMap.h:355).
+//! Realtime-safe on the audio thread.
+double modulationSecondsAtPlayHead(const TempoMapPublisher& tempoMap, int globalTempo,
+	tick_t tick, double frameOffset, double framesPerTick, sample_rate_t rate)
+{
+	double seconds = static_cast<double>(tick) * framesPerTick / static_cast<double>(rate);
+	const bool pinned = tempoMap.withRealtimeMap([&](const TempoMap& map) {
+		if (map.active() && !map.empty())
+		{
+			seconds = map.secondsAtTick(tick, globalTempo)
+				+ frameOffset / static_cast<double>(rate);
+		}
+	});
+	(void)pinned;
+	return seconds;
+}
+
+} // namespace
 
 static quint64 nextDocumentIdentity()
 {
@@ -477,6 +532,7 @@ void Song::processNextBuffer()
 		sessionClock.ticksPerBar = ticksPerBar();
 		sessionClock.framesPerTick = Engine::framesPerTick();
 		sessionClock.transportRunning = m_playing && m_playMode == PlayMode::Song;
+		sessionClock.loopDistance = m_loopDistance;
 		m_sessionScheduler.processAudio(sessionClock,
 			Engine::audioEngine()->framesPerPeriod());
 		// 0.5.0 L02 (WF-055): a launcher cell recording audio takes this period's input, after the
@@ -489,20 +545,35 @@ void Song::processNextBuffer()
 	// Ableton Link (docs/LINK-SYNC.md section 7): an engaged session follower sets this block's
 	// frame/tick rate and keeps the play head on the session's beat grid, after the tempo map has had
 	// its say. Hold is the count-in to the session's phase (nothing renders, nothing advances); Released
-	// hands the rate back to the engine's own tempo. With sync off this is one relaxed atomic load.
+	// hands the rate back to the engine's own sources - the map's tempo at the play head, or the
+	// engine's own tempo with no map in force - in that same block (restoreEngineRate). With sync off
+	// this is one relaxed atomic load.
 	const auto followLink = [this](bool rolling) {
 		const LinkPeriod verdict = followLinkSession(*this, rolling);
-		if (verdict == LinkPeriod::Released) { m_tempoMapAppliedTempo = -1; Engine::updateFramesPerTick(); }
+		if (verdict == LinkPeriod::Released) { restoreEngineRate(); }
 		return verdict != LinkPeriod::Hold;
 	};
 
-	// If nothing is playing, there is nothing to do (the Link follower still sees the stop)
-	if (!m_playing) { followLink(false); return; }
+	const auto publishProjectFrame = [this] {
+		Engine::audioEngine()->publishPeriodStartProjectFrame(*this);
+	};
+
+	// The engine still processes plug-ins on stopped renders, including after a seek.
+	if (!m_playing)
+	{
+		followLink(false);
+		publishProjectFrame();
+		return;
+	}
 
 	// The tempo map, if one is in force, sets the frame/tick rate this block
 	// runs at - BEFORE the value is captured below (docs/TEMPO-MAP.md section 4).
 	followTempoMap();
-	if (!followLink(!m_exporting && m_playMode == PlayMode::Song)) { return; }
+	if (!followLink(!m_exporting && m_playMode == PlayMode::Song))
+	{
+		publishProjectFrame();
+		return;
+	}
 
 	// The modulation layer (#602, docs/MODULATION.md): one pass per block,
 	// reading the publisher's lock-free snapshot. It returns before copying
@@ -558,6 +629,7 @@ void Song::processNextBuffer()
 			break;
 
 		default:
+			publishProjectFrame();
 			return;
 	}
 
@@ -568,6 +640,15 @@ void Song::processNextBuffer()
 	// Ensure playback begins within the loop if it is enabled (a correction, not a wrap: a seek or a
 	// start put the position outside the loop)
 	if (loopEnabled) { enforceLoop(timeline.loopBegin(), timeline.loopEnd(), false); }
+	// A clip played with its own loop (Song::playMidiClip, the piano roll's play button) has that loop
+	// enforced in the tick loop with wrapping on, because a tick that played on to the clip's end is a
+	// wrap. A position a seek or a start put at or past that end is not one (loopWraps: "not a seek"),
+	// so it is corrected here first, with the same call the timeline's own loop gets above.
+	else if (m_playMode == PlayMode::MidiClip && m_loopMidiClip && m_midiClipToPlay)
+	{
+		enforceLoop(-m_midiClipToPlay->startTimeOffset(),
+			m_midiClipToPlay->length() - m_midiClipToPlay->startTimeOffset(), false);
+	}
 
 	const auto framesPerTick = Engine::framesPerTick();
 	const auto framesPerPeriod = Engine::audioEngine()->framesPerPeriod();
@@ -583,6 +664,10 @@ void Song::processNextBuffer()
 	// whose latency compensation needs the frame offset that per-tick reads lose.
 	buildAutomationRamps(trackList, getPlayPos(), framesPerPeriod,
 		static_cast<int>(timeline.frameOffset()), latencySnapshot);
+	// new-p11-66: the position the published ramps assume, advanced with every tick the loop below
+	// counts. A play position that differs from it at a tick boundary was JUMPED - a loop wrap there,
+	// or a seek made since - and the ramps are rebuilt for the frames left.
+	tick_t rampTicks = getPlayPos().getTicks();
 
 	f_cnt_t frameOffsetInPeriod = 0;
 
@@ -598,6 +683,7 @@ void Song::processNextBuffer()
 			frameOffsetInTick -= elapsedTicks * framesPerTick;
 			timeline.incrementTicks(elapsedTicks);
 			timeline.setFrameOffset(frameOffsetInTick);
+			rampTicks += elapsedTicks;
 
 			// If we are playing a pattern track, or a MIDI clip with no loop enabled,
 			// loop back to the beginning when we reach the end
@@ -629,6 +715,13 @@ void Song::processNextBuffer()
 			}
 		}
 
+		// A jump landed inside this block (a loop wrap just above, or a seek made since the last stretch):
+		// the ramps built for its start would carry the old position's curve over the frames left. Checked
+		// before EVERY stretch is played, not only after a whole tick (new-p11-66).
+		rebaseAutomationRampsAfterJump(rampTicks, frameOffsetInPeriod, framesPerPeriod,
+			static_cast<int>(frameOffsetInTick));
+		rampTicks = getPlayPos().getTicks();
+
 		const f_cnt_t framesUntilNextPeriod = framesPerPeriod - frameOffsetInPeriod;
 		const auto framesUntilNextTick = static_cast<f_cnt_t>(std::ceil(framesPerTick - frameOffsetInTick));
 
@@ -637,9 +730,8 @@ void Song::processNextBuffer()
 
 		if (frameOffsetInPeriod == 0)
 		{
-			// First frame of buffer: update VST sync position.
-			// This must be done after we've corrected the frame/tick count,
-			// but before actually playing any frames.
+			// The first sample is resolved after tick normalization and loop handling.
+			publishProjectFrame();
 			m_vstSyncController.setAbsolutePosition(getPlayPos().getTicks()
 				+ timeline.frameOffset() / static_cast<double>(framesPerTick));
 			m_vstSyncController.update();
@@ -687,11 +779,13 @@ void Song::processNextBuffer()
 				track->play(getPlayPos(), framesToPlay, frameOffsetInPeriod, clipNum);
 			}
 		}
+		tickStretchProbe(this, frameOffsetInPeriod);
 
 		// Update frame counters
 		frameOffsetInPeriod += framesToPlay;
 		frameOffsetInTick += framesToPlay;
-		timeline.setFrameOffset(frameOffsetInTick);
+		// A seek made during this stretch keeps the zero offset Timeline::setTicks gave it (new-p11-66).
+		settleStretchFrameOffset(rampTicks, frameOffsetInTick);
 	}
 
 	// Reset the jumped state after processing this buffer, since presumably it has now been handled.
@@ -701,19 +795,51 @@ void Song::processNextBuffer()
 
 bool Song::enforceLoop(const TimePos& begin, const TimePos& end, bool wrapping)
 {
+	// cluster new-p16-235: an empty (or, by way of a caller this does not control, reversed) range is
+	// not a loop. There is nothing to wrap to, and moving the play head to `begin` there would put it
+	// back on its own start on every tick: the position never leaves `begin`, and every period renders
+	// from it again. The timeline normalises a reversed pair in its setters (Timeline::setLoopPoints),
+	// so the empty pair a project file can still carry (lp0pos == lp1pos with the loop enabled) is the
+	// reachable case; a pattern of zero length is the same shape through this function's other caller.
+	// Two comparisons, on the render thread, with nothing to allocate or lock.
+	if (begin >= end) { return false; }
+
 	const bool playedToEnd = getPlayPos() >= end;
 	if (!playedToEnd && getPlayPos() >= begin) { return false; }
 	// 0.5.0 W2: counted BEFORE setTicks announces the jump, so a listener of that jump already sees the
 	// wrap; an atomic add, nothing else, on the render thread.
-	if (wrapping && playedToEnd) { m_loopWraps.fetch_add(1, std::memory_order_release); }
+	if (wrapping && playedToEnd)
+	{
+		m_loopWraps.fetch_add(1, std::memory_order_release);
+		// cluster new-p17-34: the distance this wrap covers - the position the transport reached past
+		// the loop start. The jump back below discards it from the play position; Arrangement Record
+		// adds it back to a stop recorded in a later pass (SessionClockContext::loopDistance). A
+		// plain add on the render thread, whatever the loop points were when the wrap fired. Only the
+		// song transport's wraps count: in Pattern and MIDI-clip play the session clock free-runs.
+		if (m_playMode == PlayMode::Song) { m_loopDistance += getPlayPos().getTicks() - begin.getTicks(); }
+	}
 	getTimeline().setTicks(begin.getTicks());
 	return true;
+}
+
+
+void Song::settleStretchFrameOffset(tick_t stretchTicks, float frameOffsetInTick)
+{
+	// A play position that moved since the stretch began was SEEKED (Timeline::setTicks zeroed the offset): the
+	// seek takes effect at the next stretch's first frame, a tick start at the destination itself.
+	if (getPlayPos().getTicks() != stretchTicks) { return; }
+	getTimeline().setFrameOffset(frameOffsetInTick);
 }
 
 
 void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_cnt_t,
 	const AutomationLatency::ReadSnapshot& latencySnapshot)
 {
+	// new-p11-66: a jump's splice request belongs to the tick start that follows it and to no later tick,
+	// so it is taken (and cleared) before anything here can return.
+	const AutomationRampSplice splice = m_pendingRampSplice;
+	m_pendingRampSplice.active = false;
+
 	TrackContainer* container = this;
 	int clipNum = -1;
 
@@ -727,7 +853,11 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 		Q_ASSERT(tracklist.at(0)->type() == Track::Type::Pattern);
 		auto patternTrack = dynamic_cast<PatternTrack*>(tracklist.at(0));
 		container = Engine::patternStore();
-		clipNum = patternTrack->patternIndex();
+		// A pattern track with no registry entry has no pattern, and 0 is pattern zero
+		// (cluster 5212): this tick reads no automation rather than pattern zero's.
+		const auto pattern = patternTrack->patternNumber();
+		if (!pattern) { return; }
+		clipNum = *pattern;
 	}
 		break;
 	default:
@@ -744,7 +874,7 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 	AutomationRenderScratch spillInner;
 	AutomationRenderScratch spillClips;
 	AutomationRenderScratch* valuesIn = &m_automationLevel;
-	container->fillAutomatedValues(*valuesIn, &m_automationInner, timeStart, clipNum, latencySnapshot);
+	fillAutomatedValuesSpliced(container, *valuesIn, &m_automationInner, timeStart, clipNum, latencySnapshot, &splice);
 	const TrackList& tracks = container->tracks();
 	AutomationRenderScratch* clipsIn = &m_automationRecordClips;
 	clipsIn->clear();
@@ -760,7 +890,7 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 		m_automationScratchOverflows.fetch_add(1, std::memory_order_relaxed);
 		valuesIn->takeOverflows();
 		m_automationInner.takeOverflows();
-		container->fillAutomatedValues(spillValues, &spillInner, timeStart, clipNum, latencySnapshot);
+		fillAutomatedValuesSpliced(container, spillValues, &spillInner, timeStart, clipNum, latencySnapshot, &splice);
 		valuesIn = &spillValues;
 	}
 	AutomationRenderScratch& values = *valuesIn;
@@ -867,15 +997,31 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 		AutomatableModel* model = entry.model;
 		bool isRecording = std::binary_search(m_recordedModels.begin(), m_recordedModels.end(),
 			static_cast<const AutomatableModel*>(model), std::less<const AutomatableModel*>{});
-		model->setUseControllerValue(isRecording);
 
 		// Automation modes: a control in Off IGNORES its written automation -
 		// the manual value stands - so this frame's apply is skipped for it.
 		// The clip itself is untouched, and the mode is the only gate here:
 		// an Off control that a gesture or the clip's own record flag is
 		// writing to is still recording (that is what those two are for).
-		if (!isRecording && model->automationMode() != AutomatableModel::AutomationMode::Off && AutomationSwitches::instance().reads())
+		// Cluster 5387: controller-use state follows the same decision - it
+		// is only changed to automation's when this tick actually reads the
+		// clip into the model (or set back to the controller's when this tick
+		// records from it). Otherwise (Off, or the song-wide reads off) the
+		// model is not automation's this tick: a model already following its
+		// controller stays attached, and a model a previous Read tick
+		// detached is handed back now, as the restore above hands back a
+		// model whose clip ended. The guard keeps that hand-back a one-tick
+		// change instead of a signal per tick.
+		const bool readsAutomation = !isRecording
+			&& model->automationMode() != AutomatableModel::AutomationMode::Off
+			&& AutomationSwitches::instance().reads();
+		if (isRecording)
 		{
+			model->setUseControllerValue(true);
+		}
+		else if (readsAutomation)
+		{
+			model->setUseControllerValue(false);
 			/* TODO
 			 * Remove scaleValue() from here when automation editor's
 			 * Y axis can be set to logarithmic, and automation clips store
@@ -886,6 +1032,10 @@ void Song::processAutomations(const TrackList &tracklist, TimePos timeStart, f_c
 			// control, and is never written back into the clip - which is what
 			// makes it non-destructive.
 			model->setValue(model->effectiveAutomationValue(model->scaledValue(entry.value)), true);
+		}
+		else if (!model->useControllerValue())
+		{
+			model->setUseControllerValue(true);
 		}
 	}
 
@@ -1087,6 +1237,8 @@ void Song::startSongPlayback( bool recording )
 	// and playAndRecord's flag was set after this returned, so a period in THAT gap marked
 	// a record clip as playing without starting its handle and the take stayed empty. The
 	// model lock is recursive, so the slots' own requestChangeInModel() nests.
+	// A record pass gives every armed sample track a clip to record into, before the transport runs.
+	if( recording || latched ) { armedtrack::prepareRecordClips( this, TimePos( getPlayPos( PlayMode::Song ).getTicks() ) ); }
 	Engine::audioEngine()->requestChangeInModel();
 	if( recording || latched ) { m_recording = true; }
 
@@ -1447,13 +1599,51 @@ void Song::stopExport()
 
 
 
+namespace
+{
+
+/*! ONE journal checkpoint covering every track a bar insert or remove will move
+ *  (finding cluster 1720: the FIXME this replaces).
+ *
+ *  `insertBar()` and `removeBar()` called `track->addJournalCheckPoint()` inside
+ *  their per-track loop, so a bar operation across N tracks pushed N undo steps:
+ *  one Ctrl+Z reversed only the LAST track's clips and every other track needed
+ *  a press of its own. The affected tracks are captured as ONE checkpoint here,
+ *  before any of them moves - so what it restores is the state before the whole
+ *  operation - through the primitive that exists for it
+ *  (ProjectJournal::addJournalCheckPoint(QVector), include/ProjectJournal.h), and
+ *  one undo puts every track's clips back.
+ *
+ *  Two conditions are kept from the per-track call, so the step is taken for
+ *  exactly the tracks it used to be taken for: a track with no clips has nothing
+ *  to put back, and a track that is not journalling (a preset preview's own
+ *  track) is not captured. The journal refuses an empty list, so a bar operation
+ *  over a project with no clips still leaves no step.
+ *
+ *  The control thread only - this serialises tracks, the same work the per-track
+ *  checkpoint did - and never the audio thread.
+ */
+void checkpointTracksForBarEdit(const TrackContainer::TrackList& tracks)
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	if (journal == nullptr) { return; }
+	QVector<JournallingObject*> affected;
+	for (Track* track : tracks)
+	{
+		if (track->numOfClips() > 0 && track->isJournalling()) { affected.append(track); }
+	}
+	journal->addJournalCheckPoint(affected);
+}
+
+} // namespace
+
+
 void Song::insertBar()
 {
 	m_tracksMutex.lockForRead();
+	checkpointTracksForBarEdit(tracks());
 	for (Track* track: tracks())
 	{
-		// FIXME journal batch of tracks instead of each track individually
-		if (track->numOfClips() > 0) { track->addJournalCheckPoint(); }
 		track->insertBar(getPlayPos(PlayMode::Song));
 	}
 	m_tracksMutex.unlock();
@@ -1465,10 +1655,9 @@ void Song::insertBar()
 void Song::removeBar()
 {
 	m_tracksMutex.lockForRead();
+	checkpointTracksForBarEdit(tracks());
 	for (Track* track: tracks())
 	{
-		// FIXME journal batch of tracks instead of each track individually
-		if (track->numOfClips() > 0) { track->addJournalCheckPoint(); }
 		track->removeBar(getPlayPos(PlayMode::Song));
 	}
 	m_tracksMutex.unlock();
@@ -1480,7 +1669,10 @@ void Song::removeBar()
 void Song::addPatternTrack()
 {
 	Track * t = Track::create(Track::Type::Pattern, this);
-	Engine::patternStore()->setCurrentPattern(dynamic_cast<PatternTrack*>(t)->patternIndex());
+	auto* patternTrack = dynamic_cast<PatternTrack*>(t);
+	// A track that could not register has no pattern to select; 0 would select pattern
+	// zero (cluster 5212).
+	if (const auto pattern = patternTrack->patternNumber()) { Engine::patternStore()->setCurrentPattern(*pattern); }
 }
 
 
@@ -1572,6 +1764,25 @@ void Song::followTempoMap()
 }
 
 
+void Song::restoreEngineRate()
+{
+	// The Link follower has stopped setting the frame/tick rate, so this block runs
+	// at the rate its OWN sources give it. The memo is dropped first: it still holds
+	// the tempo the map applied before the session took the rate over, and a
+	// followTempoMap() that saw it would leave the session's rate standing for this
+	// block. Engine::updateFramesPerTick() is that rate when no map is in force (a
+	// map that is empty or inactive writes nothing - followTempoMap's byte-identity
+	// rule), and an active map then overwrites it with its own tempo at the play
+	// head. It has to be done here rather than by the engine alone: with a map in
+	// force the global model is only the tempo of the region BEFORE the map's first
+	// event (docs/TEMPO-MAP.md section 4), so the engine's own tempo is the wrong
+	// rate for this one block and the map would correct it only on the next.
+	m_tempoMapAppliedTempo.store( -1, std::memory_order_relaxed );
+	Engine::updateFramesPerTick();
+	followTempoMap();
+}
+
+
 void Song::processModulation()
 {
 	// An empty layer is exactly today's engine, and the audio thread must pay
@@ -1587,16 +1798,24 @@ void Song::processModulation()
 	const ModulationAudioView view = m_modulationLayer.snapshot();
 	if( !view.active() ) { return; }
 
-	// The modulator runs on WALL-CLOCK seconds measured at the play head, so it
-	// follows the timeline (including a tempo map's own rate) rather than the
-	// transport's musical position: a rate in Hz means Hz. The float cast is
-	// widened before the divide because f_cnt_t is 32-bit.
+	// The modulator runs on seconds measured at the play head, so a rate in
+	// Hz means Hz. With a tempo map in force those seconds are the map's
+	// integrated seconds at the tick (cluster 4481-port): the whole-span
+	// product below would reprice every tick before a tempo change at the
+	// rate now in force and jump the LFO phase at the change. followTempoMap()
+	// pinned and applied this block's rate just above (processNextBuffer), so
+	// this block's own frames-per-tick scalar and the pinned map agree,
+	// except for the one block in which a publication lands between the two
+	// pins: that block keeps the last applied rate's seconds. The float cast
+	// is widened before the divide because f_cnt_t is 32-bit.
 	const sample_rate_t rate = Engine::audioEngine()->baseSampleRate();
 	if( rate == 0 ) { return; }
-	const double frames = static_cast<double>( getPlayPos().getTicks() )
-		* static_cast<double>( Engine::framesPerTick() );
+	const double seconds = modulationSecondsAtPlayHead( m_tempoMap,
+		static_cast<int>( m_tempoModel.value() ), getPlayPos().getTicks(),
+		static_cast<double>( getTimeline().frameOffset() ),
+		static_cast<double>( Engine::framesPerTick() ), rate );
 	// R1.3: the block's size and rate, so a per-sample route can spread its knots across it.
-	applyModulationBlock( m_modulationLayer, view, frames / static_cast<double>( rate ),
+	applyModulationBlock( m_modulationLayer, view, seconds,
 		ModulationBlock{ Engine::audioEngine()->framesPerPeriod(), rate } );
 }
 
@@ -1608,6 +1827,148 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	const auto latencySnapshot = AutomationLatency::instance().readSnapshot();
 	buildAutomationRamps(trackList, blockStart, frames, frameOffsetInTick, latencySnapshot);
 }
+
+namespace
+{
+
+//! How a clip's ramp reaches its targets: published for the whole period, or (new-p11-66)
+//! spliced into the ramp each target already has for it, from the frame a transport jump landed on.
+struct RampDelivery
+{
+	bool rebase = false;
+	f_cnt_t atFrame = 0;
+	RampTargetList* targets = nullptr; //!< every model that gets a ramp is linked into it, for a later hold
+};
+
+//! The block-level guards every ramp pass shares: a usable tick length and the song-wide read switch
+//! (ED-200), which gates the ramp exactly as it gates the per-tick apply in processAutomations().
+bool rampsReadable(double framesPerTick)
+{
+	return std::isfinite(framesPerTick) && framesPerTick > 0.0 && AutomationSwitches::instance().reads();
+}
+
+bool isPlayingAutomationTrack(const Track* track)
+{
+	const auto type = track->type();
+	return (type == Track::Type::Automation || type == Track::Type::HiddenAutomation) && !track->isMuted();
+}
+
+//! Whether @a clip publishes a ramp at all, wherever the block is (its start position is tested apart,
+//! against the latency-shifted block start). One curve read cannot serve mixed target latencies.
+bool clipPublishesRamp(const AutomationClip* clip, const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	if (clip == nullptr || latencySnapshot.latencyFrames(clip) < 0) { return false; }
+	const bool latencyNeedsRamp = clip->rampSetting() == AutomationClip::RampSetting::Default
+		&& latencySnapshot.enabled() && latencySnapshot.latencyFrames(clip) > 0;
+	return (clip->sampleAccurate() || latencyNeedsRamp) && clip->hasAutomation() && !clip->isMuted();
+}
+
+//! Calls @a visit for every clip of @a trackList that publishes a ramp. A template, not a
+//! std::function: the render thread builds nothing to walk the tracks.
+template<class Visit>
+void forEachRampClip(const TrackContainer::TrackList& trackList, const AutomationLatency::ReadSnapshot& latencySnapshot,
+	Visit&& visit)
+{
+	for (Track* track : trackList)
+	{
+		if (!isPlayingAutomationTrack(track)) { continue; }
+		for (Clip* clip : track->getClips())
+		{
+			auto* automationClip = dynamic_cast<AutomationClip*>(clip);
+			if (clipPublishesRamp(automationClip, latencySnapshot)) { visit(automationClip); }
+		}
+	}
+}
+
+//! A control in Off IGNORES its written automation - the manual value stands - and a publish is a
+//! WRITE to the model, so it obeys the same gate the per-tick apply pass obeys (processAutomations).
+bool targetTakesRamp(const AutomatableModel* model)
+{
+	return model != nullptr && model->automationMode() != AutomatableModel::AutomationMode::Off;
+}
+
+const AutomatableModel* firstLiveTarget(const AutomationClip::objectVector& targets)
+{
+	for (const QPointer<AutomatableModel>& candidate : targets)
+	{
+		if (candidate != nullptr) { return candidate; }
+	}
+	return nullptr;
+}
+
+void deliverRamp(AutomatableModel* model, const AutomationRamp& ramp, const RampDelivery& delivery)
+{
+	if (delivery.rebase) { model->rebaseAutomationRamp(delivery.atFrame, &ramp); }
+	else { model->publishAutomationRamp(ramp); }
+	if (delivery.targets != nullptr) { model->linkRampTarget(delivery.targets->head, delivery.targets->generation); }
+}
+
+//! Q050-037: the shared ramp to every target, except that a target whose authored initial value differs
+//! gets a COPY with only the pre-first knots overridden, never a second rebuild.
+void deliverToTargets(const AutomationClip::objectVector& targets, const AutomationRamp& ramp,
+	f_cnt_t firstNodeFrame, float basePreFirst, const RampDelivery& delivery)
+{
+	for (const QPointer<AutomatableModel>& model : targets)
+	{
+		if (!targetTakesRamp(model)) { continue; }
+		const float targetPreFirst = model->inverseScaledValue(model->initValue<float>());
+		// The first node at or before the block puts every frame on the curve: all targets share it.
+		if (firstNodeFrame == 0 || targetPreFirst == basePreFirst)
+		{
+			deliverRamp(model, ramp, delivery);
+			continue;
+		}
+		AutomationRamp own = ramp;
+		own.setValueBefore(firstNodeFrame, targetPreFirst);
+		deliverRamp(model, own, delivery);
+	}
+}
+
+/*! Builds @a clip's ramp for @a frames frames from @a readStart (already latency-shifted) and hands it to
+ *  the clip's targets. The caller holds the clip's RenderLock: the per-block pass took it just before
+ *  (deliverClipRamp), the jump's splice is inside the per-tick read's own (Song::spliceAutomationRampLocked). */
+void deliverClipRampLocked(AutomationClip* clip, const TimePos& readStart, f_cnt_t frames, double framesPerTick,
+	int readOffsetInTick, const RampDelivery& delivery)
+{
+	const AutomationClip::objectVector& targets = clip->objects();
+	const AutomatableModel* baseTarget = firstLiveTarget(targets);
+	const float basePreFirst = baseTarget == nullptr ? 0.0f
+		: baseTarget->inverseScaledValue(baseTarget->initValue<float>());
+	AutomationRamp ramp;
+	f_cnt_t firstNodeFrame = 0;
+	clip->writeBlockRamp(ramp, readStart, frames, framesPerTick, readOffsetInTick, baseTarget, &firstNodeFrame);
+	deliverToTargets(targets, ramp, firstNodeFrame, basePreFirst, delivery);
+}
+
+/*! Builds @a clip's ramp for @a frames frames from @a blockStart and hands it to the clip's targets.
+ *  The clip's mutex is ASKED for once (new-p12-248): a clip a control thread is editing is left out of
+ *  this block, never waited for. */
+void deliverClipRamp(AutomationClip* clip, const TimePos& blockStart, f_cnt_t frames, double framesPerTick,
+	int frameOffsetInTick, const RampDelivery& delivery, const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	// 0.5.0 MX-160: the block as the latent audio sees it - the same start unless the project turned
+	// latency-compensated automation on (moved before the song's start, it reads nothing).
+	TimePos readStart = blockStart;
+	int readOffsetInTick = frameOffsetInTick;
+	AutomationLatency::instance().shiftBlock(clip, framesPerTick, &readStart, &readOffsetInTick, latencySnapshot);
+	if (clip->startPosition() > readStart) { return; }
+	const AutomationClip::RenderLock clipLock(clip);
+	if (!clipLock.owns()) { return; }
+	deliverClipRampLocked(clip, readStart, frames, framesPerTick, readOffsetInTick, delivery);
+}
+
+//! new-p11-66: every model given a ramp this period stops following the old position's curve at @a atFrame
+//! (a model the jump took the transport out of a clip for holds, which is what the per-tick path does for a
+//! control no clip covers). Walks the list the deliveries kept: no clip is touched, no lock taken.
+void holdRampTargets(const RampTargetList& list, f_cnt_t atFrame)
+{
+	for (AutomatableModel* model = list.head; model != nullptr; model = model->nextRampTarget())
+	{
+		model->rebaseAutomationRamp(atFrame, nullptr);
+	}
+}
+
+} // namespace
 
 void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & blockStart,
 	f_cnt_t frames, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot )
@@ -1634,102 +1995,66 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	 *     the extra knots and COUNTS them (`AutomationRamp::refusals()`), so
 	 *     nothing grows with tempo or block size.
 	 */
+	// new-p11-66: a new period's list of ramp targets and no jump request pending, before any early return.
+	m_rampTargets.head = nullptr;
+	++m_rampTargets.generation;
+	m_pendingRampSplice.active = false;
 	const double framesPerTick = Engine::framesPerTick();
-	// The song-wide read switch (ED-200) gates the ramp exactly as it gates the per-tick apply in
-	// processAutomations(): with reads off, every control keeps its manual value, so nothing is published.
-	if( frames == 0 || !std::isfinite( framesPerTick ) || framesPerTick <= 0.0 || !AutomationSwitches::instance().reads() )
+	if( frames == 0 || !rampsReadable( framesPerTick ) ) { return; }
+	forEachRampClip(trackList, latencySnapshot, [&](AutomationClip* clip) {
+		deliverClipRamp(clip, blockStart, frames, framesPerTick, frameOffsetInTick,
+			RampDelivery{false, 0, &m_rampTargets}, latencySnapshot);
+	});
+}
+
+void Song::rebaseAutomationRampsAfterJump(tick_t expectedTicks, f_cnt_t atFrame, f_cnt_t framesPerPeriod,
+	int frameOffsetInTick)
+{
+	/*! new-p11-66: the ramps were built once, before the tick loop, for the block's start position. A
+	 *  loop wrap (or a seek, which takes effect at a stretch's first frame) moved the transport, so from
+	 *  @a atFrame on each published ramp would follow the OLD position's curve. Every model given a ramp
+	 *  this period holds from there (a model whose clip the jump left has nothing to say for the rest of the
+	 *  block), by a walk of the models the deliveries linked: no clip is read, no lock is taken. The
+	 *  destination's curve is spliced by the per-tick read that follows, which asks for it through
+	 *  m_pendingRampSplice and builds it inside the clip lock it holds anyway. */
+	if (getPlayPos().getTicks() == expectedTicks || atFrame >= framesPerPeriod) { return; }
+	const double framesPerTick = Engine::framesPerTick();
+	if (!rampsReadable(framesPerTick)) { return; }
+	holdRampTargets(m_rampTargets, atFrame);
+	m_pendingRampSplice = AutomationRampSplice{atFrame, framesPerPeriod - atFrame, framesPerTick,
+		frameOffsetInTick, true, &m_rampTargets, m_globalAutomationTrack};
+}
+
+
+void Song::spliceAutomationRampLocked(AutomationClip* clip, TimePos time, const AutomationRampSplice* splice,
+	const AutomationLatency::ReadSnapshot& snapshot)
+{
+	if (splice == nullptr || !splice->active || !clipPublishesRamp(clip, snapshot)) { return; }
+	// Only the tracks the block build walks: a clip the block's own ramps never covered gets no tail either.
+	if (clip->getTrack() == splice->skipTrack) { return; }
+	TimePos readStart = time;
+	int readOffsetInTick = splice->frameOffsetInTick;
+	AutomationLatency::instance().shiftBlock(clip, splice->framesPerTick, &readStart, &readOffsetInTick, snapshot);
+	if (clip->startPosition() > readStart) { return; }
+	deliverClipRampLocked(clip, readStart, splice->frames, splice->framesPerTick, readOffsetInTick,
+		RampDelivery{true, splice->atFrame, splice->targets});
+}
+
+
+void Song::fillAutomatedValuesSpliced(TrackContainer* container, AutomationRenderScratch& level,
+	AutomationRenderScratch* inner, TimePos time, int clipNum, const AutomationLatency::ReadSnapshot& snapshot,
+	const AutomationRampSplice* splice) const
+{
+	if (container != this || splice == nullptr || !splice->active)
 	{
+		container->fillAutomatedValues(level, inner, time, clipNum, snapshot);
 		return;
 	}
-
-	for( Track* track : trackList )
-	{
-		const auto type = track->type();
-		if( type != Track::Type::Automation && type != Track::Type::HiddenAutomation )
-		{
-			continue;
-		}
-		if( track->isMuted() )
-		{
-			continue;
-		}
-		for( Clip* clip : track->getClips() )
-		{
-			auto* automationClip = dynamic_cast<AutomationClip*>( clip );
-			// Do not publish one sample-accurate curve at the wrong time to mixed-latency targets.
-			if( automationClip != nullptr && latencySnapshot.latencyFrames(automationClip) < 0 )
-			{
-				continue;
-			}
-			const bool latencyNeedsRamp = automationClip != nullptr
-				&& automationClip->rampSetting() == AutomationClip::RampSetting::Default
-				&& latencySnapshot.enabled() && latencySnapshot.latencyFrames(automationClip) > 0;
-			// 0.5.0 MX-160: the block as the latent audio sees it - the same start unless the project
-			// turned latency-compensated automation on (moved before the song's start, it reads nothing).
-			TimePos readStart = blockStart;
-			int readOffsetInTick = frameOffsetInTick;
-			AutomationLatency::instance().shiftBlock(automationClip, framesPerTick, &readStart,
-				&readOffsetInTick, latencySnapshot);
-			if( automationClip == nullptr || (!automationClip->sampleAccurate() && !latencyNeedsRamp)
-				|| !automationClip->hasAutomation() || automationClip->isMuted()
-				|| automationClip->startPosition() > readStart )
-			{
-				continue;
-			}
-			// new-p12-248: a clip a control thread is editing is left out of this block, never waited for.
-			const AutomationClip::RenderLock clipLock( automationClip );
-			if( !clipLock.owns() ) { continue; }
-
-			// The clip's targets, read once through the existing accessor. The
-			// ramp is then built under ONE clip lock, as before: a target whose
-			// authored initial value differs gets a COPY of the ramp with only
-			// the pre-first knots overridden, never a second rebuild.
-			const AutomationClip::objectVector& targets = automationClip->objects();
-			const AutomatableModel* baseTarget = nullptr;
-			for( const QPointer<AutomatableModel>& candidate : targets )
-			{
-				if( candidate != nullptr ) { baseTarget = candidate; break; }
-			}
-			const float basePreFirst = baseTarget == nullptr ? 0.0f
-				: baseTarget->inverseScaledValue( baseTarget->initValue<float>() );
-
-			AutomationRamp ramp;
-			f_cnt_t firstNodeFrame = 0;
-			automationClip->writeBlockRamp( ramp, readStart, frames, framesPerTick,
-				readOffsetInTick, baseTarget, &firstNodeFrame );
-			for( const QPointer<AutomatableModel>& model : targets )
-			{
-				// Automation modes: a control in Off IGNORES its written
-				// automation - the manual value stands - and this publish is a
-				// WRITE to the model, so it must obey the same gate the per-tick
-				// apply pass obeys (Song::processAutomations). Without it the
-				// ramp reaches an Off parameter before the apply pass can skip
-				// it, and that is the one place the two features meet.
-				if( model == nullptr
-					|| model->automationMode() == AutomatableModel::AutomationMode::Off )
-				{
-					continue;
-				}
-				if( firstNodeFrame == 0 )
-				{
-					// The first node is at or before the block: every frame is
-					// on the curve, so all targets share this ramp.
-					model->publishAutomationRamp( ramp );
-					continue;
-				}
-				const float targetPreFirst =
-					model->inverseScaledValue( model->initValue<float>() );
-				if( targetPreFirst == basePreFirst )
-				{
-					model->publishAutomationRamp( ramp );
-					continue;
-				}
-				AutomationRamp own = ramp;
-				own.setValueBefore( firstNodeFrame, targetPreFirst );
-				model->publishAutomationRamp( own );
-			}
-		}
-	}
+	// Song::fillAutomatedValues(), with the jump's splice request passed on to the clip read.
+	level.clear();
+	gatherAutomationClips(level, m_globalAutomationTrack, time, clipNum);
+	for (Track* track : tracks()) { gatherAutomationClips(level, track, time, clipNum); }
+	collectAutomatedValues(level, inner, time, snapshot, splice);
 }
 
 
@@ -1779,6 +2104,33 @@ void Song::clearProject()
 	// (BUGS new-p12-257 BUG 8).
 	m_recordLatched = false;
 	m_recording = false;
+
+	// The loop-wrap count is playback state of the project being cleared: the
+	// Song object survives project replacement, so without this a new project
+	// opens with m_loopWraps already at however many loops the previous one
+	// played. It is reset after the stop() above, so no period can count a
+	// wrap of the old project into the new count. MidiPlayback keeps its own
+	// wrap baseline (its loop pass is the wraps since the last tick), and
+	// stop() only re-raises its restart flag when the transport was playing;
+	// a paused transport keeps the stale baseline, against which the new
+	// zero would count as a huge modular pass. stopped() is one atomic
+	// store, and the next tick re-baselines from the reset count.
+	m_loopWraps.store( 0, std::memory_order_relaxed );
+	MidiPlayback::instance().stopped();
+
+	// The punch region is project state too, and capture is gated by it: a
+	// region armed in one project must not cut the next one's takes to a range
+	// nobody asked for (BUGS new-p17-183 BUG 15). Nothing else resets it on this
+	// path - the <timeline> reader is the only other writer and it runs only for
+	// a file that carries the section, which `project.new` never writes and a
+	// project that never punched does not either. clearPunch() publishes through
+	// the punchChanged connection, and the store below publishes the cleared
+	// state even when there was nothing to clear (the state a "record from here"
+	// gate leaves on the render thread, RecordOptions::beginPass).
+	Timeline& punchTimeline = getTimeline( PlayMode::Song );
+	punchTimeline.clearPunch();
+	Engine::audioEngine()->setPunchWindow( punchTimeline.punchArmed(),
+		punchTimeline.punchBegin(), punchTimeline.punchEnd() );
 
 	for (auto i = std::size_t{0}; i < PlayModeCount; i++)
 	{
@@ -1835,6 +2187,10 @@ void Song::clearProject()
 									clear();
 	// WF-055: a launcher cell's audio take belongs to the project being closed (no period renders here).
 	m_sessionScheduler.audioRecorder().cancel();
+	// Arrangement Record's queue belongs to the project too (BUGS new-p15-188): the events it holds
+	// name that project's grid cells, its patterns and its audio clips, and retire() below is what
+	// frees those clips - a performance this close destroys must not stay landable with freed pointers.
+	m_sessionScheduler.arrangementRecorder().discard();
 	sessionaudio::retire();  // and the audio cells' clips (freed at the next close: SessionAudioCells.h)
 
 	Engine::audioEngine()->doneChangeInModel();
@@ -1843,6 +2199,7 @@ void Song::clearProject()
 	{
 		getGUI()->getProjectNotes()->clear();
 	}
+	projectnotes::clearKept();  // the notes a run without the interface holds (ProjectNotesText.h)
 
 	removeAllControllers();
 
@@ -1986,13 +2343,26 @@ void Song::createNewProject()
 
 void Song::createNewProjectFromTemplate( const QString & templ )
 {
-	loadProject( templ );
+	// The load's own answer (new-p12-258): a CANCELLED load also leaves an editable,
+	// clean project behind (a new one), so only a REFUSAL - which leaves the PREVIOUS
+	// project loaded - skips the drain below.
+	const LoadResult loaded = loadProject( templ );
 	// clear file-name so that user doesn't overwrite template when
 	// saving...
 	m_oldFileName = "";
 	setProjectFileName("");
 	// update window title
 	m_loadOnLaunch = false;
+
+	// gui-1129 (B17): loadProject() left the document clean, but work it
+	// deferred (queued slots from the load and from the file-name change above)
+	// would still run later and mark the NEW, untouched project modified, so
+	// Ctrl+N then Ctrl+O prompted to save it. Drain it now and reset the flag,
+	// as the fallback path in createNewProject() does. A refused load leaves the
+	// PREVIOUS project loaded, whose unsaved edits must keep their marker.
+	if( loaded == LoadResult::Refused ) { return; }
+	QCoreApplication::sendPostedEvents();
+	setModified(false);
 }
 
 
@@ -2040,8 +2410,11 @@ void repairDuplicateNoteIds( const TrackContainer::TrackList& loaded )
 // loaded (SPEC-ARCH-4 1.4, ARCH-4 S2b): their bytes are removed before anything
 // parses them, and what was removed becomes this session's notLoadedSections() -
 // which makes the session read-only (see saveProjectFile). An empty list is an
-// ordinary, whole load.
-void Song::loadProject( const QString & fileName, const QStringList & skipSections )
+// ordinary, whole load. The answer is what became of the file (new-p12-258): a load
+// can be REFUSED - the previous project stays - or CANCELLED, and the two used to be
+// indistinguishable to a caller that only asked loadRefusal(), which a cancelled load
+// has nothing to fill.
+Song::LoadResult Song::loadProject( const QString & fileName, const QStringList & skipSections )
 {
 	using gui::getGUI;
 
@@ -2123,7 +2496,7 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 		// run), so restoring the two flags restores exactly its state.
 		m_loadingProject = false;
 		Engine::projectJournal()->setJournalling( true );
-		return;
+		return LoadResult::Refused;
 	}
 
 	m_oldFileName = m_fileName;
@@ -2368,11 +2741,16 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 
 	emit projectLoaded();
 
+	// The Cancel button stopped the load (TrackContainer::restoreState named the
+	// tracks it never reached, loadingCancelled() set the flag). What this session
+	// holds now is a NEW, default project, and `m_loadRefusal` stays empty because
+	// nothing was wrong with the file - which is why the outcome is reported here
+	// and not left to be inferred from the absence of a refusal (new-p12-258).
 	if( isCancelled() )
 	{
 		m_isCancelled = false;
 		createNewProject();
-		return;
+		return LoadResult::Cancelled;
 	}
 
 	if ( hasErrors())
@@ -2403,6 +2781,7 @@ void Song::loadProject( const QString & fileName, const QStringList & skipSectio
 	updateLength();
 	setModified(false);
 	m_loadOnLaunch = false;
+	return LoadResult::Accepted;
 }
 
 
@@ -2528,6 +2907,18 @@ bool Song::saveProjectFile(const QString & filename, bool withResources, SaveFor
 	// Include every queued write in an immediate save made during playback.
 	if (!RealtimeScope::isActive()) { applyPendingAutomationWrites(); }
 
+	// new-p17-36: a registered section can forbid the file this save would write. A subproject link that
+	// names the target turns the saved document into one that contains itself - the shape
+	// project.subproject_add refuses - so the save is refused rather than written. Asked BEFORE the
+	// document is built, so a refused save writes nothing, and asked HERE rather than in one entry point
+	// because the GUI's Save As, the control surface's project.save and the render temporaries all come
+	// through this writer.
+	for (const ProjectSection* section : ProjectSection::sections())
+	{
+		const QString refusal = section->saveTargetRefusal(filename);
+		if (!refusal.isEmpty()) { m_saveRefusal = refusal; return false; }
+	}
+
 	DataFile dataFile( DataFile::Type::SongProject );
 	buildProjectDocument( dataFile );
 	// WF-033: the undo history, written only by a real save that holds a
@@ -2569,6 +2960,12 @@ void Song::buildProjectDocument( DataFile & dataFile )
 		getGUI()->pianoRoll()->saveState( dataFile, dataFile.content() );
 		getGUI()->automationEditor()->m_editor->saveState( dataFile, dataFile.content() );
 		getGUI()->getProjectNotes()->SerializingObject::saveState( dataFile, dataFile.content() );
+	}
+	else
+	{
+		// Without the interface the notes a project was loaded with (or project.notes_set wrote) are kept by
+		// the engine and written back; nothing is written when there are none (ProjectNotesText.h).
+		projectnotes::saveKept( dataFile, dataFile.content() );
 	}
 	// The timeline is not window state: its loop points and punch region are what the transport
 	// plays and records by. The application writes it here as it always has; a served engine
@@ -2630,7 +3027,9 @@ void Song::buildProjectDocument( DataFile & dataFile )
 	// trackcontainer comes first whatever the file said). An empty list appends
 	// nothing, which is why a project this build understands completely still
 	// round-trips byte-identically.
-	reemitUnclaimed( m_unclaimedElements, dataFile, dataFile.content() );
+	// Section order carries no meaning (sections are claimed by name), so the
+	// recorded sibling positions are deliberately not honoured here: false.
+	reemitUnclaimed( m_unclaimedElements, dataFile, dataFile.content(), false );
 
 	m_savingProject = false;
 
@@ -3030,7 +3429,24 @@ bool Song::restoreGuiSection(const QDomElement & element)
 		getTimeline(PlayMode::Song).restoreState( element );
 		return true;
 	}
-	if( getGUI() == nullptr ) { return false; }
+	if( getGUI() == nullptr )
+	{
+		// A render child has no timeline of its own to restore, but `--loop-repeats` plays the project's loop section:
+		// its two ends are read here, and the section stays preserved and reported like the other four.
+		if( element.nodeName() == getTimeline(PlayMode::Song).nodeName() && element.hasAttribute( "lp1pos" ) )
+		{
+			getTimeline(PlayMode::Song).setLoopPoints( TimePos( element.attribute( "lp0pos" ).toInt() ),
+				TimePos( element.attribute( "lp1pos" ).toInt() ) );
+		}
+		// The notes are project content, not window state: claimed and kept (project.notes_get reads them,
+		// buildProjectDocument writes them back) instead of carried through as an unclaimed section.
+		if( element.nodeName() == QLatin1String( "projectnotes" ) )
+		{
+			projectnotes::keepLoaded( element );
+			return true;
+		}
+		return false;
+	}
 
 	const QString name = element.nodeName();
 	if( name == getGUI()->getControllerRackView()->nodeName() )
@@ -3073,32 +3489,50 @@ QStringList Song::unclaimedElements() const
 		paths.append( QStringLiteral( "/song/" ) + element.key );
 	}
 
-	// The tracks are written FLAT under <trackcontainer> - TrackContainer::
-	// saveSettings writes one child element per track, a folder's children
-	// included - so a track's index in tracks() is its index in the document.
+	// A claimed track's index in tracks() is not its index in the saved
+	// <trackcontainer> once preserved container children are re-emitted at
+	// their captured positions among the claimed tracks: each preserved
+	// child captured at or before a track's saved index pushes it one place
+	// later. E.g. known A, preserved B at 1, known C: C is tracks()[1] but
+	// track[2] in the saved document, so C's own preserved children must be
+	// reported under track[2], not under B's track[1] (cluster 4548 round 2).
 	const TrackList& all = tracks();
+	const QVector<UnclaimedElement>& refused = unclaimedChildren();
 	for( int i = 0; i < static_cast<int>( all.size() ); ++i )
 	{
+		int savedIndex = i;
+		for( const UnclaimedElement& element : refused )
+		{
+			if( element.siblingIndex >= 0 && element.siblingIndex <= savedIndex )
+			{
+				++savedIndex;
+			}
+		}
 		for( const UnclaimedElement & child : all.at( i )->unclaimedChildren() )
 		{
 			paths.append( QStringLiteral( "/song/trackcontainer/track[%1]/%2" )
-				.arg( i ).arg( child.key ) );
+				.arg( savedIndex ).arg( child.key ) );
 		}
 	}
 
 	// And the children of <trackcontainer> this build could not construct
 	// (ARCH-4 S1c): a <track> whose `type` has no class here, or an element that
-	// is not a track at all. They are re-emitted AFTER the tracks above, so the
-	// j-th of them is child number tracks().size()+j of the element - which is
-	// what the index in the path means, exactly as it does one line up. The name
-	// is the element's OWN, so a refused track reports as `track[n]` and
-	// anything else reports under the name the newer writer gave it.
-	const QVector<UnclaimedElement>& refused = unclaimedChildren();
+	// is not a track at all. They are re-emitted at the sibling position they
+	// were captured at (cluster 4548), so the index in the path is that
+	// recorded position - the child number the element occupies in the saved
+	// document, clamped to its append position when the claimed tracks alone
+	// no longer reach it - falling back to tracks().size()+j for an entry that
+	// recorded none. The name is the element's OWN, so a refused track reports as
+	// `track[n]` and anything else reports under the name the newer writer
+	// gave it.
 	for( int j = 0; j < static_cast<int>( refused.size() ); ++j )
 	{
+		const int index = refused.at( j ).siblingIndex >= 0
+			? qMin( refused.at( j ).siblingIndex, static_cast<int>( all.size() ) + j )
+			: static_cast<int>( all.size() ) + j;
 		paths.append( QStringLiteral( "/song/trackcontainer/%1[%2]" )
 			.arg( refused.at( j ).key )
-			.arg( static_cast<int>( all.size() ) + j ) );
+			.arg( index ) );
 	}
 
 	return paths;
@@ -3189,6 +3623,31 @@ void Song::addController( Controller * controller )
 
 		this->setModified();
 	}
+}
+
+
+
+
+void Song::insertController(Controller* controller, std::size_t index)
+{
+	const bool listed = std::find(m_controllers.begin(), m_controllers.end(), controller) != m_controllers.end();
+	if (controller == nullptr || listed) { return; }
+	const auto offset = static_cast<std::ptrdiff_t>(std::min(index, m_controllers.size()));
+	m_controllers.insert(m_controllers.begin() + offset, controller);
+	emit controllerAdded(controller);
+	setModified();
+}
+
+
+
+
+void Song::moveController(std::size_t from, std::size_t to)
+{
+	if (from >= m_controllers.size() || to >= m_controllers.size() || from == to) { return; }
+	const auto at = [this](std::size_t place) { return m_controllers.begin() + static_cast<std::ptrdiff_t>(place); };
+	if (from < to) { std::rotate(at(from), at(from) + 1, at(to) + 1); }
+	else { std::rotate(at(to), at(from), at(from) + 1); }
+	setModified();
 }
 
 

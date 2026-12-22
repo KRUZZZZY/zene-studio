@@ -103,6 +103,11 @@ Track* keyTrack(Track* source, const MidiClip* clip, int key)
 	{
 		auto* midi = dynamic_cast<MidiClip*>(clips[i]);
 		if (midi == nullptr || i != twin) { delete clips[i]; continue; }  // a clip leaves its track as it goes
+		// The twin inherits the source's link id through the clone, but it is a DERIVED copy
+		// holding one key's notes, not a member: detach it before filtering. Otherwise every
+		// removeNote() below mirrors the shrinking list onto the source and all its peers
+		// (MidiClip::notesChanged -> ClipLinks::mirrorContent).
+		midi->setLinkId(0);
 		for (Note* note : NoteVector(midi->notes())) { if (note->key() != key) { midi->removeNote(note); } }
 	}
 	copy->setName(QStringLiteral("%1 %2%3").arg(source->name(), scaleRootNames().value(key % 12)).arg(key / 12));
@@ -199,12 +204,20 @@ ControlResult detectScale(const QJsonObject& args)
 
 ControlResult panic(const QJsonObject&)
 {
-	int silenced = 0;
+	// cluster new-p11-39: "silenced" counts the sounding notes actually
+	// stopped (top-level NotePlayHandles removed by silenceAllNotes()),
+	// not the instrument tracks visited. Song tracks only: the pattern
+	// store's instrument tracks are outside this command's scope, as
+	// before.
+	std::size_t silenced = 0;
 	for (Track* track : Engine::getSong()->tracks())
 	{
-		if (auto* instrument = dynamic_cast<InstrumentTrack*>(track)) { instrument->silenceAllNotes(); ++silenced; }
+		if (auto* instrument = dynamic_cast<InstrumentTrack*>(track))
+		{
+			silenced += instrument->silenceAllNotes();
+		}
 	}
-	return ControlResult::success({{QStringLiteral("silenced"), silenced}});
+	return ControlResult::success({{QStringLiteral("silenced"), static_cast<int>(silenced)}});
 }
 
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, const QStringList& required,

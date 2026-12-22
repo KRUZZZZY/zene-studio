@@ -42,6 +42,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
@@ -255,10 +256,16 @@ void EffectSelectDialog::addOrganiserControls(QVBoxLayout* rightSection)
 	connect(m_pluginList, &QTableView::customContextMenuRequested, this, [this](const QPoint& at) {
 		const QModelIndex index = m_model.mapToSource(m_pluginList->indexAt(at));
 		if (!index.isValid()) { return; }
-		QMenu menu(this);
+		// The menu is this dialog's child, but exec() runs a nested event loop: a dialog destroyed
+		// meanwhile (application shutdown) deletes the child menu, so the menu is a heap object held
+		// by a QPointer, never a stack object that would be destroyed a second time. The parent is
+		// kept because the menu's entries (EffectPickerOrganiser.cpp) run against it.
+		QPointer<QMenu> owned = new QMenu(this);
+		QMenu& menu = *owned;
 		// The organiser's own change signal (below) refreshes the list, for a menu action as for any other.
 		pickerorganiser::fillRowMenu(&menu, m_sourceModel.index(index.row(), 0), this, [] {});
 		menu.exec(m_pluginList->viewport()->mapToGlobal(at));
+		delete owned.data();  // null when the dialog (and so the menu) went away while the menu ran
 	});
 	refreshOrganisation();
 	// 0.5.0 W6: a change made outside the picker while it is open - plugin.organise over the socket, Lua or MCP,

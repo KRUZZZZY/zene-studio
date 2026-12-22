@@ -292,6 +292,32 @@ private slots:
 		QCOMPARE(notes[2].position, 96);
 	}
 
+	//! A chord near the top of the tick range, in a clip whose negative slip
+	//! pushes its note origin below zero: the clip-local position does not fit a
+	//! tick_t. It used to wrap, and the notes were written at the wrong place;
+	//! it is now refused, and the clip is left as it was.
+	void aClipLocalPositionThatOverflowsIsRefused()
+	{
+		QVERIFY(run(QStringLiteral("chord.set"),
+			{{QStringLiteral("pos"), 2147483600}, {QStringLiteral("chord"), QStringLiteral("Major")},
+				{QStringLiteral("root"), 0}, {QStringLiteral("octave"), 4}}).ok);
+		const QString clip = makeClip();
+		QVERIFY(!clip.isEmpty());
+		QVERIFY(addNote(clip, 40, 0, 60));
+		const ControlResult slipped = run(QStringLiteral("clip.slip"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("offset"), -96}});
+		QVERIFY2(slipped.ok, qPrintable(slipped.errorMessage));
+
+		const ControlResult written = run(QStringLiteral("chord.track_write"),
+			{{QStringLiteral("clip"), clip}});
+		QVERIFY(!written.ok);
+		QCOMPARE(written.errorKind, ControlErrorKind::Refused);
+		// Refused before the clip was touched: its own note is still the only one.
+		const QVector<NoteAt> notes = notesOf(clip);
+		QCOMPARE(notes.size(), 1);
+		QCOMPARE(notes[0].key, 40);
+	}
+
 	/*! The track is PROJECT state: it is written into the project file when it
 	 *  holds a chord, restored when the file is loaded, and - the load-bearing
 	 *  half - a project that holds none carries NO element, so the bytes a

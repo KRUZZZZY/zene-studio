@@ -28,29 +28,48 @@
 
 #include <QtTest>
 
+#include <limits>
+
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGridLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QPointer>
+#include <QPushButton>
+#include <QScreen>
 #include <QScopeGuard>
 #include <QTabBar>
 #include <QTabBar>
+#include <QToolButton>
 #include <QWidget>
 
+#include "../core/ChordTestSupport.h"
+#include "ChordProgressionPanel.h"
 #include "ConfigManager.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ShellSelection.h"
 #include "ControllerRackView.h"
+#include "Editor.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "InspectorPanel.h"
 #include "MainWindow.h"
+#include "NoteCanvas.h"
+#include "NoteEditor.h"
 #include "ProjectJournal.h"
 #include "SetupDialog.h"
 #include "Shell.h"
 #include "ShellRegionTabs.h"
 #include "Song.h"
 #include "UndoHistoryPanel.h"
+#include "../../../src/gui/ValueAnnouncementState.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -90,6 +109,41 @@ void clickBottomTab(const QString& id, const QString& expectedPanel)
 	QVERIFY(!shell->model().isVisible(QStringLiteral("detail")));
 }
 
+//! The review record of the steps the test drives: the action the decision returned and the pending flag it left,
+//! drawn only when ZENE_GUI_PROOF_DIR names a folder (a no-op otherwise, like captureProof), through the product's
+//! own window.screenshot of the record window.
+void recordAnnouncementDecision(const QStringList& rows)
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+	if (dir.isEmpty()) { return; }
+	QDir().mkpath(dir);
+	QStringList text = rows;
+	text.append(QStringLiteral("src/gui/ValueAnnouncementState.h - valueChangeAction()"));
+	QLabel record(text.join(QLatin1Char('\n')));
+	record.setFont(QFont(QStringLiteral("monospace")));
+	record.setStyleSheet(QStringLiteral("color: #101010; background: #ffffff;"));
+	record.setMargin(16);
+	record.show();
+	record.activateWindow();
+	QVERIFY(QTest::qWaitForWindowExposed(&record));
+	QTRY_VERIFY(QApplication::activeWindow() == &record);
+	const ControlResult shot = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), QDir(dir).filePath(QStringLiteral("value-announcement-pending-state.png"))},
+			{QStringLiteral("window"), QStringLiteral("active")}});
+	QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+}
+
+QString actionName(lmms::a11y::detail::ValueChangeAction action)
+{
+	using lmms::a11y::detail::ValueChangeAction;
+	switch (action)
+	{
+		case ValueChangeAction::NoChange: return QStringLiteral("NoChange");
+		case ValueChangeAction::Defer: return QStringLiteral("Defer");
+		default: return QStringLiteral("Announce");
+	}
+}
+
 } // namespace
 
 class MainWindowTest : public QObject
@@ -113,110 +167,13 @@ private slots:
 		Engine::destroy();
 	}
 
-	void hidingAFloatingEditorTakesItsWindowFrameWithIt()
-	{
-		QWidget* rack = getGUI()->getControllerRackView();
-		QVERIFY(rack != nullptr);
-		QWidget* frame = rack->parentWidget();
-		QVERIFY(frame != nullptr);  // the SubWindow the floating editor lives in
-
-		QVERIFY(run(QStringLiteral("window.toggle"), {{QStringLiteral("editor"), QStringLiteral("controller_rack")}}).ok);
-		QTRY_VERIFY(rack->isVisible());
-		// The floating editor floats out of the workspace: it becomes its own top-level window,
-		// and SubWindow::floatOut() hides the workspace frame behind it on purpose.
-		QVERIFY(rack->window() == rack);
-		QVERIFY(!frame->isVisible());
-
-		QVERIFY(run(QStringLiteral("window.toggle"), {{QStringLiteral("editor"), QStringLiteral("controller_rack")}}).ok);
-		// Toggling off must take the whole thing off screen: no title bar and frame left behind
-		// holding nothing, which is what the user would otherwise be left looking at.
-		QTRY_VERIFY(!rack->isVisible());
-		QVERIFY(!frame->isVisible());
-	}
-
-	//! A tab of the bottom region goes through window.toggle on the real shell (ShellRegionTabs::toggle): picking
-	//! the Mixer tab while the Note Editor is open must leave the Mixer open and its tab the selected one.
-	void pickingTheMixerTabOpensTheMixerPanel()
-	{
-		Shell* shell = getGUI()->mainWindow()->shell();
-		shell->setView(ShellView::Arrange);
-		ShellRegionTabs* tabs = shell->regionTabs(ShellRegion::Bottom);
-		QVERIFY(tabs != nullptr);
-		QVERIFY(shell->revealPanel(QStringLiteral("detail")));
-		QCOMPARE(tabs->currentId(), QStringLiteral("detail"));
-		const int index = static_cast<int>(tabs->tabIds().indexOf(QStringLiteral("mixer")));
-		QVERIFY(index >= 0);
-		tabs->bar()->setCurrentIndex(index);  // what a click on the tab does
-		QVERIFY(shell->model().isVisible(QStringLiteral("mixer")));
-		QCOMPARE(shell->model().openIn(ShellRegion::Bottom), QStringLiteral("mixer"));
-		QCOMPARE(tabs->currentId(), QStringLiteral("mixer"));
-	}
-
-	void anUnattendedFirstRunDoesNotRecordTheSetupAsDone()
-	{
-		// This run never showed the setup dialog (tests run on the offscreen platform, which
-		// isUnattendedRun() reports as having no display), so nothing was configured by the
-		// user: the next interactive launch must still be offered the dialog.
-		QCOMPARE(ConfigManager::inst()->value(QStringLiteral("app"), QStringLiteral("configured")).toInt(), 0);
-	}
-
-	//! Edit > Settings dispatches window.settings, whose contract is a NON-modal dialog. The
-	//! constructor used to call show() itself while still application-modal, so the command's
-	//! later setModal(false) left the dialog as QApplication's active modal widget: the main
-	//! window stopped answering menus and Space while Settings was open, and the first input
-	//! after closing it was swallowed. Opening the command must not enter modal state at all.
-	void settingsOpensWithoutBecomingTheActiveModalWidget()
-	{
-		MainWindow* window = getGUI()->mainWindow();
-		QPointer<SetupDialog> settings;
-		// Close and delete the dialog even if an assertion below fails: it holds project
-		// journalling off until it is destroyed, and the undo tests that follow need it back.
-		const auto closeSettings = qScopeGuard([&] {
-			if (settings)
-			{
-				settings->close();
-				QCoreApplication::processEvents();
-				QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-			}
-			window->activateWindow();
-			window->setFocus();
-			QCoreApplication::processEvents();
-		});
-		Q_UNUSED(closeSettings);
-
-		const ControlResult opened = run(QStringLiteral("window.settings"));
-		QVERIFY2(opened.ok, qPrintable(opened.errorMessage));
-
-		for (QWidget* top : QApplication::topLevelWidgets())
-		{
-			if (auto* dialog = qobject_cast<SetupDialog*>(top); dialog != nullptr && dialog->isVisible())
-			{
-				settings = dialog;
-			}
-		}
-		QVERIFY2(settings != nullptr, "window.settings opened no visible Settings dialog");
-		QVERIFY(!settings->isModal());
-		QVERIFY2(QApplication::activeModalWidget() != settings,
-			"Settings is the active modal widget, so the main window cannot answer input");
-
-		// Asking again raises the one dialog instead of opening a second one, and it stays non-modal.
-		const ControlResult again = run(QStringLiteral("window.settings"));
-		QVERIFY2(again.ok, qPrintable(again.errorMessage));
-		int visibleSettings = 0;
-		for (QWidget* top : QApplication::topLevelWidgets())
-		{
-			if (qobject_cast<SetupDialog*>(top) != nullptr && top->isVisible()) { ++visibleSettings; }
-		}
-		QCOMPARE(visibleSettings, 1);
-		QVERIFY(QApplication::activeModalWidget() != settings);
-
-		settings->close();
-		QCoreApplication::processEvents();
-		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-		QVERIFY2(settings == nullptr, "the closed Settings dialog was not delete-on-close");
-		QVERIFY(QApplication::activeModalWidget() == nullptr);
-		QVERIFY(Engine::projectJournal()->isJournalling());
-	}
+	void theAnnouncementDecisionLeavesNothingPending();
+	void hidingAFloatingEditorTakesItsWindowFrameWithIt();
+	void pickingTheMixerTabOpensTheMixerPanel();
+	void closeWithAutosaveDisabledAcceptsAndCleansUpTheRecoveryFile();
+	void spaceTogglesTransportWithTheNoteEditorFocused();
+	void anUnattendedFirstRunDoesNotRecordTheSetupAsDone();
+	void settingsOpensWithoutBecomingTheActiveModalWidget();
 
 	void redoShortcutWorksAfterUndoWhileTheEditMenuIsClosed()
 	{
@@ -356,12 +313,127 @@ private slots:
 		QTRY_VERIFY(shell->floatingWindow(QStringLiteral("inspector")) == nullptr);
 	}
 
+	//! gui-1129: a progression written from Edit > Progression is one journal step, and the Undo shortcut
+	//! must reach it while the panel (its own top-level window) is the active window - whichever of its
+	//! controls holds the keyboard focus.
+	void ctrlZUndoesAProgressionWrittenFromItsPanel()
+	{
+		const QString clip = chordtest::makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(chordtest::addNote(clip, 40, 0, 60));
+		const QVector<chordtest::NoteAt> before = chordtest::notesOf(clip);
+		selectClip(clip);
+		const auto deselect = qScopeGuard([] { ShellSelection::instance()->setClip(nullptr); });
+		Q_UNUSED(deselect);
+
+		ChordProgressionPanel* panel = openProgressionPanel();
+		QVERIFY(panel != nullptr);
+		const auto closePanel = qScopeGuard([&] { panel->close(); QCoreApplication::processEvents(); });
+		Q_UNUSED(closePanel);
+		for (const char* focusName : {"progressionWrite", "progressionOctave", "progressionTable"})
+		{
+			writeProgressionFrom(panel);
+			QCOMPARE(chordtest::notesOf(clip).size(), 12);
+			captureProof(QStringLiteral("%1-1-written").arg(QLatin1String(focusName)), clip);
+			focusPanelControl(panel, focusName);
+			// The key goes to the focused control, as a real key press does: its ShortcutOverride is asked there.
+			pressShortcut(editAction(QStringLiteral("control.undo")), QApplication::focusWidget());
+			QVERIFY2((chordtest::notesOf(clip) == before), focusName);
+			captureProof(QStringLiteral("%1-2-undone").arg(QLatin1String(focusName)), clip);
+		}
+	}
+
 	void clickingTheMixerTabOpensTheMixer() { clickBottomTab(QStringLiteral("mixer"), QStringLiteral("mixer")); }
 	void clickingTheDevicesTabOpensTheDevices() { clickBottomTab(QStringLiteral("devices"), QStringLiteral("devices")); }
 	void clickingTheAutomationTabOpensTheAutomation() { clickBottomTab(QStringLiteral("automation"), QStringLiteral("automation")); }
 	void clickingThePatternEditorTabOpensThePatternEditor() { clickBottomTab(QStringLiteral("pattern"), QStringLiteral("pattern")); }
 
+	//! new-p16-102-port: the configured saveinterval is minutes in a text config, read as int
+	//! and multiplied by 60*1000 in the autoSaveTimerReset() default argument. Past 35791
+	//! minutes that product overflows int and wraps (negative, or a small positive) before the
+	//! short-time guard ever sees it, so a huge configured interval arms the timer at the
+	//! wrong period instead of the default. Clamping to the largest interval QTimer holds
+	//! keeps a large-but-legitimate interval (and every ordinary one) exactly as configured.
+	//! The timer's interval() is the observable seam; no waiting is involved.
+	void autoSaveTimerResetClampsALargeConfiguredInterval()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY(window != nullptr);
+		const auto restoreConfig = qScopeGuard([] {
+			ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("saveinterval"));
+			windowTimerRestore();
+		});
+		Q_UNUSED(restoreConfig);
+
+		const int maxExactMinutes = std::numeric_limits<int>::max() / (60 * 1000);
+		QCOMPARE(maxExactMinutes, 35791);
+
+		const auto intervalForMinutes = [window](const QString& minutes) {
+			ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("saveinterval"), minutes);
+			window->autoSaveTimerReset();
+			return window->getAutoSaveTimerInterval();
+		};
+		const auto expectIntervalForMinutes = [&intervalForMinutes](const QString& minutes, int expected) {
+			QCOMPARE(intervalForMinutes(minutes), expected);
+		};
+
+		// Normal path: an ordinary configured interval is honoured exactly.
+		expectIntervalForMinutes(QStringLiteral("5"), 5 * 60 * 1000);
+		// Boundary: the largest minutes value whose millisecond product fits int.
+		expectIntervalForMinutes(QStringLiteral("35791"), 35791 * 60 * 1000);
+		// Overflow: one past the boundary used to wrap negative and fall to the default.
+		expectIntervalForMinutes(QStringLiteral("35792"), std::numeric_limits<int>::max());
+		// Large value: still positive after wrapping, but nowhere near the configured period.
+		expectIntervalForMinutes(QStringLiteral("100000"), std::numeric_limits<int>::max());
+		// Extreme value: wraps to -60000 in int arithmetic.
+		expectIntervalForMinutes(QStringLiteral("2000000000"), std::numeric_limits<int>::max());
+	}
+
+	//! A missing or out-of-range saveinterval keeps its existing fallback to the default, and
+	//! an explicit millisecond argument is untouched by the minutes clamp.
+	void autoSaveTimerResetKeepsFallbacksAndExplicitIntervals()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY(window != nullptr);
+		const auto restoreConfig = qScopeGuard([] {
+			ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("saveinterval"));
+			windowTimerRestore();
+		});
+		Q_UNUSED(restoreConfig);
+
+		ConfigManager::inst()->deleteValue(QStringLiteral("ui"), QStringLiteral("saveinterval"));
+		window->autoSaveTimerReset();
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("saveinterval"), QStringLiteral("0"));
+		window->autoSaveTimerReset();
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("saveinterval"), QStringLiteral("-5"));
+		window->autoSaveTimerReset();
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		// Explicit milliseconds below the short-time floor still fall back, as before.
+		window->autoSaveTimerReset(5000);
+		QCOMPARE(window->getAutoSaveTimerInterval(), MainWindow::DEFAULT_AUTO_SAVE_INTERVAL);
+
+		// Explicit milliseconds at the clamp are honoured exactly.
+		window->autoSaveTimerReset(std::numeric_limits<int>::max());
+		QCOMPARE(window->getAutoSaveTimerInterval(), std::numeric_limits<int>::max());
+	}
+
 private:
+	//! The header button that dispatches @a command: the shell declares it on `controlCommand`.
+	static QToolButton* headerButton(const QString& command)
+	{
+		const auto buttons = getGUI()->mainWindow()->findChildren<QToolButton*>();
+		for (QToolButton* button : buttons)
+		{
+			if (button->property("controlCommand").toString() == command) { return button; }
+		}
+		return nullptr;
+	}
+
 	// The Edit menu's undo/redo actions are found by the registry command they declare.
 	static QAction* editAction(const QString& command)
 	{
@@ -375,7 +447,7 @@ private:
 
 	// Presses the first key combination the action is bound to on this platform (Ctrl+Y on the offscreen
 	// theme, Ctrl+Shift+Z where that is the binding), so the test follows the shortcut the user has.
-	static void pressShortcut(QAction* action)
+	static void pressShortcut(QAction* action, QWidget* target = getGUI()->mainWindow())
 	{
 		QVERIFY(!action->shortcut().isEmpty());
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -387,7 +459,117 @@ private:
 		const Qt::Key key = static_cast<Qt::Key>(combined & ~Qt::KeyboardModifierMask);
 		const Qt::KeyboardModifiers modifiers = static_cast<Qt::KeyboardModifiers>(combined & Qt::KeyboardModifierMask);
 #endif
-		QTest::keyClick(getGUI()->mainWindow(), key, modifiers);
+		QTest::keyClick(target, key, modifiers);
+	}
+
+	static void selectClip(const QString& clip)
+	{
+		control::ClipRef ref;
+		ControlResult error;
+		QVERIFY2(control::resolveClip(clip, &ref, &error), qPrintable(error.errorMessage));
+		ShellSelection::instance()->setClip(ref.clip);
+	}
+
+	//! The whole screen as the platform shows it, for the review record: only when
+	//! ZENE_GUI_PROOF_DIR names a folder (modeled on TakeLanesPanelTest::keepScreenShot
+	//! and MixerMeteringTest::writeScreen); otherwise a no-op, so a plain ctest run
+	//! is unaffected. A widget grab renders even a hidden window, so only a screen
+	//! grab can show a driven close's resulting state (the window gone). When
+	//! @a waitFor is given it must be exposed and painted before the grab; the
+	//! closed shot passes none, because the window is already hidden.
+	static void captureScreenShot(const QString& stage, QWidget* waitFor = nullptr)
+	{
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+		if (dir.isEmpty()) { return; } // the driver creates the proof folder
+		if (waitFor != nullptr) { QVERIFY(QTest::qWaitForWindowExposed(waitFor)); }
+		QCoreApplication::processEvents();
+		QScreen* screen = QGuiApplication::primaryScreen();
+		const QPixmap image = screen != nullptr ? screen->grabWindow(0) : QPixmap();
+		QVERIFY(!image.isNull() && image.save(QDir(dir).filePath(stage + QStringLiteral(".png")), "PNG"));
+	}
+
+	// The main window as drawn, for the review record: only when ZENE_GUI_PROOF_DIR names a folder, as
+	// captureProof() below; otherwise a no-op. The screenshot is the product's own window.screenshot.
+	static void captureWindowShot(const QString& stage)
+	{
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+		if (dir.isEmpty()) { return; }
+		QDir().mkpath(dir);
+		const ControlResult shot = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), QDir(dir).filePath(stage + QStringLiteral(".png"))}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+	}
+
+	// Edit > Progression through the command the menu item dispatches; the panel it opened, or null.
+	static ChordProgressionPanel* openProgressionPanel()
+	{
+		const ControlResult opened = run(QStringLiteral("window.progression"));
+		if (!opened.ok) { return nullptr; }
+		for (QWidget* top : QApplication::topLevelWidgets())
+		{
+			if (auto* panel = dynamic_cast<ChordProgressionPanel*>(top); panel != nullptr && panel->isVisible())
+			{
+				panel->activateWindow();
+				return panel;
+			}
+		}
+		return nullptr;
+	}
+
+	static void writeProgressionFrom(ChordProgressionPanel* panel)
+	{
+		panel->setScale(QStringLiteral("Major"), 0);
+		QVERIFY(panel->selectProgression(QStringLiteral("I-V-vi-IV")));
+		auto* write = panel->findChild<QPushButton*>(QStringLiteral("progressionWrite"));
+		QVERIFY(write != nullptr);
+		write->click();
+	}
+
+	// The Inspector's Notes row for the selected MIDI clip, as it is drawn now (empty when it shows none).
+	static QString inspectorNotesText()
+	{
+		auto* inspector = getGUI()->mainWindow()->findChild<InspectorPanel*>();
+		if (inspector == nullptr) { return {}; }
+		for (QLabel* caption : inspector->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+		{
+			auto* grid = caption->text() == QLatin1String("Notes") && caption->parentWidget() != nullptr
+				? qobject_cast<QGridLayout*>(caption->parentWidget()->layout()) : nullptr;
+			if (grid == nullptr) { continue; }
+			int row = 0;
+			int column = 0;
+			int rowSpan = 0;
+			int columnSpan = 0;
+			grid->getItemPosition(grid->indexOf(caption), &row, &column, &rowSpan, &columnSpan);
+			QLayoutItem* item = grid->itemAtPosition(row, 1);
+			if (auto* value = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr) { return value->text(); }
+		}
+		return {};
+	}
+
+	// Proof capture for the review record: only when ZENE_GUI_PROOF_DIR names a folder; otherwise a no-op. The
+	// Inspector follows the model on its own 250 ms poll (InspectorPanel::syncToggles), not on a signal, so the
+	// capture first waits for its Notes row to show the clip's real note count, then takes the window as drawn.
+	static void captureProof(const QString& stage, const QString& clip)
+	{
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+		if (dir.isEmpty()) { return; }
+		const QString expected = QString::number(chordtest::notesOf(clip).size());
+		QTRY_COMPARE(inspectorNotesText(), expected);
+		const QString stem = QDir(dir).filePath(QStringLiteral("progression-undo-%1").arg(stage));
+		run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), stem + QStringLiteral("-panel.png")}, {QStringLiteral("window"), QStringLiteral("active")}});
+		run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), stem + QStringLiteral("-window.png")}});
+	}
+
+	// Gives one of the panel's controls the keyboard focus, in the panel as the active window.
+	static void focusPanelControl(ChordProgressionPanel* panel, const char* objectName)
+	{
+		panel->activateWindow();
+		QTRY_VERIFY(QApplication::activeWindow() == panel);
+		auto* control = panel->findChild<QWidget*>(QString::fromLatin1(objectName));
+		QVERIFY(control != nullptr);
+		control->setFocus(Qt::OtherFocusReason);
+		QTRY_VERIFY(QApplication::focusWidget() != nullptr && panel->isAncestorOf(QApplication::focusWidget()));
 	}
 
 	// Opening the Edit menu is what refreshes its Undo/Redo enablement, so open it the same way.
@@ -399,7 +581,16 @@ private:
 	}
 
 	QTemporaryDir m_home;
+	// Re-arms the window's timer with the config as the test found it (the real startup default
+	// in the test home), so the next test does not inherit a clamped interval.
+	static void windowTimerRestore()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		if (window != nullptr) { window->autoSaveTimerReset(); }
+	}
 };
+
+#include "MainWindowTestParts.h"
 
 QTEST_MAIN(MainWindowTest)
 #include "MainWindowTest.moc"

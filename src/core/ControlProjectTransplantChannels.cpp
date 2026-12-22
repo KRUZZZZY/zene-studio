@@ -26,7 +26,7 @@
  *  track carries a description of its channel (see ControlProjectTransplant.h) and building the tracks resolves
  *  it by name - the lowest-numbered channel here with that name is reused as it is, else a channel is created
  *  from the description (name, colour, bus flag, volume, pan and its <hardwareio>: direct out, cue sends,
- *  hardware insert send and return). The tracks and the channels made for them are ONE undo step. */
+ *  hardware insert send and return); two source channels of one name that are not here make two channels. The tracks and the channels made for them are ONE undo step. */
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +57,12 @@ namespace
 {
 
 constexpr const char* MixchAttribute = "mixch";
+
+QString channelNumberText(const QDomElement& settings)
+{
+	const QDomElement child = settings.firstChildElement(QLatin1String(MixchAttribute));
+	return child.isNull() ? settings.attribute(QLatin1String(MixchAttribute)) : child.attribute(QStringLiteral("value"));
+}
 
 //! A model's plain value as a project file holds it: an attribute, or an element's 'value'. Text that is not a
 //! finite number gives @a fallback, as the engine's own mixer loader does.
@@ -119,13 +125,16 @@ void applyDescription(MixerChannel& channel, const QDomElement& description)
 }
 
 //! The channel here that @a need names: the lowest-numbered non-master one of that name, else a new one made from it
-//! (its id appended to @a created).
+//! (its id appended to @a created). A channel this build made (one in @a created) was made from ANOTHER need - each
+//! need resolves once - so it never answers this one: two source channels of one name stay two channels.
 int resolveNeed(const ChannelNeed& need, std::vector<int>* created)
 {
 	Mixer* mixer = Engine::mixer();
 	for (int i = 1; i < static_cast<int>(mixer->numChannels()); ++i)
 	{
-		if (mixer->mixerChannel(i)->m_name == need.name) { return i; }
+		const MixerChannel* channel = mixer->mixerChannel(i);
+		const bool madeHere = std::find(created->begin(), created->end(), channel->id()) != created->end();
+		if (channel->m_name == need.name && !madeHere) { return i; }
 	}
 	QDomDocument doc;
 	if (!doc.setContent(need.xml)) { return -1; }  // a description that does not parse makes no channel
@@ -176,14 +185,31 @@ void dropUnservedChannels(Built* made)
 		[](int id) { return indexOfChannelId(id) < 0; }), made->channels.end());
 }
 
-//! Point the document @a element at the channel its need @a need stands for, resolving (or creating) it once.
+/*! Make @a settings name the mixer channel @a num - in the form it holds a channel in: the 'mixch' element an
+ *  automated model is saved as, which the engine's loader reads BEFORE an attribute of the same name, so writing the
+ *  attribute alone would leave the element's number in force; else the attribute. */
+void setChannelNumber(QDomElement settings, int num)
+{
+	QDomElement element = settings.firstChildElement(QLatin1String(MixchAttribute));
+	if (!element.isNull()) { element.setAttribute(QStringLiteral("value"), num); return; }
+	settings.setAttribute(QLatin1String(MixchAttribute), num);
+}
+
+/*! Point the document @a element at the channel its need @a need stands for, resolving (or creating) it once.
+ *  A track with no channel of its own plays into the master, whatever number the copy carries from its own
+ *  project: detach() zeroes the 'mixch' attribute, the element an automated model is saved as is cleared here. */
 void settleChannel(QDomElement element, const TrackPlan& plan, int need, std::vector<int>* resolved, std::vector<int>* created)
 {
-	if (need < 0 || need >= static_cast<int>(plan.needs.size())) { return; }
-	int& index = (*resolved)[static_cast<std::size_t>(need)];
-	if (index < 0) { index = resolveNeed(plan.needs[static_cast<std::size_t>(need)], created); }
-	if (index < 0) { return; }  // no channel for it: the track keeps the master detach() gave it
-	channelSettingsOf(element).setAttribute(QLatin1String(MixchAttribute), index);
+	QDomElement settings = channelSettingsOf(element);
+	if (settings.isNull()) { return; }  // a track that names no channel of its own
+	if (need >= 0 && need < static_cast<int>(plan.needs.size()))
+	{
+		int& index = (*resolved)[static_cast<std::size_t>(need)];
+		if (index < 0) { index = resolveNeed(plan.needs[static_cast<std::size_t>(need)], created); }
+		setChannelNumber(settings, std::max(0, index));  // -1: no channel for it (a description that does not parse)
+		return;
+	}
+	setChannelNumber(settings, 0);
 }
 
 //! The tracks of @a plan in the song, each on its channel; @a made receives them and the channels created for them.
@@ -210,7 +236,10 @@ QDomElement channelSettingsOf(const QDomElement& track)
 {
 	for (QDomElement child = track.firstChildElement(); !child.isNull(); child = child.nextSiblingElement())
 	{
-		if (child.hasAttribute(QLatin1String(MixchAttribute))) { return child; }
+		// A <mixch> element is how an automated channel model is saved (AutomatableModel::saveSettings); the settings
+		// element holds the track's channel then just as well as when it carries the attribute.
+		if (child.hasAttribute(QLatin1String(MixchAttribute))
+			|| !child.firstChildElement(QLatin1String(MixchAttribute)).isNull()) { return child; }
 	}
 	return {};
 }
@@ -226,15 +255,16 @@ void noteLiveChannel(QDomElement track, QDomElement mixer, const QString& attrib
 {
 	QDomElement settings = channelSettingsOf(track);
 	if (settings.isNull() || !choosesItsChannel(track)) { return; }
-	settings.setAttribute(attribute, settings.attribute(QLatin1String(MixchAttribute)));
-	describeLiveChannel(mixer, settings.attribute(QLatin1String(MixchAttribute)).toInt());
+	const QString number = channelNumberText(settings);
+	settings.setAttribute(attribute, number);
+	describeLiveChannel(mixer, number.toInt());
 }
 
 int ChannelNeeds::noteFor(QDomElement track, const QString& attribute)
 {
 	QDomElement settings = channelSettingsOf(track);
 	bool ok = false;
-	const int num = settings.attribute(attribute).toInt(&ok);
+	const int num = (attribute == QLatin1String(MixchAttribute) ? channelNumberText(settings) : settings.attribute(attribute)).toInt(&ok);
 	if (attribute != QLatin1String(MixchAttribute)) { settings.removeAttribute(attribute); }
 	if (!choosesItsChannel(track) || !ok || num <= 0) { return -1; }
 	if (const auto known = m_seen.find(num); known != m_seen.end()) { return known->second; }

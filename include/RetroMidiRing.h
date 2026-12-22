@@ -41,6 +41,33 @@ namespace lmms
 {
 
 
+//! Which MIDI input path captured an event. Part of the source identity: a raw
+//! client has no ALSA address and writes client 0, port 0, which must never be
+//! read as the ALSA sequencer's own client 0.
+enum class RetroMidiBackend : std::uint8_t
+{
+	Raw = 0,           //!< a raw-MIDI client (MidiClientRaw and its backends)
+	AlsaSequencer = 1, //!< the ALSA sequencer client (MidiAlsaSeq)
+};
+
+//! The input source an event came from.
+/*!
+ * An ALSA source is a (client, port) address (`snd_seq_addr_t`,
+ * /usr/include/alsa/seq_event.h), and ports are numbered PER CLIENT: every
+ * client may open port 0. The port alone therefore does not name a source
+ * (cluster new-p14-243), which is why the snapshot keeps both halves of the
+ * address and the backend that produced them, and why the note matcher compares
+ * this whole value rather than a port.
+ */
+struct RetroMidiSource
+{
+	RetroMidiBackend backend = RetroMidiBackend::Raw;
+	std::uint16_t client = 0;  //!< ALSA client id; 0 for the raw clients
+	std::uint16_t port = 0;    //!< ALSA port id within that client; 0 raw
+
+	bool operator==(const RetroMidiSource&) const noexcept = default;
+};
+
 //! One received MIDI event, snapshotted into POD form.
 /*!
  * Deliberately NOT a MidiEvent: that type carries two raw pointers
@@ -57,14 +84,13 @@ namespace lmms
 struct RetroMidiEvent
 {
 	tick_t tick;             //!< transport tick the event was stamped with
-	std::uint16_t source;    //!< ALSA source port; 0 for the raw clients
+	RetroMidiSource source;  //!< backend, ALSA client and port it came from
 	std::uint8_t type;       //!< MidiEventTypes (include/Midi.h)
 	std::uint8_t channel;    //!< widened from MidiEvent's int8_t m_channel
 	std::uint8_t param1;     //!< key / controller / program / pressure / bend lo
 	std::uint8_t param2;     //!< velocity / value / pitch-bend hi
 	std::uint8_t flags;      //!< bits below
 	std::uint8_t pad;        //!< keeps the snapshot 16 bytes for every target
-	std::uint16_t reserved;
 };
 
 static_assert(sizeof(RetroMidiEvent) == 16,
@@ -104,9 +130,9 @@ public:
 	//! True when this target serves a \a T atomic lock-free. The producer path
 	//! below (push()) touches a 64-bit head, a 64-bit publication sequence, three
 	//! 64-bit counters, two 64-bit slot words, a 32-bit snapshot epoch and
-	//! acknowledgement, and a pending flag; where any of those is not lock-free,
-	//! the standard library may serve the operation with an internal lock - and
-	//! push() runs on the MIDI thread (cluster new-p10-333).
+	//! acknowledgement, a pending flag and a push-in-flight flag; where any of
+	//! those is not lock-free, the standard library may serve the operation with
+	//! an internal lock - and push() runs on the MIDI thread (cluster new-p10-333).
 	template <typename T>
 	static constexpr bool atomicOfTypeIsLockFree() noexcept
 	{
@@ -136,16 +162,30 @@ public:
 
 	//! Producer: record one event. Returns false when the event was dropped
 	//! because a snapshot was in flight. Realtime-safe: no allocation, no lock,
-	//! no syscall, O(1); one relaxed atomic load on the fast path.
+	//! no syscall, O(1); two sequentially consistent atomics and one relaxed
+	//! load on the fast path.
 	bool push(const RetroMidiEvent& event) noexcept
 	{
-		if (m_snapshotPending.load(std::memory_order_acquire))
+		// Publish that this push is under way BEFORE looking at the request, in
+		// the same total order beginSnapshot() publishes its request and
+		// writerIdle() reads this flag (cluster new-p16-188): a writerIdle() that
+		// finds it clear is one this load is guaranteed to see, so every request
+		// is either acknowledged here or waited out there.
+		m_pushInFlight.store(true, std::memory_order_seq_cst);
+		if (m_snapshotPending.load(std::memory_order_seq_cst))
 		{
 			m_pausedDrops.fetch_add(1, std::memory_order_relaxed);
 			m_writerAck.store(m_snapshotEpoch.load(std::memory_order_acquire),
 					std::memory_order_release);
+			m_pushInFlight.store(false, std::memory_order_release);
+			// Completion evidence, counted AFTER the in-flight clear (see below).
+			m_pushesFinished.fetch_add(1, std::memory_order_release);
 			return false;
 		}
+
+#ifdef LMMS_TESTING
+		runPushTestHook();
+#endif
 
 		const auto head = m_head.load(std::memory_order_relaxed);
 		const auto sequence = m_sequence.fetch_add(1, std::memory_order_acq_rel);
@@ -156,6 +196,23 @@ public:
 		m_slots[index].hi.store(words[1], std::memory_order_release);
 		m_head.store(head + 1, std::memory_order_release);
 		m_sequence.store(sequence + 2, std::memory_order_release);
+#ifdef LMMS_TESTING
+		runPushTailTestHook();
+#endif
+		m_pushInFlight.store(false, std::memory_order_release);
+#ifdef LMMS_TESTING
+		runPushEndTestHook();
+#endif
+		// The completion count comes AFTER the in-flight clear, so the clear can
+		// never be the later of the two (cluster new-p16-188 round 4): a request
+		// that samples the counter while this push is anywhere before this line
+		// - tail, clear, or the window between - samples a value this increment
+		// is still going to move. Counted before the clear, a request sampled
+		// between the two saw the final value, the flag then cleared, and nothing
+		// moved again. A writerIdle() that reads the counter before this line
+		// answers false only until the producer executes this one instruction;
+		// it is a bounded wait for a running push, not a wait for a later event.
+		m_pushesFinished.fetch_add(1, std::memory_order_release);
 
 		if (head >= m_capacity)
 		{
@@ -165,20 +222,51 @@ public:
 	}
 
 	//! Consumer: ask the producer to stop writing while the window is read.
-	//! The producer acknowledges inside its next push() - and if it never
-	//! pushes again it is idle, which copyOut()'s sequence check also accepts.
+	//! The producer acknowledges inside its next push(); a push that was already
+	//! under way when this request is published cannot see it, so the request
+	//! samples the producer's progress BEFORE publishing and writerIdle()
+	//! accepts the request once that progress has moved (cluster new-p16-188).
 	void beginSnapshot() noexcept
 	{
 		m_snapshotEpoch.fetch_add(1, std::memory_order_relaxed);
-		m_snapshotPending.store(true, std::memory_order_release);
+		// Sampled before the request is published, and that order is the whole
+		// point: a push that is already under way reads the request as clear,
+		// cannot acknowledge it, and may finish even before anything after the
+		// publish looks at the producer. Every push - written or dropped -
+		// increments m_pushesFinished as its LAST step - after it has cleared the
+		// in-flight flag - so a push still running at this sample, wherever it is,
+		// has not counted itself yet and must move the counter when it ends
+		// (cluster new-p16-188 rounds 3-4: m_sequence, then a count taken before
+		// the clear, each lost a push in the window just after the evidence).
+		m_finishedAtRequest.store(m_pushesFinished.load(std::memory_order_acquire),
+				std::memory_order_relaxed);
+		// Sequentially consistent, paired with the producer's in-flight store
+		// followed by its pending-flag load in push(): a writerIdle() that finds
+		// no push in flight is then one the producer's next push sees, and a
+		// push that is writing is never invisible to it. Weaker ordering leaves
+		// a window in which both sides read the other's old value.
+		m_snapshotPending.store(true, std::memory_order_seq_cst);
+#ifdef LMMS_TESTING
+		runSnapshotTestHook();
+#endif
 	}
 
-	//! Consumer: true once the producer has seen this snapshot request.
+	//! Consumer: true once the producer has stopped writing for this request -
+	//! either it has seen the request, or the push that was already under way
+	//! when the request was published has finished (cluster new-p16-188).
 	bool writerIdle() const noexcept
 	{
-		return m_snapshotPending.load(std::memory_order_acquire)
-				&& m_writerAck.load(std::memory_order_acquire)
-					== m_snapshotEpoch.load(std::memory_order_relaxed);
+		if (!m_snapshotPending.load(std::memory_order_acquire)) { return false; }
+		const auto epoch = m_snapshotEpoch.load(std::memory_order_relaxed);
+		if (m_writerAck.load(std::memory_order_acquire) == epoch) { return true; }
+		if (m_pushInFlight.load(std::memory_order_seq_cst)) { return false; }
+		// No push is in flight. A producer that has finished a push since the
+		// sample was taken is one whose racing push is over: it cannot be asked
+		// for an acknowledgement it never saw, and the next push will observe the
+		// pending flag instead of writing. A ring with no push since the sample
+		// still waits for the acknowledgement, as before.
+		return m_pushesFinished.load(std::memory_order_acquire)
+				!= m_finishedAtRequest.load(std::memory_order_relaxed);
 	}
 
 	//! Consumer: copy the retained window, oldest first in arrival order, into
@@ -224,6 +312,56 @@ public:
 	{
 		m_snapshotPending.store(false, std::memory_order_release);
 	}
+
+#ifdef LMMS_TESTING
+	//! Test seam: a function called by push() once its snapshot check has
+	//! answered "go" and before the first slot is written. A test uses it to
+	//! publish a snapshot request inside exactly that window, on the same
+	//! thread, so the interleaving is driven rather than raced (cluster
+	//! new-p16-188). Compiled out when LMMS_TESTING is not defined.
+	using PushTestHook = void (*)(void*);
+	static void setPushTestHook(PushTestHook hook, void* context) noexcept
+	{
+		s_pushTestHookContext.store(context, std::memory_order_relaxed);
+		s_pushTestHook.store(hook, std::memory_order_release);
+	}
+
+	//! Test seam: a function called by beginSnapshot() after the request has
+	//! been published and before it returns. A test uses it to finish a push
+	//! that was already under way inside that window, which is the ordering
+	//! where a push can complete between the publication of the request and
+	//! anything the request records about the writer (cluster new-p16-188
+	//! round 2). Compiled out when LMMS_TESTING is not defined.
+	using SnapshotTestHook = void (*)(void*);
+	static void setSnapshotTestHook(SnapshotTestHook hook, void* context) noexcept
+	{
+		s_snapshotTestHookContext.store(context, std::memory_order_relaxed);
+		s_snapshotTestHook.store(hook, std::memory_order_release);
+	}
+
+	//! Test seam: a function called by push() after the write is published
+	//! (m_sequence is even again) and before the in-flight flag is cleared. A
+	//! test uses it to publish a snapshot request while a push that read the old
+	//! pending flag is complete in every way but one (cluster new-p16-188
+	//! round 3). Compiled out when LMMS_TESTING is not defined.
+	using PushTailTestHook = void (*)(void*);
+	static void setPushTailTestHook(PushTailTestHook hook, void* context) noexcept
+	{
+		s_pushTailTestHookContext.store(context, std::memory_order_relaxed);
+		s_pushTailTestHook.store(hook, std::memory_order_release);
+	}
+
+	//! Test seam: a function called by push() right after the in-flight flag is
+	//! cleared on the write path and before the completion count. A test uses
+	//! it to publish a request in the last window of a push that read the old
+	//! pending flag (cluster new-p16-188 round 4). Compiled out when LMMS_TESTING is not defined.
+	using PushEndTestHook = void (*)(void*);
+	static void setPushEndTestHook(PushEndTestHook hook, void* context) noexcept
+	{
+		s_pushEndTestHookContext.store(context, std::memory_order_relaxed);
+		s_pushEndTestHook.store(hook, std::memory_order_release);
+	}
+#endif // LMMS_TESTING
 
 	//! Events retained right now, clamped to capacity().
 	std::size_t bufferedCount() const noexcept
@@ -271,6 +409,41 @@ private:
 		return result;
 	}
 
+#ifdef LMMS_TESTING
+	static void runPushTestHook() noexcept
+	{
+		const auto hook = s_pushTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_pushTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
+	static void runSnapshotTestHook() noexcept
+	{
+		const auto hook = s_snapshotTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_snapshotTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
+	static void runPushTailTestHook() noexcept
+	{
+		const auto hook = s_pushTailTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_pushTailTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
+	static void runPushEndTestHook() noexcept
+	{
+		const auto hook = s_pushEndTestHook.load(std::memory_order_acquire);
+		if (hook != nullptr) { hook(s_pushEndTestHookContext.load(std::memory_order_relaxed)); }
+	}
+
+	inline static std::atomic<PushEndTestHook> s_pushEndTestHook{nullptr};
+	inline static std::atomic<void*> s_pushEndTestHookContext{nullptr};
+	inline static std::atomic<PushTailTestHook> s_pushTailTestHook{nullptr};
+	inline static std::atomic<void*> s_pushTailTestHookContext{nullptr};
+	inline static std::atomic<PushTestHook> s_pushTestHook{nullptr};
+	inline static std::atomic<void*> s_pushTestHookContext{nullptr};
+	inline static std::atomic<SnapshotTestHook> s_snapshotTestHook{nullptr};
+	inline static std::atomic<void*> s_snapshotTestHookContext{nullptr};
+#endif // LMMS_TESTING
+
 	const std::size_t m_capacity;
 	const std::size_t m_mask;
 
@@ -289,11 +462,20 @@ private:
 	std::atomic<std::uint64_t> m_pausedDrops{0};
 	std::atomic<std::uint64_t> m_refused{0};
 
-	// The snapshot handshake: the consumer owns the epoch and the pending flag,
-	// the producer owns the acknowledgement.
+	// The snapshot handshake: the consumer owns the epoch, the pending flag and
+	// the writer progress it sampled when it published them; the producer owns
+	// the acknowledgement and the in-flight flag.
 	alignas(64) std::atomic<std::uint32_t> m_snapshotEpoch{0};
 	std::atomic<std::uint32_t> m_writerAck{0};
 	std::atomic<bool> m_snapshotPending{false};
+	std::atomic<std::uint64_t> m_finishedAtRequest{0};
+	//! Producer-owned and on its own line: every push writes it, and the
+	//! handshake line above must not be invalidated per event (cluster
+	//! new-p16-188).
+	alignas(64) std::atomic<bool> m_pushInFlight{false};
+	//! Pushes that have run to their end, written or dropped; incremented
+	//! (release) as the last step of every push, before the in-flight clear.
+	std::atomic<std::uint64_t> m_pushesFinished{0};
 };
 
 

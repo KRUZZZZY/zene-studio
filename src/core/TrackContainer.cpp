@@ -128,13 +128,14 @@ void TrackContainer::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	}
 	m_tracksMutex.unlock();
 
-	// SPEC-ARCH-4 1.6.1: the tracks this build refused, put back AFTER the
-	// tracks it wrote - the position Song::saveProjectFile already gives the
-	// <song> sections nothing claimed, and the only one available to a build
-	// that cannot know where a newer writer put them. An empty list appends
-	// nothing, which is why a project whose every track was claimed still
-	// re-saves byte for byte.
-	reemitUnclaimed( m_unclaimedChildren, _doc, _this );
+	// SPEC-ARCH-4 1.6.1: the tracks this build refused, each put back at the
+	// sibling position it was captured at (cluster 4548) - the order of the
+	// <trackcontainer>'s children IS the arrangement order, so appending a
+	// refused row after every claimed track would move it to the end of the
+	// arrangement on the next load by a build that can construct it. An empty
+	// list appends nothing, which is why a project whose every track was
+	// claimed still re-saves byte for byte.
+	reemitUnclaimed( m_unclaimedChildren, _doc, _this, true );
 
 	// The named visibility sets are written by Song::saveProjectFile into the
 	// project's own content element, not here: see visibilitySetsNodeName().
@@ -550,7 +551,7 @@ void TrackContainer::gatherAutomationClips(AutomationRenderScratch& level, Track
 
 
 void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, AutomationRenderScratch* inner,
-	TimePos time, const AutomationLatency::ReadSnapshot& snapshot)
+	TimePos time, const AutomationLatency::ReadSnapshot& snapshot, const AutomationRampSplice* splice)
 {
 	const std::vector<Clip*>& clips = level.clips();
 
@@ -587,6 +588,8 @@ void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, Auto
 			// lock it already took, so this pass adds no mutex acquisition.
 			bool beforeFirst = false;
 			const float value = p->valueAt(relTime, &beforeFirst);
+			// new-p11-66: a transport jump's destination ramp, spliced under the lock this read holds anyway.
+			Song::spliceAutomationRampLocked(p, time, splice, snapshot);
 
 			for (AutomatableModel* model : p->objects())
 			{
@@ -600,14 +603,18 @@ void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, Auto
 			// The pattern store holds no pattern clips of its own, so its read gets no scratch to nest in.
 			if (inner == nullptr) { continue; }
 
-			auto patIndex = dynamic_cast<class PatternTrack*>(pattern->getTrack())->patternIndex();
+			// A pattern track with no registry entry has no pattern to read; 0 would read
+			// pattern zero's automation (cluster 5212). Realtime: a map read, nothing else.
+			auto* patternTrack = dynamic_cast<class PatternTrack*>(pattern->getTrack());
+			const auto patIndex = patternTrack != nullptr ? patternTrack->patternNumber() : std::nullopt;
+			if (!patIndex) { continue; }
 			auto patStore = Engine::patternStore();
 
 			TimePos patTime = time - clip->startPosition();
 			patTime = std::min(patTime, clip->length());
-			patTime = patTime % (patStore->lengthOfPattern(patIndex) * TimePos::ticksPerBar());
+			patTime = patTime % (patStore->lengthOfPattern(*patIndex) * TimePos::ticksPerBar());
 
-			patStore->fillAutomatedValues(*inner, nullptr, patTime, patIndex, snapshot);
+			patStore->fillAutomatedValues(*inner, nullptr, patTime, *patIndex, snapshot);
 			for (const AutomationRenderScratch::Entry& entry : inner->entries())
 			{
 				// override old values, pattern track with the highest index takes precedence

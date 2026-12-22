@@ -26,6 +26,9 @@
 #include <QDomDocument>
 #include <QDomElement>
 
+#include <utility>
+#include <vector>
+
 #include "LinkedModelGroups.h"
 
 
@@ -127,7 +130,12 @@ void LinkedModelGroup::eraseRegisteredModel(const std::string& key, AutomatableM
 
 bool LinkedModelGroup::eraseModel(const QString& name)
 {
-	return m_models.erase(name.toStdString()) > 0;
+	const std::string key = name.toStdString();
+	const auto itr = m_models.find(key);
+	if (itr == m_models.end()) { return false; }
+
+	eraseRegisteredModel(key, itr->second.m_model);
+	return true;
 }
 
 
@@ -135,7 +143,16 @@ bool LinkedModelGroup::eraseModel(const QString& name)
 
 void LinkedModelGroup::clearModels()
 {
-	m_models.clear();
+	// Announce every removal before the entries go: a listener has no other way to learn
+	// about a model that left the group, and the destroyed-model callback cannot report a
+	// model the map no longer holds. The snapshot keeps a listener that registers or
+	// removes models during the announcements from invalidating the iteration, and keeps
+	// the models it registers: the clear drops what was registered when it was called.
+	std::vector<std::pair<std::string, AutomatableModel*>> registered;
+	registered.reserve(m_models.size());
+	for (const auto& [key, info] : m_models) { registered.emplace_back(key, info.m_model); }
+
+	for (const auto& [key, model] : registered) { eraseRegisteredModel(key, model); }
 }
 
 

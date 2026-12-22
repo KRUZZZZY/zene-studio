@@ -69,7 +69,7 @@ void saveSource(QDomDocument& doc, QDomElement& modulatorElement, const Modulato
 		// float::max_digits10 significant digits, so a step value round-trips
 		// exactly; six of them quietly rounded every step on the way through.
 		QStringList values;
-		for (int i = 0; i < source.stepCount; ++i)
+		for (int i = 0; i < std::clamp(source.stepCount, 0, ModulatorSource::MaxSteps); ++i)
 		{
 			values << QString::number(source.steps[static_cast<std::size_t>(i)], 'g',
 				std::numeric_limits<float>::max_digits10);
@@ -97,7 +97,9 @@ void saveRoute(QDomDocument& doc, QDomElement& modulatorElement, const Modulatio
 }
 
 //! @a text as a value in @a low..1; @a fallback for one that is not a finite number ("nan" reads as one,
-//! and std::clamp keeps a NaN, which the audio thread would then write into a parameter).
+//! and std::clamp keeps a NaN, which the audio thread would then write into a parameter). The failure
+//! value of toFloat() is 0, so a caller whose fallback is not 0 must not use this: see 'attack', which
+//! floatAttribute() checks instead.
 float boundedValue(const QString& text, float low, float fallback)
 {
 	const float value = text.toFloat();
@@ -112,13 +114,14 @@ bool hasAttribute(const QDomElement& element, const QString& name)
 	return element.hasAttribute(name);
 }
 
-//! @a name as a float, or false when it is present and is not a number.
+//! @a name as a float, or false when it is present and is not a finite number. A conversion that
+//! failed and a NaN both read as a value nobody authored; the attack is read through this.
 bool floatAttribute(const QDomElement& element, const QString& name, float fallback, float* out)
 {
 	if (!hasAttribute(element, name)) { *out = fallback; return true; }
 	bool ok = false;
 	const double value = element.attribute(name).toDouble(&ok);
-	if (!ok) { return false; }
+	if (!ok || !std::isfinite(value)) { return false; }
 	*out = static_cast<float>(value);
 	return true;
 }
@@ -144,20 +147,20 @@ bool intAttribute(const QDomElement& element, const QString& name, int fallback,
 	return ok;
 }
 
-//! The source's phase, checked. False when it is present and is not a number: a
-//! phase that read as 0 is a legal phase nobody authored.
-bool readSourcePhase(const QDomElement& element, ModulatorSource* source)
+//! The source's phase, flags and trigger track, each checked. False when one is present and
+//! is not a value the writer produces: a phase that read as 0, a flag that read as off, or a
+//! trigger track that read as 0 - a REAL track id, so a corrupt trigger made the modulator
+//! restart on track 0's notes (cluster 5183). An absent trigger keeps its documented default
+//! of -1, and a parseable negative still clamps to it.
+bool readSourceFields(const QDomElement& element, ModulatorSource* source)
 {
-	return floatAttribute(element, QStringLiteral("phase"), 0.f, &source->phase);
-}
-
-//! The source's flags, checked. False when any present one is not "0" or "1": a
-//! flag that read as off is a modulator that silently drives nothing.
-bool readSourceFlags(const QDomElement& element, ModulatorSource* source)
-{
-	return boolAttribute(element, QStringLiteral("unipolar"), false, &source->unipolar)
-		&& boolAttribute(element, QStringLiteral("active"), true, &source->active)
-		&& boolAttribute(element, QStringLiteral("pervoice"), false, &source->perVoice);
+	if (!floatAttribute(element, QStringLiteral("phase"), 0.f, &source->phase)
+		|| !boolAttribute(element, QStringLiteral("unipolar"), false, &source->unipolar)
+		|| !boolAttribute(element, QStringLiteral("active"), true, &source->active)
+		|| !boolAttribute(element, QStringLiteral("pervoice"), false, &source->perVoice)
+		|| !intAttribute(element, QStringLiteral("trigger"), -1, &source->triggerTrack)) { return false; }
+	source->triggerTrack = std::max(-1, source->triggerTrack);
+	return true;
 }
 
 ModulatorSource readSource(const QDomElement& element)
@@ -169,8 +172,6 @@ ModulatorSource readSource(const QDomElement& element)
 	const QStringList values = element.attribute(QStringLiteral("steps")).split(QLatin1Char(','), Qt::SkipEmptyParts);
 	source.stepCount = static_cast<int>(std::min<qsizetype>(values.size(), ModulatorSource::MaxSteps));
 	for (int i = 0; i < source.stepCount; ++i) { source.steps[static_cast<std::size_t>(i)] = boundedValue(values[i], -1.f, 0.f); }
-	source.attack = boundedValue(element.attribute(QStringLiteral("attack"), QStringLiteral("0.1")), 0.f, 0.1f);
-	source.triggerTrack = std::max(-1, element.attribute(QStringLiteral("trigger"), QStringLiteral("-1")).toInt());
 	return source;
 }
 
@@ -220,19 +221,27 @@ bool readRoutes(const QDomElement& node, QList<ModulationRoute>* routes)
  *  that can never resolve.
  *
  *  A boolean that is present and is not "0" or "1" refuses the block the same
- *  way, and so does a route address or track that is present and is not a number.
- *  Both checks apply to named routes: each named route is checked before the
+ *  way, and so does a route address or track that is present and is not a number,
+ *  and a trigger track that is present and is not a number: toInt() read
+ *  trigger="bad" as 0, and track 0 is a real track, so the modulator restarted on
+ *  track 0's notes.
+ *  The route checks apply to named routes: each named route is checked before the
  *  modulator is added, so a corrupt route leaves nothing half-loaded. A route
  *  without a parameter is still ignored.
  */
 bool loadModulator(const QDomElement& node, ModulationLayer* layer)
 {
 	ModulatorSource source = readSource(node);
-	// A phase or a flag that is present and is not a valid value is a corrupt
-	// block, refused here rather than repaired to a value nobody authored.
-	if (!readSourcePhase(node, &source) || !readSourceFlags(node, &source)) { return false; }
-	QString why;
-	if (!layer->validSource(source, &why)) { return false; }
+	// Refuse invalid phases, flags, trigger tracks and envelope attacks rather than inventing
+	// values. The attack is read only by the envelope shape, so only that shape's text is
+	// checked: a shape that does not read it keeps boundedValue()'s lenient read ("bad" as 0,
+	// "nan" as its 0.1 fallback), which is what such a block loaded with before this fix, and a
+	// numeric attack keeps its clamp to 0..1.
+	if (!readSourceFields(node, &source)) { return false; }
+	if (source.shape == ModulationShape::Envelope) { if (!floatAttribute(node, QStringLiteral("attack"), 0.1f, &source.attack)) { return false; } }
+	else { source.attack = boundedValue(node.attribute(QStringLiteral("attack"), QStringLiteral("0.1")), 0.f, 0.1f); }
+	source.attack = std::clamp(source.attack, 0.f, 1.f);
+	if (!layer->validSource(source, nullptr)) { return false; }
 	// MX-118: a formula that no longer compiles loads as an empty one (the modulator reads 0).
 	const QString formula = node.attribute(QStringLiteral("formula"));
 	if (!formula.isEmpty()) { compileFormula(formula, &source.formula, nullptr); }
@@ -342,7 +351,8 @@ double extraShape(const ModulatorSource& source, double cycles)
 			return modulationRandomAt(n) + (modulationRandomAt(n + 1) - modulationRandomAt(n)) * t;
 		}
 		case ModulationShape::Steps:
-			return source.stepCount > 0 ? source.steps[static_cast<std::size_t>(n % source.stepCount)] : 0.0;
+			// Bounded to the array: n % an oversized stepCount would index past steps[].
+			return source.stepCount > 0 ? source.steps[static_cast<std::size_t>(n % std::min(source.stepCount, ModulatorSource::MaxSteps))] : 0.0;
 		case ModulationShape::Formula: return evaluateFormula(source.formula, phase, cycles);  // MX-118
 		case ModulationShape::Envelope:
 		{
@@ -416,13 +426,11 @@ bool ModulationLayer::validSource(const ModulatorSource& source, QString* why) c
 	}
 	if (!(source.phase >= 0.0f) || !(source.phase < 1.0f))
 	{
-		if (why != nullptr)
-		{
-			*why = QStringLiteral("'phase' %1 is outside 0..1 (0.5 is half way round)")
-				.arg(static_cast<double>(source.phase));
-		}
+		if (why != nullptr) { *why = QStringLiteral("'phase' %1 is outside 0..1 (0.5 is half way round)").arg(static_cast<double>(source.phase)); }
 		return false;
 	}
+	// stepCount names entries of the fixed steps[] array; outside 0..MaxSteps every reader indexes past it.
+	if (source.stepCount < 0 || source.stepCount > ModulatorSource::MaxSteps) { if (why != nullptr) { *why = QStringLiteral("'steps' count %1 is outside 0..%2").arg(source.stepCount).arg(ModulatorSource::MaxSteps); } return false; }
 	return true;
 }
 

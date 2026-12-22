@@ -92,6 +92,56 @@ struct CollabClientTestAccess
 	{
 		return client.m_link;
 	}
+
+	// The receive lifecycle below runs without a socket: a joined session, a frame queued the way a nested event
+	// loop leaves it, and the close the host's transport reports.
+	static void pretendJoined(CollabClient& client)
+	{
+		client.m_state = CollabClient::State::Joined;
+	}
+
+	static void queueFrame(CollabClient& client, const QJsonObject& message)
+	{
+		const QByteArray line = QJsonDocument(message).toJson(QJsonDocument::Compact);
+		client.m_backlog.append({message, line.size()});
+		client.m_backlogBytes += line.size();
+		client.m_drain->start();
+	}
+
+	static void deliverFrame(CollabClient& client, const QJsonObject& message)
+	{
+		client.onMessage(message, QJsonDocument(message).toJson(QJsonDocument::Compact));
+	}
+
+	static void closeSession(CollabClient& client, const QString& reason)
+	{
+		client.onClosed(reason);
+	}
+
+	static void byeSession(CollabClient& client, const QString& reason)
+	{
+		client.onBye({{QStringLiteral("type"), QStringLiteral("bye")}, {QStringLiteral("reason"), reason}});
+	}
+
+	static void drain(CollabClient& client)
+	{
+		client.drainBacklog();
+	}
+
+	static bool draining(const CollabClient& client)
+	{
+		return client.m_drain->isActive();
+	}
+
+	static int backlogSize(const CollabClient& client)
+	{
+		return static_cast<int>(client.m_backlog.size());
+	}
+
+	static qint64 backlogBytes(const CollabClient& client)
+	{
+		return client.m_backlogBytes;
+	}
 };
 
 } // namespace lmms::collab
@@ -101,6 +151,27 @@ namespace
 
 const QByteArray ProjectBytes = QByteArrayLiteral("<?xml version=\"1.0\"?><lmms-project/>");
 constexpr int InflightRequestLimit = 256;
+
+//! The session's injected clock, reached through the meta-object system (the seam is Q_INVOKABLE, not a friend).
+//! False when the product has no such seam.
+bool setSessionClock(collab::CollabSession* session, qint64 nowMs)
+{
+	return QMetaObject::invokeMethod(session, "setNowMsForTesting", Qt::DirectConnection, Q_ARG(qint64, nowMs));
+}
+
+//! The journal watch: the session's one repeating child timer (the resync timer is single-shot).
+QTimer* sessionWatch(collab::CollabSession* session)
+{
+	for (QTimer* timer : session->findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly))
+	{
+		if (!timer->isSingleShot()) { return timer; }
+	}
+	return nullptr;
+}
+
+//! One journal poll, exactly as the 250 ms watch would deliver it, at the time the test chose.
+//! (QTimer::timeout takes a private tag in Qt 6, so the signal is emitted by name through the meta-object.)
+bool pollSession(QTimer* watch) { return QMetaObject::invokeMethod(watch, "timeout", Qt::DirectConnection); }
 
 struct Received
 {
@@ -126,6 +197,13 @@ QJsonObject snapshotFrame(double sequence)
 	return {{QStringLiteral("type"), QStringLiteral("snapshot")},
 		{QStringLiteral("data"), QString::fromLatin1(ProjectBytes.toBase64())},
 		{QStringLiteral("bytes"), ProjectBytes.size()}, {QStringLiteral("seq"), sequence}};
+}
+
+//! The name a peer list carries for its first peer, empty when the list is empty.
+QString firstPeerName(const QJsonArray& peers)
+{
+	const QJsonObject first = peers.isEmpty() ? QJsonObject() : peers.first().toObject();
+	return first.value(QStringLiteral("name")).toString();
 }
 
 //! A TLS-PSK host that sends hand-made frames, so a test can put values on the wire that a real host never sends.
@@ -232,6 +310,9 @@ private slots:
 	//! A host goodbye removes the cached peer list and notifies its observers.
 	void hostByeClearsPeers();
 
+	//! Leaving removes the cached peer list and notifies its observers, once.
+	void leaveClearsPeers();
+
 	//! Pending handshakes reserve peer slots, even when later handshakes complete after other peers.
 	void pendingHandshakesReservePeerCapacity();
 
@@ -269,6 +350,9 @@ private slots:
 	//! The host's broadcast reaches the peer in order, with its arguments, after the snapshot.
 	void hostBroadcastRoundTrip();
 
+	//! A repeated hello changes nothing and costs no peer-list frame: a connection introduces itself once.
+	void repeatedHelloDoesNotRebroadcastThePeerList();
+
 	//! The broadcast implementation must snapshot ids and re-look up each peer
 	//! after sendLine can synchronously erase it.
 	void peerBroadcastUsesStableIdSnapshot();
@@ -279,6 +363,16 @@ private slots:
 
 	//! A client that cannot apply streamed commands during a nested event loop is disconnected at the backlog cap.
 	void backlogOverflowDisconnectsBusyClient();
+
+	//! A close through the transport drops what a nested loop queued: the timer stops, the backlog empties, and a
+	//! late drain applies nothing to the project that is local again.
+	void lifecycleCloseDropsQueuedSnapshot();
+
+	//! A goodbye from the host drops the same queued frame, so it cannot replace the local project either.
+	void lifecycleByeDropsQueuedSnapshot();
+
+	//! A frame that arrives after the close is not queued and not applied.
+	void lifecycleClosedSessionRejectsLateMessage();
 
 	//! A nested host loop cannot retain unbounded request bytes even when every line is below the transport cap.
 	void peerRequestBacklogHasByteBudget();
@@ -345,6 +439,64 @@ private slots:
 	//! The join limiter: attempts and failures per address are bounded, and a ban expires.
 	void joinLimiterBoundsAttemptsAndFailures();
 };
+
+void CollabTransportTest::lifecycleCloseDropsQueuedSnapshot() {
+	CollabClient client;
+	wire(client);
+	CollabClientTestAccess::pretendJoined(client);
+	// The same seam reaches the sink while the session is live, so the assertions below are about the close.
+	CollabClientTestAccess::queueFrame(client, snapshotFrame(7));
+	CollabClientTestAccess::drain(client);
+	QCOMPARE(m_got.snapshots.size(), 1);
+
+	CollabClientTestAccess::queueFrame(client, snapshotFrame(8));
+	QVERIFY(CollabClientTestAccess::draining(client));
+	CollabClientTestAccess::closeSession(client, QStringLiteral("simulated host disconnect"));
+	QCOMPARE(client.state(), CollabClient::State::Failed);
+	QVERIFY(!CollabClientTestAccess::draining(client));
+	QCOMPARE(CollabClientTestAccess::backlogSize(client), 0);
+	QCOMPARE(CollabClientTestAccess::backlogBytes(client), 0);
+	CollabClientTestAccess::drain(client);
+	QCOMPARE(m_got.snapshots.size(), 1);
+	QVERIFY(!client.hasSnapshot());
+}
+
+void CollabTransportTest::lifecycleByeDropsQueuedSnapshot() {
+	CollabClient client;
+	wire(client);
+	CollabClientTestAccess::pretendJoined(client);
+	CollabClientTestAccess::queueFrame(client, snapshotFrame(9));
+	QVERIFY(CollabClientTestAccess::draining(client));
+
+	CollabClientTestAccess::byeSession(client, QStringLiteral("the host is closing"));
+	QCOMPARE(client.state(), CollabClient::State::Failed);
+	QVERIFY(client.lastNotice().contains(QStringLiteral("host ended the session")));
+	QVERIFY(!CollabClientTestAccess::draining(client));
+	QCOMPARE(CollabClientTestAccess::backlogSize(client), 0);
+	QCOMPARE(CollabClientTestAccess::backlogBytes(client), 0);
+	CollabClientTestAccess::drain(client);
+	QVERIFY(m_got.snapshots.isEmpty());
+	QVERIFY(!client.hasSnapshot());
+}
+
+void CollabTransportTest::lifecycleClosedSessionRejectsLateMessage() {
+	CollabClient client;
+	wire(client);
+	CollabClientTestAccess::pretendJoined(client);
+	CollabClientTestAccess::deliverFrame(client, snapshotFrame(11));
+	QCOMPARE(m_got.snapshots.size(), 1);
+	QVERIFY(client.hasSnapshot());
+
+	CollabClientTestAccess::closeSession(client, QStringLiteral("simulated host disconnect"));
+	CollabClientTestAccess::deliverFrame(client, snapshotFrame(12));
+	QCOMPARE(CollabClientTestAccess::backlogSize(client), 0);
+	QCOMPARE(CollabClientTestAccess::backlogBytes(client), 0);
+	QVERIFY(!CollabClientTestAccess::draining(client));
+	CollabClientTestAccess::drain(client);
+	QCOMPARE(m_got.snapshots.size(), 1);
+	QVERIFY(!client.hasSnapshot());
+	QCOMPARE(client.state(), CollabClient::State::Failed);
+}
 
 #include "CollabTransportTestParts1.h"
 #include "CollabTransportTestParts2.h"

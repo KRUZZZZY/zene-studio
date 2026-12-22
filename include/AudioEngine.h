@@ -59,6 +59,7 @@
 
 #ifdef LMMS_TESTING
 class AudioBusPlayHandleQueueTest;
+class AudioBusEditRefusalTest;
 class ArrangeToolsTest;
 #endif
 
@@ -72,6 +73,7 @@ class SampleBuffer;
 class SamplePlayHandle;
 class Track;
 class AutomatableModel;
+class Song;
 
 constexpr f_cnt_t MINIMUM_BUFFER_SIZE = 32;
 constexpr f_cnt_t DEFAULT_BUFFER_SIZE = 256;
@@ -395,8 +397,17 @@ public:
 
 	//! Q050-074.1: how many periods the engine has started rendering - the clock SynthesisLoad::percent() reads.
 	std::uint64_t renderedPeriods() const noexcept { return m_renderedPeriods.load(std::memory_order_relaxed); }
+	//! Project sample position of the period's first frame, or the arrangement cursor while stopped.
+	//! Song publishes it before the render jobs start, after resolving tick and loop boundaries.
+	std::int64_t periodStartProjectFrame() const noexcept
+	{
+		return m_periodStartProjectFrame.load(std::memory_order_relaxed);
+	}
 	//! Q050-074.1: the render periods that missed their deadline, at their song positions (not backend xruns).
 	const LatePeriodLog& latePeriods() const noexcept { return m_latePeriods; }
+	//! gui-1211: the kernel thread id of the thread that rendered the last period (0 before the first), for
+	//! readRenderThreadTotals() on a non-audio thread.
+	int renderThreadId() const noexcept { return m_renderThreadId.load(std::memory_order_relaxed); }
 
 	sample_rate_t baseSampleRate() const { return m_baseSampleRate; }
 
@@ -700,6 +711,8 @@ public:
 #endif
 
 	static bool isAudioDevNameValid(QString name);
+	//! The MIDI clients this build can run, by the names the config file selects them with (the test one is left out).
+	static QStringList midiClientNames();
 	static bool isMidiDevNameValid(QString name);
 
 	//! @returns true if sanitization of inf/nan values is enabled
@@ -718,6 +731,12 @@ private:
 	struct SampleVoicePool;
 	void serviceSampleVoicePoolOnControlThread() noexcept;
 	void disposePlayHandle(PlayHandle* handle, bool realtime) noexcept;
+	//! Cluster new-p17-223: the bus refused \a handle's add. Off the realtime thread the handle is disposed now;
+	//! on it, a pooled voice or a handed-over handle is released in place and anything else is parked, still in
+	//! its reserved staging element, on m_refusedPlayHandles for reclaimRefusedPlayHandles(). Cannot fail.
+	void refuseStagedPlayHandle(PlayHandle* handle, LocklessList<PlayHandle*>::Element* staged) noexcept;
+	//! Control thread only: disposes every parked refused handle and frees its staging element.
+	void reclaimRefusedPlayHandles() noexcept;
 	struct AutomatableModelRegistry;
 	//! Cluster 4599: the JACK backend re-reads the device's figures through
 	//! refreshRecordingLatency() when its server renegotiates the period under a running engine. The
@@ -725,6 +744,7 @@ private:
 	friend class AudioJack;
 #ifdef LMMS_TESTING
 	friend class ::AudioBusPlayHandleQueueTest;
+	friend class ::AudioBusEditRefusalTest;
 	// The track-version regression reads the change mutex directly: it is the
 	// lock the audio thread takes, and a test needs to see whether a model
 	// edit runs inside it.
@@ -800,6 +820,7 @@ private:
 	MidiClient * tryMidiClients();
 
 	void renderStageNoteSetup();
+	void publishPeriodStartProjectFrame(Song& song) noexcept;
 	void renderStageInstruments();
 	void renderStageEffects();
 	void renderStageMix();
@@ -913,8 +934,13 @@ private:
 	//! taken by the render thread before the song advances (renderStageNoteSetup).
 	double m_periodStartFrame = 0.0;
 	bool m_periodSongPlaying = false;
+	std::uint64_t m_periodStartOwnNanos = 0;   //!< gui-1211: the render thread's job-queue totals when the period began
+	std::uint64_t m_periodStartSpinNanos = 0;
+	std::atomic<int> m_renderThreadId{0};      //!< gui-1211: the kernel thread id of whoever rendered last (0: none yet)
 	//! Q050-074.1: the same start as a song tick (the late-period mark's position).
 	tick_t m_periodStartTick = 0;
+	//! The first frame on the arrangement timeline, integrated through the tempo map for plug-in transport.
+	std::atomic<std::int64_t> m_periodStartProjectFrame{0};
 
 	//! Retrospective AUDIO capture (feature row 16). Its ring is allocated in
 	//! this object's constructor - i.e. off the audio thread - and the audio
@@ -962,6 +988,10 @@ private:
 	std::unique_ptr<SampleVoicePool> m_sampleVoicePool;
 	// place where new playhandles are added temporarily
 	LocklessList<PlayHandle *> m_newPlayHandles;
+	//! Cluster new-p17-223: handles a realtime producer had refused by their bus, each still in the
+	//! m_newPlayHandles element it reserved (linked through next). Lock-free push; the control thread
+	//! takes the whole stack in reclaimRefusedPlayHandles().
+	std::atomic<LocklessList<PlayHandle*>::Element*> m_refusedPlayHandles{nullptr};
 	ConstPlayHandleList m_playHandlesToRemove;
 
 	float m_masterGain;
@@ -1007,6 +1037,7 @@ private:
 	friend class AudioBusHandle;
 	friend class AudioEngineWorkerThread;
 	friend class ProjectRenderer;
+	friend class Song;
 } ;
 
 } // namespace lmms

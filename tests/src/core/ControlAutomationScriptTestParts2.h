@@ -199,3 +199,50 @@ void ControlAutomationScriptTest::scriptRunRecordsAnHonestTransaction() {
 	}
 	QVERIFY2(found, "script.run recorded no transaction");
 }
+
+namespace
+{
+//! The log lines of a script.run reply, joined with newlines.
+QString joinedRunLog(const ControlResult& result)
+{
+	QString joined;
+	for (const QJsonValue& line : result.result.value(QStringLiteral("log")).toArray())
+	{
+		joined += line.toString() + QLatin1Char('\n');
+	}
+	return joined;
+}
+
+//! script.run on inline \a source, with \a budget as the per-run override when it is nonzero.
+ControlResult runInline(const QString& source, int budget)
+{
+	QJsonObject args{{QStringLiteral("source"), source}};
+	if (budget != 0) { args.insert(QStringLiteral("budget"), budget); }
+	return ControlRegistry::instance()->invoke(QStringLiteral("script.run"), args);
+}
+} // namespace
+
+void ControlAutomationScriptTest::scriptRunBudgetOverrideIsScopedToTheRun() {
+	ScriptEngine* engine = ScriptEngine::instance();
+	const quint64 saved = engine->instructionBudget();
+	engine->setInstructionBudget(5000000);
+
+	const ControlResult scoped = runInline(QStringLiteral(
+		"local before = lmms.instructionBudget()\nlmms.setInstructionBudget(777777)\n"
+		"lmms.log():info('seen ' .. before .. ' ' .. lmms.instructionBudget())\n"), 123456);
+	const quint64 afterScoped = engine->instructionBudget();
+	const ControlResult unscoped = runInline(
+		QStringLiteral("lmms.setInstructionBudget(4000000)\n"), 0);
+	const quint64 afterUnscoped = engine->instructionBudget();
+	engine->setInstructionBudget(saved);
+
+	QVERIFY2(scoped.ok, qPrintable(scoped.errorMessage));
+	const QString joined = joinedRunLog(scoped);
+	QVERIFY2(joined.contains(QStringLiteral("seen 123456 777777")), qPrintable(joined));
+	QCOMPARE(scoped.result.value(QStringLiteral("instruction_budget")).toInt(), 777777);
+	QVERIFY(scoped.result.value(QStringLiteral("budget_overridden")).toBool());
+	QCOMPARE(afterScoped, static_cast<quint64>(5000000));
+
+	QVERIFY2(unscoped.ok, qPrintable(unscoped.errorMessage));
+	QCOMPARE(afterUnscoped, static_cast<quint64>(4000000));
+}

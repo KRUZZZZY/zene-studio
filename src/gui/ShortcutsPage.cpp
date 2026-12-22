@@ -26,10 +26,12 @@
 
 #include <algorithm>
 
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPointer>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -72,7 +74,7 @@ ListRow shortcutRow(const PaletteEntry& entry, const QString& task)
 QList<PaletteEntry> shortcutEntries(QMenuBar* bar)
 {
 	QList<PaletteEntry> entries;
-	for (const PaletteEntry& entry : paletteMenuEntries(bar))
+	for (const PaletteEntry& entry : paletteMenuEntries(bar, true))
 	{
 		if (!entry.shortcut.isEmpty()) { entries << entry; }
 	}
@@ -114,7 +116,19 @@ ShortcutsPage::ShortcutsPage(QMenuBar* bar, QWidget* parent) :
 		});
 	}
 	m_presets->setMenu(m_presetMenu);
-	layout->addWidget(m_presets, 0, Qt::AlignLeft);
+	// The page is a window of its own, and a session's windows need not be decorated (a tiling or kiosk
+	// desktop, and this product's own automation screen): Escape only reaches a window that already holds
+	// the keyboard, so the page carries its own way out beside the presets and cannot be left unclosable.
+	auto* close = new QPushButton(tr("Close"), this);
+	close->setObjectName(QStringLiteral("closeShortcutsPage"));
+	close->setAccessibleName(tr("Close the Keyboard Shortcuts page"));
+	close->setToolTip(tr("Close the Keyboard Shortcuts page; Escape does the same"));
+	connect(close, &QPushButton::clicked, this, &QDialog::close);
+	auto* controls = new QHBoxLayout;
+	controls->addWidget(m_presets);
+	controls->addStretch();
+	controls->addWidget(close);
+	layout->addLayout(controls);
 
 	// Theme 21: by task - the manual's sections in its order - and within a task by menu, as shortcutEntries orders.
 	std::stable_sort(m_entries.begin(), m_entries.end(), [](const PaletteEntry& a, const PaletteEntry& b) {
@@ -176,7 +190,10 @@ bool ShortcutsPage::runRow(int row)
 
 void ShortcutsPage::openRowMenu(int row, const QPoint& at)
 {
-	QMenu menu(this);
+	// A stack object must never be given a QObject parent: a parent deletes its children, and the exec()
+	// below runs a nested event loop in which this page - or the window it lives in - can be destroyed.
+	// Unparented, the menu lives exactly as long as this call (new-p9-426).
+	QMenu menu;
 	menu.setAccessibleName(tr("Shortcut actions"));
 	const QString command = row >= 0 ? m_entries.at(row).command : QString();
 	QAction* run = menu.addAction(tr("Run"));
@@ -186,7 +203,9 @@ void ShortcutsPage::openRowMenu(int row, const QPoint& at)
 	reference->setProperty("controlCommand", QStringLiteral("app.help"));
 	reference->setEnabled(!command.isEmpty());
 	m_table->addSortMenu(&menu);
+	QPointer<ShortcutsPage> guard(this);
 	const QAction* chosen = menu.exec(at);
+	if (!guard) { return; }  // the page went away with its menu open: there is nothing left to run
 	if (chosen == run) { runRow(row); }
 	else if (chosen == reference)
 	{

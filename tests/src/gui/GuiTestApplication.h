@@ -29,6 +29,7 @@
 
 #include "ConfigManager.h"
 #include "GuiApplication.h"
+#include "UnattendedRun.h"
 
 namespace guitest
 {
@@ -47,6 +48,8 @@ inline lmms::gui::GuiApplication* startGui(const QTemporaryDir& home)
 	lmms::ConfigManager* config = lmms::ConfigManager::inst();
 	config->loadConfigFile(home.filePath(QStringLiteral("zene.xml")));
 	config->setValue(QStringLiteral("audioengine"), QStringLiteral("audiodev"), QStringLiteral("Dummy (no sound output)"));
+	// On a real display (a screenshot run) the first-run setup dialog would wait for a click; offscreen it is skipped.
+	if (!lmms::hasNoDisplay()) { config->setValue(QStringLiteral("app"), QStringLiteral("configured"), QStringLiteral("1")); }
 	config->setWorkingDir(home.filePath(QStringLiteral("work")));
 	config->createWorkingDir();
 	return new lmms::gui::GuiApplication();

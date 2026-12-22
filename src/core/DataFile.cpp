@@ -138,6 +138,20 @@ namespace
 }
 
 
+//! ARCH-4 S5 (SPEC-ARCH-4 1.8 part 2, cluster new-p18-21). The ONE spelling
+//! of the staged-save name: writeFile() writes it, recoverPendingWrite()
+//! looks for it, and a hand off reserves it. The suffix is program-owned - no
+//! other program and no user writes it - so a file found there was staged by
+//! an interrupted save of THIS program, and recovery may act on it. Recovery
+//! deciding what a temp MEANS from its bytes is why a user's own
+//! `<file>.new` note was discarded as "truncated"; that name is not this one,
+//! and recovery never adopts or deletes it.
+QString DataFile::pendingWritePath( const QString & fileName )
+{
+	return fileName + QStringLiteral( ".zene-new" );
+}
+
+
 namespace
 {
 
@@ -307,7 +321,7 @@ bool parsesAsRecoverableDocument( const QByteArray & bytes, QString * typeName =
 
 //! ARCH-4 S5. True when \a path holds a COMPLETE document: it parses as XML
 //! (or, for a compressed .mmpz/.xptz temp, parses after qUncompress). A crash
-//! can leave a .new truncated at any byte, and adopting truncated bytes would
+//! can leave the staged save truncated at any byte, and adopting truncated bytes would
 //! trade one corrupt file for another. A payload that begins with '<' but does
 //! not parse is truncated plain XML and is never handed to qUncompress, which
 //! would only warn on XML bytes; anything else is tried as compressed. \a reason
@@ -432,34 +446,53 @@ inline bool isCompleteDocument( const QString & path, QString * reason,
 }
 
 
-//! ARCH-4 S5 (SPEC-ARCH-4 1.8 part 2). A save that wrote <file>.new and died
-//! before the final rename used to leave that temp orphaned forever - the
+//! ARCH-4 S5 (SPEC-ARCH-4 1.8 part 2). A save that wrote its staged copy and
+//! died before the final rename used to leave that temp orphaned forever - the
 //! content the user asked to save, sitting beside the old file, never opened.
-//! Called before the file itself is opened: a COMPLETE .new is adopted over the
-//! canonical path; a truncated one is discarded. Either way a report line is
-//! printed, so the recovery - or the loss - is never silent.
+//! Called before the file itself is opened: a COMPLETE staged save is adopted
+//! over the canonical path; a truncated one is discarded. Either way a report
+//! line is printed, so the recovery - or the loss - is never silent.
 //!
-//! A temp is not adopted merely because it is complete. The save that leaves a
-//! temp writes it BEFORE the canonical file it replaces, so a complete canonical
-//! file NEWER than the temp was written separately and is the newer project:
-//! adopting would discard it. A save of this project also cannot produce a
-//! document of another type, so a temp whose type differs from the canonical
-//! file's is not this project's save. In both cases the temp is left in place
-//! for the user and the canonical file stands. Adoption then reproduces the end
-//! state of a completed save - the previous version in <file>.bak before the
-//! rename - and refuses to adopt if that backup cannot be made, so recovery is
-//! never the path that destroys the only older copy.
+//! Only the program-owned name is acted on (DataFile::pendingWritePath). A
+//! sidecar at `<file>.new` is a name users and other tools write, so its bytes
+//! say nothing about who wrote it: a note starting with '<', an empty file or
+//! a stray chunk of some ZIP all look "incomplete" and were deleted, and a
+//! complete document there could have replaced the project. It is never
+//! adopted and never removed - only reported, with both names, so the user can
+//! compare it with the project and rename it by hand.
+//!
+//! A staged save is not adopted merely because it is complete. The save that
+//! leaves a temp writes it BEFORE the canonical file it replaces, so a complete
+//! canonical file NEWER than the temp was written separately and is the newer
+//! project: adopting would discard it. A save of this project also cannot
+//! produce a document of another type, so a temp whose type differs from the
+//! canonical file's is not this project's save. In both cases the temp is left
+//! in place for the user and the canonical file stands. Adoption then
+//! reproduces the end state of a completed save - the previous version in
+//! <file>.bak before the rename - and refuses to adopt if that backup cannot be
+//! made, so recovery is never the path that destroys the only older copy.
 //! Called only from the file constructor, never from audio or realtime paths.
 void recoverPendingWrite( const QString & fileName )
 {
 	// An unnamed DataFile has no file, so it has no temp either. Without this
-	// guard "" + ".new" is "./.new": a temp of some other save in the working
-	// directory was adopted or discarded by a load that opened nothing.
+	// guard the working directory's own temp was adopted or discarded by a
+	// load that opened nothing.
 	if( fileName.isEmpty() )
 	{
 		return;
 	}
-	const QString pending = fileName + QStringLiteral( ".new" );
+	// A sidecar this program's saves never write: report it by both names and
+	// leave it exactly as it is. It is not evidence of an interrupted save,
+	// and the user may be keeping something there deliberately.
+	const QString foreign = fileName + QStringLiteral( ".new" );
+	if( QFile::exists( foreign ) )
+	{
+		qWarning() << "Found" << foreign << "beside" << fileName
+			<< "- a name this program's saves do not write, so it was neither adopted nor"
+			<< "removed; compare it with" << fileName
+			<< "and rename it over that file by hand if it is the newer save";
+	}
+	const QString pending = DataFile::pendingWritePath( fileName );
 	if( ! QFile::exists( pending ) )
 	{
 		return;
@@ -615,9 +648,10 @@ DataFile::DataFile( const QString & _fileName, const QStringList & skipSections,
 	m_type( Type::Unknown ),
 	m_fileVersion( UPGRADE_METHODS.size() )
 {
-	// ARCH-4 S5: adopt or discard a <file>.new an interrupted save left
-	// behind, before this file is opened - so a completed temp is what gets
-	// read, and the orphan is never left for good. Reports either outcome.
+	// ARCH-4 S5: adopt or discard the staged save an interrupted write left
+	// behind (DataFile::pendingWritePath - never a foreign <file>.new), before
+	// this file is opened - so a completed temp is what gets read, and the
+	// orphan is never left for good. Reports either outcome.
 	recoverPendingWrite( _fileName );
 
 	QFile inFile( _fileName );
@@ -828,15 +862,28 @@ void DataFile::write( QTextStream & _strm )
 	// `xmlns:z` on the root itself, and an empty index writes nothing and binds
 	// nothing - which is what keeps the additive rule true for a document with
 	// no skippable section.
+	//
+	// documentElement() answers by value; a QDomElement is a handle onto the
+	// node, so the local names the document's own root and writing through it
+	// changes this document.
+	QDomElement root = documentElement();
+	// The index a write renders belongs to the BYTES it produces, not to the
+	// document: writeDocumentIndex() inserts the element into the root, so the
+	// inserted element is recorded here and removed once the bytes exist
+	// (below). A write leaves the index elements it was handed as it found it -
+	// otherwise the next write from the same DataFile carries this one's index
+	// whether or not its caller asked for one, and a second copy beside it when
+	// it did.
+	QDomElement insertedIndex;
 	if( m_documentIndexEnabled )
 	{
-		// documentElement() answers by value; a QDomElement is a handle onto the
-		// node, so the local names the document's own root and writing through
-		// it changes this document.
-		QDomElement root = documentElement();
 		const int documentVersion = root.attribute(
 			QStringLiteral( "version" ) ).toInt();
-		writeDocumentIndex( documentIndex( content(), documentVersion ), *this, root );
+		if( writeDocumentIndex( documentIndex( content(), documentVersion ), *this, root ) )
+		{
+			const QDomElement head = root.firstChildElement( QStringLiteral( "head" ) );
+			insertedIndex = head.isNull() ? root.firstChildElement() : head.nextSiblingElement();
+		}
 	}
 
 	// ...and the `<!DOCTYPE ...>` a legacy file carries is dropped, because a file
@@ -849,6 +896,12 @@ void DataFile::write( QTextStream & _strm )
 	{
 		QTextStream ts( &xml );
 		save( ts, 2 );
+	}
+	// ...and the index this write inserted is removed again, so the document is
+	// the caller's once more: the bytes above are the only thing that carries it.
+	if( !insertedIndex.isNull() )
+	{
+		root.removeChild( insertedIndex );
 	}
 	if( xml.contains( QLatin1String( "<!DOCTYPE" ) ) )
 	{
@@ -883,11 +936,16 @@ bool DataFile::writePayload(const QString& tempPath, const QString& fullName,
 	if (m_containerV2 && extension == "mmpz" && type() == Type::SongProject)
 	{
 		// The container is cut along the <z:index>'s sections, so the index is
-		// switched on for this write whatever the caller's preserved set said.
+		// switched on for THIS write whatever the caller's preserved set said -
+		// and switched back once the bytes exist: the request is the caller's,
+		// and a DataFile left carrying it would answer an index to the next
+		// write, which may not have asked for one.
+		const bool indexWasEnabled = m_documentIndexEnabled;
 		m_documentIndexEnabled = true;
 		QString xml;
 		QTextStream ts( &xml );
 		write( ts );
+		m_documentIndexEnabled = indexWasEnabled;
 		QString error;
 		if (!projectcontainer::writeDocumentContainer(tempPath, xml.toUtf8(), typeName(type()), &error))
 		{
@@ -967,7 +1025,7 @@ bool DataFile::writeFile(const QString& filename, bool withResources)
 	const QString fullName = withResources
 		? nameWithExtension(bundleDir + "/" + fInfo.fileName())
 		: nameWithExtension(filename);
-	const QString fullNameTemp = fullName + ".new";
+	const QString fullNameTemp = DataFile::pendingWritePath( fullName );
 	const QString fullNameBak = fullName + ".bak";
 
 	using gui::SongEditor;
@@ -1021,17 +1079,19 @@ bool DataFile::writeFile(const QString& filename, bool withResources)
 	// <name>.bak and then renamed <name>.new into place, so between those two
 	// calls the canonical path did not exist at all - and QFile::rename never
 	// overwrites, which is why the move was needed in the first place. The
-	// sequence is now: fsync <name>.new, COPY the current file to
-	// <name>.bak.new (it never leaves the canonical path), atomically rename
-	// that temp onto <name>.bak, then ONE atomic overwrite-rename of
-	// <name>.new onto the canonical path. At every instant the canonical name
+	// sequence is now: fsync the staged <name>.zene-new (pendingWritePath()),
+	// COPY the current file to <name>.bak.new (it never leaves the canonical
+	// path), atomically rename that temp onto <name>.bak, then ONE atomic
+	// overwrite-rename of <name>.zene-new onto the canonical path. At every
+	// instant the canonical name
 	// resolves to a complete file: the old one until the rename, the new one
 	// after it, because the rename swaps the two in a single step.
 	//
 	// Every step is still checked: a backup that cannot be made, and a rename
 	// the filesystem refuses, are both reported where the user can see them and
-	// return false with <name>.new kept for recovery - the D3 contract
-	// DataFileSaveIntegrityTest pins. Steps are named for the test-only fault
+	// return false with the staged <name>.zene-new kept for recovery - the D3
+	// contract DataFileSaveIntegrityTest pins, and the only name recovery
+	// acts on. Steps are named for the test-only fault
 	// seam below, which stops the save at a chosen point so a test can inspect
 	// the on-disk state mid-flight.
 
@@ -1082,11 +1142,12 @@ bool DataFile::writeFile(const QString& filename, bool withResources)
 		return false;	// injected stop: .bak copied, canonical still the old file
 	}
 
-	// The one atomic step: <name>.new becomes the canonical file. It replaces
+	// The one atomic step: <name>.zene-new becomes the canonical file. It replaces
 	// an existing target in one uninterruptible operation, so no reader ever
 	// sees the path empty or half-written - the gap the move-then-rename dance
 	// opened. If it fails, nothing was published and nothing was discarded:
-	// the previous file is untouched at the canonical path and .new is kept.
+	// the previous file is untouched at the canonical path and the staged save
+	// is kept.
 	if( ! renameOverwrite( fullNameTemp, fullName ) )
 	{
 		showError(SongEditor::tr("Could not save file"),

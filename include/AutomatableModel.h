@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cmath>
 #include <QMap>
 #include <QMutex>
@@ -272,9 +273,30 @@ public:
 	 *  a fixed-size copy, no allocation, no lock. */
 	void publishAutomationRamp(const AutomationRamp& ramp) noexcept;
 
+	/*! new-p11-66: the transport jumped at @a frame of the period being
+	 *  rendered (a loop wrap, or a seek). The ramp published for this period
+	 *  keeps its frames before the jump; from @a frame on it follows @a tail (a
+	 *  ramp built at the position jumped to, frame 0 = @a frame) or, for
+	 *  nullptr, holds the value it had on the frame before the jump. A model
+	 *  with no ramp for this period that is given a tail gets one that starts
+	 *  at @a frame; its frames before it stay on the model's ordinary
+	 *  per-sample path (nothing is captured here, the value buffer is filled
+	 *  at render time); with no tail it is left on its ordinary path. Audio
+	 *  thread; a fixed-size edit, no allocation, no lock. */
+	void rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept;
+
 	/*! The ramp published for the period being rendered, or nullptr when this
 	 *  parameter is not sample-accurately automated right now. */
 	const AutomationRamp* automationRamp() const noexcept;
+
+	/*! new-p11-66: a render-thread-only intrusive list of the models a block's
+	 *  ramps were delivered to, so a jump inside the block can hold them
+	 *  without reading any clip. Links this model into the list at @a head
+	 *  unless it is already in the list of @a generation; true when it was
+	 *  linked. Audio thread; two stores, no allocation, no lock. */
+	bool linkRampTarget(AutomatableModel*& head, std::uint64_t generation) noexcept;
+	//! The next model of the list linkRampTarget() builds, nullptr at its end.
+	AutomatableModel* nextRampTarget() const noexcept { return m_nextRampTarget; }
 
 	template<class T>
 	T initValue() const
@@ -309,6 +331,12 @@ public:
 	float scaledValue( float value ) const;
 	//! @brief Returns value applied with the inverse of this model's scale type
 	float inverseScaledValue( float value ) const;
+
+	//! returns a value which is in range between min() and
+	//! max() and aligned according to the step size (step size 0.05 -> value
+	//! 0.12345 becomes 0.10 etc.). You should always call it at the end after
+	//! doing your own calculations.
+	float fittedValue( float value ) const;
 
 	void setInitValue( const float value );
 
@@ -485,14 +513,42 @@ public:
 	static jo_id_t lastTouched();
 
 	/*! 0.5.0 ED-199: what a relative (trim) automation clip offsets when no absolute clip sets this
-	 *  parameter - its own value when transport run @a run first reached it, kept for the run.
-	 *  Audio thread; two plain members, no allocation. */
+	 *  parameter - the manual value when transport run @a run first reached it, kept for the run.
+	 *  The manual value is the last value written without the automated flag
+	 *  (m_manualValue): an automated write from a previous run leaves its
+	 *  result in the model, and capturing that would apply the trim again on
+	 *  every replay (50 + 15 = 65, then 65 + 15 = 80). A live controller is
+	 *  the exception: it is read at the run's first reach exactly as before,
+	 *  because a controller move never passes through setValue(). Run 0
+	 *  (stopped, an export) re-reads a manual base on every query, so a
+	 *  manual move while stopped is not masked by a stale capture; automated
+	 *  writes never change the manual base, so re-reading it mid-export
+	 *  cannot drift. Audio thread; plain members plus one relaxed atomic
+	 *  load, no allocation. */
 	float trimBase(quint64 run)
 	{
-		if (m_trimRun != run)
+		if (m_trimRun != run || (run == 0 && m_trimBaseFromManual))
 		{
 			m_trimRun = run;
-			m_trimBase = value<float>();
+			const auto drivenByController = [this] {
+				if (!m_useControllerValue) { return false; }
+				if (m_controllerConnection != nullptr) { return true; }
+				for (auto next = m_nextLink; next != this; next = next->m_nextLink)
+				{
+					if (next->controllerConnection() && next->useControllerValue()) { return true; }
+				}
+				return false;
+			}();
+			if (drivenByController)
+			{
+				m_trimBase = value<float>();
+				m_trimBaseFromManual = false;
+			}
+			else
+			{
+				m_trimBase = m_manualValue.load(std::memory_order_relaxed);
+				m_trimBaseFromManual = true;
+			}
 		}
 		return m_trimBase;
 	}
@@ -560,17 +616,23 @@ protected:
 						Model* parent = nullptr,
 						const QString& displayName = QString(),
 						bool defaultConstructed = false );
-	//! returns a value which is in range between min() and
-	//! max() and aligned according to the step size (step size 0.05 -> value
-	//! 0.12345 becomes 0.10 etc.). You should always call it at the end after
-	//! doing your own calculations.
-	float fittedValue( float value ) const;
-
 private:
 	float publishedValue() const noexcept;
 	void publishValuePair(float oldValue, float newValue) noexcept;
 	void consumePublishedValuePair() noexcept;
 	void invalidateValueBufferCache() noexcept;
+	//! rebaseAutomationRamp() for a model with no ramp this period: @a tail from @a frame on.
+	void beginAutomationRampAt(f_cnt_t frame, const AutomationRamp& tail) noexcept;
+	//! The ordinary value-buffer path (controllers, interpolation); every non-ramp case runs it unchanged.
+	void fillValueBufferOrdinary(bool skipLinkedControllerLookup);
+	//! Scales a controller's buffer into the model's own (the scale-type switch).
+	void fillFromControllerBuffer(const ValueBuffer& source);
+	//! The model's own controller, when it is sample-exact; true when it filled the buffer.
+	bool fillFromOwnController();
+	//! A linked model's sample-exact controller; true when it filled the buffer.
+	bool fillFromLinkedController(bool skipLinkedControllerLookup);
+	//! The published ramp's frames from m_automationRampFrom on (the earlier ones keep the ordinary path).
+	void writeAutomationRampBuffer(bool skipLinkedControllerLookup);
 	void invalidateLinkedValueBufferCaches() noexcept;
 	ValueBuffer* cachedValueBuffer() noexcept;
 	static std::uint64_t packValuePair(float oldValue, float newValue) noexcept;
@@ -581,6 +643,31 @@ private:
 	static std::atomic<jo_id_t> s_lastTouched;
 	float m_trimBase = 0.f;  //!< ED-199, see trimBase()
 	quint64 m_trimRun = ~quint64{0};  //!< no token: run 0 (stopped, an export) must read the value too
+	//! Last value written by a non-automated setValue() (a person, a command, a
+	//! load): the stable base a relative clip offsets. Automated writes leave
+	//! it alone, so a replay cannot re-base on the previous run's result.
+	//! Relaxed atomic like m_trimOffset: written under the model change guard,
+	//! read on the audio thread in trimBase().
+	std::atomic<float> m_manualValue{0.0f};
+	bool m_trimBaseFromManual = false;  //!< whether m_trimBase was captured from m_manualValue
+	//! Store @p rawValue as this model's manual base, fitted to this model's
+	//! own range/step first. A value fitted for one linked model may be out
+	//! of range for a peer (new-p8-274 round 2), so ring writes always pass
+	//! the raw value in here, never a value already fitted by another model.
+	void storeManualBase( float rawValue )
+	{
+		m_manualValue.store( fittedValue( rawValue ), std::memory_order_relaxed );
+	}
+	//! Store @p rawValue as the manual base of this model and every model
+	//! linked to it, fitted per model (see storeManualBase()).
+	void storeManualBaseForRing( float rawValue )
+	{
+		for ( auto model = this; ; model = model->m_nextLink )
+		{
+			model->storeManualBase( rawValue );
+			if ( model->m_nextLink == this ) { break; }
+		}
+	}
 	// dynamicCast implementation
 	template<class Target>
 	struct DCastVisitor : public ModelVisitor
@@ -607,7 +694,7 @@ private:
 		loadSettings( element, "value" );
 	}
 
-	void setValueInternal(const float value);
+	void setValueInternal(const float value, const bool isAutomated = false);
 
 	//! linking is stored in a linked list ring
 	//! @return the model whose `m_nextLink` is `this`,
@@ -671,6 +758,13 @@ private:
 	AutomationRamp m_automationRamp;
 	//! The period m_automationRamp belongs to; -1 = nothing published.
 	long m_automationRampPeriod = -1;
+	//! Frames before this one are not the ramp's: a ramp that began at a jump inside the block. They keep
+	//! the model's ordinary per-sample output (prepareValueBufferForRender).
+	f_cnt_t m_automationRampFrom = 0;
+	//! Render-thread-only list hook of linkRampTarget(): the next model that got a ramp this block.
+	AutomatableModel* m_nextRampTarget = nullptr;
+	//! The list generation this model is linked into; 0 = none (a list's first generation is 1).
+	std::uint64_t m_rampTargetGeneration = 0;
 
 	bool m_hasSampleExactData;
 

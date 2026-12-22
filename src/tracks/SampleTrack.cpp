@@ -27,6 +27,7 @@
 
 #include <array>
 #include <atomic>
+#include <new>
 
 #include <QDomElement>
 
@@ -113,15 +114,19 @@ namespace
 //! kept for record.get_state's deferred_clip_starts field.
 std::atomic<std::uint64_t> s_deferredClipStarts{0};
 
+//! Steps the composite's per-lane lookup has taken on the playback path, process-wide. The callback asks
+//! "is this take's lane comped" once per muted clip it schedules, and TakeLaneModel answers it from a
+//! published per-lane index, so the work does not grow with the composite (cluster new-p12-220).
+std::atomic<std::uint64_t> s_compositeLaneLookupProbes{0};
+
 //! True when the track's composite names this clip's lane somewhere: that take plays its comped
 //! spans whatever its mute flag says.
 bool namedByComposite( const Track& track, const SampleClip& clip )
 {
-	for( const TakeLaneSegment& segment : track.takeLanes().segments() )
-	{
-		if( segment.laneIndex == clip.laneIndex() ) { return true; }
-	}
-	return false;
+	int probes = 0;
+	const bool named = track.takeLanes().laneInComposite( clip.laneIndex(), &probes );
+	s_compositeLaneLookupProbes.fetch_add( static_cast<std::uint64_t>( probes ), std::memory_order_relaxed );
+	return named;
 }
 
 //! The active-pass predicate used by the audio-thread clip scheduler.
@@ -135,6 +140,18 @@ bool activeTakeForPlayback(const SampleClip& clip, bool comped, bool playAllTake
 std::uint64_t SampleTrack::deferredClipStarts() noexcept
 {
 	return s_deferredClipStarts.load(std::memory_order_relaxed);
+}
+
+
+std::uint64_t SampleTrack::compositeLaneLookupProbes() noexcept
+{
+	return s_compositeLaneLookupProbes.load(std::memory_order_relaxed);
+}
+
+
+void SampleTrack::resetCompositeLaneLookupProbes() noexcept
+{
+	s_compositeLaneLookupProbes.store(0, std::memory_order_relaxed);
 }
 
 
@@ -219,7 +236,15 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 				else
 				{
 					const Clip::WarpPassScope warpPass(*st, scheduled.warp);
-					auto smpHandle = new SamplePlayHandle(st, scheduled.window);
+					auto smpHandle = new (std::nothrow) SamplePlayHandle(st, scheduled.window);
+					if (smpHandle == nullptr)
+					{
+						// Storage is exhausted (the control thread grows it ahead of demand, so this is a backstop): no heap here.
+						// Clear the latch so the next pass starts this clip with that pass's window, and count the overflow.
+						st->setIsPlaying(false);
+						Engine::audioEngine()->recordSampleVoiceOverflow();
+						continue;
+					}
 					smpHandle->setPatternTrack(pattern_track);
 					smpHandle->setClipEffects(st);  // Q050-111: the clip's own effects, before the track's sum
 					handle = smpHandle;

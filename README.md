@@ -59,7 +59,7 @@ a file saved by this build may not open in a later or older build, so keep backu
 person, can drive the open session over a local UNIX socket. It is opt-in and off by default: an
 instance not started that way has no socket at all. The tree's committed command snapshot
 (`tools/mcp-zene-control/zene_control/commands_snapshot.json`, captured from a live instance and held
-equal to the binary by the `ControlCommandsSnapshot` test) holds **<!-- canary -->947 ids / 78 groups<!-- /canary -->**;
+equal to the binary by the `ControlCommandsSnapshot` test) holds **<!-- canary -->987 ids / 81 groups<!-- /canary -->**;
 the eight `wasm.*` commands are registered on top of that only where the wasmtime C API is found,
 which no release job provisions. Every command carries a JSON schema and a declared reversibility
 class (the A16 contract; in the reference configuration 361 rows - 166 `true_inverse` / 39
@@ -105,8 +105,10 @@ platform's build enables its own set, so that list is the Linux one — CMake di
 Apple builds, so a macOS build has no VST2/Vestige path. **Loading a format is not the same as having
 tested a particular maker's product.** Apart from the MIT fixtures in the source tree and the pinned plug-ins measured in
 `docs/PLUGIN-COMPATIBILITY.md` (load, editor and state round-trip, with what failed), **no other third-party
-plug-in has been tested by us**, there is **no verified Wine/yabridge path** for plug-ins
-built for Windows, and there is **no Kontakt runtime**: a **Kontakt** library needs Native Instruments'
+plug-in has been tested by us**, Windows plug-ins are verified through Wine/yabridge only for the pinned
+combinations in that page's yabridge matrix (yabridge 5.1.1 under Wine 11.22: six Windows VST3/CLAP plug-ins
+loaded, editor-opened, state-round-tripped and audio-rendered on Linux), and there is **no Kontakt runtime**: a
+**Kontakt** library needs Native Instruments'
 own installer and authorization, which are external to this project, and no Kontakt library or
 Kontakt-format runtime has been verified. SoundFont2 is the sampled-instrument format this build
 supports and that a user can rely on. Which files the scan found, with their per-file status and
@@ -126,7 +128,8 @@ than it, so a stale recovery file no longer strands you at a prompt before autos
 - a plugin scan cache with a quarantine list — the JSON data layer the socket drives **and a GUI**:
   **Project tools ▸ Plug-in Modules...** lists every file the scan found with its per-file status (and
   its name, or the error it failed with) and offers **Quarantine...** (with a reason), **Release** and
-  **Rescan**; **Edit ▸ Plugin Quarantine** adds and releases entries too. The same actions are the
+  **Rescan**; **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, which says when none is
+  quarantined and offers the same add and release. The same actions are the
   commands `plugin.scan_cache_list` / `plugin.scan_cache_quarantine_add` /
   `plugin.scan_cache_quarantine_remove` / `plugin.rescan`, so the interface and the agent surface are
   one implementation;

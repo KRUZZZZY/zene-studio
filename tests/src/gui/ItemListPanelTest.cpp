@@ -27,6 +27,7 @@
  *  selection follows both ways. Theme 17: the audit runs its checks separately (duplicate names among them), and
  *  announcements follow the level, the repeat window and the song's transitions. */
 
+#include <algorithm>
 #include <stdexcept>
 
 #include <QtTest>
@@ -68,6 +69,8 @@ ControlResult invoke(const QString& id, const QJsonObject& args = {})
 
 bool undo() { return invoke(QStringLiteral("control.undo")).ok; }
 
+bool redo() { return invoke(QStringLiteral("control.redo")).ok; }
+
 Note* noteAt(MidiClip* clip, int position, int key)
 {
 	for (Note* note : clip->notes())
@@ -87,6 +90,53 @@ bool edit(ItemListPanel* panel, int row, int column, const QString& text)
 	QAbstractItemModel* model = panel->table()->model();
 	return model->setData(model->index(row, column), text, Qt::EditRole);
 }
+
+//! A click on the first cell of @a row, in the list's table, with @a modifiers held: what a user's mouse does.
+void clickRow(ItemListPanel* panel, int row, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+	QTableView* table = panel->table();
+	const QModelIndex index = table->model()->index(row, 0);
+	QTest::mouseClick(table->viewport(), Qt::LeftButton, modifiers, table->visualRect(index).center());
+}
+
+//! The rows the list shows as selected, in row order.
+QList<int> chosenRowNumbers(ItemListPanel* panel)
+{
+	QList<int> rows;
+	for (const QModelIndex& index : panel->table()->selectionModel()->selectedRows()) { rows.append(index.row()); }
+	std::sort(rows.begin(), rows.end());
+	return rows;
+}
+
+//! One numeric row whose source refuses 999, and every step while refuseSteps is set, with a known message.
+class StubListSource : public ItemListSource
+{
+public:
+	explicit StubListSource(QObject* parent)
+		: ItemListSource(parent)
+	{
+	}
+
+	QString title() const override { return tr("Stub list"); }
+	QList<ItemColumn> columns() const override
+	{
+		return {{QStringLiteral("value"), tr("Value"), ItemColumn::Kind::Number, 0, 1000, true}};
+	}
+	int rowCount() const override { return 1; }
+	QString rowId(int) const override { return QStringLiteral("row"); }
+	int value(int, int) const override { return m_value; }
+	bool setValue(int, int, int newValue) override
+	{
+		if (newValue == 999 || refuseSteps) { refuse(tr("source says no")); return false; }
+		m_value = newValue;
+		return true;
+	}
+
+	bool refuseSteps = false;
+
+private:
+	int m_value = 42;
+};
 
 } // namespace
 
@@ -171,6 +221,40 @@ private slots:
 		// Text that is no value changes nothing and says so.
 		QVERIFY(!edit(m_panel, 2, 3, QStringLiteral("loud")));
 		QTRY_VERIFY(m_panel->statusText().startsWith(QStringLiteral("Not done")));
+	}
+
+	// new-p16-90: clearing a cell is a parse failure like any other bad text; it must say so, not
+	// fall back to no explanation or to whatever the source refused earlier.
+	void clearingACellShowsWhyItWasRefused()
+	{
+		QVERIFY(!edit(m_panel, 2, 3, QStringLiteral("")));
+		QCOMPARE(static_cast<int>(noteAt(m_clip, 192, 62)->getVolume()), 100);
+		QTRY_COMPARE(m_panel->statusText(), QStringLiteral("Not done: \"\" is not a value for this column"));
+
+		QWidget surface;
+		surface.resize(800, 600);
+		surface.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&surface));
+		auto* source = new StubListSource(nullptr);
+		ItemListPanel panel(source, &surface, QStringLiteral("stub"));
+		panel.show();
+		QAbstractItemModel* model = panel.table()->model();
+		QVERIFY(!model->setData(model->index(0, 0), QStringLiteral("999"), Qt::EditRole));
+		QTRY_COMPARE(panel.statusText(), QStringLiteral("Not done: source says no"));
+		QCOMPARE(source->value(0, 0), 42);
+		QVERIFY(!model->setData(model->index(0, 0), QStringLiteral(""), Qt::EditRole));
+		QTRY_COMPARE(panel.statusText(), QStringLiteral("Not done: \"\" is not a value for this column"));
+		QCOMPARE(source->value(0, 0), 42);
+		QVERIFY(!model->setData(model->index(0, 0), QStringLiteral("loud"), Qt::EditRole));
+		QTRY_COMPARE(panel.statusText(), QStringLiteral("Not done: \"loud\" is not a value for this column"));
+		panel.table()->setCurrentIndex(model->index(0, 0));
+		source->refuseSteps = true;
+		QVERIFY(!panel.stepCurrent(1));
+		QCOMPARE(panel.statusText(), QStringLiteral("Not done: source says no"));
+		source->refuseSteps = false;
+		QVERIFY(model->setData(model->index(0, 0), QStringLiteral("43"), Qt::EditRole));
+		QCOMPARE(source->value(0, 0), 43);
+		QTRY_COMPARE(panel.statusText(), QStringLiteral(""));
 	}
 
 	void numericEditsRejectPercentCharacters()
@@ -280,6 +364,65 @@ private slots:
 		QVERIFY(multipleSelectionAvailable);
 	}
 
+	// cluster new-p9-207: a clip deleted and recreated at the same address with the same displayed properties
+	// reproduces the clips list's display signature, so look() must still refresh its QPointer cache (and emit
+	// changed) rather than keep the nulled pointer. The new clip is made by deleting the old one and creating
+	// its replacement with no allocation in between, so the allocator hands back the freed chunk; the look()
+	// that follows is forced synchronously by a no-op edit of a different clip through the source (runAndLook).
+	void aRecreatedClipAtTheSameAddressIsRefreshed()
+	{
+		constexpr int targetPosition = 384;
+		constexpr int targetLength = 96;
+		Clip* target = m_track->createClip(TimePos(targetPosition));
+		QVERIFY(target != nullptr);
+		target->setName(QStringLiteral("RecreatedTarget"));
+		target->changeLength(TimePos(targetLength));
+		const quintptr address = reinterpret_cast<quintptr>(target);
+		QObject owner;
+		ItemListSource* source = itemlists::clips(&owner);
+		QVERIFY(source != nullptr);
+		const int targetRow = clipsRowForId(source, control::clipIdOf(target));
+		const int otherRow = clipsRowForId(source, control::clipIdOf(m_clip));
+		QVERIFY(targetRow >= 0);
+		QVERIFY(otherRow >= 0);
+		const int otherStart = source->value(otherRow, 2);
+
+		Clip* recreated = replaceClip(target);
+		for (int attempt = 0; attempt < 8 && reinterpret_cast<quintptr>(recreated) != address; ++attempt)
+		{
+			recreated = replaceClip(recreated);
+		}
+		QVERIFY(recreated != nullptr);
+		const quintptr recreatedAddress = reinterpret_cast<quintptr>(recreated);
+		const bool reused = recreatedAddress == address;
+		recreated->setName(QStringLiteral("RecreatedTarget"));
+		recreated->changeLength(TimePos(targetLength));
+
+		source->setValue(otherRow, 2, otherStart);
+
+		const QString recreatedId = control::clipIdOf(recreated);
+		QString shownId;
+		QString shownName;
+		int shownStart = -1;
+		int shownLength = -1;
+		if (targetRow >= 0 && targetRow < source->rowCount())
+		{
+			shownId = source->rowId(targetRow);
+			shownName = source->text(targetRow, 1);
+			shownStart = source->value(targetRow, 2);
+			shownLength = source->value(targetRow, 3);
+		}
+		m_track->removeClip(recreated);
+		delete recreated;
+		qDebug() << "new-p9-207 clip addresses: original" << address << "recreated" << recreatedAddress
+			<< "reused" << reused;
+		QVERIFY2(reused, "the recreated clip did not land at the freed clip's address, so this regression cannot run");
+		QCOMPARE(shownId, recreatedId);
+		QCOMPARE(shownName, QStringLiteral("RecreatedTarget"));
+		QCOMPARE(shownStart, targetPosition);
+		QCOMPARE(shownLength, targetLength);
+	}
+
 	void insertRefusesOneTickCompSegment()
 	{
 		const QString track = invoke(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
@@ -356,6 +499,39 @@ private slots:
 
 		QTRY_VERIFY(!noteAt(m_clip, 0, 64)->selected());
 		QVERIFY(table->selectionModel()->selectedRows().isEmpty());
+	}
+
+	// cluster new-p18-41: the notes list selects several notes, as its source's note.select and note.remove_many do.
+	void ctrlClickSelectsASecondNoteRow()
+	{
+		clickRow(m_panel, 0);
+		QTRY_VERIFY(noteAt(m_clip, 0, 60)->selected());
+		clickRow(m_panel, 1, Qt::ControlModifier);
+		QCOMPARE(chosenRowNumbers(m_panel), (QList<int>{0, 1}));
+		// The note area's own selection holds both, so the canvas draws the pick the list shows.
+		QTRY_VERIFY(noteAt(m_clip, 0, 64)->selected());
+		QVERIFY(noteAt(m_clip, 0, 60)->selected());
+		QVERIFY(!noteAt(m_clip, 192, 62)->selected());
+	}
+
+	void theListShowsEveryNoteTheCanvasHasSelected()
+	{
+		QVERIFY(invoke(QStringLiteral("note.select"), {{QStringLiteral("clip"), m_editor->clipId()},
+			{QStringLiteral("notes"), QJsonArray{control::noteIdOf(noteAt(m_clip, 0, 60)), control::noteIdOf(noteAt(m_clip, 0, 64))}}}).ok);
+		m_panel->reload();
+		QCOMPARE(chosenRowNumbers(m_panel), (QList<int>{0, 1}));
+	}
+
+	void deleteRemovesEveryChosenNoteInOneStep()
+	{
+		clickRow(m_panel, 0);
+		clickRow(m_panel, 1, Qt::ControlModifier);
+		clickRow(m_panel, 2, Qt::ControlModifier);
+		QCOMPARE(chosenRowNumbers(m_panel), (QList<int>{0, 1, 2}));
+		QVERIFY(m_panel->removeItems());
+		QCOMPARE(m_clip->notes().size(), std::size_t{0});
+		QVERIFY(undo());  // several notes removed by one Delete are one undo step
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
 	void theControllerListEditsTheLane()
@@ -500,6 +676,37 @@ private slots:
 		QVERIFY(ItemListPanel::find(nullptr, QStringLiteral("notes")) == nullptr);
 	}
 
+	void reopeningAClosingPanelMakesAFreshOne()
+	{
+		// new-p15-88: WA_DeleteOnClose defers the old panel's deletion to the next event-loop
+		// turn. Reopening before that turn must not reuse the closing panel (it would vanish
+		// when the queued delete lands); open() must make a fresh one instead.
+		QPointer<ItemListPanel> closing = m_panel;
+		m_panel->close();  // deferred delete queued; no event processed yet, so the old panel still exists
+		QVERIFY(!closing.isNull());
+		QCOMPARE(ItemListPanel::find(m_editor->canvas(), QStringLiteral("notes")), static_cast<ItemListPanel*>(nullptr));
+
+		ItemListPanel* reopened = ItemListPanel::open(m_editor->canvas(), QStringLiteral("notes"),
+			[this](QObject* parent) { return itemlists::notes(m_editor, parent); });
+		QVERIFY(reopened != nullptr);
+		QVERIFY(reopened != closing);
+		reopened->show();
+		QVERIFY(reopened->isVisible());
+
+		// The queued deferred delete removes only the closing panel, never the reopened one.
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY(closing.isNull());
+		QVERIFY(!reopened->isHidden());
+		QCOMPARE(ItemListPanel::find(m_editor->canvas(), QStringLiteral("notes")), reopened);
+
+		// The normal toggle still works through the command, now on the fresh panel.
+		const ControlResult closed = invoke(QStringLiteral("window.item_list"), {{QStringLiteral("surface"), QStringLiteral("notes")}});
+		QVERIFY2(closed.ok, qPrintable(closed.errorMessage));
+		QVERIFY(!closed.result.value(QStringLiteral("visible")).toBool());
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QCOMPARE(ItemListPanel::find(m_editor->canvas(), QStringLiteral("notes")), static_cast<ItemListPanel*>(nullptr));
+	}
+
 	void theAuditRunsItsChecksSeparately()
 	{
 		QWidget root;
@@ -537,8 +744,27 @@ private slots:
 		QVERIFY(a11y::shouldAnnounce(QStringLiteral("Not done: locked"), a11y::Politeness::Assertive));
 		QVERIFY(undo());
 		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
+		QVERIFY2(redo(), "redo re-applies the stored level through the same pull path");
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::Errors);
+		QVERIFY(!a11y::shouldAnnounce(QStringLiteral("Recording stopped"), a11y::Politeness::Polite));
+		QVERIFY(undo());
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
 		QCOMPARE(invoke(QStringLiteral("view.announcements"), {{QStringLiteral("level"), QStringLiteral("loud")}}).errorKind,
 			ControlErrorKind::InvalidArgs);
+
+		const ControlResult off = invoke(QStringLiteral("view.announcements"), {{QStringLiteral("level"), QStringLiteral("off")}});
+		QVERIFY2(off.ok, qPrintable(off.errorMessage));
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::Off);
+		QVERIFY2(!a11y::shouldAnnounce(QStringLiteral("Not done: muted"), a11y::Politeness::Assertive),
+			"off suppresses even assertive messages");
+		QVERIFY(!a11y::shouldAnnounce(QStringLiteral("Opened tune"), a11y::Politeness::Polite));
+		QVERIFY(undo());
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
+		QVERIFY2(redo(), "redo after undo re-applies off");
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::Off);
+		QVERIFY(!a11y::shouldAnnounce(QStringLiteral("Not done: muted"), a11y::Politeness::Assertive));
+		QVERIFY(undo());
+		QCOMPARE(a11y::announceLevel(), a11y::AnnounceLevel::All);
 	}
 
 	void returningToLastAnnouncedValueCancelsPendingAnnouncement()
@@ -552,6 +778,19 @@ private slots:
 		QVERIFY(pending);
 		QCOMPARE(valueChangeAction(QStringLiteral("B"), QStringLiteral("B"), true, pending), ValueChangeAction::NoChange);
 		QVERIFY2(!pending, "returning to the settled value must leave nothing for the timer to announce");
+	}
+
+	void announcingASettledValueClearsThePendingFlag()
+	{
+		// A deferred change, then the settled value that is announced: the decision consumes the deferred work, so
+		// the flag it set itself must be clear when it returns (ValueAnnouncementState.h).
+		bool pending = false;
+		using a11y::detail::ValueChangeAction;
+		using a11y::detail::valueChangeAction;
+		QCOMPARE(valueChangeAction(QStringLiteral("B"), QStringLiteral("A"), true, pending), ValueChangeAction::Defer);
+		QVERIFY2(pending, "a deferred change leaves the value for the settle timer");
+		QCOMPARE(valueChangeAction(QStringLiteral("C"), QStringLiteral("A"), false, pending), ValueChangeAction::Announce);
+		QVERIFY2(!pending, "the announcement consumes the deferred change, so nothing stale may stay pending");
 	}
 
 	void aSaveIsAnnounced()
@@ -593,6 +832,26 @@ private slots:
 	}
 
 private:
+	//! The row @a source shows for clip @a id, or -1.
+	int clipsRowForId(ItemListSource* source, const QString& id) const
+	{
+		for (int row = 0; row < source->rowCount(); ++row)
+		{
+			if (source->rowId(row) == id) { return row; }
+		}
+		return -1;
+	}
+
+	//! Delete @a clip and immediately create its replacement at the same start, with nothing allocated between
+	//! the free and the new MidiClip, so the new clip reuses the freed chunk's address.
+	Clip* replaceClip(Clip* clip)
+	{
+		const int start = clip->startPosition().getTicks();
+		m_track->removeClip(clip);
+		delete clip;
+		return m_track->createClip(TimePos(start));
+	}
+
 	QTemporaryDir m_home;
 	InstrumentTrack* m_track = nullptr;
 	MidiClip* m_clip = nullptr;

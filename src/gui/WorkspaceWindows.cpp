@@ -201,13 +201,24 @@ LargeClock::LargeClock(QWidget* parent) :
 QString LargeClock::refresh()
 {
 	const Song* song = Engine::getSong();
-	const int milliseconds = song->getMilliseconds();
+	const qint64 milliseconds = song->getMilliseconds();
 	m_bars->setText(QStringLiteral("%1 . %2 . %3").arg(song->getPlayPos().getBar() + 1).arg(song->getBeat() + 1)
 		.arg(song->getBeatTicks(), 3, 10, QLatin1Char('0')));
 	m_time->setText(QStringLiteral("%1:%2.%3").arg(milliseconds / 60000).arg((milliseconds / 1000) % 60, 2, 10, QLatin1Char('0'))
 		.arg((milliseconds % 1000) / 10, 2, 10, QLatin1Char('0')));
 	return m_bars->text() + QLatin1Char(' ') + m_time->text();
 }
+
+namespace
+{
+//! Tuner windows alive now (GUI thread only). A window closed with WA_DeleteOnClose lives until its deferred
+//! delete, so a second one can open before the first is destroyed.
+int& liveTunerWindows()
+{
+	static int count = 0;
+	return count;
+}
+} // namespace
 
 TunerWindow::TunerWindow(QWidget* parent) :
 	QDialog(parent),
@@ -216,6 +227,7 @@ TunerWindow::TunerWindow(QWidget* parent) :
 	m_needle(new QSlider(Qt::Horizontal, this)),
 	m_timer(new QTimer(this))
 {
+	++liveTunerWindows();
 	setWindowTitle(tr("Tuner"));
 	setAccessibleName(tr("Tuner"));
 	m_note->setAccessibleName(tr("Nearest note"));
@@ -256,7 +268,8 @@ TunerWindow::TunerWindow(QWidget* parent) :
 
 TunerWindow::~TunerWindow()
 {
-	TunerTap::instance().setSource(TunerTap::Source::Off);  // nothing left to listen for
+	// The tap is shared by every tuner window: only the last one to go has nothing left to listen for.
+	if (--liveTunerWindows() == 0) { TunerTap::instance().setSource(TunerTap::Source::Off); }
 }
 
 QString TunerWindow::refresh()

@@ -287,14 +287,23 @@ void DevicePanel::watch(Track* track, MixerChannel* channel)
 		for (int c = 1; c < channel->m_rack.chainCount(); ++c) { watchChain(channel->m_rack.chain(c)); }
 	}
 	if (track == nullptr) { return; }
-	m_watch << connect(track, &QObject::destroyed, this, [this] { dropCards(); scheduleRebuild(); });
+	// Retire on the track's own pre-destruction signal, not QObject::destroyed: destroyedTrack() is
+	// emitted from ~Track before its clips are deleted, while the channel cards still drawn for this
+	// track (whose effects live on the mixer channel, not the track) are alive. A track's own devices
+	// go earlier still, on their own pre-destruction signals below and in watchChain(), so by the time
+	// this runs they are already retired and only the channel's cards remain here.
+	m_watch << connect(track, &Track::destroyedTrack, this, [this] { dropCards(); scheduleRebuild(); });
 	watchChain(trackChain(track));
 	if (auto* instrument = dynamic_cast<InstrumentTrack*>(track))
 	{
 		m_watch << connect(instrument, &InstrumentTrack::instrumentChanged, this, [this] { dropInstrumentCards(); scheduleRebuild(); });
 		if (instrument->instrument() != nullptr)
 		{
-			m_watch << connect(instrument->instrument(), &QObject::destroyed, this, [this] { dropInstrumentCards(); scheduleRebuild(); });
+			// destroyInstrument() emits aboutToBeDestroyed() before deleting the instrument (and
+			// ~Instrument() emits it again on the way out), while the instrument and the models its
+			// card draws are still alive. QObject::destroyed fires after the instrument's own members
+			// are gone - too late to close the card's editor against a live device.
+			m_watch << connect(instrument->instrument(), &Instrument::aboutToBeDestroyed, this, [this] { dropInstrumentCards(); scheduleRebuild(); });
 		}
 	}
 	if (IntModel* channel = track->mixerChannelModel())
@@ -331,6 +340,26 @@ void DevicePanel::addInstrumentCard(InstrumentTrack* track)
 	place(cardKey("inst", instrument, spec.target, spec.title, names), [this, spec, parameters] {
 		return new DeviceCard(spec, parameters, m_row);
 	});
+	// MX-120: a route that addresses one of the instrument's own parameters carries no channel (the
+	// layer otherwise addresses a mixer channel's rack), so addModulators' rack matcher cannot place its
+	// card. The instrument is the device it drives, so its card goes beside the instrument card.
+	const QJsonArray modulators = invoke(QStringLiteral("modulator.get_state"), {}).result
+		.value(QStringLiteral("modulators")).toArray();
+	for (const QJsonValue& value : modulators)
+	{
+		const QJsonObject modulator = value.toObject();
+		bool drives = false;
+		for (const QJsonValue& t : modulator.value(QStringLiteral("targets")).toArray())
+		{
+			drives = drives || t.toObject().value(QStringLiteral("track")).toString() == spec.target;
+		}
+		const QString id = modulator.value(QStringLiteral("id")).toString();
+		if (!drives || m_modulators.contains(id)) { continue; }
+		m_modulators << id;
+		// Its whole description is its key: a changed rate or target makes a new card, an unchanged one stays.
+		const QString key = QStringLiteral("mod:") + QString::fromUtf8(QJsonDocument(modulator).toJson(QJsonDocument::Compact));
+		place(key, [this, modulator] { return new ModulatorCard(modulator, m_row); });
+	}
 }
 
 void DevicePanel::addModulators(const QJsonArray& modulators, const QString& target, int chainIndex, int effectIndex)
@@ -426,6 +455,12 @@ void DevicePanel::collectReusable()
 
 void DevicePanel::rebuild()
 {
+	// A card built below takes its hosting from this cache (place()), and a rebuild can follow a
+	// project reload/reset, which re-applies the file's stable ids - so the key a cached warning sits
+	// under may now name a different device. Read it fresh before any card is placed; the poll's
+	// periodic read stays as it is, and m_polls resets so it does not query twice.
+	m_hosting = devicestate::hostingProblems();
+	m_polls = 0;
 	m_pending.stop();
 	Track* track = ShellSelection::instance()->track();
 	MixerChannel* channel = track != nullptr ? trackChannel(track) : selectedChannel();

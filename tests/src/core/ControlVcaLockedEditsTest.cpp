@@ -64,6 +64,25 @@ Clip* clipOf(const QString& id)
 	return control::resolveClip(id, &ref, &error) ? ref.clip : nullptr;
 }
 
+//! The `clip` id of every entry of a locked edit's reply `edits` array, in reply
+//! order (an empty string when an entry names no clip).
+QStringList editClips(const ControlResult& reply)
+{
+	QStringList ids;
+	for (const QJsonValue& value : reply.result.value(QStringLiteral("edits")).toArray())
+	{
+		ids.append(value.toObject().value(QStringLiteral("clip")).toString());
+	}
+	return ids;
+}
+
+//! \a list in ascending order, so two id sets compare as sets.
+QStringList sortedIds(QStringList list)
+{
+	list.sort();
+	return list;
+}
+
 struct Pair
 {
 	QString group, first, second, anchor, other;
@@ -302,6 +321,50 @@ private slots:
 		QVERIFY(named.contains(peerClip));
 		REV_UNDO_OR_FAIL();
 		QCOMPARE(clipOf(pair.anchor)->startPosition().getTicks(), TimePos(1000));
+	}
+
+	//! The same rule for the split: every entry of vca.edit_split's reply names
+	//! the clip the cut hit (the left half, which keeps the id it had before the
+	//! cut). The peer track here holds TWO clips the cut hits, so the reply
+	//! carries two entries for that one track and only the clip ids tell them
+	//! apart.
+	void aLockedSplitNamesEveryClipItCut()
+	{
+		const Pair pair = lockedPair(QStringLiteral("instrument"));
+		const QString peerClip = addClip(pair.second, 1100, 500);
+		QVERIFY2(!peerClip.isEmpty(), "the second clip on the peer track was not added");
+		const ControlResult split = run(QStringLiteral("vca.edit_split"),
+			edit(pair, {{QStringLiteral("position"), 1200}}));
+		QVERIFY2(split.ok, qPrintable(split.errorMessage));
+		QCOMPARE(split.result.value(QStringLiteral("edited_count")).toInt(), 3);
+		const QStringList named = editClips(split);
+		for (const QString& id : named)
+		{
+			QVERIFY2(clipOf(id) != nullptr, qPrintable("a split edits entry names no live clip: " + id));
+		}
+		QCOMPARE(sortedIds(named), sortedIds({pair.anchor, pair.other, peerClip}));
+		REV_UNDO_OR_FAIL();
+	}
+
+	//! And for the fade: the entries have the same fade lengths on every audio
+	//! clip, so on a track with two of them the clip id is the only thing that
+	//! says which clip an entry faded.
+	void aLockedFadeNamesEveryClipItFaded()
+	{
+		const Pair audio = lockedPair(QStringLiteral("sample"));
+		const QString peerClip = addClip(audio.second, 1100, 500);
+		QVERIFY2(!peerClip.isEmpty(), "the second clip on the peer track was not added");
+		const ControlResult fade = run(QStringLiteral("vca.edit_fade"),
+			edit(audio, {{QStringLiteral("fade_in"), 96}}));
+		QVERIFY2(fade.ok, qPrintable(fade.errorMessage));
+		QCOMPARE(fade.result.value(QStringLiteral("edited_count")).toInt(), 3);
+		const QStringList named = editClips(fade);
+		for (const QString& id : named)
+		{
+			QVERIFY2(clipOf(id) != nullptr, qPrintable("a fade edits entry names no live clip: " + id));
+		}
+		QCOMPARE(sortedIds(named), sortedIds({audio.anchor, audio.other, peerClip}));
+		REV_UNDO_OR_FAIL();
 	}
 };
 

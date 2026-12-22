@@ -1071,6 +1071,9 @@ mod imp {
                 // W9: a chain's authored wiring is session state too (`patcher.rs`).
                 st.project.desk.devices.rackx.wirings = cur.desk.devices.rackx.wirings.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
+                if let Some(f) = st.project.file.as_deref().filter(|_| name == "revisions.restore") {
+                    super::projects::swap_with_rev0(f);
+                }
                 // W10: a file's tags and category are undone with their own step, as the engine does.
                 if name.starts_with("browser.tag.") || name.starts_with("browser.category.") {
                     super::browse::restore_tags(&mut st.project.library, &prev_library);

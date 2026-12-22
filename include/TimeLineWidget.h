@@ -149,6 +149,13 @@ public:
 
 	inline void setPixelsPerBar( float ppb )
 	{
+		// A scale below one pixel per bar truncates to a zero int divisor in
+		// paintEvent, and a non-positive scale would hang its bar loops and
+		// divide by zero in getClickedTime. Keep the previous valid value.
+		if (ppb < 1.f)
+		{
+			return;
+		}
 		m_ppb = ppb;
 		update();
 	}
@@ -249,7 +256,7 @@ private:
 
 	// Width of the unused region on the widget's left (above track labels or piano)
 	int m_xOffset;
-	float m_ppb;
+	float m_ppb = 1.f; // pixels per bar, always >= 1
 	float m_snapSize = 1.f;
 	Timeline* m_timeline;
 	// Leftmost position visible in parent editor
@@ -274,6 +281,14 @@ private:
 
 	TextFloat* m_hint = nullptr;
 	int m_initalXSelect;
+
+	//! gui-1201: a press on the edge of a loop brace narrower than its two handles is only a CANDIDATE
+	//! drag until the pointer moves horizontally: mouseMoveEvent takes it up then, and a
+	//! release that never gets there was a click on the ruler, which seeks. A brace that narrow covers
+	//! the bar lines beside it at low zoom, so a click there has to reach the playhead while a drag of
+	//! the same edge still moves the loop.
+	bool m_loopEdgeCandidate = false;
+	int m_loopCandidateX = 0;
 
 	Action m_action = Action::NoAction;
 };

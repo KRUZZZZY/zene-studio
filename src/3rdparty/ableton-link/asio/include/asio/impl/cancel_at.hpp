@@ -77,6 +77,9 @@ struct initiate_cancel_at : initiation_base<Initiation>
   }
 };
 
+// The supplied timer provides the clock and executor only. Each operation
+// gets its own timer (constructed from those): expires_at() and cancel()
+// on a shared timer would abort another outstanding operation's timer wait.
 template <typename Initiation, typename Clock,
     typename WaitTraits, typename Executor, typename... Signatures>
 struct initiate_cancel_at_timer : initiation_base<Initiation>
@@ -90,13 +93,15 @@ struct initiate_cancel_at_timer : initiation_base<Initiation>
       cancellation_type_t cancel_type, Args&&... args) &&
   {
     using op = detail::timed_cancel_op<decay_t<Handler>,
-        basic_waitable_timer<Clock, WaitTraits, Executor>&, Signatures...>;
+        basic_waitable_timer<Clock, WaitTraits, Executor>, Signatures...>;
 
     non_const_lvalue<Handler> handler2(handler);
     typename op::ptr p = { asio::detail::addressof(handler2.value),
         op::ptr::allocate(handler2.value), 0 };
-    timer->expires_at(expiry);
-    p.p = new (p.v) op(handler2.value, *timer, cancel_type);
+    p.p = new (p.v) op(handler2.value,
+        basic_waitable_timer<Clock, WaitTraits, Executor>(
+          timer->get_executor(), expiry),
+        cancel_type);
 
     op* o = p.p;
     p.v = p.p = 0;
@@ -110,13 +115,15 @@ struct initiate_cancel_at_timer : initiation_base<Initiation>
       cancellation_type_t cancel_type, Args&&... args) const &
   {
     using op = detail::timed_cancel_op<decay_t<Handler>,
-        basic_waitable_timer<Clock, WaitTraits, Executor>&, Signatures...>;
+        basic_waitable_timer<Clock, WaitTraits, Executor>, Signatures...>;
 
     non_const_lvalue<Handler> handler2(handler);
     typename op::ptr p = { asio::detail::addressof(handler2.value),
         op::ptr::allocate(handler2.value), 0 };
-    timer->expires_at(expiry);
-    p.p = new (p.v) op(handler2.value, *timer, cancel_type);
+    p.p = new (p.v) op(handler2.value,
+        basic_waitable_timer<Clock, WaitTraits, Executor>(
+          timer->get_executor(), expiry),
+        cancel_type);
 
     op* o = p.p;
     p.v = p.p = 0;

@@ -203,7 +203,10 @@ void Shell::buildBody()
 
 	m_hosts.value(static_cast<int>(ShellRegion::Left))->setMinimumWidth(200);
 	m_hosts.value(static_cast<int>(ShellRegion::Right))->setMinimumWidth(220);
-	m_hosts.value(static_cast<int>(ShellRegion::Bottom))->setMinimumHeight(120);
+	// Accessible mode: the region's tabs, the panel header and the editor toolbar grow with the 44 px targets, so a
+	// fixed 120 px leaves the docked editor no canvas. With no explicit minimum, the splitter keeps the host as tall as
+	// the panel it holds needs (its minimumSizeHint).
+	m_hosts.value(static_cast<int>(ShellRegion::Bottom))->setMinimumHeight(tokens::accessibleMode() ? 0 : 120);
 	m_columns->setStretchFactor(1, 1);
 	m_rows->setStretchFactor(0, 1);
 	m_centre->setStretchFactor(1, 1);

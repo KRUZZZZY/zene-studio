@@ -25,6 +25,7 @@
 #ifndef LMMS_GUI_FOLDER_SUMMARY_LANE_H
 #define LMMS_GUI_FOLDER_SUMMARY_LANE_H
 
+#include <optional>
 #include <vector>
 
 #include <QPoint>
@@ -128,7 +129,7 @@ private:
 	TrackFolder* m_folder;
 	TrackView* m_view;
 	std::vector<FolderSpan> m_seen;
-	int m_dragged = -1;     //!< the summary clip being dragged, or -1
+	std::optional<FolderSpan> m_dragged;  //!< the summary clip being dragged, as it was at the press (an index would go stale)
 	QPoint m_pressPos;
 	int m_dragDx = 0;
 	bool m_copy = false;    //!< Ctrl was held at the press: the drag copies

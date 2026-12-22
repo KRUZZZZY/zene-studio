@@ -273,6 +273,53 @@ private slots:
 		QCOMPARE(opened.errorKind, ControlErrorKind::Refused);
 		verifyHistoryUntouched(before);
 	}
+
+	//! new-p15-191: the refused open's target carries SAVED undo history, so the load imports loaded
+	//! steps (pushLoadedStep) before the redo snapshot overflows the budget. Those loaded steps are the
+	//! other project's history: after the rollback, undo must walk the displaced session's own steps
+	//! (kept-one, then kept-two) and never land on the opened project's earlier states.
+	void aRefusedOpenWithSavedHistoryLeavesNoLoadedSteps()
+	{
+		const QString target = path(QStringLiteral("history-refused-open-target.mmp"));
+		freshProject(QStringLiteral("target-base"), QString());
+		QVERIFY(addNoisyTracks(24));
+		QVERIFY(run(QStringLiteral("project.set_undo_history"), {{QStringLiteral("setting"), QStringLiteral("on")}}).ok);
+		const QString track = run(QStringLiteral("track.list")).result.value(QStringLiteral("tracks")).toArray()
+			.first().toObject().value(QStringLiteral("id")).toString();
+		QVERIFY(!track.isEmpty());
+		QVERIFY(run(QStringLiteral("track.rename"), {{QStringLiteral("track"), track}, {QStringLiteral("name"), QStringLiteral("renamed-one")}}).ok);
+		QVERIFY(run(QStringLiteral("track.rename"), {{QStringLiteral("track"), track}, {QStringLiteral("name"), QStringLiteral("renamed-two")}}).ok);
+		const ControlResult saved = run(QStringLiteral("project.save"), {{QStringLiteral("path"), target}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		QVERIFY2(saved.result.value(QStringLiteral("undo_history")).toObject().value(QStringLiteral("written")).toBool(),
+			"the target must save its undo history for this test to mean anything");
+		// The fixture really carries loaded steps: a plain successful open imports them.
+		QVERIFY2(run(QStringLiteral("project.open"), {{QStringLiteral("path"), target}}).ok,
+			"the history-carrying target must open cleanly for the pre-check");
+		QVERIFY(trackNames().contains(QStringLiteral("renamed-two")));
+		QVERIFY2(journalDepth() >= 2, "the opened target must import its saved steps");
+
+		freshProject(QStringLiteral("displaced"), QStringLiteral("history-refused-open-source.mmp"));
+		buildUndoAndRedoHistory();
+		if (QTest::currentTestFailed()) { return; }
+		QVERIFY(Engine::getSong()->isModified());
+		const HistoryState before = captureHistory();
+
+		const ControlResult opened = run(QStringLiteral("project.open"), {{QStringLiteral("path"), target}});
+		QVERIFY2(!opened.ok, "project.open was expected to be refused by the byte budget");
+		QCOMPARE(opened.errorKind, ControlErrorKind::Refused);
+		verifyHistoryUntouched(before);
+
+		// verifyHistoryUntouched leaves kept-two redone. Two undos must now remove kept-two and then
+		// kept-one: the displaced session's own steps, and nothing from the opened project.
+		Engine::projectJournal()->undo();
+		QVERIFY(!trackNames().contains(QStringLiteral("kept-two")));
+		QVERIFY(trackNames().contains(QStringLiteral("kept-one")));
+		Engine::projectJournal()->undo();
+		QVERIFY(!trackNames().contains(QStringLiteral("kept-one")));
+		QVERIFY(!trackNames().contains(QStringLiteral("renamed-one")));
+		QVERIFY(!trackNames().contains(QStringLiteral("renamed-two")));
+	}
 };
 
 QTEST_GUILESS_MAIN(SessionCheckpointBudgetTest)

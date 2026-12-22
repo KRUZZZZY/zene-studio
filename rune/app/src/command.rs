@@ -656,7 +656,7 @@ pub static ACTIONS: &[Action] = &[
     act("tools.range_bounce_queued", "Bounce the Range to a New Track (Queued)", M::Tools, None, "Render the selected range in the background onto a new track (a render queue job)", C::Pt(crate::ptools::PtCmd::Entry(11))),
     // ---- W10: the shell (w10.rs) ----
     div(act("help.manual", "Manual", M::Help, None, "The product manual, browsable by section, with a find field (Enter: next, Shift+Enter: previous); its links and the commands it names open", C::W10(crate::w10::W10Cmd::ManualAt("intro")))),
-    act("help.quickstart", "Quick Start Guides", M::Help, None, "The manual's six quick start guides, in the order most projects need them", C::W10(crate::w10::W10Cmd::ManualAt("quickstart"))),
+    act("help.quickstart", "Quick Start Guides", M::Help, None, "The manual's quick start guides, in the order most projects need them", C::W10(crate::w10::W10Cmd::ManualAt("quickstart"))),
     act("help.tours", "Guided Tours...", M::Help, None, "The engine's guided tours: each step on a card beside the control it is about", C::Preview(crate::previews::PvCmd::Tours)),
     act("help.reference", "Command Reference", M::Help, None, "Every engine command in groups, with its description and arguments (the Commands panel)", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Commands))),
     act("help.whats_this", "What's This?", M::Help, None, "Click a control to see what it is, the command it runs and its shortcut (Shift+F1)", C::W10(crate::w10::W10Cmd::WhatsThis(true))),

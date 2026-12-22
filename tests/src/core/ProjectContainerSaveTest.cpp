@@ -148,6 +148,12 @@ private slots:
 
 	void aContainerIsRefusedForAPathThatIsNotMmpz();
 
+	//! The index a container write needs belongs to THAT write: the next write
+	//! from the same document, which asks for none, carries none - and a caller
+	//! that did ask keeps what it asked for.
+	void aContainerWriteLeavesTheIndexRequestAsItFoundIt();
+	void indexedWritePreservesExistingIndexElements();
+
 	// -- Acceptance 1 (setting half): the global opt-in ----------------------
 
 	void theGlobalSettingMakesBareSavesContainersForMmpzOnly();
@@ -209,6 +215,13 @@ private slots:
 	//! A restore the loader refuses leaves the document, and so its container
 	//! format, exactly as it was.
 	void aRefusedUndoRestoreKeepsTheContainerFormat();
+
+	//! BUG new-p12-258: a load the Cancel button stopped is neither a refusal nor a
+	//! restore. Song::loadProject replaces the document with a NEW default project on that
+	//! path and leaves loadRefusal() empty, which is what the restore used to read as
+	//! success. The restore must answer with what the load DID, not with the absence of a
+	//! refusal.
+	void aCancelledRestoreIsNotReportedAsASuccess();
 
 	//! A restore inflates what a project's saved undo history hands it, so the expanded document is
 	//! bounded: a genuine snapshot padded one byte past the document cap is refused and the session is untouched.

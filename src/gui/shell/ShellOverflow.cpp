@@ -29,6 +29,7 @@
 #include <QAction>
 #include <QHBoxLayout>
 #include <QMenu>
+#include <QSpacerItem>
 #include <QToolButton>
 
 #include "Accessibility.h"
@@ -188,7 +189,31 @@ void ShellOverflowRow::addButton(QToolButton* button, int keep)
 
 void ShellOverflowRow::addSpacing(int pixels)
 {
-	m_row->insertSpacing(m_row->indexOf(m_more), pixels);
+	const int index = m_row->indexOf(m_more);
+	m_row->insertSpacing(index, pixels);
+	QSpacerItem* spacer = index >= 0 ? m_row->itemAt(index)->spacerItem() : nullptr;
+	if (spacer != nullptr) { m_gaps.append({spacer, pixels}); }
+}
+
+void ShellOverflowRow::sizeGaps(bool nominal)
+{
+	for (const auto& [spacer, pixels] : m_gaps)
+	{
+		spacer->changeSize(nominal ? pixels : 0, 0, QSizePolicy::Fixed, QSizePolicy::Minimum);
+	}
+	m_row->invalidate();
+}
+
+void ShellOverflowRow::addFixed(QWidget* widget)
+{
+	widget->setParent(this);
+	m_row->insertWidget(m_row->indexOf(m_more), widget);
+	m_fixed.append(widget);
+}
+
+void ShellOverflowRow::setSpacing(int pixels)
+{
+	m_row->setSpacing(pixels);
 }
 
 void ShellOverflowRow::setLabels(bool on)
@@ -211,16 +236,35 @@ void ShellOverflowRow::refit()
 {
 	if (m_fitting || m_buttons.isEmpty()) { return; }
 	m_fitting = true;
-	m_fit = shelloverflow::fit(hideOrder(), m_more, width(), [this] {
+	const auto measure = [this] {
 		m_row->invalidate();
 		return m_row->sizeHint().width();
-	}, m_labels);
+	};
+	sizeGaps(true);
+	m_fit = shelloverflow::fit(hideOrder(), m_more, width(), measure, m_labels);
+	// A gap is decoration: when the row still does not fit after the fitting, the gaps give way rather than squeeze
+	// the More button (and with it every control it holds) off the row.
+	if (measure() > width())
+	{
+		sizeGaps(false);
+		m_fit = shelloverflow::fit(hideOrder(), m_more, width(), measure, m_labels);
+	}
 	m_fitting = false;
 }
 
 QSize ShellOverflowRow::minimumSizeHint() const
 {
-	return {m_more->sizeHint().width(), m_more->sizeHint().height()};
+	// The More button and the fixed widgets: the gaps are decoration and give way (sizeGaps), so the row never asks
+	// for room it cannot use.
+	QSize size = m_more->sizeHint();
+	for (const QPointer<QWidget>& widget : m_fixed)
+	{
+		if (widget.isNull() || widget->isHidden()) { continue; }
+		const QSize hint = widget->sizeHint();
+		size.rwidth() += hint.width() + m_row->spacing();
+		size.setHeight(std::max(size.height(), hint.height()));
+	}
+	return size;
 }
 
 void ShellOverflowRow::resizeEvent(QResizeEvent* event)

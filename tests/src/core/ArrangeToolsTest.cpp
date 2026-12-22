@@ -223,7 +223,16 @@ private slots:
 	//! W6: notes that start together but end apart are written as voices - the short one in voice 1, the long one in
 	//! voice 2 after a <backup> to the bar line - so each keeps its own duration (it used to be cut to the chord's).
 	void aChordOfMixedLengthsBecomesVoices();
+	void aHeldNoteKeepsItsLengthWhenTheChordUnderItChanges();
 	void aScoreRefusesTicksTooLargeToSnap();
+	void aScoreRefusesATimeSignatureTooLargeForTheBarLength();
+	//! The 64th grid rounds the same way on both sides of zero: a note before the clip's tick 0 used to be rounded
+	//! toward zero, off its own grid line, and drawn inside the score's first bar.
+	void aNegativeNoteKeepsItsOwnGridLine();
+
+	//! A note that begins before tick 0 and reaches into the score is drawn from the bar line, but the part before
+	//! tick 0 is not written, so that fragment has nothing tying into it: it must not carry a dangling tie stop.
+	void aCrossingNoteHasNoDanglingTie();
 
 	void notesRotateInsideTheClip();
 
@@ -249,6 +258,7 @@ private:
 };
 
 #include "ArrangeToolsTestParts1.h"
+#include "ArrangeToolsTestParts2.h"
 
 QTEST_MAIN(ArrangeToolsTest)
 #include "ArrangeToolsTest.moc"

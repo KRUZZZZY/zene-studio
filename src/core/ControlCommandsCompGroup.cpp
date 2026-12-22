@@ -187,10 +187,19 @@ ControlResult moveEdge(const QJsonObject& args)
 	return ControlResult::success(result);
 }
 
-//! The tracks the arguments name: 'tracks' ids, or the edit set of VCA group 'group'.
+//! The tracks the arguments name: 'tracks' ids, or the edit set of VCA group 'group' - ONE source, never both.
 bool groupTracks(const QJsonObject& args, std::vector<Track*>* out, ControlResult* error)
 {
 	QJsonArray ids = args.value(QStringLiteral("tracks")).toArray();
+	// The two fields are ALTERNATIVES, not a union: appending the group's edit set to the explicit
+	// list made a call that named one track comp every track of the group as well - an edit wider
+	// than either source names, with nothing in the reply saying so. An EMPTY 'tracks' names nothing,
+	// so a client that fills every property still has 'group' as its one source.
+	if (!ids.isEmpty() && args.contains(QStringLiteral("group")))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("name one source: 'tracks' or 'group', not both"));
+		return false;
+	}
 	if (args.contains(QStringLiteral("group")))
 	{
 		const VcaGroup* group = Engine::mixer()->vcaGroup(args.value(QStringLiteral("group")).toInt(-1));
@@ -207,6 +216,17 @@ bool groupTracks(const QJsonObject& args, std::vector<Track*>* out, ControlResul
 	return !out->empty();
 }
 
+//! The refusal for a track whose lane has no take over part (or all) of the range the group choice would
+//! name it for. A composite naming a lane with no take there is 'unresolved' (TakeLaneModel::takeAt()),
+//! and the engine plays nothing for it - so the track "cannot take" the choice, in the words of the
+//! command's own contract, even though the lane exists and the model would accept the segment.
+ControlResult uncoveredRefusal(const Track* track, const TakeLaneSegment& wanted)
+{
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("%1 has no take on lane %2 covering all of [%3, %4)")
+			.arg(trackIdOf(track)).arg(wanted.laneIndex).arg(wanted.beginTick).arg(wanted.endTick));
+}
+
 ControlResult selectGroup(const QJsonObject& args)
 {
 	std::vector<Track*> tracks;
@@ -214,8 +234,21 @@ ControlResult selectGroup(const QJsonObject& args)
 	if (!groupTracks(args, &tracks, &error)) { return error; }
 	const int begin = args.value(QStringLiteral("begin")).toInt(-1);
 	const int end = args.value(QStringLiteral("end")).toInt(-1);
+	// The range is validated here, once, like comp.select's: the schema bounds each tick on
+	// its own, so end <= begin would otherwise reach the per-track refusal below and be
+	// reported as the lane's span budget rather than as the invalid argument it is.
+	QString reason;
+	if (!checkCompRange(begin, end, &reason))
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, reason);
+	}
 	const int lane = args.value(QStringLiteral("lane")).toInt(-1);
 	const int srcpos = args.value(QStringLiteral("srcpos")).toInt(0);
+	TakeLaneSegment wanted;
+	wanted.beginTick = begin;
+	wanted.endTick = end;
+	wanted.laneIndex = lane;
+	wanted.sourceOffset = srcpos;
 	// Every track is asked first: one that cannot take the choice refuses the whole edit.
 	for (Track* track : tracks)
 	{
@@ -227,6 +260,10 @@ ControlResult selectGroup(const QJsonObject& args)
 					.arg(trackIdOf(track)).arg(lane).arg(begin).arg(end)
 					.arg(TakeLaneModel::MaxCompositeSpansPerLane));
 		}
+		// TakeLaneModel has no clip list, so coverage is asked HERE, as comp.move_edge does: a lane that
+		// starts later than 'begin' or has a gap in the range would leave this track's composite naming a
+		// lane with no take for part of it - unresolved, and silent in playback.
+		if (!takeReaches(*track, wanted)) { return uncoveredRefusal(track, wanted); }
 	}
 	QJsonArray done;
 	QJsonArray before;
@@ -436,8 +473,8 @@ void registerCompGroupCommands(ControlRegistry& registry)
 		"the last pass is comped in (refused past 32 passes). Reversible through the ProjectJournal (Track checkpoint)."),
 		{{QStringLiteral("clip"), stringProperty()}}, {QStringLiteral("clip")}, splitPasses);
 	add(registry, "comp.select_group", QStringLiteral("comp.select on several tracks at once - 'tracks', or the edit set of VCA "
-		"group 'group' (a kit recorded across tracks): lane 'lane' supplies [begin, end) on every one, slipped 'srcpos'. "
-		"Refused, with nothing changed, when any track cannot take it. One undo step for all of them."),
+		"group 'group', never both (a kit recorded across tracks): lane 'lane' supplies [begin, end) on every one, slipped "
+		"'srcpos'. Refused, with nothing changed, when any track cannot take it. One undo step for all of them."),
 		{{QStringLiteral("tracks"), arrayProperty()}, {QStringLiteral("group"), integerProperty()}, {QStringLiteral("begin"), tickProperty()},
 			{QStringLiteral("end"), tickProperty()}, {QStringLiteral("lane"), integerProperty(0, MaxSongLength)}, {QStringLiteral("srcpos"), tickProperty()}},
 		{QStringLiteral("begin"), QStringLiteral("end"), QStringLiteral("lane")}, selectGroup);

@@ -31,11 +31,13 @@
 
 #include "../../../src/core/ControlDeviceTools.h"
 #include "ControlRegistry.h"
+#include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 
 using namespace lmms;
 
@@ -91,6 +93,14 @@ double parameterValue(const QString& target, const QString& plugin, const QStrin
 	const ControlResult read = run(QStringLiteral("plugin.param_get"), {{QStringLiteral("target"), target},
 		{QStringLiteral("plugin"), plugin}, {QStringLiteral("name"), name}});
 	return read.ok ? read.result.value(QStringLiteral("parameter")).toObject().value(QStringLiteral("value")).toDouble() : -1e9;
+}
+
+//! The index plugin.param_get reports for @a name - the other way into the same model.
+int parameterIndex(const QString& target, const QString& plugin, const QString& name)
+{
+	const ControlResult read = run(QStringLiteral("plugin.param_get"), {{QStringLiteral("target"), target},
+		{QStringLiteral("plugin"), plugin}, {QStringLiteral("name"), name}});
+	return read.ok ? read.result.value(QStringLiteral("parameter")).toObject().value(QStringLiteral("index")).toInt() : -1;
 }
 
 } // namespace
@@ -181,6 +191,59 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY2(ab(QStringLiteral("recall"), QStringLiteral("a")).ok, "slot A should still be available after undo");
 		QVERIFY(std::abs(parameterValue(target, plugin, name) - original) < 1e-3);
+		chainOf(index).clear();
+	}
+
+	//! Cluster 2891: a parameter written with the value it already holds is not a change, so it costs no undo
+	//! step, and the next control.undo still reaches the real edit before it. Driven twice - by 'name' and by
+	//! 'index' - because both resolve to the same model and neither may checkpoint it.
+	void aNoOpParameterWriteLeavesTheUndoStackAlone()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString target = ch(index);
+		const QString plugin = loadAnEffect(target);
+		QVERIFY2(!plugin.isEmpty(), "this build loads no effect, so plugin.param_set cannot be driven");
+		QString name;
+		double other = 0.0;
+		QVERIFY(aParameter(target, plugin, &name, &other));
+		const double current = parameterValue(target, plugin, name);
+
+		// A real edit by a DIFFERENT command first: it is the step the next undo must reach, and a different
+		// command cannot coalesce with the parameter write (two calls of the SAME command are one step).
+		const ControlResult bypassed = run(QStringLiteral("plugin.bypass"),
+			{{QStringLiteral("target"), target}, {QStringLiteral("plugin"), plugin},
+				{QStringLiteral("bypass"), true}});
+		QVERIFY2(bypassed.ok, qPrintable(bypassed.errorMessage));
+		QCOMPARE(chainOf(index).effects().front()->isEnabled(), false);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const quint64 serial = journal->topStepSerial();
+
+		const auto set = [target, plugin](const QJsonObject& where, double value) {
+			QJsonObject args = where;
+			args.insert(QStringLiteral("target"), target);
+			args.insert(QStringLiteral("plugin"), plugin);
+			args.insert(QStringLiteral("value"), value);
+			return run(QStringLiteral("plugin.param_set"), args);
+		};
+		const ControlResult byName = set({{QStringLiteral("name"), name}}, current);
+		QVERIFY2(byName.ok, qPrintable(byName.errorMessage));
+		QCOMPARE(byName.result.value(QStringLiteral("previous")).toDouble(), current);
+		QVERIFY2(journal->topStepSerial() == serial,
+			"setting a parameter to the value it already held pushed a journal checkpoint: the next undo "
+			"would consume a step that changed nothing");
+
+		const ControlResult byIndex = set({{QStringLiteral("index"), parameterIndex(target, plugin, name)}}, current);
+		QVERIFY2(byIndex.ok, qPrintable(byIndex.errorMessage));
+		QVERIFY2(journal->topStepSerial() == serial, "the same no-op reached the model through 'index' "
+			"and still pushed a checkpoint");
+
+		// The step the no-op must not have buried is still the top one: ONE undo reaches the bypass.
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(undone.result.value(QStringLiteral("undone_command")).toString(), QStringLiteral("plugin.bypass"));
+		QCOMPARE(chainOf(index).effects().front()->isEnabled(), true);
+		QCOMPARE(parameterValue(target, plugin, name), current);
 		chainOf(index).clear();
 	}
 
@@ -277,6 +340,19 @@ private slots:
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		QVERIFY(effect.isNull());
 		QCOMPARE(control::abSlotEntryCountForTesting(), before);
+	}
+
+	//! Cluster 1313: plugin.ab's contract row must describe the store inverse too. A store changes only
+	//! the session's A/B slots, so a row whose mechanism mentions only the device's previous settings
+	//! document does not describe the undo step a store actually records (aStoredSlotSurvivesTheDeviceBeingRecreated above).
+	void theAbRowDescribesTheStoreInverse()
+	{
+		const control::ReversibilityEntry* row =
+			control::ReversibilityTable::instance().lookup(QStringLiteral("plugin.ab"));
+		QVERIFY(row != nullptr);
+		QVERIFY(row->reversible);
+		QVERIFY2(row->mechanism.contains(QStringLiteral("settings document")), qPrintable(row->mechanism));
+		QVERIFY2(row->mechanism.contains(QStringLiteral("slot")), qPrintable(row->mechanism));
 	}
 
 };

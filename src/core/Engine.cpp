@@ -34,7 +34,9 @@
 #include "PatternStore.h"
 #include "Plugin.h"
 #include "PresetPreviewPlayHandle.h"
+#include "RealtimeMemory.h"
 #include "ProjectJournal.h"
+#include "ScriptClock.h"
 #include "Song.h"
 #include "BandLimitedWave.h"
 #include "Oscillator.h"
@@ -60,6 +62,10 @@ void* Engine::s_dndPluginKey = nullptr;
 void Engine::init( bool renderOnly )
 {
 	Engine *engine = inst();
+
+	// gui-1203: pin what the render threads touch before any of them starts - the AudioEngine constructor
+	// below starts the workers, and each locks its stack as it starts (swap-in page faults made periods late).
+	realtimememory::apply(realtimememory::defaultSystem());
 
 	emit engine->initProgress(tr("Generating wavetables"));
 	// generate (load from file) bandlimited wavetables
@@ -94,10 +100,24 @@ void Engine::init( bool renderOnly )
 
 
 
+void Engine::stopAudioEngine()
+{
+	if( s_audioEngine != nullptr )
+	{
+		s_audioEngine->stopProcessing();
+	}
+}
+
+
+
+
 void Engine::destroy()
 {
+	// A livecode hook may be running on the script worker; stop it before the
+	// project it reads is torn down.
+	ScriptClock::instance().shutdown();
 	s_projectJournal->stopAllJournalling();
-	s_audioEngine->stopProcessing();
+	stopAudioEngine();
 	// Q050-488: a MIDI client's input thread dispatches to the ports the tracks own,
 	// and clearProject() below destroys those tracks. Stop the input first, so no event
 	// is dispatched to a port being destroyed or reads the port list while it shrinks.

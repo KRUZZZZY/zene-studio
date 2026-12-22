@@ -18,7 +18,8 @@
 //!   `modified: false` as they were. Neither undoes an edit, so Undo is not offered across a save:
 //!   the UI says it stops there. Redo of steps undone before the save is unaffected.
 //! - `project.open`/`project.new` empty the journal; an open over unsaved changes leaves one step
-//!   that puts the displaced session back ("Undo Open").
+//!   that puts the displaced session back ("Undo Open"). `revisions.restore {reload: true}` always leaves one,
+//!   which puts the file back too (measured on `688da601a9`).
 
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -84,7 +85,8 @@ pub struct Journal {
     coalesce: Vec<String>,
     window: Duration,
     /// The session was replaced by an open: the step the engine may have kept for it is named so.
-    replaced_by_open: bool,
+    /// The command whose replaced session may be the journal's one step.
+    replaced_by: Option<&'static str>,
     /// Undone steps the engine holds that this mirror does not know (made before a reconnect or a
     /// jump), as its last counts said.
     redo_unknown: u32,
@@ -109,7 +111,7 @@ impl Default for Journal {
             dirty: true,
             coalesce: ["clip.move", "clip.resize", "mixer.set_pan", "mixer.set_volume", "plugin.param_set", "arrangement.nudge", "chord.set", "mixer.console_strip", "rack.macro_set", "rack.macro_set_pair"].map(String::from).to_vec(),
             window: Duration::from_millis(400),
-            replaced_by_open: false,
+            replaced_by: None,
             redo_unknown: 0,
             reads: 0,
             named: VecDeque::new(),
@@ -163,6 +165,7 @@ pub fn humanize(cmd: &str) -> String {
         "browser.load" => "Load Preset",
         "export.preset_apply" => "Render Preset",
         "project.open" => "Open (puts back the session it replaced)",
+        "revisions.restore" => "Restore Revision (puts back the file, and the session a reopen replaced)",
         "project.restore_revision" => "Restore Revision (file on disk)",
         _ => "",
     };
@@ -286,11 +289,15 @@ impl Journal {
         if !crate::step_rules::event_is_step(&cmd) {
             return;
         }
-        if REPLACES.contains(&cmd.as_str()) {
+        let restore = cmd == "revisions.restore" && ev["args"]["reload"] == true;
+        if restore || REPLACES.contains(&cmd.as_str()) {
             self.stack.clear();
             self.drop_redo();
             self.expect.clear();
-            self.replaced_by_open = cmd == "project.open" || cmd == "project.alternative_switch";
+            self.replaced_by = match cmd.as_str() {
+                "project.open" | "project.alternative_switch" => Some("project.open"),
+                _ => restore.then_some("revisions.restore"),
+            };
             return;
         }
         let at = Instant::now();
@@ -416,10 +423,9 @@ impl Journal {
     /// so the mirror drops only what the engine says it dropped: the oldest steps its bound evicted,
     /// and the redo steps when it has none.
     fn reconcile(&mut self, d: Depth) {
-        if self.replaced_by_open && self.stack.is_empty() && d.depth == 1 {
-            self.stack.push(Entry { what: What::Other, label: humanize("project.open"), cmd: "project.open".into(), target: String::new(), at: Instant::now() });
+        if let Some(cmd) = self.replaced_by.take().filter(|_| self.stack.is_empty() && d.depth == 1) {
+            self.stack.push(Entry { what: What::Other, label: humanize(cmd), cmd: cmd.into(), target: String::new(), at: Instant::now() });
         }
-        self.replaced_by_open = false;
         let before = self.depth.map_or(d.evicted, |p| p.evicted);
         for _ in before..d.evicted {
             match self.stack.iter().position(|e| e.what != What::Save) {

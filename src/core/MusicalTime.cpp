@@ -93,6 +93,13 @@ Split split(tick_t ticks, const Meter& m)
 	return s;
 }
 
+//! The ticks beat @a index of the meter really spans: the last beat also holds a bar's remainder, the
+//! tick or two a denominator that does not divide 192 leaves (what split() emits, review r4 L19 #13).
+tick_t beatLength(const Meter& m, tick_t index)
+{
+	return index == m.numerator - 1 ? m.perBar - (m.numerator - 1) * m.perBeat : m.perBeat;
+}
+
 //! "bar.beat.sixteenth" counted from @a base (1: a position, 0: a length), ".tick" when @a exact needs it.
 QString barsBeatsText(tick_t ticks, tick_t base, bool exact)
 {
@@ -228,7 +235,12 @@ bool timeFrom(const QString& text, tick_t origin, tick_t* out)
 {
 	double seconds = 0.0;
 	if (!secondsFrom(text, &seconds)) { return false; }
-	const tick_t tick = tickAtSeconds(secondsAt(origin) + seconds + HalfMs) - origin;
+	const double instant = secondsAt(origin) + seconds + HalfMs;
+	// Past the last tick there is no instant to land on: the tick <-> time inverse
+	// saturates there (BUG 5409), so the answer would read as a legal - enormous -
+	// span. Refused, the way a time before @a origin already is below.
+	if (!std::isfinite(instant) || instant - HalfMs > secondsAt(MaxTick)) { return false; }
+	const tick_t tick = tickAtSeconds(instant) - origin;
 	if (tick < 0) { return false; }
 	*out = tick;
 	return true;
@@ -265,7 +277,11 @@ bool barsBeatsFrom(const QString& text, tick_t base, tick_t* out)
 	{
 		return false;
 	}
-	*out = (bar - base) * m.perBar + (beat - base) * m.perBeat + (sixteenth - base) * m.perSixteenth + rest;
+	// Each field fits inside the beat, but together they can reach past it: in 5/7 (a beat 27 ticks, a
+	// sixteenth 6) "1.1.5.5" is 4 * 6 + 5 = 29, a tick of the next beat, and reads back as "1.2.1.2".
+	const tick_t inBeat = (sixteenth - base) * m.perSixteenth + rest;
+	if (inBeat >= beatLength(m, beat - base)) { return false; }
+	*out = (bar - base) * m.perBar + (beat - base) * m.perBeat + inBeat;
 	return true;
 }
 

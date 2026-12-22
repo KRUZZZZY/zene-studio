@@ -377,6 +377,72 @@ private slots:
 			QCOMPARE(AudioInputPath::recordableChannelCount(), AudioInputPath::DefaultChannels);
 		}
 	}
+
+	//! Cluster new-p17-219-port: a capture that closes (or is refused, or fails on its
+	//! thread) keeps no trace of the device it had: the granted rate, format and bus pair
+	//! read back as "no capture", not as the closed device's figures. The channels were
+	//! already dropped by every path; the other granted details were not.
+	void closedOrUnavailableCaptureRetainsNoStaleDetails()
+	{
+		AudioInputPath::Plan plan;
+		plan.device = QStringLiteral("hw:1");
+		plan.channels = 4;
+		plan.left = 2;
+		plan.right = 3;
+		AudioInputPath::publishOpen(plan, 4, 48000, QStringLiteral("float"));
+
+		AudioInputPath::Live live = AudioInputPath::live();
+		QVERIFY(live.open);
+		QCOMPARE(live.channels, 4);
+		QCOMPARE(live.rate, 48000);
+		QCOMPARE(live.left, 2);
+		QCOMPARE(live.right, 3);
+		QCOMPARE(live.sampleFormat, QStringLiteral("float"));
+
+		AudioInputPath::publishClosed(QStringLiteral("closed"));
+		live = AudioInputPath::live();
+		QVERIFY(!live.open);
+		QCOMPARE(live.channels, 0);
+		QCOMPARE(live.rate, 0);
+		QCOMPARE(live.left, 0);
+		QCOMPARE(live.right, 1);
+		QVERIFY2(live.sampleFormat.isEmpty(),
+			qPrintable("a closed capture still reports format '" + live.sampleFormat + "'"));
+		QCOMPARE(live.reason, QStringLiteral("closed"));
+
+		// A wider reopen at another rate, then a refusal for a different device: the
+		// refusal's own device and reason stand, the granted details do not.
+		plan.device = QStringLiteral("hw:2");
+		plan.channels = 6;
+		plan.left = 4;
+		plan.right = 5;
+		AudioInputPath::publishOpen(plan, 6, 44100, QStringLiteral("s16_le"));
+		AudioInputPath::publishUnavailable(QStringLiteral("hw:2"), QStringLiteral("refused"));
+		live = AudioInputPath::live();
+		QVERIFY(!live.open);
+		QCOMPARE(live.device, QStringLiteral("hw:2"));
+		QCOMPARE(live.channels, 0);
+		QCOMPARE(live.rate, 0);
+		QCOMPARE(live.left, 0);
+		QCOMPARE(live.right, 1);
+		QVERIFY2(live.sampleFormat.isEmpty(),
+			qPrintable("an unavailable capture still reports format '" + live.sampleFormat + "'"));
+		QCOMPARE(live.reason, QStringLiteral("refused"));
+
+		// A capture thread failure is overlaid by live() without any publish: same rule.
+		AudioInputPath::publishOpen(plan, 6, 44100, QStringLiteral("s16_le"));
+		AudioInputPath::markCaptureFailed(-19);
+		live = AudioInputPath::live();
+		QVERIFY(!live.open);
+		QCOMPARE(live.channels, 0);
+		QCOMPARE(live.rate, 0);
+		QCOMPARE(live.left, 0);
+		QCOMPARE(live.right, 1);
+		QVERIFY2(live.sampleFormat.isEmpty(),
+			qPrintable("a failed capture still reports format '" + live.sampleFormat + "'"));
+
+		AudioInputPath::publishClosed(QStringLiteral("closed"));
+	}
 } ;
 
 QTEST_GUILESS_MAIN(RecordingInputPathTest)

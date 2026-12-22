@@ -27,6 +27,7 @@
 #include "ControlVocabulary.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 
 #include <QDomDocument>
@@ -42,12 +43,15 @@
 #include "MidiClip.h"
 #include "Note.h"
 #include "NoteConditions.h"
+#include "SampleBuffer.h"
 #include "SampleClip.h"
+#include "PatternStore.h"
 #include "Song.h"
 #include "SongEditor.h"
 #include "TrackContainer.h"
 #include "TrackFolder.h"
 #include "TrackView.h"
+#include "EditLocks.h"
 
 namespace lmms
 {
@@ -132,6 +136,23 @@ QVector<ClipRef> enumerateClips()
 // resolution
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+//! The Pattern Editor's own track with the id \a wanted (the PatternStore's), or nullptr.
+Track* patternEditorTrack(int wanted)
+{
+	const TrackContainer* store = Engine::patternStore();
+	if (wanted < 0 || store == nullptr) { return nullptr; }
+	for (Track* track : store->tracks())
+	{
+		if (track->id() == wanted) { return track; }
+	}
+	return nullptr;
+}
+
+} // namespace
+
 Track* resolveTrack(const QString& id, ControlResult* error)
 {
 	const int wanted = idToIndex(id, QStringLiteral("trk-"));
@@ -160,9 +181,31 @@ Track* resolveTrack(const QString& id, ControlResult* error)
 	{
 		if (track->id() == wanted) { return track; }
 	}
+	if (patternEditorTrack(wanted) != nullptr)
+	{
+		// Rune W3: the id is real, the track is not the song's. Say so, instead of "no track".
+		*error = ControlResult::failure(ControlErrorKind::NotFound,
+			QStringLiteral("%1 is a Pattern Editor track, not a song track: this command addresses the song's tracks "
+				"(the song has %2). track.get_state, track.rename, track.set_mute and track.set_solo reach a Pattern "
+				"Editor track; pattern.track_remove removes one").arg(id).arg(tracks.size()));
+		return nullptr;
+	}
 	*error = ControlResult::failure(ControlErrorKind::NotFound,
 		QStringLiteral("no track %1 (the song has %2)").arg(id).arg(tracks.size()));
 	return nullptr;
+}
+
+Track* resolveSongOrPatternTrack(const QString& id, ControlResult* error, bool* inPatternEditor)
+{
+	if (inPatternEditor != nullptr) { *inPatternEditor = false; }
+	if (Track* track = resolveTrack(id, error)) { return track; }
+	// One id counter for every track of the project (SPEC-stable-ids.md R1): an id the song does not have cannot be
+	// mistaken for one of the store's.
+	Track* track = patternEditorTrack(idToIndex(id, QStringLiteral("trk-")));
+	if (track == nullptr) { return nullptr; }
+	if (inPatternEditor != nullptr) { *inPatternEditor = true; }
+	*error = ControlResult();
+	return track;
 }
 
 bool resolveClip(const QString& id, ClipRef* ref, ControlResult* error)
@@ -213,6 +256,29 @@ MidiClip* resolveMidiClip(const QString& id, ClipRef* ref, ControlResult* error)
 		return nullptr;
 	}
 	return midiClip;
+}
+
+MidiClip* resolveNoteClip(const QString& id, ClipRef* ref, ControlResult* error)
+{
+	if (MidiClip* clip = resolveMidiClip(id, ref, error)) { return clip; }
+	const int wanted = idToIndex(id, QStringLiteral("clip-"));
+	const TrackContainer* store = Engine::patternStore();
+	if (wanted < 0 || store == nullptr) { return nullptr; }
+	// One id counter for every clip of the project (SPEC-stable-ids.md R1): a clip the song did not have cannot be
+	// mistaken for one of the store's.
+	for (Track* track : store->tracks())
+	{
+		const auto& clips = track->getClips();
+		for (int i = 0; i < static_cast<int>(clips.size()); ++i)
+		{
+			auto* midiClip = dynamic_cast<MidiClip*>(clips[i]);
+			if (midiClip == nullptr || midiClip->id() != wanted) { continue; }
+			*ref = ClipRef{midiClip, track, -1, i, wanted};
+			*error = ControlResult();
+			return midiClip;
+		}
+	}
+	return nullptr;
 }
 
 Note* resolveNote(MidiClip* clip, const QString& id, int* index, ControlResult* error)
@@ -354,6 +420,27 @@ QJsonObject clipState(const ClipRef& ref)
 	return entry;
 }
 
+QJsonObject fadeShapeProperty()
+{
+	return enumProperty({QStringLiteral("linear"), QStringLiteral("exponential"), QStringLiteral("logarithmic"), QStringLiteral("s_curve"), QStringLiteral("equal_power")});
+}
+
+void insertClipLockAndLoop(QJsonObject* entry, const Clip* clip, const Track* track)
+{
+	// Rune W2: a read-back for the lock and the content loop, which only project.locks and clip.set_loop's own
+	// reply reported. `locked` is the clip's own lock, `track_locked` its track's (either one blocks an edit).
+	entry->insert(QStringLiteral("locked"), EditLocks::instance().clipLocked(clip->id()));
+	entry->insert(QStringLiteral("track_locked"), track != nullptr && EditLocks::instance().trackLocked(track->id()));
+	const ClipEdits& edits = clip->clipEdits();
+	entry->insert(QStringLiteral("loop_ticks"), edits.loopTicks);  // a MIDI clip's content loop, 0: none
+	// An audio clip's loop, in source frames (all 0: none) - clip.set_loop's start / frames / offset.
+	entry->insert(QStringLiteral("loop_start_frame"), static_cast<double>(edits.audioLoopStart));
+	entry->insert(QStringLiteral("loop_frames"), static_cast<double>(edits.audioLoopFrames));
+	entry->insert(QStringLiteral("loop_offset_frames"), static_cast<double>(edits.audioLoopOffset));
+	// Rune W13: the point inside the clip that lands on the grid when it is dragged (clip.set_snap_point), 0: its start.
+	entry->insert(QStringLiteral("snap_ticks"), edits.snapTicks);
+}
+
 QJsonObject noteState(const Note* note, int index)
 {
 	QJsonObject entry;
@@ -440,6 +527,7 @@ QJsonObject trackEditState(Track* track, int index)
 	entry.insert(QStringLiteral("muted"), track->isMuted());
 	entry.insert(QStringLiteral("soloed"), track->isSolo());
 	insertSoloFields(&entry, track);  // Q050-521: muted_by_solo, muted_own
+	entry.insert(QStringLiteral("locked"), EditLocks::instance().trackLocked(track->id()));  // Rune W2
 	entry.insert(QStringLiteral("clip_count"), track->numOfClips());
 	entry.insert(QStringLiteral("folder"), track->parentFolder() != nullptr
 		? control::trackIdOf(track->parentFolder()) : QString());
@@ -528,6 +616,35 @@ Track* restoreTrackFromXml(const QString& xml, TrackContainer* container)
 	if (element.isNull()) { return nullptr; }
 	return Track::create(element, container);
 }
+
+namespace
+{
+
+//! The test seam: set by setSourceCheckpointCaptureFailsForTest(), never by product code.
+std::atomic<bool> g_sourceCaptureFails{false};
+
+} // namespace
+
+QString sourceCheckpointRefusal(const SampleClip& clip)
+{
+	// A file-backed clip is restored from `src`, a path: no size bound applies to it.
+	if (!clip.sampleFile().isEmpty()) { return QString(); }
+	const auto frames = static_cast<std::size_t>(clip.sample().sampleSize());
+	// The SAME predicate toBase64() runs: when it answers nullopt, the `data`
+	// attribute the checkpoint captures would be empty (SampleBuffer.cpp).
+	if (!g_sourceCaptureFails.load() && SampleBuffer::base64SourceBytes(frames)) { return QString(); }
+	const auto bytes = static_cast<qint64>(frames) * static_cast<qint64>(sizeof(SampleFrame));
+	return QStringLiteral("%1's source is embedded in the clip and too large for the Clip checkpoint "
+		"that would have to restore it: %2 frames (%3 MiB) are past what the clip's `data` attribute "
+		"can carry, so its Base64 text is empty and one undo would restore a silent clip instead of "
+		"this audio. Nothing was changed. Save the audio to a file and import it - a file-backed "
+		"clip's `src` carries no such bound - then run the edit again")
+		.arg(clipId(clip.id()))
+		.arg(static_cast<qint64>(frames))
+		.arg(QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1));
+}
+
+void setSourceCheckpointCaptureFailsForTest(bool fails) { g_sourceCaptureFails.store(fails); }
 
 // ---------------------------------------------------------------------------
 // SPEC A16 transactions

@@ -76,6 +76,14 @@ int sampleRoundedToS16(float value)
 	return static_cast<int>(std::lround(AudioEngine::clip(value) * OUTPUT_SAMPLE_MULTIPLIER));
 }
 
+//! One 16-bit sample of the unshaped interleaved path: rounded when dithered, truncated (as
+//! AudioDevice::convertToS16) when not.
+int_sample_t quantisePlain16(float value, bool rounds)
+{
+	if (rounds) { return static_cast<int_sample_t>(sampleRoundedToS16(value)); }
+	return static_cast<int_sample_t>(AudioEngine::clip(value) * OUTPUT_SAMPLE_MULTIPLIER);
+}
+
 void convertDitheredToS16(const SampleFrame* _ab,
 						  const f_cnt_t _frames,
 						  const ch_cnt_t _channels,
@@ -276,10 +284,13 @@ bool AudioFileWave::writeInterleaved(float* samples, const f_cnt_t frames)
 		return ok;
 	}
 	m_interleaved16.resize(count);
+	// A dithered render rounds (as convertDitheredToS16 does); truncating would quantise every
+	// sub-LSB dither offset back out. The undithered render keeps the truncation it always had.
+	const bool rounds = ditherBits > 0;
 	for (std::size_t i = 0; i < count; ++i)
 	{
 		m_interleaved16[i] = shaped ? m_noiseShaper.quantise16(samples[i], static_cast<int>(i % channels()))
-			: static_cast<int_sample_t>(AudioEngine::clip(samples[i]) * OUTPUT_SAMPLE_MULTIPLIER);
+			: quantisePlain16(samples[i], rounds);
 	}
 	const sf_count_t written = sf_writef_short(m_sf, m_interleaved16.data(), static_cast<sf_count_t>(frames));
 	m_framesWritten += written;

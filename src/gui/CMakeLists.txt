@@ -65,6 +65,7 @@ SET(LMMS_SRCS
 	gui/ControlCommandsShortcuts.cpp
 	# Q050-055.1 x Q050-202: the shortcuts.* registration table, split from the handlers above.
 	gui/ControlCommandsShortcutsRegister.cpp
+	gui/ShortcutFrontEnd.cpp
 	# 0.5.0 L13 stage 1: automation.editor_mode, the automation editor's edit modes.
 	gui/ControlCommandsAutomationMode.cpp
 	gui/ControlCommandsArrangerView.cpp
@@ -86,6 +87,7 @@ SET(LMMS_SRCS
 	# 0.5.0 L14 (Q050-321.1): the fingers of a multi-touch performance surface, each an independent note.
 	gui/TouchContacts.cpp
 	gui/AccessibilityAudit.cpp
+	gui/AccessibilityReportWindow.cpp
 	gui/AccessibleMode.cpp
 	gui/AccessibleWidgets.cpp
 	# 0.5.0 wave 3 themes 10/17: canvases by keyboard, the shared editable item list, announcements, the staged audit.
@@ -110,7 +112,9 @@ SET(LMMS_SRCS
 	gui/CommandForm.cpp
 	gui/CommandFormFields.cpp
 	gui/CommandMetadata.cpp
+	gui/CommandProseText.cpp
 	gui/CommandRun.cpp
+	gui/RevisionComparisonText.cpp
 	gui/LayoutMenu.cpp
 	gui/CommandListDialog.cpp
 	gui/ListTable.cpp
@@ -146,6 +150,7 @@ SET(LMMS_SRCS
 	gui/SessionGridCells.cpp
 	gui/SessionGridDrop.cpp
 	gui/SessionGridSelect.cpp
+	gui/SessionGridKeys.cpp
 	gui/SessionSyncAction.cpp
 	gui/SessionTransportBar.cpp
 	gui/PerformView.cpp
@@ -269,6 +274,8 @@ SET(LMMS_SRCS
 	gui/MidiControllerMenu.cpp
 	gui/ChainPresetMenu.cpp
 	gui/ChannelPickDialog.cpp
+	gui/BrowserSearchRow.cpp
+	gui/BrowserFilterScroll.cpp
 	gui/BrowserSearchView.cpp
 	gui/BrowserSearchViewMedia.cpp
 	gui/BrowserResults.cpp
@@ -278,6 +285,7 @@ SET(LMMS_SRCS
 	gui/EffectDeviceMenu.cpp
 	gui/EffectHostingMenu.cpp
 	gui/HelpCenter.cpp
+	gui/GuidedTour.cpp
 	gui/FeedbackModeAction.cpp
 	gui/MidiClockMenu.cpp
 	gui/MidiReconnectAction.cpp
@@ -314,6 +322,7 @@ SET(LMMS_SRCS
 	gui/PluginBrowser.cpp
 	gui/ProjectNotes.cpp
 	gui/RowTableView.cpp
+	gui/SafeStartPrompt.cpp
 	gui/SampleTrackWindow.cpp
 	gui/SampleThumbnail.cpp
 	gui/SendButtonIndicator.cpp

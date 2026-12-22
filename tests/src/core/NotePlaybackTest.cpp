@@ -36,6 +36,7 @@
 #include <QDir>
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -61,6 +62,7 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "ChordTrack.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
@@ -464,6 +466,9 @@ private slots:
 
 	void monstroRandomLfoAtLowSampleRateRenders();
 
+	//! Cluster new-p9-296: the release knob is a duration in ms; the instrument reports it as one.
+	void monstroReportsConfiguredReleaseTime();
+
 	void repeatsSoundAsMoreHits();
 
 	//! Q050-294.1: the step view's ratchet and chance are PLAYED, not display values. note.step_set writes the same
@@ -474,6 +479,10 @@ private slots:
 
 	//! Cluster new-p14-121: with range 3 and repeats 2 the up/down and down/up arpeggios reach every step of the range.
 	void upDownArpeggioWithRepeatsReachesEveryStep();
+
+	//! Cluster new-p22-43-port: a three-tone chord (Major {0,4,7}) played up-and-down must
+	//! sound its middle tone (key 64) as well as keys 60 and 67.
+	void upDownArpeggioOfThreeToneChordKeepsTheMiddleTone();
 
 	//! Note repeats are not rounded to their step, so 1.5 repeats reach the arpeggio. The slot arithmetic
 	//! then divided by range / repeats = 1 / 1.5, which truncates to zero: a cycled arpeggio took the
@@ -496,11 +505,25 @@ private slots:
 	//! loopWraps). The count starts at the 32-bit limit through the test seam, as 2^32 wraps cannot be played.
 	void aLoopWrapCountPassesTheThirtyTwoBitLimit();
 
+	//! A wrap jump larger than INT_MAX between two ticks must not overflow the pass count into a
+	//! negative/truncated value (which recursOnPass would then shift by): the pass is a wide count.
+	void aWrapJumpLargerThanIntMaxDoesNotOverflowThePassCount();
+
+	//! A forward seek at or past the end of a clip that is playing its own loop (the piano roll's play
+	//! button) is no wrap and no pass, while a tick that plays on to that end still counts one.
+	void aSeekPastALoopedClipsEndIsNotAPass();
+
 	void anArticulationPlaysItsKeyswitchFirst();
 
 	void aMalformedArticulationJsonWarnsAndLoadsWithNone();
 
 	void anInvalidArticulationLeavesNoPrefixLoaded();
+
+	//! Cluster new-p14-401: a NEW map must not hold the same name twice ignoring case (names are
+	//! looked up ignoring case, so the later entry would be unreachable) - track.articulations_set
+	//! refuses it. A LEGACY saved map that already holds the duplicate loads whole (entries,
+	//! order, MIDI, note references) and resaves unchanged; only new maps are refused.
+	void duplicateArticulationNamesAreRefusedCaseInsensitively();
 
 	void aLoopedClipPlaysItsStartAgain();
 
@@ -523,6 +546,10 @@ private slots:
 	void aRecurrencePairRoundTripsThroughTheProjectFile();
 
 	void chaseSoundsANotePlaybackStartsInside();
+
+	//! new-p17-68: a chased note sounds from the playhead, so chord follow reads the chord at the
+	//! playhead (the tick playback seeks to), not the chord at the note's original onset.
+	void chasedNoteFollowsTheChordAtThePlayhead();
 
 	void swingDelaysTheOffBeatsOnly();
 
@@ -548,6 +575,9 @@ private slots:
 	//! -1 frame per tick used to come back as -9 frames, which is 2^64 - 9 frames.
 	void delayFramesStaysAFrameCount();
 
+	//! A non-default swing grid persists even at zero swing; the default state does not persist.
+	void nonDefaultSwingGridPersistsAtZeroSwing();
+
 	void swingRejectsValuesJustAboveMaximum();
 
 	void swingRejectsTinyNegativeValues();
@@ -560,7 +590,9 @@ private slots:
 };
 
 #include "NotePlaybackTestParts1.h"
+#include "NotePlaybackTestArticulations.h"
 #include "NotePlaybackTestParts2.h"
 
 QTEST_MAIN(NotePlaybackTest)
 #include "NotePlaybackTest.moc"
+

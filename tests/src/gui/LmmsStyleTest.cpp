@@ -32,6 +32,7 @@
 #include <QTemporaryDir>
 
 #include "ConfigManager.h"
+#include "DesignTokens.h"
 #include "Engine.h"
 #include "GuiTestApplication.h"
 #include "LmmsStyle.h"
@@ -162,6 +163,38 @@ private slots:
 		QVERIFY(!qApp->styleSheet().contains(QStringLiteral("redmarker")));
 
 		QVERIFY(QFile::setPermissions(css, QFile::ReadOwner | QFile::WriteOwner));
+		delete style;
+	}
+
+	/*! The file the theme was read from is gone: the stylesheet it installed has to go with it, or
+	 *  the app keeps drawing CSS that no longer exists. The default token theme takes over - the
+	 *  same one the constructor applies when no custom theme is chosen - and the watch stays armed,
+	 *  so the custom theme comes back when the file does. */
+	void deletingTheStylesheetRestoresTheDefaultTheme()
+	{
+		QVERIFY(m_theme.isValid());
+		const QString css = m_theme.filePath(QStringLiteral("style.css"));
+		writeTheme(css, QStringLiteral("redmarker"));
+
+		ConfigManager::inst()->setThemeDir(m_theme.path());
+		auto* style = new LmmsStyle();
+		QVERIFY(qApp->styleSheet().contains(QStringLiteral("redmarker")));
+
+		QVERIFY(QFile::remove(css));
+		style->reloadCustomStyle();
+		QVERIFY2(!qApp->styleSheet().contains(QStringLiteral("redmarker")),
+			"a deleted stylesheet stayed applied");
+		QVERIFY2(qApp->styleSheet() == tokens::applicationStyleSheet(),
+			qPrintable(QStringLiteral("the default token stylesheet was not restored (%1 characters, starts \"%2\")")
+				.arg(qApp->styleSheet().size())
+				.arg(qApp->styleSheet().left(40))));
+
+		// The fallback is not a one-way door: a stylesheet the user puts back is picked up again.
+		writeTheme(css, QStringLiteral("greenmarker"));
+		style->reloadCustomStyle();
+		QVERIFY2(qApp->styleSheet().contains(QStringLiteral("greenmarker")),
+			"the theme file came back and the reload did not pick it up");
+
 		delete style;
 	}
 

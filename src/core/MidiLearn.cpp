@@ -24,12 +24,15 @@
 
 #include "MidiLearn.h"
 
+#include <utility>
+
 #include <QCoreApplication>
 #include <QThread>
 
 #include "AutomatableModel.h"
 #include "ControllerConnection.h"
 #include "Engine.h"
+#include "Midi.h"
 #include "MidiController.h"
 #include "MidiEvent.h"
 #include "MidiPort.h"
@@ -68,8 +71,13 @@ constexpr unsigned kControllerShift = 10;
 constexpr std::uint64_t kControllerMask = 0xFFFFull << kControllerShift;
 constexpr std::uint64_t kPayloadMask = kChannelMask | kControllerMask;
 constexpr std::uint64_t kGenerationUnit = 1ull << 32;
-constexpr int kMaxChannel = 0xFF;
-constexpr int kMaxController = 0xFFFF;
+// The ranges a MIDI message can carry, not the width of the payload fields above: a zero-based
+// channel is 0..15 (MidiPort stores it 1-based, where 0 means "any channel") and a controller
+// number is 0..127. A wider guard would turn -1 into "any channel" and clamp 16 onto another
+// channel when the port installs it.
+constexpr int kMinChannel = 1;
+constexpr int kMaxChannel = MidiChannelCount;
+constexpr int kMaxController = MidiControllerCount - 1;
 } // namespace
 
 
@@ -99,6 +107,7 @@ bool MidiLearn::onGuiThread()
 
 void MidiLearn::setEnabled(bool enabled)
 {
+	m_binder = nullptr;
 	// GUI thread. Every change takes a new generation, so a control-change the MIDI thread
 	// read under the previous state cannot be published after this change.
 	// Any change also discards a request the MIDI thread has claimed but the GUI has not applied yet:
@@ -135,6 +144,15 @@ void MidiLearn::setFocusTarget(AutomatableModel* model)
 	std::uint64_t state = m_slot.load(std::memory_order_acquire);
 	while (!m_slot.compare_exchange_weak(state, (state & ~kPending) + kGenerationUnit, std::memory_order_acq_rel,
 		std::memory_order_acquire)) {}
+}
+
+
+
+void MidiLearn::learnFor(AutomatableModel* target, std::function<void(int, int)> binder)
+{
+	setFocusTarget(target);
+	setEnabled(true);
+	m_binder = std::move(binder);
 }
 
 
@@ -196,7 +214,7 @@ void MidiLearn::requestBinding(int channel, int controllerNum, std::uint64_t see
 	{
 		return;  // a request is already waiting (the first one wins), or the learn is no longer armed
 	}
-	if (channel < 0 || channel > kMaxChannel || controllerNum < 0 || controllerNum > kMaxController)
+	if (channel < kMinChannel || channel > kMaxChannel || controllerNum < 0 || controllerNum > kMaxController)
 	{
 		return;  // not a value a MIDI message can carry; nothing to bind
 	}
@@ -230,9 +248,18 @@ bool MidiLearn::handleMidiEvent(const MidiEvent& event)
 	}
 
 	// MidiPort input channels are 1-based, with 0 meaning "any channel"; bind to
-	// the channel the controller actually transmitted on.
-	const int channel = event.channel() + 1;
+	// the channel the controller actually transmitted on. A message carries a
+	// zero-based channel 0..15, so anything else is not a channel at all:
+	// converting it would turn -1 into 0 ("any channel") and 16 into a channel
+	// the port clamps onto another one. Drop it and leave the learn armed for
+	// the next control-change a wire can carry.
+	const int midiChannel = event.channel();
 	const int controllerNum = event.controllerNumber();
+	if (midiChannel < 0 || midiChannel >= MidiChannelCount)
+	{
+		return false;
+	}
+	const int channel = midiChannel + 1;
 
 	if (onGuiThread())
 	{
@@ -274,7 +301,19 @@ bool MidiLearn::applyPendingBinding()
 	return bindFocusedControl(channel, controllerNum);
 }
 
-MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum)
+float controllerPositionOf(const AutomatableModel& model)
+{
+	const float range = model.range();
+	if (range <= 0.f) { return 0.f; }
+	return std::clamp((model.inverseScaledValue(model.value<float>()) - model.minValue<float>()) / range, 0.f, 1.f);
+}
+
+float valueAtControllerPosition(const AutomatableModel& model, float position)
+{
+	return model.fittedValue(model.scaledValue(model.minValue<float>() + position * model.range()));
+}
+
+MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum, float position)
 {
 	// The controller is deliberately parentless. It is created here, on the GUI
 	// thread, so parenting it would no longer splice a QObject into the Song's
@@ -297,6 +336,7 @@ MidiController* bindMidiController(AutomatableModel* target, int channel, int co
 	controller->subscribeReadablePorts(ports);
 	controller->updateName();
 	controller->midiPort().setName(target->fullDisplayName());
+	controller->startAt(position >= 0.f ? position : controllerPositionOf(*target));
 
 	auto* connection = new ControllerConnection(controller);
 	target->setControllerConnection(connection);
@@ -317,7 +357,17 @@ bool MidiLearn::bindFocusedControl(int channel, int controllerNum)
 	AutomatableModel* target = m_focusTarget;
 	if (target == nullptr)
 	{
+		m_binder = nullptr;
 		return false;
+	}
+	if (m_binder != nullptr)
+	{
+		const std::function<void(int, int)> binder = std::move(m_binder);
+		setFocusTarget(nullptr);
+		setEnabled(false);
+		binder(channel, controllerNum);
+		m_bindingCount.fetch_add(1, std::memory_order_relaxed);
+		return true;
 	}
 
 	Song* song = Engine::getSong();

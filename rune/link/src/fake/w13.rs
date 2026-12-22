@@ -301,6 +301,10 @@ fn comp_group(p: &mut FProject, a: &Value) -> R {
             *p = before;
             return Err(refused(format!("{t} cannot take lane {lane} over [{b}, {e}); a lane supports at most 256 spans")));
         }
+        if !p.w7.covers(p, t, lane, b, e) {
+            *p = before;
+            return Err(refused(format!("{t} has no take on lane {lane} covering all of [{b}, {e})")));
+        }
     }
     Ok(json!({"tracks": tracks, "lane": lane, "begin": b, "end": e}))
 }

@@ -1151,8 +1151,30 @@ after merging `050/m0-train-26`, 2026-11-12): `record.midi_capture_commit` adds 
 
 **Q050-523** (the waveform lane, 2026-11-28): `sample.peaks`, `sample.read` and `sample.release` add three `not_mutating` rows (they read a clip's buffer or a file; the peak pyramid cache is derived memory and a handle file lives in the instance's private temporary directory) - `rows=956 true_inverse=470 snapshot=42 irreversible=25 not_mutating=419` in the block's reference configuration.
 
+**Q050-522** (plug-in editors parented to a front end's window, and in serve mode, 2026-11-28): `plugin.editor_get_state` adds one `not_mutating` row (it reads which editor windows are open and where); `plugin.editor_open` gains optional `parent` and `on_top` and keeps its row - `rows=954 true_inverse=470 snapshot=42 irreversible=25 not_mutating=417` in the block's reference configuration.
+
+**Rune engine gaps** (2026-11-29): `automation.mode_set` moves from `irreversible` to `true_inverse` - a mode change is now one undo step (an action step that sets the mode back), where it used to emit `project_changed` with no step (`docs/050-features/RUNE-ENGINE-GAPS.md` section 6) - `rows=957 true_inverse=471 snapshot=42 irreversible=24 not_mutating=420` in the block's reference configuration.
+
+**Rune engine gaps, second list** (2026-12-02): `project.notes_set`, `pattern.track_add` and `pattern.track_remove` add three `true_inverse` rows (an action step holding the previous notes; the created track's saved document; the removed track's captured XML) and `project.notes_get`, `note.audition_start`, `note.audition_stop` and `pattern.get_state` four `not_mutating` rows (two reads, and a sounding note, which is playback state) - `rows=964 true_inverse=474 snapshot=42 irreversible=24 not_mutating=424` in the block's reference configuration.
+
+**Rune engine gaps, third list** (2026-12-03): `track.param_set` adds one `true_inverse` row (the track model's own journal checkpoint) and `track.param_list` and `track.param_get` two `not_mutating` rows (reads) - `rows=967 true_inverse=475 snapshot=42 irreversible=24 not_mutating=426` in the block's reference configuration.
+
+**Rune engine gaps, song controllers** (2026-12-03): `songcontroller.add`, `remove`, `param_set`, `connect` and `disconnect` add five `true_inverse` rows (each an action step that finds the controller by its place in the song's list and the parameter by the arguments that named it) and `songcontroller.list` one `not_mutating` row - `rows=973 true_inverse=480 snapshot=42 irreversible=24 not_mutating=427` in the block's reference configuration.
+
+**Rune engine lane 3** (2026-12-21): `songcontroller.rename` and `songcontroller.move` add two `true_inverse` rows (each an action step that finds the controller by its place in the song's list) and `meter.scope`, `browser.favorites_list`, `favorites_add` and `favorites_remove` four `not_mutating` rows (a read, and the user's own favourites, which no project holds) - `rows=979 true_inverse=482 snapshot=42 irreversible=24 not_mutating=431` in the block's reference configuration.
+
+**Rune on m0-train-89** (2026-12-22): the two lines joined. `rack.layer_zone_set` and `export.stage_src_quality` are new here, and `range.consolidate` and `arrangement.nudge` are `true_inverse` as the product line classed them - `rows=996 true_inverse=487 snapshot=42 irreversible=24 not_mutating=443` in the block's reference configuration; a build with the wasm sandbox off, like this lane's, measures 987 rows = 486 + 39 + 24 + 438.
+
+**Rune engine lane 3, fourth batch** (2026-12-22): one `true_inverse` row, `note.glue`.
+
+**Rune engine lane 3, second batch** (2026-12-21): fourteen `not_mutating` rows and no other. `midi.learn_start`, `learn_cancel`, `learn_get_state`, `note.step_input_set` and `step_input_get` arm or read a mode (the mapping or the note it then makes is `controller.map`'s or `note.step_input`'s own step); `midi.test_inject` and `test_sent` are the test MIDI client; `interface.attach`, `detach`, `reply` and `get_state` say which process answers the interface commands; `app.tour_get`, `video.frame` and `window.layout_get` are reads - `rows=993 true_inverse=482 snapshot=42 irreversible=24 not_mutating=445` in the block's reference configuration.
+
+**gui-1129** (a layer zone's key and velocity ranges edited from its row, 2026-11-29): `rack.layer_zone_set` adds one `true_inverse` row (one Layers journal checkpoint per edit, taken before the zone is written back) - `rows=949 true_inverse=469 snapshot=42 irreversible=25 not_mutating=413` in the block's reference configuration; a build with the wasm sandbox off, like this lane's, measures 940 rows = 468 + 39 + 25 + 408.
+
+**gui-1211** (the export dialog's Resampling choice staged instead of applied, 2026-12-12): `export.stage_src_quality` adds one `true_inverse` row (one recorded undo step restoring the previous staged selection; it reconfigures nothing) - `rows=950 true_inverse=470 snapshot=42 irreversible=25 not_mutating=413` in the block's reference configuration; a build with the wasm sandbox off, like this lane's, measures 941 rows = 469 + 39 + 25 + 408.
+
 <!-- A16-HISTOGRAM-BEGIN
-     measured: rows=956 true_inverse=470 snapshot=42 irreversible=25 not_mutating=419
+     measured: rows=996 true_inverse=487 snapshot=42 irreversible=24 not_mutating=443
      configuration: telemetry.status wasm.load session.get_state stem.get_state app.update_check_get
      option telemetry.status rows=2 not_mutating=2
      option wasm.load rows=9 true_inverse=1 snapshot=3 not_mutating=5
@@ -2402,10 +2424,11 @@ window's, next to the MIDI half's `docs/MIDI-RETRO-CAPTURE.md`.
   thirds and names it from the table (`I-V-vi-IV` in C major is Major / Major / minor / Major),
   then lays it out as block, arpeggio up, arpeggio down or broken, into a clip. The draws —
   voicing, timing, velocity — are `NoteRandom::rollUnit` over the seed and each chord's own
-  identity, so **the same request with the same seed reproduces the take note for note and a
-  different seed gives a different one** (the repeatability pair, asserted in
-  `ChordProgressionTest` and again through the surface in `ControlChordCommandsTest`), while
-  `variation` 0 draws nothing and the seed decides nothing. `chord.track_write` turns the chord
+  identity, so **the same request with the same seed reproduces the take note for note**, and a
+  different seed usually gives a different take — uniqueness is NOT guaranteed, because the draws'
+  space is finite (a one-chord, one-tick take at a small `variation` has three outcomes) — while
+  `variation` 0 draws nothing and the seed decides nothing. The repeatability pair is asserted in
+  `ChordProgressionTest` and again through the surface in `ControlChordCommandsTest`. `chord.track_write` turns the chord
   track's own chords into notes under the same layout.
 - **Nine ids, all drivable, each with an A16 row.** `chord.get_state`, `chord.detect`,
   `chord.progression_list` (reads); `chord.set`, `chord.remove`, `chord.clear`,
@@ -2863,7 +2886,12 @@ back. Safe-start mode covers it, with a MARKER and one load-time predicate:
   interface shows, offers, accepts or clears it** — an unclean exit skips third-party plugin
   instances on the next launch, the offer of a normal start is printed on stderr and held on the
   control surface, and there is no dialog, banner, menu item or toolbar button for any of it.
-  `docs/KNOWN-LIMITATIONS.md` carries the same sentence.
+  `docs/KNOWN-LIMITATIONS.md` carries the same sentence. *(Updated 2026-11-29, cluster gui-1129: the
+  offer alone is now a NON-MODAL startup notice — `gui::showSafeStartNotice`,
+  `include/SafeStartPrompt.h`, on the main window before any project is loaded, its two buttons the
+  session switch, `safestart.get_state`'s `offer.shown` reporting that it was displayed, and an
+  agent instance offered it too because nothing waits for a click; the rest of the sentence still
+  holds. See `docs/KNOWN-LIMITATIONS.md` for the live entry.)*
 - **The proof is registered, in two binaries:** `SafeStartTest` (`tests/src/core/SafeStartTest.cpp`)
   raises a REAL signal in a forked child (and SIGKILL, which no handler can catch) and shows the next
   launch reading the crashed session's own record, with the negative control that a clean exit leaves

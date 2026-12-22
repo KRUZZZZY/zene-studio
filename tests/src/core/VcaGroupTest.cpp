@@ -73,6 +73,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "MixerStrip.h"
 #include "SampleFrame.h"
 #include "VcaGroup.h"
 
@@ -93,6 +94,18 @@ constexpr float kToleranceDb = 1.0e-3f;
 
 const std::vector<int> kMembers = {2, 4, 6};
 const std::vector<int> kAllChannels = {1, 2, 3, 4, 5, 6, 7, 8};
+
+//! A stable track id the edit-set load tests name in a project file.
+constexpr int kEditTrackId = 4821;
+
+//! One `<edittrack>` child as a damaged or hand-edited file can carry it:
+//! `hasAttribute` false writes <edittrack/>; every other row sets `track` to
+//! `value` verbatim, including the empty string.
+struct EditTrackChild
+{
+	bool hasAttribute;
+	const char* value;
+};
 
 bool isMember(int channel)
 {
@@ -332,6 +345,37 @@ VcaGroup* makeGroup(Mixer* mixer, const std::vector<int>& members,
 	return group;
 }
 
+//! The pre-solo mute pattern the solo-switching tests start from, indexed by
+//! channel (master unused): channel 1 (a non-member) and channel 6 (a member)
+//! muted, every other channel audible. A member is included so a snapshot
+//! taken mid-solo (when the member has been force-unmuted) is caught too.
+const bool kPreSoloMutes[kChannels] = {false, true, false, false, false, false, true, false, false};
+
+void applyPreSoloMutes(Mixer* mixer)
+{
+	for (int ch = 1; ch < kChannels; ++ch)
+	{
+		mixer->mixerChannel(ch)->m_muteModel.setValue(kPreSoloMutes[ch]);
+	}
+}
+
+//! Empty when every channel's mute equals the pre-solo pattern; else a list of
+//! the channels that differ, so a failure names the stolen mutes.
+QString preSoloMuteMismatch(Mixer* mixer)
+{
+	QString mismatch;
+	for (int ch = 1; ch < kChannels; ++ch)
+	{
+		if (mixer->mixerChannel(ch)->m_muteModel.value() != kPreSoloMutes[ch])
+		{
+			mismatch += QStringLiteral(" ch%1(muted=%2,want=%3)")
+				.arg(ch).arg(mixer->mixerChannel(ch)->m_muteModel.value() ? 1 : 0)
+				.arg(kPreSoloMutes[ch] ? 1 : 0);
+		}
+	}
+	return mismatch;
+}
+
 //! The pre-#622 project shape the D1 harness uses: <mixerchannel> with
 //! volume/muted/name attributes and <send> children, no <bus>, no
 //! <sidechain-send>, and of course no <vcagroup>.
@@ -363,6 +407,31 @@ bool parseMixer(const char* xml, QDomDocument& doc, QDomElement& out)
 	out = doc.documentElement();
 	return true;
 }
+
+//! Append one `<edittrack>` child to @a groupDom, its `track` attribute set to
+//! @a value - or absent when @a hasAttribute is false.
+void appendEditTrack(QDomDocument& doc, QDomElement& groupDom, bool hasAttribute,
+	const QString& value)
+{
+	QDomElement editDom = doc.createElement(QStringLiteral("edittrack"));
+	if (hasAttribute)
+	{
+		editDom.setAttribute(QStringLiteral("track"), value);
+	}
+	groupDom.appendChild(editDom);
+}
+
+//! The `<edittrack>` shapes a damaged file carries. Every one of them makes
+//! QString::toInt() answer 0 without the caller being able to tell, and 0 is a
+//! real stable track id (ProjectIds hands it out first), so an unchecked
+//! conversion silently names the project's first track.
+const EditTrackChild kMalformedEditTracks[] = {
+	{false, ""},           // <edittrack/> - no attribute at all
+	{true, ""},            // track=""
+	{true, "bad"},         // track="bad"
+	{true, "-5"},          // a negative id names no track
+	{true, "4294967296"}   // a number that does not fit an int
+};
 
 } // namespace
 
@@ -850,6 +919,109 @@ private slots:
 		evidence(QStringLiteral("solo_link_off_cleared members_restored=1"));
 	}
 
+	//! cluster new-p15-130: soloing a group saved every channel's pre-solo mute
+	//! in m_muteBeforeSolo; soloing a channel then cleared m_soloingGroup
+	//! WITHOUT restoring, so the channel solo's activateSolo() overwrote the
+	//! snapshot with the group-solo-muted state. Clearing the channel solo
+	//! then left the group-muted channels muted (and the force-unmuted member
+	//! unmuted) with no solo left to restore them.
+	void groupSoloThenChannelSoloRestoresPreSoloMutes()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, kMembers);
+		QVERIFY(group != nullptr);
+		mixerstrip::setAdditiveSolo(false);
+		mixer->toggledSolo(); // normalise the mixer's single-solo latch
+		applyPreSoloMutes(mixer);
+
+		group->soloModel()->setValue(true);
+		QVERIFY2(mixer->mixerChannel(3)->m_muteModel.value(),
+			"non-member 3 was not muted by the group solo");
+		QVERIFY2(!mixer->mixerChannel(2)->m_muteModel.value(),
+			"member 2 is not audible while the group is soloed");
+
+		mixer->mixerChannel(3)->m_soloModel.setValue(true);
+		QVERIFY2(!mixer->mixerChannel(3)->m_muteModel.value(),
+			"the soloed channel 3 is muted");
+		QVERIFY2(mixer->mixerChannel(2)->m_muteModel.value(),
+			"member 2 stayed audible under the channel solo");
+
+		mixer->mixerChannel(3)->m_soloModel.setValue(false);
+		const QString mismatch = preSoloMuteMismatch(mixer);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(QStringLiteral(
+			"group solo -> channel solo -> clear did not restore the pre-solo mutes:%1")
+			.arg(mismatch)));
+		evidence(QStringLiteral("group_then_channel_solo pre_solo_mutes_restored=1"));
+	}
+
+	//! The additive sibling of the same switch (Mixer::applyAdditiveSolo): the
+	//! channel solo takes over from the group solo the same way, so the group
+	//! solo's saved mutes must survive it too.
+	void groupSoloThenAdditiveChannelSoloRestoresPreSoloMutes()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, kMembers);
+		QVERIFY(group != nullptr);
+		mixerstrip::setAdditiveSolo(false);
+		mixer->toggledSolo(); // normalise the mixer's single-solo latch
+		applyPreSoloMutes(mixer);
+
+		group->soloModel()->setValue(true);
+		QVERIFY2(mixer->mixerChannel(3)->m_muteModel.value(),
+			"non-member 3 was not muted by the group solo");
+
+		mixerstrip::setAdditiveSolo(true);
+		mixer->mixerChannel(3)->m_soloModel.setValue(true);
+		QVERIFY2(!mixer->mixerChannel(3)->m_muteModel.value(),
+			"the soloed channel 3 is muted");
+		mixer->mixerChannel(3)->m_soloModel.setValue(false);
+		mixerstrip::setAdditiveSolo(false);
+
+		const QString mismatch = preSoloMuteMismatch(mixer);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(QStringLiteral(
+			"group solo -> additive channel solo -> clear did not restore the pre-solo mutes:%1")
+			.arg(mismatch)));
+		evidence(QStringLiteral("group_then_additive_solo pre_solo_mutes_restored=1"));
+	}
+
+	//! The reverse switch has the same shape: a channel solo saved the
+	//! pre-solo mutes, then a group solo's activateSolo() overwrote them with
+	//! the channel-solo-muted state, so clearing the group solo left every
+	//! channel the channel solo had muted still muted.
+	void channelSoloThenGroupSoloRestoresPreSoloMutes()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, kMembers);
+		QVERIFY(group != nullptr);
+		mixerstrip::setAdditiveSolo(false);
+		mixer->toggledSolo(); // normalise the mixer's single-solo latch
+		applyPreSoloMutes(mixer);
+
+		mixer->mixerChannel(3)->m_soloModel.setValue(true);
+		QVERIFY2(!mixer->mixerChannel(3)->m_muteModel.value(),
+			"the soloed channel 3 is muted");
+		QVERIFY2(mixer->mixerChannel(2)->m_muteModel.value(),
+			"channel 2 was not muted by the channel solo");
+
+		group->soloModel()->setValue(true);
+		QVERIFY2(!mixer->mixerChannel(2)->m_muteModel.value(),
+			"member 2 is not audible while the group is soloed");
+		QVERIFY2(mixer->mixerChannel(3)->m_muteModel.value(),
+			"non-member 3 is audible while the group is soloed");
+
+		group->soloModel()->setValue(false);
+		// Leave no solo flag behind for the next test's graph.
+		mixer->mixerChannel(3)->m_soloModel.setValue(false);
+		const QString mismatch = preSoloMuteMismatch(mixer);
+		QVERIFY2(mismatch.isEmpty(), qPrintable(QStringLiteral(
+			"channel solo -> group solo -> clear did not restore the pre-solo mutes:%1")
+			.arg(mismatch)));
+		evidence(QStringLiteral("channel_then_group_solo pre_solo_mutes_restored=1"));
+	}
+
 	// -- 4. persistence -------------------------------------------------------
 
 	//! The grouping, the fader value and both flags survive save/reload, and the
@@ -988,6 +1160,69 @@ private slots:
 		QCOMPARE(loaded->members().front(), static_cast<mix_ch_t>(7));
 		QCOMPARE(loaded->editTracks().size(), static_cast<std::size_t>(1));
 		QCOMPARE(loaded->editTracks().front(), 4821);
+	}
+
+	//! A present but non-numeric `parent` names no group. Group 0 IS a group
+	//! (VcaGroup.h:150), and QString::toInt() answers 0 for a value it cannot
+	//! convert, so the loader used to put the group inside group 0 and scale
+	//! its members by group 0's fader (Luna cluster new-p18-59). The file only
+	//! ever records a parent the model held, so the valid value must still load.
+	void invalidParentAttributeLoadsAsNoParent()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* outer = makeGroup(mixer, {2}, QStringLiteral("Outer"));
+		VcaGroup* inner = makeGroup(mixer, {7}, QStringLiteral("Inner"));
+		QVERIFY(outer != nullptr);
+		QVERIFY(inner != nullptr);
+		QCOMPARE(outer->id(), 0);
+		QCOMPARE(inner->id(), 1);
+		outer->vcaModel()->setValue(0.5f);
+		inner->setParentId(outer->id());
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		QDomElement innerDom = root.firstChildElement(QStringLiteral("vcagroup"))
+			.nextSiblingElement(QStringLiteral("vcagroup"));
+		QVERIFY(!innerDom.isNull());
+		QVERIFY2(innerDom.attribute(QStringLiteral("parent")) == QStringLiteral("0"),
+			qPrintable(QStringLiteral("the fixture saved parent=%1")
+				.arg(innerDom.attribute(QStringLiteral("parent")))));
+
+		// The value the application itself writes: the nesting loads, and
+		// outer's fader scales inner's member.
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QCOMPARE(mixer->vcaGroup(1)->parentId(), 0);
+		QVERIFY(bitEqual(mixer->mixerChannel(7)->vcaGain(), 0.5f));
+
+		// Present and not a number: no group is named, so no parent.
+		innerDom.setAttribute(QStringLiteral("parent"), QStringLiteral("bad"));
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QVERIFY2(mixer->vcaGroup(1)->parentId() == VcaGroup::NoParent,
+			qPrintable(QStringLiteral("parent=\"bad\" loaded as parent %1")
+				.arg(mixer->vcaGroup(1)->parentId())));
+		QVERIFY2(bitEqual(mixer->mixerChannel(7)->vcaGain(), 1.0f),
+			qPrintable(QStringLiteral("group 0's fader reached a group it does not hold: gain %1")
+				.arg(mixer->mixerChannel(7)->vcaGain())));
+		QVERIFY(bitEqual(mixer->mixerChannel(2)->vcaGain(), 0.5f));
+
+		// A number no int can hold is not a group id either, and an absent
+		// attribute is still "no parent".
+		innerDom.setAttribute(QStringLiteral("parent"), QStringLiteral("99999999999"));
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QCOMPARE(mixer->vcaGroup(1)->parentId(), VcaGroup::NoParent);
+		innerDom.removeAttribute(QStringLiteral("parent"));
+		mixer->loadSettings(root);
+		QVERIFY(mixer->vcaGroup(1) != nullptr);
+		QCOMPARE(mixer->vcaGroup(1)->parentId(), VcaGroup::NoParent);
+		QVERIFY(bitEqual(mixer->mixerChannel(7)->vcaGain(), 1.0f));
+		evidence(QStringLiteral("parent_load valid_0=0 bad=NoParent huge=NoParent"
+			" absent=NoParent gain_after_bad=1"));
 	}
 
 	//! A pre-#622 project has no <vcagroup>; it must load to no groups, publish
@@ -1193,6 +1428,83 @@ private slots:
 		QVERIFY(bitEqual(mixer->mixerChannel(5)->vcaGain(), c->gain()));
 		evidence(QStringLiteral("membership master_refused=1 duplicate_refused=1"
 			" second_group_refused=1 index_shift_after_delete=6->5"));
+	}
+
+	// -- 7. the edit set as a project file names it --------------------------
+	//!
+	//! The loader reads an `<edittrack>` element's `track` attribute with a
+	//! conversion that answers 0 on every failure, and 0 is a REAL stable track
+	//! id (ProjectIds::reset() starts the counter at 0), so a malformed element
+	//! put the project's first track into the group's edit set - silently, and
+	//! a later media edit on any member was then applied to that track too.
+	void malformedEditTrackIdDoesNotBecomeTrackZero()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, {2});
+		QVERIFY(group != nullptr);
+		QVERIFY(group->addEditTrack(kEditTrackId));
+		const int groupId = group->id();
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		QDomElement savedGroup = root.firstChildElement(QStringLiteral("vcagroup"));
+		QVERIFY(!savedGroup.isNull());
+		// The element the application wrote (track="4821") stays; the damaged
+		// shapes are added beside it.
+		for (const EditTrackChild& child : kMalformedEditTracks)
+		{
+			appendEditTrack(doc, savedGroup, child.hasAttribute,
+				QString::fromLatin1(child.value));
+		}
+
+		mixer->loadSettings(root);
+		VcaGroup* loaded = mixer->vcaGroup(groupId);
+		QVERIFY(loaded != nullptr);
+		QString editSet;
+		for (int track : loaded->editTracks()) { editSet += QStringLiteral("%1,").arg(track); }
+		evidence(QStringLiteral("edittrack_load children=5 loaded_edit_set=%1")
+			.arg(editSet));
+
+		QVERIFY2(!loaded->hasEditTrack(0),
+			"a malformed <edittrack> attribute became track id 0, a live track");
+		QCOMPARE(loaded->editTracks().size(), static_cast<std::size_t>(1));
+		QCOMPARE(loaded->editTracks().front(), kEditTrackId);
+	}
+
+	//! Track id 0 is a real id, so an element that names it must still load:
+	//! the guard belongs on the CONVERSION, not on the value.
+	void editTrackZeroStillLoadsWhenTheFileNamesIt()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, {2});
+		QVERIFY(group != nullptr);
+		QVERIFY(group->addEditTrack(0));
+		QVERIFY(group->addEditTrack(kEditTrackId));
+		const int groupId = group->id();
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		QDomElement savedGroup = root.firstChildElement(QStringLiteral("vcagroup"));
+		QVERIFY(!savedGroup.isNull());
+		const QDomElement firstEdit = savedGroup.firstChildElement(QStringLiteral("edittrack"));
+		QVERIFY(!firstEdit.isNull());
+		QVERIFY2(firstEdit.attribute(QStringLiteral("track")) == QStringLiteral("0"),
+			qPrintable(QStringLiteral("the application wrote track \"%1\", not 0")
+				.arg(firstEdit.attribute(QStringLiteral("track")))));
+
+		mixer->loadSettings(root);
+		VcaGroup* loaded = mixer->vcaGroup(groupId);
+		QVERIFY(loaded != nullptr);
+		QCOMPARE(loaded->editTracks().size(), static_cast<std::size_t>(2));
+		QCOMPARE(loaded->editTracks().front(), 0);
+		QCOMPARE(loaded->editTracks().back(), kEditTrackId);
+		evidence(QStringLiteral("edittrack_load explicit_track_zero=loaded"));
 	}
 };
 

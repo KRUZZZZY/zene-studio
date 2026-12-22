@@ -9,9 +9,12 @@
  *      major is Major / Major / minor / Major, and that is asserted by name;
  *   2. the generator is SEEDED and REPEATABLE, so the repeatability pair
  *      holds: the same request with the same seed produces an IDENTICAL note
- *      list, and the same request with a different seed produces a DIFFERENT
- *      one - while `variation` 0 draws nothing at all and the seed decides
- *      nothing (stated, and asserted, so the seed's reach is visible).
+ *      list, and a different seed usually produces a DIFFERENT one - "usually"
+ *      because the draws' space is finite and seeds therefore collide
+ *      (degenerateDrawsCollideButStillRepeat measures a collision) - while
+ *      `variation` 0 draws nothing at all and the seed decides nothing.
+ *      seedUniquenessIsNotPromised reads the promise back out of the header,
+ *      the command description and the two documents that state it.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -34,13 +37,19 @@
 
 #include <QtTest>
 
+#include <QFile>
 #include <QString>
 #include <QStringList>
 #include <QVector>
 
+#include <algorithm>
 #include <limits>
 
 #include "ChordProgression.h"
+
+#ifndef ZENE_SOURCE_DIR
+#error "ZENE_SOURCE_DIR must name the source root: the seed contract lives in the tree's own text"
+#endif
 
 using namespace lmms;
 using namespace ChordProgression;
@@ -79,6 +88,68 @@ QString keysOf(const std::vector<NoteSpec>& notes)
 	}
 	return parts.join(QStringLiteral(" "));
 }
+
+/*! One place the seed's promise is stated as the CURRENT account, with the two
+ *  sentences the seed-contract regression reads there: @a forbidden is the
+ *  uniqueness promise that has to be gone (the draws' space is finite, so 32-bit
+ *  seeds cannot inhabit it injectively), @a required the honest statement that
+ *  took its place. */
+struct SeedPromise
+{
+	const char* file;
+	const char* forbidden;
+	const char* required;
+};
+
+//! @a line with its comment marker taken off - `//`, `/*`, a leading `*` - so
+//! prose a source wraps inside a comment still reads as one run of words.
+QString uncommented(QString line)
+{
+	line = line.trimmed();
+	while (line.startsWith(QLatin1String("//")) || line.startsWith(QLatin1String("/*")))
+	{
+		line = line.mid(2).trimmed();
+	}
+	while (line.startsWith(QLatin1Char('*')) && !line.startsWith(QLatin1String("*/")))
+	{
+		line = line.mid(1).trimmed();
+	}
+	return line;
+}
+
+/*! The file's text as one run of prose, so a sentence is found whether the file
+ *  wraps it or not: a `//!` comment, a markdown bullet and a C++ string literal
+ *  all wrap their sentences differently. */
+QString proseOf(const QString& text)
+{
+	QStringList lines;
+	for (const QString& line : text.split(QLatin1Char('\n'))) { lines << uncommented(line); }
+	return lines.join(QLatin1Char(' ')).simplified();
+}
+
+//! The repository file @a relative as prose, or an empty string when it cannot
+//! be read.
+QString sourceProse(const char* relative)
+{
+	QFile file(QStringLiteral(ZENE_SOURCE_DIR) + QLatin1Char('/') + QLatin1String(relative));
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) { return QString(); }
+	return proseOf(QString::fromUtf8(file.readAll()));
+}
+
+const SeedPromise kSeedPromises[] = {
+	{ "include/ChordProgression.h", "gives a different take, because",
+		"uniqueness is NOT guaranteed" },
+	{ "src/core/ControlCommandsChordWrite.cpp", "a different seed gives a different one",
+		"uniqueness is NOT guaranteed" },
+	{ "docs/CHORD-TRACK.md", "with a different seed is a different take",
+		"uniqueness is NOT guaranteed" },
+	{ "docs/RELEASE-NOTES-v0.3.0-alpha.md", "different seed gives a different one",
+		"uniqueness is NOT guaranteed" },
+	// The generated capability page carries the command's own description, so it
+	// repeats the promise until the description stops making it.
+	{ "docs/CAPABILITIES-0.3.0.md", "a different seed gives a different one",
+		"uniqueness is NOT guaranteed" },
+};
 
 } // namespace
 
@@ -330,9 +401,11 @@ private slots:
 		QVERIFY(!keysOf(first).isEmpty());
 	}
 
-	/*! CLAIM 2, second half: A DIFFERENT SEED IS A DIFFERENT TAKE, because every
-	 *  drawn choice has more than one outcome (a voicing, a position and a
-	 *  velocity per chord). */
+	/*! CLAIM 2, second half: THESE TWO SEEDS produce different takes, because
+	 *  every drawn choice has more than one outcome at `variation` 0.5 (a
+	 *  voicing, a position and a velocity per chord). Not a promise about every
+	 *  pair: the draws' space is finite and `degenerateDrawsCollideButStillRepeat`
+	 *  measures a pair that shares a take. */
 	void aDifferentSeedIsADifferentTake()
 	{
 		Request request;
@@ -386,6 +459,76 @@ private slots:
 		}
 	}
 
+	/*! The seed's promise has a FINITE side, which is why uniqueness cannot be
+	 *  promised: one block chord on a one-tick step at `variation` 0.01 rounds
+	 *  both jitters to zero and leaves the voicing - three outcomes - so a
+	 *  collision among eight seeds is certain, while the same seed still
+	 *  reproduces its own take. */
+	void degenerateDrawsCollideButStillRepeat()
+	{
+		Request request;
+		request.progression = QStringLiteral("I-V-vi-IV");
+		request.scale = QStringLiteral("Major");
+		request.root = 0;
+		request.steps = 1;
+		request.stepTicks = 1;
+		request.pattern = Pattern::Block;
+		request.variation = 0.01f;
+
+		QStringList takes;
+		for (quint32 seed = 0; seed < 8; ++seed)
+		{
+			request.seed = seed;
+			std::vector<NoteSpec> notes;
+			QString error;
+			QVERIFY2(generateNotes(request, &notes, &error), qPrintable(error));
+			QVERIFY2(!notes.empty(), "a one-tick block chord produced no notes");
+			takes << keysOf(notes);
+		}
+
+		// The same seed twice is the same take: reproducibility still holds.
+		std::vector<NoteSpec> again;
+		QString error;
+		request.seed = 0;
+		QVERIFY2(generateNotes(request, &again, &error), qPrintable(error));
+		QCOMPARE(keysOf(again), takes.at(0));
+
+		// Eight seeds do NOT make eight takes: the space they draw from is
+		// smaller. Both halves are asserted, so this is not "all are equal".
+		QStringList distinct;
+		for (const QString& take : takes)
+		{
+			if (!distinct.contains(take)) { distinct << take; }
+		}
+		QVERIFY2(distinct.size() < takes.size(),
+			qPrintable(QStringLiteral("no two of %1 seeds produced the same take")
+				.arg(static_cast<int>(takes.size()))));
+		QVERIFY2(distinct.size() > 1, "every seed produced the same take");
+	}
+
+	/*! BUG 4 (cluster new-p16-315): the header promised that a different seed
+	 *  gives a different take, which the finite draws above cannot keep. Every
+	 *  place that states the seed's contract as the current account must say what
+	 *  IS guaranteed (reproducibility) instead of promising uniqueness, so the
+	 *  promise is read back from the tree the way the docs gates read their pages
+	 *  (automation-docs-agree.py reads rather than renders them). */
+	void seedUniquenessIsNotPromised()
+	{
+		for (const SeedPromise& promise : kSeedPromises)
+		{
+			const QString prose = sourceProse(promise.file);
+			QVERIFY2(!prose.isEmpty(), promise.file);
+			QVERIFY2(!prose.contains(QLatin1String(promise.forbidden)),
+				qPrintable(QStringLiteral("%1 still promises uniqueness: '%2'")
+					.arg(QString::fromLatin1(promise.file),
+						QString::fromLatin1(promise.forbidden))));
+			QVERIFY2(prose.contains(QLatin1String(promise.required)),
+				qPrintable(QStringLiteral("%1 does not state that uniqueness is not "
+					"guaranteed ('%2')").arg(QString::fromLatin1(promise.file),
+					QString::fromLatin1(promise.required))));
+		}
+	}
+
 	//! The patterns lay the same chord out differently, and every note stays
 	//! inside its own step: block is simultaneous, the arpeggios walk the tones.
 	void thePatternsLayAChordOut()
@@ -432,6 +575,90 @@ private slots:
 		QCOMPARE(notes[0].length, 96);
 		QCOMPARE(notes[1].pos, 32);
 		QCOMPARE(notes[2].pos, 64);
+	}
+
+	/*! The broken pattern holds the chord's ROOT for the whole step, and an
+	 *  inversion is what makes that different from "the LOWEST tone": the
+	 *  seeded voicing lifts the root an octave and keeps the result ascending,
+	 *  so a layout that holds the first tone of what it was handed holds the
+	 *  third or the fifth instead. The held note is found by its LENGTH (it is
+	 *  the whole step, the other two are one slot each) and asserted by PITCH
+	 *  CLASS, and the seeds below really do draw inversions - otherwise a held
+	 *  keys[0] would be no bug at all. */
+	void aSeededInversionHoldsTheChordRoot()
+	{
+		Request request;
+		request.progression = QStringLiteral("I-V-vi-IV");
+		request.scale = QStringLiteral("Major");
+		request.root = 0;
+		request.steps = 1;
+		request.stepTicks = 96;
+		request.pattern = Pattern::Broken;
+		request.variation = 1.0f;
+
+		std::vector<ChordStep> chords;
+		QString error;
+		QVERIFY2(chordsFor(request, &chords, &error), qPrintable(error));
+		QCOMPARE(static_cast<int>(chords.size()), 1);
+		const int rootKey = chords.front().rootKey;
+		const int rootClass = chords.front().root;
+		QCOMPARE(rootKey % 12, rootClass);
+
+		int inverted = 0;
+		for (uint32_t seed = 0; seed < 64; ++seed)
+		{
+			request.seed = seed;
+			std::vector<NoteSpec> notes;
+			QVERIFY2(generateNotes(request, &notes, &error), qPrintable(error));
+			QCOMPARE(static_cast<int>(notes.size()), 3);
+
+			// Which voicing this seed drew: the chord's tones are one per note,
+			// so the LOWEST key is the root's key only in root position. A held
+			// keys[0] cannot change this fact - it changes a LENGTH, not a key.
+			int lowest = notes.front().key;
+			for (const NoteSpec& note : notes) { lowest = std::min(lowest, note.key); }
+			if (lowest != rootKey) { ++inverted; }
+
+			const NoteSpec* held = &notes.front();
+			for (const NoteSpec& note : notes)
+			{
+				if (note.length > held->length) { held = &note; }
+			}
+			QVERIFY2(held->key % 12 == rootClass,
+				qPrintable(QStringLiteral("seed %1 holds key %2 (pitch class %3) for the whole "
+					"step, and the chord's root is %4 (pitch class %5): %6")
+					.arg(seed).arg(held->key).arg(held->key % 12)
+					.arg(rootKey).arg(rootClass).arg(keysOf(notes))));
+		}
+		QVERIFY2(inverted > 0, "no seed drew an inversion, so a held keys[0] was never the bug");
+	}
+
+	/*! The same claim at the TOP of the keyboard, where the inversion has nowhere
+	 *  to go: C9's root is key 120 and an inversion would move it to 132, past
+	 *  the last MIDI key, so the voicing drops it. The broken pattern must still
+	 *  hold a real root - the root's own key - and keep the tones the voicing has
+	 *  left, one slot each: two notes instead of three would mean a non-root
+	 *  tone was held instead. */
+	void anInversionAtTheTopOfTheKeyboardStillHoldsTheRoot()
+	{
+		Request request;
+		request.octave = 9;
+		request.steps = 1;
+		request.stepTicks = 96;
+		request.pattern = Pattern::Broken;
+		request.variation = 1.0f;
+		request.seed = 0;
+		std::vector<ChordStep> chords;
+		std::vector<NoteSpec> notes;
+		QString error;
+		QVERIFY2(chordsFor(request, &chords, &error), qPrintable(error));
+		QCOMPARE(chords.front().rootKey, 120);
+		QVERIFY2(generateNotes(request, &notes, &error), qPrintable(error));
+		QCOMPARE(static_cast<int>(notes.size()), 3);
+		QCOMPARE(notes.front().key, 120);
+		QVERIFY(notes.front().length > notes.back().length);
+		QCOMPARE(notes[1].key, 124);
+		QCOMPARE(notes[2].key, 127);
 	}
 
 	//! layOutChord is the ONE definition both generators use, so it is asserted

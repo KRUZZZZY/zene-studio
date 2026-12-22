@@ -131,10 +131,12 @@ void ProcessWatcher::run()
 
 	exec();
 	process.moveToThread(m_plugin->thread());
-	while (!m_quit && m_plugin->messagesLeft())
-	{
-		msleep(200);
-	}
+	// The client is gone, and the messages it sent before it went are not this thread's to drain: the exit
+	// was handled as it arrived (processFinished(), connected to finished() directly) and failed the
+	// instance. Waiting while messagesLeft() reported a readable connection drained nothing and could not
+	// end - a socket whose peer has closed stays readable for ever, poll() reports POLLIN at EOF - so the
+	// thread never finished and the next init() blocked in m_watcher.wait() before its accept()
+	// (cluster new-p14-253).
 	if (!m_quit)
 	{
 		fprintf(stderr, "remote plugin died! invalidating now.\n");
@@ -186,7 +188,7 @@ RemotePlugin::RemotePlugin(RemotePluginAudioPortsController& audioPorts) :
 	}
 #endif
 
-	m_audioPorts->connectBuffers(this);
+	audioPorts.connectBuffers(this);
 
 	connect( &m_process, SIGNAL(finished(int,QProcess::ExitStatus)),
 		this, SLOT(processFinished(int,QProcess::ExitStatus)),
@@ -207,6 +209,32 @@ RemotePlugin::RemotePlugin(RemotePluginAudioPortsController& audioPorts) :
 
 
 
+RemotePluginAudioPortsController::~RemotePluginAudioPortsController()
+{
+	// The plug-in outlived the effect that owns these ports (a holder such
+	// as the VST2 control dialog's QSharedPointer kept it alive): sever it
+	// now, while both objects are still alive, so its destructor and any
+	// later operation find no controller instead of a dangling one. When
+	// the plug-in dies first it has already cleared m_buffers through
+	// disconnectBuffers(), and there is nothing to sever.
+	if (m_buffers != nullptr)
+	{
+		auto* const buffers = m_buffers;
+		m_buffers = nullptr;
+		buffers->detachAudioPortsController();
+	}
+}
+
+
+
+void RemotePlugin::detachAudioPortsController()
+{
+	m_audioPorts.store(nullptr, std::memory_order_release);
+	m_failed = true;
+}
+
+
+
 RemotePlugin::~RemotePlugin()
 {
 	m_deferredTimer.stop();
@@ -214,8 +242,13 @@ RemotePlugin::~RemotePlugin()
 	reportDeferredClientRequests();
 
 	// Detach from the audio ports controller before the shared buffer is
-	// destroyed, so the controller never holds a freed buffer view.
-	m_audioPorts->disconnectBuffers();
+	// destroyed, so the controller never holds a freed buffer view. The
+	// controller may already be gone (it severed this plug-in when it was
+	// destroyed - cluster new-p15-239); then there is nothing to detach from.
+	if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+	{
+		controller->disconnectBuffers();
+	}
 
 	m_watcher.stop();
 	m_watcher.wait();
@@ -354,17 +387,26 @@ bool RemotePlugin::init(const QString &pluginExecutable,
 			break;
 
 		default:
-			m_socket = accept( m_server, nullptr, nullptr );
-			if ( m_socket == -1 )
 			{
-				qWarning( "Unexpected socket error." );
-			}
-			else
-			{
-				connected = true;
+				// The connection that replaces the previous client's has to start clean: a lost connection
+				// left this transport invalid, and an invalid transport discards every send, so the
+				// replacement client would never be spoken to - not even told the sync key - while init()
+				// reported the instance healthy (cluster new-p14-253). The old socket is closed once the new
+				// one exists, so the accept() cannot hand the replacement the number of the old connection.
+				const int previousSocket = m_socket;
+				m_socket = accept( m_server, nullptr, nullptr );
+				if ( m_socket == -1 )
+				{
+					qWarning( "Unexpected socket error." );
+				}
+				else
+				{
+					replaceConnection( previousSocket );
+					connected = true;
+				}
 			}
 	}
-#endif
+#endif // SYNC_WITH_SHM_FIFO
 
 	// Feature row 80 (out-of-process hosting, board card #670): the client is
 		// connected, so its pid is the QProcess's own from here on - record the
@@ -427,8 +469,16 @@ void RemotePlugin::waitForInitDone(bool busyWaiting)
 		// The remote side exists now, so its buffers do too: activate the audio
 		// ports, which allocates the shared audio block for this plugin's
 		// channel counts (RemotePluginAudioPorts::activate() -> updateBuffers()
-		// -> updateAudioBuffer()).
-		m_audioPorts->activate(Engine::audioEngine()->framesPerPeriod());
+		// -> updateAudioBuffer()). A severed plug-in (its controller died
+		// first, new-p15-239) has no ports left to activate and is failed.
+		if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+		{
+			controller->activate(Engine::audioEngine()->framesPerPeriod());
+		}
+		else
+		{
+			m_failed = true;
+		}
 	}
 }
 
@@ -729,8 +779,11 @@ void RemotePlugin::applyDeferredClientRequests()
 		m_countChangePending = false;
 		if (!m_failed)
 		{
-			m_audioPorts->audioPortsModel().setChannelCounts(
-				static_cast<ch_cnt_t>(m_pendingInCount), static_cast<ch_cnt_t>(m_pendingOutCount));
+			if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+			{
+				controller->audioPortsModel().setChannelCounts(
+					static_cast<ch_cnt_t>(m_pendingInCount), static_cast<ch_cnt_t>(m_pendingOutCount));
+			}
 		}
 	}
 	unlock();
@@ -934,6 +987,13 @@ void RemotePlugin::pumpBeforeBuffer()
 	// A client's handshake messages are read here, on the main thread, while no shared block exists: the audio thread
 	// reads nothing then, and without this nothing would complete the handshake until a main-thread wait ran.
 	lock();
+	// A main-thread wait is running (this tick came from the event loop it spins): it reads every message itself
+	// and may be waiting on exactly the one this pump would take.
+	if (m_explicitWaitDepth > 0)
+	{
+		unlock();
+		return;
+	}
 	const auto now = std::chrono::steady_clock::now();
 	// A client that floods messages is read a bounded number per tick, so the main thread never stays in here.
 	constexpr int MaxMessagesPerTick = 64;
@@ -946,7 +1006,10 @@ void RemotePlugin::pumpBeforeBuffer()
 		processMessage(m);
 		if (m.id == IdInitDone && !m_failed)
 		{
-			m_audioPorts->activate(Engine::audioEngine()->framesPerPeriod());
+			if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+			{
+				controller->activate(Engine::audioEngine()->framesPerPeriod());
+			}
 		}
 		if (m_audioBuffer) { break; }
 	}
@@ -1055,6 +1118,21 @@ void RemotePlugin::processFinished( int exitCode,
 		tracker.noteExited(client, exitCode, exitStatus == QProcess::CrashExit,
 			QString::fromLatin1(metaObject()->className()));
 	}
+
+	// The client is gone and this host did not ask it to go: the instance cannot
+	// render another period, so it is failed from here on. process() returns from
+	// its "m_failed or not running" check before it records anything, so without
+	// this a client that died between periods left failed() false for good - the
+	// host called the dead instance healthy, and init() on a reused object did
+	// not clear the dead connection's state, because its reset block is keyed on
+	// m_failed. A deliberate shutdown is not a failure: the same distinction the
+	// exit record above draws.
+	if (!m_hostShutdownRequested)
+	{
+		m_failed = true;
+		qCritical() << "RemotePlugin: the connection to the remote plugin client was lost; the plugin is silenced";
+	}
+
 #ifndef SYNC_WITH_SHM_FIFO
 	invalidate();
 #endif
@@ -1074,6 +1152,14 @@ void RemotePlugin::processErrored( QProcess::ProcessError err )
 bool RemotePlugin::reportRefusedChannelCounts()
 {
 	if (!m_refusalPending.exchange(false)) { return false; }
+	if (m_refusedCountsMalformed.load())
+	{
+		// There is no count to print: the argument was not an integer, so quoting the
+		// numbers would report a request the client never made.
+		qWarning() << "RemotePlugin: remote client sent a channel-count message with an argument that is"
+			<< "not a complete integer - refusing the request and marking the plugin as failed";
+		return true;
+	}
 	qWarning() << "RemotePlugin: remote client reported an out-of-range channel count"
 		<< m_refusedInCount.load() << "in /" << m_refusedOutCount.load()
 		<< "out - refusing the request and marking the plugin as failed";
@@ -1180,16 +1266,25 @@ bool RemotePlugin::processMessage( const message & _m )
 			// negative count wrapped it (-1 -> 65535) and no upper bound stopped
 			// an oversized one, and the shared block is sized from these counts.
 			// Refuse anything outside the range a buffer can hold instead.
-			const auto inCount = _m.getInt(0);
-			const auto outCount = _m.getInt(1);
+			//
+			// Reading a count is part of the protocol too: atoi() read "x" as 0,
+			// "3x" as 3 and had undefined behaviour outside int's range, so a
+			// malformed report reached the ports model as a count the client never
+			// sent ("x"/2 was applied as 0 input planes, which is a legal report;
+			// "x"/x was only stopped by the model's own refusal of 0/0) and nothing
+			// marked it malformed.
+			int inCount = 0;
+			int outCount = 0;
+			const auto countsAreIntegers = _m.intArgument(0, inCount) && _m.intArgument(1, outCount);
 			const auto outOfRange = [](int count)
 			{ return count < 0 || count > MaxChannelsPerAudioBuffer; };
-			if (outOfRange(inCount) || outOfRange(outCount))
+			if (!countsAreIntegers || outOfRange(inCount) || outOfRange(outCount))
 			{
 				// Realtime rule: no log here, since this can run on the audio thread (process() pumps
 				// messages while it waits for the client). The refusal is recorded and reported later.
 				m_refusedInCount.store(inCount);
 				m_refusedOutCount.store(outCount);
+				m_refusedCountsMalformed.store(!countsAreIntegers);
 				m_refusalPending.store(true);
 				m_deferredWork.store(true);
 				// The refusal is a coordinated protocol outcome, not only a diagnostic. The client stores
@@ -1213,8 +1308,19 @@ bool RemotePlugin::processMessage( const message & _m )
 				m_deferredWork = true;
 				break;
 			}
-			m_audioPorts->audioPortsModel().setChannelCounts(
-				static_cast<ch_cnt_t>(inCount), static_cast<ch_cnt_t>(outCount));
+			// A plug-in severed from its controller (the controller died while
+			// a holder kept the plug-in alive, new-p15-239) has no ports left
+			// to resize: refuse like every other unusable report instead of
+			// dereferencing the dead controller.
+			if (auto* controller = m_audioPorts.load(std::memory_order_acquire))
+			{
+				controller->audioPortsModel().setChannelCounts(
+					static_cast<ch_cnt_t>(inCount), static_cast<ch_cnt_t>(outCount));
+			}
+			else
+			{
+				m_failed = true;
+			}
 			break;
 		}
 

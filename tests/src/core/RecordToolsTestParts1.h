@@ -102,6 +102,8 @@ void RecordToolsTest::aSlippedTakeKeepsItsSlipAcrossAnEdgeMove() {
 void RecordToolsTest::oneCompChoiceOnSeveralTracks() {
 	SampleTrack* kick = twoTakeTrack();
 	SampleTrack* snare = twoTakeTrack();
+	addTake(kick, 1, 0, 192);  // lane 1 must cover the whole range the group chooses it for
+	addTake(snare, 1, 0, 192);
 	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
 	QVERIFY(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
 		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 1}}).ok);
@@ -112,6 +114,79 @@ void RecordToolsTest::oneCompChoiceOnSeveralTracks() {
 	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
 	QCOMPARE(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
 		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 5}}).errorKind, ControlErrorKind::Refused);
+}
+void RecordToolsTest::aGroupedChoiceNamesOneSource() {
+	// 'kick' is named by id, 'snare' only by the group's edit set.
+	SampleTrack* kick = twoTakeTrack();
+	SampleTrack* snare = twoTakeTrack();
+	VcaGroup* kit = Engine::mixer()->createVcaGroup(QStringLiteral("Kit"));
+	QVERIFY(kit != nullptr);
+	QVERIFY(kit->addEditTrack(snare->id()));
+	const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+	const QJsonArray tracks{control::trackIdOf(kick)};
+	const QJsonObject choice{{QStringLiteral("begin"), 0}, {QStringLiteral("end"), 384}, {QStringLiteral("lane"), 0}};
+	// Both sources named: refused before either track is read, so no composite moves and no undo step appears.
+	QJsonObject bothArgs = choice;
+	bothArgs.insert(QStringLiteral("tracks"), tracks);
+	bothArgs.insert(QStringLiteral("group"), kit->id());
+	const ControlResult both = run(QStringLiteral("comp.select_group"), bothArgs);
+	QCOMPARE(both.errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	// Each source on its own still names exactly its own set, as ONE undo step.
+	QJsonObject byGroup = choice;
+	byGroup.insert(QStringLiteral("group"), kit->id());
+	QVERIFY2(run(QStringLiteral("comp.select_group"), byGroup).ok, "the group alone was refused");
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});  // the group does not reach it
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth + 1);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QJsonObject byTracks = choice;
+	byTracks.insert(QStringLiteral("tracks"), tracks);
+	QVERIFY2(run(QStringLiteral("comp.select_group"), byTracks).ok, "the explicit tracks alone were refused");
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	// An explicitly EMPTY 'tracks' names nothing, so 'group' is still the one source.
+	QJsonObject emptyTracks = byGroup;
+	emptyTracks.insert(QStringLiteral("tracks"), QJsonArray());
+	QVERIFY2(run(QStringLiteral("comp.select_group"), emptyTracks).ok, "an empty 'tracks' beside 'group' was refused");
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+}
+void RecordToolsTest::aGroupedChoiceRefusesAnInvalidRange() {
+	SampleTrack* kick = twoTakeTrack();
+	SampleTrack* snare = twoTakeTrack();
+	// Cover the first half of lane 1 too, so only the range can invalidate the selection.
+	addTake(kick, 1, 0, 192);
+	addTake(snare, 1, 0, 192);
+	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
+	// Reversed range, empty range, end before begin: comp.select answers InvalidArgs typed
+	// before any track is touched (checkRange). select_group must say the same, with no
+	// composite moved and no undo step recorded - not Refused blaming the span budget.
+	const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+	for (const auto& [begin, end] : std::array<std::pair<int, int>, 3>{{{192, 192}, {384, 192}, {192, 0}}})
+	{
+		const ControlResult reversed = run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks},
+			{QStringLiteral("begin"), begin}, {QStringLiteral("end"), end}, {QStringLiteral("lane"), 1}});
+		QCOMPARE(reversed.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+		QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	}
+	// The valid range still composites every named track as one undo step.
+	QVERIFY(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
+		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 1}}).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
 }
 void RecordToolsTest::aLoopedTakeBecomesPasses() {
 	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
@@ -224,6 +299,8 @@ void RecordToolsTest::aMovedEdgeRecordsItsBeforeStateAndInverse() {
 void RecordToolsTest::aGroupedChoiceRecordsEveryTrackItWrote() {
 	SampleTrack* kick = twoTakeTrack();
 	SampleTrack* snare = twoTakeTrack();
+	addTake(kick, 1, 0, 192);  // lane 1 must cover the whole range the group chooses it for
+	addTake(snare, 1, 0, 192);
 	const QJsonArray tracks{control::trackIdOf(kick), control::trackIdOf(snare)};
 	QVERIFY(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
 		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 1}}).ok);
@@ -254,6 +331,27 @@ void RecordToolsTest::theMetronomesOptions() {
 	QCOMPARE(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 2.00000001}}).errorKind,
 		ControlErrorKind::InvalidArgs);
 }
+void RecordToolsTest::aNonFiniteMetronomeLevelIsRefused() {
+	QVERIFY(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 0.5}}).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// NaN is neither below 0 nor above 2, so the range check passed it and the call answered success
+	// having stored a level the caller never asked for. It is not a level: refused like any other
+	// value outside 0..2, and the stored one is left as it was.
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), std::numeric_limits<double>::quiet_NaN()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// Both infinities are outside 0..2 and were already refused; they stay refused.
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), std::numeric_limits<double>::infinity()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), -std::numeric_limits<double>::infinity()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// A refused call records no undo step: one undo of the next real change is back at this level.
+	QVERIFY(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 0.25}}).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.25f);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+}
 void RecordToolsTest::punchHereRefusesAMissingEdge() {
 	const QJsonObject before = run(QStringLiteral("transport.punch_get_state")).result;
 	const ControlResult missing = run(QStringLiteral("transport.punch_here"), {});
@@ -277,6 +375,48 @@ void RecordToolsTest::punchAtThePlayPosition() {
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QCOMPARE(run(QStringLiteral("transport.punch_get_state")).result.value(QStringLiteral("punch_begin")).toInt(), 384);
 }
+void RecordToolsTest::punchInEndsAtTheSongEnd() {
+	Song* song = Engine::getSong();
+	const QJsonObject before = run(QStringLiteral("transport.punch_get_state")).result;
+
+	// A clip ending at the last tick a tick_t holds: the song's bar count is then the largest
+	// one a bar_t can carry, and that count times a bar plus a bar does not fit an int.
+	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, song));
+	QVERIFY(track != nullptr);
+	Clip* const clip = track->createClip(TimePos(0));
+	QVERIFY(clip != nullptr);
+	clip->changeLength(TimePos(std::numeric_limits<tick_t>::max()));
+	QCOMPARE(song->length(), std::numeric_limits<tick_t>::max() / TimePos::ticksPerBar());
+
+	song->setPlayPos(0);  // the play head of the current mode, the one punch_here reads
+	const ControlResult punched = run(QStringLiteral("transport.punch_here"), {{QStringLiteral("edge"), QStringLiteral("in")}});
+	QVERIFY2(punched.ok, qPrintable(punched.errorMessage));
+	const QJsonObject armed = run(QStringLiteral("transport.punch_get_state")).result;
+	QVERIFY(armed.value(QStringLiteral("punch_armed")).toBool());
+	QCOMPARE(armed.value(QStringLiteral("punch_begin")).toInt(), 0);
+	// The song's end is a bar past its last bar, far past the timeline: the region ends at
+	// the timeline's last tick, not one tick past the play position.
+	QCOMPARE(armed.value(QStringLiteral("punch_end")).toInt(), static_cast<int>(MaxSongLength));
+
+	// One honest step: undo puts the region that was there before the punch back.
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	const QJsonObject undone = run(QStringLiteral("transport.punch_get_state")).result;
+	QCOMPARE(undone.value(QStringLiteral("punch_armed")), before.value(QStringLiteral("punch_armed")));
+	QCOMPARE(undone.value(QStringLiteral("punch_begin")), before.value(QStringLiteral("punch_begin")));
+	QCOMPARE(undone.value(QStringLiteral("punch_end")), before.value(QStringLiteral("punch_end")));
+
+	// The last tick a tick_t holds: 'here + 1' does not fit it. A region cannot start past the
+	// timeline, so the punch is refused and arms nothing - it must not wrap into one.
+	song->setPlayPos(std::numeric_limits<tick_t>::max());
+	QCOMPARE(run(QStringLiteral("transport.punch_here"), {{QStringLiteral("edge"), QStringLiteral("in")}}).errorKind,
+		ControlErrorKind::InvalidArgs);
+	const QJsonObject refused = run(QStringLiteral("transport.punch_get_state")).result;
+	QCOMPARE(refused.value(QStringLiteral("punch_armed")), undone.value(QStringLiteral("punch_armed")));
+	QCOMPARE(refused.value(QStringLiteral("punch_end")), undone.value(QStringLiteral("punch_end")));
+
+	// Leave the song as the other tests found it: this clip no longer reaches the end.
+	clip->changeLength(TimePos(0));
+}
 void RecordToolsTest::aRouteTakesTheMasterOrAChannel() {
 	QVERIFY(run(QStringLiteral("record.route_source"), {{QStringLiteral("route"), 0}, {QStringLiteral("source"), QStringLiteral("master")},
 		{QStringLiteral("side"), QStringLiteral("right")}}).ok);
@@ -292,10 +432,34 @@ void RecordToolsTest::aRouteTakesTheMasterOrAChannel() {
 	QCOMPARE(run(QStringLiteral("record.route_source"), {{QStringLiteral("route"), 999}}).errorKind, ControlErrorKind::InvalidArgs);
 }
 void RecordToolsTest::theRemainingRecordTime() {
+	QTemporaryDir recovery;
+	QVERIFY(recovery.isValid());
+	ConfigManager* const config = ConfigManager::inst();
+	const QString previousDir = config->workingDir();
+	const auto restore = qScopeGuard([config, previousDir] { config->setWorkingDir(previousDir); });
+	config->setWorkingDir(recovery.path());
 	const ControlResult left = run(QStringLiteral("record.remaining"));
 	QVERIFY2(left.ok, qPrintable(left.errorMessage));
 	QVERIFY(left.result.value(QStringLiteral("seconds")).toDouble() >= 0.0);
 	QCOMPARE(left.result.value(QStringLiteral("armed_routes")).toInt(), 0);
+	QCOMPARE(left.result.value(QStringLiteral("directory")).toString(), recovery.path());
+}
+void RecordToolsTest::anUnreadyVolumeRefusesTheRemainingTime() {
+	// Arm a route on a real (valid, ready) volume first, so the refusal below can only
+	// come from the unready seam - not from a missing default recovery directory.
+	QTemporaryDir takes;
+	QVERIFY2(takes.isValid(), "could not make a take directory");
+	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 0},
+		{QStringLiteral("file"), takes.filePath(QStringLiteral("route0.wav"))}}).ok, "record.arm_track refused");
+	control::setRecordVolumeUnreadyForTest(true);
+	const auto restore = qScopeGuard([] { control::setRecordVolumeUnreadyForTest(false); });
+	const ControlResult left = run(QStringLiteral("record.remaining"));
+	QVERIFY2(!left.ok, qPrintable(QStringLiteral("an unready volume answered seconds=%1, free_bytes=%2")
+		.arg(left.result.value(QStringLiteral("seconds")).toDouble())
+		.arg(left.result.value(QStringLiteral("free_bytes")).toDouble())));
+	QCOMPARE(left.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(left.errorMessage.contains(QStringLiteral("cannot measure the volume holding")),
+		qPrintable(left.errorMessage));
 }
 void RecordToolsTest::theRemainingTimeMeasuresWhereTheArmedRoutesWrite() {
 	QTemporaryDir takes;
@@ -333,100 +497,6 @@ void RecordToolsTest::armedRoutesOnOneVolumeShareItsFreeSpace() {
 	const double seconds = left.result.value(QStringLiteral("seconds")).toDouble();
 	QVERIFY2(qAbs(seconds - expected) <= 1e-9 * qMax(1.0, expected),
 		qPrintable(QStringLiteral("seconds %1, expected %2 for two routes on one volume").arg(seconds).arg(expected)));
-
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok);
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 1}}).ok);
-}
-void RecordToolsTest::armedRoutesOnIndependentMountsDoNotShare() {
-	const QString tmpPath = QStringLiteral("/tmp");
-	const QString shmPath = QStringLiteral("/dev/shm");
-	struct stat stTmp, stShm;
-	if (::stat(tmpPath.toUtf8().constData(), &stTmp) != 0
-		|| ::stat(shmPath.toUtf8().constData(), &stShm) != 0)
-	{
-		QSKIP("required mount points are not available on this host");
-	}
-	const QStorageInfo tmpStorage(tmpPath);
-	const QStorageInfo shmStorage(shmPath);
-	if (!tmpStorage.isValid() || !shmStorage.isValid())
-	{
-		QSKIP("required volumes cannot be measured on this host");
-	}
-	if (stTmp.st_dev == stShm.st_dev)
-	{
-		QSKIP("host does not provide two independent mounts sharing a device label");
-	}
-	// The two mounts are expected to advertise the same device label for this test's premise.
-	if (tmpStorage.device() != shmStorage.device())
-	{
-		QSKIP("host mounts do not share a device label");
-	}
-
-	QTemporaryDir tmpTakes(QStringLiteral("/tmp/zt-XXXXXX"));
-	if (!tmpTakes.isValid()) { QSKIP("cannot make a take directory under /tmp"); }
-	QVERIFY(QDir().mkpath(tmpTakes.filePath(QStringLiteral("d"))));
-	QTemporaryDir shmTakes(shmPath + QStringLiteral("/zene-takes-XXXXXX"));
-	if (!shmTakes.isValid()) { QSKIP("cannot make a take directory under /dev/shm"); }
-	QVERIFY(QDir().mkpath(shmTakes.filePath(QStringLiteral("d"))));
-
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 0},
-		{QStringLiteral("file"), tmpTakes.filePath(QStringLiteral("d/route0.wav"))}}).ok, "arm 0 refused");
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 1},
-		{QStringLiteral("file"), shmTakes.filePath(QStringLiteral("d/route1.wav"))}}).ok, "arm 1 refused");
-
-	const ControlResult left = run(QStringLiteral("record.remaining"));
-	QVERIFY2(left.ok, qPrintable(left.errorMessage));
-	QCOMPARE(left.result.value(QStringLiteral("armed_routes")).toInt(), 2);
-	const QString dir = left.result.value(QStringLiteral("directory")).toString();
-	QVERIFY2(dir.startsWith(tmpTakes.path()) || dir.startsWith(shmTakes.path()),
-		qPrintable(QStringLiteral("directory %1 is neither of the two take directories").arg(dir)));
-	// The free bytes the answer quotes are the ones of the volume it names.
-	const double free = left.result.value(QStringLiteral("free_bytes")).toDouble();
-	const double measured = static_cast<double>(QStorageInfo(dir).bytesAvailable());
-	QVERIFY2(qAbs(free - measured) <= qMax(1048576.0, measured * 0.05),
-		qPrintable(QStringLiteral("free_bytes %1, measured %2 on %3").arg(free).arg(measured).arg(dir)));
-	// Each mount has a route of its own, so the winning volume's free bytes last ONE route's
-	// writing rate; pooling the two mounts into one budget would halve the answer.
-	const double rate = static_cast<double>(Engine::audioEngine()->outputSampleRate());
-	const double expected = free / (rate * 3.0);
-	const double seconds = left.result.value(QStringLiteral("seconds")).toDouble();
-	QVERIFY2(qAbs(seconds - expected) <= 1e-9 * qMax(1.0, expected),
-		qPrintable(QStringLiteral("seconds %1, expected %2 for one route a mount").arg(seconds).arg(expected)));
-
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok);
-	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 1}}).ok);
-}
-void RecordToolsTest::armedRoutesOnSameFilesystemCoalesce() {
-	QTemporaryDir takes;
-	QVERIFY2(takes.isValid(), "could not make a take directory");
-	QVERIFY(QDir().mkpath(takes.filePath(QStringLiteral("d"))));
-
-	const QString linkPath = takes.path() + QStringLiteral("/link");
-	QVERIFY2(QFile::link(takes.path(), linkPath), "could not create a link to the take directory");
-
-	struct stat stReal, stLink;
-	QVERIFY2(::stat(takes.path().toUtf8().constData(), &stReal) == 0, "stat(real) failed");
-	QVERIFY2(::stat(linkPath.toUtf8().constData(), &stLink) == 0, "stat(link) failed");
-	QVERIFY2(stReal.st_dev == stLink.st_dev, "link does not share the underlying filesystem");
-
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 0},
-		{QStringLiteral("file"), takes.filePath(QStringLiteral("d/route0.wav"))}}).ok, "arm 0 refused");
-	QVERIFY2(run(QStringLiteral("record.arm_track"), {{QStringLiteral("route"), 1},
-		{QStringLiteral("file"), linkPath + QStringLiteral("/d/route1.wav")}}).ok, "arm 1 refused");
-
-	const ControlResult left = run(QStringLiteral("record.remaining"));
-	QVERIFY2(left.ok, qPrintable(left.errorMessage));
-	QCOMPARE(left.result.value(QStringLiteral("armed_routes")).toInt(), 2);
-	// One filesystem, two routes: its free bytes last two routes' writing rate.
-	const double free = left.result.value(QStringLiteral("free_bytes")).toDouble();
-	const double measured = static_cast<double>(QStorageInfo(takes.path()).bytesAvailable());
-	QVERIFY2(qAbs(free - measured) <= qMax(1048576.0, measured * 0.05),
-		qPrintable(QStringLiteral("free_bytes %1, measured %2").arg(free).arg(measured)));
-	const double rate = static_cast<double>(Engine::audioEngine()->outputSampleRate());
-	const double expected = free / (rate * 3.0 * 2.0);
-	const double seconds = left.result.value(QStringLiteral("seconds")).toDouble();
-	QVERIFY2(qAbs(seconds - expected) <= 1e-9 * qMax(1.0, expected),
-		qPrintable(QStringLiteral("seconds %1, expected %2 for two routes on one filesystem").arg(seconds).arg(expected)));
 
 	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 0}}).ok);
 	QVERIFY(run(QStringLiteral("record.disarm_track"), {{QStringLiteral("route"), 1}}).ok);

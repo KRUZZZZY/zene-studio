@@ -121,7 +121,7 @@ fn real_engine_w18_note_automation_and_range_controls() {
     assert!(st.contains("nothing to consolidate"), "{st}");
     range(&mut r, 120, &vox);
     let st = step(&mut r, "consolidate across an edge: refused", 0, &mut consolidate);
-    assert!(st.contains("crosses the region's edge"), "{st}");
+    assert!(st.contains("crosses the edge of"), "{st}");
     range(&mut r, BAR, &vox);
     let st = step(&mut r, "consolidate two audio clips", 1, &mut consolidate);
     assert!(st.contains("Consolidated 1 track(s)"), "{st}");

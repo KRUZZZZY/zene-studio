@@ -86,10 +86,28 @@ struct Stack<QStringList>
 	{
 		QStringList result;
 		if (!lua_istable(L, index)) { return result; }
-		const int length = static_cast<int>(lua_rawlen(L, index));
+		const int table = lua_absindex(L, index);
+		const int length = static_cast<int>(lua_rawlen(L, table));
+		// Validate every element before building anything. A Lua error is a
+		// longjmp out of this frame (Lua is built as C), so it would run no
+		// destructor: a half-built list's buffers would be stranded outside
+		// Lua's memory budget. The checks here use lua_type only - never
+		// lua_tolstring, which converts a number slot in place - so a
+		// rejected call leaves the caller's table untouched, and a bad
+		// element raises exactly the error the conversion below raised.
 		for (int i = 1; i <= length; ++i)
 		{
-			lua_rawgeti(L, index, i);
+			lua_rawgeti(L, table, i);
+			const int type = lua_type(L, -1);
+			if (type != LUA_TSTRING && type != LUA_TNUMBER)
+			{
+				luaL_typeerror(L, -1, "string");
+			}
+			lua_pop(L, 1);
+		}
+		for (int i = 1; i <= length; ++i)
+		{
+			lua_rawgeti(L, table, i);
 			result << Stack<QString>::get(L, -1);
 			lua_pop(L, 1);
 		}

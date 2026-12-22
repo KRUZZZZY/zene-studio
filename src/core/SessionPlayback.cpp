@@ -13,6 +13,7 @@
 #include "SessionPlayback.h"
 
 #include <algorithm>
+#include <limits>
 
 #include "Engine.h"
 #include "SessionAudioCells.h"
@@ -194,7 +195,10 @@ SessionSlotPlayback SessionScheduler::playbackForColumn( int track ) const noexc
 		{
 			position %= view.loopLengthTicks;
 		}
-		position += start;
+		// A cell's start is model data (any int); checked here so a huge one saturates instead
+		// of wrapping a negative position into the render. position >= 0, so only a positive start can overflow.
+		const tick_t headroom = std::numeric_limits<tick_t>::max() - position;
+		position = start > headroom ? std::numeric_limits<tick_t>::max() : position + start;
 		view.positionTicks = position;
 		return view;   // the column's first active slot is the one playing
 	}
@@ -225,6 +229,22 @@ bool publishSessionCell( SessionScheduler& scheduler, int track, int scene, cons
 	return scheduler.publishSlotContent( track, scene, patternId, 0, slot.legato(), slot.loopStart(), clip, audio.shape );
 }
 
+std::size_t sessionContentCommandCount( const SessionModel& model ) noexcept
+{
+	std::size_t cells = 0;
+	for( int track = 0; track < model.trackCount(); ++track )
+	{
+		for( int scene = 0; scene < model.sceneCount(); ++scene )
+		{
+			if( !model.slot( track, scene ).isEmpty() )
+			{
+				++cells;
+			}
+		}
+	}
+	return cells;
+}
+
 int publishSessionSlotContent( SessionScheduler& scheduler, const SessionModel& model ) noexcept
 {
 	const int tracks = model.trackCount();
@@ -234,7 +254,16 @@ int publishSessionSlotContent( SessionScheduler& scheduler, const SessionModel& 
 	{
 		for( int scene = 0; scene < scenes; ++scene )
 		{
-			if( publishSessionCell( scheduler, track, scene, model.slot( track, scene ) ) )
+			// An empty cell costs no queue entry (4927): the queue is bounded and the grid may hold
+			// 256 x 512 cells, so a push per cell filled it with "nothing to render" before the cells
+			// that hold content were reached. Cells that lost their content are published by
+			// syncSessionLauncher at the edit (which resets the launcher when it cannot), not here.
+			const ClipSlot& slot = model.slot( track, scene );
+			if( slot.isEmpty() )
+			{
+				continue;
+			}
+			if( publishSessionCell( scheduler, track, scene, slot ) )
 			{
 				++published;
 			}

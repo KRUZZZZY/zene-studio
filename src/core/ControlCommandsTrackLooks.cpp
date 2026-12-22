@@ -79,9 +79,8 @@ void paintTrack(int id, const std::optional<QColor>& color)
 
 void showTrack(int id, bool visible)
 {
-	if (Track* track = trackWithId(id))
+	if (Engine::getSong()->setTrackVisibleById(id, visible))
 	{
-		track->setVisible(visible);
 		emit Engine::getSong()->visibilityChanged();
 	}
 }
@@ -217,6 +216,20 @@ QJsonArray synthesisLoads(double* total)
 	return out;
 }
 
+//! gui-1211: the render thread's kernel totals, read here on the control thread (never by the render thread).
+//! A poller subtracts two readings for a window; each figure is flagged by whether the host reports it.
+QJsonObject renderThreadReport()
+{
+	const int tid = Engine::audioEngine()->renderThreadId();
+	const RenderThreadTotals totals = readRenderThreadTotals(tid);
+	return QJsonObject{{QStringLiteral("tid"), tid}, {QStringLiteral("schedstat_available"), totals.schedstat},
+		{QStringLiteral("counters_available"), totals.counters}, {QStringLiteral("cpu_us"), static_cast<double>(totals.cpuNanos / 1000)},
+		{QStringLiteral("runnable_wait_us"), static_cast<double>(totals.runnableWaitNanos / 1000)},
+		{QStringLiteral("involuntary_switches"), static_cast<double>(totals.involuntarySwitches)},
+		{QStringLiteral("major_faults"), static_cast<double>(totals.majorFaults)},
+		{QStringLiteral("minor_faults"), static_cast<double>(totals.minorFaults)}};
+}
+
 //! Q050-074.1: the engine's late periods - the running count and the newest marks, oldest first.
 QJsonObject latePeriods()
 {
@@ -228,7 +241,10 @@ QJsonObject latePeriods()
 			{QStringLiteral("tick"), mark.tick}, {QStringLiteral("position"), musicaltime::barBeatText(mark.tick)},
 			{QStringLiteral("playing"), mark.playing}, {QStringLiteral("took_us"), static_cast<double>(mark.tookMicros)},
 			{QStringLiteral("period_us"), static_cast<double>(mark.periodMicros)},
-			{QStringLiteral("percent"), mark.periodMicros > 0 ? 100.0 * mark.tookMicros / mark.periodMicros : 0.0}});
+			{QStringLiteral("percent"), mark.periodMicros > 0 ? 100.0 * mark.tookMicros / mark.periodMicros : 0.0},
+			{QStringLiteral("own_job_us"), static_cast<double>(mark.cost.ownJobMicros)},
+			{QStringLiteral("worker_wait_us"), static_cast<double>(mark.cost.workerWaitMicros)},
+			{QStringLiteral("cause"), QString::fromLatin1(LatePeriodLog::causeName(mark.cause()))}});
 	}
 	return QJsonObject{{QStringLiteral("count"), static_cast<double>(log.count())},
 		{QStringLiteral("held"), static_cast<int>(LatePeriodLog::Capacity)}, {QStringLiteral("marks"), marks}};
@@ -251,7 +267,7 @@ ControlResult cpuLoad(const QJsonObject&)
 	return ControlResult::success({{QStringLiteral("channels"), channels}, {QStringLiteral("total_percent"), total},
 		{QStringLiteral("engine_percent"), static_cast<double>(Engine::audioEngine()->cpuLoad())},
 		{QStringLiteral("tracks"), tracks}, {QStringLiteral("synthesis_total_percent"), synthesisTotal},
-		{QStringLiteral("late_periods"), latePeriods()}, {QStringLiteral("audio_device"), audioDeviceReport(Engine::audioEngine())}});
+		{QStringLiteral("late_periods"), latePeriods()}, {QStringLiteral("render_thread"), renderThreadReport()}, {QStringLiteral("audio_device"), audioDeviceReport(Engine::audioEngine())}});
 }
 
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, bool mutating,

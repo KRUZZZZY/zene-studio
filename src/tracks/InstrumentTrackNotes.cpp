@@ -50,6 +50,59 @@ namespace lmms
 static_assert(std::atomic<int>::is_always_lock_free);
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
+NotePlayHandle* InstrumentTrack::anyLiveNote( int key ) const
+{
+	if( key < 0 || key >= NumKeys )
+	{
+		return nullptr;
+	}
+	for( const auto& channelNotes : m_notes )
+	{
+		if( channelNotes[key] != nullptr )
+		{
+			return channelNotes[key];
+		}
+	}
+	return nullptr;
+}
+
+// Cluster 5078: with MPE on, a message on a member channel refers to that channel's own note;
+// every other message keeps the old one-voice-per-key rule, so a note that started under MPE is
+// still found (and released) after MPE is switched off.
+NotePlayHandle* InstrumentTrack::liveNote( int channel, int key ) const
+{
+	if( key < 0 || key >= NumKeys )
+	{
+		return nullptr;
+	}
+	if( MpeExpression::isEnabled() && m_mpeExpression.isMemberChannel( channel ) )
+	{
+		return m_notes[liveRow( channel )][key];
+	}
+	return anyLiveNote( key );
+}
+
+NotePlayHandle* InstrumentTrack::playingNote( int key ) const
+{
+	return anyLiveNote( key );
+}
+
+void InstrumentTrack::forgetLiveNote( const NotePlayHandle* note )
+{
+	const int key = note->key();
+	if( key < 0 || key >= NumKeys )
+	{
+		return;
+	}
+	for( auto& channelNotes : m_notes )
+	{
+		if( channelNotes[key] == note )
+		{
+			channelNotes[key] = nullptr;
+		}
+	}
+}
+
 void InstrumentTrack::recordNoteOnActivity()
 {
 	m_noteOnGeneration.fetch_add(1, std::memory_order_relaxed);
@@ -69,7 +122,7 @@ InstrumentTrack::NoteActivitySnapshot InstrumentTrack::noteActivitySnapshot() co
 }
 
 void InstrumentTrack::decorateNoteHandle(NotePlayHandle* handle, const MidiClip* clip, NoteVector::const_iterator note,
-	NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, uint32_t midiSeed) const
+	NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, tick_t chordTick, uint32_t midiSeed) const
 {
 	const Note* currentNote = *note;
 	// MIDI depth: velocity jitter. Applied to the play handle's own
@@ -92,7 +145,10 @@ void InstrumentTrack::decorateNoteHandle(NotePlayHandle* handle, const MidiClip*
 		handle->setFrequencyUpdate();
 	}
 	// 0.5.0 E23: a track that follows the chord track plays the note on the chord's nearest tone (ChordFollow.h).
-	if( songGlobal ) { chordfollow::apply( *handle, *this, songOffset.getTicks() + currentNote->pos().getTicks() ); }
+	// The chord is the one sounding where the note starts sounding (@a chordTick, computed by the
+	// caller from the playhead): a chased note's stored onset is already past, so reading the chord
+	// there would follow a chord the listener no longer hears (new-p17-68).
+	if( songGlobal ) { chordfollow::apply( *handle, *this, chordTick ); }
 	// Slide notes glide from the nearest preceding note in this clip
 	// (SPEC-slide-notes D-2; no preceding note -> no glide)
 	if( currentNote->slide() && note != first )
@@ -200,14 +256,16 @@ bool InstrumentTrack::noteIsAlreadySounding(const Note& note, const MidiClip* cl
 {
 	// The handle's originating clip and the originating note's id (Note::id(), stable while the note
 	// lives): a same-key note in another overlapping clip is not this note (r2), and neither is a twin
-	// of the same key and position in this clip, which the model permits (r4). Audio thread, under
-	// play()'s tryLock: reads the handle list, allocates nothing.
+	// of the same key and position in this clip, which the model permits (r4). A clip instance is
+	// identified by its serial, since an address can be reused after the clip is deleted and note ids
+	// repeat once ProjectIds saturates (new-p15-139). Audio thread, under play()'s tryLock: reads the
+	// handle list, allocates nothing.
 	const int id = note.id();
 	for (PlayHandle* handle : Engine::audioEngine()->playHandles())
 	{
 		auto* noteHandle = dynamic_cast<NotePlayHandle*>(handle);
 		if (noteHandle == nullptr || noteHandle->instrumentTrack() != this) { continue; }
-		if (noteHandle->clip() != clip || noteHandle->sourceNoteId() != id) { continue; }
+		if (!noteHandle->originatesFrom(clip) || noteHandle->sourceNoteId() != id) { continue; }
 		// A released handle is a release tail, not the note: a loop may sound the note again over it.
 		if (noteHandle->isReleased()) { continue; }
 		return true;
@@ -279,6 +337,11 @@ void InstrumentTrack::triggerNote(const NoteTrigger& trigger, f_cnt_t offset, f_
 	const ArticulationEvents articulationEvents = articulation != nullptr ? articulation->events() : ArticulationEvents{};
 	// Where the clip's own time 0 lies in the song for the pass playing: the clip's start on its first pass.
 	const TimePos songOffset(trigger.songTick - curStart.getTicks());
+	// The song tick the note starts sounding at on this pass, for chord follow: its own onset
+	// normally, but the playhead (@a curStart - i.e. the current song tick) when it is chased into
+	// or sounds from under the clip's trimmed start (noteStartsNow). Never before the sounding
+	// start, so a normal note reads exactly the chord at its onset as before (new-p17-68).
+	const tick_t chordTick = songOffset.getTicks() + std::max(note.pos().getTicks(), curStart.getTicks());
 	// 0.5.0 ED-133: the note's repeats - that many more hits, evenly spaced inside it (not a step note's).
 	const int hits = frames > 0 ? static_cast<int>(std::min<f_cnt_t>(note.conditions().repeats + 1, frames)) : 1;
 	const f_cnt_t each = frames / hits;
@@ -291,7 +354,7 @@ void InstrumentTrack::triggerNote(const NoteTrigger& trigger, f_cnt_t offset, f_
 		handle->setSourceNoteId(note.id());  // Q050-040 r4: ...and one note of the clip from its same-key, same-position twin
 		handle->setPatternTrack(trigger.patternTrack);
 		// Velocity jitter, the slide source, the song-global offset and the clip's transpose.
-		decorateNoteHandle(handle, trigger.clip, trigger.note, trigger.first, trigger.songGlobal, songOffset, trigger.midiSeed);
+		decorateNoteHandle(handle, trigger.clip, trigger.note, trigger.first, trigger.songGlobal, songOffset, chordTick, trigger.midiSeed);
 		// 0.5.0 MX-112: the same note on each layer its zones name - before the hand-off, which owns the handle.
 		if (hit == 0) { handle->setArticulation(articulationEvents); }
 		m_layers.playNote(*handle, offset + hit * each, length, trigger.patternTrack);
@@ -322,7 +385,8 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 	std::atomic_bool* baseInstrumentAccepted)
 {
 	// MX-112: a layer rack whose zones leave the track's own instrument out of this note.
-	if (!m_layers.baseTakesNoteOn(event.key(), event.velocity(), baseInstrumentAccepted)) { return; }
+	const int baseVelocity = m_midiPort.baseVelocity();  // the zones' note volume 100, as liveLayersFor reads it
+	if (!m_layers.baseTakesNoteOn(event.key(), event.velocity(), baseInstrumentAccepted, baseVelocity)) { return; }
 	// cluster new-p9-189: AUDIO thread. The piano key state and the running-note count are
 	// atomic, so this path takes no lock: a wait here would stall the period.
 	m_piano.setKeyState(event.key(), true);  // event.key() = original key
@@ -330,11 +394,15 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 	{
 		// MX-114: the MIDI part (channel) the note plays on; without parts, the fallback channel.
 		const int previousChannel = m_midiParts.channelOfKey(event.key(), fallbackChannel);
-		const int channel = m_midiParts.noteOnChannel(event.key(), event.velocity(), fallbackChannel);
+		const int channel = m_midiParts.noteOnChannel(event.key(), event.velocity(), fallbackChannel, baseVelocity);
 		// A key already sounding is retriggered: release its previous channel first.
 		if (m_runningMidiNotes[key].fetch_add(1, std::memory_order_relaxed) > 0)
 		{
 			m_instrument->handleMidiEvent(MidiEvent(MidiNoteOff, previousChannel, key, 0), time, offset);
+			// cluster new-p15-82: the note the old channel carried is over there, so a per-voice modulator's
+			// voice on that channel ends with it. A retrigger on the same channel needs nothing - the note-on
+			// below restarts that one voice.
+			if (previousChannel != channel) { noteVoiceChanged(false, previousChannel, key, offset); }
 		}
 		m_instrument->handleMidiEvent(MidiEvent(MidiNoteOn, channel, key, event.velocity()), time, offset);
 		noteVoiceChanged(true, channel, key, offset);  // MX-120: a per-voice modulator's voice

@@ -38,6 +38,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMimeData>
+#include <QPointer>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -569,6 +570,17 @@ private slots:
 		QVERIFY(!enter.isAccepted());
 	}
 
+	//! cluster new-p14-350: a locked track's lane takes no clip from a file drop, and unlocking it lets the very
+	//! same drop land (its body is in ArrangerFileDropTestParts1.h, as the arranger timeline suite does).
+	void anAudioFileDroppedOnALockedLaneMakesNoClip();
+
+	//! The other two file-drop routes into a locked track: onto one of its clips, and onto its header.
+	void aFileDroppedOnALockedTracksClipOrHeaderMakesNoClip();
+
+	//! cluster new-p21-110: guard for the PatternStore view-found removal path (its body is in
+	//! ArrangerFileDropTestParts1.h, with the new-p14-350 locked-track cases).
+	void undoingAPatternEditorCopyWithAViewRemovesTheTrackFromTheStore();
+
 private:
 	QTemporaryDir m_home;
 	QTemporaryDir m_files;
@@ -576,6 +588,8 @@ private:
 	Track* m_instrument = nullptr;
 	Track* m_sample = nullptr;
 };
+
+#include "ArrangerFileDropTestParts1.h"
 
 QTEST_MAIN(ArrangerFileDropTest)
 #include "ArrangerFileDropTest.moc"

@@ -223,6 +223,12 @@ fn real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks
     let ids: Vec<u32> = kit.iter().map(|t| ui_id(t)).collect();
     r.rt.update(move |s, _| s.arr.range = Some(crate::arrange_model::Range { start: 0, end: 1920, tracks: ids }));
     r.settle();
+    assert_eq!(press(&mut r, &mut steps, "t13-comp-group"), 0, "a lane without takes is refused");
+    assert!(r.rt.state.status.contains("has no take on lane 0"), "{}", r.rt.state.status);
+    for t in &kit {
+        r.call("sample.generate", json!({"track": t, "position": 0, "length": 192, "kind": "tone", "frequency": 220, "amplitude": 0.5}));
+    }
+    r.settle();
     assert_eq!(press(&mut r, &mut steps, "t13-comp-group"), 1, "one step for the comp on both tracks");
     for t in &kit {
         let comp = r.call("comp.get_state", json!({"track": t}))["composite"].clone();

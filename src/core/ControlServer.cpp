@@ -31,9 +31,7 @@
 
 #include <cerrno>
 #include <chrono>
-#include <cmath>
 #include <cstring>
-#include <limits>
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -45,10 +43,12 @@
 #include "ControlDeferred.h"
 #include "ControlEventHub.h"
 #include "ControlRegistry.h"
+#include "ControlRequestLine.h"
 #include "ProvenanceSection.h"
 
 #if defined(Q_OS_UNIX)
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -58,88 +58,10 @@
 namespace lmms
 {
 
+using namespace control;
+
 namespace
 {
-
-//! The control protocol version this build speaks (AGENT-TOOLING.md #2: the
-//! protocol number moves independently of the product version).
-constexpr int ControlProtocolVersion = 1;
-
-QByteArray responseLine(int id, const ControlResult& result)
-{
-	QJsonObject reply;
-	reply.insert(QStringLiteral("id"), id);
-	reply.insert(QStringLiteral("ok"), result.ok);
-	if (result.ok)
-	{
-		reply.insert(QStringLiteral("result"), result.result);
-	}
-	else
-	{
-		QJsonObject error;
-		error.insert(QStringLiteral("kind"), controlErrorKindName(result.errorKind));
-		error.insert(QStringLiteral("message"), result.errorMessage);
-		reply.insert(QStringLiteral("error"), error);
-	}
-	return QJsonDocument(reply).toJson(QJsonDocument::Compact);
-}
-
-QByteArray errorLine(int id, ControlErrorKind kind, const QString& message)
-{
-	return responseLine(id, ControlResult::failure(kind, message));
-}
-
-//! True when the request speaks this protocol; otherwise \p reply is filled.
-bool protoMatches(const QJsonObject& request, int id, QByteArray* reply)
-{
-	if (!request.contains(QStringLiteral("proto"))) { return true; }
-	if (request.value(QStringLiteral("proto")).toInt(-1) == ControlProtocolVersion) { return true; }
-	*reply = errorLine(id, ControlErrorKind::Refused,
-		QStringLiteral("unsupported protocol version; this instance speaks proto %1")
-			.arg(ControlProtocolVersion));
-	return false;
-}
-
-//! True when the request carries an object (or no) 'args'; otherwise \p reply is filled.
-bool readArgs(const QJsonObject& request, QJsonObject* args, int id, QByteArray* reply)
-{
-	if (!request.contains(QStringLiteral("args"))) { return true; }
-	if (!request.value(QStringLiteral("args")).isObject())
-	{
-		*reply = errorLine(id, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'args' must be an object"));
-		return false;
-	}
-	*args = request.value(QStringLiteral("args")).toObject();
-	return true;
-}
-
-//! The request's integer id, or a filled \p reply when it is not one. BUG-SRV-1
-//! (2026-09-24): a string, a fraction, NaN, an infinity or an out-of-32-bit id is
-//! a typed invalid_args, not a silent cast - the bounds are checked on the DOUBLE
-//! before the cast, because casting an out-of-range double to int is undefined
-//! behaviour. Split out of dispatchLine() for the complexity ratchet.
-bool readRequestId(const QJsonObject& request, int* id, QByteArray* reply)
-{
-	const QJsonValue idValue = request.value(QStringLiteral("id"));
-	if (!idValue.isDouble())
-	{
-		*reply = errorLine(-1, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'id' must be an integer"));
-		return false;
-	}
-	const double idNumber = idValue.toDouble();
-	if (!std::isfinite(idNumber) || std::trunc(idNumber) != idNumber ||
-		idNumber < static_cast<double>(std::numeric_limits<int>::min()) ||
-		idNumber > static_cast<double>(std::numeric_limits<int>::max()))
-	{
-		*reply = errorLine(-1, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'id' must be a finite integer in the signed 32-bit range"));
-		return false;
-	}
-	*id = static_cast<int>(idNumber);
-	return true;
-}
 
 #if defined(Q_OS_UNIX)
 //! BUG 8: client idle deadlines are measured on the MONOTONIC clock. The wall
@@ -190,18 +112,70 @@ void ControlServer::Client::retire() const
 	if (notifier) { notifier->setEnabled(false); notifier->deleteLater(); }
 }
 
+bool ControlServer::hangupCandidate(int fd) const
+{
+#if !defined(Q_OS_UNIX)
+	Q_UNUSED(fd);
+	return false;
+#else
+	struct pollfd pfd {};
+	pfd.fd = fd;
+	pfd.events = POLLHUP | POLLERR;
+	int polled;
+	do { polled = ::poll(&pfd, 1, 0); } while (polled < 0 && errno == EINTR);
+	if (polled > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) { return true; }
+	// EOF-with-no-data portability (the pre-round-3 probe): peek 0 or a fatal
+	// error means the peer is gone; EAGAIN means nothing (yet) to read.
+	char byte = 0;
+	const ssize_t n = ::recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+	return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
+#endif
+}
+
+void ControlServer::processHungUpClient(int fd)
+{
+#if !defined(Q_OS_UNIX)
+	Q_UNUSED(fd);
+#else
+	// Loop while each pass makes progress: consumes queued bytes (buffer
+	// grows past the snapshot, or a draining chunk is eaten) or transitions
+	// normal->draining exactly once. A pass that does none of these ends the
+	// reap for this fd; a closed peer's queue is finite, so this terminates.
+	for (;;)
+	{
+		const auto it = m_clients.find(fd);
+		if (it == m_clients.end()) { return; }
+		const qsizetype bufferedBefore = it->buffer.size();
+		const bool drainingBefore = it->draining;
+		onClientReadable(fd);
+		const auto after = m_clients.find(fd);
+		if (after == m_clients.end()) { return; }
+		if (after->buffer.size() <= bufferedBefore && after->draining == drainingBefore) { return; }
+	}
+#endif
+}
+
 void ControlServer::reapHungUpClients()
 {
 #if defined(Q_OS_UNIX)
-	QList<int> closed;
-	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it)
+	// new-p20-38: a 1-byte MSG_PEEK cannot tell a hung-up peer from a live one
+	// that sent something (queued data is delivered before EOF), and feeding
+	// every client through the readable handler refreshes live idle peers'
+	// deadlines (and dispatches their queued lines) on a stranger's
+	// connection attempt. Detect first (hangupCandidate), read only
+	// candidates (processHungUpClient): complete queued lines still dispatch
+	// before the drop exactly as on the normal path, draining and over-cap
+	// tails are fully reaped within this accept activation, and live peers
+	// are never read, dispatched, or deadline-refreshed here. Snapshot the
+	// fd list: the reads can erase from m_clients.
+	QList<int> fds;
+	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it) { fds.append(it.key()); }
+	for (const int fd : fds)
 	{
-		char byte = 0;
-		const ssize_t n = ::recv(it.key(), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-		// 0: an orderly shutdown; an error other than "nothing to read yet" (or a signal): a reset peer.
-		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) { closed.append(it.key()); }
+		if (!m_clients.contains(fd)) { continue; }
+		if (!hangupCandidate(fd)) { continue; }
+		processHungUpClient(fd);
 	}
-	for (const int fd : closed) { dropClient(fd); }
 #endif
 }
 
@@ -391,6 +365,10 @@ void ControlServer::onClientReadable(int fd)
 
 void ControlServer::onDeferredReply(int fd, quint64 eventConnection, const QByteArray& reply)
 {
+#if !defined(Q_OS_UNIX)
+	// Windows answers late from the client's own thread, which waits for it (win32Dispatch).
+	Q_UNUSED(fd); Q_UNUSED(eventConnection); Q_UNUSED(reply);
+#else
 	// The fd may have been closed and reused while the work ran; the event key never is.
 	const auto it = m_clients.find(fd);
 	if (it == m_clients.end() || it->eventConnection != eventConnection || !it->awaiting) { return; }
@@ -403,6 +381,7 @@ void ControlServer::onDeferredReply(int fd, quint64 eventConnection, const QByte
 	}
 	// Whatever the peer sent while it waited is served now, through the ordinary read path.
 	onClientReadable(fd);
+#endif
 }
 
 bool ControlServer::dispatchPendingLines(int fd, QByteArray& buffer)

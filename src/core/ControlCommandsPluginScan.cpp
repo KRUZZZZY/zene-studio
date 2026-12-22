@@ -257,8 +257,10 @@ ControlResult handleScanCacheList()
 	appendStatusCounts(cache->records(), entries, result);
 	result.insert(QStringLiteral("note"),
 		QStringLiteral("a record means \"this file was looked at\", not \"this file is a plugin\": status "
-			"'not-a-plugin' and 'load-failed' records are kept on purpose so a scan does not repeat a load "
-			"that already failed. has_sub_plugin_features true means the record can never be SERVED (rebuilding "
+			"'not-a-plugin' records are kept on purpose so a scan does not repeat a load that found no plugin; "
+			"a 'load-failed' record is only the last error text, and the load is retried every scan because the "
+			"cause (a missing dependency, a permission) can be fixed without touching the file. "
+			"has_sub_plugin_features true means the record can never be SERVED (rebuilding "
 			"those needs the library), so that file is loaded again next scan whatever this list says"));
 	return ControlResult::success(result);
 }
@@ -290,11 +292,11 @@ void appendLookupFields(PluginScanCache& cache, const QString& path, QJsonObject
 ControlResult handleScanCacheLookup(const QJsonObject& args)
 {
 	const QString path = args.value(QStringLiteral("path")).toString();
-	if (path.isEmpty())
+	if (path.isEmpty() || !QFileInfo(path).isAbsolute())
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("plugin.scan_cache_lookup needs 'path': the path of a plugin file, as the cache "
-				"stores it (absolute, exactly the path the scan saw)"));
+				"stores it (absolute, exactly the path the scan saw). Got '%1'").arg(path));
 	}
 	PluginScanCache* cache = scanCacheOrNull();
 	if (cache == nullptr)

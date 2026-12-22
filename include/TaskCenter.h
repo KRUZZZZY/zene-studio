@@ -25,7 +25,9 @@
 #ifndef LMMS_TASK_CENTER_H
 #define LMMS_TASK_CENTER_H
 
+#include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -120,7 +122,8 @@ public:
 	void progress(const TaskToken& token, double fraction, const QString& status = QString());
 	//! It ended in @a state (Done, Failed or Cancelled), with @a status - a failure's reason - when there is one.
 	void finish(const TaskToken& token, TaskState state, const QString& status = QString());
-	//! @a owner is going away: its open tasks end as cancelled and its cancel functions are dropped.
+	//! @a owner is going away: its open tasks end as cancelled and none of the cancel or probe functions it handed in
+	//! runs after this returns, on any thread - one that is already running finishes first.
 	void forget(const void* owner);
 
 	//! Every task, oldest first, with each running one's probe read.
@@ -133,17 +136,40 @@ public:
 	//! Forget every ended task; how many were removed.
 	int clearFinished();
 
+	//! Testing seam (cluster new-p9-464): 1 while a forget() on another thread would still have to wait for this
+	//! owner's callbacks - one that is running right now, or that a later report could start - and 0 once every one
+	//! of them is retired. Read-only.
+	int callbacksKeptForTesting(const void* owner) const;
+
 signals:
 	//! A task began, moved or ended (always emitted on the main thread).
 	void changed();
 
+private slots:
+	//! Run every queued operation, oldest first, on the main (application) thread.
+	void flushPending();
+
 private:
+	/*! All of one owner's callbacks and the lock that retires them - one gate per OWNER, not one per task or per
+	 *  generation. So a begin() that replaces the generation of a local id, and a callback that ends its own task
+	 *  from inside itself, leave the callbacks behind a gate that forget() still finds and waits on.
+	 *  The main thread holds it while it runs that owner's cancel or probe; a thread that forgets the owner holds it
+	 *  while it retires them. So a callback that was running when its owner died finishes before forget() returns, and
+	 *  no later one starts - the capture it holds is freed by then. Recursive: a callback may report to this center,
+	 *  end its own task, or forget its own owner from inside itself. */
+	struct CallbackGate
+	{
+		std::recursive_mutex mutex;
+		bool retired = false;
+	};
+
 	struct Entry
 	{
 		TaskInfo info;
 		const void* owner = nullptr;
 		int localId = 0;
 		quint64 generation = 0;
+		std::shared_ptr<CallbackGate> gate;
 		std::function<void()> cancel;
 		std::function<double()> probe;
 	};
@@ -155,14 +181,27 @@ private:
 	Entry* findActive(const void* owner, int localId, quint64 generation);
 	quint64 currentGeneration(const void* owner, int localId) const;
 	void clearGeneration(const void* owner, int localId, quint64 generation);
-	void doBegin(const void* owner, int localId, quint64 generation, TaskSpec spec);
+	//! Retire every callback of @a owner's open generations, now, on the calling thread: none of them starts afterwards.
+	void retireCallbacks(const void* owner);
+	void doBegin(const void* owner, int localId, quint64 generation, std::shared_ptr<CallbackGate> gate, TaskSpec spec);
 	void doFinish(const void* owner, int localId, quint64 generation, TaskState state, const QString& status);
+	void doForget(const void* owner);
 	void trimFinished();
 
 	std::vector<Entry> m_entries;
+	//! Operations posted from other threads, in call order, until the application thread runs them. One queue
+	//! for every poster, so a begin made before the application existed still precedes the progress reported
+	//! after it started; queueing each operation separately could let the later one overtake the earlier.
+	std::deque<std::function<void()>> m_pending;
+	std::mutex m_pendingMutex;
+	bool m_flushQueued = false;  //!< guarded by m_pendingMutex: a flush is already posted to the application thread
+	bool m_flushing = false;     //!< guarded by m_pendingMutex: a flush is running (nested flushes leave work to it)
 	int m_nextId = 1;
+	//! Guards m_generations and m_gates: begin(), forget() and a report may touch them on any thread.
 	mutable std::mutex m_generationMutex;
 	std::unordered_map<const void*, std::unordered_map<int, quint64>> m_generations;
+	//! The owner's one gate, kept from its first begin() until a forget() retires it - nothing else may drop it.
+	std::unordered_map<const void*, std::shared_ptr<CallbackGate>> m_gates;
 	quint64 m_nextGeneration = 1;
 };
 

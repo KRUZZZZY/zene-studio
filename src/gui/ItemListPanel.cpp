@@ -25,6 +25,7 @@
 #include "ItemList.h"
 
 #include <algorithm>
+#include <optional>
 
 #include <QAbstractTableModel>
 #include <QHBoxLayout>
@@ -214,7 +215,8 @@ public:
 		if (role != Qt::EditRole || !index.isValid() || index.column() >= m_columns.size()) { return false; }
 		int parsed = 0;
 		const bool read = ItemListSource::parse(m_columns.at(index.column()).kind, value.toString(), &parsed);
-		m_badEntry = read ? QString() : value.toString();
+		// An engaged optional even for "" (a cleared cell): an empty QString alone also means "it read".
+		m_badEntry = read ? std::nullopt : std::optional<QString>(value.toString());
 		const bool ok = read && m_source->setValue(index.row(), index.column(), parsed);
 		// Told after the editor has closed: the answer re-reads the list, which must not happen under the editor.
 		if (edited) { QTimer::singleShot(0, this, [this, ok] { edited(ok); }); }
@@ -223,13 +225,21 @@ public:
 
 	std::function<void(bool)> edited;
 
-	//! What the last edit typed that did not read as a value (empty when it did).
-	QString badEntry() const { return m_badEntry; }
+	//! What the last edit typed that did not read as a value; nullopt when it did (or none was shown yet).
+	std::optional<QString> badEntry() const { return m_badEntry; }
+
+	//! The bad entry, cleared as it is taken: one typed failure is shown once, never for a later Insert/step.
+	std::optional<QString> takeBadEntry()
+	{
+		const std::optional<QString> bad = badEntry();
+		m_badEntry.reset();
+		return bad;
+	}
 
 private:
 	ItemListSource* m_source;
 	QList<ItemColumn> m_columns;
-	QString m_badEntry;
+	std::optional<QString> m_badEntry;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -259,7 +269,10 @@ ItemListPanel::ItemListPanel(ItemListSource* source, QWidget* surface, const QSt
 	m_table->setAccessibleDescription(tr("Arrows move; F2 or typing edits a cell; + and - step it; Insert adds an item "
 		"after this one, Delete removes the selected ones; Escape closes the list."));
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-	m_table->setSelectionMode(kind == QStringLiteral("clips") ? QAbstractItemView::ExtendedSelection : QAbstractItemView::SingleSelection);
+	// Several rows where picking several means something: the arranger deletes the chosen clips together, and the note
+	// area selects its notes together - its canvas holds several, while the arranger has one current clip (new-p18-41).
+	const bool severalRows = kind == QStringLiteral("clips") || kind == QStringLiteral("notes");
+	m_table->setSelectionMode(severalRows ? QAbstractItemView::ExtendedSelection : QAbstractItemView::SingleSelection);
 	m_table->setEditTriggers(QAbstractItemView::EditKeyPressed | QAbstractItemView::AnyKeyPressed | QAbstractItemView::DoubleClicked);
 	m_table->verticalHeader()->setDefaultSectionSize(tokens::targetSize());  // theme 23: the global zoom and accessible mode
 	m_table->horizontalHeader()->setStretchLastSection(true);
@@ -294,7 +307,21 @@ ItemListPanel::ItemListPanel(ItemListSource* source, QWidget* surface, const QSt
 
 ItemListPanel* ItemListPanel::find(QWidget* surface, const QString& kind)
 {
-	return surface != nullptr ? surface->findChild<ItemListPanel*>(panelName(kind), Qt::FindDirectChildrenOnly) : nullptr;
+	if (surface == nullptr) { return nullptr; }
+	const QString name = panelName(kind);
+	// A panel whose close was accepted is scheduled for deferred deletion (WA_DeleteOnClose)
+	// but still a child until the event loop processes it; it must not be reused (new-p15-88).
+	for (ItemListPanel* child : surface->findChildren<ItemListPanel*>(name, Qt::FindDirectChildrenOnly))
+	{
+		if (!child->m_closing) { return child; }
+	}
+	return nullptr;
+}
+
+void ItemListPanel::closeEvent(QCloseEvent* event)
+{
+	QWidget::closeEvent(event);
+	if (event->isAccepted()) { m_closing = true; }  // never reusable again: deferred deletion follows
 }
 
 ItemListPanel* ItemListPanel::open(QWidget* surface, const QString& kind, const std::function<ItemListSource*(QObject*)>& make)
@@ -375,14 +402,18 @@ void ItemListPanel::selectionEdited()
 	QList<int> rows;
 	for (const QModelIndex& index : m_table->selectionModel()->selectedRows()) { rows.append(index.row()); }
 	std::sort(rows.begin(), rows.end());
-	if (rows.size() > 1) { return; }  // the arranger has one current clip, while its list can select several to delete; an empty selection still clears it (new-p8-137)
+	// Every picked row goes to the canvas: the note area selects them all, while the arranger - one current clip -
+	// keeps a deletion set of several to the list (ClipsSource::select); an empty selection still clears it (new-p8-137).
 	if (rows != m_source->selectedRows()) { m_source->select(rows); }
 }
 
 void ItemListPanel::showResult(bool ok)
 {
-	const QString bad = m_model->badEntry();
-	const QString why = !bad.isEmpty() ? tr("\"%1\" is not a value for this column").arg(bad) : m_source->lastError();
+	const std::optional<QString> bad = m_model->takeBadEntry();
+	QString why;
+	if (bad.has_value()) { why = tr("\"%1\" is not a value for this column").arg(*bad); }
+	else if (!m_source->lastError().isEmpty()) { why = m_source->lastError(); }
+	else if (!ok) { why = tr("the edit was refused"); }  // a refusal that set no message is still a refusal to show
 	m_status->setText(ok ? QString() : tr("Not done: %1").arg(why));
 	if (!ok) { a11y::announceTransition(m_status, a11y::Transition::Refused, why); }
 	reload();

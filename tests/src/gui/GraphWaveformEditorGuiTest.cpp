@@ -31,7 +31,10 @@
 #include "Graph.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "Knob.h"
+#include "LedCheckBox.h"
 #include "Mixer.h"
+#include "PixmapButton.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -50,6 +53,43 @@ std::vector<float> shown(Graph* graph)
 {
 	const graphModel* model = graph->model();
 	return {model->samples(), model->samples() + model->length()};
+}
+
+//! The PixmapButton of @a dialog carrying @a tooltip, or nullptr.
+PixmapButton* buttonByToolTip(const QWidget* dialog, const QString& tooltip)
+{
+	for (PixmapButton* button : dialog->findChildren<PixmapButton*>())
+	{
+		if (button->toolTip() == tooltip) { return button; }
+	}
+	return nullptr;
+}
+
+//! Every control of @a controls lies inside @a dialog and is the widget hit at its own centre:
+//! a later-created sibling stacked over that centre would take the click instead.
+void verifyControlsReachable(const QWidget* dialog, const QList<QWidget*>& controls)
+{
+	for (QWidget* widget : controls)
+	{
+		const QRect rect = widget->geometry();
+		const bool inside = rect.left() >= 0 && rect.top() >= 0 && rect.right() < dialog->width()
+			&& rect.bottom() < dialog->height();
+		QVERIFY2(inside, qPrintable(QStringLiteral("outside dialog: %1 %2").arg(widget->toolTip(), QString::number(rect.bottom()))));
+		QCOMPARE(dialog->childAt(rect.center()), widget);
+	}
+}
+
+//! No two controls of @a controls share any pixel of their rectangles.
+void verifyControlsDisjoint(const QList<QWidget*>& controls)
+{
+	for (int i = 0; i < controls.size(); ++i)
+	{
+		for (int j = i + 1; j < controls.size(); ++j)
+		{
+			QVERIFY2(!controls[i]->geometry().intersects(controls[j]->geometry()),
+				qPrintable(QStringLiteral("overlap: %1 vs %2").arg(controls[i]->toolTip(), controls[j]->toolTip())));
+		}
+	}
 }
 
 //! A soft-knee curve in the Wave Shaper's 0..1 range, distinct from its default straight line.
@@ -184,6 +224,85 @@ private slots:
 		for (int i = 0; i < 50; ++i) { graph->model()->setSampleAt(99, (i % 2) ? 0.3f : 0.7f); }
 		graph->model()->setSampleAt(99, 0.4f);
 		QCOMPARE(render(), 0.4f);
+	}
+
+	//! cluster new-p16-267: the reset/smooth/add/subtract buttons and the Clip toggle must each
+	//! own their rectangle: a later-created sibling covering an earlier button's centre steals
+	//! its clicks. The button graphics are 46x13 (reset/smooth) and 29x13 (add/subtract) bitmaps,
+	//! placed 16px apart, so each button must keep its bitmap size.
+	void theControlButtonsDoNotCoverEachOther()
+	{
+		EffectChain* chain = &Engine::mixer()->mixerChannel(0)->m_fxChain;
+		std::unique_ptr<Effect> shaper{Effect::instantiate(QStringLiteral("waveshaper"), chain, nullptr)};
+		QVERIFY2(shaper != nullptr && shaper->isOkay(), "this host loads no waveshaper module");
+		std::unique_ptr<EffectControlDialog> dialog{shaper->controls()->createView()};
+		QVERIFY(dialog != nullptr);
+		dialog->show();
+		QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+
+		const QHash<QString, QSize> expected{
+			{QStringLiteral("Reset wavegraph"), QSize(46, 13)},
+			{QStringLiteral("Smooth wavegraph"), QSize(46, 13)},
+			{QStringLiteral("Increase wavegraph amplitude by 1 dB"), QSize(29, 13)},
+			{QStringLiteral("Decrease wavegraph amplitude by 1 dB"), QSize(29, 13)}};
+		QList<QWidget*> controls;
+		for (auto it = expected.constBegin(); it != expected.constEnd(); ++it)
+		{
+			PixmapButton* button = buttonByToolTip(dialog.get(), it.key());
+			QVERIFY2(button != nullptr, qPrintable(it.key()));
+			qDebug() << "waveshaper button" << it.key() << button->geometry();
+			QCOMPARE(button->size(), it.value());
+			controls.append(button);
+		}
+		auto clips = dialog->findChildren<LedCheckBox*>();
+		QCOMPARE(clips.size(), 1);
+		LedCheckBox* clip = clips.front();
+		qDebug() << "waveshaper clip toggle" << clip->geometry();
+		QCOMPARE(clip->text(), QStringLiteral("Clip input"));
+		controls.append(clip);
+		for (Knob* knob : dialog->findChildren<Knob*>())
+		{
+			controls.append(knob);
+		}
+		verifyControlsReachable(dialog.get(), controls);
+		verifyControlsDisjoint(controls);
+	}
+
+	//! Sibling of the above: the Dynamics Processor dialog copies the Wave Shaper button block
+	//! (same bitmaps, same 16px row spacing, plus three stereo-mode rows), so the same
+	//! no-cover contract holds there.
+	void theDynamicsProcessorButtonsDoNotCoverEachOther()
+	{
+		EffectChain* chain = &Engine::mixer()->mixerChannel(0)->m_fxChain;
+		std::unique_ptr<Effect> processor{Effect::instantiate(QStringLiteral("dynamicsprocessor"), chain, nullptr)};
+		QVERIFY2(processor != nullptr && processor->isOkay(), "this host loads no dynamicsprocessor module");
+		std::unique_ptr<EffectControlDialog> dialog{processor->controls()->createView()};
+		QVERIFY(dialog != nullptr);
+		dialog->show();
+		QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+		const QHash<QString, QSize> expected{
+			{QStringLiteral("Reset wavegraph"), QSize(46, 13)},
+			{QStringLiteral("Smooth wavegraph"), QSize(46, 13)},
+			{QStringLiteral("Increase wavegraph amplitude by 1 dB"), QSize(29, 13)},
+			{QStringLiteral("Decrease wavegraph amplitude by 1 dB"), QSize(29, 13)},
+			{QStringLiteral("Process based on the maximum of both stereo channels"), QSize(78, 17)},
+			{QStringLiteral("Process based on the average of both stereo channels"), QSize(78, 16)},
+			{QStringLiteral("Process each stereo channel independently"), QSize(78, 17)}};
+		QList<QWidget*> controls;
+		for (auto it = expected.constBegin(); it != expected.constEnd(); ++it)
+		{
+			PixmapButton* button = buttonByToolTip(dialog.get(), it.key());
+			QVERIFY2(button != nullptr, qPrintable(it.key()));
+			qDebug() << "dynamicsprocessor button" << it.key() << button->geometry();
+			QCOMPARE(button->size(), it.value());
+			controls.append(button);
+		}
+		for (Knob* knob : dialog->findChildren<Knob*>())
+		{
+			controls.append(knob);
+		}
+		verifyControlsReachable(dialog.get(), controls);
+		verifyControlsDisjoint(controls);
 	}
 
 private:

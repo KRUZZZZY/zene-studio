@@ -28,8 +28,11 @@
  *    - new-p14-314: closing the oldest open note of a pitch must not shuffle the notes queued behind it.
  *    - new-p16-230: the end-of-track marker must be zero length and the last event of its track.
  *    - new-p14-313: a still-open note must count against the note cap like a closed one.
+ *    - new-p14-315: a format 2 file's independent sequences must not be merged onto one timeline.
+ *    - new-p14-316: a note whose start or end does not fit the engine's tick must be refused, not returned.
  */
 
+#include <QList>
 #include <QtTest>
 
 #include "AllocationProbe.h"
@@ -65,6 +68,21 @@ QByteArray smf(const QByteArray& trackBody, int division = 96, int format = 0, i
 	return out;
 }
 
+//! \a value as SMF's variable-length quantity: seven bits per byte, most significant group first, the high bit set on
+//! every byte but the last.
+QByteArray vlq(quint32 value)
+{
+	int groups = 1;
+	while (groups < 4 && (value >> (7 * groups)) != 0) { ++groups; }
+	QByteArray out;
+	for (int i = groups - 1; i >= 0; --i)
+	{
+		const quint32 group = (value >> (7 * i)) & 0x7F;
+		out.append(static_cast<char>(group | (i > 0 ? 0x80 : 0)));
+	}
+	return out;
+}
+
 //! \a count note-ons of one key and no note-off, as one track: the notes close at the track's end.
 QByteArray unclosedNotes(int count)
 {
@@ -72,6 +90,38 @@ QByteArray unclosedNotes(int count)
 	for (int i = 0; i < count; ++i) { body.append("\x00\x90\x3C\x40", 4); }
 	body.append("\x00\xFF\x2F\x00", 4);
 	return smf(body);
+}
+
+//! One file of \a format holding \a tracks track bodies in the order given: the header declares as many tracks
+//! as there are chunks, at division 96.
+QByteArray smfOfTracks(const QList<QByteArray>& tracks, int format)
+{
+	QByteArray out("MThd", 4);
+	be32(out, 6);
+	be16(out, format);
+	be16(out, static_cast<int>(tracks.size()));
+	be16(out, 96);
+	for (const QByteArray& body : tracks)
+	{
+		out.append("MTrk", 4);
+		be32(out, static_cast<quint32>(body.size()));
+		out.append(body);
+	}
+	return out;
+}
+
+//! One note of \a key from tick 0 to tick 48, as one track body: 24 LMMS ticks at division 96.
+QByteArray oneNote(int key)
+{
+	QByteArray body;
+	body.append("\x00\x90", 2);          // note on at tick 0
+	body.append(static_cast<char>(key));
+	body.append("\x40", 1);              // velocity
+	body.append("\x30\x80", 2);          // +48 file ticks: note off
+	body.append(static_cast<char>(key));
+	body.append("\x00", 1);
+	body.append("\x00\xFF\x2F\x00", 4);  // end of track
+	return body;
 }
 
 } // namespace
@@ -192,6 +242,72 @@ private slots:
 		QVERIFY2(overAllocs + Noise < capAllocs, qPrintable(QStringLiteral(
 			"reading the cap plus one allocated %1 times, against %2 for exactly the cap: the still-open notes were counted only after they were materialised")
 			.arg(overAllocs).arg(capAllocs)));
+	}
+
+	void aNotePastTheEnginesTickRangeIsRefused()
+	{
+		// new-p14-316: division 1 makes one file tick 48 LMMS ticks, so the largest delta the format allows
+		// (0x0FFFFFFF) converts to 12,884,901,840 - past the 32-bit tick the arranger holds a position in.
+		// The reader answered ok and left the narrowing to whoever placed the note.
+		QByteArray far;
+		far.append(vlq(0x0FFFFFFF));        // the note-on comes this many file ticks in
+		far.append("\x90\x3C\x40", 3);      // C4 on
+		far.append("\x00\x80\x3C\x00", 4);  // C4 off at the same file tick
+		far.append("\x00\xFF\x2F\x00", 4);  // end of track
+		const interchange::SmfNoteRead past = interchange::readSmfNotes(smf(far, 1));
+		QVERIFY2(!past.ok, "a note starting at 12,884,901,840 LMMS ticks was read as a success");
+		QVERIFY2(!past.error.isEmpty(), "the refusal of a note past the engine's tick range names no reason");
+		QVERIFY2(past.notes.empty(), "a refused file still handed its notes back");
+
+		// The END of a note is a tick the arranger holds too, and a still-open note is closed at its track's
+		// end: 44,739,242 file ticks at division 1 are 2,147,483,616 LMMS ticks, inside int32, and the note
+		// runs to the end-of-track marker one file tick later - 2,147,483,664. The start fits and the end does
+		// not, so it is the end that has to refuse this one.
+		QByteArray endsPast;
+		endsPast.append(vlq(44739242));
+		endsPast.append("\x90\x3C\x40", 3);      // C4 on
+		endsPast.append("\x01\xFF\x2F\x00", 4);  // +1 file tick: end of track, which closes the note
+		const interchange::SmfNoteRead endsFar = interchange::readSmfNotes(smf(endsPast, 1));
+		QVERIFY2(!endsFar.ok, "a note ending at 2,147,483,664 LMMS ticks was read as a success");
+		QVERIFY2(!endsFar.error.isEmpty(), "the refusal of a note ending past the engine's tick range names no reason");
+
+		// Nothing legible is refused for being far into its FILE: the same 0x0FFFFFFF delta at division 480 is
+		// 26,843,546 LMMS ticks, a position the arranger holds, and the note reads exactly.
+		QByteArray big;
+		big.append(vlq(0x0FFFFFFF));
+		big.append("\x90\x3C\x40", 3);
+		big.append("\x00\xFF\x2F\x00", 4);
+		const interchange::SmfNoteRead fine = interchange::readSmfNotes(smf(big, 480));
+		QVERIFY2(fine.ok, qPrintable(fine.error));
+		QCOMPARE(static_cast<int>(fine.notes.size()), 1);
+		QCOMPARE(fine.notes[0].start, 26843546LL);
+		QCOMPARE(fine.endTick, 26843547LL);
+	}
+
+	void formatTwoSequencesAreRefusedRatherThanMergedOntoOneTimeline()
+	{
+		// new-p14-315: a format 2 file is a set of INDEPENDENT sequences, each with its own tick
+		// origin - they do not play together. The reader places every track of a file on one
+		// timeline, so two sequences that both begin at tick 0 came back as two notes sounding
+		// together: a chord the file never played. Such a file has no single timeline to read.
+		const QList<QByteArray> sequences{oneNote(60), oneNote(64)};
+		const interchange::SmfNoteRead independent = interchange::readSmfNotes(smfOfTracks(sequences, 2));
+		QVERIFY2(!independent.ok, "a format 2 file's independent sequences were merged onto one timeline");
+		QVERIFY2(!independent.error.isEmpty(), "the refusal of a format 2 file names no reason");
+		QVERIFY2(independent.error.contains(QStringLiteral("format 2")), qPrintable(independent.error));
+		QVERIFY2(independent.notes.empty(), "a refused format 2 file still handed back notes");
+
+		// The control: the same two tracks in format 1 DO share a tick origin - that is the format
+		// whose tracks the reader merges - so they still read as two notes at tick 0.
+		const interchange::SmfNoteRead merged = interchange::readSmfNotes(smfOfTracks(sequences, 1));
+		QVERIFY2(merged.ok, qPrintable(merged.error));
+		QCOMPARE(static_cast<int>(merged.notes.size()), 2);
+		QCOMPARE(merged.notes[0].key, 60);
+		QCOMPARE(merged.notes[0].start, 0LL);
+		QCOMPARE(merged.notes[0].length, 24LL);
+		QCOMPARE(merged.notes[1].key, 64);
+		QCOMPARE(merged.notes[1].start, 0LL);
+		QCOMPARE(merged.endTick, 24LL);
 	}
 };
 

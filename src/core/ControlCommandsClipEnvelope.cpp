@@ -154,6 +154,14 @@ ControlResult setEnvelope(const QJsonObject& args)
 	const ClipEdits before = ref.clip->clipEdits();
 	ClipEdits after = before;
 	if (!readPoints(args.value(QStringLiteral("points")).toArray(), ref.clip->length().getTicks(), &after, &error)) { return error; }
+	// Luna cluster new-p22-7: the points the clip already has are no edit - Clip::setClipEdits drops
+	// an identical write, so all that was left was a journal step that takes nothing back. Compared
+	// AFTER readPoints' sort, so the same points in another wire order are equal too. No step, no
+	// transaction: ControlRegistry's changedNothing rule, and note.resize takes the same guard.
+	if (after == before)
+	{
+		return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("points"), pointsJson(before)}});
+	}
 	ref.clip->addJournalCheckPoint();
 	ref.clip->setClipEdits(after);
 	QJsonObject result{{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("points"), pointsJson(after)}};
@@ -253,10 +261,16 @@ ControlResult setSnapPoint(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("the snap point must be inside the clip"));
 	}
 	ClipEdits after = ref.clip->clipEdits();
-	after.snapTicks = ticks;
-	ref.clip->addJournalCheckPoint();
-	ref.clip->setClipEdits(after);
-	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("ticks"), ticks}});
+	// The point the clip already has is not an edit: no checkpoint, so no undo step (Rune W13).
+	const bool changed = after.snapTicks != ticks;
+	if (changed)
+	{
+		after.snapTicks = ticks;
+		ref.clip->addJournalCheckPoint();
+		ref.clip->setClipEdits(after);
+	}
+	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("ticks"), ticks},
+		{QStringLiteral("changed"), changed}});
 }
 
 //! 0.5.0 ED-153: a sample clip's formants - kept while it is transposed, and shifted on their own.
@@ -301,7 +315,8 @@ void registerClipEnvelopeCommands(ControlRegistry& registry)
 
 	defineCommand(registry, QStringLiteral("clip.set_snap_point"), QStringLiteral("Set the point inside a clip, 'ticks' from its "
 		"start, that lands on the grid when the clip is dragged - a sample's downbeat after a pickup (0 snaps by the start, as "
-		"before). Saved with the clip. Reversible through the ProjectJournal (Clip checkpoint)."),
+		"before). Read back as `snap_ticks` by clip.get_state and clip.list. `changed` is false, and there is no undo step, "
+		"when the clip already has that point. Saved with the clip. Reversible through the ProjectJournal (Clip checkpoint)."),
 		{{QStringLiteral("clip"), stringProperty()}, {QStringLiteral("ticks"), integerProperty()}}, {QStringLiteral("clip"), QStringLiteral("ticks")},
 		true, setSnapPoint);
 

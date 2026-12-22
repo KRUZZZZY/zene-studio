@@ -83,7 +83,7 @@ LMMS_EXPORT QByteArray encodePcpMapRequest(const QByteArray& nonce, const QHostA
 LMMS_EXPORT PcpReply decodePcpReply(const QByteArray& bytes, const QByteArray& nonce);
 LMMS_EXPORT QString pcpResultText(quint8 result);
 
-//! The default gateway in /proc/net/route's text (lowest metric); null when there is none.
+//! The default gateway in /proc/net/route's text (the lowest-metric default route that is up); null when there is none.
 LMMS_EXPORT QHostAddress gatewayFromProcRoute(const QByteArray& text);
 
 //! An SSDP M-SEARCH for \a searchTarget.
@@ -112,6 +112,17 @@ LMMS_EXPORT int soapErrorCode(const QByteArray& xml);
 //! False for private, carrier-grade-NAT (100.64/10), loopback, link-local and reserved IPv4 addresses: a
 //! mapping on such an "external" address is behind another NAT and unreachable from the internet.
 LMMS_EXPORT bool isPublicIPv4(const QHostAddress& address);
+
+//! True when \a address can be this host's address on a LAN a router sits on: RFC1918 private,
+//! carrier-grade-NAT (100.64/10) and ordinary public unicast IPv4. False for loopback, link-local
+//! (169.254/16), 0.0.0.0/8, multicast/reserved and the other never-routable ranges (documentation,
+//! benchmarking, 192.0.0.0/24 except its two anycasts) and for non-IPv4 addresses. Such an address
+//! cannot serve as the subnet a gateway address is guessed from, nor name this host to its router.
+LMMS_EXPORT bool isUsableLanIPv4(const QHostAddress& address);
+//! The preferred LAN address among \a candidates, in enumeration order: the first usable RFC1918
+//! private address if there is one, else the first usable carrier-grade-NAT address, else the first
+//! usable public one; a null address when no candidate is usable.
+LMMS_EXPORT QHostAddress preferredLanAddress(const QList<QHostAddress>& candidates);
 
 } // namespace lmms::portmap
 

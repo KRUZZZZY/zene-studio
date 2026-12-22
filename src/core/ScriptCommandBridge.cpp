@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QByteArray>
 #include <QHash>
@@ -33,6 +34,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 
+#include "DeprecationHelper.h"
 #include "ScriptDawBindings.h"
 #include "ScriptEngine.h"
 
@@ -52,6 +54,21 @@ namespace
 
 //! Nesting beyond this is refused rather than recursed into (a self-referencing table).
 constexpr int MaxDepth = 16;
+
+//! A conversion's failure, or empty while it is going well. A table past MaxDepth used to become a
+//! default QJsonValue - JSON null, indistinguishable from a null the script passed - so a command
+//! could run on data the script never sent (BUG 15, cluster 5343). The failure travels out of the
+//! recursion instead, and the caller refuses the call before anything is enqueued.
+struct Conversion
+{
+	QString error;
+
+	bool failed() const { return !error.isEmpty(); }
+	void fail(const QString& why)
+	{
+		if (error.isEmpty()) { error = why; }
+	}
+};
 
 QString fromLuaString(lua_State* L, int index)
 {
@@ -111,7 +128,7 @@ bool isPathKey(const QString& key)
 	return pathKey.match(key).hasMatch();
 }
 
-QJsonValue luaToJson(lua_State* L, int index, int depth);
+QJsonValue luaToJson(lua_State* L, int index, int depth, Conversion& conversion);
 
 //! A table whose keys are exactly 1..n is an array; any other table is an object.
 bool isSequence(lua_State* L, int index)
@@ -127,10 +144,15 @@ bool isSequence(lua_State* L, int index)
 	return length > 0 && keys == length;
 }
 
-QJsonValue tableToJson(lua_State* L, int index, int depth)
+QJsonValue tableToJson(lua_State* L, int index, int depth, Conversion& conversion)
 {
 	index = lua_absindex(L, index);
-	if (depth > MaxDepth) { return QJsonValue(); }
+	if (depth > MaxDepth)
+	{
+		conversion.fail(QStringLiteral("arguments nest deeper than %1 levels (or a table refers to itself)")
+			.arg(MaxDepth));
+		return QJsonValue();
+	}
 	if (isSequence(L, index))
 	{
 		QJsonArray array;
@@ -138,7 +160,7 @@ QJsonValue tableToJson(lua_State* L, int index, int depth)
 		for (lua_Integer i = 1; i <= length; ++i)
 		{
 			lua_rawgeti(L, index, i);
-			array.append(luaToJson(L, -1, depth + 1));
+			array.append(luaToJson(L, -1, depth + 1, conversion));
 			lua_pop(L, 1);
 		}
 		return array;
@@ -147,13 +169,13 @@ QJsonValue tableToJson(lua_State* L, int index, int depth)
 	lua_pushnil(L);
 	while (lua_next(L, index) != 0)
 	{
-		if (lua_type(L, -2) == LUA_TSTRING) { object.insert(fromLuaString(L, -2), luaToJson(L, -1, depth + 1)); }
+		if (lua_type(L, -2) == LUA_TSTRING) { object.insert(fromLuaString(L, -2), luaToJson(L, -1, depth + 1, conversion)); }
 		lua_pop(L, 1);
 	}
 	return object;
 }
 
-QJsonValue luaToJson(lua_State* L, int index, int depth)
+QJsonValue luaToJson(lua_State* L, int index, int depth, Conversion& conversion)
 {
 	switch (lua_type(L, index))
 	{
@@ -162,7 +184,7 @@ QJsonValue luaToJson(lua_State* L, int index, int depth)
 		return lua_isinteger(L, index) ? QJsonValue(static_cast<qint64>(lua_tointeger(L, index)))
 			: QJsonValue(lua_tonumber(L, index));
 	case LUA_TSTRING: return fromLuaString(L, index);
-	case LUA_TTABLE: return tableToJson(L, index, depth);
+	case LUA_TTABLE: return tableToJson(L, index, depth, conversion);
 	default: return QJsonValue();
 	}
 }
@@ -199,12 +221,23 @@ void pushNumber(lua_State* L, double d)
 	else { lua_pushnumber(L, d); }
 }
 
+//! Qt 6 keeps an integer QJsonValue's bits exactly, but only for a read through toInteger()
+//! (qjsonvalue.html, QJsonValue(qint64)); toDouble() rounds anything above 2^53, and pushNumber()
+//! cannot recover what is gone (BUG 8, cluster new-p15-183). Read the integer form first.
+void pushJsonNumber(lua_State* L, const QJsonValue& value)
+{
+	constexpr qint64 NotAnInteger = std::numeric_limits<qint64>::min();
+	const qint64 integer = jsonInteger(value, NotAnInteger);
+	if (integer != NotAnInteger) { lua_pushinteger(L, static_cast<lua_Integer>(integer)); return; }
+	pushNumber(L, value.toDouble());
+}
+
 void pushJson(lua_State* L, const QJsonValue& value)
 {
 	switch (value.type())
 	{
 	case QJsonValue::Bool: lua_pushboolean(L, value.toBool()); return;
-	case QJsonValue::Double: pushNumber(L, value.toDouble()); return;
+	case QJsonValue::Double: pushJsonNumber(L, value); return;
 	case QJsonValue::String: pushString(L, value.toString()); return;
 	case QJsonValue::Array: pushArray(L, value.toArray()); return;
 	case QJsonValue::Object: pushObject(L, value.toObject()); return;
@@ -282,7 +315,13 @@ int luaCommand(lua_State* L)
 		return pushFailure(L, QStringLiteral("'%1' expects a table of arguments (or none), got %2")
 			.arg(id, luaL_typename(L, 2)), QStringLiteral("invalid_args"));
 	}
-	QJsonObject args = lua_istable(L, 2) ? luaToJson(L, 2, 0).toObject() : QJsonObject();
+	Conversion conversion;
+	QJsonObject args = lua_istable(L, 2) ? luaToJson(L, 2, 0, conversion).toObject() : QJsonObject();
+	if (conversion.failed())
+	{
+		return pushFailure(L, QStringLiteral("'%1': %2").arg(id, conversion.error),
+			controlErrorKindName(ControlErrorKind::InvalidArgs));
+	}
 	if (const QString why = refusalFor(id); !why.isEmpty()) { return pushFailure(L, why, QStringLiteral("refused")); }
 	emptyTablesAsArrays(id, args);
 	QString error;
@@ -329,9 +368,14 @@ int luaCommands(lua_State* L)
 
 } // namespace
 
-QJsonObject tableToObject(lua_State* L, int index)
+bool tableToObject(lua_State* L, int index, QJsonObject& object, QString* error)
 {
-	return lua_istable(L, index) ? luaToJson(L, index, 0).toObject() : QJsonObject();
+	Conversion conversion;
+	object = lua_istable(L, index) ? luaToJson(L, index, 0, conversion).toObject() : QJsonObject();
+	if (!conversion.failed()) { return true; }
+	object = QJsonObject();
+	if (error != nullptr) { *error = conversion.error; }
+	return false;
 }
 
 void pushJsonObject(lua_State* L, const QJsonObject& object)

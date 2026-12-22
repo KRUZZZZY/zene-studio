@@ -59,7 +59,9 @@ auto resolveEventInputBus(Steinberg::Vst::IComponent* component) -> Steinberg::i
  * source/media/miditovst.h at the pinned commit): a note-on with velocity 0 is
  * the MIDI idiom for a note-off. The note id is the one NoteIds resolved for
  * the event (-1 when the plug-in takes no note ids); a note expression with no
- * id names no voice, so it is not carried (returns false).
+ * id names no voice, so it is not carried (returns false). A note expression
+ * whose value is NaN names no value either, and is not carried for the same
+ * reason: std::clamp does not order a NaN, so it would otherwise pass through.
  */
 auto midiToVst3Event(const MidiEventIn& midi, Steinberg::int32 busIndex,
 	Steinberg::int32 noteId, Steinberg::Vst::Event* event) -> bool;
@@ -69,8 +71,11 @@ auto midiToVst3Event(const MidiEventIn& midi, Steinberg::int32 busIndex,
  *
  * Real-time path: allocates nothing (the scratch vector is sized in
  * prepare()), takes no locks, and stops when the block is full - anything left
- * queued is picked up by the next block. At most kMaxMidiEventsPerBlock events
- * are taken per call, so the work per block is bounded.
+ * queued is picked up by the next block, at THAT block's first frame: an
+ * offset is block-relative, so the one it was pushed with names a different
+ * instant once its own block has passed (the queue rebases it, see
+ * MidiQueue::carryRemainingToNextBlock()). At most kMaxMidiEventsPerBlock
+ * events are taken per call, so the work per block is bounded.
  *
  * A controller \a controllers maps becomes a point in \a changes at its own
  * frame, bounded to [0, frames - 1] (0.5.0 W4); the request's list is sliced

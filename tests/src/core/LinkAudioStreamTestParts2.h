@@ -179,3 +179,126 @@ void LinkAudioStreamTest::theStreamLeavesLinkSyncAlone() {
 	run(QStringLiteral("link.set_quantum"), {{QStringLiteral("quantum"), before.value(QStringLiteral("quantum")).toInt()}});
 	run(QStringLiteral("link.audio_set_enabled"), {{QStringLiteral("enabled"), false}});
 }
+void LinkAudioStreamTest::reconfigureAndDisableClearThePrimedReportBeforeTheNextPeriod() {
+	// Deterministic, no sleep and no race: prime through the receive seams, then reconfigure
+	// or disable and read report() before any further process() period.
+	constexpr std::size_t Period = 480;   // 10 ms at 48 kHz; the jitter target at 5 ms is two periods
+	LinkAudioStream stream;
+	std::string why;
+	LinkAudioStreamTestAccess::enableReceiver(stream, 5);
+	std::vector<SampleFrame> mix(Period, SampleFrame(0.f, 0.f));
+	stream.process(mix.data(), mix.size(), Rate);   // the epoch bump of enableReceiver is taken here
+	std::vector<float> incoming(960 * AudioChannels, 1.f);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+	std::fill(mix.begin(), mix.end(), SampleFrame(0.f, 0.f));
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, true);
+
+	// Reconfigure path (publish -> resetCounters): no period has run on the new configuration,
+	// so the report must already say unprimed; the period counter proves the reset ran.
+	QVERIFY2(stream.configure(receiver(5), &why), why.c_str());
+	QVERIFY(stream.report().running);
+	QCOMPARE(stream.report().periods, std::uint64_t{0});
+	QCOMPARE(stream.report().primed, false);
+
+	// The normal path still works after that: an empty period stays unprimed, fresh audio primes.
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, false);
+	std::fill(incoming.begin(), incoming.end(), 1.f);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, true);
+
+	// Disable path: configure() stops the stream and no publish/resetCounters runs, so the
+	// stopped report must say unprimed at once.
+	QVERIFY2(stream.configure(AudioStreamConfig{}, &why), why.c_str());
+	QVERIFY(!stream.report().running);
+	QCOMPARE(stream.report().primed, false);
+
+	// Prime once more, then reconfigure to send-only: receivePeriod never runs again there,
+	// so a stale primed flag cleared only by a receive period would survive forever.
+	QVERIFY2(stream.configure(receiver(5), &why), why.c_str());
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, true);
+	QVERIFY2(stream.configure(senderTo(9), &why), why.c_str());
+	QCOMPARE(stream.report().primed, false);
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, false);
+	QVERIFY2(stream.configure(AudioStreamConfig{}, &why), why.c_str());
+	QCOMPARE(stream.report().primed, false);
+}
+void LinkAudioStreamTest::anInFlightPeriodDoesNotRestorePrimedAfterDisable() {
+	// Controlled interleaving, no time or scheduling assumption: the report-hold seam stops the
+	// audio thread inside receivePeriod(), after it computed primed=true for a period that
+	// tap() had already started, and before it publishes that verdict. The disable below lands
+	// entirely inside that held window; releasing the hold then lets the old period finish.
+	constexpr std::size_t Period = 480;   // 10 ms at 48 kHz; the jitter target at 5 ms is two periods
+	LinkAudioStream stream;
+	std::string why;
+	QVERIFY2(stream.configure(receiver(5), &why), why.c_str());
+	std::vector<SampleFrame> mix(Period, SampleFrame(0.f, 0.f));
+	stream.process(mix.data(), mix.size(), Rate);   // warmup: learn the rate, take the epoch
+	std::vector<float> incoming(960 * AudioChannels, 1.f);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+
+	const std::uint64_t holdsBefore = LinkAudioStreamSeam::reportHolds();
+	LinkAudioStreamSeam::setReportHold(true);
+	std::thread audio([&] { stream.process(mix.data(), mix.size(), Rate); });
+	// Whatever fails below, the held period is released and joined before locals are destroyed.
+	struct ReleaseAndJoin {
+		std::thread& thread;
+		~ReleaseAndJoin()
+		{
+			LinkAudioStreamSeam::setReportHold(false);
+			if (thread.joinable()) { thread.join(); }
+		}
+	} guard{audio};
+	QVERIFY2(waitForReportHolds(holdsBefore + 1, 5000), "the audio thread never reached the report hold");
+
+	QVERIFY2(stream.configure(AudioStreamConfig{}, &why), why.c_str());   // disable, period still held
+	QVERIFY(!stream.report().running);
+	LinkAudioStreamSeam::setReportHold(false);
+	audio.join();
+	QCOMPARE(stream.report().primed, false);   // the old period's verdict must not resurrect primed
+	QVERIFY(!stream.report().running);
+}
+void LinkAudioStreamTest::anInFlightPeriodDoesNotRestorePrimedAfterReconfigure() {
+	// The same held period, landed across a reconfiguration to a fresh enabled stream instead
+	// of a disable: the new configuration must not report the old period's primed verdict.
+	constexpr std::size_t Period = 480;
+	LinkAudioStream stream;
+	std::string why;
+	QVERIFY2(stream.configure(receiver(5), &why), why.c_str());
+	std::vector<SampleFrame> mix(Period, SampleFrame(0.f, 0.f));
+	stream.process(mix.data(), mix.size(), Rate);   // warmup: learn the rate, take the epoch
+	std::vector<float> incoming(960 * AudioChannels, 1.f);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+
+	const std::uint64_t holdsBefore = LinkAudioStreamSeam::reportHolds();
+	LinkAudioStreamSeam::setReportHold(true);
+	std::thread audio([&] { stream.process(mix.data(), mix.size(), Rate); });
+	struct ReleaseAndJoin {
+		std::thread& thread;
+		~ReleaseAndJoin()
+		{
+			LinkAudioStreamSeam::setReportHold(false);
+			if (thread.joinable()) { thread.join(); }
+		}
+	} guard{audio};
+	QVERIFY2(waitForReportHolds(holdsBefore + 1, 5000), "the audio thread never reached the report hold");
+
+	QVERIFY2(stream.configure(receiver(5), &why), why.c_str());   // reconfigure, period still held
+	QVERIFY(stream.report().running);
+	LinkAudioStreamSeam::setReportHold(false);
+	audio.join();
+	QCOMPARE(stream.report().primed, false);   // stale verdict masked; no new period has primed yet
+
+	// The normal path still works on the new configuration: fresh audio primes it again.
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(LinkAudioStreamTestAccess::writeRx(stream, incoming.data(), 960), std::size_t{960});
+	stream.process(mix.data(), mix.size(), Rate);
+	QCOMPARE(stream.report().primed, true);
+	QVERIFY2(stream.configure(AudioStreamConfig{}, &why), why.c_str());
+}

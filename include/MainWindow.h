@@ -31,10 +31,14 @@
 #include <QMainWindow>
 #include <QMdiArea>
 
+#include <algorithm>
+#include <limits>
+
 #include "ConfigManager.h"
 
 class QAction;
 class QDomElement;
+class QLabel;
 
 namespace lmms
 {
@@ -55,11 +59,20 @@ class MainWindow : public QMainWindow
 public:
 	//! The single-window shell (docs/UI-SHELL.md): its panels, views and layout.
 	Shell* shell() const { return m_shell; }
+	//! What the workspace says about an audio output nobody can hear (gui-1201, D-FRS4): empty
+	//! when \a runningDevice can be heard. The predicate is audio.test_tone's `audible`: a start
+	//! that failed, or the Dummy device - which is a VALID device, so the fallback warning in
+	//! finalize() is silent for it and this notice is the only thing the window says.
+	static QString audioOutputNotice(const QString& runningDevice, bool startFailed);
 	//! Show or hide a shell panel by id (ShellLayout::panels()); the visibility afterwards.
 	bool togglePanel(const QString& id);
 	//! Bring a panel into view - switching view if the current one does not offer it - and
 	//! give its editor focus: what opening a clip in the note editor does.
 	void revealPanel(const QString& id);
+	//! The window never needs more room than the screen it opens on has: a layout minimum larger than
+	//! that (accessible mode's targets on a short display) would grow the window past the screen's edge
+	//! instead of squeezing its panels - GUI sweep 050/m0-train-61, src/gui/MainWindow.cpp.
+	QSize minimumSizeHint() const override;
 
 	//! The never-shown parent of the floating secondary windows. Kept so that widgets created
 	//! with it as their parent (dialogs, plugin views) keep a valid owner.
@@ -112,9 +125,20 @@ public:
 
 	static const int m_autoSaveShortTime = 10 * 1000; // 10s short loop
 
-	void autoSaveTimerReset( int msec = ConfigManager::inst()->
-					value( "ui", "saveinterval" ).toInt()
-						* 60 * 1000 )
+	//! The configured interval in minutes (ui/saveinterval), converted to milliseconds for QTimer.
+	//! Done in 64-bit (and clamped to what QTimer holds) so a huge configured value cannot
+	//! overflow int on the way: past INT_MAX/60000 minutes the product used to wrap negative
+	//! (or to a small positive) and arm the timer at the wrong period.
+	static int autoSaveIntervalMsec()
+	{
+		const qint64 minutes = ConfigManager::inst()->value( "ui", "saveinterval" ).toInt();
+		const qint64 msec = minutes * 60 * 1000;
+		return static_cast<int>(std::clamp(msec,
+			static_cast<qint64>(std::numeric_limits<int>::min()),
+			static_cast<qint64>(std::numeric_limits<int>::max())));
+	}
+
+	void autoSaveTimerReset( int msec = autoSaveIntervalMsec() )
 	{
 		if( msec < m_autoSaveShortTime ) // No 'saveinterval' in .zenestudio.xml
 		{
@@ -231,6 +255,9 @@ private:
 
 	void finalize();
 
+	//! Puts audioOutputNotice() in the window's own status bar, once, when there is one to show.
+	void showAudioOutputNotice();
+
 	void toggleWindow( QWidget *window, bool forceShow = false );
 	//! View-menu actions for the floating windows (controller rack Ctrl+6, project notes
 	//! Ctrl+7, scales and keymaps), created once and owned by this window.
@@ -297,6 +324,8 @@ private:
 	QList<QAction*> m_floatingWindowActions;
 
 	ShellButton * m_metronomeToggle;
+
+	QLabel * m_audioOutputNotice = nullptr;
 
 	SessionState m_session;
 	

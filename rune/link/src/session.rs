@@ -203,6 +203,8 @@ pub struct Session {
     ping_slot: Slot,
     poll_slot: Slot,
     poll_pending: bool,
+    /// The project was saved or replaced: `project.get_state` is due now, and an answer still on its way is old.
+    reread: bool,
     last_seq: Option<i64>,
     /// The engine's event sequence number when the subscription began (from its reply).
     sub_seq: Arc<Mutex<Option<i64>>>,
@@ -283,6 +285,7 @@ impl Session {
             ping_slot: Arc::new(Mutex::new(None)),
             poll_slot: Arc::new(Mutex::new(None)),
             poll_pending: false,
+            reread: false,
             last_seq: None,
             sub_seq: Arc::new(Mutex::new(None)),
             subscription: Arc::new(Mutex::new(None)),
@@ -585,6 +588,12 @@ impl Session {
             return self.on_drop();
         }
         self.take_engine_events();
+        if std::mem::take(&mut self.reread) {
+            (self.poll_slot, self.poll_pending) = (Default::default(), false);
+            self.request_state();
+            self.phase = Phase::Ready { last_poll: Instant::now() };
+            return;
+        }
         let polled = self.poll_slot.lock().unwrap().take();
         if let Some(r) = polled {
             self.poll_pending = false;
@@ -639,13 +648,15 @@ impl Session {
                 // W5: a new version is a save; a new document and an alternative replace the session.
                 "project.save" | "project.open" | "project.new" | "project.switch" | "project.save_version" | "project.new_document" | "project.alternative_switch" => {
                     info.changed_since_save = false;
-                    self.poll_pending = false; // reread file and flag at once
+                    info.engine_modified = false;
+                    self.reread = true;
                 }
                 // W16: a restore with `reload` reopens the restored file, as project.open does (one
                 // event, measured on a483cb4c29); without it the session no longer matches its file.
                 "revisions.restore" if ev["args"]["reload"] == true => {
                     info.changed_since_save = false;
-                    self.poll_pending = false;
+                    info.engine_modified = false;
+                    self.reread = true;
                 }
                 // A seek is announced (and journalled) but changes nothing a save keeps: the
                 // engine reports `modified: false` and `unsaved_changes: "none"` after seeks

@@ -436,6 +436,16 @@ int controlHostBusChannels(const QString& targetId)
 	return count > 2 ? count : 2;
 }
 
+QStringList controlHostBusSpeakers(const QString& targetId)
+{
+	ControlResult ignored;
+	if (!targetId.startsWith(QLatin1String("ch-"))) { return {}; }
+	const MixerChannel* channel = resolveMixerChannel(targetId, &ignored);
+	if (channel == nullptr) { return {}; }
+	const QStringList names = surround::speakerNames(channel->m_surround.format());
+	return names.size() > 2 ? names : QStringList{};
+}
+
 void fitPinsToHostBus(const QString& targetId, AudioPortsModel* model)
 {
 	if (model != nullptr) { model->growTrackChannels(controlHostBusChannels(targetId)); }

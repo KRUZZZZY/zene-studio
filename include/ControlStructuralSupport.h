@@ -82,6 +82,13 @@ namespace control
 //! corrupt track. The same figure the device-state snapshot uses.
 constexpr int StructuralSnapshotLimit = 65536;
 
+//! The bound for a removal the USER asked for in the GUI (gui-1129). The control
+//! surface keeps StructuralSnapshotLimit so a command cannot make the undo stack
+//! hold an arbitrary document; a person deleting their own track must not lose the
+//! undo because the track is big - the journal keeps the newest step whatever its
+//! size (ProjectJournal::trimUndoStack), so the capture is simply not bounded here.
+constexpr int UserRemovalSnapshotLimit = 0x7fffffff;
+
 //! Index of \a track in \a container's list, or -1 when it is not in it.
 LMMS_EXPORT int trackIndexIn(const TrackContainer* container, const Track* track);
 
@@ -113,9 +120,10 @@ LMMS_EXPORT bool moveTrackToIndex(Track* track, int index);
  *  journalling, or a track too large to capture); the caller then reports the
  *  deletion as NOT reversible instead of claiming it can be undone, because a
  *  caller that undoes a step that was never recorded would take back the WRONG
- *  edit.
+ *  edit. \a maxChars bounds the captured document (default: the control surface's
+ *  StructuralSnapshotLimit; the GUI passes UserRemovalSnapshotLimit).
  */
-LMMS_EXPORT bool journalTrackRemoval(Track* track);
+LMMS_EXPORT bool journalTrackRemoval(Track* track, int maxChars = StructuralSnapshotLimit);
 
 /*! Records the inverse of deleting \a owner TOGETHER WITH its child automation
  *  lanes (every AutomationTrack whose followsTrack() is `owner`'s id) as ONE
@@ -129,7 +137,7 @@ LMMS_EXPORT bool journalTrackRemoval(Track* track);
  *  nothing could be recorded (no journal, a journal that is not journalling, or
  *  any captured track too large).
  */
-LMMS_EXPORT bool journalTrackRemovalWithLanes(Track* owner);
+LMMS_EXPORT bool journalTrackRemovalWithLanes(Track* owner, int maxChars = StructuralSnapshotLimit);
 
 /*! Records the inverse of a reorder of \a track from \a fromIndex to
  *  \a toIndex: one structural step whose undo puts the track back at
@@ -137,8 +145,13 @@ LMMS_EXPORT bool journalTrackRemovalWithLanes(Track* owner);
  *  is not a serialized property of any track, so there is no object checkpoint
  *  for it - the recorded pair IS the mechanism.
  *
- *  False when no step was recorded (no journal, or a journal that is not
- *  journalling): a reorder nobody recorded has no inverse.
+ *  False when no step was recorded: no journal, a journal that is not
+ *  journalling, or a source/destination index the song does not have. The last
+ *  one is refused because the step's replay asks moveTrackToIndex(), which
+ *  refuses an index past the end - such a step could never do its work, yet it
+ *  would still sit on the undo stack and the next control.undo would consume it
+ *  and take back no edit (new-p23-69). A reorder nobody recorded has no
+ *  inverse.
  */
 LMMS_EXPORT bool journalTrackMove(Track* track, int fromIndex, int toIndex);
 
@@ -179,6 +192,15 @@ LMMS_EXPORT void detachEffect(EffectChain* chain, Effect* effect);
  *  and whose redo instantiates \a entry at \a slot again (plugin.load,
  *  plugin.replace, a script's loadEffect).
  *
+ *  \a chainWasEnabled is the chain's own on/off switch as it stood BEFORE the
+ *  device was appended, and the CALLER must capture it there: appending a device
+ *  switches a chain on (EffectChain::appendEffect) and taking the last one back
+ *  off switches it off again (EffectChain::removeEffect), so an undo that only
+ *  removed the device left an empty chain the user had switched ON switched OFF,
+ *  and the undo of a load onto a chain that was OFF switched it ON (new-p14-80).
+ *  The undo puts the captured value back without a journal checkpoint of its own;
+ *  the redo appends again, which is what leaves the chain on as the load did.
+ *
  *  Both this step and journalEffectRemoval()'s hold no chain pointer: they find
  *  the chain again by its owner's id (the track or mixer channel, and the rack
  *  chain) every time they run, and the device by its slot. A track.remove and its
@@ -186,7 +208,8 @@ LMMS_EXPORT void detachEffect(EffectChain* chain, Effect* effect);
  *  the same id, so a kept EffectChain* or Effect* would name freed memory. A step
  *  whose chain is gone does nothing.
  */
-LMMS_EXPORT void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot);
+LMMS_EXPORT void journalEffectLoad(EffectChain* chain, Effect* effect, const ControlDeviceEntry& entry, int slot,
+	bool chainWasEnabled);
 
 //! Find a recorded chain again by its owner's address; an unaddressable chain is guarded until deleted.
 LMMS_EXPORT std::function<EffectChain*()> recordedChainFinder(EffectChain* chain);

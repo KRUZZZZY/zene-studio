@@ -31,6 +31,7 @@
 #include "AutomatableModel.h"
 #include "ComboBoxModel.h"
 #include "JournallingObject.h"
+#include "NamedModel.h"
 #include "TempoSyncKnobModel.h"
 
 namespace lmms
@@ -161,6 +162,9 @@ public:
 	};
 
 
+	//! The chord page's knobs by the control surface's names (track.param_*).
+	NamedModels namedModels();
+
 private:
 	BoolModel m_chordsEnabledModel;
 	ComboBoxModel m_chordsModel;
@@ -200,6 +204,9 @@ public:
 	{
 		return "arpeggiator";
 	}
+
+	//! The arpeggio page's knobs by the control surface's names (track.param_*).
+	NamedModels namedModels();
 
 
 private:

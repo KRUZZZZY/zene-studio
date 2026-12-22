@@ -89,6 +89,7 @@ enum MidiStandardControllers
 	MidiControllerFootController = 4,
 	MidiControllerPortamentoTime = 5,
 	MidiControllerDataEntry = 6,
+	MidiControllerDataEntryLSB = 38,
 	MidiControllerMainVolume = 7,
 	MidiControllerBalance = 8,
 	MidiControllerPan = 10,
@@ -99,6 +100,8 @@ enum MidiStandardControllers
 	MidiControllerSostenuto = 66,
 	MidiControllerSoftPedal = 67,
 	MidiControllerLegatoFootswitch = 68,
+	MidiControllerNonRegisteredParameterNumberLSB = 98,
+	MidiControllerNonRegisteredParameterNumberMSB = 99,
 	MidiControllerRegisteredParameterNumberLSB = 100,
 	MidiControllerRegisteredParameterNumberMSB = 101,
 	// Channel Mode Messages are controllers too...

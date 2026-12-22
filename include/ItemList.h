@@ -156,6 +156,7 @@ public:
 
 protected:
 	bool eventFilter(QObject* watched, QEvent* event) override;
+	void closeEvent(QCloseEvent* event) override;
 
 private:
 	void selectionEdited();
@@ -170,6 +171,7 @@ private:
 	QLabel* m_status;
 	QTimer* m_reload;
 	bool m_syncing = false;
+	bool m_closing = false;  //!< a close was accepted: WA_DeleteOnClose will delete this panel deferred, so find()/open() must not reuse it (new-p15-88)
 };
 
 //! The sources of the canvases (ItemListSources*.cpp, ItemListAutomationSource.cpp).

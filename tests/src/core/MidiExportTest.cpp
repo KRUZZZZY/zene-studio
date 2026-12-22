@@ -40,15 +40,15 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 
-#include <csignal>
 #include <vector>
 
-#ifdef Q_OS_UNIX
-#include <sys/resource.h>
-#endif
+
+#include "FileSizeLimitTestSupport.h"
+#include "MidiExportTestSupport.h"
 
 #include "ControlProjectAssets.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "ExportFilter.h"
 #include "InstrumentTrack.h"
@@ -66,132 +66,12 @@ using namespace lmms;
 namespace
 {
 
-struct SmfEvent
-{
-	quint32 tick = 0;
-	int status = 0;      //!< 0xFF for meta, else the status byte with channel
-	int type = 0;        //!< meta type, or the first data byte
-	int data2 = 0;
-	QByteArray payload;  //!< meta payload
-};
-
-struct SmfTrack { std::vector<SmfEvent> events; };
-
-struct SmfFile
-{
-	int format = -1;
-	int division = 0;
-	std::vector<SmfTrack> tracks;
-};
-
-quint32 be32(const QByteArray& b, int o)
-{
-	return (quint32(uchar(b[o])) << 24) | (quint32(uchar(b[o + 1])) << 16)
-		| (quint32(uchar(b[o + 2])) << 8) | quint32(uchar(b[o + 3]));
-}
-int be16(const QByteArray& b, int o) { return (uchar(b[o]) << 8) | uchar(b[o + 1]); }
-
-quint32 readVlq(const QByteArray& b, int& o)
-{
-	quint32 v = 0;
-	uchar c;
-	do { c = uchar(b[o++]); v = (v << 7) | (c & 0x7F); } while (c & 0x80);
-	return v;
-}
-
-//! Reads one event at o (after its delta time); running status is carried in `running`.
-SmfEvent readEvent(const QByteArray& b, int& o, quint32 tick, int& running)
-{
-	SmfEvent e;
-	e.tick = tick;
-	int status = uchar(b[o]);
-	if (status < 0x80) { status = running; } else { ++o; }
-	e.status = status;
-	if (status == 0xFF)
-	{
-		e.type = uchar(b[o++]);
-		const quint32 len = readVlq(b, o);
-		e.payload = b.mid(o, int(len));
-		o += int(len);
-		return e;
-	}
-	running = status;
-	e.type = uchar(b[o++]);
-	if ((status & 0xF0) != 0xC0 && (status & 0xF0) != 0xD0) { e.data2 = uchar(b[o++]); }
-	return e;
-}
-
-bool parseSmf(const QByteArray& b, SmfFile* out)
-{
-	if (b.size() < 14 || b.left(4) != "MThd") { return false; }
-	out->format = be16(b, 8);
-	const int count = be16(b, 10);
-	out->division = be16(b, 12);
-	int o = 14;
-	for (int t = 0; t < count; ++t)
-	{
-		if (b.mid(o, 4) != "MTrk") { return false; }
-		const int end = o + 8 + int(be32(b, o + 4));
-		o += 8;
-		SmfTrack track;
-		quint32 tick = 0;
-		int running = 0;
-		while (o < end)
-		{
-			tick += readVlq(b, o);
-			track.events.push_back(readEvent(b, o, tick, running));
-		}
-		o = end;
-		out->tracks.push_back(track);
-	}
-	return true;
-}
-
-int tempoMicros(const SmfEvent& e)
-{
-	return (uchar(e.payload[0]) << 16) | (uchar(e.payload[1]) << 8) | uchar(e.payload[2]);
-}
-
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
-#ifdef Q_OS_UNIX
-/*! Lowers this process's file size limit for the lifetime of the object, so the kernel
- *  REFUSES a write past \a bytes (EFBIG) - a real refused write, not a simulated one. The
- *  signal that limit raises is ignored meanwhile. Both are restored on destruction. */
-class FileSizeLimit
-{
-public:
-	explicit FileSizeLimit(rlim_t bytes)
-	{
-		if (getrlimit(RLIMIT_FSIZE, &m_saved) != 0) { return; }
-		rlimit lowered = m_saved;
-		lowered.rlim_cur = bytes;
-		if (setrlimit(RLIMIT_FSIZE, &lowered) != 0) { return; }
-		m_previousSigxfsz = std::signal(SIGXFSZ, SIG_IGN);
-		m_applied = (m_previousSigxfsz != SIG_ERR);
-	}
 
-	~FileSizeLimit()
-	{
-		if (!m_applied) { return; }
-		std::signal(SIGXFSZ, m_previousSigxfsz);
-		setrlimit(RLIMIT_FSIZE, &m_saved);
-	}
-
-	FileSizeLimit(const FileSizeLimit&) = delete;
-	FileSizeLimit& operator=(const FileSizeLimit&) = delete;
-
-	bool applied() const { return m_applied; }
-
-private:
-	rlimit m_saved{};
-	void (*m_previousSigxfsz)(int) = SIG_DFL;
-	bool m_applied = false;
-};
-#endif
 
 } // namespace
 
@@ -561,6 +441,52 @@ private slots:
 #endif
 	}
 
+	/*! An EMPTY file at the temporary path is not an export. The path was taken, so the exporter
+	 *  created nothing; with the old existence-only check the handler read "the path exists" as
+	 *  "this call wrote it", installed the zero-byte file over the previous export and reported
+	 *  success. The command must be refused, the file left exactly as it was, and the
+	 *  previous export kept byte for byte. The case is portable: the file is put at the temporary
+	 *  path through the product's own seam, exactly where the export claims it. */
+	void anEmptyFileAtTheTemporaryPathIsNotAnExport()
+	{
+		// The export works at all in this process (the filter loads), so the refusal below
+		// is the occupied temporary path and nothing else.
+		const ControlResult works = run(QStringLiteral("project.export_midi"),
+			{{QStringLiteral("path"), m_dir.filePath(QStringLiteral("works.mid"))}});
+		QVERIFY2(works.ok, qPrintable(works.errorMessage));
+
+		const QString path = m_dir.filePath(QStringLiteral("empty-collision.mid"));
+		const QByteArray previous("PREVIOUS-EXPORT-BYTES");
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			QVERIFY(file.write(previous) == previous.size());
+		}
+
+		QString candidate;
+		bool wroteEmptyFile = false;
+		control::setControlExportMidiTempPathHook([&](const QString& tempPath) {
+			candidate = tempPath;
+			QFile file(tempPath);
+			// Opened, nothing written: the file at the temporary path is empty.
+			wroteEmptyFile = file.open(QIODevice::WriteOnly);
+		});
+		const ControlResult result = run(QStringLiteral("project.export_midi"),
+			{{QStringLiteral("path"), path}});
+		control::setControlExportMidiTempPathHook(nullptr);
+
+		QVERIFY(!candidate.isEmpty());
+		QVERIFY(wroteEmptyFile);
+		QVERIFY2(!result.ok, "the export reported success for an empty file at its temporary path");
+		// The file that was already there is untouched: not written to, not removed.
+		QVERIFY2(QFileInfo::exists(candidate), "the file at the temporary path was removed");
+		QCOMPARE(QFileInfo(candidate).size(), qint64(0));
+		// The previous export is still there, byte for byte.
+		QFile kept(path);
+		QVERIFY(kept.open(QIODevice::ReadOnly));
+		QCOMPARE(kept.readAll(), previous);
+	}
+
 	//! Zero pattern steps: writePatternClip() divides by `steps * 12`. The loader keeps a clip's step count at
 	//! one bar or more (MidiClip::loadSettings), so the export never divides by zero. This runs the pattern path
 	//! with a note in a pattern-store clip restored from a project element that says steps="0".
@@ -594,6 +520,49 @@ private slots:
 		QCOMPARE(ons, 1); // one note at tick 0 in a one-bar pattern
 	}
 
+	//! A store clip whose pattern the song has no PatternTrack for. The export walks ONE
+	//! per-pattern clip list entry per store clip, but the store's clip list is its own (a
+	//! restored <patternstore> is not cross-checked against the song's track list), so the two
+	//! can disagree. A clip with no pattern has no placement in the song and so contributes no
+	//! notes - and finding that out must never read past the end of the per-pattern list. Here
+	//! the list is EMPTY (the song has no pattern track at all), which the unguarded `*itr`
+	//! dereferences: the whole export process died before the guard.
+	void aStoreClipWithoutAPatternTrackIsSkippedNotReadPastTheEnd()
+	{
+		auto* pattern = dynamic_cast<PatternTrack*>(Track::create(Track::Type::Pattern, Engine::getSong()));
+		QVERIFY(pattern != nullptr);
+		// The pattern track goes in first: the store track then gets its clip for pattern 0.
+		auto* store = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::patternStore()));
+		QVERIFY(store != nullptr);
+		store->setName(QStringLiteral("Store"));
+		store->midiPort()->setOutputChannel(1);
+		// A second pattern's clip, as a store whose patterns outnumber the song's pattern tracks
+		// has: the clip list follows the patterns the store was given, not the song's tracks.
+		Engine::patternStore()->createClipsForPattern(1);
+		for (int i = 0; i < 2; ++i)
+		{
+			auto* clip = dynamic_cast<MidiClip*>(store->getClip(i));
+			QVERIFY2(clip != nullptr, qPrintable(QStringLiteral("store clip %1").arg(i)));
+			clip->addNote(Note(TimePos(24), TimePos(0), 60 + i, 100), false);
+			clip->rearrangeAllNotes();
+		}
+		// The song's only pattern track goes, the way File > Delete does it: the store keeps its
+		// last clip, so the export meets a store clip with no pattern to place it in - and an
+		// empty per-pattern list, because no pattern track is left.
+		QVERIFY(run(QStringLiteral("track.remove"),
+			{{QStringLiteral("track"), control::trackIdOf(pattern)}}).ok);
+		QCOMPARE(Engine::patternStore()->numOfPatterns(), 0);
+		QCOMPARE(store->numOfClips(), 1);
+
+		SmfFile file;
+		QVERIFY(exportAndParse(&file));
+		QCOMPARE(file.format, 1);
+		QCOMPARE(int(file.tracks.size()), 2); // conductor + the pattern-store instrument
+		int ons = 0;
+		for (const SmfEvent& e : file.tracks[1].events) { if ((e.status & 0xF0) == 0x90) { ++ons; } }
+		QCOMPARE(ons, 0); // the clip's pattern is not in the song, so no note is placed
+	}
+
 	//! A zero tempo is not a tempo: the encoder divides 60000000 by it, and the quotient (+inf)
 	//! has no uint32_t value. Neither entry point may record one, so the track encodes only the
 	//! valid change: 120 bpm = 500000 us per quarter at tick 480 (delta 0x83 0x60).
@@ -612,6 +581,33 @@ private slots:
 		track.writeEventsToBuffer(bytes);
 		const std::vector<uint8_t> expected{0x83, 0x60, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20};
 		QVERIFY2(bytes == expected, "a zero tempo was encoded beside the valid change");
+	}
+
+	//! A zero-duration note must not be serialized at all: equal-time events sort
+	//! note-offs before note-ons (for adjacent notes), so a note whose start and
+	//! end ticks are equal would end at its note-on and remain sounding. Both
+	//! entry points are covered, including a duration that truncates to zero
+	//! file ticks and a reversed tick range. The ordinary notes beside them,
+	//! including a same-pitch note starting exactly where the previous one
+	//! ends, keep their exact bytes and note-off-before-note-on order.
+	void aZeroDurationNoteIsOmittedNotSerializedNoteOffFirst()
+	{
+		MidiFile::MIDITrack track;
+		track.addNoteTicks(60, 100, 240, 240);
+		track.addNote(61, 100, 0.5, 0.0);
+		track.addNoteTicks(62, 100, 480, 240);
+		track.addNote(63, 100, 1.0, 0.001);
+		track.addNoteTicks(60, 100, 240, 480);
+		track.addNoteTicks(60, 100, 480, 720);
+
+		std::vector<uint8_t> bytes;
+		track.writeEventsToBuffer(bytes);
+		const std::vector<uint8_t> expected{
+			0x81, 0x70, 0x90, 60, 100,
+			0x81, 0x70, 0x80, 60, 100,
+			0x00, 0x90, 60, 100,
+			0x81, 0x70, 0x80, 60, 100};
+		QVERIFY2(bytes == expected, "a zero-duration or reversed note was serialized beside the valid notes");
 	}
 
 private:

@@ -27,16 +27,30 @@
  *  timing, snap to scale - on every clip it names, with the same arguments. The handlers run inside
  *  this one, so the registry merges every clip's checkpoint into ONE undo step. Every clip and the
  *  arguments for each are checked before anything is written; a clip the command finds nothing to do
- *  in (no notes in scope) is reported, not fatal. */
+ *  in (no notes in scope) is reported, not fatal. A clip the command REFUSES for its own reasons (a time
+ *  scale past the longest song) fails the whole batch: every clip and the undo history go back as they were. */
 
 #include <QJsonArray>
 #include <QSet>
+#include <QTextStream>
 
+#include <algorithm>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "AutomationClip.h"
+#include "ClipLinks.h"
 #include "ControlEdit.h"
+#include "DataFile.h"
+#include "Engine.h"
+#include "ProjectJournal.h"
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
 #include "ControlVocabulary.h"
 #include "MidiClip.h"
+#include "Note.h"
+#include "Song.h"
 #include "Track.h"
 
 namespace lmms
@@ -109,6 +123,157 @@ bool clipsNamed(const QJsonObject& args, QJsonArray* clips, ControlResult* error
 	return true;
 }
 
+//! One clip as it was: its saved state, its serialised text (to tell later whether anything changed it) and which
+//! notes were selected (a restore recreates the notes, and a note's selection is not part of its saved state).
+struct ClipBackup
+{
+	MidiClip* clip = nullptr;
+	std::shared_ptr<DataFile> state;
+	QString text;
+	std::vector<int> selected;
+};
+
+QString textOf(DataFile& state)
+{
+	QString text;
+	QTextStream stream(&text);
+	state.content().firstChildElement().save(stream, 0);
+	return text;
+}
+
+ClipBackup backupOf(MidiClip* clip)
+{
+	ClipBackup backup;
+	backup.clip = clip;
+	backup.state = std::make_shared<DataFile>(DataFile::Type::JournalData);
+	clip->saveState(*backup.state, backup.state->content());
+	backup.text = textOf(*backup.state);
+	int index = 0;
+	for (const Note* note : clip->notes())
+	{
+		if (note->selected()) { backup.selected.push_back(index); }
+		++index;
+	}
+	return backup;
+}
+
+//! The clips a batch can change: the named ones and every member of their link groups, because a handler that
+//! edits a linked clip mirrors the edit to the others (ClipLinks::mirrorContent).
+std::vector<MidiClip*> reachableClips(const QVector<QJsonObject>& calls)
+{
+	std::vector<MidiClip*> clips;
+	const auto add = [&clips](MidiClip* clip) {
+		if (clip != nullptr && std::find(clips.begin(), clips.end(), clip) == clips.end()) { clips.push_back(clip); }
+	};
+	for (const QJsonObject& call : calls)
+	{
+		ClipRef ref;
+		ControlResult unused;
+		MidiClip* clip = resolveMidiClip(call.value(QStringLiteral("clip")).toString(), &ref, &unused);
+		add(clip);
+		if (clip == nullptr) { continue; }
+		for (Clip* member : ClipLinks::groupOf(clip)) { add(dynamic_cast<MidiClip*>(member)); }
+	}
+	return clips;
+}
+
+//! Puts @a backup's clip back when something changed it, with the same notes selected.
+//! Returns whether the state it restored carried automation (the caller fixes the ids up once).
+bool restoreClip(const ClipBackup& backup)
+{
+	DataFile now(DataFile::Type::JournalData);
+	backup.clip->saveState(now, now.content());
+	if (textOf(now) == backup.text) { return false; }  // untouched: its notes and their selection stay as they are
+	backup.clip->restoreState(backup.state->content().firstChildElement());
+	const auto& notes = backup.clip->notes();
+	for (const int index : backup.selected)
+	{
+		if (index >= 0 && index < static_cast<int>(notes.size())) { notes[index]->setSelected(true); }
+	}
+	return !backup.state->content().elementsByTagName(QStringLiteral("automationclip")).isEmpty();
+}
+
+//! What the batch can put back: every clip it can reach, the undo/redo history and the project's modified flag as
+//! they were before the first handler ran. A handler that refuses a clip (note.scale past the longest song) after
+//! earlier clips took their edit would otherwise leave a half-applied batch behind a reply that says it worked.
+class BatchBackup
+{
+public:
+	BatchBackup(const QVector<QJsonObject>& calls)
+	{
+		for (MidiClip* clip : reachableClips(calls)) { m_clips.push_back(backupOf(clip)); }
+		if (const Song* song = Engine::getSong()) { m_modified = song->isModified(); }
+		if (ProjectJournal* journal = Engine::projectJournal())
+		{
+			// The stacks are implicitly shared, so holding a copy is cheap.
+			m_history = journal->detachHistory();
+			ProjectJournal::DetachedHistory live = m_history;
+			journal->reattachHistory(std::move(live));
+			m_hasHistory = true;
+		}
+	}
+
+	//! Every clip a handler changed as it was, the journal as it was (the steps the handlers pushed and the redo
+	//! steps they cleared), and the modified flag as it was.
+	void restore()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		const bool journalling = journal != nullptr && journal->isJournalling();
+		if (journal != nullptr) { journal->setJournalling(false); }  // a restore must not push a step of its own
+		bool automation = false;
+		for (const ClipBackup& backup : m_clips) { automation = restoreClip(backup) || automation; }
+		if (automation) { AutomationClip::resolveAllIDs(); }  // the fix-up ProjectJournal runs after a restore that carried one
+		if (journal != nullptr)
+		{
+			journal->setJournalling(journalling);
+			if (m_hasHistory) { journal->reattachHistory(std::move(m_history)); }
+		}
+		Song* song = Engine::getSong();
+		if (song != nullptr && !m_modified) { song->noteProjectSaved(song->projectFileName()); }  // clears the flag, keeps the file name
+	}
+
+private:
+	std::vector<ClipBackup> m_clips;
+	ProjectJournal::DetachedHistory m_history;
+	bool m_hasHistory = false;
+	bool m_modified = false;
+};
+
+//! A clip the command finds nothing to do in - no notes, none selected, none long enough - answers NotFound or
+//! Refused ("has no notes: there is nothing to transform") and is reported, not fatal. Every other failure is a
+//! refusal of the arguments for THIS clip (note.scale past the longest song: InvalidArgs) or of the song (Busy),
+//! and fails the batch.
+bool refusesBatch(const ControlResult& done)
+{
+	return !done.ok && done.errorKind != ControlErrorKind::NotFound && done.errorKind != ControlErrorKind::Refused;
+}
+
+//! The handler once per clip. A refusal fails the batch (every clip and the undo history put back); a clip with
+//! nothing to do is a row in @a results, and an edit that left an undo checkpoint counts in @a edited.
+ControlResult runCalls(const ControlCommand& command, const QVector<QJsonObject>& calls, QJsonArray* results, int* edited)
+{
+	BatchBackup backup(calls);
+	for (const QJsonObject& call : calls)
+	{
+		const ControlResult done = command.handler(call);
+		if (refusesBatch(done))
+		{
+			backup.restore();
+			return ControlResult::failure(done.errorKind, QStringLiteral("%1 refused clip %2 (%3); no clip was changed")
+				.arg(command.id, call.value(QStringLiteral("clip")).toString(), done.errorMessage));
+		}
+		QJsonObject row{{QStringLiteral("clip"), call.value(QStringLiteral("clip"))}, {QStringLiteral("ok"), done.ok}};
+		// A handler that succeeded WITHOUT changing anything left no journal checkpoint and
+		// described no transaction (note.restore_timing over notes that keep no original timing
+		// answers 'restored: 0'). Counting it as an edit would report clips as edited and return a
+		// control.undo transaction that no undo step backs - replaying it would undo something else.
+		if (done.ok && done.result.contains(QStringLiteral("__transaction"))) { ++*edited; }
+		else if (!done.ok) { row.insert(QStringLiteral("error"), done.errorMessage); }
+		results->append(row);
+	}
+	return ControlResult::success({});
+}
+
 ControlResult across(const QJsonObject& args)
 {
 	const QString id = args.value(QStringLiteral("command")).toString();
@@ -125,18 +290,8 @@ ControlResult across(const QJsonObject& args)
 	if (!prepare(*command, clips, args.value(QStringLiteral("args")).toObject(), &calls, &error)) { return error; }
 	QJsonArray results;
 	int edited = 0;
-	for (const QJsonObject& call : calls)
-	{
-		const ControlResult done = command->handler(call);
-		QJsonObject row{{QStringLiteral("clip"), call.value(QStringLiteral("clip"))}, {QStringLiteral("ok"), done.ok}};
-		// A handler that succeeded WITHOUT changing anything left no journal checkpoint and
-		// described no transaction (note.restore_timing over notes that keep no original timing
-		// answers 'restored: 0'). Counting it as an edit would report clips as edited and return a
-		// control.undo transaction that no undo step backs - replaying it would undo something else.
-		if (done.ok && done.result.contains(QStringLiteral("__transaction"))) { ++edited; }
-		else if (!done.ok) { row.insert(QStringLiteral("error"), done.errorMessage); }
-		results.append(row);
-	}
+	const ControlResult refused = runCalls(*command, calls, &results, &edited);
+	if (!refused.ok) { return refused; }
 	if (edited == 0) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("%1 changed none of the clips").arg(id)); }
 	QJsonObject result{{QStringLiteral("command"), id}, {QStringLiteral("edited"), edited}, {QStringLiteral("clips"), results}};
 	result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("clips"), args.value(QStringLiteral("clips"))}},

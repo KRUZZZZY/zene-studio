@@ -291,6 +291,7 @@ void ProjectRenderer::run()
 	const DeterministicRenderScope deterministicRender;
 
 	s_renderCount.fetch_add(1);
+	m_renderRunCount.fetch_add(1, std::memory_order_relaxed);
 
 	Engine::getSong()->startExport();
 	// Skip first empty buffer.

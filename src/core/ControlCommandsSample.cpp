@@ -127,7 +127,13 @@ bool parseLevel(const QJsonObject& args, GenerateSpec* spec, ControlResult* erro
 		return false;
 	}
 	spec->amplitude = static_cast<float>(args.value(QStringLiteral("amplitude")).toDouble(0.8));
-	const bool amplitudeOk = spec->amplitude >= 0.0f && spec->amplitude <= 1.0f;
+	// Silence IGNORES amplitude - generate() never reads it for Kind::Silence
+	// (SampleOperators.h) - so the 0..1 range is enforced only for the kinds
+	// that scale by it, the same shape as the tone-only frequency check in
+	// sizeFrames(). Refusing a value this verb says it ignores is the bug.
+	const bool usesAmplitude = spec->kind != sampleops::Kind::Silence;
+	const bool amplitudeOk = !usesAmplitude
+		|| (spec->amplitude >= 0.0f && spec->amplitude <= 1.0f);
 	if (!amplitudeOk)
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,

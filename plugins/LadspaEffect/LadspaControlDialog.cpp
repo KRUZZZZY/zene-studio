@@ -140,9 +140,13 @@ void LadspaControlDialog::updateEffectView( LadspaControls * _ctl )
 		m_stereoLink->setModel( &_ctl->m_stereoLinkModel );
 	}
 
+	// Cluster new-p14-129: make the connection once per controls model. A
+	// plain connect() here ran on every updateEffectView() call, so an
+	// emission naming the model this dialog is already wired to added another
+	// connection and every later emission rebuilt the dialog more times.
 	connect( _ctl, SIGNAL( effectModelChanged( lmms::LadspaControls * ) ),
 				this, SLOT( updateEffectView( lmms::LadspaControls * ) ),
-							Qt::DirectConnection );
+							static_cast<Qt::ConnectionType>( Qt::DirectConnection | Qt::UniqueConnection ) );
 }
 
 

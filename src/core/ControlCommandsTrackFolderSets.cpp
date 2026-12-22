@@ -65,11 +65,7 @@ using VisibleFlag = std::pair<int, bool>;
 //! apply (a set writes EVERY track's flag, not only its members').
 std::shared_ptr<std::vector<VisibleFlag>> captureVisibleFlags(TrackContainer* song)
 {
-	auto flags = std::make_shared<std::vector<VisibleFlag>>();
-	for (Track* track : song->tracks())
-	{
-		flags->push_back(VisibleFlag{track->id(), track->isVisible()});
-	}
+	auto flags = std::make_shared<std::vector<VisibleFlag>>(song->visibleFlags());
 	return flags;
 }
 
@@ -81,13 +77,28 @@ QJsonArray idList(const std::vector<int>& ids)
 	return listed;
 }
 
-//! One set, as the list and the mutating replies report it.
-QJsonObject setState(const TrackContainer::VisibilitySet& set, const QString& active)
+//! The members of \a ids that still exist. A set is stored by id and a member
+//! track can be deleted afterwards; the definition keeps the dead id so undoing
+//! the deletion revives the membership, but no report may advertise a dead id.
+std::vector<int> liveTrackIds(TrackContainer* song, const std::vector<int>& ids)
 {
+	std::vector<int> live;
+	for (int id : ids)
+	{
+		if (song->findTrackById(id) != nullptr) { live.push_back(id); }
+	}
+	return live;
+}
+
+//! One set, as the list reports it, with dead members filtered out.
+QJsonObject setState(TrackContainer* song, const TrackContainer::VisibilitySet& set,
+	const QString& active)
+{
+	const std::vector<int> live = liveTrackIds(song, set.trackIds);
 	QJsonObject state;
 	state.insert(QStringLiteral("name"), set.name);
-	state.insert(QStringLiteral("tracks"), idList(set.trackIds));
-	state.insert(QStringLiteral("track_count"), static_cast<int>(set.trackIds.size()));
+	state.insert(QStringLiteral("tracks"), idList(live));
+	state.insert(QStringLiteral("track_count"), static_cast<int>(live.size()));
 	state.insert(QStringLiteral("active"), set.name == active);
 	return state;
 }
@@ -218,14 +229,7 @@ ControlResult applySet(const QJsonObject& args)
 	// the step is a recorded action covering both - one agent command, one undo.
 	control::addUndoStep(
 		[song, flags, previousActive]() {
-			for (const VisibleFlag& flag : *flags)
-			{
-				if (Track* track = song->findTrackById(flag.first))
-				{
-					track->setVisible(flag.second);
-				}
-			}
-			song->setActiveVisibilitySet(previousActive);
+			song->restoreVisibleFlags(*flags, previousActive);
 			emit song->visibilityChanged();
 		},
 		[song, name]() {
@@ -270,11 +274,7 @@ ControlResult showAll(const QJsonObject&)
 	// The apply shape: every track's flag and the active name are one recorded action.
 	control::addUndoStep(
 		[song, flags, previousActive]() {
-			for (const VisibleFlag& flag : *flags)
-			{
-				if (Track* track = song->findTrackById(flag.first)) { track->setVisible(flag.second); }
-			}
-			song->setActiveVisibilitySet(previousActive);
+			song->restoreVisibleFlags(*flags, previousActive);
 			emit song->visibilityChanged();
 		},
 		[song]() { song->showAllTracks(nullptr); });
@@ -325,8 +325,11 @@ ControlResult removeSet(const QJsonObject& args)
 	QJsonObject result;
 	result.insert(QStringLiteral("name"), name);
 	result.insert(QStringLiteral("removed"), true);
-	result.insert(QStringLiteral("tracks"), idList(ids));
-	result.insert(QStringLiteral("track_count"), static_cast<int>(ids.size()));
+	// The reply reports the set's LIVE members, as the list does; the full
+	// stored definition (dead ids included) is what the recorded undo restores.
+	const std::vector<int> live = liveTrackIds(song, ids);
+	result.insert(QStringLiteral("tracks"), idList(live));
+	result.insert(QStringLiteral("track_count"), static_cast<int>(live.size()));
 	// The tracks the removed set had hidden stay hidden: dropping the set does
 	// not change a flag, because the flags are the project's own state and a set
 	// is a saved SELECTION over it. Said here so a caller cannot read the flag as
@@ -435,9 +438,10 @@ void registerVisibilitySetRemove(ControlRegistry& registry)
 	cmd.id = QStringLiteral("track.visibility_set_remove");
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("visibility_set_remove");
-	cmd.description = QStringLiteral("Delete a named visibility set. The tracks' own visible "
-		"flags are NOT changed: a set is a saved selection over them, and the flags are the "
-		"project's own state. An unknown name is not_found, typed.");
+	cmd.description = QStringLiteral("Delete a named visibility set, reporting its live "
+		"members (a member deleted after the set was saved is not reported). The tracks' own "
+		"visible flags are NOT changed: a set is a saved selection over them, and the flags are "
+		"the project's own state. An unknown name is not_found, typed.");
 	cmd.argsSchema = control::objectSchema(
 		{{QStringLiteral("name"), control::stringProperty()}}, {QStringLiteral("name")});
 	cmd.resultSchema = control::objectSchema({
@@ -460,7 +464,9 @@ void registerVisibilitySetList(ControlRegistry& registry)
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("visibility_set_list");
 	cmd.description = QStringLiteral("Every named visibility set this project holds, with its "
-		"members and which one is active. Writes nothing. Each track's own `visible` flag is "
+		"live members and which one is active. A member track deleted after the set was "
+		"saved is not reported; the stored definition keeps its id, so undoing the "
+		"deletion revives the membership. Writes nothing. Each track's own `visible` flag is "
 		"reported by track.list, track.get_state and arrangement.get_state.");
 	cmd.argsSchema = control::objectSchema({});
 	cmd.resultSchema = control::objectSchema({
@@ -475,7 +481,7 @@ void registerVisibilitySetList(ControlRegistry& registry)
 		QJsonArray sets;
 		for (const TrackContainer::VisibilitySet& set : song->visibilitySets())
 		{
-			sets.append(setState(set, active));
+			sets.append(setState(song, set, active));
 		}
 		QJsonObject result;
 		result.insert(QStringLiteral("sets"), sets);

@@ -28,6 +28,9 @@
  *    runs - through transport.punch_set / punch_clear, so the region and its undo are theirs;
  *  - record.remaining (WF-085): how long the free disk space lasts at the rate the armed routes write. */
 
+#include <atomic>
+#include <cmath>
+
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QMap>
@@ -59,6 +62,12 @@ using namespace control;
 namespace
 {
 
+// TEST SEAM (cluster new-p17-26-port): while set, groupByVolume() measures every
+// volume as if it were unready: isValid() true but bytesAvailable() -1 - the
+// state Qt reports for a volume that is mounted but not ready (no disc inserted).
+// A production path never sets it.
+std::atomic<bool> g_volumeUnreadyForTest{false};
+
 ControlResult invoke(const QString& id, const QJsonObject& args) { return ControlRegistry::instance()->invoke(id, args); }
 
 //! Run command @a id's own handler inside this command - its undo step is this command's one step, and
@@ -74,7 +83,13 @@ ControlResult metronomeOptions(const QJsonObject& args)
 	const metronomeoptions::Options before = metronomeoptions::options();
 	metronomeoptions::Options next = before;
 	const double requestedLevel = args.value(QStringLiteral("level")).toDouble(before.level);
-	if (requestedLevel < 0.0 || requestedLevel > 2.0) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2")); }
+	// NaN is neither < 0 nor > 2, so the range alone let it through and the command stored a level the
+	// caller never asked for (setOptions bounds NaN to 1) and recorded an undo step for it. A level is a
+	// real number in 0..2: anything else is refused, with nothing written.
+	if (!std::isfinite(requestedLevel) || requestedLevel < 0.0 || requestedLevel > 2.0)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'level' is 0..2"));
+	}
 	next.level = static_cast<float>(requestedLevel);
 	next.accent = args.value(QStringLiteral("accent")).toBool(before.accent);
 	next.recordOnly = args.value(QStringLiteral("record_only")).toBool(before.recordOnly);
@@ -108,9 +123,17 @@ ControlResult punchHere(const QJsonObject& args)
 		return handlerOf(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), static_cast<double>(begin)},
 			{QStringLiteral("end"), static_cast<double>(here)}, {QStringLiteral("enabled"), true}});
 	}
-	// In: from here to the end of the song (punched out later, or at the song's end).
-	const tick_t end = std::max<tick_t>(here + 1, std::min<tick_t>(MaxSongLength,
-		Engine::getSong()->length() * TimePos::ticksPerBar() + TimePos::ticksPerBar()));  // review W3-batchA A4
+	// In: from here to the end of the song (punched out later, or at the song's end), clamped to
+	// the timeline. Each operand is clamped in 64-bit arithmetic before they are combined: a clip
+	// that ends near the top of tick_t gives the song a length in bars whose multiplication by a
+	// bar overflows int, and 'here + 1' overflows tick_t at its last tick. One tick past the play
+	// position is the command's own limit - punch_set clamps 'end' to MaxSongLength + 1 and
+	// refuses a region past the timeline - so a play head there still refuses, not wraps.
+	const qint64 songEnd = static_cast<qint64>(Engine::getSong()->length()) * TimePos::ticksPerBar()
+		+ TimePos::ticksPerBar();
+	const qint64 lastEnd = static_cast<qint64>(MaxSongLength) + 1;
+	const tick_t end = static_cast<tick_t>(std::max(std::min(static_cast<qint64>(here) + 1, lastEnd),
+		std::min(static_cast<qint64>(MaxSongLength), songEnd)));  // review W3-batchA A4
 	return handlerOf(QStringLiteral("transport.punch_set"), {{QStringLiteral("start"), static_cast<double>(here)},
 		{QStringLiteral("end"), static_cast<double>(end)}, {QStringLiteral("enabled"), true}});
 }
@@ -155,7 +178,11 @@ bool groupByVolume(const QMap<QString, int>& places, QMap<QString, ArmedVolume>*
 	for (auto it = places.cbegin(); it != places.cend(); ++it)
 	{
 		const QStorageInfo storage(it.key());
-		if (!storage.isValid())
+		// TEST SEAM: an unready volume answers bytesAvailable() -1 (see g_volumeUnreadyForTest).
+		const qint64 availableBytes = g_volumeUnreadyForTest.load() ? -1 : storage.bytesAvailable();
+		// An unready volume (mounted, no disc) is valid but reports no bytes: bytesAvailable()
+		// is -1 there, and feeding it into the budget reported a negative remaining time.
+		if (!storage.isValid() || !storage.isReady() || availableBytes < 0)
 		{
 			*unmeasured = it.key();
 			return false;
@@ -166,7 +193,7 @@ bool groupByVolume(const QMap<QString, int>& places, QMap<QString, ArmedVolume>*
 		if (entry.routes == 0)
 		{
 			entry.dir = it.key();
-			entry.freeBytes = storage.bytesAvailable();
+			entry.freeBytes = availableBytes;
 		}
 		entry.routes += it.value();
 	}
@@ -230,6 +257,46 @@ QJsonObject tapJson(int route, const recordertaps::Tap& tap)
 	return out;
 }
 
+//! Whether @a first and @a second describe the same tap.
+bool sameTap(const recordertaps::Tap& first, const recordertaps::Tap& second)
+{
+	return first.source == second.source && first.channelId == second.channelId
+		&& first.point == second.point && first.side == second.side;
+}
+
+//! Applies the fields @a args carries to @a tap (a call without 'source'): 'side' to any tap,
+//! 'channel' and 'tap' only while it takes a channel - the other sources have neither. False,
+//! with @a error set and @a tap unchanged, when a field does not fit the tap or the channel does
+//! not exist.
+bool adjustTap(const QJsonObject& args, recordertaps::Tap* tap, ControlResult* error)
+{
+	recordertaps::Tap next = *tap;
+	const bool wantsChannel = args.contains(QStringLiteral("channel"));
+	const bool wantsPoint = args.contains(QStringLiteral("tap"));
+	if ((wantsChannel || wantsPoint) && next.source != recordertaps::Source::Channel)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'channel' and 'tap' are for a channel tap: set 'source' to 'channel'"));
+		return false;
+	}
+	if (args.contains(QStringLiteral("side")))
+	{
+		next.side = args.value(QStringLiteral("side")).toString() == QLatin1String("right") ? 1 : 0;
+	}
+	if (wantsPoint)
+	{
+		next.point = std::max(0, static_cast<int>(tapNames().indexOf(args.value(QStringLiteral("tap")).toString())));
+	}
+	if (wantsChannel)
+	{
+		MixerChannel* channel = resolveMixerChannel(args.value(QStringLiteral("channel")).toString(), error);
+		if (channel == nullptr) { return false; }
+		next.channelId = channel->id();
+	}
+	*tap = next;
+	return true;
+}
+
 ControlResult routeSource(const QJsonObject& args)
 {
 	const int route = args.value(QStringLiteral("route")).toInt(-1);
@@ -238,7 +305,20 @@ ControlResult routeSource(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'route' is a record route (record.get_state lists them)"));
 	}
 	const recordertaps::Tap before = recordertaps::get(route);
-	if (!args.contains(QStringLiteral("source"))) { return ControlResult::success(tapJson(route, before)); }
+	if (!args.contains(QStringLiteral("source")))
+	{
+		// No source: a report, or the fields the current tap can take changed in place. The tap is
+		// kept whole, so the source, channel and side not named stay as they are.
+		recordertaps::Tap tap = before;
+		ControlResult error;
+		if (!adjustTap(args, &tap, &error)) { return error; }
+		if (!sameTap(tap, before))
+		{
+			recordertaps::set(route, tap);
+			addUndoStep([route, before]() { recordertaps::set(route, before); }, [route, tap]() { recordertaps::set(route, tap); });
+		}
+		return ControlResult::success(tapJson(route, tap));
+	}
 	recordertaps::Tap tap;
 	tap.source = static_cast<recordertaps::Source>(std::max(0, static_cast<int>(sourceNames().indexOf(args.value(QStringLiteral("source")).toString()))));
 	tap.side = args.value(QStringLiteral("side")).toString() == QLatin1String("right") ? 1 : 0;
@@ -262,6 +342,13 @@ void add(ControlRegistry& registry, const char* id, const QString& description, 
 }
 
 } // namespace
+
+namespace control
+{
+
+void setRecordVolumeUnreadyForTest(bool unready) { g_volumeUnreadyForTest.store(unready); }
+
+} // namespace control
 
 void registerRecordToolCommands(ControlRegistry& registry)
 {

@@ -206,6 +206,16 @@ private:
 	void postEventFlush(int fd, quint64 connection);
 	//! BUGS 11.31: at the client cap, drop the peers whose sockets report they have hung up.
 	void reapHungUpClients();
+	//! new-p20-38 (round 3): true when fd's peer has hung up, detected without
+	//! reading it (poll HUP/ERR, plus the old peek==0/fatal-error test for
+	//! EOF-with-no-data portability). Live peers — idle or with queued data —
+	//! are never candidates, so the sweep never reads or refreshes them.
+	bool hangupCandidate(int fd) const;
+	//! new-p20-38: drive one hangup candidate to removal through the normal
+	//! readable handler, looping while each pass makes progress (consumes
+	//! queued bytes or transitions to draining) so draining/over-cap tails
+	//! are fully reaped within the accept activation.
+	void processHungUpClient(int fd);
 	//! Hand one whole reply line to \p fd: write what the socket takes now and
 	//! queue the tail for onClientWritable. Returns false ONLY when the peer is
 	//! gone (a real write error) - a full socket buffer is not an error, and a
@@ -239,8 +249,10 @@ private:
 	//! Create the next pipe instance and wait for a client.  The wait is on a
 	//! ConnectNamedPipe wait-handle and m_win32QuitEvent, never on a blocking
 	//! ConnectNamedPipe: that is what lets closeWin32() stop this loop without
-	//! closing a handle a thread is inside.
-	void win32AcceptLoop();
+	//! closing a handle a thread is inside.  \p pipeName is a by-value copy made
+	//! before the thread starts (cluster 4089): the loop never reads m_pipeName,
+	//! so closeWin32() clearing that member cannot race it.
+	void win32AcceptLoop(QString pipeName);
 	//! Serve ONE accepted connection to its end: read lines, dispatch each
 	//! complete one on the server's thread (win32Dispatch) and write its reply
 	//! back. Owns its pipe handle. The acceptor marks its worker complete after

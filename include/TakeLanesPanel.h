@@ -37,8 +37,11 @@
 class QComboBox;
 class QCheckBox;
 class QLabel;
+class QPushButton;
 class QSpinBox;
 class QToolButton;
+class QKeyEvent;
+class QShowEvent;
 class QVBoxLayout;
 
 namespace lmms::gui
@@ -78,14 +81,21 @@ public:
 	//! 0.5.0 L03 (Q050-123): the strip is where the takes' waveforms are; a test reads it.
 	CompSwipeStrip* strip() const { return m_strip; }
 
+protected:
+	//! Escape closes the panel while it is a window of its own; docked in the Inspector it does nothing.
+	void keyPressEvent(QKeyEvent* event) override;
+	void showEvent(QShowEvent* event) override;
+
 private:
 	QToolButton* makeButton(const QString& command, const QString& text);
-	void run(const QString& command, const QJsonObject& args);
+	//! Runs @a command and puts its outcome in the status line under @a label, the control's own
+	//! words: a musician reads "Consolidate the comp: done", never the command's key.
+	void run(const QString& label, const QString& command, const QJsonObject& args);
 	void audition(int lane);
 	void showLanes(const QJsonArray& lanes);
 	void showTakeGroups(const QJsonArray& groups);
 	void showTakeChoices(const QJsonObject& group);
-	void showComposite(const QJsonObject& composite, bool hasLanes);
+	void showComposite(const QJsonObject& composite);
 
 	QString m_trackId;
 	QVBoxLayout* m_lanes = nullptr;
@@ -101,6 +111,7 @@ private:
 	QToolButton* m_addLane = nullptr;
 	QToolButton* m_comp = nullptr;
 	QToolButton* m_consolidate = nullptr;
+	QPushButton* m_close = nullptr;
 	CompSwipeStrip* m_strip = nullptr;  //!< 0.5.0 L03 (ED-165): comp by swiping
 	std::vector<QToolButton*> m_auditions;
 	std::vector<int> m_laneIndices;

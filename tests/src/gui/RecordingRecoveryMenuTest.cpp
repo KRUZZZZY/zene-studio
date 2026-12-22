@@ -35,6 +35,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QMenu>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -567,6 +568,82 @@ private slots:
 		QCOMPARE(journalState(journal), QStringLiteral("in_progress"));
 		QVERIFY(run(QStringLiteral("record.recovery_discard"), {{QStringLiteral("take"), take}}).ok);
 		QFile::remove(take);
+	}
+
+	//! cluster new-p14-46: the three journal-inverse records of the record.recovery_* family
+	//! (place, restore, begin-over-tombstone) must name the one recorded action step by the
+	//! replayable command a client can invoke (control.undo, empty args) - not prose in the
+	//! inverse-op slot. Each case replays the RECORDED inverse (not a hard-coded id).
+	void journalledTake(const char* name, QString* take, QString* journal)
+	{
+		const QString dir = run(QStringLiteral("record.recovery_get_state")).result.value(QStringLiteral("dir")).toString();
+		*take = QDir(dir).filePath(QString::fromLatin1(name));
+		QVERIFY(writeWav(*take, kFrames));
+		QVERIFY(run(QStringLiteral("record.journal_begin"), {{QStringLiteral("take"), *take}, {QStringLiteral("sample_rate"), kRate}, {QStringLiteral("channels"), 1}}).ok);
+		QVERIFY(run(QStringLiteral("record.journal_update"), {{QStringLiteral("take"), *take}, {QStringLiteral("frames_on_disk"), kFrames}}).ok);
+		*journal = *take + QStringLiteral(".rec-journal");
+	}
+
+	//! The newest transaction of @a verb names control.undo (empty args, journal inverse, reversible);
+	//! out-params carry that inverse for the caller to replay.
+	void recordedInverse(const char* verb, QString* op, QJsonObject* inverseArgs)
+	{
+		const ControlRegistry::Transaction* tx = ControlRegistry::instance()->lastTransaction(); QVERIFY(tx != nullptr);
+		QCOMPARE(tx->command, QString::fromLatin1(verb)); QVERIFY2(tx->reversible, "the record claims it is not reversible");
+		const QJsonObject inverse = tx->inverse;
+		QVERIFY2(inverse.contains(QStringLiteral("args")), "the recorded inverse carries no args");
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+		QCOMPARE(inverse.value(QStringLiteral("args")).toObject(), QJsonObject());
+		QVERIFY2(inverse.value(QStringLiteral("applies")).toString() != QStringLiteral("command"), "a journal inverse must not be advertised as a paired command");
+		*op = inverse.value(QStringLiteral("op")).toString(); *inverseArgs = inverse.value(QStringLiteral("args")).toObject();
+	}
+
+	void replayRecordedInverse(const char* verb)
+	{
+		QString op; QJsonObject inverseArgs; recordedInverse(verb, &op, &inverseArgs);
+		const ControlResult undone = run(op, inverseArgs); QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+	}
+
+	void placementNamesAReplayableControlUndoInverse()
+	{
+		QString take, journal; journalledTake("zene-test-take-inverse-place.wav", &take, &journal);
+		const auto tracksBefore = Engine::getSong()->tracks().size();
+		QVERIFY(run(QStringLiteral("record.recovery_place"), {{QStringLiteral("take"), take}}).ok);
+		QCOMPARE(Engine::getSong()->tracks().size(), tracksBefore + 1);
+		QCOMPARE(journalState(journal), QStringLiteral("restored"));
+		replayRecordedInverse("record.recovery_place");
+		QCOMPARE(Engine::getSong()->tracks().size(), tracksBefore);
+		QCOMPARE(journalState(journal), QStringLiteral("in_progress"));
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(Engine::getSong()->tracks().size(), tracksBefore + 1);
+		QCOMPARE(journalState(journal), QStringLiteral("restored"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(run(QStringLiteral("record.recovery_discard"), {{QStringLiteral("take"), take}}).ok); QFile::remove(take);
+	}
+
+	void restoreNamesAReplayableControlUndoInverse()
+	{
+		QString take, journal; journalledTake("zene-test-take-inverse-restore.wav", &take, &journal);
+		QVERIFY(run(QStringLiteral("record.recovery_restore"), {{QStringLiteral("take"), take}}).ok);
+		QCOMPARE(journalState(journal), QStringLiteral("restored"));
+		replayRecordedInverse("record.recovery_restore");
+		QCOMPARE(journalState(journal), QStringLiteral("in_progress"));
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(journalState(journal), QStringLiteral("restored"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(run(QStringLiteral("record.recovery_discard"), {{QStringLiteral("take"), take}}).ok); QFile::remove(take);
+	}
+
+	void journalBeginOverATombstoneNamesAReplayableControlUndoInverse()
+	{
+		QString take, journal; journalledTake("zene-test-take-inverse-begin.wav", &take, &journal);
+		QVERIFY(run(QStringLiteral("record.recovery_restore"), {{QStringLiteral("take"), take}}).ok);
+		QCOMPARE(journalState(journal), QStringLiteral("restored"));
+		QVERIFY(run(QStringLiteral("record.journal_begin"), {{QStringLiteral("take"), take}, {QStringLiteral("sample_rate"), kRate}, {QStringLiteral("channels"), 1}}).ok);
+		QCOMPARE(journalState(journal), QStringLiteral("in_progress"));
+		replayRecordedInverse("record.journal_begin");
+		QCOMPARE(journalState(journal), QStringLiteral("restored"));
+		QVERIFY(run(QStringLiteral("record.recovery_discard"), {{QStringLiteral("take"), take}}).ok); QFile::remove(take);
 	}
 
 private:

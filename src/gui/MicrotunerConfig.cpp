@@ -54,6 +54,24 @@
 namespace lmms::gui
 {
 
+namespace
+{
+
+//! new-p10-395: a .kbm range bound of -1 is the sentinel for "no bound on
+//! this side". The spin models are ranged 0..NumKeys-1, so feeding -1
+//! straight in clamped the last key to 0 and the applied keymap mapped only
+//! key 0. Translate the exact sentinel to this bound's own endpoint before
+//! the model sees it (0 for the first key, NumKeys-1 for the last), the same
+//! translation the core parser makes in keyFieldOf(); Keymap itself keeps
+//! its 0..127 contract. Every other value goes through the model's clamp.
+int boundKeyOf(const QString& line, int sentinelKey)
+{
+	const int key = line.toInt();
+	return key == -1 ? sentinelKey : key;
+}
+
+} // namespace
+
 
 MicrotunerConfig::MicrotunerConfig() :
 	QWidget(),
@@ -592,8 +610,8 @@ bool MicrotunerConfig::loadKeymapFromFile()
 		}
 		switch(i) {
 			case -7:	limit = line.toInt(); break;						// first non-comment line = keymap size
-			case -6:	m_firstKeyModel.setValue(line.toInt()); break;		// second non-comment line = first key
-			case -5:	m_lastKeyModel.setValue(line.toInt()); break;		// third non-comment line = last key
+			case -6:	m_firstKeyModel.setValue(boundKeyOf(line, 0)); break;	// second non-comment line = first key (-1 = unbounded -> 0)
+			case -5:	m_lastKeyModel.setValue(boundKeyOf(line, NumKeys - 1)); break;	// third non-comment line = last key (-1 = unbounded -> NumKeys-1)
 			case -4:	m_middleKeyModel.setValue(line.toInt()); break;		// fourth non-comment line = middle key
 			case -3:	m_baseKeyModel.setValue(line.toInt()); break;		// fifth non-comment line = base key
 			case -2:	m_baseFreqModel.setValue(line.toDouble()); break;	// sixth non-comment line = base freq

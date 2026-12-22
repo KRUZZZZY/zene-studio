@@ -58,9 +58,12 @@
 
 #include "MasterLoudnessTap.h"
 
+#include "LufsMeter.h"
+
 #include <QtTest>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -73,6 +76,7 @@ using lmms::MasterLoudnessTap;
 using lmms::SampleFrame;
 using lmms::sample_t;
 using lmms::setMasterLoudnessTapNextQuietWaitResultForTesting;
+using lmms::setMasterLoudnessTapSnapshotHookForTesting;
 
 namespace
 {
@@ -161,6 +165,80 @@ void feedInBlocks(MasterLoudnessTap& tap, const std::vector<SampleFrame>& buffer
 			std::min<std::size_t>(blockFrames, buffer.size() - i));
 		tap.feed(buffer.data() + i, count);
 	}
+}
+
+//! The tap's published loudness snapshot against a stand-alone meter fed the same
+//! blocks: every value the tap shows must be what the meter itself reads.
+bool snapshotMatchesMeter(const MasterLoudnessTap::Snapshot& shown, const LufsMeter& meter)
+{
+	const LufsMeter::Reading expected = meter.read();
+	return shown.integratedLufs == expected.integratedLufs
+		&& shown.momentaryLufs == expected.momentaryLufs
+		&& shown.shortTermLufs == expected.shortTermLufs
+		&& shown.truePeakDbtp == expected.truePeakDbtp
+		&& shown.loudnessRangeLu == meter.loudnessRangeLu()
+		&& shown.peakToLoudnessRatioDb == meter.peakToLoudnessRatioDb();
+}
+
+//! cluster new-p9-268: seam state for the snapshot-interleave tests below. The hook runs
+//! once, inside snapshot() between the counter reads and the loudness reads, so the
+//! interleaving it simulates is exact: a whole reset (or feed) lands between the two
+//! halves of one snapshot. No thread, no sleep, no wall clock.
+MasterLoudnessTap* g_snapshotHookTap = nullptr;
+const SampleFrame* g_snapshotHookFrames = nullptr;
+lmms::f_cnt_t g_snapshotHookFrameCount = 0;
+bool g_snapshotHookFeed = false;
+std::atomic<bool> g_snapshotHookArmed{false};
+std::atomic<int> g_snapshotHookFires{0};
+
+void runSnapshotHookInterleave()
+{
+	if (!g_snapshotHookArmed.exchange(false, std::memory_order_acq_rel)) { return; }
+	g_snapshotHookFires.fetch_add(1, std::memory_order_relaxed);
+	if (g_snapshotHookFeed)
+	{
+		g_snapshotHookTap->feed(g_snapshotHookFrames, g_snapshotHookFrameCount);
+	}
+	else
+	{
+		g_snapshotHookTap->reset();
+	}
+}
+
+void armSnapshotHook(MasterLoudnessTap& tap, bool feed, const SampleFrame* frames, lmms::f_cnt_t frameCount)
+{
+	g_snapshotHookTap = &tap;
+	g_snapshotHookFeed = feed;
+	g_snapshotHookFrames = frames;
+	g_snapshotHookFrameCount = frameCount;
+	g_snapshotHookFires.store(0, std::memory_order_relaxed);
+	g_snapshotHookArmed.store(true, std::memory_order_relaxed);
+	setMasterLoudnessTapSnapshotHookForTesting(&runSnapshotHookInterleave);
+}
+
+void disarmSnapshotHook()
+{
+	g_snapshotHookArmed.store(false, std::memory_order_relaxed);
+	setMasterLoudnessTapSnapshotHookForTesting(nullptr);
+}
+
+bool snapshotCountersEqual(const MasterLoudnessTap::Snapshot& a, const MasterLoudnessTap::Snapshot& b)
+{
+	return a.enabled == b.enabled && a.sampleRate == b.sampleRate && a.channels == b.channels
+		&& a.blocksFed == b.blocksFed && a.framesFed == b.framesFed;
+}
+
+bool snapshotReadingsEqual(const MasterLoudnessTap::Snapshot& a, const MasterLoudnessTap::Snapshot& b)
+{
+	return a.integratedLufs == b.integratedLufs && a.momentaryLufs == b.momentaryLufs
+		&& a.shortTermLufs == b.shortTermLufs && a.shortTermMaxLufs == b.shortTermMaxLufs
+		&& a.truePeakDbtp == b.truePeakDbtp && a.loudnessRangeLu == b.loudnessRangeLu
+		&& a.peakToLoudnessRatioDb == b.peakToLoudnessRatioDb && a.samplePeak == b.samplePeak;
+}
+
+bool snapshotsEqual(const MasterLoudnessTap::Snapshot& a, const MasterLoudnessTap::Snapshot& b)
+{
+	return snapshotCountersEqual(a, b) && snapshotReadingsEqual(a, b);
 }
 
 } // namespace
@@ -338,6 +416,50 @@ private slots:
 		QVERIFY(reading.truePeakDbtp <= Case1Dbfs + 0.2f);
 	}
 
+	//! A live tap must not rescan the gating histograms on every audio period:
+	//! the readings only change when a 100 ms sub-block closes, so a period that
+	//! closed none has nothing to republish. 1 s fed in 256-frame periods is 188
+	//! periods but only 10 closed sub-blocks, and each close costs at most three
+	//! scans (integrated, loudness range, peak-to-loudness).
+	void aLivePeriodThatClosesNoSubBlockDoesNotRescanTheHistograms()
+	{
+		MasterLoudnessTap tap(SampleRate, lmms::DEFAULT_CHANNELS);
+		tap.setEnabled(true);
+		const std::vector<SampleFrame> signal = makeSine(Case1Dbfs, 1.0);
+		const int closedSubBlocks = static_cast<int>(signal.size()) / 4800;
+		QCOMPARE(closedSubBlocks, 10);
+
+		const std::uint64_t before = lmms::lufsMeterHistogramScansForTesting();
+		feedInBlocks(tap, signal, 256);
+		const std::uint64_t scans = lmms::lufsMeterHistogramScansForTesting() - before;
+
+		QVERIFY2(scans <= 3u * static_cast<std::uint64_t>(closedSubBlocks),
+			qPrintable(QString::number(scans)));
+	}
+
+	//! Publishing less often must not change what is published: after the same
+	//! blocks, in awkward period sizes, the tap shows exactly the stand-alone
+	//! meter's readings (the true peak moves every period, the rest per sub-block).
+	void publishingOnlyOnSubBlocksShowsTheSameReadings()
+	{
+		const std::vector<SampleFrame> signal = makeSine(Case1Dbfs, 4.0);
+		for (const int period : {64, 256, 1000, 4800, 5000})
+		{
+			MasterLoudnessTap tap(SampleRate, lmms::DEFAULT_CHANNELS);
+			tap.setEnabled(true);
+			LufsMeter meter(SampleRate, lmms::DEFAULT_CHANNELS);
+			for (std::size_t i = 0; i < signal.size(); i += static_cast<std::size_t>(period))
+			{
+				const auto count = static_cast<lmms::f_cnt_t>(
+					std::min<std::size_t>(period, signal.size() - i));
+				tap.feed(signal.data() + i, count);
+				meter.processBlock(signal.data() + i, count);
+				QVERIFY2(snapshotMatchesMeter(tap.snapshot(), meter),
+					qPrintable(QString("period %1 at frame %2").arg(period).arg(i)));
+			}
+		}
+	}
+
 	//! NEGATIVE CONTROL 2: 10 dB more input is 10 LU more output. Run as ONE
 	//! test that measures both levels through the same object, so a tap that
 	//! reported a constant, or that was never fed, fails on the difference - and
@@ -458,6 +580,58 @@ private slots:
 		const MasterLoudnessTap::Snapshot fresh = tap.snapshot();
 		QCOMPARE(fresh.blocksFed, 0ull);
 		QCOMPARE(fresh.integratedLufs, LufsMeter::MinusInfinity);
+	}
+
+	//! cluster new-p9-268: a snapshot whose read straddles a reset must be wholly the
+	//! pre-reset reading or wholly the post-reset one, never reset counters beside the
+	//! old loudness. The seam runs the reset between the counter reads and the loudness
+	//! reads of this very snapshot, so the overlap is exact rather than timed.
+	void aSnapshotStraddlingAResetIsWhollyOldOrWhollyNew()
+	{
+		MasterLoudnessTap tap(SampleRate, lmms::DEFAULT_CHANNELS);
+		tap.setEnabled(true);
+		const std::vector<SampleFrame> signal = makeSine(Case1Dbfs, 2.0);
+		feedInBlocks(tap, signal, 512);
+		const MasterLoudnessTap::Snapshot before = tap.snapshot();
+		QVERIFY(before.blocksFed > 0);
+		QVERIFY(std::isfinite(before.integratedLufs));
+
+		armSnapshotHook(tap, false, nullptr, 0);
+		const MasterLoudnessTap::Snapshot during = tap.snapshot();
+		disarmSnapshotHook();
+		QCOMPARE(g_snapshotHookFires.load(std::memory_order_relaxed), 1);
+		const MasterLoudnessTap::Snapshot after = tap.snapshot();
+		QVERIFY(!snapshotsEqual(before, after));  // the two states really differ
+		QVERIFY2(snapshotsEqual(during, before) || snapshotsEqual(during, after),
+			qPrintable(QStringLiteral("mixed snapshot: blocks=%1 integrated=%2")
+				.arg(during.blocksFed).arg(during.integratedLufs)));
+	}
+
+	//! cluster new-p9-268, sibling path: the same guarantee holds when a feed's publish
+	//! (counters, then windowed loudness) lands between the two halves of a snapshot.
+	void aSnapshotStraddlingAPublishIsWhollyOldOrWhollyNew()
+	{
+		MasterLoudnessTap tap(SampleRate, lmms::DEFAULT_CHANNELS);
+		tap.setEnabled(true);
+		const std::vector<SampleFrame> signal = makeSine(Case1Dbfs, 3.0);
+		const std::size_t firstPart = static_cast<std::size_t>(2 * SampleRate);
+		feedInBlocks(tap, std::vector<SampleFrame>(signal.begin(), signal.begin() + firstPart), 512);
+		const MasterLoudnessTap::Snapshot before = tap.snapshot();
+		QVERIFY(std::isfinite(before.integratedLufs));
+
+		// The hooked publish must CHANGE the readings, or old counters beside new
+		// readings would still equal the old snapshot by coincidence: a full-scale
+		// 100 ms burst moves the momentary/integrated windows a steady tone cannot.
+		const std::vector<SampleFrame> burst = makeSine(0.0, 0.1);
+		armSnapshotHook(tap, true, burst.data(), static_cast<lmms::f_cnt_t>(burst.size()));
+		const MasterLoudnessTap::Snapshot during = tap.snapshot();
+		disarmSnapshotHook();
+		QCOMPARE(g_snapshotHookFires.load(std::memory_order_relaxed), 1);
+		const MasterLoudnessTap::Snapshot after = tap.snapshot();
+		QVERIFY(!snapshotsEqual(before, after));  // the publish really changed the reading
+		QVERIFY2(snapshotsEqual(during, before) || snapshotsEqual(during, after),
+			qPrintable(QStringLiteral("mixed snapshot: blocks=%1 frames=%2 integrated=%3")
+				.arg(during.blocksFed).arg(during.framesFed).arg(during.integratedLufs)));
 	}
 
 	//! The snapshot reports the rate and channel count the meter was built with,

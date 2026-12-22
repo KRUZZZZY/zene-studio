@@ -36,6 +36,7 @@
 
 class QHBoxLayout;
 class QMenu;
+class QSpacerItem;
 class QToolButton;
 
 namespace lmms::gui
@@ -90,7 +91,7 @@ private:
 };
 
 //! A row of the shell's buttons that fits itself into its width (shelloverflow::fit) whenever it is resized. The
-//! footer's panel switches are one. Its minimum is the More button alone, so it never forces the window wider.
+//! footer's panel switches are one. Its minimum is the More button and the fixed widgets, so it never forces the window wider.
 class LMMS_EXPORT ShellOverflowRow : public QWidget
 {
 	Q_OBJECT
@@ -101,7 +102,14 @@ public:
 	//! Append @a button. A button with a lower @a keep moves into the More menu before one with a higher; among
 	//! equals, the last first.
 	void addButton(QToolButton* button, int keep = 0);
+	//! Add @a pixels between the controls. A gap is decoration: it gives way when the row is too narrow to hold it
+	//! beside the More button.
 	void addSpacing(int pixels);
+	//! Append @a widget, which stays in the row whatever its width (a combo box, a menu button that shows a word):
+	//! the row's minimum holds it, so it is never cut off.
+	void addFixed(QWidget* widget);
+	//! The gap between the row's controls (the standard one by default).
+	void setSpacing(int pixels);
 	//! Whether the buttons may show their names when there is room (on by default).
 	void setLabels(bool on);
 	shelloverflow::Fit fitting() const { return m_fit; }
@@ -117,9 +125,13 @@ protected:
 private:
 	//! The buttons in the order they move into the More menu.
 	QList<QToolButton*> hideOrder() const;
+	//! Lay the gaps out at the width addSpacing gave them, or collapse them when @a nominal is false.
+	void sizeGaps(bool nominal);
 
 	QHBoxLayout* m_row;
 	QList<QPair<QToolButton*, int>> m_buttons;
+	QList<QPointer<QWidget>> m_fixed;
+	QList<QPair<QSpacerItem*, int>> m_gaps;  //!< the gaps addSpacing added, with their width
 	ShellOverflowButton* m_more;
 	shelloverflow::Fit m_fit = shelloverflow::Fit::Labelled;
 	bool m_labels = true;

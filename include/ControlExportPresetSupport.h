@@ -62,6 +62,7 @@
 #include <QStringList>
 
 #include "ControlDeviceSupport.h" // ControlResult, controlSafePresetName
+#include "ControlRenderOptions.h"
 #include "LmmsTypes.h"
 #include "OutputSettings.h"
 #include "lmms_export.h"
@@ -86,6 +87,9 @@ struct ControlExportPreset
 	//! out): applying it then leaves the dialog's own choice alone.
 	QString format;
 	QString channels;
+	//! The encoder's bit rate and compression level, stored when stated. The loop fields are one render's own and are
+	//! never stored.
+	ControlRenderOptions options;
 };
 
 //! The store's directory (trailing slash included) and its file suffix. Named
@@ -146,12 +150,25 @@ LMMS_EXPORT QJsonObject controlExportPresetJson(const ControlExportPreset& prese
  */
 LMMS_EXPORT QStringList controlExportPresetRenderArgs(const ControlExportPreset& settings);
 
+/*! The `-c <config file>` a render child is started with: this instance's own config. The child is a
+ *  fresh process that would otherwise read the DEFAULT config, whose working directory is not this one's,
+ *  so a sample the session stores as `usersample:...` (relative to the working directory's samples folder)
+ *  would not resolve there and would render as silence. Empty when no config file is known. */
+LMMS_EXPORT QStringList controlRenderChildConfigArgs();
+
 /*! 0.5.0 L12 (WF-040): the whole command line of the render child - `render <project> -o <out>
- *  -f <format>`, the preset's arguments above, the range (both ends, or neither: -1) and the loudness
- *  report flag when it is selected. ONE definition: render.render and the render queue start the child
- *  with exactly this (ControlCommandsProject.cpp). */
+ *  -f <format>`, the preset's arguments above, the range (both ends, or neither: -1), the loudness
+ *  report flag when it is selected and the instance's own config (controlRenderChildConfigArgs).
+ *  ONE definition: render.render and the render queue start the child with exactly this
+ *  (ControlCommandsProject.cpp). */
 LMMS_EXPORT QStringList controlRenderCliArguments(const QString& project, const QString& out, const QString& format,
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd);
+/*! The `-c <file>` a child process inherits from an instance whose command line is @a own, or nothing when that
+ *  instance was started without --config. A child started without it does not render with a default config: in a
+ *  build tree it adopts the tree's development config, whose working directory is the user's real one, and writes its
+ *  session markers THERE - out of a sandboxed instance (found by Q050-513). Pure; controlRenderCliArguments() and
+ *  mastering.run call it with QCoreApplication::arguments(). */
+LMMS_EXPORT QStringList controlInheritedConfigArguments(const QStringList& own);
 //! The formats this build can render (render.render's schema enum), as a list.
 LMMS_EXPORT QStringList controlRenderableFormats();
 //! 0.5.0 L12 (WF-045): render the project FILE @a project to the WAV @a out through the CLI child, waiting for

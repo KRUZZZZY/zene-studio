@@ -141,6 +141,14 @@ bool WasmEffect::startWorker(const QString& path, QString* error, int preservedL
 	// resolved.
 	m_preservedLatency.store(preservedLatency, std::memory_order_relaxed);
 	stopWorker();
+	// Before the worker can host anything: the parameters. Its atomics start at
+	// zero while the models default to 0.5, and WasmWorker::start() returns as
+	// soon as the module is ready - so a block the audio thread submitted
+	// between that publication and the controls' copy afterwards was processed
+	// with every parameter at zero (cluster new-p17-201). Seeding here covers
+	// every load of this effect: the controls' path, a direct load and the
+	// reload of the module a failed load puts back.
+	seedWorkerParamsFromModels();
 	std::string err;
 	m_loaded = m_worker.start(path.toStdString(), err);
 	if (m_loaded) { m_controls->setModulePath(path); }
@@ -152,6 +160,17 @@ bool WasmEffect::startWorker(const QString& path, QString* error, int preservedL
 	if (m_loaded) { m_preservedLatency.store(0, std::memory_order_relaxed); }
 	refreshChainLatency();
 	return m_loaded;
+}
+
+void WasmEffect::seedWorkerParamsFromModels()
+{
+	// WasmEffectControls owns the models; the worker's parameter array is read
+	// by the pool lane from the moment the module can be ready, so this runs on
+	// the control thread before the start.
+	for (int i = 0; i < WasmEffectControls::paramCount; ++i)
+	{
+		m_worker.setParam(static_cast<std::uint32_t>(i), m_controls->paramValue(i));
+	}
 }
 
 void WasmEffect::stopWorker()

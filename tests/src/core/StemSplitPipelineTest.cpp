@@ -102,6 +102,39 @@ std::shared_ptr<const SampleBuffer> makeSineMix(int seconds)
 	return std::make_shared<const SampleBuffer>(std::move(data), sampleRate);
 }
 
+//! Restores one environment variable on scope exit: a test that points
+//! LMMS_STEM_CLI at a directory returns early on a failed QVERIFY and must still
+//! not leak the directory into the next test.
+class EnvironmentGuard
+{
+public:
+	explicit EnvironmentGuard(const char* name) :
+		m_name(QByteArray(name)),
+		m_value(qgetenv(name))
+	{
+	}
+
+	~EnvironmentGuard()
+	{
+		if (m_value.isNull()) { qunsetenv(m_name.constData()); }
+		else { qputenv(m_name.constData(), m_value); }
+	}
+
+	EnvironmentGuard(const EnvironmentGuard&) = delete;
+	EnvironmentGuard& operator=(const EnvironmentGuard&) = delete;
+
+private:
+	QByteArray m_name;
+	QByteArray m_value;
+};
+
+//! Never executed: availability only needs a configured interpreter, and an
+//! instance carrying one skips the (blocking) interpreter discovery.
+QString configuredInterpreter()
+{
+	return QStringLiteral("/usr/bin/python3");
+}
+
 //! How many `stem.tracks_create` transactions the registry has recorded.
 int stemTracksCreateRecords()
 {
@@ -185,6 +218,58 @@ private slots:
 			QVERIFY2(!missingModel.isAvailable(&error) && !error.isEmpty(),
 				"configured model absent: availability must report unavailable");
 		}
+	}
+
+	/* Bug (cluster new-p16-70): locateCli() accepted any existing path, so
+	 *  LMMS_STEM_CLI pointing at a DIRECTORY passed availability although Python
+	 *  cannot run a directory as a script. The CLI must be a readable regular
+	 *  file, and availability must not report the backend usable for one. */
+	void testCliPathMustBeAReadableRegularFile()
+	{
+		EnvironmentGuard guard("LMMS_STEM_CLI");
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		qputenv("LMMS_STEM_CLI", QFile::encodeName(directory.path()));
+
+		QString error;
+		QVERIFY2(ExternalProcessStemSeparator::locateCli(&error).isEmpty(),
+			"a directory must not be accepted as the stem CLI");
+		QVERIFY2(error.contains(directory.path()), qPrintable(error));
+
+		// Availability decides from the same discovery: with the interpreter and
+		// the model configured, only the CLI is wrong, so it must say so.
+		ExternalProcessStemSeparator separator(configuredInterpreter(), QString(), stubModelPath());
+		error.clear();
+		QVERIFY2(!separator.isAvailable(&error),
+			"a directory must not make the backend available");
+		QVERIFY2(error.contains(directory.path()), qPrintable(error));
+	}
+
+	/* The normal path is untouched: the configured script is a readable regular
+	 *  file, so discovery returns exactly it and availability stays true. */
+	void testCliPathAcceptsAReadableRegularFile()
+	{
+		EnvironmentGuard guard("LMMS_STEM_CLI");
+		qputenv("LMMS_STEM_CLI", QFile::encodeName(cliPath()));
+
+		QString error;
+		QCOMPARE(ExternalProcessStemSeparator::locateCli(&error), cliPath());
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+
+		ExternalProcessStemSeparator separator(configuredInterpreter(), QString(), stubModelPath());
+		QVERIFY2(separator.isAvailable(&error), qPrintable(error));
+	}
+
+	/* A path that holds no file at all stays refused, and the reason names it. */
+	void testCliPathRefusesAMissingFile()
+	{
+		EnvironmentGuard guard("LMMS_STEM_CLI");
+		qputenv("LMMS_STEM_CLI", QByteArrayLiteral("/nonexistent/stem_split_cli.py"));
+
+		QString error;
+		QVERIFY(ExternalProcessStemSeparator::locateCli(&error).isEmpty());
+		QVERIFY2(error.contains(QStringLiteral("/nonexistent/stem_split_cli.py")),
+			qPrintable(error));
 	}
 
 	void testSeparatorProducesFourStemsWithProgress()
@@ -346,6 +431,23 @@ subprocess.Popen(
 			QVERIFY2(differing == 0, qPrintable(QStringLiteral("%1: %2 frames differ between the layouts")
 				.arg(stemName(static_cast<Stem>(s))).arg(differing)));
 		}
+	}
+
+	/*! The CLI resolves output names the same way as the in-process backend: this
+	 *  stub names only `drums`, at index 2, which is also `other`'s contract-position
+	 *  fallback index. Two stems would read output 2, so the CLI must refuse the
+	 *  model instead of writing that one output into both stems. */
+	void testPartialOutputNamesThroughCliAreRefused()
+	{
+		const QString model = QStringLiteral(LMMS_TEST_DATA_DIR)
+			+ QStringLiteral("/stub-4stem-partial-names.onnx");
+		ExternalProcessStemSeparator separator(QString(), QString(), model);
+		StemSet stems;
+		QString error;
+		const auto status = separator.separate(*makeSineMix(1), StemModelSampleRate, 16384,
+			StemQuality::Standard, [](float) { return true; }, stems, error);
+		QCOMPARE(static_cast<int>(status), static_cast<int>(StemSeparator::Status::Failed));
+		QVERIFY2(error.contains(QStringLiteral("same output")), qPrintable(error));
 	}
 
 	void testSeparatorCanBeCancelledMidRun()
@@ -766,6 +868,85 @@ subprocess.Popen(
 		QVERIFY(QMetaObject::invokeMethod(&controller, "pollJob", Qt::DirectConnection));
 		QCOMPARE(polls, std::size_t{3});
 		QVERIFY(progress.isNull() || !progress->isVisible());
+
+		delete sourceTrack;
+	}
+
+	/* Bug (cluster new-p12-256): destroying a controller must close its
+	 *  progress dialog and cancel its running job -
+	 *  StemSplitController::~StemSplitController. The dialog is parented
+	 *  to the surviving parent widget, so without controller teardown it
+	 *  stays visible with nothing to update or close it, and the job
+	 *  behind it is never cancelled. The status reader scripts `running`
+	 *  so the real job behind the dialog keeps running until the
+	 *  controller dies; then the REAL stem.job_status must answer
+	 *  cancel_requested/cancelled. */
+	void destroyingControllerClosesDialogAndCancelsJob()
+	{
+		auto* song = Engine::getSong();
+		auto* sourceTrack = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, song));
+		QVERIFY(sourceTrack != nullptr);
+		auto* source = dynamic_cast<SampleClip*>(sourceTrack->createClip(TimePos(0)));
+		QVERIFY(source != nullptr);
+		source->setName(QStringLiteral("Destroy source"));
+		source->setSampleBuffer(makeSineMix(1));
+
+		int jobId = -1;
+		struct Cleanup
+		{
+			int* jobId;
+			~Cleanup()
+			{
+				gui::StemSplitController::setStatusReaderForTest(gui::StemSplitController::StatusReader{});
+				if (*jobId >= 0)
+				{
+					ControlRegistry::instance()->invoke(QStringLiteral("stem.job_cancel"),
+						QJsonObject{{QStringLiteral("job_id"), *jobId}});
+				}
+			}
+		} cleanup{&jobId};
+
+		gui::StemSplitController::setStatusReaderForTest(
+			[&jobId](int submitted) {
+				jobId = submitted;
+				const QJsonObject job{
+					{QStringLiteral("job_id"), submitted},
+					{QStringLiteral("state"), QStringLiteral("running")},
+					{QStringLiteral("progress"), 0.5}};
+				return ControlResult::success(QJsonObject{{QStringLiteral("jobs"), QJsonArray{job}}});
+			});
+
+		QWidget parent;
+		QPointer<QProgressDialog> progress;
+		{
+			auto* controller = new gui::StemSplitController(&parent);
+			controller->splitClipToStems(source);
+			QVERIFY(QThreadPool::globalInstance()->waitForDone(60000));
+			QCoreApplication::sendPostedEvents(QCoreApplication::instance(), QEvent::MetaCall);
+
+			for (QWidget* widget : QApplication::topLevelWidgets())
+			{
+				auto* candidate = qobject_cast<QProgressDialog*>(widget);
+				if (candidate != nullptr && candidate->isVisible()) { progress = candidate; }
+			}
+			QVERIFY(!progress.isNull());
+			QVERIFY(QMetaObject::invokeMethod(controller, "pollJob", Qt::DirectConnection));
+			QVERIFY(jobId >= 0);
+
+			delete controller;
+			QCoreApplication::processEvents();
+		}
+
+		QVERIFY2(progress.isNull(),
+			"destroying the controller must close/delete its progress dialog");
+		const ControlResult status = ControlRegistry::instance()->invoke(
+			QStringLiteral("stem.job_status"), QJsonObject{{QStringLiteral("job_id"), jobId}});
+		QVERIFY2(status.ok, qPrintable(status.errorMessage));
+		const QJsonArray jobs = status.result.value(QStringLiteral("jobs")).toArray();
+		QVERIFY(!jobs.isEmpty());
+		const QString state = jobs.first().toObject().value(QStringLiteral("state")).toString();
+		QVERIFY2(state == QLatin1String("cancel_requested") || state == QLatin1String("cancelled"),
+			qPrintable(QStringLiteral("the job behind the dialog must be cancelled, state is %1").arg(state)));
 
 		delete sourceTrack;
 	}

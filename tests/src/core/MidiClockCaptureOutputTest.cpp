@@ -31,7 +31,12 @@
  *     are then started. A span is either admitted with START and STOP both delivered, or refused before START.
  *   - NO SEND TO A CLIENT BEING DESTROYED (review round 3). MidiClock::detachClient() - what AudioEngine calls before it
  *     deletes the MIDI client - waits for a send in flight, forgets the client and retires what was undelivered; and a
- *     real Engine::destroy() with capture output pending leaves nothing for the sender to deliver. */
+ *     real Engine::destroy() with capture output pending leaves nothing for the sender to deliver.
+ *   - THE MASTER'S DESTINATION IS ONE THE CLIENT OFFERS (cluster new-p8-151). `clock.master_set` used to store any
+ *     nonempty name, enable the master and answer ok while nothing was subscribed to that name. A name the client the
+ *     clock sends through does not offer is now refused, typed, before anything is applied; a name it does offer is
+ *     subscribed; and a RAW client - one device, no destinations to name - keeps accepting any name, which is what a
+ *     recorded undo step replays. */
 
 #include <QtTest>
 
@@ -43,9 +48,11 @@
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "ControlRegistry.h"
 #include "Engine.h"
 #include "MidiClient.h"
 #include "MidiClock.h"
+#include "MidiDummy.h"
 #include "TimePos.h"
 
 using namespace lmms;
@@ -118,6 +125,36 @@ private:
 	std::atomic<bool> m_gate{false};
 };
 
+//! A client that is NOT raw and publishes ONE output destination: the only shape in which "this client does not
+//! offer that name" is a question at all. The engine's dummy names no destination ports either, and it has no output
+//! device (cluster new-p10-241), so a destination can only be checked against a client like this one. Static
+//! lifetime: the clock keeps the client it resolved.
+class SequencerClient : public MidiClient
+{
+public:
+	static QString destination() { return QStringLiteral("128:0 Sequencer:Ableton Push"); }
+
+	void processOutEvent(const MidiEvent&, const TimePos&, const MidiPort*) override {}
+	QStringList writablePorts() const override { return QStringList{destination()}; }
+};
+
+SequencerClient s_sequencerClient;
+
+//! A RAW client that HAS an output device: the shape ALSA Raw-MIDI, JACK, OSS and sndio have (one device, no
+//! destination ports to name), and the one the engine's dummy imitates without a device. It is what the readiness
+//! rule must keep calling ready once the dummy is excluded (cluster new-p10-241). Static lifetime: the clock keeps
+//! the client it resolved.
+class RawDeviceClient : public MidiClientRaw
+{
+public:
+	std::atomic<int> bytes{0};
+
+protected:
+	void sendByte(const unsigned char) override { bytes.fetch_add(1); }
+};
+
+RawDeviceClient s_rawDeviceClient;
+
 //! True once the sender has delivered everything queued.
 bool delivered()
 {
@@ -138,10 +175,13 @@ private slots:
 		QVERIFY(Engine::getSong() != nullptr);
 		// This test is the audio thread: the Dummy device's own periods must not run beside it.
 		Engine::audioEngine()->audioDev()->stopProcessing();
+		// The destination cases drive clock.master_set over the registry, not the engine directly.
+		ControlRegistry::setReady(true);
 	}
 
 	void cleanupTestCase()
 	{
+		ControlRegistry::setReady(false);
 		if (!m_engineGone) { Engine::destroy(); }
 	}
 
@@ -289,6 +329,129 @@ private slots:
 		QCOMPARE(clock->captureOutputRetired() - retired, 5u);
 		QCOMPARE(client.calls.load(), 1);
 		QCOMPARE(client.callsAfterDetach.load(), 0);
+	}
+
+	//! THE MASTER'S DESTINATION IS CHECKED BEFORE ANYTHING IS APPLIED (cluster new-p8-151). `clock.master_set`
+	//! used to store any nonempty name, enable the master and answer ok while nothing was subscribed to that
+	//! name: no device received a byte, and the reply's own port_ready was false. The name is checked against
+	//! the client the clock sends through - m_client, the client this clock's output port was created on and
+	//! the one masterPortReady() already reads - so a client that publishes destinations decides, and one that
+	//! cannot (a raw client: one device) is exempt. The engine's dummy IS raw, so the sequencer-shaped client
+	//! below is installed through the clock's own seam; a real ALSA-sequencer session is this case anyway.
+	void anUnknownMasterDestinationIsRefusedRatherThanEnabled()
+	{
+		MidiClock* clock = MidiClock::instance();
+		const QString offered = SequencerClient::destination();
+		const QString typo = QStringLiteral("128:0 Sequencer:Ableton Psh");
+
+		MidiClient* previous = clock->swapClientForTesting(&s_sequencerClient);
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("clock.master_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("port"), typo}});
+		const bool enabledAfterRefusal = clock->masterEnabled();
+		const QString portAfterRefusal = clock->masterPort();
+		clock->swapClientForTesting(previous);
+
+		QVERIFY2(!refused.ok, "clock.master_set answered ok for a destination the client does not offer");
+		QCOMPARE(refused.errorKind, ControlErrorKind::NotFound);
+		QVERIFY2(refused.errorMessage.contains(typo), qPrintable(refused.errorMessage));
+		// Refused BEFORE anything was applied: the mode and the stored port are the ones init() left.
+		QVERIFY2(enabledAfterRefusal, "the refused call changed the master's mode");
+		QCOMPARE(portAfterRefusal, QString());
+		QVERIFY2(!clock->masterSubscribedTo(typo), "the refused destination is subscribed");
+
+		// The SAME call with a name the client offers is accepted AND subscribed, so the refusal above is a
+		// filter on the destination rather than a refusal to enable the master at all. Readiness is a question about
+		// the client the clock KEEPS, and setMasterEnabled re-resolves that to the engine's own client (the dummy in
+		// this render-only test, which has no output device) - so the reply is honestly not ready here, while the same
+		// subscription on the client that offers it IS ready (cluster new-p10-241).
+		MidiClient* beforeAccept = clock->swapClientForTesting(&s_sequencerClient);
+		const ControlResult accepted = ControlRegistry::instance()->invoke(
+			QStringLiteral("clock.master_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("port"), offered}});
+		clock->swapClientForTesting(beforeAccept);
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		QCOMPARE(clock->masterPort(), offered);
+		QVERIFY2(clock->masterSubscribedTo(offered), "the offered destination was not subscribed");
+		QVERIFY2(!accepted.result.value(QStringLiteral("port_ready")).toBool(),
+			"the reply claimed readiness on the engine's device-less client");
+		clock->swapClientForTesting(&s_sequencerClient);
+		const bool readyOnTheClientThatOffersIt = clock->masterPortReady();
+		clock->swapClientForTesting(beforeAccept);
+		QVERIFY2(readyOnTheClientThatOffersIt, "the subscribed destination is not ready on the client that offers it");
+	}
+
+	//! A CLIENT THAT NAMES NO DESTINATIONS KEEPS ANY NAME (cluster new-p8-151, the other half). ALSA Raw-MIDI, JACK,
+	//! OSS and sndio write to ONE device and the dummy to none: writablePorts() is empty there. A check against that
+	//! empty list would refuse every name on those clients - including the name a recorded undo step replays through
+	//! restoreMaster - so the refusal is for a client that publishes destinations only, and the engine still stores a
+	//! name it cannot currently subscribe to. Readiness is a separate question (cluster new-p10-241): an enabled port
+	//! is ready on a raw client that has a DEVICE, and never on the dummy, whatever name it holds.
+	void aRawClientKeepsANameItHasNoDestinationsFor()
+	{
+		MidiClock* clock = MidiClock::instance();
+		QString error;
+		const QString stale = QStringLiteral("129:0 Sequencer:Unplugged");
+		QVERIFY2(clock->setMasterEnabled(true, stale, &error), qPrintable(error));
+		QCOMPARE(clock->masterPort(), stale);
+		clock->restoreMaster(true, stale);  // what one recorded undo step replays
+		QCOMPARE(clock->masterPort(), stale);
+
+		const ControlResult throughTheCommand = ControlRegistry::instance()->invoke(
+			QStringLiteral("clock.master_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("port"), stale}});
+		QVERIFY2(throughTheCommand.ok, qPrintable(throughTheCommand.errorMessage));
+		QCOMPARE(clock->masterPort(), stale);
+	}
+
+	//! A CLIENT WITH NO OUTPUT DEVICE IS NEVER READY (cluster new-p10-241). The engine's dummy inherits MidiClientRaw
+	//! and its sendByte() discards every byte, so "raw" alone is not a readiness fact: on a build with no MIDI backend
+	//! the master used to report port_ready:true while nothing could leave the machine, and clock-synced recording
+	//! armed against a destination that could not receive START or STOP. The destination-name contract is unchanged:
+	//! a raw client still accepts and stores a name (a recorded undo step replays one); it just no longer turns that
+	//! name - or an enabled port - into a readiness claim. Note: this slot runs on the engine's own client, so it is
+	//! the dummy only because Engine::init(true) installs it (AudioEngine.cpp:805-806); that is asserted first.
+	void theDummyClientIsNeverReportedReady()
+	{
+		MidiClock* clock = MidiClock::instance();
+		QVERIFY2(Engine::audioEngine()->midiClient() != nullptr, "the render-only engine has no MIDI client");
+		QCOMPARE(Engine::audioEngine()->midiClientName(), MidiDummy::name());
+		QVERIFY2(Engine::audioEngine()->midiClient()->isRaw(), "the dummy is the raw client this slot is about");
+		QVERIFY2(clock->masterEnabled(), "init() left the master off");
+		QVERIFY2(!clock->masterPortReady(), "the client has no output device but the master reported its port ready");
+		const ControlResult state = ControlRegistry::instance()->invoke(QStringLiteral("clock.get_state"), {});
+		QVERIFY2(!state.result.value(QStringLiteral("master")).toObject().value(QStringLiteral("port_ready")).toBool(),
+			"clock.get_state reported port_ready for a client with no output device");
+
+		// The name is configuration memory, not a readiness claim: a raw client keeps it, and a subscribed name on a
+		// client with no device still does not make the master ready.
+		QString error;
+		const QString named = QStringLiteral("129:0 Sequencer:Unplugged");
+		QVERIFY2(clock->setMasterEnabled(true, named, &error), qPrintable(error));
+		QCOMPARE(clock->masterPort(), named);
+		QVERIFY2(clock->masterSubscribedTo(named), "the named destination was not stored on the port");
+		QVERIFY2(!clock->masterPortReady(), "a name subscribed on a client with no output device reported the master ready");
+		const ControlResult reply = ControlRegistry::instance()->invoke(QStringLiteral("clock.master_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("port"), named}});
+		QVERIFY2(reply.ok, qPrintable(reply.errorMessage));  // destination-name behaviour preserved
+		QVERIFY2(!reply.result.value(QStringLiteral("port_ready")).toBool(),
+			"clock.master_set answered port_ready for a client with no output device");
+	}
+
+	//! THE SAME RULE, THE OTHER WAY: a raw client that DOES have an output device (the shape ALSA Raw-MIDI, JACK, OSS
+	//! and sndio have - one device, no destination ports to name) keeps an enabled port ready, so the fix is about the
+	//! missing device and not about raw clients in general.
+	void aRawClientWithAnOutputDeviceIsReportedReady()
+	{
+		MidiClock* clock = MidiClock::instance();
+		QVERIFY2(s_rawDeviceClient.isRaw(), "the fixture client is a raw client");
+		MidiClient* previous = clock->swapClientForTesting(&s_rawDeviceClient);
+		const bool ready = clock->masterPortReady();
+		const QJsonObject state = ControlRegistry::instance()->invoke(QStringLiteral("clock.get_state"), {}).result;
+		const bool reportedReady = state.value(QStringLiteral("master")).toObject().value(QStringLiteral("port_ready")).toBool();
+		clock->swapClientForTesting(previous);
+		QVERIFY2(ready, "a raw client with an output device was reported not ready");
+		QVERIFY2(reportedReady, "clock.get_state reported not ready for a raw client with an output device");
 	}
 
 	//! LAST (it destroys the engine): capture output for the engine's own MIDI client is pending (sender held) when the

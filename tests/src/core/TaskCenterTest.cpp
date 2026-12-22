@@ -38,8 +38,10 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QJsonArray>
+#include <QProcess>
 #include <QSemaphore>
 #include <QSignalSpy>
+#include <QThread>
 #include <QTemporaryDir>
 #include <QThreadPool>
 
@@ -546,7 +548,17 @@ private slots:
 		QCOMPARE(taskWithId(id).state, TaskState::Cancelled);
 		RenderQueue::instance().clearFinished();
 	}
+
+	void instanceWithoutAffinityIsPulledToTheApplicationThread();
+	void instanceCalledOnItsWorkerThreadMovesItToTheApplicationThread();
+	void instanceCalledFromTheApplicationThreadMovesAWorkerAffinityBack();
+	void aReportReachesTheApplicationThreadWhenTheAffinityThreadNeverRuns();
+	void aTaskBegunBeforeStartupKeepsItsProgressAfterStartup();
+	void aTaskBegunBeforeStartupIsDeliveredWithoutAnotherReport();
+
 };
+
+#include "TaskCenterAffinityTest.h"
 
 int main(int argc, char** argv)
 {
@@ -554,6 +566,14 @@ int main(int argc, char** argv)
 	{
 		QCoreApplication app(argc, argv);
 		return fakeRender(argc, argv);
+	}
+	if (argc > 1 && std::strcmp(argv[1], "preapp-taskcenter") == 0)
+	{
+		return preApplicationTaskCenterProbe(argc, argv);  // before any application exists, by construction
+	}
+	if (argc > 1 && std::strcmp(argv[1], "preapp-taskcenter-begin") == 0)
+	{
+		return preApplicationBeginOnlyProbe(argc, argv);
 	}
 	QCoreApplication app(argc, argv);
 	QTEST_SET_MAIN_SOURCE_PATH

@@ -31,6 +31,7 @@
 
 #include "lmms_export.h"
 
+class QAction;
 class QJsonObject;
 class QMenu;
 
@@ -38,13 +39,14 @@ namespace lmms::gui
 {
 
 /*! KNOWN-LIMITATIONS "The plugin scan cache and its quarantine list are drivable, and there is no
- *  interface for either": a "Plugin Quarantine" submenu of @a menu, rebuilt from
- *  plugin.scan_cache_get_state each time it opens - a line with the cache's file and quarantine
- *  counts, one Release item per quarantined file (plugin.scan_cache_quarantine_remove; its tooltip
- *  is the path and the reason, and a file that is gone says so), Quarantine a Plugin File...
- *  (plugin.scan_cache_quarantine_add, the file from a picker) and Rescan Plugins (plugin.rescan),
- *  which is what applies an edit. */
-LMMS_EXPORT QMenu* addPluginQuarantineMenu(QMenu* menu);
+ *  interface for either": the **Edit > Plugin Quarantine** entry of @a menu. Triggering that action
+ *  opens the quarantine list dialog, rebuilt from plugin.scan_cache_get_state each time it opens - a
+ *  line with the cache's file and quarantine counts, one row per quarantined file
+ *  (plugin.scan_cache_quarantine_remove on the selected row; its tooltip is the reason, and a file
+ *  that is gone says so) or the sentence "No plugins are quarantined." when the list is empty, and
+ *  the buttons Quarantine a Plugin File... (plugin.scan_cache_quarantine_add, the file from a
+ *  picker) and Rescan Plugins (plugin.scan_start), which is what applies an edit. */
+LMMS_EXPORT QAction* addPluginQuarantineMenu(QMenu* menu);
 
 //! The counts line for a plugin.scan_cache_get_state reply.
 LMMS_EXPORT QString pluginQuarantineStatusText(const QJsonObject& state);
@@ -57,7 +59,9 @@ LMMS_EXPORT void setPluginQuarantinePicker(std::function<QString()> picker);
  *  (the safe-start marker names it, safestart::crashSuspect()), ask ONCE whether to quarantine
  *  exactly that file. Yes goes through plugin.scan_cache_quarantine_add, the command Edit >
  *  Plugin Quarantine uses. Returns true when the file was quarantined; false when there was no
- *  suspect, the answer was no, or the command refused. Tests replace the question with
+ *  suspect, the answer was no, or the command refused. The once is per crashed session: a second
+ *  call for the same suspect returns false without asking, whatever the first answer was; a
+ *  different crashed session is offered normally. Tests replace the question with
  *  setCrashQuarantineAsker(); the default is a message box. */
 LMMS_EXPORT bool offerCrashQuarantine();
 

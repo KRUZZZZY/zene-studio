@@ -30,9 +30,11 @@
 
 #include <QDir>
 #include <QJsonArray>
+#include <QTemporaryDir>
 
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "ConfigManager.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -103,6 +105,41 @@ private slots:
 		QVERIFY(pluginpaths::configured(pluginpaths::Format::Vst3).isEmpty());
 		QCOMPARE(run(QStringLiteral("plugin.paths_set"), {{QStringLiteral("format"), QStringLiteral("au")},
 			{QStringLiteral("dirs"), QJsonArray{}}}).errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	//! A configured folder may itself contain ';' (a legal Unix directory name), so the
+	//! stored form must round-trip it as one path - and a scan must search that folder.
+	void semicolonPathsRoundTrip()
+	{
+		QTemporaryDir temp;
+		QVERIFY(temp.isValid());
+		const QString semiDir = temp.path() + QStringLiteral("/plugins;legacy");
+		QVERIFY(QDir().mkpath(semiDir));
+		const QString oddDir = QStringLiteral("/odd/back\\slash\"quote;still-one-path");
+		pluginpaths::setConfigured(pluginpaths::Format::Clap, {semiDir, oddDir, semiDir, QStringLiteral("  ")});
+		const QStringList bothDirs{semiDir, oddDir};
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Clap), bothDirs);
+		QCOMPARE(pluginpaths::searchDirs(pluginpaths::Format::Clap).front(), semiDir);
+		// Reconfiguration replaces, and the control command round-trips the same way.
+		const ControlResult set = run(QStringLiteral("plugin.paths_set"), {{QStringLiteral("format"), QStringLiteral("clap")},
+			{QStringLiteral("dirs"), QJsonArray{semiDir}}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Clap), QStringList{semiDir});
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Clap), bothDirs);
+		pluginpaths::setConfigured(pluginpaths::Format::Clap, {});
+		QVERIFY(pluginpaths::configured(pluginpaths::Format::Clap).isEmpty());
+	}
+
+	//! Config written by older builds is a plain ';'-separated string and must still load.
+	void legacySeparatedPathsStillLoad()
+	{
+		ConfigManager::inst()->setValue(QStringLiteral("paths"), QStringLiteral("vst3dirs"),
+			QStringLiteral("/old/a;/old/b"));
+		const QStringList legacyDirs{QStringLiteral("/old/a"), QStringLiteral("/old/b")};
+		QCOMPARE(pluginpaths::configured(pluginpaths::Format::Vst3), legacyDirs);
+		pluginpaths::setConfigured(pluginpaths::Format::Vst3, {});
+		QVERIFY(pluginpaths::configured(pluginpaths::Format::Vst3).isEmpty());
 	}
 
 	void aPreferredFormatIsKeptAndUndone()
@@ -176,6 +213,66 @@ private slots:
 		QVERIFY(pluginorganiser::entry(namedKey).isDefault());
 		QCOMPARE(changed.count(), 0);
 		QCOMPARE(stepCount(), stepsBefore);
+	}
+
+	//! A 'device' call refreshes the stored name from the catalogue. When the entry is stored
+	//! (non-default) that refresh changes the persisted config, so it is a real edit: one undo
+	//! step and a transaction carrying the previous entry, undo restoring the stale name.
+	//! When no entry is stored the refresh is discarded by setEntry (a default entry is removed),
+	//! so the same call changes nothing and must not shadow the edit under it with a step.
+	void aNameOnlyRefreshOfAStoredEntryIsOneUndoStep()
+	{
+		const QList<ControlDeviceEntry> catalogue = controlDeviceCatalogue();
+		int index = -1;
+		QString key;
+		QString displayName;
+		for (int i = 0; i < catalogue.size() && index < 0; ++i)
+		{
+			const QString candidateKey = pluginorganiser::keyOf(catalogue.at(i));
+			if (!candidateKey.isEmpty() && !catalogue.at(i).displayName.isEmpty())
+			{
+				index = i;
+				key = candidateKey;
+				displayName = catalogue.at(i).displayName;
+			}
+		}
+		QVERIFY(index >= 0);
+		QVERIFY(displayName != QStringLiteral("Stale Display Name"));
+
+		pluginorganiser::Entry stale;
+		stale.favourite = true;
+		stale.name = QStringLiteral("Stale Display Name");
+		pluginorganiser::setEntry(key, stale);
+		QCOMPARE(pluginorganiser::entry(key).name, QStringLiteral("Stale Display Name"));
+
+		const auto stepCount = [] {
+			return revtest::run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size();
+		};
+		const int stepsBefore = stepCount();
+		const QString device = QStringLiteral("dev-%1").arg(index);
+
+		const ControlResult refreshed = run(QStringLiteral("plugin.organise"),
+			{{QStringLiteral("device"), device}, {QStringLiteral("favourite"), true}});
+		QVERIFY2(refreshed.ok, qPrintable(refreshed.errorMessage));
+		QCOMPARE(pluginorganiser::entry(key).name, displayName);
+		QCOMPARE(stepCount(), stepsBefore + 1);
+		const QJsonObject tx = revtest::stateOf(QStringLiteral("plugin.organise"));
+		QVERIFY2(!tx.isEmpty(), "the name-only refresh recorded no transaction");
+		QCOMPARE(tx.value(QStringLiteral("before")).toObject().value(QStringLiteral("name")).toString(),
+			QStringLiteral("Stale Display Name"));
+		QCOMPARE(tx.value(QStringLiteral("before")).toObject().value(QStringLiteral("favourite")).toBool(), true);
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(pluginorganiser::entry(key).name, QStringLiteral("Stale Display Name"));
+		QVERIFY(pluginorganiser::entry(key).favourite);
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(pluginorganiser::entry(key).name, displayName);
+
+		pluginorganiser::setEntry(key, pluginorganiser::Entry{});
+		const int stepsBeforeDefault = stepCount();
+		QVERIFY(run(QStringLiteral("plugin.organise"), {{QStringLiteral("device"), device}}).ok);
+		QCOMPARE(stepCount(), stepsBeforeDefault);
+		QVERIFY(pluginorganiser::entry(key).isDefault());
 	}
 };
 

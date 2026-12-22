@@ -232,6 +232,40 @@ private slots:
 		QCOMPARE( compactRebuilt, compact );
 	}
 
+	/*! The finding's shape: ordinary indentation before, between and after
+	 *  the sections, each run distinct (one space, then a tab, then three
+	 *  spaces before the close). The deriver leaves each section's LEADING
+	 *  whitespace in the skeleton and carries the element plus its FOLLOWING
+	 *  whitespace in the entry; the reassembler splices the entries before
+	 *  the close tag, so the concatenation must reproduce the original
+	 *  ordering exactly - leading run, section, inter-section run, section,
+	 *  trailing run. Pins both the entry contents and the round trip. */
+	void indentedSectionsReassembleWithWhitespaceInItsOriginalPlace()
+	{
+		const QByteArray original = documentWith(
+			QStringList{ QStringLiteral( "a" ), QStringLiteral( "b" ) },
+			QStringLiteral( " <a/>\t<b/>   " ) );
+		std::vector<std::pair<QString, QByteArray>> derived;
+		QString error;
+		QVERIFY2( projectcontainer::deriveContainerEntries( original,
+			QString::fromLatin1( kContent ), &derived, &error ), qPrintable( error ) );
+
+		QCOMPARE( int( derived.size() ), 3 );
+		QCOMPARE( derived.at( 1 ).first, QStringLiteral( "sections/0000-a" ) );
+		QCOMPARE( derived.at( 2 ).first, QStringLiteral( "sections/0001-b" ) );
+		QCOMPARE( derived.at( 1 ).second, QByteArray( "<a/>\t" ) );
+		// The fixture's own two spaces before `</song>` ride along in the
+		// last entry, after the three spaces this test placed there.
+		QCOMPARE( derived.at( 2 ).second, QByteArray( "<b/>     " ) );
+		QVERIFY( derived.at( 0 ).second.contains(
+			QByteArray( "<song>\n </song>" ) ) );
+
+		QByteArray rebuilt;
+		QVERIFY2( projectcontainer::reassembleContainerDocument( derived,
+			QString::fromLatin1( kContent ), &rebuilt, &error ), qPrintable( error ) );
+		QCOMPARE( rebuilt, original );
+	}
+
 	/*! A document with no `<z:index>` declares no section, so there is nothing
 	 *  to derive - refused with the destination left exactly as passed, not
 	 *  cleared: refusal must look like "nothing happened", never like an empty
@@ -266,6 +300,36 @@ private slots:
 		QVERIFY( !projectcontainer::deriveContainerEntries( noIndex,
 			QString::fromLatin1( kContent ), &entries, &error ) );
 		QVERIFY( error.contains( QStringLiteral( "no <z:index>" ) ) );
+		QCOMPARE( int( entries.size() ), 1 );
+		QCOMPARE( entries.at( 0 ).first, QStringLiteral( "sentinel.xml" ) );
+		QCOMPARE( entries.at( 0 ).second, QByteArray( "untouched" ) );
+	}
+
+	/*! The same refusal when the document carries a `<z:index>` that is NOT
+	 *  this project's: a root that binds `z` to a foreign namespace leaves no
+	 *  index to derive entries from, and the rows a foreign element names are
+	 *  not sections this container may cut. Refused, destination untouched -
+	 *  never a container assembled from another vocabulary's claims. */
+	void derivingRefusesAnIndexBoundToAForeignNamespace()
+	{
+		QByteArray foreign =
+			"<?xml version=\"1.0\"?>\n"
+			"<lmms-project version=\"31\" type=\"song\" xmlns:z=\"urn:example:foreign\">\n"
+			"  <head/>\n"
+			"  <z:index>\n"
+			"    <z:section name=\"trackcontainer\" entry=\"trackcontainer.xml\" "
+			"v=\"31\" digest=\"sha256:x\"/>\n"
+			"  </z:index>\n"
+			"  <song>\n"
+			"    <trackcontainer/>\n"
+			"  </song>\n"
+			"</lmms-project>\n";
+
+		auto entries = sentinelEntries();
+		QString error;
+		QVERIFY( !projectcontainer::deriveContainerEntries( foreign,
+			QString::fromLatin1( kContent ), &entries, &error ) );
+		QVERIFY2( error.contains( QStringLiteral( "no <z:index>" ) ), qPrintable( error ) );
 		QCOMPARE( int( entries.size() ), 1 );
 		QCOMPARE( entries.at( 0 ).first, QStringLiteral( "sentinel.xml" ) );
 		QCOMPARE( entries.at( 0 ).second, QByteArray( "untouched" ) );

@@ -550,7 +550,7 @@ private slots:
 		else if (QFile::exists(templateDir)) { QVERIFY(QFile::remove(templateDir)); }
 		QVERIFY(QDir().mkpath(templateDir));
 		const QString templatePath = QDir(templateDir).filePath(QStringLiteral("mastering.mpt"));
-		const QString partialPath = templatePath + QStringLiteral(".new");
+		const QString partialPath = templatePath + QStringLiteral(".zene-new");
 		QVERIFY(!QFile::exists(templatePath) || QFile::remove(templatePath));
 		QVERIFY(QDir().mkpath(partialPath));
 

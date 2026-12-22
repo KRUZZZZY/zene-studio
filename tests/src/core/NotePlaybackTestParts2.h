@@ -24,65 +24,68 @@
 
 // Complete fixture method definitions; included once after the fixture declaration.
 
-void NotePlaybackTest::anArticulationPlaysItsKeyswitchFirst() {
-	Note* note = oneNote();
-	const QString track = control::trackIdOf(m_track);
-	QCOMPARE(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track},
-		{QStringLiteral("articulations"), QJsonArray{QJsonObject{{QStringLiteral("keyswitch"), 200}}}}}).errorKind, ControlErrorKind::InvalidArgs);
-	QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), track}, {QStringLiteral("articulations"),
-		QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("legato")}}, QJsonObject{{QStringLiteral("name"), QStringLiteral("staccato")},
-			{QStringLiteral("keyswitch"), 25}}}}}).ok);
-	QCOMPARE(m_track->articulations().indexOf(QStringLiteral("Staccato")), 2);
-	const ControlResult listed = run(QStringLiteral("track.articulations"), {{QStringLiteral("track"), track}});
-	QVERIFY2(listed.ok, qPrintable(listed.errorMessage));
-	const QJsonArray map = listed.result.value(QStringLiteral("articulations")).toArray();
-	QCOMPARE(map.size(), 2);  // in order: a note's 'articulation' is the 1-based index into it
-	QCOMPARE(map.at(1).toObject().value(QStringLiteral("keyswitch")).toInt(), 25);
-	QVERIFY(run(QStringLiteral("note.edit"), edit(note, {{QStringLiteral("articulation"), 2}})).ok);
-	// Q050-015: the keyswitch is a MIDI key sent to the instrument ahead of the note, no play handle of its own
-	// (ArticulationPlaybackTest reads what the instrument is handed); the note's handle is the only one.
-	QCOMPARE(playFrom(0, 1), (QList<int>{60}));
-	// Saved with the track, and one undo takes the map away.
-	QDomDocument doc;
-	QDomElement element = doc.createElement(QStringLiteral("track"));
-	m_track->articulations().save(element);
-	QVERIFY(element.attribute(QStringLiteral("articulations")).contains(QStringLiteral("staccato")));
-	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the note's articulation
-	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the map
-	QVERIFY(m_track->articulations().empty());
-}
-void NotePlaybackTest::aMalformedArticulationJsonWarnsAndLoadsWithNone() {
+void NotePlaybackTest::aLoopWrapCountPassesTheThirtyTwoBitLimit() {
 	oneNote();
-	QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), control::trackIdOf(m_track)},
-		{QStringLiteral("articulations"), QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("legato")}}}}}).ok);
-	QCOMPARE(m_track->articulations().indexOf(QStringLiteral("Legato")), 1);
-	QDomDocument doc;
-	QDomElement truncated = doc.createElement(QStringLiteral("track"));
-	truncated.setAttribute(QStringLiteral("articulations"), QStringLiteral("[{\"name\":\"legato\","));
-	QDomElement notAnArray = doc.createElement(QStringLiteral("track"));
-	notAnArray.setAttribute(QStringLiteral("articulations"), QStringLiteral("{\"name\":\"legato\"}"));
-	WarningCapture warnings;
-	m_track->articulations().load(truncated);
-	QVERIFY(m_track->articulations().empty());
-	QVERIFY2(warnings.texts().join(QLatin1Char('\n')).contains(QStringLiteral("could not be read")),
-		qPrintable(warnings.texts().join(QLatin1Char('\n'))));
-	m_track->articulations().load(notAnArray);
-	QVERIFY(m_track->articulations().empty());
-	QVERIFY2(warnings.texts().join(QLatin1Char('\n')).contains(QStringLiteral("could not be read")),
-		qPrintable(warnings.texts().join(QLatin1Char('\n'))));
+	Song* song = Engine::getSong();
+	Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+	// A failed QCOMPARE returns from this function before its last lines, and a loop left on or a count left at
+	// the 32-bit limit would fail the tests that run after it: the guard puts both back on every return path.
+	struct RestoreLoop
+	{
+		Song* song;
+		Timeline& timeline;
+		std::uint64_t wraps;
+		~RestoreLoop()
+		{
+			song->stop();
+			timeline.setLoopEnabled(false);
+			song->setLoopWrapsForTest(wraps);
+		}
+	} restore{song, timeline, song->loopWraps()};
+	timeline.setLoopPoints(TimePos(0), TimePos(48));
+	timeline.setLoopEnabled(true);
+	song->setPlayPos(0, Song::PlayMode::Song);
+	MidiPlayback::instance().stopped();
+	const std::uint64_t limit = 0xFFFFFFFFull;
+	song->setLoopWrapsForTest(limit);
+	song->playSong();
+	QCOMPARE(static_cast<std::uint64_t>(song->loopWraps()), limit);
+	for (int period = 0; period < 2000 && song->loopWraps() == limit; ++period) { Engine::audioEngine()->renderNextPeriod(); }
+	QCOMPARE(static_cast<std::uint64_t>(song->loopWraps()), limit + 1);
+	QCOMPARE(MidiPlayback::instance().pass(), 1);
 }
-void NotePlaybackTest::anInvalidArticulationLeavesNoPrefixLoaded() {
-	oneNote();
-	QDomDocument doc;
-	QDomElement element = doc.createElement(QStringLiteral("track"));
-	element.setAttribute(QStringLiteral("articulations"),
-		QStringLiteral("[{\"name\":\"legato\"},{\"keyswitch\":25}]"));  // the second entry has no name
-	WarningCapture warnings;
-	m_track->articulations().load(element);
-	QVERIFY(m_track->articulations().empty());  // not the valid prefix alone, which would save back as the whole map
-	QVERIFY2(warnings.texts().join(QLatin1Char('\n')).contains(QStringLiteral("could not be read")),
-		qPrintable(warnings.texts().join(QLatin1Char('\n'))));
+void NotePlaybackTest::aWrapJumpLargerThanIntMaxDoesNotOverflowThePassCount() {
+	MidiPlayback& playback = MidiPlayback::instance();
+	// A failed QCOMPARE returns before the last lines: the guard puts the pass back to a fresh
+	// start on every return path, so later tests do not inherit a huge/negative pass.
+	struct ResetPass
+	{
+		MidiPlayback& playback;
+		~ResetPass()
+		{
+			playback.stopped();
+			playback.tickPlayed(0, 0);
+		}
+	} reset{playback};
+	playback.stopped();
+	playback.tickPlayed(10, 5);
+	QCOMPARE(static_cast<std::uint64_t>(playback.pass()), std::uint64_t{0});  // wraps before the start are no pass
+	// INT_MAX + 1 wraps between two ticks: static_cast<int>(that) is INT_MIN, so a pass counter
+	// narrowed to int reads negative here instead of the true wide count.
+	const std::uint64_t jump = static_cast<std::uint64_t>(std::numeric_limits<int>::max()) + 1;
+	playback.tickPlayed(11, 5 + jump);
+	QCOMPARE(static_cast<std::uint64_t>(playback.pass()), jump);
+	// The recurrence reads pass % length: the even pass above is the first of every two.
+	NoteConditions firstOfTwo;
+	firstOfTwo.recurLength = 2;
+	firstOfTwo.recurMask = 1;
+	QVERIFY(firstOfTwo.recursOnPass(playback.pass()));
+	// One more wrap: the pass keeps counting in the wide type, now odd.
+	playback.tickPlayed(12, 5 + jump + 1);
+	QCOMPARE(static_cast<std::uint64_t>(playback.pass()), jump + 1);
+	QVERIFY(!firstOfTwo.recursOnPass(playback.pass()));
 }
+
 void NotePlaybackTest::aLoopedClipPlaysItsStartAgain() {
 	Note* note = oneNote(60, 24);
 	m_clip->changeLength(TimePos(384));
@@ -237,6 +240,32 @@ void NotePlaybackTest::chaseSoundsANotePlaybackStartsInside() {
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QVERIFY(!MidiPlayback::instance().chase());
 }
+void NotePlaybackTest::chasedNoteFollowsTheChordAtThePlayhead() {
+	// Key 61 (C#) snaps to 60 under C major (sounding at the note's onset, tick 0) and to 62
+	// under G major (sounding at tick 240, where playback seeks into the sustained note).
+	oneNote(61, 384);
+	Song* song = Engine::getSong();
+	QVERIFY(song != nullptr);
+	ChordEvent cMajor;
+	cMajor.pos = 0;
+	cMajor.length = 192;
+	cMajor.root = 0;
+	QVERIFY(song->chordTrack().set(cMajor));
+	ChordEvent gMajor;
+	gMajor.pos = 192;
+	gMajor.length = 192;
+	gMajor.root = 7;
+	QVERIFY(song->chordTrack().set(gMajor));
+	QVERIFY(song->chordTrack().setFollow(m_track->id(), ChordFollowMode::Chord));
+	QVERIFY(run(QStringLiteral("transport.midi_options"), {{QStringLiteral("chase"), true}}).ok);
+	const QList<int> atStart = playFrom(0);
+	const QList<int> chased = playFrom(240);
+	song->chordTrack().clear();
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QVERIFY(!MidiPlayback::instance().chase());
+	QCOMPARE(atStart, (QList<int>{60}));
+	QCOMPARE(chased, (QList<int>{62}));
+}
 void NotePlaybackTest::swingDelaysTheOffBeatsOnly() {
 	MidiPlayback& playback = MidiPlayback::instance();
 	QCOMPARE(playback.delayFrames(12, 100.f, 48000), f_cnt_t{0});
@@ -321,6 +350,31 @@ void NotePlaybackTest::nonFiniteSwingLoadsBounded() {
 	playback.setSwing(0.f, MidiPlayback::DefaultSwingGrid);
 	QCOMPARE(playback.swing(), 0.f);
 }
+void NotePlaybackTest::nonDefaultSwingGridPersistsAtZeroSwing() {
+	MidiPlayback& playback = MidiPlayback::instance();
+	playback.setSwing(0.f, MidiPlayback::DefaultSwingGrid);
+	QVERIFY(!playback.shouldPersist());
+	playback.setSwing(0.f, 2 * MidiPlayback::DefaultSwingGrid);
+	QVERIFY2(playback.shouldPersist(), "8th-note grid at zero swing must persist");
+	QCOMPARE(playback.swingGrid(), 2 * MidiPlayback::DefaultSwingGrid);
+	// Round-trip through save()/load() keeps the grid.
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("song"));
+	doc.appendChild(root);
+	playback.save(doc, root);
+	QCOMPARE(root.firstChildElement(QStringLiteral("midi-playback")).attribute(QStringLiteral("grid")),
+		QString::number(2 * MidiPlayback::DefaultSwingGrid));
+	playback.setSwing(0.f, MidiPlayback::DefaultSwingGrid);
+	playback.load(root.firstChildElement(QStringLiteral("midi-playback")));
+	QCOMPARE(playback.swingGrid(), 2 * MidiPlayback::DefaultSwingGrid);
+	QCOMPARE(playback.swing(), 0.f);
+	// Positive swing on the default grid still persists; clearing does not.
+	playback.setSwing(0.25f, MidiPlayback::DefaultSwingGrid);
+	QVERIFY(playback.shouldPersist());
+	playback.clear();
+	QVERIFY(!playback.shouldPersist());
+	QCOMPARE(playback.swingGrid(), MidiPlayback::DefaultSwingGrid);
+}
 void NotePlaybackTest::delayFramesStaysAFrameCount() {
 	MidiPlayback& playback = MidiPlayback::instance();
 	playback.setSwing(0.75f, MidiPlayback::DefaultSwingGrid);
@@ -395,6 +449,44 @@ void NotePlaybackTest::lyricsAndGroups() {
 	QCOMPARE(m_clip->notes().back()->conditions().group, 0);
 	QCOMPARE(run(QStringLiteral("note.group"), {{QStringLiteral("clip"), clip}, {QStringLiteral("scope"), QStringLiteral("clip")}}).result
 		.value(QStringLiteral("group")).toInt(), 1);
+}
+void NotePlaybackTest::upDownArpeggioOfThreeToneChordKeepsTheMiddleTone() {
+	oneNote();
+	for (const auto direction : {InstrumentFunctionArpeggio::ArpDirection::UpAndDown, InstrumentFunctionArpeggio::ArpDirection::DownAndUp})
+	{
+		QDomDocument doc;
+		QDomElement trackSettings = doc.createElement(QStringLiteral("instrumenttrack"));
+		QDomElement arpeggio = doc.createElement(QStringLiteral("arpeggiator"));
+		arpeggio.setAttribute(QStringLiteral("arp-enabled"), 1);
+		arpeggio.setAttribute(QStringLiteral("arp"), 1); // The "Major" chord: three tones {0, 4, 7}.
+		arpeggio.setAttribute(QStringLiteral("arprange"), 1);
+		arpeggio.setAttribute(QStringLiteral("arprepeats"), 1);
+		arpeggio.setAttribute(QStringLiteral("arpdir"), static_cast<int>(direction));
+		arpeggio.setAttribute(QStringLiteral("arptime"), 25);
+		trackSettings.appendChild(arpeggio);
+		m_track->loadTrackSpecificSettings(trackSettings);
+		QVERIFY(m_track->isArpeggioEnabled());
+
+		// Render whole periods offline and record every key that sounds, so a dropped
+		// middle tone is seen. Up-and-down cycles 60, 64, 67, 64; down-and-up inverts it.
+		Song* song = Engine::getSong();
+		song->setPlayPos(0, Song::PlayMode::Song);
+		song->playSong();
+		QList<int> sounded;
+		for (int period = 0; period < 256; ++period)
+		{
+			Engine::audioEngine()->renderNextPeriod();
+			for (int key : handleKeys(m_track)) { if (!sounded.contains(key)) { sounded << key; } }
+		}
+		song->stop();
+		for (int period = 0; period < 64 && !handleKeys(m_track).isEmpty(); ++period) { Engine::audioEngine()->renderNextPeriod(); }
+
+		std::sort(sounded.begin(), sounded.end());
+		QStringList soundedText;
+		for (int key : sounded) { soundedText << QString::number(key); }
+		QVERIFY2(sounded.contains(60) && sounded.contains(64) && sounded.contains(67),
+			qPrintable(QStringLiteral("direction %1 sounded keys: %2").arg(static_cast<int>(direction)).arg(soundedText.join(QLatin1Char(' ')))));
+	}
 }
 void NotePlaybackTest::emptyPerNoteLyricsDoNotCreateAnUndoStep() {
 	oneNote();

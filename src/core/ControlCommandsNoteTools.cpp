@@ -186,6 +186,11 @@ ControlResult arpeggiate(const QJsonObject& args)
 		for (tick_t at = 0, i = 0; at < length; at += rate, ++i)
 		{
 			Note step = voices[order[static_cast<std::size_t>(i) % order.size()]];
+			// Luna cluster new-p12-28: a step is a new note, its chord member's pre-quantise
+			// timing (Note::m_unquantisedPos) is not its own - note.restore_timing would move it
+			// back to where that member sat before its first quantise. A ratchet's copies forget
+			// it (ControlCommandsNoteShape.cpp:165), and so does this one.
+			step.forgetTiming();
 			step.setPos(TimePos(start + at));
 			step.setLength(TimePos(std::min(rate, length - at)));
 			clip->addNote(step, false);
@@ -230,6 +235,7 @@ ControlResult flam(const QJsonObject& args)
 	{
 		if (note->pos().getTicks() < offset) { continue; }  // no room before it
 		Note grace = *note;
+		grace.forgetTiming();  // Luna cluster new-p12-28: a new note, not the source's pre-quantise one
 		grace.setPos(TimePos(note->pos().getTicks() - offset));
 		grace.setLength(TimePos(offset));
 		const volume_t sourceVolume = note->getVolume();
@@ -314,6 +320,7 @@ ControlResult repeatNotes(const QJsonObject& args)
 	for (const Note* note : notes)
 	{
 		Note copy = *note;
+		copy.forgetTiming();  // Luna cluster new-p12-28: a copy has no timing of its own to put back
 		for (int i = 1; i <= count; ++i)
 		{
 			copy.setPos(TimePos(note->pos().getTicks() + i * interval));
@@ -366,24 +373,33 @@ ControlResult rotate(const QJsonObject& args)
 	// notes into the trimmed region - a note at tick 70 with a 20-tick offset and a 20-tick
 	// rotation wrapped to tick 10, which the clip never plays. The span is measured from
 	// startTimeOffset() and the offset added back, so every note stays inside the audible region.
-	const tick_t offset = clip->startTimeOffset().getTicks();
-	const tick_t length = std::max<tick_t>(1, clip->length().getTicks() - offset);
-	const tick_t amount = args.value(QStringLiteral("amount")).toInt();
+	// Luna cluster new-p9-53-port: the span, the wrap and the split point were formed in
+	// tick_t (int32): length - offset, relative + amount, the `+ span` of the double-modulo
+	// and offset + span - rotated each overflow signed tick_t when the clip's length or
+	// offset runs near INT_MAX (Clip::changeLength and setStartTimeOffset validate
+	// nothing), so a schema-legal amount parked notes at wrapped-wrong ticks. The values
+	// are differences and sums of two tick_t values plus the amount, so they need one more
+	// bit than tick_t holds; form them in qint64, the way note.repeat's sum and the audio
+	// path's audioloop::rotated already do. Every result is a tick inside the span (or a
+	// duration), so narrowing back to tick_t is exact.
+	const qint64 offset = clip->startTimeOffset().getTicks();
+	const qint64 length = std::max<qint64>(1, static_cast<qint64>(clip->length().getTicks()) - offset);
+	const qint64 amount = args.value(QStringLiteral("amount")).toInt();
 	if (amount % length == 0) { return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("rotated"), 0}}); }
 	clip->addJournalCheckPoint();
 	for (Note* note : notes)
 	{
-		const tick_t relative = note->pos().getTicks() - offset;
-		const tick_t rotated = offset + ((relative + amount) % length + length) % length;
-		const tick_t duration = note->length().getTicks();
-		const tick_t beforeWrap = offset + length - rotated;
-		note->setPos(TimePos(rotated));
+		const qint64 relative = static_cast<qint64>(note->pos().getTicks()) - offset;
+		const qint64 rotated = offset + ((relative + amount) % length + length) % length;
+		const qint64 duration = note->length().getTicks();
+		const qint64 beforeWrap = offset + length - rotated;
+		note->setPos(TimePos(static_cast<tick_t>(rotated)));
 		if (duration <= beforeWrap) { continue; }
 		Note wrapped = *note;
-		note->setLength(TimePos(beforeWrap));
+		note->setLength(TimePos(static_cast<tick_t>(beforeWrap)));
 		wrapped.forgetTiming();
-		wrapped.setPos(TimePos(offset));
-		wrapped.setLength(TimePos(duration - beforeWrap));
+		wrapped.setPos(TimePos(static_cast<tick_t>(offset)));
+		wrapped.setLength(TimePos(static_cast<tick_t>(duration - beforeWrap)));
 		clip->addNote(wrapped, false);
 	}
 	return ControlResult::success(finish(ref, clip, QStringLiteral("note.rotate"), {{QStringLiteral("rotated"), notes.size()}}));

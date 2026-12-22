@@ -193,6 +193,21 @@ inline tick_t followActionTicks( const FollowPlan& plan, tick_t ticksPerBar ) no
 	return ticks < 1.0 ? tick_t{ 1 } : static_cast<tick_t>( ticks + 0.5 );
 }
 
+/*! The tick one @a stepTicks after @a startTick, computed one width wider
+ *  than tick_t (std::int32_t, LmmsTypes.h). Near the end of the tick range
+ *  the sum needs 33 bits; in tick_t it wraps negative, and a negative
+ *  deadline reads as "already due" against every position, so the chain
+ *  would fire at once and then on every period. A deadline past the last
+ *  representable tick is unreachable - the clock it is compared against is
+ *  a tick_t too - so the chain simply never fires past the range, while a
+ *  deadline landing exactly on the last tick still does. Wide storage is
+ *  what bounds the advances too: a deadline only advances once the clock
+ *  has reached it, so it can reach at most one step past the maximum. */
+inline std::int64_t followDeadlineTick( tick_t startTick, tick_t stepTicks ) noexcept
+{
+	return static_cast<std::int64_t>( startTick ) + static_cast<std::int64_t>( stepTicks );
+}
+
 /*! Index of the chain entry a draw selects, by Chance A/B weighting (SPEC §4.1).
  *
  *  The weights are the entries' own `chance` fields, normalised over the chain -
@@ -297,8 +312,9 @@ inline FollowFire decideFollowFire( const FollowPlan& plan, const FollowEval& ev
 	{
 		return fire;
 	}
-	const tick_t due = eval.startedTick + followActionTicks( plan, eval.ticksPerBar );
-	if( eval.positionTicks < due )
+	const std::int64_t due = followDeadlineTick( eval.startedTick,
+		followActionTicks( plan, eval.ticksPerBar ) );
+	if( static_cast<std::int64_t>( eval.positionTicks ) < due )
 	{
 		// Not due yet: the chain is scheduled, not fired.
 		return fire;

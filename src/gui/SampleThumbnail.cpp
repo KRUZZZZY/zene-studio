@@ -33,9 +33,71 @@
 namespace {
 	constexpr auto MaxSampleThumbnailCacheSize = 32;
 	constexpr auto AggregationPerZoomStep = 10;
+
+	constexpr auto BodyInkShare = 0.45;  //!< gui-1201: the share of the pen's alpha a column's body keeps
+	constexpr int MinOutlinedSpan = 12;  //!< Narrow peaks retain the full-contrast ink instead of a translucent body
+
+	//! gui-1201: the two inks of an outlined column: the soft body and the full-strength edge.
+	struct ColumnInk
+	{
+		QPen body;
+		QPen edge;
+	};
+
+	ColumnInk columnInk(const QPen& pen, bool outline)
+	{
+		ColumnInk ink{pen, pen};
+		if (!outline) { return ink; }
+		auto colour = pen.color();
+		colour.setAlphaF(colour.alphaF() * BodyInkShare);
+		ink.body.setColor(colour);
+		return ink;
+	}
+
+	//! One column of the waveform from y @a yMin to @a yMax. Plain: a single line in the pen's ink,
+	//! exactly what the column has always been. Outlined: the body in the soft ink, then the top and
+	//! bottom row in the full one, so a column that spans the clip still shows where its peaks are.
+	void drawPeakColumn(QPainter& painter, const ColumnInk& ink, bool outline, int x, double yMin, double yMax)
+	{
+		const int low = static_cast<int>(yMin);
+		const int high = static_cast<int>(yMax);
+		const int top = std::min(low, high);
+		const int bottom = std::max(low, high);
+		if (!outline || bottom - top < MinOutlinedSpan)
+		{
+			painter.setPen(ink.edge);
+			painter.drawLine(x, low, x, high);
+			return;
+		}
+		painter.setPen(ink.body);
+		painter.drawLine(x, low, x, high);
+		painter.setPen(ink.edge);
+		painter.drawLine(x, top, x, top + 1);
+		painter.drawLine(x, bottom - 1, x, bottom);
+	}
 }
 
 namespace lmms::gui {
+
+namespace {
+	//!< Returns the smallest and the largest sample value within the channel-interleaved frames [beginIndex, endIndex).
+	std::pair<sample_t, sample_t> peakOfFrameRange(const SampleFrame* frames, size_t beginIndex, size_t endIndex)
+	{
+		if (beginIndex >= endIndex) { return {0, 0}; }
+
+		auto minPeak = std::min(frames[beginIndex].left(), frames[beginIndex].right());
+		auto maxPeak = std::max(frames[beginIndex].left(), frames[beginIndex].right());
+
+		for (auto index = beginIndex + 1; index < endIndex; ++index)
+		{
+			const auto& frame = frames[index];
+			minPeak = std::min(minPeak, std::min(frame.left(), frame.right()));
+			maxPeak = std::max(maxPeak, std::max(frame.left(), frame.right()));
+		}
+
+		return {minPeak, maxPeak};
+	}
+}
 
 SampleThumbnail::Thumbnail::Thumbnail(std::vector<Peak> peaks, double samplesPerPeak)
 	: m_peaks(std::move(peaks))
@@ -135,6 +197,7 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 	const auto finerThumbnailWidth = useOriginalBuffer ? m_buffer->size() : finerThumbnail->width();
 	const auto finerThumbnailScaleFactor = static_cast<double>(finerThumbnailWidth) / targetThumbnailWidth;
 	const auto yScale = renderRect.height() / 2 * parameters.amplification;
+	const auto ink = columnInk(painter.pen(), parameters.envelopeOutline);
 
 	/*! Q050-125: the clip's effective gain at a drawn column, as a SIGNED multiplier. No gainAt is
 	 *  the raw waveform (the browser preview, the sample editor and every caller before this one), so
@@ -160,17 +223,20 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 		else
 		{
 			const auto beginIndex = std::clamp<size_t>(std::floor(i * finerThumbnailScaleFactor), 0, finerThumbnailWidth - 1);
-			const auto endIndex = std::clamp<size_t>(std::ceil((i + 1) * finerThumbnailScaleFactor), 0, finerThumbnailWidth - 1);
+			// The range is half-open, so the original-buffer end may reach the frame count: capping it at the last
+			// index left the sample's final frame out of the last column.
+			const auto endIndex = std::clamp<size_t>(std::ceil((i + 1) * finerThumbnailScaleFactor), 0,
+				useOriginalBuffer ? finerThumbnailWidth : finerThumbnailWidth - 1);
 
 			auto minPeak = 0.f;
 			auto maxPeak = 0.f;
 
 			if (useOriginalBuffer)
 			{
-				const auto flatBuffer = m_buffer->data()->data();
-				const auto [min, max] = std::minmax_element(flatBuffer + beginIndex, flatBuffer + endIndex);
-				minPeak = *min;
-				maxPeak = *max;
+				// The source is the original buffer: index it by frame so every channel of every frame is aggregated.
+				const auto [min, max] = peakOfFrameRange(m_buffer->data(), beginIndex, endIndex);
+				minPeak = min;
+				maxPeak = max;
 			}
 			else
 			{
@@ -183,7 +249,7 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 
 			const auto yMin = renderRect.center().y() - minPeak * yScale * columnGain;
 			const auto yMax = renderRect.center().y() - maxPeak * yScale * columnGain;
-			painter.drawLine(x, yMin, x, yMax);
+			drawPeakColumn(painter, ink, parameters.envelopeOutline, x, yMin, yMax);
 		}
 	}
 

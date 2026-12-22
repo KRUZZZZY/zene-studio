@@ -49,6 +49,13 @@ QJsonObject read(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args).result;
 }
 
+//! A person's dialog of this submenu: its entry's words title the form, so the raw id stays off the foot
+//! (include/CommandForm.h:62-66; gui-1202, as gui-1129's Grid Size and gui-1201's Second Tool do).
+QAction* form(QMenu* menu, const char* label, const char* id, const QJsonObject& fixed, bool showResult = false)
+{
+	return add(menu, label, id, fixed, true, {}, showResult, false);
+}
+
 //! One output choice: runs mixer.hardware_output at once, checked when it is the channel's route.
 void outputChoice(QMenu* menu, const QString& label, const QString& output, const QString& channelId, bool current)
 {
@@ -138,15 +145,15 @@ void addHardwareMenu(QMenu* menu, const QString& channelId)
 	outputMenu(hardware, channelId, state);
 	cueSendMenu(hardware, channelId, all.value(QStringLiteral("cues")).toArray());
 	hardware->addSeparator();
-	add(hardware, "Hardware Insert...", "mixer.hardware_insert", self, true);
+	form(hardware, "Hardware Insert...", "mixer.hardware_insert", self);
 	QAction* ping = add(hardware, "Measure Insert Latency", "mixer.hardware_insert_ping", self, false, {}, true);
 	ping->setEnabled(state.value(QStringLiteral("insert")).toObject().value(QStringLiteral("enabled")).toBool());
 	// Q050-089.2: the project rendered through the device, so the inserts that are on are heard (render.realtime's form:
 	// the file and the tail; the reply, or the refusal when the device cannot carry them, is shown in it).
-	add(hardware, "Render Through Hardware (Real Time)...", "render.realtime", {}, true, {}, true);
+	form(hardware, "Render Through Hardware (Real Time)...", "render.realtime", {}, true);
 	hardware->addSeparator();
-	add(hardware, "Cue Mixes...", "mixer.cue_master", {}, true);
-	add(hardware, "Interface Channels...", "audio.io_setup", {}, true);
+	form(hardware, "Cue Mixes...", "mixer.cue_master", {});
+	form(hardware, "Interface Channels...", "audio.io_setup", {});
 	add(hardware, "Hardware Routing", "audio.io_list", {}, false, {}, true);
 }
 

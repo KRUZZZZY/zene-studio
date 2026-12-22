@@ -33,6 +33,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QDomDocument>
 #include <QString>
 
 #include "ControlEdit.h" // ClipRef, resolveMidiClip, clipId
@@ -41,6 +42,7 @@
 #include "ControlReversibility.h" // control::addUndoStep
 #include "Engine.h"
 #include "MidiClip.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 namespace lmms
@@ -277,14 +279,41 @@ MidiClip* resolveGrooveClip(const QJsonObject& args, ClipRef* ref, ControlResult
 }
 
 
+QString clipContent(MidiClip& clip)
+{
+	// Saved into a document of its own (not a project document), so neither the id nor the revision stamp is
+	// written: the string is the clip's content alone - notes with their timing memory, length, edits.
+	QDomDocument document;
+	QDomElement root = document.createElement(QStringLiteral("clip"));
+	document.appendChild(root);
+	clip.saveState(document, root);
+	return document.toString();
+}
+
+bool withdrawNoOpStep(MidiClip& clip, const QString& before, quint64 step)
+{
+	if (clipContent(clip) != before) { return false; }
+	ProjectJournal* journal = Engine::projectJournal();
+	return journal != nullptr && journal->withdrawTopStep(step);
+}
+
 NoteSnapshot snapshotNotes(const MidiClip& clip)
 {
 	NoteSnapshot out;
+	out.notes.reserve(clip.notes().size());
 	out.positions.reserve(clip.notes().size());
 	out.velocities.reserve(clip.notes().size());
 	for (const Note* note : clip.notes())
 	{
-		if (note == nullptr) { continue; }
+		out.notes.push_back(note);
+		if (note == nullptr)
+		{
+			// Keep one slot per clip entry. Skipping the null would shift
+			// every later note into the previous note's before-state.
+			out.positions.push_back(0);
+			out.velocities.push_back(0);
+			continue;
+		}
 		out.positions.push_back(note->pos().getTicks());
 		out.velocities.push_back(static_cast<int>(note->getVolume()));
 	}
@@ -297,14 +326,19 @@ void addMoveCounts(const NoteSnapshot& before, const MidiClip& clip, QJsonObject
 	int movedPositions = 0;
 	int movedVelocities = 0;
 	int movedNotes = 0;
-	const NoteVector& notes = clip.notes();
-	const std::size_t count = std::min(before.positions.size(), notes.size());
-	for (std::size_t index = 0; index < count; ++index)
+	for (const Note* note : clip.notes())
 	{
-		const Note* note = notes[index];
 		if (note == nullptr) { continue; }
-		const bool positionMoved = note->pos().getTicks() != before.positions[index];
-		const bool velocityMoved = static_cast<int>(note->getVolume()) != before.velocities[index];
+		const auto it = std::find(before.notes.begin(), before.notes.end(), note);
+		if (it == before.notes.end())
+		{
+			continue;
+		}
+		const std::size_t index = static_cast<std::size_t>(it - before.notes.begin());
+		const bool positionMoved = index >= before.positions.size()
+			|| note->pos().getTicks() != before.positions[index];
+		const bool velocityMoved = index >= before.velocities.size()
+			|| static_cast<int>(note->getVolume()) != before.velocities[index];
 		if (positionMoved) { ++movedPositions; }
 		if (velocityMoved) { ++movedVelocities; }
 		// notes_moved is the number of NOTES that moved, not the larger of the

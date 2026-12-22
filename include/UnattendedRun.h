@@ -24,6 +24,8 @@
 #ifndef LMMS_UNATTENDED_RUN_H
 #define LMMS_UNATTENDED_RUN_H
 
+#include <QByteArray>
+
 #include "lmms_export.h"
 
 namespace lmms
@@ -62,6 +64,39 @@ LMMS_EXPORT bool hasDisplay();
 //! in such a process can put a pixel on one. Set by main() in its first parsing stage.
 LMMS_EXPORT bool isEngineServe();
 LMMS_EXPORT void setEngineServe(bool serve);
+
+//! Q050-522: true when a served engine (`zene --engine --editors`) got a display its plug-in editors can open on: it
+//! then runs a QApplication with no window but those editors, and hasDisplay() is true so `requires: display` lets
+//! plugin.editor_* through (the other display commands refuse typed: there is no main window). False otherwise,
+//! including every plain `--engine`. Set by engineserve::createApplication() before the registry exists.
+LMMS_EXPORT bool isEngineServeEditors();
+LMMS_EXPORT void setEngineServeEditors(bool editors);
+
+//! What the headless control-socket start-up decision reads: whether
+//! `--control-socket` was given, the display environment and the Qt
+//! platform the user named (environment, or `-platform`/`--platform`).
+struct ControlSocketStartup
+{
+	bool controlSocketGiven = false;
+	QByteArray qpaPlatform;      //!< QT_QPA_PLATFORM as the user left it
+	QByteArray display;          //!< DISPLAY (X11)
+	QByteArray waylandDisplay;   //!< WAYLAND_DISPLAY
+	QByteArray platformArgument; //!< the `-platform` value, empty when none was given
+};
+
+//! The start-up inputs of this process: its environment and @a argv.
+LMMS_EXPORT ControlSocketStartup currentControlSocketStartup(int argc, const char* const* argv);
+
+//! Whether a `--control-socket` start described by @a startup has no display
+//! to build a GUI on: the socket was given, no displayless Qt platform was
+//! named (offscreen/minimal/vnc start fine, as a GUI), and neither DISPLAY
+//! nor WAYLAND_DISPLAY is set. Pure.
+LMMS_EXPORT bool decideControlSocketHeadless(const ControlSocketStartup& startup);
+
+//! The same decision for this process, from its environment and @a argv.
+//! False where a GUI needs no display environment (Windows, macOS): there a
+//! visible GUI started with `--control-socket` stays a visible GUI.
+LMMS_EXPORT bool controlSocketStartsHeadless(int argc, const char* const* argv);
 
 } // namespace lmms
 

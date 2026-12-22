@@ -223,6 +223,19 @@ auto PatchWiring::fromJson(const QJsonArray& array, PatchWiring* wiring, QString
 	};
 	if (wiring == nullptr) { return fail(QStringLiteral("no wiring to fill")); }
 
+	// The array is the caller's - a control request's `edges`, or the canvas's
+	// own wiring - and every entry below becomes a PatchEdge in the vector.
+	// Without a bound, one request turns its whole array into a second copy on
+	// the control thread and validateWiring() then walks the copy edge by edge.
+	// Refused BEFORE anything is read, so a refusal costs the array that already
+	// exists rather than the copy it would have made.
+	if (array.size() > MaxEdges)
+	{
+		return fail(QStringLiteral("the edge list has %1 entries and the limit is %2 (PatchWiring::MaxEdges): "
+			"a chain's graph holds one node per effect, one input port each, so a real wiring is far inside it")
+			.arg(static_cast<qlonglong>(array.size())).arg(MaxEdges));
+	}
+
 	// Parsed into a local first: a malformed entry halfway through must not leave
 	// a half-built wiring behind.
 	PatchWiring parsed;
@@ -290,8 +303,12 @@ auto PatchWiring::loadXml(const QDomElement& parent, PatchWiring* wiring, QStrin
 		if (!readXmlEdge(entry, &edge, error)) { return false; }
 		parsed.addEdge(edge);
 	}
-	if (parsed.isEmpty()) { return true; }  // an element with no edges is the derivation too
-	if (!PatchRef::parse(element.attribute(QStringLiteral("output")), &parsed.m_output, error)) { return false; }
+	// An element with no <edge> and no output attribute is the derivation, the
+	// absence saveXml() writes for one. An output-only element is a real wiring
+	// (the authored bypass), so the edge count alone does not decide.
+	const QString outputText = element.attribute(QStringLiteral("output"));
+	if (parsed.edges().empty() && outputText.isEmpty()) { return true; }
+	if (!PatchRef::parse(outputText, &parsed.m_output, error)) { return false; }
 
 	*wiring = parsed;
 	return true;

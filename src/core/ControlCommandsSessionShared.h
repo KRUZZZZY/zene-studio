@@ -47,6 +47,7 @@
 #ifndef LMMS_CONTROL_COMMANDS_SESSION_SHARED_H
 #define LMMS_CONTROL_COMMANDS_SESSION_SHARED_H
 
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -223,6 +224,43 @@ inline bool gridContains(const SessionModel& model, int track, int scene, Contro
 		QStringLiteral("slot (track %1, scene %2) is outside the grid (%3 tracks x %4 scenes); "
 			"session.set_grid resizes it").arg(track).arg(scene)
 			.arg(model.trackCount()).arg(model.sceneCount()));
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// the ranges a slot edit takes
+// ---------------------------------------------------------------------------
+
+//! The Session View's BPM range for a clip's warp tempo, and the two ends have two different owners.
+//! The upper end is the project reader's: it keeps only a finite value in (0, MaxWarpBpm] and falls
+//! back to the field's default outside it (sessionSerialization::bpmAttribute, SessionModelPrivate.h).
+//! The lower end is what the bake can use: it divides by this tempo (SessionAudioBake.cpp:
+//! warpSpeed = tempo / warpBpm), so a tempo far below the engine's own minimum overflows that ratio -
+//! at 120 BPM a warp_bpm of 1e-307 gives warpSpeed 1.2e309 (infinite) and stretched() then emits
+//! max(1, frames/inf) = ONE frame - and no session tempo is below MinTempo (Song.h), so a clip
+//! recorded slower than that could never play at its own rate anyway.
+constexpr double MaxWarpBpm = 4096.0;
+constexpr double MinWarpBpm = static_cast<double>(MinTempo);
+
+//! session.set_slot's `warp_bpm` argument: the tempo the clip was recorded at, which the bake divides
+//! by. It used to be written through unchecked, so nan or 1e30 reached that ratio, 0 or a negative
+//! silently switched warping off, and a tiny positive made the ratio infinite while the reader keeps
+//! only (0, 4096] (so a stored 1e30 also came back as a different clip after a reload). False, with
+//! @a error, for a value outside that usable range or not a number - before anything is captured or
+//! written, as sceneTempoValid does for a scene's tempo. One exception: the value @a slot already
+//! holds passes, because a project saved before this check may carry one, the cell's form re-sends
+//! every field (so refusing it would make that cell uneditable), nothing changes when it is written
+//! back, and a caller cannot use it to introduce the value anywhere else. Lives in this half rather
+//! than beside the call: ControlCommandsSession.cpp sits on the 500-line ratchet.
+inline bool slotWarpBpmValid(const QJsonObject& args, const ClipSlot& slot, ControlResult* error)
+{
+	if (!args.contains(QStringLiteral("warp_bpm"))) { return true; }
+	const double bpm = args.value(QStringLiteral("warp_bpm")).toDouble();
+	const bool usable = std::isfinite(bpm) && bpm >= MinWarpBpm && bpm <= MaxWarpBpm;
+	if (usable || (std::isfinite(bpm) && bpm == slot.warpBpm())) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+		QStringLiteral("warp_bpm %1 is not a clip tempo: it must be finite and in (%2, %3] BPM")
+			.arg(bpm).arg(MinWarpBpm).arg(MaxWarpBpm));
 	return false;
 }
 
@@ -460,10 +498,17 @@ inline void restoreSessionBlockAndSync(Song& song, const QString& xml)
 
 /*! Record an edit of the <session> block as one undo step: the block before (@a before, from sessionBlockXml) and
  *  after. @a rearm runs after the block is put back either way (what the scheduler must be told again). Shared by
- *  the perform verbs and the sub-scene verbs (0.5.0 L02). The launcher is synced each way (Q050-489). */
+ *  the perform verbs and the sub-scene verbs (0.5.0 L02). The launcher is synced each way (Q050-489).
+ *
+ *  An edit whose two blocks are IDENTICAL is no edit, and records nothing (cluster new-p11-50-port): a step that puts
+ *  back what is already there sits ON TOP of the last real change, so the next control.undo spends itself on it
+ *  while the edit the caller meant to take back stays applied - and the song is marked unsaved although nothing
+ *  was touched. The model half's recordSessionEdit (ControlCommandsSession.cpp) answers the same question the same
+ *  way. Nothing needs the launcher's sync either: the grid it would be told about is the one it already has. */
 inline void recordSessionEdit(const QString& before, const SessionModel& model, const std::function<void()>& rearm = {})
 {
 	const QString after = sessionBlockXml(model);
+	if (before == after) { return; }
 	control::addUndoStep(
 		[before, rearm]() { if (Song* song = Engine::getSong()) { restoreSessionBlockAndSync(*song, before); if (rearm) { rearm(); } } },
 		[after, rearm]() { if (Song* song = Engine::getSong()) { restoreSessionBlockAndSync(*song, after); if (rearm) { rearm(); } } });
@@ -476,9 +521,21 @@ inline void recordSessionEdit(const QString& before, const SessionModel& model, 
  *  it - launchRequestOf(@a args): its own quantisation unless the call names one, Global resolved against the
  *  session's - and report whether they all resolved to one grid line (@a syncTick, @a inSync). The row is NOT
  *  marked as the launched scene: that is session.launch_scene's (ControlCommandsSessionLaunch.cpp). @a quantisation
- *  receives the first launched cell's resolved quantisation. */
+ *  receives the first launched cell's resolved quantisation. 4928: @a allQueued is false when the bounded queue
+ *  dropped a press partway through (the returned array then holds only the presses that queued, and the caller
+ *  must refuse rather than report the rest as launched). */
 QJsonArray launchCells(const SessionModel& model, Song& song, int scene, const std::vector<int>& columns, int launchable,
-	const QJsonObject& args, int* syncTick, bool* inSync, LaunchQuantisation* quantisation);
+	const QJsonObject& args, int* syncTick, bool* inSync, LaunchQuantisation* quantisation, bool* allQueued);
+
+/*! 4927: false, with @a error set to Busy, when the scheduler's bounded command queue cannot take the grid's
+ *  content plus @a launches launch requests. Checked BEFORE anything is queued, so a refused launch queues nothing
+ *  rather than launching against stale or missing cell content (ControlCommandsSessionLaunch.cpp). */
+bool launchFitsQueue(const SessionModel& model, Song& song, std::size_t launches, ControlResult* error);
+
+/*! 4927: the launch presses launchCells(@a model, ..., @a scene, @a columns, @a launchable) will issue: the columns
+ *  it does not skip (inside the launchable range, holding a clip). Count THESE, not the columns offered, so a sparse
+ *  scene is not refused for presses it never queues. */
+std::size_t launchRequestCount(const SessionModel& model, int scene, const std::vector<int>& columns, int launchable);
 
 //! The columns a launch can take over: the grid's, but no more than the song has tracks (ControlCommandsSessionLaunch.cpp).
 int launchableColumnCount(const SessionModel& model, Song& song);

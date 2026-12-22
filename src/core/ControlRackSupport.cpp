@@ -33,10 +33,14 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cmath>
+#include <limits>
+#include <vector>
 
 #include <QJsonArray>
 
 #include "AutomatableModel.h"
+#include "ControlDeviceSupport.h"
 #include "ControlVocabulary.h"
 #include "EffectChain.h"
 #include "Engine.h"
@@ -94,6 +98,21 @@ Rack* resolveRack(const QString& id, ControlResult* error)
 {
 	MixerChannel* channel = resolveRackChannel(id, error);
 	return channel != nullptr ? &channel->m_rack : nullptr;
+}
+
+bool chainArg(const QJsonObject& args, int& index)
+{
+	const QJsonValue value = args.value(QStringLiteral("chain"));
+	if (!value.isDouble()) { return false; }
+	const double number = value.toDouble();
+	if (!std::isfinite(number) || std::floor(number) != number ||
+		number < static_cast<double>(std::numeric_limits<int>::lowest()) ||
+		number > static_cast<double>(std::numeric_limits<int>::max()))
+	{
+		return false;
+	}
+	index = static_cast<int>(number);
+	return true;
 }
 
 QString macroId(int index)
@@ -247,6 +266,18 @@ QJsonObject rackState(MixerChannel* channel, Rack& rack)
 		entry.insert(QStringLiteral("chain"), i);
 		entry.insert(QStringLiteral("devices"),
 			chain != nullptr ? static_cast<int>(chain->effects().size()) : 0);
+		// Rune W3: the devices themselves, in slot order - the rows dsp.get_state reports for a channel's own chain
+		// (fx-<n> id, plug-in, names, enabled, wet, parameters with their values). `devices` stays the count.
+		QJsonArray deviceList;
+		if (chain != nullptr)
+		{
+			const std::vector<Effect*>& effects = chain->effects();
+			for (int slot = 0; slot < static_cast<int>(effects.size()); ++slot)
+			{
+				deviceList.append(controlEffectJson(effects[static_cast<std::size_t>(slot)], slot));
+			}
+		}
+		entry.insert(QStringLiteral("device_list"), deviceList);
 		chains.append(entry);
 	}
 	out.insert(QStringLiteral("chains"), chains);

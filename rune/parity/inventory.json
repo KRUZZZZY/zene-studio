@@ -1,17 +1,17 @@
 {
  "schema": 1,
- "engine_version": "0.4.0-alpha.8869+a6843ca",
- "surface_captured_at": "2026-12-22T02:21:51+00:00",
+ "engine_version": "0.4.0-alpha.14255+688da60",
+ "surface_captured_at": "2026-12-22T03:44:27+00:00",
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone. An equivalent row marked proof: fake-engine proof only was tested against the fake engine alone (its feature needs a network, hardware or an outside service the test rules forbid, or the real walks hold no such data); the fake's answers for it were not all measured on a real engine, so the row is UNVERIFIED against a real engine and the table says so in its evidence column. A command row marked the same way (the list fake_only_commands) is sent by a Rune panel that only fake-engine tests exercise.",
  "summary": {
   "group": {
-   "equivalent": 54,
-   "deferred": 20,
+   "equivalent": 53,
+   "deferred": 21,
    "blocked": 7
   },
   "command": {
-   "equivalent": 897,
-   "deferred": 73,
+   "equivalent": 898,
+   "deferred": 74,
    "blocked": 15
   },
   "qt_workflow": {
@@ -316,15 +316,16 @@
   {
    "kind": "group",
    "id": "export",
-   "status": "equivalent",
+   "status": "deferred",
    "counts": {
     "equivalent": 8,
-    "deferred": 0,
+    "deferred": 1,
     "blocked": 0
    },
    "evidence": [
     "command rows of group export"
-   ]
+   ],
+   "owner_accepted": false
   },
   {
    "kind": "group",
@@ -676,7 +677,7 @@
    "id": "rack",
    "status": "deferred",
    "counts": {
-    "equivalent": 20,
+    "equivalent": 21,
     "deferred": 1,
     "blocked": 0
    },
@@ -4513,7 +4514,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/real_w8_rig.rs:38",
-    "rune/link/src/session.rs:927",
+    "rune/link/src/session.rs:938",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ],
@@ -4646,7 +4647,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:132",
+    "rune/app/src/instrument_ui.rs:136",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -4786,7 +4787,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:133",
+    "rune/app/src/instrument_ui.rs:137",
     "rune/app/src/learn.rs:151",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
@@ -5096,7 +5097,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/real_w8_rig.rs:97",
-    "rune/link/src/session.rs:826",
+    "rune/link/src/session.rs:837",
     "test:real_engine_ui_follows_live_state_on_a_representative_project"
    ],
    "generic_form": true
@@ -5109,7 +5110,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/session.rs:568",
+    "rune/link/src/session.rs:571",
     "test:real_engine_ui_follows_live_state_on_a_representative_project"
    ],
    "generic_form": true
@@ -5260,6 +5261,17 @@
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
+   "generic_form": true
+  },
+  {
+   "kind": "command",
+   "id": "export.stage_src_quality",
+   "group": "export",
+   "requires": [],
+   "rune_use": "none",
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
    "generic_form": true
   },
   {
@@ -6275,7 +6287,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/instrument_ui.rs:33",
-    "rune/app/src/instrument_ui.rs:98",
+    "rune/app/src/instrument_ui.rs:102",
     "test:modulators_controllers_latency_scan_cache_and_racks",
     "test:real_engine_record_options_and_captures_w7",
     "test:record_options_punch_midi_arming_and_captures_are_the_engines",
@@ -6372,7 +6384,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/instrument_ui.rs:33",
-    "rune/app/src/instrument_ui.rs:105",
+    "rune/app/src/instrument_ui.rs:109",
     "test:modulators_controllers_latency_scan_cache_and_racks",
     "test:real_engine_record_options_and_captures_w7",
     "test:record_options_punch_midi_arming_and_captures_are_the_engines",
@@ -7208,7 +7220,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:146",
+    "rune/app/src/instrument_ui.rs:150",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -7319,8 +7331,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:147",
-    "rune/app/src/instrument_ui.rs:148",
+    "rune/app/src/instrument_ui.rs:151",
+    "rune/app/src/instrument_ui.rs:152",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -9632,8 +9644,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/session.rs:605",
-    "rune/link/src/session.rs:846",
+    "rune/link/src/session.rs:614",
+    "rune/link/src/session.rs:857",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -10279,7 +10291,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:93",
+    "rune/app/src/instrument_ui.rs:97",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -10293,7 +10305,21 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:86",
+    "rune/app/src/instrument_ui.rs:90",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ],
+   "generic_form": true
+  },
+  {
+   "kind": "command",
+   "id": "rack.layer_zone_set",
+   "group": "rack",
+   "requires": [],
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/instrument_ui.rs:89",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -10336,7 +10362,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/devices_ui.rs:216",
-    "rune/app/src/rack_ui.rs:212",
+    "rune/app/src/rack_ui.rs:219",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -10466,7 +10492,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/rack_ui.rs:199",
+    "rune/app/src/rack_ui.rs:206",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -10480,7 +10506,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/rack_ui.rs:192",
+    "rune/app/src/rack_ui.rs:199",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -13935,8 +13961,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/instrument_ui.rs:102",
-    "rune/app/src/instrument_ui.rs:119",
+    "rune/app/src/instrument_ui.rs:106",
+    "rune/app/src/instrument_ui.rs:123",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -15061,7 +15087,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_journal.rs:304",
+    "rune/app/src/zene_journal.rs:311",
     "rune/app/src/zene_transport.rs:45",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -17745,7 +17771,7 @@
     "arrangement"
    ],
    "status": "equivalent",
-   "note": "W11: the Tools panel and menu (Ctrl+Shift+J). Revisions (restore asks first, compare with now), Clip List (the engine's own search; select, delete), Sections (select, edit, remove, add), Project Files (relink, collect media) as lists whose row actions are the engine's commands, as the Qt CommandListDialog; Next/Previous Transient, Collect Media, Save as Template, Import Tracks and Hand Off as the Project menu's entries (the '...' ones open the command's form, as in Qt). On a real engine every list equals the engine's read and a revision is compared and restored, a section removed. Measured: revisions.restore replaces the file and adds one undo step but leaves the session as it was (tempo unchanged) until the file is reopened. W16: Project > Versions also offers Restore and reopen (revisions.restore with reload: the engine reopens the restored file, so the session is the revision; asked first, unsaved changes named; test:restore_and_reopen_makes_the_session_the_revision_in_one_engine_call, test:real_engine_notes_and_restore_reopen_w16). The Tools list's Restore stays the plain restore, as the Qt list's",
+   "note": "W11: the Tools panel and menu (Ctrl+Shift+J). Revisions (restore asks first, compare with now), Clip List (the engine's own search; select, delete), Sections (select, edit, remove, add), Project Files (relink, collect media) as lists whose row actions are the engine's commands, as the Qt CommandListDialog; Next/Previous Transient, Collect Media, Save as Template, Import Tracks and Hand Off as the Project menu's entries (the '...' ones open the command's form, as in Qt). On a real engine every list equals the engine's read and a revision is compared and restored, a section removed. Measured: revisions.restore replaces the file and adds one undo step but leaves the session as it was (tempo unchanged) until the file is reopened. W16: Project > Versions also offers Restore and reopen (revisions.restore with reload: the engine reopens the restored file, so the session is the revision, and one Undo puts back the file and the session; asked first, unsaved changes named; test:restore_and_reopen_makes_the_session_the_revision_in_one_engine_call, test:real_engine_notes_and_restore_reopen_w16). The Tools list's Restore stays the plain restore, as the Qt list's",
    "evidence": [
     "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
     "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
@@ -18685,7 +18711,7 @@
     "rack"
    ],
    "status": "equivalent",
-   "note": "Devices > Instrument: W8's layers (level, mute, solo, add an instrument, remove) plus W9's key and velocity zones (rack.layer_zone_add / _remove: key map, list, stepped form) and Open: a layer's instrument beside the rack, its parameters read by index (plugin.param_get {plugin: layer-<n>}: no engine read lists them) and stepped (plugin.param_set); the base layer's Open is the Synth view",
+   "note": "Devices > Instrument: W8's layers (level, mute, solo, add an instrument, remove) plus W9's key and velocity zones (rack.layer_zone_add / _set / _remove: key map, list with Change, stepped form) and Open: a layer's instrument beside the rack, its parameters read by index (plugin.param_get {plugin: layer-<n>}: no engine read lists them) and stepped (plugin.param_set); the base layer's Open is the Synth view",
    "evidence": [
     "test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas",
     "test:layer_zones_menu_views_and_the_strip_latency_read",

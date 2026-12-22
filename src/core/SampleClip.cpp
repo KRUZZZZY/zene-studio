@@ -27,22 +27,28 @@
 #include <algorithm>
 #include <cmath>
 #include <algorithm>
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 #include <QDomElement>
 #include <QFileInfo>
+#include <QJsonObject>
 
 #include "AudioEngine.h"
 #include "ClipTransients.h"
 #include "ControlEdit.h"
+#include "ControlEventHub.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "LoopImportWarp.h"
 #include "PatternStore.h"
 #include "PathUtil.h"
+#include "ProjectJournal.h"
 #include "RecordOptions.h"
 #include "SampleClipView.h"
+#include "SamplePlayHandle.h"
 #include "SampleRecordHandle.h"
 #include "SampleTrack.h"
 #include "Song.h"
@@ -58,6 +64,7 @@ SampleClip::SampleClip(Track* _track, Sample sample, bool isPlaying):
 	m_isPlaying(false),
 	m_startFrameOffset(0)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: one more handle may play at once; grown here, not on the render thread
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -111,6 +118,7 @@ SampleClip::SampleClip(const SampleClip& orig) :
 	m_leadFrames(orig.leadFrames()),
 	m_loopSource(orig.m_loopSource)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: see the main constructor
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -157,6 +165,7 @@ SampleClip::SampleClip(const SampleClip& orig) :
 
 SampleClip::~SampleClip()
 {
+	SamplePlayHandle::releaseClipStorage();
 	// main thread: takes nobody claimed (their handles queue the drain threads). The audio thread
 	// claims these slots during a period (claimRecordHandle), and a clip can be deleted while a
 	// period still holds it, so they are detached under the change lock first (new-p15-177).
@@ -229,7 +238,7 @@ void SampleClip::armRecordTake()
 	// Journalling: the arm is one undo step (the track's checkpoint below). The clip's own changes
 	// while it records - the disarm that ends the recording - are not journalled, so one undo takes
 	// the whole recording back. Journalling resumes when the clip disarms.
-	if (!isRecord()) { setJournalling(true); }
+	if (!isRecord()) { setJournalling(true); m_recordInputChannel = -1; }
 	// The arm transition (the model signals changes only): a new arming, and a clip armed inside
 	// its span must not stay latched as playing from the pass before (BUGS P3).
 	if (isRecord())
@@ -259,7 +268,25 @@ void SampleClip::journalArmStep()
 	// live play handle, and the reaper finds no clip to install the live take into, so nothing is
 	// installed when the transport stops. That guarantee rests on the rebuild destroying the armed
 	// clip: if an undo ever kept this clip object, its live take would be installed on stop.
-	if (Track* track = getTrack()) { track->addJournalCheckPoint(); }
+	Track* track = getTrack();
+	if (track == nullptr) { return; }
+	// cluster new-p14-238: an arm replayed by undo/redo (a restore that re-arms,
+	// an action that arms) journals nothing - the step being traversed owns it.
+	if (ProjectJournal* journal = Engine::projectJournal();
+		journal != nullptr && journal->isReplayingAction()) { return; }
+	if (!track->isJournalling()) { return; }  // the checkpoint would refuse anyway
+	// cluster new-p14-238: this checkpoint is the arm's pre-state, but the flip
+	// that armed this clip has already happened - the model change is what
+	// announced the arm (armRecordTake is its slot) - so the capture would read
+	// record=1 and undo would restore an armed clip. Hold the flag at disarmed
+	// for the capture only, with the arm slot disconnected so the temporary
+	// value announces nothing: no arming runs twice, no take is prepared early,
+	// and the arm generation keeps the one bump armRecordTake already gave it.
+	disconnect( &m_recordModel, SIGNAL(dataChanged()), this, SLOT(armRecordTake()) );
+	m_recordModel.setValue( false );
+	track->addJournalCheckPoint();
+	m_recordModel.setValue( true );
+	connect( &m_recordModel, SIGNAL(dataChanged()), this, SLOT(armRecordTake()) );
 }
 
 void SampleClip::releaseRecordTakes()
@@ -304,6 +331,9 @@ private:
 void SampleClip::acceptRecordedTake(std::shared_ptr<const SampleBuffer> take, std::uint64_t droppedFrames, bool continues,
 	std::uint64_t generation)
 {
+	// Rune Q050-514 gap 4: a take landing is an event a subscribed client hears, instead of polling the clip.
+	// Main thread (the reaper's queued call), so publishing allocates nowhere near the audio path.
+	publishTakeLanded(take ? static_cast<qint64>(take->size()) : 0, droppedFrames, continues, generation != m_armGeneration);
 	m_lastTakeDroppedFrames.store(droppedFrames, std::memory_order_relaxed);
 	if (droppedFrames > 0) { Engine::getSong()->reportRecordTakeDropped(droppedFrames); }
 	// A take of an earlier arming (the clip was re-armed before its take was installed) keeps
@@ -328,8 +358,21 @@ void SampleClip::acceptRecordedTake(std::shared_ptr<const SampleBuffer> take, st
 	}
 	if (!continues)
 	{
+		if (m_armEndWitness) { *std::exchange(m_armEndWitness, nullptr) = true; }
 		setRecord(false);  // not journalled: the arm's step is the recording's undo step
 	}
+}
+
+void SampleClip::publishTakeLanded(qint64 frames, std::uint64_t droppedFrames, bool continues, bool earlierArming) const
+{
+	const Track* track = getTrack();
+	control::ControlEventHub::publishInterfaceEvent(QStringLiteral("take_landed"), QJsonObject{
+		{QStringLiteral("clip"), QStringLiteral("clip-%1").arg(id())},
+		{QStringLiteral("track"), track != nullptr ? QStringLiteral("trk-%1").arg(track->id()) : QString()},
+		{QStringLiteral("frames"), frames}, {QStringLiteral("dropped_frames"), static_cast<qint64>(droppedFrames)},
+		// a loop pass that goes on recording lands as a lane take; so does a take of an earlier arming
+		{QStringLiteral("lane"), continues || m_recordPasses > 0 || earlierArming},
+		{QStringLiteral("recording_continues"), continues}});
 }
 
 void SampleClip::installFirstPass(std::shared_ptr<const SampleBuffer> take)
@@ -650,18 +693,37 @@ TimePos SampleClip::sampleLength() const
 }
 
 
-int SampleClip::windowTicksFor(const SampleWindow& window) const
+int SampleClip::ticksForWindow(f_cnt_t frames, float framesPerTick)
 {
-	const auto framesPerTick = clipFramesPerTick();
 	// BUG 6 (cluster new-p12-204): a nonpositive divisor - a source that still
 	// carries a zero rate from somewhere other than a project load - maps to no
 	// length instead of an infinity narrowed to int, which is undefined
 	// behaviour. The same rule leadOutputFramesAt() and restoreState() already
-	// apply to this value.
+	// apply to this value, and clip.import_file's prediction asks here too, so it
+	// cannot answer a different length than the clip gets (cluster new-p14-10).
+	if (framesPerTick <= 0.0f) { return 0; }
+	return static_cast<int>(frames / framesPerTick);
+}
+
+
+float SampleClip::framesPerTickFor(int sampleRate, float sourceTempo, float projectTempo)
+{
+	if (sourceTempo > 0.0f && projectTempo > 0.0f)
+	{
+		// A leader: resample the clip's own music onto the project grid.
+		return Engine::framesPerTick(sampleRate) * projectTempo / sourceTempo;
+	}
+	return Engine::framesPerTick(sampleRate);
+}
+
+
+int SampleClip::windowTicksFor(const SampleWindow& window) const
+{
+	const auto framesPerTick = clipFramesPerTick();
 	if (framesPerTick <= 0.0f) { return 0; }
 	if (passWarp().empty())
 	{
-		return static_cast<int>(window.length() / framesPerTick);
+		return ticksForWindow(window.length(), framesPerTick);
 	}
 	return passWarp().timelineOffsetAt(window.sourceOut, window.sourceIn, framesPerTick)
 		- passWarp().timelineOffsetAt(window.sourceIn, window.sourceIn, framesPerTick);
@@ -676,8 +738,7 @@ float SampleClip::clipFramesPerTick() const
 		const auto projectTempo = static_cast<float>(Engine::getSong()->getTempo());
 		if (projectTempo > 0.0f)
 		{
-			// A leader: resample the clip's own music onto the project grid.
-			return Engine::framesPerTick(m_sample.sampleRate()) * projectTempo / m_sourceTempo;
+			return framesPerTickFor(m_sample.sampleRate(), m_sourceTempo, projectTempo);
 		}
 	}
 	return Engine::framesPerTick(m_sample.sampleRate());
@@ -988,17 +1049,22 @@ f_cnt_t SampleClip::playFrameFor(f_cnt_t sourceFrame) const
 
 
 
-TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
+qint64 SampleClip::timelineTickAt(f_cnt_t sourceFrame) const
 {
 	const auto framesPerTick = clipFramesPerTick();
-	const auto originTicks = startPosition().getTicks() + startTimeOffset().getTicks();
+	// BUG new-p15-33: the sum is 64-bit. The clip's own origin is a timeline tick a project file
+	// chooses (SampleClip::loadSettings -> Clip::movePosition clamps at zero only) and a source
+	// frame's offset is added to it, so in tick_t a clip loaded near the last tick overflowed
+	// here - undefined behaviour - before any caller could see the position was out of range.
+	const qint64 originTicks = static_cast<qint64>(startPosition().getTicks())
+		+ startTimeOffset().getTicks();
 	// BUG new-p17-158: a source whose rate is zero has no frames per tick, so
 	// there is nothing to divide by (windowTicksFor() and leadOutputFramesAt()
 	// refuse the same rate). The mapping answers with the clip's own origin -
 	// the defined fallback the linear branch already gets from
 	// TimePos::fromFrames() - instead of a position computed from a zero rate,
 	// which put the frame hundreds of ticks outside the clip that owns it.
-	if (!(framesPerTick > 0.0f)) { return TimePos(originTicks); }
+	if (!(framesPerTick > 0.0f)) { return originTicks; }
 	// Luna cluster 2484: this mapping never consulted the play DIRECTION, so a reversed clip placed every
 	// source frame where the forward clip placed it. Sample::render reverses the WHOLE buffer: buffer frame
 	// f is read at play frame (size - 1 - f), and the window is played in play frames. So a reversed frame
@@ -1009,11 +1075,21 @@ TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
 
 	if (passWarp().empty())
 	{
-		return TimePos(originTicks
-			+ static_cast<int>(TimePos::fromFrames(frame - m_window.sourceIn + leadFrames(), framesPerTick)));
+		return originTicks
+			+ static_cast<qint64>(TimePos::fromFrames(frame - m_window.sourceIn + leadFrames(), framesPerTick));
 	}
 
-	return TimePos(originTicks + passWarp().timelineOffsetAt(frame, m_window.sourceIn, framesPerTick));
+	return originTicks + passWarp().timelineOffsetAt(frame, m_window.sourceIn, framesPerTick);
+}
+
+TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
+{
+	// The mapping narrowed into a TimePos: inside the type this is bit for bit the sum this
+	// function used to compute in tick_t; outside it, the nearest tick the type holds, where the
+	// old expression overflowed (BUG new-p15-33).
+	return TimePos(static_cast<tick_t>(std::clamp(timelineTickAt(sourceFrame),
+		static_cast<qint64>(std::numeric_limits<tick_t>::min()),
+		static_cast<qint64>(std::numeric_limits<tick_t>::max()))));
 }
 
 
@@ -1029,8 +1105,21 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	{
 		_this.setAttribute( "pos", startPosition() );
 	}
+	// The clip's name (gui-1129): authored state the Inspector's Name row
+	// (src/gui/shell/InspectorPanel.cpp), the arranger's description and
+	// clip.list's filter all read, and the one clip.import_file gives a dropped
+	// sample ("kick" from kick.wav). Additive like the window and the lead below:
+	// a clip nobody named writes nothing, so every project saved before this line
+	// serialises byte for byte as it did. MidiClip and PatternClip write theirs
+	// the same way, under the same attribute name.
+	if (!name().isEmpty()) { _this.setAttribute("name", name()); }
 	_this.setAttribute( "len", length() );
 	_this.setAttribute( "muted", isMuted() );
+	// Q050-521: the clip's name. Every other clip type writes its `name`; this one never did, so a sample clip's
+	// name (an import's file name, a rename) was lost on save and on every journal restore - a track checkpoint's
+	// undo or a move to another track brought the clip back unnamed. Additive: an unnamed clip writes nothing, so
+	// a project without a named sample clip serialises byte for byte as it did.
+	if (!name().isEmpty()) { _this.setAttribute("name", name()); }
 	_this.setAttribute( "src", sampleFile() );
 	_this.setAttribute( "off", startTimeOffset() );
 	_this.setAttribute("autoresize", QString::number(getAutoResize()));
@@ -1079,6 +1168,16 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	saveClipEffects(_doc, _this);
 	// Q050-093: what an import detected and applied; additive (a clip no import analysed writes nothing).
 	if (m_loopSource.analysed) { loopwarp::saveLoopSource(_doc, _this, m_loopSource); }
+	// cluster new-p14-238: the arm flag, written ONLY into a journal capture
+	// (ProjectJournal::capturingState) - never into a project file, so an armed
+	// clip does not survive a save as armed and every saved project is unchanged.
+	// Written UNCONDITIONALLY (1 also for disarmed) into a capture: a capture of
+	// a disarmed clip must carry its disarm, or restoring it over an armed clip
+	// would leave the arm standing. A journal capture that carries it restores
+	// the armed state: without it clip.set_record's redo restored a disarmed
+	// clip (the flag was absent from every serialised state, and an armed clip
+	// serialised to nothing at all).
+	if (ProjectJournal::capturingState()) { _this.setAttribute("record", isRecord() ? "1" : "0"); }
 }
 
 
@@ -1086,6 +1185,13 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 
 void SampleClip::loadSettings( const QDomElement & _this )
 {
+	// The clip's name (gui-1129), reset on absence: the writer emits it only for a
+	// named clip, so an element without one (an older project, or a journal
+	// checkpoint taken before a rename) loads the clip unnamed and the rename's
+	// checkpoint stays a true inverse. MidiClip::loadSettings and
+	// PatternClip::loadSettings read their own the same way.
+	setName( _this.attribute( "name" ) );
+
 	if( _this.attribute( "pos" ).toInt() >= 0 )
 	{
 		movePosition( _this.attribute( "pos" ).toInt() );
@@ -1100,7 +1206,10 @@ void SampleClip::loadSettings( const QDomElement & _this )
 		else { Engine::getSong()->collectError(QString("%1: %2").arg(tr("Sample not found"), srcFile)); }
 	}
 
-	if( sampleFile().isEmpty() && _this.hasAttribute( "data" ) )
+	// gui-1202: the embedded-data branch replaces the source without setSampleFile()'s announcement, so an
+	// undo (a journal restore) left every view of the audio - the open Sample Editor - on the edited source.
+	const bool embedded = sampleFile().isEmpty() && _this.hasAttribute("data");
+	if (embedded)
 	{
 		// BUG 6 (cluster new-p12-204): a stated rate that is not positive - "0",
 		// a negative one, or any text QString::toInt() reads back as 0 - would
@@ -1124,6 +1233,9 @@ void SampleClip::loadSettings( const QDomElement & _this )
 	changeLength( _this.attribute( "len" ).toInt() );
 	setMuted( _this.attribute( "muted" ).toInt() );
 	setStartTimeOffset( _this.attribute( "off" ).toInt() );
+	// Q050-521: reset on absence - an older project (which never wrote it) loads unnamed exactly as before, and a
+	// checkpoint taken while the clip had no name takes a later rename back off.
+	setName(_this.attribute("name"));
 
 	// The authored window (Slice 1 of task #611). Applied after `len` and `off` -
 	// which stay authoritative for a file that carries a window, exactly as the
@@ -1186,6 +1298,25 @@ void SampleClip::loadSettings( const QDomElement & _this )
 	loadClipEffects(_this);
 	// Q050-093: reset on absence, so a checkpoint taken before the import's analysis takes it back.
 	m_loopSource = loopwarp::loadLoopSource(_this);
+	// cluster new-p14-238: the arm flag (saveSettings above) - reset on absence, so
+	// a capture taken of a disarmed clip disarms on restore, and a project file
+	// (which never carries it) loads the clip disarmed, as it always has. Setting
+	// the model announces the change, which arms the restored clip like any other
+	// arm - including building its record take - so a redo that restores an armed
+	// capture re-arms it even where the step's action finds no clip to act on.
+	// The flag is written with journalling OFF, so the arm/disarm a restore
+	// performs journals nothing of its own: the step being traversed owns it.
+	{
+		const bool armed = _this.hasAttribute("record") && _this.attribute("record").toInt() != 0;
+		if (isRecord() != armed)
+		{
+			saveJournallingState( false );
+			m_recordModel.setValue( armed );
+			restoreJournallingState();
+		}
+	}
+	// Last, so a listener reads the finished clip (length, window and playback settings restored).
+	if (embedded) { emit sampleChanged(); }
 }
 
 

@@ -35,7 +35,9 @@ One take at a time, owned by the session scheduler (`SessionScheduler::audioReco
 - **Aligned like an arrangement take (R2.2).** The first `AudioEngine::recordingLatencyFrames()` input
   frames after the start are skipped (the round trip), and the take then runs on past the stop until it
   is exactly as long as the span it was recorded for: `(stop tick - start tick) x frames per tick`, or
-  the fixed length. A take recorded for one bar is one bar of frames. A period before the capture has
+  the fixed length. A take recorded for one bar is one bar of frames. A stop on the line the take started
+  on settles that span at nothing: the take holds no frames and is done at once (the landing then refuses
+  it as "the take holds no audio"). A period before the capture has
   delivered anything counts against the skipped head, the rule `SampleRecordHandle` keeps (BUGS_FOUND
   11.29).
 
@@ -104,7 +106,8 @@ Proof: `tests/src/gui/SessionGridRecordTest.cpp` (ctest `SessionGridRecordTest`)
   take while one is in hand, landing before a take is finished) are typed. Built on the base tree the
   same binary fails all three cases (`no command 'session.record_slot'`).
 - `tests/src/core/SessionAudioRecorderTest.cpp` (ctest `SessionAudioRecorderTest`): the class without an
-  engine - the round trip, the run-on to the span, a fixed length and an earlier stop, events for another
+  engine - the round trip, the run-on to the span, a fixed length and an earlier stop, a cell that starts
+  and stops on the same tick (a zero-length take), events for another
   cell, the pre-capture period, the cut to the span - and **the allocation probe**: `push()`,
   `slotStarted()` and `slotStopped()` allocate nothing in any state.
 

@@ -41,6 +41,7 @@
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -51,6 +52,38 @@ namespace
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
+}
+
+//! The furthest tick any note in @a clip reaches (its position plus its length),
+//! summed in 64 bits as the note-limit checks elsewhere do.
+qint64 largestNoteEnd(const MidiClip* clip)
+{
+	qint64 end = 0;
+	for (const Note* note : clip->notes())
+	{
+		const qint64 noteEnd = static_cast<qint64>(note->pos().getTicks())
+			+ static_cast<qint64>(note->length().getTicks());
+		if (noteEnd > end) { end = noteEnd; }
+	}
+	return end;
+}
+
+//! The largest grid note.generate's schema takes (steps 128, step 3072 ticks), with
+//! every step a pulse so that the FIRST and the LAST step each get a note.
+QJsonObject largestGenerateArgs()
+{
+	return {{QStringLiteral("steps"), 128}, {QStringLiteral("step"), 3072},
+		{QStringLiteral("pulses"), 128}, {QStringLiteral("key"), 60}};
+}
+
+//! The largestGenerateArgs() grid aimed at @a clip, with 'kind' when it is not empty.
+QJsonObject largestGenerateRequest(const MidiClip* clip, const QString& kind = QString())
+{
+	QJsonObject args{{QStringLiteral("clip"), control::clipIdOf(clip)}};
+	const QJsonObject grid = largestGenerateArgs();
+	for (auto it = grid.constBegin(); it != grid.constEnd(); ++it) { args.insert(it.key(), it.value()); }
+	if (!kind.isEmpty()) { args.insert(QStringLiteral("kind"), kind); }
+	return args;
 }
 
 } // namespace
@@ -209,6 +242,169 @@ private slots:
 		QCOMPARE(undone->notes()[0]->getVolume(), volume_t{1});
 	}
 
+	//! note.glue is the note editor's Glue in one step; notes that do not meet are left alone.
+	void gluesNotesThatMeetOnOneKey()
+	{
+		MidiClip* clip = clipWith({{60, 0}, {60, 12}, {60, 20}, {60, 40}, {64, 0}}, 12);
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depthBefore = journal->undoDepth();
+		const ControlResult glued = run(QStringLiteral("note.glue"), self(clip));
+		QVERIFY2(glued.ok, qPrintable(glued.errorMessage));
+		QCOMPARE(glued.result.value(QStringLiteral("removed")).toArray().size(), 2);  // 12 touches, 20 overlaps; 40 does not meet
+		QCOMPARE(glued.result.value(QStringLiteral("notes")).toArray().size(), 1);
+		QCOMPARE(clip->notes().size(), std::size_t{3});
+		const auto length = [clip](int key, tick_t pos) {
+			for (const Note* note : clip->notes())
+			{
+				if (note->key() == key && note->pos().getTicks() == pos) { return note->length().getTicks(); }
+			}
+			return tick_t{-1};
+		};
+		QCOMPARE(length(60, 0), tick_t{32});
+		QCOMPARE(length(60, 40), tick_t{12});
+		QCOMPARE(length(64, 0), tick_t{12});
+		QCOMPARE(journal->undoDepth(), depthBefore + 1);
+
+		QCOMPARE(run(QStringLiteral("note.glue"), self(clip)).result.value(QStringLiteral("removed")).toArray().size(), 0);
+		QCOMPARE(journal->undoDepth(), depthBefore + 1);  // nothing met, so no step
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(clip->notes().size(), std::size_t{5});
+	}
+
+	//! Luna cluster new-p8-25 reports that note.generate writes past MaxSongLength
+	//! ("steps: 128, step: 3072 ends at 393216, past the song limit in builds where
+	//! that limit is lower"). It cannot: generate() writes absolute ticks from the
+	//! clip's start only - every note sits at i * step for i < steps, and each is
+	//! `step` ticks long (src/core/ControlCommandsNoteTools.cpp:453-463) - while both
+	//! numbers are bounded by the command's own schema, steps 1..128 and step 1..3072
+	//! (src/core/ControlCommandsNoteTools.cpp:506,508), and the song limit is the
+	//! compile-time constant 9999 * 192 = 1919808 (include/Song.h:81,
+	//! include/TimePos.h:39). The largest legal request therefore ends at
+	//! 128 * 3072 = 393216 ticks, 1526592 ticks inside the song. This test pins that
+	//! bound: widening either schema number without a limit check fails it.
+	void theLargestGenerateRequestEndsInsideTheSongLimit()
+	{
+		QCOMPARE(static_cast<qint64>(MaxSongLength), qint64{9999} * 192);
+		MidiClip* euclid = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		const ControlResult made = run(QStringLiteral("note.generate"), largestGenerateRequest(euclid));
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		QCOMPARE(euclid->notes().size(), std::size_t{128});  // every step carries a pulse
+		QCOMPARE(largestNoteEnd(euclid), qint64{128} * 3072);
+		QVERIFY2(largestNoteEnd(euclid) <= static_cast<qint64>(MaxSongLength),
+			"the largest legal note.generate must end inside the song limit");
+		qInfo("note.generate's largest grid ends at %s ticks; the song limit is %s ticks",
+			qPrintable(QString::number(largestNoteEnd(euclid))), qPrintable(QString::number(MaxSongLength)));
+	}
+
+	//! The other branch of the same grid: 'kind' random draws one of the same `steps`
+	//! positions, so with every step a pulse it reaches the same last tick whatever
+	//! the seed - and stays inside the song for the same reason.
+	void theLargestRandomGenerateRequestEndsInsideTheSongLimit()
+	{
+		MidiClip* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		const ControlResult made = run(QStringLiteral("note.generate"),
+			largestGenerateRequest(clip, QStringLiteral("random")));
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		QCOMPARE(clip->notes().size(), std::size_t{128});
+		QCOMPARE(largestNoteEnd(clip), qint64{128} * 3072);
+		QVERIFY(largestNoteEnd(clip) <= static_cast<qint64>(MaxSongLength));
+	}
+
+	//! One step past either grid number is refused by the schema before generate()
+	//! runs, so 128 * 3072 really is the furthest note the command can place.
+	void aGenerateGridBeyondTheSchemaIsRefused()
+	{
+		MidiClip* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QJsonObject args = largestGenerateRequest(clip);
+		args.insert(QStringLiteral("steps"), 129);
+		QCOMPARE(run(QStringLiteral("note.generate"), args).errorKind, ControlErrorKind::InvalidArgs);
+		args.insert(QStringLiteral("steps"), 128);
+		args.insert(QStringLiteral("step"), 3073);
+		QCOMPARE(run(QStringLiteral("note.generate"), args).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(clip->notes().size(), std::size_t{0});  // neither request touched the clip
+	}
+
+	//! Luna cluster new-p9-53-port: rotate() formed the span (length - offset), the
+	//! wrapped position ((relative + amount) % span + span) % span and the split
+	//! point (offset + span - rotated) entirely in tick_t (int32). A clip's length
+	//! and start offset are unbounded tick_t values: Clip::changeLength and
+	//! Clip::setStartTimeOffset validate nothing (src/core/Clip.cpp:318-325,
+	//! :404-407) and MidiClip::loadSettings reads `len`/`off` with toInt()
+	//! (src/tracks/MidiClip.cpp:564,576), so a span (length - offset) or a
+	//! relative position (pos - offset) can exceed tick_t's range even though the
+	//! rotated result is an ordinary tick. The notes below stay loadable -
+	//! pos in [0, MaxSongLength-1], pos + len <= MaxSongLength, the clamp
+	//! Note::loadSettings enforces (src/core/Note.cpp:677-681) - so the journal
+	//! round-trip is faithful, and every amount is inside the command's schema
+	//! (+-192*256). Each case pins the mathematical result inside
+	//! [offset, offset + span), with the note's duration preserved.
+	void rotatingInsideAHugeSpanStaysInRange()
+	{
+		const tick_t big = std::numeric_limits<tick_t>::max();
+		const tick_t tiny = std::numeric_limits<tick_t>::min();
+		struct Case { tick_t offset; tick_t length; tick_t pos; tick_t dur; int amount; tick_t expectPos; };
+		// span = INT_MAX: the `+ span` of the double-modulo overflows tick_t whenever
+		// the remainder is positive (31000 + INT_MAX wraps), so the old code parked
+		// the note at 29998 instead of 31000.
+		// span = INT_MAX + 1000000: length - offset itself overflows tick_t and the
+		// old std::max(1, ...) collapsed the span to 1, silently rotating nothing.
+		// offset = INT_MIN: relative (pos - offset) overflows tick_t outright.
+		// The last two are the no-collateral controls: `- span` never overflows when
+		// the remainder is negative and the span fits, and a small span is unchanged.
+		const Case cases[] = {
+			{0, big, 1000, 50, 30000, tick_t{31000}},
+			{-1000000, big, 1000, 50, -49000, tick_t{-48000}},
+			{tiny, big, 1000, 50, -49000, tick_t{-48000}},
+			{0, big, 1000, 50, -30000, big - 29000},  // - remainder: even the old code got this right
+			{20, 100, 70, 10, 20, tick_t{90}},
+		};
+		for (const Case& c : cases)
+		{
+			auto* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+			QVERIFY(clip != nullptr);
+			clip->setAutoResize(false);
+			clip->changeLength(TimePos(c.length));
+			clip->setStartTimeOffset(TimePos(c.offset));
+			clip->addNote(Note(TimePos(c.dur), TimePos(c.pos), 60), false);
+			QJsonObject args = self(clip);
+			args.insert(QStringLiteral("amount"), c.amount);
+			const ControlResult rotated = run(QStringLiteral("note.rotate"), args);
+			QVERIFY2(rotated.ok, qPrintable(rotated.errorMessage));
+			QCOMPARE(clip->notes().size(), std::size_t{1});
+			QCOMPARE(clip->notes()[0]->pos().getTicks(), c.expectPos);
+			QCOMPARE(clip->notes()[0]->length().getTicks(), c.dur);
+			const qint64 lo = c.offset;
+			const qint64 span = static_cast<qint64>(c.length) - c.offset;
+			QVERIFY2(static_cast<qint64>(clip->notes()[0]->pos().getTicks()) >= lo
+					&& static_cast<qint64>(clip->notes()[0]->pos().getTicks()) < lo + span,
+				"every rotated note must stay inside [offset, offset + span)");
+			// Leave the song as the other tests found it: this clip no longer reaches the end.
+			clip->changeLength(TimePos(TimePos::ticksPerBar()));
+		}
+	}
+
+	//! The huge-span rotation above is one undoable step like any other - and with a
+	//! loadable note (pos + amount inside MaxSongLength) the journal restores it
+	//! exactly.
+	void undoingAHugeSpanRotationRestoresTheNote()
+	{
+		const tick_t big = std::numeric_limits<tick_t>::max();
+		auto* clip = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->setAutoResize(false);
+		clip->changeLength(TimePos(big));
+		clip->addNote(Note(TimePos(50), TimePos(1000), 60), false);
+		QJsonObject args = self(clip);
+		args.insert(QStringLiteral("amount"), 30000);
+		QVERIFY(run(QStringLiteral("note.rotate"), args).ok);
+		QCOMPARE(clip->notes().size(), std::size_t{1});
+		QCOMPARE(clip->notes()[0]->pos().getTicks(), tick_t{31000});
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(clip->notes().size(), std::size_t{1});
+		QCOMPARE(clip->notes()[0]->pos().getTicks(), tick_t{1000});
+		QCOMPARE(clip->notes()[0]->length().getTicks(), tick_t{50});
+		clip->changeLength(TimePos(TimePos::ticksPerBar()));
+	}
 };
 
 QTEST_MAIN(NoteToolsValidationTest)

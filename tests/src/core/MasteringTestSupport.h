@@ -29,6 +29,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QJsonObject>
 #include <QPair>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -40,12 +41,17 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include <sndfile.h>
 
 #include "LmmsTypes.h"
+#include "MasteringJob.h"
+#include "OutputSettings.h"
+#include "ProjectRenderer.h"
 #include "SampleFrame.h"
+#include "Song.h"
 
 namespace lmms
 {
@@ -323,6 +329,78 @@ inline CliRun runCli(const QString& workDirectory, const QStringList& arguments)
 	run.exitCode = process.exitCode();
 	run.output = process.readAllStandardOutput() + process.readAllStandardError();
 	return run;
+}
+
+//! True when one row of the report document carries the report's own identity,
+//! target and verdicts. Compared field by field rather than by whole object, so
+//! a failure names the field that moved.
+inline bool rowFieldsMatch(const QJsonObject& row, const MasteringCandidateReport& report)
+{
+	if (row.value(QStringLiteral("name")).toString() != report.name) { return false; }
+	if (row.value(QStringLiteral("file")).toString() != report.outputFile) { return false; }
+	if (row.value(QStringLiteral("target")).toObject().value(QStringLiteral("name")).toString()
+			!= report.targetName)
+	{
+		return false;
+	}
+	if (row.value(QStringLiteral("loudness_pass")).toBool() != report.lufsPass) { return false; }
+	if (row.value(QStringLiteral("true_peak_pass")).toBool() != report.truePeakPass) { return false; }
+	return row.value(QStringLiteral("short_term_flag")).toBool() == report.shortTermWarn;
+}
+
+//! True when the row's four readings are the report's four readings.
+inline bool rowReadingsMatch(const QJsonObject& row, const MasteringCandidateReport& report)
+{
+	const QJsonObject metrics = row.value(QStringLiteral("metrics")).toObject();
+	const auto near = [](double written, float measured) {
+		return std::fabs(written - static_cast<double>(measured)) <= 1e-4;
+	};
+	return near(metrics.value(QStringLiteral("lufs_i")).toDouble(), report.metrics.integratedLufs)
+		&& near(metrics.value(QStringLiteral("true_peak_dbtp")).toDouble(),
+			report.metrics.truePeakDbtp)
+		&& near(metrics.value(QStringLiteral("short_term_max_lufs")).toDouble(),
+			report.metrics.shortTermMaxLufs)
+		&& near(metrics.value(QStringLiteral("crest_factor_db")).toDouble(),
+			report.metrics.crestFactorDb);
+}
+
+//! True when one document row is the run's own row, in every field.
+inline bool reportRowMatches(const QJsonObject& row, const MasteringCandidateReport& report)
+{
+	return rowFieldsMatch(row, report) && rowReadingsMatch(row, report);
+}
+
+/**
+ * Runs a foreign ProjectRenderer to completion from a one-shot
+ * Song::exportPreparing handler, and stores it in \a foreign.
+ *
+ * The seam is that signal's documented timing: ProjectRenderer::
+ * startProcessing() emits it on the main thread BEFORE the render thread
+ * is started (src/core/ProjectRenderer.cpp:270-275), so the handler runs
+ * the foreign render - thread started and joined with wait() - entirely
+ * before the caller's render thread exists. There is no overlap and no
+ * concurrent access to the shared Song/AudioEngine render state, and no
+ * sleep or wall-clock timing: the ordering is by construction. The
+ * foreign increment still lands inside the caller's measurement window
+ * (after the caller's render has been set up, before its own render
+ * runs), which is the interference under test. The renderer is started
+ * directly on its thread, bypassing the audio-device swap a second
+ * RenderManager's startProcessing() would perform. The caller owns the
+ * returned connection and must disconnect it once its render has run
+ * (the handler captures the caller's \a foreign by reference).
+ */
+inline QMetaObject::Connection runForeignRenderOnExportPreparing(Song* song,
+	const OutputSettings& settings, const QString& path,
+	std::unique_ptr<ProjectRenderer>& foreign)
+{
+	return QObject::connect(song, &Song::exportPreparing,
+		[&foreign, &settings, path]() {
+			if (foreign != nullptr) { return; }
+			foreign = std::make_unique<ProjectRenderer>(settings,
+				ProjectRenderer::ExportFileFormat::Wave, path);
+			foreign->start();
+			foreign->wait();
+		});
 }
 
 } // namespace masteringtest

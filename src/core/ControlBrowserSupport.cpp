@@ -159,10 +159,27 @@ bool readQueryPath(const QJsonObject& args, BrowserQuery* query, ControlResult* 
 	return true;
 }
 
+//! The root a query narrows to, or every root when the key is absent.
+//!
+//! A PRESENT but empty (or whitespace-only) 'root' is a REFUSAL, not "no root
+//! given", for the reason readQueryPath refuses an empty 'path': the caller
+//! named a root and named nothing, so answering with a roots-wide query would
+//! search every root instead of the one asked for, silently. An ABSENT key
+//! still means "walk every root".
+//!
+//! A root id is a short wire name (browser.roots lists them), not a path, so
+//! the value is trimmed before it is resolved; the ids carry no spaces.
 bool readQueryRoot(const QJsonObject& args, BrowserQuery* query, ControlResult* error)
 {
+	if (!args.contains(QStringLiteral("root"))) { return true; }
 	const QString id = args.value(QStringLiteral("root")).toString().trimmed();
-	if (id.isEmpty()) { return true; }
+	if (id.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'root' is present but empty: name a browser root id, or leave the "
+				"key out to walk every root; browser.roots lists the ids"));
+		return false;
+	}
 	if (browserRootById(id).id != id)
 	{
 		*error = ControlResult::failure(ControlErrorKind::NotFound,
@@ -327,7 +344,13 @@ QJsonObject browserStringListProperty()
 //! "kick.wav" beside it and a tag edit would land on a file the caller never
 //! named. Only a value that is empty or entirely whitespace is refused - there
 //! is no such file to address.
-bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResult* error)
+//!
+//! \a allowMissing (cluster 997) skips only the final isFile refusal, for an
+//! undo replay of a store-only tag/category edit whose audio file was deleted
+//! outside the app; browserCanonicalKey's absoluteFilePath fallback keeps the
+//! key of a missing file identical to the one the original edit recorded.
+bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResult* error,
+	bool allowMissing)
 {
 	const QString raw = args.value(QStringLiteral("path")).toString();
 	if (raw.trimmed().isEmpty())
@@ -345,7 +368,7 @@ bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResul
 		return false;
 	}
 	const QString canonical = browserCanonicalKey(raw);
-	if (!QFileInfo(canonical).isFile())
+	if (!allowMissing && !QFileInfo(canonical).isFile())
 	{
 		*error = ControlResult::failure(ControlErrorKind::NotFound,
 			QStringLiteral("%1 is not a file (the browser addresses files, not directories)")
@@ -357,9 +380,9 @@ bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResul
 }
 
 bool readBrowserTagArguments(const QJsonObject& args, QString* key, QString* tag,
-	ControlResult* error)
+	ControlResult* error, bool allowMissing)
 {
-	if (!readBrowserFileArgument(args, key, error)) { return false; }
+	if (!readBrowserFileArgument(args, key, error, allowMissing)) { return false; }
 	return readTagValue(args.value(QStringLiteral("tag")).toString(), tag,
 		QStringLiteral("'tag'"), error);
 }
@@ -418,11 +441,14 @@ bool readBrowserQueryArguments(const QJsonObject& args, BrowserQuery* query, Con
 {
 	query->text = args.value(QStringLiteral("text")).toString();
 	query->probe = args.value(QStringLiteral("probe")).toBool(false);
+	query->hidden = args.value(QStringLiteral("hidden")).toBool(false);
 	query->kind = args.value(QStringLiteral("kind")).toString().trimmed();
 	// The category facet (0.5.0 L11, WF-007): empty after trimming is "any
-	// category", like an empty 'kind' or 'root'; a label is held to the same
+	// category", like an empty 'kind'; a label is held to the same
 	// bounds a tag is (printable, bounded), so the filter and the assignment
-	// agree on what a category can be.
+	// agree on what a category can be. Unlike those two facets, a PRESENT but
+	// empty 'root' is refused (readQueryRoot): a root is an id from a closed
+	// list, so a blank one names nothing rather than every root.
 	const QString rawCategory = args.value(QStringLiteral("category")).toString();
 	if (!rawCategory.trimmed().isEmpty()
 		&& !readTagValue(rawCategory, &query->category, QStringLiteral("'category'"), error))

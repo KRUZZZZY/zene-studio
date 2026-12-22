@@ -24,6 +24,8 @@
 #ifndef LMMS_REMOTE_CONTROLS_H
 #define LMMS_REMOTE_CONTROLS_H
 
+#include <algorithm>
+
 #include <QJsonObject>
 #include <QObject>
 
@@ -33,11 +35,14 @@
 namespace lmms
 {
 
+class AutomatableModel;
+
 //! One knob turn, as the MIDI thread hands it over.
 struct RemoteTurn
 {
 	int knob = 0;
 	int value = 0;
+	int channel = 0;  //!< the wire channel (0..15) the CC arrived on: the channel the page goes back on
 };
 
 /*! 0.5.0 L10 (MX-106): remote-control pages. A controller's eight knobs (CCs 'first_cc' ..
@@ -54,6 +59,13 @@ class LMMS_EXPORT RemoteControls : public QObject, public MidiSurfaceInput<Remot
 	Q_OBJECT
 public:
 	static constexpr int Knobs = 8;
+	//! CC 120-127 are MIDI's channel-mode messages (All Sound Off, All Notes Off, ...), not controls:
+	//! a knob page has to end at CC 119, the highest ordinary controller number.
+	static constexpr int LastOrdinaryCc = 119;
+	//! The first CC of the highest knob page (112..119), and the bound both the command's schema and
+	//! RemoteControls::connect use.
+	static constexpr int MaxFirstCc = LastOrdinaryCc - (Knobs - 1);
+	static_assert(MaxFirstCc + Knobs <= 120, "the last knob's CC must stay below the channel-mode range");
 
 	RemoteControls();
 	~RemoteControls() override;
@@ -73,12 +85,30 @@ public:
 	//! Apply knob @a knob (0..7) at @a value (0..127) - what a received CC does, for the UI thread.
 	bool applyKnob(int knob, int value);
 
+#ifdef LMMS_TESTING
+	//! The control-change byte a feedback page writes for @a model - what a knob's LED ring is told.
+	//! Test seam: the write leaves through MidiPort, and a harness has no controller to read it from.
+	static int ccValueFor(const AutomatableModel* model);
+#endif
+
 protected:
 	bool decode(const MidiEvent& event, RemoteTurn* out) override;
-	void apply(const RemoteTurn& turn) override { applyKnob(turn.knob, turn.value); }
+	void apply(const RemoteTurn& turn) override
+	{
+		// UI thread. A knob that arrived on any channel ('channel' left out) makes that channel the one the
+		// page goes back on: a controller listens on the channel it plays on. A configured channel is never
+		// overridden - it is what the user asked for.
+		if (m_channel < 0) { m_feedbackChannel = turn.channel; }
+		applyKnob(turn.knob, turn.value);
+	}
 
 private:
 	void sendPage();
+	//! Point the surface's port at the channel the feedback goes out on, so the port's own out-event filter
+	//! (MidiPort::processOutEvent) does not drop what sendPage() writes.
+	void configureFeedback();
+	//! The channel page feedback is sent on: the configured one, or the channel the last knob turn came in on.
+	int feedbackChannel() const { return m_channel >= 0 ? std::max(0, m_channel) : m_feedbackChannel; }
 	int pageCount() const;
 
 	int m_channel = -1;  //!< -1: any
@@ -87,6 +117,7 @@ private:
 	QString m_plugin;
 	bool m_follow = true;
 	int m_page = 0;
+	int m_feedbackChannel = 0;  //!< the channel the last knob turn arrived on; 0 until one does
 };
 
 } // namespace lmms

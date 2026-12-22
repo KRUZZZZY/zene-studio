@@ -112,11 +112,14 @@ private:
 	bool m_ok = false;
 };
 
+bool sameSpan(const FolderSpan& x, const FolderSpan& y)
+{
+	return x.start == y.start && x.end == y.end && x.clips == y.clips;
+}
+
 bool sameSpans(const std::vector<FolderSpan>& a, const std::vector<FolderSpan>& b)
 {
-	return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const FolderSpan& x, const FolderSpan& y) {
-		return x.start == y.start && x.end == y.end && x.clips == y.clips;
-	});
+	return std::equal(a.begin(), a.end(), b.begin(), b.end(), sameSpan);
 }
 
 } // namespace
@@ -267,7 +270,7 @@ void FolderSummaryLane::paintEvent(QPaintEvent*)
 	const std::vector<FolderSpan> all = spans();
 	for (std::size_t i = 0; i < all.size(); ++i)
 	{
-		const bool dragged = static_cast<int>(i) == m_dragged;
+		const bool dragged = m_dragged && sameSpan(all[i], *m_dragged);
 		paintSpan(p, all[i], 0, false);
 		if (dragged && m_dragDx != 0 && m_drag == Drag::Move) { paintSpan(p, all[i], m_dragDx, true); }
 		paintRing(p, all[i], dragged);
@@ -349,7 +352,7 @@ void FolderSummaryLane::mousePressEvent(QMouseEvent* event)
 		event->ignore();  // the folder's own content widget handles it, as before
 		return;
 	}
-	m_dragged = index;
+	m_dragged = spans()[static_cast<std::size_t>(index)];  // the span itself: its index shifts when another edit reorders them
 	m_pressPos = event->pos();
 	m_dragDx = 0;
 	m_copy = (event->modifiers() & Qt::ControlModifier) != 0;
@@ -360,7 +363,7 @@ void FolderSummaryLane::mousePressEvent(QMouseEvent* event)
 
 void FolderSummaryLane::mouseMoveEvent(QMouseEvent* event)
 {
-	if (m_dragged < 0)
+	if (!m_dragged)
 	{
 		if (event->buttons() == Qt::NoButton) { return followPointer(event->pos()); }
 		return event->ignore();
@@ -372,14 +375,16 @@ void FolderSummaryLane::mouseMoveEvent(QMouseEvent* event)
 
 void FolderSummaryLane::mouseReleaseEvent(QMouseEvent* event)
 {
-	if (m_dragged < 0) { return event->ignore(); }
+	if (!m_dragged) { return event->ignore(); }
 	const std::vector<FolderSpan> all = spans();
 	const tick_t delta = ticksOf(event->pos().x() - m_pressPos.x(), (event->modifiers() & Qt::AltModifier) != 0);
-	const int index = m_dragged;
-	m_dragged = -1;
+	const FolderSpan pressed = *m_dragged;
+	m_dragged.reset();
 	m_dragDx = 0;
-	if (index >= static_cast<int>(all.size())) { return update(); }
-	const FolderSpan& span = all[static_cast<std::size_t>(index)];
+	// An edit made elsewhere during the drag may have moved, changed or removed the span: cancel then.
+	const auto found = std::find_if(all.begin(), all.end(), [&pressed](const FolderSpan& s) { return sameSpan(s, pressed); });
+	if (found == all.end()) { return update(); }
+	const FolderSpan& span = *found;
 	if (delta == 0) { clickSpan(span, m_add); }
 	else { finishDrag(span, m_drag, delta); }
 	update();

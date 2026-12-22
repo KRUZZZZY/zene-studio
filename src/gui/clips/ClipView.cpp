@@ -25,6 +25,7 @@
 #include "ClipView.h"
 
 #include "ArrangementEdits.h"
+#include "ArrangerClipKeys.h"
 #include "ArrangerEditPreview.h"
 #include "ArrangerOverlays.h"
 
@@ -33,7 +34,9 @@
 #include <set>
 #include <cassert>
 
+#include <QKeyEvent>
 #include <QMenu>
+#include <QPointer>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSet>
@@ -123,6 +126,17 @@ void announceSkippedOverlap(const QString& skipped)
 		embed::getIconPixmap("hint"), 4000);
 }
 
+/*! The muted tone of \a color: its hue kept, its saturation quartered and its value darkened by
+ *  \a darker - the treatment a clip's own colour already gets, so that a muted clip reads muted
+ *  whichever background it would otherwise be painted in. An achromatic colour has no hue to keep
+ *  (hsvHue() is -1) and is only darkened, which is also what keeps setHsv() in range. */
+QColor mutedTone(const QColor& color, int darker)
+{
+	QColor muted = color;
+	if (muted.hsvHue() >= 0) { muted.setHsv(muted.hsvHue(), muted.hsvSaturation() / 4, muted.value()); }
+	return muted.darker(darker);
+}
+
 } // namespace
 
 
@@ -144,7 +158,7 @@ ClipView::ClipView( Clip * clip,
 	m_action( Action::None ),
 	m_initialMousePos( QPoint( 0, 0 ) ),
 	m_initialMouseGlobalPos( QPoint( 0, 0 ) ),
-	m_initialOffsets( QVector<TimePos>() ),
+	m_initialOffsets( QHash<Clip *, TimePos>() ),
 	m_hint( nullptr ),
 	m_mutedColor( 0, 0, 0 ),
 	m_mutedBackgroundColor( 0, 0, 0 ),
@@ -630,6 +644,28 @@ void ClipView::paintTextLabel(QString const & text, QPainter & painter)
 	painter.drawText( textLeft, finalTextTop, elidedClipName );
 }
 
+/*! \brief Tab / Shift+Tab on a focused clip are the arranger's keys, not focus traversal.
+ *
+ *  A click on a clip focuses it (setFocusPolicy(Qt::StrongFocus) above) and QWidget::event takes Tab/Backtab for
+ *  focusNextPrevChild before keyPressEvent, so the key is offered to the arranger here first (ArrangerClipKeys.h):
+ *  with a clip focused, Tab moves the play position through the transients instead of leaving the arranger.
+ *
+ * \param event The event to handle.
+ */
+bool ClipView::event( QEvent * event )
+{
+	if( event->type() == QEvent::KeyPress )
+	{
+		auto songEditor = dynamic_cast<SongEditor *>( m_trackView->trackContainerView() );
+		if( songEditor != nullptr && arrangerkeys::handleTransientKey( songEditor, static_cast<QKeyEvent *>( event ) ) )
+		{
+			event->accept();
+			return true;
+		}
+	}
+	return QWidget::event( event );
+}
+
 /*! \brief Handle a mouse press on this ClipView.
  *
  *  Handles the various ways in which a ClipView can be
@@ -915,15 +951,20 @@ void ClipView::mouseMoveEvent( QMouseEvent * me )
 			m_trackView->trackContainerView()->selectedObjects();
 		QVector<Clip *> clips; // List of selected clips
 		int leftmost = 0; // Leftmost clip's offset from grabbed clip
-		// Populate clips, find leftmost
+		// Populate clips, find leftmost. Keyed by clip, not by position in the
+		// selection: a mixed selection holds other selectableObjects that saved
+		// no offset, so a positional index can pass the saved offsets.
 		for( QVector<selectableObject *>::iterator it = so.begin();
 							it != so.end(); ++it )
 		{
 			auto clipv = dynamic_cast<ClipView*>(*it);
 			if( clipv == nullptr ) { continue; }
 			clips.push_back( clipv->m_clip );
-			int index = std::distance( so.begin(), it );
-			leftmost = std::min(leftmost, m_initialOffsets[index].getTicks());
+			const auto offset = m_initialOffsets.constFind( clipv->m_clip );
+			if( offset != m_initialOffsets.constEnd() )
+			{
+				leftmost = std::min(leftmost, offset->getTicks());
+			}
 		}
 		// Make sure the leftmost clip doesn't get moved to a negative position
 		if ( newPos.getTicks() + leftmost < 0 ) { newPos = -leftmost; }
@@ -931,10 +972,11 @@ void ClipView::mouseMoveEvent( QMouseEvent * me )
 		for( QVector<Clip *>::iterator it = clips.begin();
 							it != clips.end(); ++it )
 		{
-			int index = std::distance( clips.begin(), it );
+			const auto offset = m_initialOffsets.constFind( *it );
+			if( offset == m_initialOffsets.constEnd() ) { continue; }
 			// 0.5.0 theme 2: a locked clip in the selection stays where it is (said on the release).
 			if (EditLocks::instance().locks(*it)) { continue; }
-			( *it )->movePosition( newPos + m_initialOffsets[index] );
+			( *it )->movePosition( newPos + *offset );
 		}
 	}
 	else if( m_action == Action::Resize || m_action == Action::ResizeLeft )
@@ -1153,39 +1195,48 @@ void ClipView::contextMenuEvent( QContextMenuEvent * cme )
 		return;
 	}
 
-	QMenu contextMenu( this );
+	// new-p9-9: the menu must not be a child of this view. exec() runs a nested
+	// loop; deleting the view (a project load) would destroy a parented stack
+	// menu underneath exec(). An unparented stack menu dies exactly once at
+	// scope exit, and the view's destroyed() closes it to end the loop.
+	QMenu contextMenu;
+	const QPointer<ClipView> guard( this );
+	connect( this, &QObject::destroyed, &contextMenu, &QMenu::close );
 
 	if( fixedClips() == false && !EditLocks::instance().locks(m_clip) )
 	{
-		contextMenu.addAction(
+		auto removeAction = contextMenu.addAction(
 			embed::getIconPixmap( "cancel" ),
 			individualClip
 				? tr("Delete (middle mousebutton)")
-				: tr("Delete selection (middle mousebutton)"),
+				: tr("Delete selection (middle mousebutton)") );
+		connect( removeAction, &QAction::triggered, this,
 			[this](){ contextMenuAction( ContextMenuAction::Remove ); } );
 
 		contextMenu.addSeparator();
 
-		contextMenu.addAction(
+		auto cutAction = contextMenu.addAction(
 			embed::getIconPixmap( "edit_cut" ),
 			individualClip
 				? tr("Cut")
-				: tr("Cut selection"),
+				: tr("Cut selection") );
+		connect( cutAction, &QAction::triggered, this,
 			[this](){ contextMenuAction( ContextMenuAction::Cut ); } );
 	}
 
-	contextMenu.addAction(
+	auto copyAction = contextMenu.addAction(
 		embed::getIconPixmap( "edit_copy" ),
 		individualClip
 			? tr("Copy")
-			: tr("Copy selection"),
+			: tr("Copy selection") );
+	connect( copyAction, &QAction::triggered, this,
 		[this](){ contextMenuAction( ContextMenuAction::Copy ); } );
 
 	auto pasteAction = contextMenu.addAction(
 		embed::getIconPixmap("edit_paste"),
-		tr("Paste"),
-		[this](){ contextMenuAction(ContextMenuAction::Paste); }
-	);
+		tr("Paste") );
+	connect( pasteAction, &QAction::triggered, this,
+		[this](){ contextMenuAction(ContextMenuAction::Paste); } );
 
 	pasteAction->setEnabled(
 		Clipboard::hasFormat(Clipboard::MimeType::StringPair) && getTrackView()->getTrackContentWidget()
@@ -1195,21 +1246,21 @@ void ClipView::contextMenuEvent( QContextMenuEvent * cme )
 
 	contextMenu.addSeparator();
 
-	contextMenu.addAction(
+	auto muteAction = contextMenu.addAction(
 		embed::getIconPixmap( "muted" ),
 		(individualClip
 			? tr("Mute/unmute (<%1> + middle click)")
-			: tr("Mute/unmute selection (<%1> + middle click)")).arg(UI_CTRL_KEY),
+			: tr("Mute/unmute selection (<%1> + middle click)")).arg(UI_CTRL_KEY) );
+	connect( muteAction, &QAction::triggered, this,
 		[this](){ contextMenuAction( ContextMenuAction::Mute ); } );
 
 	contextMenu.addSeparator();
 
-	QMenu colorMenu (tr("Clip color"), this);
-	colorMenu.setIcon(embed::getIconPixmap("colorize"));
-	colorMenu.addAction(tr("Change"), this, SLOT(selectColor()));
-	colorMenu.addAction(tr("Reset"), this, SLOT(resetColor()));
-	colorMenu.addAction(tr("Pick random"), this, SLOT(randomizeColor()));
-	contextMenu.addMenu(&colorMenu);
+	// Heap submenu owned by the (stack) menu: deleted exactly once with it.
+	auto* colorMenu = contextMenu.addMenu(embed::getIconPixmap("colorize"), tr("Clip color"));
+	colorMenu->addAction(tr("Change"), this, SLOT(selectColor()));
+	colorMenu->addAction(tr("Reset"), this, SLOT(resetColor()));
+	colorMenu->addAction(tr("Pick random"), this, SLOT(randomizeColor()));
 
 	contextMenu.addAction(
 		m_clip->getAutoResize() ? embed::getIconPixmap("auto_resize_disable") : embed::getIconPixmap("auto_resize"),
@@ -1220,6 +1271,13 @@ void ClipView::contextMenuEvent( QContextMenuEvent * cme )
 	constructContextMenu( &contextMenu );
 
 	contextMenu.exec( QCursor::pos() );
+
+	// The view may have been deleted while exec() ran (destroyed() closed the
+	// menu); touching a member would be use-after-free, so just return.
+	if( !guard )
+	{
+		return;
+	}
 }
 
 // This method processes the actions from the context menu of the Clip View.
@@ -1381,7 +1439,7 @@ float ClipView::pixelsPerBar() const
 void ClipView::setInitialOffsets()
 {
 	QVector<selectableObject *> so = m_trackView->trackContainerView()->selectedObjects();
-	QVector<TimePos> offsets;
+	QHash<Clip *, TimePos> offsets;
 	for (const auto& selectedClip : so)
 	{
 		auto clipv = dynamic_cast<ClipView*>(selectedClip);
@@ -1389,7 +1447,7 @@ void ClipView::setInitialOffsets()
 		{
 			continue;
 		}
-		offsets.push_back( clipv->m_clip->startPosition() - m_initialClipPos );
+		offsets.insert( clipv->m_clip, clipv->m_clip->startPosition() - m_initialClipPos );
 	}
 
 	m_initialOffsets = offsets;
@@ -1571,7 +1629,11 @@ QColor ClipView::getColorForDisplay( QColor defaultColor )
 			? ( muted
 				? mutedCustomColor.darker( 350 )
 				: clipColor.darker( 150 ) )
-			: selectedColor();
+			// gui-1129: a selected clip with no colour of its own was painted selectedColor() whether
+			// or not it was muted, so muting the clip a right-click selects changed nothing on screen.
+			: ( muted
+				? mutedTone( selectedColor(), 350 )
+				: selectedColor() );
 	}
 	else
 	{

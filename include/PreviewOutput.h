@@ -40,6 +40,12 @@ namespace previewoutput
 //! The preview channel's index; the master when the saved one no longer exists.
 LMMS_EXPORT int channel();
 LMMS_EXPORT void setChannel(int index);
+/*! Keep the saved index on the channel it names when the mixer renumbers (cluster new-p17-131), the
+ *  bookkeeping Mixer::deleteChannel / moveChannelLeft give the tracks. Call channelDeleted() before the
+ *  channel is erased: the preference moves down past it, or back to the master when it named it. Not
+ *  for Mixer::clear(), so a project load leaves the preference as it was saved. */
+LMMS_EXPORT void channelDeleted(int index);
+LMMS_EXPORT void channelsSwapped(int a, int b);
 //! Point @a handle's bus at the preview channel. Call it before the handle is added to the engine.
 LMMS_EXPORT void route(PlayHandle* handle);
 

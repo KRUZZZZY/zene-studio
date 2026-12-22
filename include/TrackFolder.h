@@ -154,6 +154,9 @@ public:
 	//! Switches the mode. Routing mode needs at least one child to sum and a
 	//! mixer channel to sum into; false with \a error filled changes NOTHING.
 	bool setMode( Mode mode, QString * error );
+	//! Why routing mode cannot be switched on as the folder stands (it has no child to sum), empty when it can be
+	//! tried. For a caller that records an undo step BEFORE the switch: a refusal known up front leaves none.
+	QString routingRefusal() const;
 	//! A routing folder's mixer channel is NAMED after it, so renaming the folder
 	//! has to rename that channel too - it is shown on the channel's caption and
 	//! saved with the project.

@@ -61,6 +61,14 @@ QHBoxLayout* rowLayout(QWidget* row)
 	return layout;
 }
 
+/*! new-p10-351: the frame a length of @a length frames from @a from ends at, clamped to the source's @a frames.
+ *  Both are frame counts the source can hold, so on a long source their int sum passes INT_MAX and wraps
+ *  negative - which made the selection jump to [0, from). Add them in a wider type, clamp there, narrow back. */
+int endOfLength(int from, int length, int frames)
+{
+	return static_cast<int>(std::min<qint64>(static_cast<qint64>(from) + length, frames));
+}
+
 /*! Q050-106: the two destinations of a stereo split. A small, in-app dialog rather
  *  than two stacked native file pickers: the pair belongs together (two channels,
  *  two files), and its fields are ordinary line edits a GUI test can fill in. */
@@ -126,6 +134,19 @@ SampleEditorDialog::SampleEditorDialog(SampleClip* clip, QWidget* parent) :
 	connect(musicaltime::formatSignal(), &musicaltime::FormatSignal::changed, this,
 		[this] { setUnit(samplerange::unitFor(musicaltime::currentFormat())); });
 	m_view->setClip(clip);
+	// gui-1202: the clip's audio also changes under the open editor (Ctrl+Z restores it), and the view keeps a
+	// thumbnail snapshot: draw the source again whenever the clip says it changed. The same length keeps the selection.
+	if (clip != nullptr)
+	{
+		connect(clip, &SampleClip::sampleChanged, this, [this] { if (!m_clip.isNull()) { m_view->setClip(m_clip); } });
+		// new-p9-61: this dialog is parented to the main window, so it outlives a deleted clip. The
+		// QPointer members already go null, but that left a visible editor over the dead clip's stale
+		// frames with its edit buttons still enabled. Queued, so the pointers are already cleared when
+		// it runs (and a modal child such as the split destinations is rejected by its own handler
+		// below before this dialog's deferred deletion lands): clear the view, then close.
+		connect(clip, &QObject::destroyed, this,
+			[this] { m_view->setClip(nullptr); close(); }, Qt::QueuedConnection);
+	}
 	// The whole-source buttons follow the source layout, not the selection.
 	syncFields();
 	if (m_view->hasUnsupportedFrameCount())
@@ -180,7 +201,7 @@ QWidget* SampleEditorDialog::buildFields()
 	connect(m_start, qOverload<int>(&QSpinBox::valueChanged), this, [this](int v) { m_view->setRange(v, std::max(v, m_view->to())); });
 	connect(m_end, qOverload<int>(&QSpinBox::valueChanged), this, [this](int v) { m_view->setRange(std::min(m_view->from(), v), v); });
 	connect(m_length, qOverload<int>(&QSpinBox::valueChanged), this,
-		[this](int v) { m_view->setRange(m_view->from(), std::min(m_view->frames(), m_view->from() + v)); });
+		[this](int v) { m_view->setRange(m_view->from(), endOfLength(m_view->from(), v, m_view->frames())); });
 	m_unitBox = new QComboBox(row);
 	for (int i = 0; i < samplerange::unitNames().size(); ++i)
 	{
@@ -409,11 +430,28 @@ bool SampleEditorDialog::splitStereoToFiles(SampleClip* clip, QWidget* parent, C
 	StereoDestinationDialog dialog(
 		join(directory, base + QStringLiteral(" - left.wav")),
 		join(directory, base + QStringLiteral(" - right.wav")), parent);
+	// new-p9-61: exec() runs a nested event loop, so the clip can be deleted (and project replaced)
+	// while the destinations are still being asked for. Reject them then, and re-check the guarded
+	// pointer afterwards instead of dereferencing the raw one in clipIdOf below.
+	const QPointer<SampleClip> guarded(clip);
+	connect(clip, &QObject::destroyed, &dialog, [&dialog] { dialog.reject(); }, Qt::QueuedConnection);
 	if (dialog.exec() != QDialog::Accepted) { return false; }
+	if (guarded.isNull()) { return false; }
 	*result = runCommand(parent, CommandCall{QStringLiteral("sample.split_stereo"),
-		{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("left_path"), dialog.leftPath()},
+		{{QStringLiteral("clip"), control::clipIdOf(guarded.data())}, {QStringLiteral("left_path"), dialog.leftPath()},
 			{QStringLiteral("right_path"), dialog.rightPath()}}, {}, {}, false});
 	return true;
+}
+
+QAction* SampleEditorDialog::addOpenAction(QMenu* menu, SampleClip* clip)
+{
+	QAction* editor = menu->addAction(tr("Sample Editor..."));
+	editor->setProperty("controlCommand", QStringLiteral("sample.edit_range"));
+	QPointer<SampleClip> target = clip;
+	QObject::connect(editor, &QAction::triggered, menu, [target, menu] {
+		if (target) { openFor(target, menu->parentWidget()); }
+	});
+	return editor;
 }
 
 QAction* SampleEditorDialog::addSplitStereoAction(QMenu* menu, SampleClip* clip, bool enabled)

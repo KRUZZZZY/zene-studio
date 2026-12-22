@@ -70,7 +70,8 @@ struct AutomationParameter
 	QString id() const;
 };
 
-//! Every parameter of \a target in plugin.param_get's order.
+//! Every parameter of \a target in plugin.param_get's order: its instrument's, its chain's, then a mixer channel's
+//! parallel chains' and post-fader inserts'.
 LMMS_EXPORT QList<AutomationParameter> automationParameters(const ControlTarget& target);
 
 //! Resolves a "<plugin>/<index>" id; false and *error set on failure.
@@ -136,10 +137,23 @@ LMMS_EXPORT bool addressableParameterForModel(const AutomatableModel* model,
  * there would vanish the moment render.render re-serialises the session. A
  * regular AutomationTrack is saved, loaded and played like any other track.
  *
+ * A model whose only clip IS on the global track (a legacy project's inline
+ * automation, or AutomationClip::globalAutomationClip()) gets a new clip on a
+ * regular track seeded with that clip's points, shape and targets, and
+ * \a created is set. The global clip is left alone: a clip on a regular track
+ * takes priority over it, and undoing the new track returns to it.
+ *
  * \a created is set when this call had to create the track and the clip.
  */
 LMMS_EXPORT AutomationClip* automationClipForModel(AutomatableModel* model, bool* created,
 	ControlResult* error);
+
+//! True for a clip on the song's hidden global automation track, which the project file does not save.
+LMMS_EXPORT bool automationClipIsUnsaved(const AutomationClip* clip);
+
+/*! The refusal for an edit that can only change an EXISTING clip (it cannot move the clip to a saved
+ *  track itself) when that clip is unsaved: say why, and point at automation.add_point, which does. */
+LMMS_EXPORT ControlResult unsavedAutomationClipRefusal(const QString& parameterId);
 
 /*! automationClipForModel, readied for an edit that is ONE undo step: a clip this call created
  *  gets an action step that removes its whole AutomationTrack again (no clip checkpoint can), an

@@ -65,6 +65,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include <QString>
@@ -122,13 +123,26 @@ inline VcaGroup* resolveGroup(const QJsonObject& args, ControlResult* error)
 /*! One group's whole state, as every command of this group reports it.
  *
  *  Two sets, reported as data rather than as a count: `members` (the mixer
- *  channels the fader scales, each with the gain published into it right now -
- *  the number the audio path actually uses) and `tracks` (the edit set, by
- *  stable `trk-<n>` id). A track id that names no live track is reported in
+ *  channels the fader scales, each with the id it is addressed by, the NAME its
+ *  strip shows, and the gain published into it right now - the number the audio
+ *  path actually uses) and `tracks` (the edit set, by stable `trk-<n>` id).
+ *  `member_names` repeats the members' names as one plain list, because the
+ *  shared list surface draws a list of strings as "Lead, Pad" and a list of
+ *  records as raw JSON (CommandMetadata::valueText) - the Groups list has room
+ *  for one field per member, and a reader must see WHO is in the group, not
+ *  only how many. A track id that names no live track is reported in
  *  `missing_tracks` rather than dropped from `tracks`: the group does hold it
  *  (a delete does not rewrite a group's membership - see include/VcaGroup.h),
  *  and an agent that cannot see the difference between "not a member" and
  *  "a member whose track is gone" cannot repair either.
+ *
+ *  The nesting and the link choices are part of the state too: `parent` is the
+ *  group this one sits inside as a `vca-<n>` id (an empty string when it has
+ *  none), `links` is the chosen gain/mute/solo switches as one object, and
+ *  `suspended` is the switch that turns every link off while keeping the
+ *  choice. `vca.set_parent` and `vca.set_links` mutate exactly those, so a
+ *  read that omitted them would leave a caller unable to discover the
+ *  configuration it just set (cluster 4922).
  */
 inline QJsonObject groupState(VcaGroup* group)
 {
@@ -140,8 +154,18 @@ inline QJsonObject groupState(VcaGroup* group)
 	out.insert(QStringLiteral("muted"), group->muteModel()->value());
 	out.insert(QStringLiteral("soloed"), group->soloModel()->value());
 	out.insert(QStringLiteral("phase_locked"), group->isPhaseLocked());
+	out.insert(QStringLiteral("parent"),
+		group->parentId() != VcaGroup::NoParent ? vcaGroupId(group->parentId()) : QString());
+	out.insert(QStringLiteral("links"), QJsonObject{
+		{QStringLiteral("gain"), group->linksGain()},
+		{QStringLiteral("mute"), group->linksMute()},
+		{QStringLiteral("solo"), group->linksSolo()},
+		{QStringLiteral("suspended"), group->isSuspended()},
+	});
+	out.insert(QStringLiteral("suspended"), group->isSuspended());
 
 	QJsonArray members;
+	QJsonArray memberNames;
 	for (mix_ch_t member : group->members())
 	{
 		// A stale position has no live channel to report.
@@ -155,11 +179,18 @@ inline QJsonObject groupState(VcaGroup* group)
 		// caller is handed is the channel's OWN, so it still names that
 		// channel after a sibling channel is deleted.
 		entry.insert(QStringLiteral("channel"), control::channelIdOf(channel));
+		// The name its strip shows (MixerChannel::m_name, the field mixer.get_state
+		// reports): what a person reads in the Groups list, and what tells two members
+		// apart when an id does not. Both lists are built in this one pass, so a stale
+		// position is skipped from each alike and the two stay aligned.
+		entry.insert(QStringLiteral("name"), channel->m_name);
 		entry.insert(QStringLiteral("gain_for_member"),
 			static_cast<double>(channel->vcaGain()));
 		members.append(entry);
+		memberNames.append(channel->m_name);
 	}
 	out.insert(QStringLiteral("members"), members);
+	out.insert(QStringLiteral("member_names"), memberNames);
 	out.insert(QStringLiteral("member_count"), members.size());
 
 	QJsonArray tracks;
@@ -240,7 +271,16 @@ inline int moveLockedClip(LockedEditResult* out, Track* track, Clip* clip, tick_
 	// (ControlRegistry::runHandler), which is what makes a many-track lock one
 	// Ctrl+Z and not one per member.
 	clip->addJournalCheckPoint();
-	clip->movePosition(TimePos(from + delta));
+	// The destination is computed in 64 bits and clamped into tick_t. The clip's
+	// own start is not bounded by MaxSongLength - both loaders read `pos` with
+	// toInt and guard only the sign (SampleClip::loadSettings, MidiClip::
+	// loadSettings) - so for a clip near tick_t's top a positive delta leaves the
+	// type, and the sum then wrapped to tick 0: the far end of the timeline
+	// instead of the destination. The clamp only ever fires on a destination the
+	// type cannot carry, so every representable move is unchanged.
+	const qint64 destination = static_cast<qint64>(from) + static_cast<qint64>(delta);
+	clip->movePosition(TimePos(static_cast<tick_t>(std::clamp<qint64>(destination, 0,
+		static_cast<qint64>(std::numeric_limits<tick_t>::max())))));
 
 	QJsonObject move;
 	move.insert(QStringLiteral("track"), control::trackIdOf(track));
@@ -304,6 +344,55 @@ inline bool checkLockable(VcaGroup* group, const control::ClipRef& anchor, Contr
 				"vca.track_add")
 				.arg(vcaGroupId(group->id())).arg(liveEditTracks(group)));
 		return false;
+	}
+	return true;
+}
+
+/*! Preflight a locked MOVE (\p delta applied to the anchor and every member clip in the span):
+ *  true when every planned destination stays inside [0, tick_t::max()], else false with a typed
+ *  Refused naming the member whose clip would leave the song range. The anchor's own destination
+ *  is schema-bounded by the caller, but a peer is not: a peer before the anchor can be pushed
+ *  before tick 0, and a peer near tick_t's top (the shape a loaded project can carry - both loaders
+ *  guard only the sign) can be pushed past it. Either way moveLockedClip's clamp would silently
+ *  park the clip at the boundary, breaking the lock's offset while reporting success, so the whole
+ *  lock refuses before anything is written - the same whole-lock preflight vca.edit_trim does for
+ *  its edges (ControlCommandsVcaEditMore.cpp) and clip.move for its own destination end
+ *  (ControlCommandsClip.cpp).
+ */
+inline bool checkMoveDestinations(VcaGroup* group, const control::ClipRef& anchor, tick_t from,
+	tick_t spanEnd, tick_t delta, tick_t to, ControlResult* error)
+{
+	ControlResult scratch;
+	for (int trackId : group->editTracks())
+	{
+		Track* member = control::resolveTrack(control::trackId(trackId), &scratch);
+		if (member == nullptr) { continue; }
+		const std::vector<Clip*> planned = member == anchor.track
+			? std::vector<Clip*>{anchor.clip}
+			: clipsInSpan(member, from, spanEnd);
+		for (Clip* clip : planned)
+		{
+			const qint64 destination = static_cast<qint64>(clip->startPosition().getTicks())
+				+ static_cast<qint64>(delta);
+			if (destination < 0)
+			{
+				*error = ControlResult::failure(ControlErrorKind::Refused,
+					QStringLiteral("moving %1 to %2 would put %3's clip at %4, before the song "
+						"start - so the locked move is refused and nothing moved")
+						.arg(control::trackIdOf(anchor.track), QString::number(to),
+							control::trackIdOf(member), QString::number(destination)));
+				return false;
+			}
+			if (destination > static_cast<qint64>(std::numeric_limits<tick_t>::max()))
+			{
+				*error = ControlResult::failure(ControlErrorKind::Refused,
+					QStringLiteral("moving %1 to %2 would put %3's clip at %4, past the largest tick "
+						"- so the locked move is refused and nothing moved")
+						.arg(control::trackIdOf(anchor.track), QString::number(to),
+							control::trackIdOf(member), QString::number(destination)));
+				return false;
+			}
+		}
 	}
 	return true;
 }
@@ -389,7 +478,7 @@ inline MixerChannel* memberChannel(const QJsonObject& args, VcaGroup* group, Con
 }
 
 //! The result schema of every command that replies with groupState() plus a
-//! few keys of its own: the group's fourteen fields (vca.create's reply shape)
+//! few keys of its own: the group's fields (vca.create's reply shape)
 //! and @a extras. Declared once so a command cannot publish a subset of the
 //! reply it actually sends (040/survey-fixes: eight vca.* commands did).
 inline QJsonObject groupStateSchema(QJsonObject extras = {})
@@ -403,7 +492,11 @@ inline QJsonObject groupStateSchema(QJsonObject extras = {})
 		{QStringLiteral("muted"), control::booleanProperty()},
 		{QStringLiteral("soloed"), control::booleanProperty()},
 		{QStringLiteral("phase_locked"), control::booleanProperty()},
+		{QStringLiteral("parent"), control::stringProperty()},
+		{QStringLiteral("links"), control::objectProperty()},
+		{QStringLiteral("suspended"), control::booleanProperty()},
 		{QStringLiteral("members"), control::arrayProperty()},
+		{QStringLiteral("member_names"), control::arrayProperty()},
 		{QStringLiteral("member_count"), control::integerProperty()},
 		{QStringLiteral("tracks"), control::arrayProperty()},
 		{QStringLiteral("track_count"), control::integerProperty()},

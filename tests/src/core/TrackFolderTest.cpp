@@ -36,17 +36,22 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextStream>
+
+#include <thread>
 
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "DataFile.h"
 #include "AutomatableModel.h"
+#include "AutomationTrack.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "TimePos.h"
 #include "Track.h"
@@ -123,6 +128,105 @@ QString projectWithUnparseableSetId(const QString& version)
 		"    </visibilitysets>\n"
 		"  </song>\n"
 		"</lmms-project>\n").arg(version);
+}
+
+/*! A current project of three plain tracks that carry the schema's integer
+ *  attributes with text that is NOT a number beside text that is: one track with
+ *  none of them, one the file HID (`visible="0"`), and one whose `visible` and
+ *  `mixlink` are unreadable ("bad") while its `autolanes` is a real 1 - the shape
+ *  a corrupted or hand-edited project carries. */
+QString projectWithUnreadableTrackAttributes(const QString& version)
+{
+	return QString(
+		"<?xml version=\"1.0\"?>\n"
+		"<lmms-project version=\"%1\" type=\"song\" creator=\"LMMS\">\n"
+		"  <head/>\n"
+		"  <song>\n"
+		"    <trackcontainer type=\"song\">\n"
+		"      <track type=\"0\" name=\"Defaulted\" muted=\"0\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Hidden\" muted=\"0\" visible=\"0\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Unreadable\" muted=\"0\" visible=\"bad\""
+		" autolanes=\"1\" mixlink=\"bad\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"    </trackcontainer>\n"
+		"  </song>\n"
+		"</lmms-project>\n").arg(version);
+}
+
+/*! A current project whose folder carries id 0 - the FIRST id ProjectIds hands
+ *  out (ProjectIds::reset() sets the counter to 0, allocate() returns it) - and
+ *  whose second track names that folder with \a folderValue as TEXT. Both ids
+ *  are written and distinct, so the load's id pass has nothing to repair and
+ *  the ids the assertions use are the ones the FILE holds. This is the fixture
+ *  cluster new-p14-346 named; its fix landed on this branch as part of
+ *  new-p14-347's trackRestoreInt(), and the slot below pins the folder half. */
+QString projectWithFolderZero(const QString& version, const QString& folderValue)
+{
+	return QString(
+		"<?xml version=\"1.0\"?>\n"
+		"<lmms-project version=\"%1\" type=\"song\" creator=\"LMMS\">\n"
+		"  <head/>\n"
+		"  <song>\n"
+		"    <trackcontainer type=\"song\">\n"
+		"      <track type=\"7\" name=\"Holder\" id=\"0\" muted=\"0\">\n"
+		"        <trackfolder mode=\"group\"/>\n"
+		"      </track>\n"
+		"      <track type=\"0\" name=\"Typo\" id=\"1\" muted=\"0\" folder=\"%2\">\n"
+		"        <instrumenttrack/>\n"
+		"      </track>\n"
+		"    </trackcontainer>\n"
+		"  </song>\n"
+		"</lmms-project>\n").arg(version, folderValue);
+}
+
+//! The <track> element of the folder-zero project's child, for the single-element
+//! path into Track::loadTrack (a checkpoint restore re-loads ONE element and no
+//! post-load walk runs then).
+QDomElement folderZeroChildElement(QDomDocument& doc, const QString& folderValue)
+{
+	QDomElement element = doc.createElement(QStringLiteral("track"));
+	element.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Instrument));
+	element.setAttribute(QStringLiteral("name"), QStringLiteral("Typo"));
+	element.setAttribute(QStringLiteral("id"), 1);
+	element.setAttribute(QStringLiteral("folder"), folderValue);
+	element.appendChild(doc.createElement(QStringLiteral("instrumenttrack")));
+	return element;
+}
+
+} // namespace
+
+namespace
+{
+
+//! The visibility-lock probe's shared state (cluster new-p9-490). Written by the
+//! probe thread, read after its join, so the join is the synchronisation.
+TrackContainer* s_visibilityProbeContainer = nullptr;
+bool s_visibilityProbeRan = false;
+bool s_visibilityProbeReaderAdmitted = false;
+
+//! Runs INSIDE the visibility mutator's lock (the LMMS_TESTING seam): a second
+//! thread tries to take the tracks lock for reading. Admitted means the mutator
+//! holds only a read lock, so another visibility update could run at once.
+void visibilityLockProbe()
+{
+	s_visibilityProbeRan = true;
+	std::thread probe([]() {
+		QReadWriteLock& mutex = s_visibilityProbeContainer->tracksMutexForTest();
+		const bool admitted = mutex.tryLockForRead();
+		if (admitted) { mutex.unlock(); }
+		s_visibilityProbeReaderAdmitted = admitted;
+	});
+	probe.join();
+}
+
+bool visibilityProbeSawWriteLock()
+{
+	return s_visibilityProbeRan && !s_visibilityProbeReaderAdmitted;
 }
 
 } // namespace
@@ -294,6 +398,43 @@ private slots:
 		QVERIFY(!folder->isRouting());
 		QVERIFY(folder->mixerChannel() < 0);
 		QVERIFY(other->childCount() == 0);
+		removeAll(name);
+	}
+
+	//! (d2) RESET ON ABSENCE for the track's own LOOKS (cluster new-p9-488):
+	//! `color` and `trackheight` are attribute-valued rules of the same schema,
+	//! so an element that names neither - the checkpoint of a track saved before
+	//! it was coloured or resized - must take BOTH back off an object that
+	//! carries them. Otherwise one control.undo could never undo the first
+	//! colour or the first resize: the restore would keep the value it found.
+	//! The same element WITH both attributes still applies them, which is what
+	//! separates a reset from an unconditional clear.
+	void colourAndHeightResetOnAbsence()
+	{
+		const QString name = QStringLiteral("d2-looks");
+		Track* track = addTrack(Track::Type::Instrument, name);
+		QVERIFY(track != nullptr);
+		track->setColor(QColor(QStringLiteral("#3366cc")));
+		track->setHeight(96);
+		QCOMPARE(track->getHeight(), 96);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("track"));
+		element.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Instrument));
+		element.setAttribute(QStringLiteral("name"), name);
+		element.appendChild(doc.createElement(QStringLiteral("instrumenttrack")));
+		track->loadSettings(element);
+		QVERIFY2(!track->color().has_value(), "a track element with no color attribute is "
+			"uncoloured, whatever the object held before the call");
+		QCOMPARE(track->getHeight(), DEFAULT_TRACK_HEIGHT);
+
+		// The control: an element that names both still applies both.
+		element.setAttribute(QStringLiteral("color"), QStringLiteral("#cc4477"));
+		element.setAttribute(QStringLiteral("trackheight"), 72);
+		track->loadSettings(element);
+		QVERIFY(track->color().has_value());
+		QCOMPARE(track->color()->name(), QStringLiteral("#cc4477"));
+		QCOMPARE(track->getHeight(), 72);
 		removeAll(name);
 	}
 
@@ -514,6 +655,45 @@ private slots:
 		removeAll(name);
 	}
 
+	//! The same refusal for the link Track::loadSettings finishes ITSELF when the
+	//! named folder already exists (a checkpoint restore re-loads one track and no
+	//! post-load pass runs): a track element naming its own folder, or a folder
+	//! that is already its own descendant, must not build a parent cycle, or every
+	//! walk that follows parent pointers (insideFolder) never returns.
+	void aFolderCycleIsNotBuiltByLoadingOneTrack()
+	{
+		const QString name = QStringLiteral("e-cycle-load");
+		TrackFolder* outer = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		TrackFolder* inner = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		inner->setParentFolder(outer);
+
+		QDomDocument doc;
+		const auto elementNaming = [&doc, &name](const TrackFolder* parent)
+		{
+			QDomElement element = doc.createElement(QStringLiteral("track"));
+			element.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Folder));
+			element.setAttribute(QStringLiteral("name"), name);
+			element.setAttribute(QStringLiteral("folder"), parent->id());
+			element.appendChild(doc.createElement(QStringLiteral("trackfolder")));
+			return element;
+		};
+
+		// the outer folder re-read as a child of its own child
+		outer->loadSettings(elementNaming(inner));
+		// and a folder re-read as its own parent
+		inner->loadSettings(elementNaming(inner));
+
+		for (const Track* start : {static_cast<const Track*>(outer), static_cast<const Track*>(inner)})
+		{
+			int depth = 0;
+			for (const Track* walker = start; walker != nullptr; walker = walker->parentFolder())
+			{
+				QVERIFY2(++depth <= 2, "the parent chain does not terminate: loading a track built a folder cycle");
+			}
+		}
+		removeAll(name);
+	}
+
 	//! A malformed `prevch` pair must not become a channel-zero binding: the ids
 	//! are read with an unchecked toInt(), so "bad:4" and "1:bad" each yield 0 -
 	//! and 0 is the MASTER channel, a value the model treats as real. A child
@@ -570,6 +750,60 @@ private slots:
 
 		QVERIFY2(masterSurvivedRelease, "leaving routing with a saved master index deleted mixer channel 0");
 		QVERIFY2(masterSurvivedDelete, "deleting a folder with a saved master index deleted mixer channel 0");
+	}
+
+	//! `mixch` is an INDEX READ FROM A FILE, and channel 0 is the MASTER: a strip
+	//! no folder ever created, because Mixer::createChannel() numbers from 1. An
+	//! unchecked toInt() answers 0 for every value that does not convert, so a
+	//! malformed `mixch` made the folder OWN the master - it saved that index back,
+	//! and turning routing on reused channel 0 instead of giving the folder a
+	//! summing strip of its own. The channel has to read back as "none" instead,
+	//! the state a folder whose channel was released is in.
+	void aMalformedFolderChannelIsNotAdoptedAsTheMaster_data()
+	{
+		QTest::addColumn<QString>("mixchValue");
+		QTest::newRow("not a number") << QStringLiteral("bad");
+		QTest::newRow("empty") << QString();
+		QTest::newRow("the master index") << QStringLiteral("0");
+		QTest::newRow("negative") << QStringLiteral("-4");
+		QTest::newRow("overflows int") << QStringLiteral("9999999999999");
+	}
+
+	void aMalformedFolderChannelIsNotAdoptedAsTheMaster()
+	{
+		QFETCH(QString, mixchValue);
+		Mixer* mixer = Engine::mixer();
+		mixer->clear();
+		const QString name = QStringLiteral("n-malformed-mixch");
+		removeAll(name);
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		const int folderId = folder->id();
+		const int childId = child->id();
+		const QString path = m_dir.filePath(QStringLiteral("malformed-mixch.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(path, false));
+		// Hand-edit the folder's own element: the shape a corrupted or merged
+		// project carries, read back through the REAL loader.
+		const QString saved = readFile(path);
+		const QRegularExpression folderElement(QStringLiteral("<trackfolder\\b[^>]*>"));
+		QVERIFY(folderElement.match(saved).hasMatch());
+		writeFile(path, QString(saved).replace(folderElement,
+			QStringLiteral("<trackfolder mode=\"group\" mixch=\"%1\"/>").arg(mixchValue)));
+		loadProject(path);
+
+		Song* song = Engine::getSong();
+		TrackFolder* reloaded = dynamic_cast<TrackFolder*>(song->findTrackById(folderId));
+		QVERIFY(reloaded != nullptr);
+		QVERIFY2(reloaded->mixerChannel() < 0,
+			"a malformed mixch was adopted as a channel index; 0 is the master, not a folder channel");
+		QString error;
+		QVERIFY2(reloaded->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int channel = reloaded->mixerChannel();
+		QVERIFY2(channel >= 1, "routing a folder whose mixch was malformed summed into the master");
+		QCOMPARE(static_cast<int>(mixer->numChannels()), channel + 1);
+		QCOMPARE(song->findTrackById(childId)->mixerChannelModel()->value(), channel);
+		removeAll(name);
 	}
 
 	//! A child that LEAVES a routing folder keeps its binding, so it can be routed
@@ -860,6 +1094,95 @@ private slots:
 		mixer->deleteChannel(other);
 	}
 
+	//! Asking for the mixer channel a track ALREADY plays into changes nothing, so it must cost
+	//! nothing: the handler took its journal checkpoint before it compared the value, so the
+	//! no-op left a step that restored the value it already had. One control.undo (or Ctrl+Z)
+	//! then unwound that step, and the route the caller meant to take back stayed in place. The
+	//! positive control is in the same slot: the real change before it still costs exactly the
+	//! one step the undo at the end takes back.
+	void aNoOpMixerChannelSetCostsNoUndoStep()
+	{
+		const QString name = QStringLiteral("n-noop-channel");
+		Track* track = addTrack(Track::Type::Instrument, name);
+		QVERIFY(track != nullptr);
+		IntModel* model = track->mixerChannelModel();
+		QVERIFY(model != nullptr);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		Mixer* mixer = Engine::mixer();
+		const int other = mixer->createChannel();
+		QVERIFY(other > 0);
+		const QString otherId = control::channelIdOf(mixer->mixerChannel(other));
+		const int home = model->value();
+		QVERIFY2(home != other, "the fixture track already plays into the channel this test names");
+
+		const QJsonObject route{{QStringLiteral("track"), control::trackIdOf(track)},
+			{QStringLiteral("channel"), otherId}};
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_mixer_channel"), route).ok,
+			"routing the fixture track to another channel was refused");
+		QCOMPARE(model->value(), other);
+
+		const int depth = journal->undoDepth();
+		const int records = ControlRegistry::instance()->transactionCount();
+		const ControlResult noop = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_mixer_channel"), route);
+		QVERIFY2(noop.ok, qPrintable(noop.errorMessage));
+		QCOMPARE(noop.result.value(QStringLiteral("channel")).toString(), otherId);
+		QCOMPARE(noop.result.value(QStringLiteral("previous")).toString(), otherId);
+		QVERIFY2(journal->undoDepth() == depth, "a no-op mixer-channel set cost an undo step");
+		// A reversible record with no step behind it is one the next undo refuses, so a call that
+		// changed nothing must record nothing at all.
+		QCOMPARE(ControlRegistry::instance()->transactionCount(), records);
+
+		const ControlResult undone = ControlRegistry::instance()->invoke(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(QStringLiteral("control.undo failed after a no-op mixer-channel set: ")
+			+ undone.errorMessage));
+		QCOMPARE(model->value(), home);
+
+		removeAll(name);
+		mixer->deleteChannel(other);
+	}
+
+	//! The other path into the same decision: a routed child naming the folder's OWN channel is
+	//! a no-op the command allows on purpose (it is how a child that was routed gets back), so it
+	//! must not leave a step either - the routing switch beneath it must still be one undo away.
+	void aRoutedChildNamedToItsFoldersChannelCostsNoUndoStep()
+	{
+		const QString name = QStringLiteral("n-noop-routed");
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		QVERIFY(folder != nullptr && child != nullptr);
+		child->setParentFolder(folder);
+		// The switch is made the way a client makes it (one recorded step), not through setMode
+		// directly: the undo below has to have a real step to take back.
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_routing"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)},
+				{QStringLiteral("routing"), true}}).ok,
+			"track.set_routing failed to put the folder into routing mode");
+		QVERIFY(folder->isRouting());
+		const int channel = static_cast<int>(folder->mixerChannel());
+		QVERIFY(channel > 0);
+		QCOMPARE(child->mixerChannelModel()->value(), channel);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+
+		const int depth = journal->undoDepth();
+		const ControlResult noop = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_mixer_channel"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)},
+				{QStringLiteral("channel"), control::channelIdOf(Engine::mixer()->mixerChannel(channel))}});
+		QVERIFY2(noop.ok, qPrintable(noop.errorMessage));
+		QCOMPARE(child->mixerChannelModel()->value(), channel);
+		QVERIFY2(journal->undoDepth() == depth, "naming the folder's own channel cost an undo step");
+
+		const ControlResult undone = ControlRegistry::instance()->invoke(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(QStringLiteral("control.undo failed after a routed child named its "
+			"folder's channel: ") + undone.errorMessage));
+		QVERIFY(!folder->isRouting());
+
+		removeAll(name);
+	}
+
 	//! A routing folder's mixer channel is NAMED after it, and the name is shown on
 	//! the channel's caption, tooltip and LCD - and saved with the project. It was
 	//! copied once, when routing was enabled, so renaming the folder afterwards left
@@ -1100,6 +1423,85 @@ private slots:
 		}
 	}
 
+	//! The grouped sibling of undoingAFolderDeleteDoesNotAdoptTheStripThatSlidIntoItsIndex:
+	//! a routing folder deleted TOGETHER WITH its child automation lane is restored by
+	//! restoreGroup(), not by journalTrackRemoval()'s undo, and that path carried no routing
+	//! repair - it restored the folder's saved `mixch` verbatim, so the folder adopted the
+	//! strip that had slid into its index. The lane matters only because it is what takes the
+	//! delete down the grouped path.
+	void undoingAGroupedFolderDeleteDoesNotAdoptTheStripThatSlidIntoItsIndex()
+	{
+		const QString name = QStringLiteral("k-undo-grouped-folder");
+		Mixer* mixer = Engine::mixer();
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		QString error;
+		QVERIFY2(folder->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int folderChannel = folder->mixerChannel();
+		QVERIFY(folderChannel > 0);
+		const int other = mixer->createChannel();
+		mixer->mixerChannel(other)->m_name = QStringLiteral("k-grouped-other-strip");
+		QCOMPARE(other, folderChannel + 1);
+
+		// A child automation lane following the folder: this is what makes
+		// track.remove take journalTrackRemovalWithLanes() instead.
+		Track* laneTrack = addTrack(Track::Type::Automation, name);
+		auto* lane = static_cast<AutomationTrack*>(laneTrack);
+		QVERIFY(lane != nullptr);
+		lane->setFollowsTrack(folder->id());
+		const int laneId = lane->id();
+		const int folderId = folder->id();
+		QVERIFY(folder->automationLaneChildren().size() == std::size_t{1});
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		const ControlResult removed = registry->invoke(QStringLiteral("track.remove"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(folder)}});
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QCOMPARE(removed.result.value(QStringLiteral("lanes_removed")).toInt(), 1);
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+
+		TrackFolder* restored = nullptr;
+		for (Track* t : Engine::getSong()->tracks())
+		{
+			if (t->type() == Track::Type::Folder && t->name() == name) { restored = static_cast<TrackFolder*>(t); }
+		}
+		QVERIFY(restored != nullptr);
+		QVERIFY(restored->isRouting());
+		QVERIFY2(restored->mixerChannel() != folderChannel, qPrintable(QStringLiteral(
+			"the grouped restore adopted the strip that slid into the folder's old index "
+			"(restored channel %1, former folder channel %2)")
+			.arg(restored->mixerChannel()).arg(folderChannel)));
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+		QVERIFY(restored->mixerChannel() >= 0
+			&& restored->mixerChannel() < static_cast<int>(mixer->numChannels()));
+		QCOMPARE(mixer->mixerChannel(restored->mixerChannel())->m_name, name);
+
+		// The group came back whole: the lane is there and still follows the folder.
+		QCOMPARE(restored->id(), folderId);
+		Track* restoredLane = Engine::getSong()->findTrackById(laneId);
+		QVERIFY(restoredLane != nullptr);
+		QCOMPARE(static_cast<AutomationTrack*>(restoredLane)->followsTrack(), restored->id());
+
+		// Redo takes the group back out (the folder's fresh channel with it), and a
+		// second undo restores it again with another fresh channel, not the stale index.
+		QVERIFY(registry->invoke(QStringLiteral("control.redo")).ok);
+		QVERIFY(Engine::getSong()->findTrackById(folderId) == nullptr);
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+		Track* restoredAgain = Engine::getSong()->findTrackById(folderId);
+		QVERIFY(restoredAgain != nullptr);
+		QVERIFY(static_cast<TrackFolder*>(restoredAgain)->mixerChannel() != folderChannel);
+		QCOMPARE(mixer->mixerChannel(folderChannel)->m_name, QStringLiteral("k-grouped-other-strip"));
+
+		removeAll(name);
+		for (int i = static_cast<int>(mixer->numChannels()) - 1; i > 0; --i)
+		{
+			if (mixer->mixerChannel(i)->m_name == QStringLiteral("k-grouped-other-strip")) { mixer->deleteChannel(i); }
+		}
+	}
+
 	//! A COPY of a routing folder must not claim the ORIGINAL's mixer channel.
 	//! The duplicate-track action is Track::clone() (what TrackOperationsWidget's
 	//! Clone Track runs): it saves the source's element into a <clonedtrack>
@@ -1247,6 +1649,40 @@ private slots:
 		removeAll(name);
 	}
 
+	//! cluster new-p8-72-port: omitting `folder` must not move a track to the root.
+	//! An explicit empty "" is the documented "take it out" (TrackFolderMenu's
+	//! "No folder" and control-track-folder.py's move_the_model_away both send it);
+	//! an ABSENT key is a caller that forgot the destination, and must be refused
+	//! typed with nothing changed - no reparent, no undo step, no dirty project -
+	//! exactly as the sibling track.folder_move / track.folder_spans require it.
+	void omittingFolderDoesNotSilentlyMoveATrackToTheRoot()
+	{
+		const QString name = QStringLiteral("p8-omitted-folder");
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		Song* song = Engine::getSong();
+		song->noteProjectSaved(song->projectFileName());
+		const QJsonObject before = lastInverse();
+
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)}});
+		QVERIFY2(!refused.ok, "omitting 'folder' silently moved the track to the root");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(child->parentFolder() == folder, "the refused call still reparented the track");
+		QVERIFY2(lastInverse() == before, "the refused call cost an undo step");
+		QVERIFY2(!song->isModified(), "the refused call dirtied the project");
+
+		// An explicit empty string is still the documented way out to the root.
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)},
+				{QStringLiteral("folder"), QString()}}).ok,
+			qPrintable(QStringLiteral("an explicit empty folder must still unparent")));
+		QVERIFY(child->parentFolder() == nullptr);
+		removeAll(name);
+	}
+
 	//! (k) A move that changes a track's folder changes the project: the membership is
 	//! saved in the file, so the project is marked modified and closing it prompts to
 	//! save. A move onto the folder the track is already in changes nothing and must
@@ -1344,6 +1780,64 @@ private slots:
 			QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
 			QVERIFY(song->findVisibilitySet(setName) == nullptr);
 		}
+	}
+
+	//! A set can outlive one of its tracks, but the reports must not: listing a
+	//! set whose member was deleted must not advertise a track that no longer
+	//! exists (cluster new-p17-37). The stored definition is kept intact, so
+	//! undoing the track's deletion revives the membership exactly.
+	void deadTrackIdsAreNotReportedAsSetMembers()
+	{
+		const QString trackName = QStringLiteral("p17-dead-members");
+		Track* deleted = addTrack(Track::Type::Instrument, trackName);
+		Track* remaining = addTrack(Track::Type::Instrument, trackName);
+		const int deletedId = deleted->id();
+		const QString deletedTrackId = control::trackIdOf(deleted);
+		const QString remainingTrackId = control::trackIdOf(remaining);
+		const QString setName = QStringLiteral("DeadMembers");
+		Song* song = Engine::getSong();
+
+		const ControlResult saved = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{deletedTrackId, remainingTrackId}}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		// Both members live: the report counts both.
+		const QJsonObject before = listedSet(setName);
+		QVERIFY(!before.isEmpty());
+		QCOMPARE(before.value(QStringLiteral("track_count")).toInt(), 2);
+		QVERIFY(before.value(QStringLiteral("tracks")).toArray().contains(deletedTrackId));
+
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.remove"),
+			QJsonObject{{QStringLiteral("track"), deletedTrackId}}).ok,
+			qPrintable(QStringLiteral("track.remove failed")));
+		QVERIFY(song->findTrackById(deletedId) == nullptr);
+
+		// After the deletion the list must report only the track that exists, while
+		// the stored definition keeps the dead id (undoing the deletion restores it).
+		const QJsonObject after = listedSet(setName);
+		QVERIFY(!after.isEmpty());
+		QCOMPARE(after.value(QStringLiteral("track_count")).toInt(), 1);
+		QCOMPARE(after.value(QStringLiteral("tracks")).toArray().size(), 1);
+		QVERIFY2(after.value(QStringLiteral("tracks")).toArray().contains(remainingTrackId),
+			"the surviving member stays listed");
+		QVERIFY2(!after.value(QStringLiteral("tracks")).toArray().contains(deletedTrackId),
+			"a deleted track id must not be reported as a set member");
+		const TrackContainer::VisibilitySet* stored = song->findVisibilitySet(setName);
+		QVERIFY(stored != nullptr);
+		QCOMPARE(stored->trackIds.size(), std::size_t(2));
+
+		// The remove reply reports the same live-only membership, and its stored
+		// inverse still restores the full definition.
+		const ControlResult removed = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_remove"), QJsonObject{{QStringLiteral("name"), setName}});
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QCOMPARE(removed.result.value(QStringLiteral("track_count")).toInt(), 1);
+		QVERIFY2(!removed.result.value(QStringLiteral("tracks")).toArray().contains(deletedTrackId),
+			"a deleted track id must not be reported as a removed member");
+
+		song->removeVisibilitySet(setName);
+		removeAll(trackName);
 	}
 
 	//! The inverse control.transactions REPORTS is a promise a client may replay,
@@ -1514,6 +2008,46 @@ private slots:
 		removeAll(name);
 	}
 
+	//! Redo runs TrackContainer::applyVisibilitySet(), which emits the signal
+	//! itself, so a redo refreshes the rows exactly once like the initial apply
+	//! and the undo (which emits by hand because it writes the flags itself).
+	void applyRedoEmitsVisibilityChanged()
+	{
+		const QString name = QStringLiteral("m-apply-redo-signal");
+		Track* member = addTrack(Track::Type::Instrument, name);
+		Track* other = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		QSignalSpy visibilitySpy(song, &TrackContainer::visibilityChanged);
+		const QString setName = QStringLiteral("ApplyRedoSignal");
+		const QString priorActive = song->activeVisibilitySet();
+		QVERIFY2(invokeCommand(QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(member)}}}),
+			qPrintable(QStringLiteral("track.visibility_set_save failed")));
+		QVERIFY2(invokeCommand(QStringLiteral("track.visibility_set_apply"),
+			QJsonObject{{QStringLiteral("name"), setName}}),
+			qPrintable(QStringLiteral("track.visibility_set_apply failed")));
+		QVERIFY2(member->isVisible() && !other->isVisible(),
+			"the apply shows the set's member and hides the track outside it");
+		QVERIFY2(invokeCommand(QStringLiteral("control.undo")),
+			qPrintable(QStringLiteral("undo failed")));
+		QVERIFY2(member->isVisible() && other->isVisible()
+			&& song->activeVisibilitySet() == priorActive,
+			"the undo restores every captured flag and the previous active name");
+
+		visibilitySpy.clear();
+		QVERIFY2(invokeCommand(QStringLiteral("control.redo")),
+			qPrintable(QStringLiteral("redo failed")));
+		// exactly one signal on the redo: the view re-lays out once, not twice and
+		// not never - this is the assertion the reported missing emit would trip
+		QCOMPARE(visibilitySpy.count(), 1);
+		QVERIFY2(member->isVisible() && !other->isVisible()
+			&& song->activeVisibilitySet() == setName,
+			"the redo leaves the applied visibility in force");
+		song->removeVisibilitySet(setName);
+		removeAll(name);
+	}
+
 	//! Redo runs TrackContainer::showAllTracks(), whose signal must refresh the
 	//! view just as the initial call and undo do.
 	void showAllRedoEmitsVisibilityChanged()
@@ -1552,7 +2086,190 @@ private slots:
 		removeAll(name);
 	}
 
+	//! (o) applyVisibilitySet writes EVERY track's flag, so it must hold the
+	//! WRITE lock: under a read lock a second visibility update could run at
+	//! once and interleave its flags between this one's (cluster new-p9-490).
+	//! The probe runs inside the lock on a second thread - no sleeps, no timing.
+	void visibilityApplyHoldsTheWriteLock()
+	{
+		const QString name = QStringLiteral("o-lock-apply");
+		Track* first = addTrack(Track::Type::Instrument, name);
+		Track* second = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		QVERIFY(song->saveVisibilitySet(QStringLiteral("LockFocus"), {first->id()}));
+		QVERIFY(!song->applyVisibilitySet(QStringLiteral("NoSuchSet"), nullptr, nullptr));
+		int shown = 0;
+		int hidden = 0;
+		armVisibilityProbe();
+		const bool applied = song->applyVisibilitySet(QStringLiteral("LockFocus"), &shown, &hidden);
+		disarmVisibilityProbe();
+		QVERIFY(applied);
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"applyVisibilitySet wrote the visible flags under a read lock");
+		QCOMPARE(shown, 1);
+		QCOMPARE(hidden, static_cast<int>(song->tracks().size()) - 1);
+		QVERIFY(first->isVisible());
+		QVERIFY(!second->isVisible());
+		song->removeVisibilitySet(QStringLiteral("LockFocus"));
+		removeAll(name);
+	}
+
+	//! (o2) The same for showAllTracks: every flag to visible, under the write lock.
+	void visibilityShowAllHoldsTheWriteLock()
+	{
+		const QString name = QStringLiteral("o-lock-showall");
+		Track* first = addTrack(Track::Type::Instrument, name);
+		Track* second = addTrack(Track::Type::Instrument, name);
+		first->setVisible(false);
+		second->setVisible(false);
+		Song* song = Engine::getSong();
+		int shown = 0;
+		armVisibilityProbe();
+		song->showAllTracks(&shown);
+		disarmVisibilityProbe();
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"showAllTracks wrote the visible flags under a read lock");
+		QCOMPARE(shown, static_cast<int>(song->tracks().size()));
+		QVERIFY(first->isVisible());
+		QVERIFY(second->isVisible());
+		removeAll(name);
+	}
+
+	//! (o3) The sibling writers of the same flags - the undo restore of an
+	//! apply and the single-track track.set_visible - hold the write lock too,
+	//! so no visibility path can interleave with another.
+	void visibilitySiblingsHoldTheWriteLock()
+	{
+		const QString name = QStringLiteral("o-lock-siblings");
+		Track* first = addTrack(Track::Type::Instrument, name);
+		Track* second = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		const QString setName = QStringLiteral("LockUndo");
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(first)}}}).ok,
+			qPrintable(QStringLiteral("track.visibility_set_save failed")));
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.visibility_set_apply"),
+			QJsonObject{{QStringLiteral("name"), setName}}).ok,
+			qPrintable(QStringLiteral("track.visibility_set_apply failed")));
+		QVERIFY(!second->isVisible());
+		armVisibilityProbe();
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("control.undo")).ok,
+			qPrintable(QStringLiteral("control.undo failed")));
+		disarmVisibilityProbe();
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"the undo restore wrote the visible flags without the write lock");
+		QVERIFY(first->isVisible());
+		QVERIFY(second->isVisible());
+		armVisibilityProbe();
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.set_visible"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(first)},
+				{QStringLiteral("visible"), false}}).ok,
+			qPrintable(QStringLiteral("track.set_visible failed")));
+		disarmVisibilityProbe();
+		QVERIFY2(visibilityProbeSawWriteLock(),
+			"track.set_visible wrote the visible flag without the write lock");
+		QVERIFY(!first->isVisible());
+		song->removeVisibilitySet(setName);
+		removeAll(name);
+	}
+
+	//! (n) Text that is NOT a number takes the DECLARED DEFAULT of the schema
+	//! table, never the 0 a silent toInt() answers: 0 is a value this vocabulary
+	//! already MEANS (the file HID the track), so reading `visible="bad"` as 0 hid
+	//! a track the file never hid (cluster new-p14-347). The siblings of that read
+	//! in the same schema block are read the same way - a `mixlink` that is not an
+	//! id must not become channel 0, the master - while a numeric one still parses.
+	void unreadableAttributeTextTakesTheDeclaredDefault()
+	{
+		const QString path = m_dir.filePath(QStringLiteral("unreadable-text.mmp"));
+		writeFile(path, projectWithUnreadableTrackAttributes(projectVersion()));
+		loadProject(path);
+
+		Track* defaulted = trackNamed(QStringLiteral("Defaulted"));
+		Track* hidden = trackNamed(QStringLiteral("Hidden"));
+		Track* unreadable = trackNamed(QStringLiteral("Unreadable"));
+		QVERIFY2(defaulted != nullptr, "the fixture's default track did not load");
+		QVERIFY2(hidden != nullptr, "the fixture's hidden track did not load");
+		QVERIFY2(unreadable != nullptr, "the fixture's unreadable track did not load");
+		QVERIFY2(defaulted->isVisible(), "a track element with no visible attribute is visible");
+		QVERIFY2(!hidden->isVisible(), "visible=\"0\" is a track the file hid, and it stays hid");
+		QVERIFY2(unreadable->isVisible(),
+			"visible=\"bad\" is not the value 0: it takes the declared default (visible)");
+		QVERIFY2(unreadable->automationLanesCollapsed(), "a numeric autolanes still folds the lanes");
+		QVERIFY2(unreadable->linkedChannelId() < 0,
+			"mixlink=\"bad\" is not channel id 0: it takes the declared default (no link)");
+
+		// The re-save states the state the LOAD produced: exactly one hidden track,
+		// and no link adopted from text that named no channel.
+		const QString saved = m_dir.filePath(QStringLiteral("unreadable-text-resaved.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(saved, false));
+		const QString text = readFile(saved);
+		QVERIFY(!text.isEmpty());
+		QCOMPARE(static_cast<int>(text.count(QStringLiteral("visible=\"0\""))), 1);
+		QVERIFY2(!text.contains(QStringLiteral("mixlink")), qPrintable(text));
+	}
+
+	//! (n2) The folder half of the same checked read (cluster new-p14-346):
+	//! `folder="bad"` must name NO folder, never the folder that happens to
+	//! carry id 0. ProjectIds hands 0 out first, so a folder really can carry
+	//! it, and the post-load pass and loadableParentFolder() both treat 0 as
+	//! live. The numeric "0" still attaches (the positive control), and the
+	//! single-element reload - the checkpoint/undo path, which has no
+	//! post-load walk - takes the child back out on the unreadable value.
+	//! The mixlink half is pinned by unreadableAttributeTextTakesTheDeclaredDefault
+	//! above; this slot pins the folder half the finding names.
+	void anUnparseableFolderAttributeNamesNoFolder()
+	{
+		const QString path = m_dir.filePath(QStringLiteral("folder-not-a-number.mmp"));
+		writeFile(path, projectWithFolderZero(projectVersion(), QStringLiteral("bad")));
+		loadProject(path);
+
+		TrackFolder* holder = nullptr;
+		Track* typo = nullptr;
+		for (Track* track : Engine::getSong()->tracks())
+		{
+			if (track->name() == QLatin1String("Holder")) { holder = static_cast<TrackFolder*>(track); }
+			if (track->name() == QLatin1String("Typo")) { typo = track; }
+		}
+		QVERIFY(holder != nullptr);
+		QVERIFY(typo != nullptr);
+		QCOMPARE(holder->id(), 0);  // the id the unparseable attribute turns into
+		QVERIFY2(typo->parentFolder() == nullptr,
+			"folder=\"bad\" attached the track to the folder that happens to carry id 0");
+		QCOMPARE(holder->childCount(), 0);
+
+		// The positive control: the SAME id written as a number still attaches,
+		// so what is rejected is unparseable text, never the id 0 itself.
+		QDomDocument doc;
+		typo->loadSettings(folderZeroChildElement(doc, QStringLiteral("0")));
+		QVERIFY2(typo->parentFolder() == holder, "folder=\"0\" no longer names the folder at id 0");
+
+		// ...and re-loading that one element with the unparseable value (the
+		// checkpoint-restore path, which has no post-load walk) takes the track
+		// back OUT of the folder instead of leaving it where it was.
+		typo->loadSettings(folderZeroChildElement(doc, QStringLiteral("bad")));
+		QVERIFY2(typo->parentFolder() == nullptr,
+			"a re-loaded element with folder=\"bad\" put the track back into folder 0");
+	}
+
 private:
+	//! Installs the visibility-lock probe on the song container with fresh state.
+	void armVisibilityProbe()
+	{
+		s_visibilityProbeContainer = Engine::getSong();
+		s_visibilityProbeRan = false;
+		s_visibilityProbeReaderAdmitted = false;
+		TrackContainer::setVisibilityLockProbeForTest(&visibilityLockProbe);
+	}
+
+	//! Removes the probe and drops the container pointer it captured.
+	void disarmVisibilityProbe()
+	{
+		TrackContainer::setVisibilityLockProbeForTest(nullptr);
+		s_visibilityProbeContainer = nullptr;
+	}
+
 	//! The state the visibility-set commands change: the active name, every set
 	//! with its members, and every track's visible flag. One string so a replay can
 	//! be asserted against the state the command found.
@@ -1574,12 +2291,35 @@ private:
 		return state;
 	}
 
+	//! Whether the registry accepted \a op with \a args, and nothing else: the
+	//! verdict a command check reads.
+	bool invokeCommand(const QString& op, const QJsonObject& args = QJsonObject())
+	{
+		return ControlRegistry::instance()->invoke(op, args).ok;
+	}
+
 	//! The inverse the newest A16 record reports - the op and args a client reads.
 	QJsonObject lastInverse()
 	{
 		const QJsonArray all = ControlRegistry::instance()->invoke(QStringLiteral("control.transactions"))
 			.result.value(QStringLiteral("transactions")).toArray();
 		return all.isEmpty() ? QJsonObject() : all.last().toObject().value(QStringLiteral("inverse")).toObject();
+	}
+
+	//! The list entry for the set named \a setName, or an empty object when absent.
+	QJsonObject listedSet(const QString& setName)
+	{
+		const QJsonArray sets = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_list"), QJsonObject{})
+			.result.value(QStringLiteral("sets")).toArray();
+		for (const QJsonValue& value : sets)
+		{
+			if (value.toObject().value(QStringLiteral("name")).toString() == setName)
+			{
+				return value.toObject();
+			}
+		}
+		return {};
 	}
 
 	//! Replays a reported inverse through the registry, exactly as a client would.
@@ -1612,6 +2352,16 @@ private:
 			if (track->name() == name) { doomed.push_back(track); }
 		}
 		for (Track* track : doomed) { control::removeTrack(track); }
+	}
+
+	//! The track the song container holds under \a name, or nullptr.
+	Track* trackNamed(const QString& name)
+	{
+		for (Track* track : Engine::getSong()->tracks())
+		{
+			if (track->name() == name) { return track; }
+		}
+		return nullptr;
 	}
 
 	//! A no-op track.set_routing answers with a transaction deliberately (the comment at

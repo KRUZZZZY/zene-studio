@@ -265,20 +265,26 @@ fn restore(st: &mut State, a: &Value) -> Result<Value, (&'static str, String)> {
     let id = a["id"].as_str().unwrap_or("");
     let src = rev_paths(&f).into_iter().find(|r| r.0 == id).map(|r| r.1).ok_or(err("not_found", format!("no revision '{id}' of {}", f.display())))?;
     let bytes = std::fs::read(&src).map_err(|e| err("io", e.to_string()))?;
-    // As the engine: `reload` is only for the project that is open, refused before anything is written.
-    let reload = a["reload"] == true;
-    let open = st.project.file.clone();
-    if reload && open.as_deref() != Some(f.as_path()) {
-        return Err(err("invalid_args", format!("revisions.restore: 'reload' is for the project that is open ({}), not {}; nothing was written", open.map(|p| p.display().to_string()).unwrap_or_default(), f.display())));
-    }
     rotate(&f);
     std::fs::write(&f, &bytes).map_err(|e| err("io", e.to_string()))?;
-    let mut r = json!({"restored": true, "id": id, "file": f.display().to_string(), "bytes": bytes.len(), "session_reloaded": false});
-    if reload {
-        r["opened"] = super::files::handle(st, "project.open", &json!({"path": f}))?;
-        r["session_reloaded"] = json!(true);
+    let mut r = json!({"restored": true, "id": id, "file": f.display().to_string(), "bytes": bytes.len(), "reloaded": false});
+    // As the engine: `reload` reopens the project that is open; any other file is restored, and the reply says why no session was.
+    if a["reload"] == true && st.project.file.as_deref() == Some(f.as_path()) {
+        super::files::reopen_restored(st, &f)?;
+        r["reloaded"] = json!(true);
+        r["checkpoint"] = json!({"taken": true, "undoable": true, "note": ""});
+    } else if a["reload"] == true {
+        r["reload_note"] = json!("the file restored is not the project open in this session, so there was no session to reload");
     }
     Ok(r)
+}
+
+/// The file half of undoing or redoing a `revisions.restore`: either way the other file is revision 0.
+pub fn swap_with_rev0(file: &Path) {
+    if let Ok(bytes) = std::fs::read(format!("{}.rev0", file.display())) {
+        rotate(file);
+        let _ = std::fs::write(file, bytes);
+    }
 }
 
 fn relink(st: &mut State, a: &Value) -> Reply {

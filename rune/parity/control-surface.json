@@ -1,12 +1,12 @@
 {
  "schema": 1,
- "captured_at": "2026-12-22T02:21:51+00:00",
+ "captured_at": "2026-12-22T03:44:27+00:00",
  "how": "rune/parity/capture_surface.py: zene --engine in a sandbox (own HOME, --config, Dummy audio)",
- "engine_binary": "zene-w17",
- "engine_version": "0.4.0-alpha.8869+a6843ca",
+ "engine_binary": "zene-m89",
+ "engine_version": "0.4.0-alpha.14255+688da60",
  "interface": "none",
  "proto": 1,
- "count": 985,
+ "count": 987,
  "group_count": 81,
  "groups": {
   "app": 14,
@@ -30,7 +30,7 @@
   "device": 7,
   "dsp": 1,
   "events": 3,
-  "export": 8,
+  "export": 9,
   "feedback": 3,
   "freeze": 6,
   "groove": 7,
@@ -57,7 +57,7 @@
   "plugin": 58,
   "port": 3,
   "project": 40,
-  "rack": 21,
+  "rack": 22,
   "range": 13,
   "record": 24,
   "reference": 6,
@@ -1614,6 +1614,12 @@
   },
   {
    "id": "export.set_src_quality",
+   "group": "export",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "export.stage_src_quality",
    "group": "export",
    "mutating": true,
    "requires": []
@@ -3645,6 +3651,12 @@
   },
   {
    "id": "rack.layer_zone_remove",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.layer_zone_set",
    "group": "rack",
    "mutating": true,
    "requires": []

@@ -170,7 +170,7 @@ fn consolidate_range_says_what_the_engine_did_and_the_engines_range_can_be_taken
     consolidate(&mut r, "MIDI only", 0, 0, BAR, keys);
     assert!(r.rt.state.status.contains("nothing to consolidate"), "{}", r.rt.state.status);
     consolidate(&mut r, "across a clip's edge", 0, 0, BAR / 8, vox);
-    assert!(r.rt.state.status.contains("crosses the region's edge"), "the engine's words: {}", r.rt.state.status);
+    assert!(r.rt.state.status.contains("crosses the edge of"), "the engine's words: {}", r.rt.state.status);
     consolidate(&mut r, "two clips", 1, 0, BAR, vox);
     assert!(r.rt.state.status.contains("Consolidated 1 track(s)"), "{}", r.rt.state.status);
     let on: Vec<_> = r.rt.state.project.clips.iter().filter(|c| c.track == vox).map(|c| (c.start, c.len)).collect();

@@ -60,6 +60,12 @@ namespace control
 //!                 captured). An undo attempt must FAIL, typed, never pretend.
 //!   NotMutating   the command changes no project state; there is nothing to
 //!                 reverse. (A command is not "reversible" for doing nothing.)
+//!                 A non-mutating WRAPPER that changes clips only through a nested
+//!                 mutating command (range.consolidate, arrangement.nudge) is NOT
+//!                 here: a successful call changes project state, so its row is
+//!                 true_inverse with the nested step as mechanism, while its
+//!                 registration stays non-mutating (its record is the nested
+//!                 call's).
 enum class ReversibilityClass
 {
 	NotMutating,
@@ -485,6 +491,10 @@ LMMS_EXPORT void addUndoStep(std::function<void()> undo,
 //! undo steps for one command, which is the defect this exists to prevent.
 LMMS_EXPORT void addUndoStep(const QVector<JournallingObject*>& journallingObjects);
 
+//! Rune W6: the step just recorded changes no PROJECT state (a preference): its undo and redo leave the project's
+//! modified flag alone (ProjectJournal::markTopStepSessionOnly).
+LMMS_EXPORT void markLastUndoStepSessionOnly();
+
 /*! One undo step for a STRUCTURAL operation - one that creates or destroys the
  *  object rather than changing it - where the inverse is carried by a captured
  *  DOCUMENT (Zene Studio, task #664, feature row 75).
@@ -510,6 +520,13 @@ LMMS_EXPORT void addUndoStep(const QVector<JournallingObject*>& journallingObjec
  */
 LMMS_EXPORT bool addStructuralUndoStep(std::function<void()> undo,
 	std::function<void()> redo, qint64 payloadBytes);
+
+//! TEST SEAM (AudioEngine::setAutomatableModelRegistrationFailureForTest precedent): arm a ONE-SHOT refusal of
+//! a structural step, for tests that must drive a journalling-on refusal — un-journalling refuses EVERY step
+//! from the first, so it cannot reach "the removal recorded, the recreation step refused" (new-p22-94 r3).
+//! After \a allowSuccessfulSteps successful structural records, the next addStructuralUndoStep() returns false
+//! (nothing pushed), then the seam disarms itself. A negative value disarms without firing. Test thread only.
+LMMS_EXPORT void setStructuralRefusalForTest(int allowSuccessfulSteps);
 
 /*! Records that a recorded ACTION step ran but could not finish its work, for
  *  control.undo / control.redo to report - and the two ends of that channel.

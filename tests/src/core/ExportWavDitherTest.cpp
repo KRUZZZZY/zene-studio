@@ -257,6 +257,8 @@ private slots:
 		evidence("default export == undithered quantisation", 1.0);
 	}
 
+	void theInterleavedWriterKeepsTheDitherAtSilenceAndSubLsbLevels();
+
 	void maxSampleDeltaDoesNotWrapAtSignedBoundary()
 	{
 		const std::vector<std::int16_t> expected{-32768};
@@ -617,6 +619,8 @@ private:
 		return path;   // device closes the file in its destructor
 	}
 
+	std::vector<std::int16_t> writeInterleavedDithered(const std::vector<float>& signal, const QString& name);
+
 	QByteArray readBytes(const QString& path)
 	{
 		QFile file(path);
@@ -695,6 +699,8 @@ private:
 
 	QTemporaryDir m_dir;
 };
+
+#include "ExportWavDitherInterleavedTest.h"
 
 QTEST_GUILESS_MAIN(ExportWavDitherTest)
 #include "ExportWavDitherTest.moc"

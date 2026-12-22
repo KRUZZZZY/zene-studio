@@ -222,6 +222,8 @@ struct LMMS_EXPORT BrowserQuery
 	//! Read audio metadata for the candidates whose name/tags did not match, so
 	//! the query can match what the file SAYS it is.
 	bool probe = false;
+	//! Hidden files and folders too (names that begin with a dot): the Qt file browser's "Hidden content" filter.
+	bool hidden = false;
 	int limit = 25;
 	int offset = 0;
 };
@@ -235,7 +237,10 @@ struct LMMS_EXPORT BrowserQueryResult
 	int matched = 0;
 	//! How many were OPENED to read metadata.
 	int probed = 0;
-	//! The walk stopped at BrowserMaxScanEntries: the answer is a prefix.
+	//! The answer is a prefix of what the folders hold: the walk stopped at
+	//! BrowserMaxScanEntries or at the probe budget, left a directory unread for
+	//! the depth limit, or could not read one at all. Nothing below such a
+	//! directory was looked at, so the result is not the whole answer.
 	bool truncated = false;
 	//! What was walked: root ids, or the one explicit path.
 	QStringList roots;

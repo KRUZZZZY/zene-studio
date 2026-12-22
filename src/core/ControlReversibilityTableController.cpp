@@ -51,6 +51,11 @@ using RC = ReversibilityClass;
  *  `reversible = false` contract ControlReversibilityTableSnapshot.cpp
  *  documents. The template FILES are outside the project entirely (the user
  *  config dir), the settings.set precedent.
+ *
+ *  The exception is controller.soft_takeover: its flag and target are two
+ *  scalars the command reads before the write, so its row is `snapshot` with
+ *  `reversible = true` and the recorded inverse is the paired COMMAND
+ *  (applies=command), the crash.enable / crash.disable shape.
  */
 const ReversibilityRow kControllerRows[] = {
 	// =====================================================================
@@ -72,19 +77,17 @@ const ReversibilityRow kControllerRows[] = {
 		"no write: QDir::entryList over one directory. The template store is "
 		"files outside the project, so no journal checkpoint is involved",
 		""),
-	R("controller.soft_takeover", RC::Snapshot, false,
+	R("controller.soft_takeover", RC::Snapshot, true,
 		"the flag is serialized in the project (MidiController::saveSettings "
 		"writes the 'softtakeover' attribute into the model's own <connection> "
 		"element), but the ControllerConnection is not a JournallingObject: no "
-		"checkpoint in the ProjectJournal holds the previous flag, so there is "
-		"no live object to restore and control.undo is REFUSED, typed",
-		"the same command with the previous 'enabled' value restores it: "
-		"controller.surface_state reports the current flag before the write, "
-		"which is how a caller records the bounded state it can replay",
-		"controller.soft_takeover with 'enabled': false (or 'true'), reading "
-		"the current value from controller.surface_state first: the flag is a "
-		"scalar outside every journal checkpoint, so the inverse is a manual "
-		"command rather than an automatic undo"),
+		"checkpoint in the ProjectJournal holds the previous flag",
+		"snapshot: the recorded inverse is the paired COMMAND "
+		"controller.soft_takeover (applies=command) carrying the flag and the "
+		"takeover target captured BEFORE the write; control.undo dispatches it "
+		"through the registry, and that dispatch records its own transaction, so "
+		"a second control.undo re-applies the change",
+		""),
 	R("controller.feedback", RC::Snapshot, false,
 		"the flag is serialized in the project (the 'feedback' attribute of "
 		"MidiController::saveSettings), and enabling it also moves the port to "

@@ -57,6 +57,7 @@ extern "C"
 #include "ScriptConsole.h"
 #include "ScriptDawBindings.h"
 #include "ScriptImport.h"
+#include "ScriptMidiOut.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackContainer.h"
@@ -95,7 +96,7 @@ public:
 	}
 
 	ScriptEngine::RunResult run(const QString& source, const QString& chunkName,
-					QString* error, const QString& importRoot = QString())
+					QString* error, const QString& importRoot = QString(), quint64 budget = 0)
 	{
 		// CODE-6: the budget travels with the state it bounds. The allocator is
 		// ScriptMemoryState::allocate (include/ScriptMemoryBudget.h) - the second
@@ -122,7 +123,7 @@ public:
 		if (!importRoot.isEmpty()) { imports.install(L); }
 
 		m_state.instructions = 0;
-		m_state.budget = m_engine->instructionBudget();
+		const ScriptEngine::BudgetScope budgetScope(m_engine, budget, &m_state.budget); // closes with the run
 		m_state.hookStep = ScriptHookStep;
 		lua_sethook(L, &ScriptWorker::instructionHook, LUA_MASKCOUNT,
 				static_cast<int>(ScriptHookStep));
@@ -164,7 +165,7 @@ public:
 		const quint64 peak = memory.peak;
 		const quint64 refusals = memory.refused;
 		lua_close(L);
-		m_engine->recordRunMemory(live, peak, refusals);
+		m_engine->recordRunMemory(live, peak, refusals, m_state.instructions);
 		return result;
 	}
 
@@ -229,6 +230,7 @@ private:
 		}
 		ScriptRunState& state = worker->m_state;
 		state.instructions += state.hookStep;
+		if (worker->m_engine->runCancelled()) { luaL_error(L, "script run cancelled"); }
 		if (state.instructions > state.budget)
 		{
 			// lua_pushfstring only understands %d, %I, %f, %p, %s, %U, %c and
@@ -264,29 +266,22 @@ private:
 	static int print(lua_State* L)
 	{
 		ScriptWorker* worker = workerFromState(L);
-		const int count = lua_gettop(L);
-		const qsizetype limit = ScriptConsole::CaptureBuffer::characterLimit();
-		QString message;
-		for (int i = 1; i <= count; ++i)
+		int status = LUA_OK;
 		{
-			if (message.size() >= limit)
+			// The line is a Qt allocation, so it is destroyed here, before the
+			// raise below: a longjmp runs no destructor, and
+			// ScriptConsole::appendPrintArguments converts under a protected
+			// call precisely so its raise reaches this scope instead.
+			QString message;
+			status = ScriptConsole::appendPrintArguments(L, message, lua_gettop(L));
+			if (status == LUA_OK && worker != nullptr)
 			{
-				break;
+				worker->m_engine->logMessage(message);
 			}
-			std::size_t length = 0;
-			const char* text = luaL_tolstring(L, i, &length);
-			if (i > 1 && message.size() < limit)
-			{
-				message += QLatin1Char('\t');
-			}
-			const auto room = static_cast<std::size_t>(limit - message.size());
-			message += QString::fromUtf8(text,
-				static_cast<int>(qMin<std::size_t>(length, room)));
-			lua_pop(L, 1);
 		}
-		if (worker != nullptr)
+		if (status != LUA_OK)
 		{
-			worker->m_engine->logMessage(message);
+			return lua_error(L);
 		}
 		return 0;
 	}
@@ -320,6 +315,7 @@ ScriptEngine::ScriptEngine(QObject* parent) :
 
 ScriptEngine::~ScriptEngine()
 {
+	shutdownAsync();
 	if (m_workerThread != nullptr)
 	{
 		m_workerThread->quit();
@@ -330,7 +326,7 @@ ScriptEngine::~ScriptEngine()
 }
 
 
-ScriptEngine::RunResult ScriptEngine::runFile(const QString& path, QString* error)
+ScriptEngine::RunResult ScriptEngine::runFile(const QString& path, QString* error, quint64 budget)
 {
 	QString source;
 	if (!readScriptSource(path, MaxScriptSourceBytes, source, error))
@@ -359,19 +355,23 @@ ScriptEngine::RunResult ScriptEngine::runFile(const QString& path, QString* erro
 		return RunResult::VersionError;
 	}
 
-	return runOnWorker(source, path, error, QFileInfo(path).absolutePath());
+	return runOnWorker(source, path, error, QFileInfo(path).absolutePath(), budget);
 }
 
 
 ScriptEngine::RunResult ScriptEngine::runString(const QString& source, QString* error,
-						const QString& chunkName)
+						const QString& chunkName, quint64 budget)
 {
-	return runOnWorker(source, chunkName, error);
+	return runOnWorker(source, chunkName, error, QString(), budget);
 }
 
 
+ScriptEngine::RunResult ScriptEngine::runInWorker(const QString& source, const QString& chunkName, QString* error, quint64 budget)
+{ return m_worker->run(source, chunkName, error, QString(), budget); }
+
+
 ScriptEngine::RunResult ScriptEngine::runOnWorker(const QString& source, const QString& chunkName,
-							QString* error, const QString& importRoot)
+							QString* error, const QString& importRoot, quint64 budget)
 {
 	RunResult result = RunResult::ScriptError;
 	QString message;
@@ -396,7 +396,7 @@ ScriptEngine::RunResult ScriptEngine::runOnWorker(const QString& source, const Q
 	{
 		// Re-entrant invocation from the worker itself: run inline. No
 		// apply-side pump exists, so flushCommandsForRead() applies inline too.
-		result = m_worker->run(source, chunkName, &message, importRoot);
+		result = m_worker->run(source, chunkName, &message, importRoot, budget);
 	}
 	else
 	{
@@ -405,7 +405,7 @@ ScriptEngine::RunResult ScriptEngine::runOnWorker(const QString& source, const Q
 		m_applyPumpActive.store(true, std::memory_order_release);
 
 		const bool invoked = QMetaObject::invokeMethod(m_worker, [&]() {
-			result = m_worker->run(source, chunkName, &message, importRoot);
+			result = m_worker->run(source, chunkName, &message, importRoot, budget);
 			finished.store(true, std::memory_order_release);
 		}, Qt::QueuedConnection);
 		if (!invoked)
@@ -452,10 +452,10 @@ ScriptEngine::RunResult ScriptEngine::runOnWorker(const QString& source, const Q
 
 int ScriptEngine::processCommands()
 {
-	const int before = static_cast<int>(m_commands.pending());
-	applyCommands(ScriptCommandQueueCapacity);
-	const int after = static_cast<int>(m_commands.pending());
-	const int applied = before - after;
+	// The count is what drain() applied, reported directly. A before/after
+	// pending() delta would miscount whenever the producer enqueues while
+	// the apply side drains (cluster new-p12-246).
+	const int applied = static_cast<int>(applyCommands(ScriptCommandQueueCapacity));
 	if (applied > 0)
 	{
 		emit commandsApplied(applied);
@@ -464,9 +464,9 @@ int ScriptEngine::processCommands()
 }
 
 
-void ScriptEngine::applyCommands(std::size_t max)
+std::size_t ScriptEngine::applyCommands(std::size_t max)
 {
-	m_commands.drain([this](const ScriptCommand& command) {
+	return m_commands.drain([this](const ScriptCommand& command) {
 		applyCommand(command);
 	}, max);
 }
@@ -499,12 +499,18 @@ void applyRemoveNote(const ScriptCommand& command)
 	{
 		return;
 	}
-	const NoteVector& notes = clip->notes();
-	if (command.i0 < 0 || command.i0 >= static_cast<int>(notes.size()))
+	// i0 is the note's stable id, captured when the caller queued the removal
+	// (see ScriptBindings.cpp LuaPatternClip::removeNote). An index would name
+	// whatever note sits at that slot when the queue drains, by which time an
+	// earlier queued removal may already have shifted the list.
+	for (Note* note : clip->notes())
 	{
-		return;
+		if (note->id() == command.i0)
+		{
+			clip->removeNote(note);
+			return;
+		}
 	}
-	clip->removeNote(notes[command.i0]);
 }
 
 void ScriptEngine::applyCommand(const ScriptCommand& command)
@@ -608,6 +614,8 @@ void ScriptEngine::applyCommand(const ScriptCommand& command)
 				.arg(command.i2)
 				.arg(command.i0)
 				.arg(command.i1));
+		ScriptMidiOut::sendReporting(command.i2, command.i0, command.i1, command.i3 != 0,
+			[this](const QString& line) { logMessage(line); });
 		break;
 
 	// Handled before the switch (ScriptDawBindings::applyQueuedCommand). The
@@ -746,8 +754,8 @@ void ScriptEngine::flushCommandsForRead()
 		{
 			return;
 		}
-		m_applyRequest.release();
-		m_applyDone.acquire();
+		requestApply();
+		awaitApply();
 		return;
 	}
 	applyCommands(ScriptCommandQueueCapacity);

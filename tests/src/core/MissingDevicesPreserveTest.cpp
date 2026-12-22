@@ -416,12 +416,12 @@ private slots:
 		QTest::addColumn<QString>("format");
 		QTest::addColumn<QString>("name");
 		QTest::newRow("vst3") << QString(
-			"<effect name=\"vst3effect\" vendor=\"Ghost Audio\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\">"
+			"<effect name=\"vst3effect\" vendor=\"Ghost Audio\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\" id=\"4242\">"
 			"<vst3effect><componentstate>QUJD</componentstate>"
 			"<key><attribute name=\"file\" value=\"/nonexistent/GhostFx.vst3\"/><attribute name=\"class\" value=\"GhostFx\"/></key>"
 			"</vst3effect></effect>") << "vst3" << "GhostFx";
 		QTest::newRow("clap") << QString(
-			"<effect name=\"clapeffect\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\"><clapeffect><state>QUJD</state>"
+			"<effect name=\"clapeffect\" wet=\"1\" gate=\"0\" autoquit=\"1000\" enabled=\"1\" id=\"4242\"><clapeffect><state>QUJD</state>"
 			"<key><attribute name=\"file\" value=\"/nonexistent/ghostfx.clap\"/><attribute name=\"id\" value=\"com.ghost.fx\"/>"
 			"<attribute name=\"name\" value=\"Ghost FX\"/></key></clapeffect></effect>") << "clap" << "Ghost FX";
 	}
@@ -605,6 +605,25 @@ private slots:
 		QCOMPARE(saved.firstChildElement(QStringLiteral("ghost"))
 				.firstChildElement(QStringLiteral("state")).text(),
 			QStringLiteral("QUJD"));
+	}
+
+	//! new-p20-79: delimiters inside names/values (and the appended component=/plugin= tokens)
+	//! must not let two different key maps produce the same identity string.
+	void identityIsUnambiguous()
+	{
+		const auto idOf = [](const QString& xml) {
+			QDomDocument doc;
+			if (!doc.setContent(xml)) { qFatal("invalid test XML"); }
+			return missingdevices::describe(doc.documentElement(), QStringLiteral("instrument"), QStringLiteral("track"), QStringLiteral("reason")).identity;
+		};
+		const QString h = QStringLiteral("<instrument name=\"mod\"><mod><key>");
+		const QString t = QStringLiteral("</key></mod></instrument>");
+		QVERIFY2(idOf(h + QStringLiteral("<attribute name=\"a\" value=\"x;b=y\"/>") + t) != idOf(h + QStringLiteral("<attribute name=\"a\" value=\"x\"/><attribute name=\"b\" value=\"y\"/>") + t), "value collision");
+		QVERIFY2(idOf(h + QStringLiteral("<attribute name=\"a=b\" value=\"x\"/>") + t) != idOf(h + QStringLiteral("<attribute name=\"a\" value=\"b=x\"/>") + t), "name collision");
+		const QString au = QStringLiteral("<instrument name=\"auinstrument\"><auinstrument><key>");
+		const QString aut = QStringLiteral("</key></auinstrument></instrument>");
+		QVERIFY2(idOf(au + QStringLiteral("<attribute name=\"component\" value=\"c;file=x\"/><attribute name=\"file\" value=\"f\"/>") + aut) != idOf(au + QStringLiteral("<attribute name=\"component\" value=\"c\"/><attribute name=\"file\" value=\"x;file=f\"/>") + aut), "AU collision");
+		QVERIFY2(idOf(QStringLiteral("<instrument name=\"vestige\"><vestige plugin=\"p;a=b\"><key><attribute name=\"a\" value=\"b\"/></key></vestige></instrument>")) != idOf(QStringLiteral("<instrument name=\"vestige\"><vestige plugin=\"p\"><key><attribute name=\"a\" value=\"b;a=b\"/></key></vestige></instrument>")), "VST collision");
 	}
 };
 

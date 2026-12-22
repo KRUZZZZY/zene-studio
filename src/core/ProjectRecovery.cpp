@@ -44,10 +44,15 @@ constexpr int IdentityVersion = 1;
 const QString VersionKey = QStringLiteral("version");
 const QString ProjectKey = QStringLiteral("project");
 const QString SavedKey = QStringLiteral("savedUTC");
+//! The project path, percent-encoded UTF-8, so a newline, a carriage return or edge
+//! whitespace in a file name cannot be split or trimmed by the line parser. Older
+//! builds wrote the raw path under ProjectKey; that is still read as before.
+const QString ProjectEncodedKey = QStringLiteral("projectPct");
 
 //! A path as it is compared for "same project": absolute, cleaned, with symlinks
 //! NOT resolved (the file may not exist, and a recovery must never be refused
-//! because of a link). The case rule is applied on top of it, by sameUnderRule().
+//! because of a link: pathsResolveToTheSameFile() answers the link question).
+//! The case rule is applied on top of it, by sameUnderRule().
 QString comparablePath(const QString& path)
 {
 	if (path.isEmpty()) { return QString(); }
@@ -103,6 +108,10 @@ bool applyIdentityField(const IdentityField& field, int& version, bool& sawVersi
 		sawVersion = true;
 	}
 	else if (field.key == ProjectKey) { project = field.value; }
+	else if (field.key == ProjectEncodedKey)
+	{
+		project = QString::fromUtf8(QByteArray::fromPercentEncoding(field.value.toUtf8()));
+	}
 	else if (field.key == SavedKey)
 	{
 		const QDateTime parsed = QDateTime::fromString(field.value, Qt::ISODate);
@@ -114,13 +123,16 @@ bool applyIdentityField(const IdentityField& field, int& version, bool& sawVersi
 }
 
 //! True when the recovery names a project other than the one being opened,
-//! compared under the file system's case rule.
+//! compared under the file system's case rule. The same file reached through a
+//! symlink IS that one project, not another: a link is not a copy, and refusing
+//! its recovery hides the crashed session's unsaved work.
 bool namesAnotherProject(const RecoveryInfo& recovery, const QString& projectBeingOpened,
 						 PathCase rule)
 {
 	const QString wanted = comparablePath(projectBeingOpened);
-	return !wanted.isEmpty()
-			&& !sameUnderRule(wanted, comparablePath(recovery.sourceProject), rule);
+	if (wanted.isEmpty()) { return false; }
+	if (sameUnderRule(wanted, comparablePath(recovery.sourceProject), rule)) { return false; }
+	return !pathsResolveToTheSameFile(projectBeingOpened, recovery.sourceProject);
 }
 
 //! True when both files carry a comparable modification time and the recovery
@@ -181,8 +193,11 @@ QString formatRecoveryIdentity(const QString& sourceProject, const QDateTime& sa
 	QString text;
 	text += QStringLiteral("# zene-studio autosave identity - a side file, never part of a project\n");
 	text += VersionKey + QStringLiteral("=") + QString::number(IdentityVersion) + QStringLiteral("\n");
-	// A path may contain '='; only the first one separates key from value.
-	text += ProjectKey + QStringLiteral("=") + sourceProject + QStringLiteral("\n");
+	// Percent-encoded: a path may hold '=', a newline or edge whitespace, none of
+	// which survive the line-based parse raw. '/' stays readable.
+	const QByteArray encoded = sourceProject.toUtf8().toPercentEncoding("/");
+	text += ProjectEncodedKey + QStringLiteral("=") + QString::fromLatin1(encoded)
+			+ QStringLiteral("\n");
 	text += SavedKey + QStringLiteral("=") + savedAtUtc.toUTC().toString(Qt::ISODate) + QStringLiteral("\n");
 	return text;
 }
@@ -305,6 +320,17 @@ bool sameProjectPath(const QString& left, const QString& right, PathCase rule)
 	return sameUnderRule(leftPath, rightPath, rule);
 }
 
+//! Both files exist and are ONE file once symlinks are resolved. A path that
+//! does not exist has no canonical form, so it is the same file as nothing here
+//! and the caller's text comparison stays the answer for it.
+bool pathsResolveToTheSameFile(const QString& a, const QString& b)
+{
+	const QString canonicalA = QFileInfo(a).canonicalFilePath();
+	if (canonicalA.isEmpty()) { return false; }
+	const QString canonicalB = QFileInfo(b).canonicalFilePath();
+	return !canonicalB.isEmpty() && sameUnderRule(canonicalA, canonicalB, platformPathCase());
+}
+
 RecoveryDecision decideRecovery(const RecoveryInfo& recovery, const QString& projectBeingOpened)
 {
 	RecoveryDecision decision;
@@ -383,6 +409,18 @@ RecoveryDecision decideRecovery(const RecoveryInfo& recovery, const QString& pro
 	decision.detail = QStringLiteral("recovery file with no project identity, autosaved %1")
 						.arg(recovery.fileModified.toString(Qt::ISODate));
 	return decision;
+}
+
+QString recoveryProjectParagraph(const QString& projectLabel,
+		const QString& belongsToFormat, const QString& unsavedText)
+{
+	// The dialog's text is rich text and the label is a file name, where `<` and
+	// `&` are ordinary characters: `Rock & Roll <live>.mmp` must read as that
+	// name instead of being interpreted as markup.
+	const QString text = projectLabel.isEmpty()
+			? unsavedText
+			: belongsToFormat.arg(projectLabel.toHtmlEscaped());
+	return QStringLiteral("<p style=\"margin-left:6\">%1</p>").arg(text);
 }
 
 } // namespace ProjectRecovery

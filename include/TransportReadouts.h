@@ -58,6 +58,13 @@ public:
 
 	//! Show and edit @a model; @a format turns its value into the text shown.
 	void bind(IntModel* model, std::function<QString(int)> format, int pixelsPerStep = 4);
+	//! gui-1211: the text double-click typing opens on. Defaults to the shown value; a field
+	//! whose display is derived from the model (the tempo past a tempo-map event) sets it to
+	//! the model value itself, so the editor always opens on the value it will change.
+	void bindEditText(std::function<QString()> editText);
+	//! gui-1211: the tooltip's second line, refreshed with the value (pass an empty function to
+	//! clear it). Lets a derived display name the editable source value it hides.
+	void bindDetailTip(std::function<QString()> detailTip);
 	//! A readout whose text comes from @a text, refreshed by refresh(); with @a typed it can be
 	//! typed into (double-click), the handler returning false for text it refuses.
 	void bindText(std::function<QString()> text, std::function<bool(const QString&)> typed = {});
@@ -86,6 +93,9 @@ private:
 	QString m_value;
 	QPointer<IntModel> m_model;
 	std::function<QString(int)> m_format;
+	std::function<QString()> m_editText;
+	std::function<QString()> m_detailTip;
+	QString m_shownTip;
 	std::function<QString()> m_text;
 	std::function<bool(const QString&)> m_typed;
 	std::function<ControlResult(const QString&)> m_typedResult;

@@ -46,7 +46,8 @@ What it drives, in order:
                                            bass, other, vocals), each the mix's
                                            own length, with sha256; a re-issue
                                            into the same directory reports the
-                                           files it REWROTE;
+                                           files it REWROTE; a blocked third
+                                           output preserves the previous files;
   6. `stem.job_cancel`                     a second job, slowed by
                                            LMMS_STEM_CHUNK_DELAY_MS (the
                                            separator's own test hook) so the
@@ -104,14 +105,15 @@ import os
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 
 import control_socket_harness as H
 from stem_commands_lib import (CHUNK_DELAY_MS, CLI_PATH, SAMPLE_RATE, SOURCE_SECONDS, STUB_MODEL,
                              Recorder, Session, check_a_job_does_not_hold_the_surface, check_cancel,
                              check_get_state, check_model_store, check_refusals, check_result,
                              check_tracks_create, check_transactions, check_windows_absolute_sources,
-                             job_state, onnxruntime_site_dir, poll_until, python_with_onnxruntime,
-                             start_job, write_source_wav)
+                             error_kind, error_message, job_state, onnxruntime_site_dir, poll_until,
+                             python_with_onnxruntime, start_job, write_source_wav)
 from stem_quality_lib import check_quality
 from stem_task_checks import check_resample_is_not_on_the_caller
 
@@ -133,6 +135,32 @@ def report_results(recorder):
         print("  %-66s %s" % (name, "ok" if passed else "FAILED"))
         if not passed:
             print("      %s" % evidence)
+
+
+def check_failed_result_preserves_stems(session, recorder, job_id, outdir):
+    directory = Path(outdir)
+    directory.mkdir()
+    blocked = directory / "other.wav"
+    blocked.mkdir()
+    previous = {
+        directory / (stem + ".wav"): ("previous " + stem).encode("ascii")
+        for stem in ("drums", "bass", "vocals")
+    }
+    for path, content in previous.items():
+        path.write_bytes(content)
+
+    result = session.result("stem.job_result", {"job_id": job_id, "out": str(directory)})
+    recorder.check("stem.job_result refuses the blocked third output",
+                   error_kind(result) == "refused" and "other.wav" in (error_message(result) or ""),
+                   repr(result))
+    changed = [path.name for path, content in previous.items()
+               if not path.is_file() or path.read_bytes() != content]
+    recorder.check("a failed stem.job_result preserves every previous stem",
+                   not changed, "changed=%r" % changed)
+    entries = set(directory.iterdir())
+    recorder.check("the blocker and only the original entries remain",
+                   blocked.is_dir() and entries == set(previous) | {blocked},
+                   "entries=%r" % sorted(path.name for path in entries))
 
 
 def run_checks(session, instance, recorder, outdir):
@@ -159,6 +187,8 @@ def run_checks(session, instance, recorder, outdir):
         completed = state == "completed"
         if completed:
             check_result(session, recorder, job_id, os.path.join(outdir, "stems"), frames)
+            check_failed_result_preserves_stems(
+                session, recorder, job_id, os.path.join(outdir, "blocked-stems"))
     check_cancel(session, recorder, source, os.path.join(outdir, "cancelled"))
     # Q050-062.1: the quality setting, over the socket and through the CLI.
     cli_env = dict(os.environ)

@@ -86,6 +86,11 @@ public:
 	/// Human-readable load status, shown in the control dialog.
 	QString modelStatus() const;
 
+	QString openableFileType() const override { return QStringLiteral("nam"); }
+	/// Opens a model as the dialog's Load does: on the worker thread, so openedFile() says when it is done.
+	void loadFile(const QString& path) override { m_controls.setModelPath(path); }
+	OpenedFile openedFile() const override;
+
 private:
 	void workerLoop();
 	void clearModel();
@@ -108,7 +113,7 @@ private:
 	bool m_modelPublicationInProgress = false;
 	std::string m_loadedStatus;
 	/// Guards the request slot below; never taken on the audio thread.
-	std::mutex m_loadMutex;
+	mutable std::mutex m_loadMutex;
 	QString m_pendingPath;
 	bool m_hasPending = false;
 	bool m_workerRunning = false;

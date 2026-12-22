@@ -22,6 +22,9 @@
  */
 
 #include "ControlRegistry.h"
+#include "ControlFrontEnd.h"
+#include "ControlHandlerGuard.h"
+#include "ControlInterfaceRequirement.h"
 #include "ControlDeferred.h"
 #include "ControlResultCheck.h"
 #include "UnattendedRun.h"
@@ -54,38 +57,15 @@ namespace lmms
 
 ControlRegistry* ControlRegistry::s_instance = nullptr;
 bool ControlRegistry::s_ready = false;
+int ControlRegistry::s_undoReplayDepth = 0;
+
+ControlRegistry::UndoReplayScope::UndoReplayScope() { ++s_undoReplayDepth; }
+
+ControlRegistry::UndoReplayScope::~UndoReplayScope() { --s_undoReplayDepth; }
+
+bool ControlRegistry::undoReplayActive() { return s_undoReplayDepth > 0; }
 
 constexpr int ControlProtocolVersion = 1;
-
-namespace
-{
-
-//! The text of a thrown exception, safely (what() may be null).
-QString exceptionText(const std::exception& error)
-{
-	const char* what = error.what();
-	return what != nullptr ? QString::fromUtf8(what) : QString();
-}
-
-/*! The typed control error a handler's exception becomes - the control surface's
- *  error boundary (a handler that throws is a FAILED command, never a crash and
- *  never a silent success). The error vocabulary is closed
- *  (include/ControlRegistry.h) and `refused` is the kind this surface already
- *  uses for a command that could not be carried out - a file that could not be
- *  written (src/gui/ControlCommandsShortcuts.cpp), a locked track (WF-044): the
- *  message names the command and what the handler said, so the agent can tell
- *  WHICH command failed and why. A mutating command says so as well: it may
- *  have changed the project before it failed. */
-ControlResult controlErrorFromException(const QString& commandId, bool mutating, const QString& what)
-{
-	QString message = QStringLiteral("command '%1' failed").arg(commandId);
-	if (!what.isEmpty()) { message += QStringLiteral(": %1").arg(what); }
-	if (mutating) { message += QStringLiteral(" (the project may be partly changed)"); }
-	return ControlResult::failure(ControlErrorKind::Refused, message);
-}
-
-
-} // namespace
 
 ControlResult ControlResult::success(QJsonObject result)
 {
@@ -155,6 +135,7 @@ void ControlRegistry::registerCommand(const ControlCommand& command)
 	}
 	ControlCommand declared = command;
 	control::changes::declareOn(&declared);  // Q050-520: `changes` in the result schema of the reporting commands
+	control::declareInterfaceRequirementOn(&declared);  // Rune W1/W6: `requires: ["interface"]`
 	m_commands.insert(command.id, declared);
 }
 
@@ -192,6 +173,19 @@ bool ControlRegistry::startupComplete()
 }
 
 
+//! Rune lane 3 (D1): an instance without a window hands @a command to the front end that attached for it.
+static bool delegated(const ControlCommand& command)
+{
+	return !control::interfaceAvailable() && control::FrontEnd::instance().handles(command.id);
+}
+
+//! What answers @a command: its own handler, or the front end.
+static std::function<ControlResult(const QJsonObject&)> answererOf(const ControlCommand& command)
+{
+	if (!delegated(command)) { return command.handler; }
+	return [id = command.id](const QJsonObject& args) { return control::FrontEnd::instance().delegate(id, args); };
+}
+
 QString ControlRegistry::checkRequires(const ControlCommand& command) const
 {
 	for (const QString& requirement : command.requiresDecl)
@@ -199,6 +193,12 @@ QString ControlRegistry::checkRequires(const ControlCommand& command) const
 		if (requirement == QLatin1String("human"))
 		{
 			return QStringLiteral("command '%1' requires a human").arg(command.id);
+		}
+		// Rune W1/W6: the main window. Absent in serve mode, where the handler's own refusal said the same, but
+		// only after the call; the declaration lets a client know before.
+		if (requirement == control::InterfaceRequirement && !control::interfaceAvailable())
+		{
+			return QStringLiteral("command '%1' requires an interface: this instance has no main window").arg(command.id);
 		}
 		if (requirement == QLatin1String("display") && !m_displayAvailable)
 		{
@@ -250,7 +250,8 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 			QStringLiteral("no command '%1'").arg(id));
 	}
 
-	const QString unmet = checkRequires(*cmd);
+	// Delegated, the window and the display it is on are the front end's.
+	const QString unmet = delegated(*cmd) ? QString() : checkRequires(*cmd);
 	if (!unmet.isEmpty())
 	{
 		return ControlResult::failure(ControlErrorKind::Requires, unmet);
@@ -272,7 +273,7 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 			QStringLiteral("the engine is not addressable yet [%1]: %2").arg(state.code, state.message));
 	}
 
-	const std::function<ControlResult(const QJsonObject&)> handler = cmd->handler;
+	const std::function<ControlResult(const QJsonObject&)> handler = answererOf(*cmd);
 	const bool mutating = cmd->mutating;
 	const QString commandId = cmd->id;
 	return runOnUiThread([this, handler, mutating, commandId, args]() {
@@ -292,11 +293,11 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 		}
 		catch (const std::exception& e)
 		{
-			return controlErrorFromException(commandId, mutating, exceptionText(e));
+			return control::errorFromException(commandId, mutating, control::exceptionText(e));
 		}
 		catch (...)
 		{
-			return controlErrorFromException(commandId, mutating, QString());
+			return control::errorFromException(commandId, mutating, QString());
 		}
 	});
 }
@@ -318,11 +319,25 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 namespace
 {
 
+//! Whether a snapshot-class reply says the change did NOT happen, in one of the two words a handler uses for it:
+//! `changed: false` (the general one, BUG 12) or `removed: false` (a delete's own word - controller.template_delete
+//! answers it for a name the store does not hold, Luna cluster 2772). A non-boolean `removed` is a name or a count,
+//! not a no-op report, so it is ignored.
+bool snapshotReportsNoChange(const QJsonObject& reply)
+{
+	const QJsonValue changed = reply.value(QStringLiteral("changed"));
+	if (changed.isBool() && !changed.toBool()) { return true; }
+	const QJsonValue removed = reply.value(QStringLiteral("removed"));
+	return removed.isBool() && !removed.toBool();
+}
+
 //! A true-inverse command leaves a journal step - or, for one with its own mechanism, a transaction payload - whenever it
 //! changes something, so a call that left neither changed nothing (a report-only call, a value it already had) and is
 //! no transaction and no macro step (review W3-batchA #4, #8).
 //! A snapshot command that replies changed:false is the same case (BUG 12): a value it already has leaves nothing to
-//! snapshot, and a record for it would be a reversible no-op on top of the last real change.
+//! snapshot, and a record for it would be a reversible no-op on top of the last real change. A snapshot DELETE that
+//! replies removed:false is that same case in the delete family's own word (Luna cluster 2772): no file or event was
+//! removed, so there is nothing to snapshot either.
 bool changedNothing(bool journalled, quint64 step, const QString& commandId, const ControlResult& result)
 {
 	if (step != 0 || result.result.contains(QStringLiteral("__transaction"))) { return false; }
@@ -330,8 +345,7 @@ bool changedNothing(bool journalled, quint64 step, const QString& commandId, con
 	if (row == nullptr) { return false; }
 	if (row->cls == control::ReversibilityClass::Snapshot)
 	{
-		const QJsonValue changed = result.result.value(QStringLiteral("changed"));
-		return changed.isBool() && !changed.toBool();
+		return snapshotReportsNoChange(result.result);
 	}
 	return journalled && row->cls == control::ReversibilityClass::TrueInverse;
 }
@@ -385,11 +399,13 @@ bool recordsItsOwnStep(bool mutating, bool changed, bool enclosedByMutating)
 	return mutating && changed && !enclosedByMutating;
 }
 
-/*! Whether a nested call's own record is folded into an enclosing mutating step while
- *  carrying a descriptor that step does not keep. */
-bool foldsIntoEnclosingStep(bool mutating, bool changed, bool enclosedByMutating, const QJsonObject& result)
+/*! Whether a nested call's change is folded into an enclosing mutating step. Every changed
+ *  nested mutation counts, descriptor or not (cluster new-p20-30): a changed child with no
+ *  descriptor still changed the project inside the outer step, so the outer inverse cannot
+ *  claim to reverse it unless it explicitly covers nested changes. */
+bool foldsIntoEnclosingStep(bool mutating, bool changed, bool enclosedByMutating)
 {
-	return mutating && changed && enclosedByMutating && result.contains(QStringLiteral("__transaction"));
+	return mutating && changed && enclosedByMutating;
 }
 
 //! A script can return an error after it has changed the project and kept its whole-session undo step.
@@ -398,6 +414,42 @@ bool countsAsChangedResult(const ControlResult& result, const QString& commandId
 	return result.ok || (commandId == QLatin1String("script.run") && step != 0
 		&& result.result.contains(QStringLiteral("__transaction")));
 }
+
+/*! The serial of the step this call leaves on the journal. Cluster 4039: a mutating call that FAILED
+ *  after its handler wrote takes the write back - the project returns to how it was, and no step is
+ *  left that no transaction describes - before coalescing could fold it into the previous step. */
+quint64 settledStepSerial(ProjectJournal* journal, quint64 serialBefore, bool mutating, const QString& commandId,
+	const ControlResult& result)
+{
+	const quint64 produced = journal->topStepSerial();
+	if (!mutating || produced <= serialBefore || countsAsChangedResult(result, commandId, produced)) { return produced; }
+	journal->rollBackTopStep();
+	return serialBefore;  // no step of this call's, even when a bound evicted the one below meanwhile
+}
+
+/*! Cluster 4039: holds the journal's bounds off a mutating call's steps until the call is settled, so a
+ *  rollback or a merge sees every checkpoint the handler pushed, not only those a cap left. */
+class EvictionHold
+{
+public:
+	EvictionHold(ProjectJournal* journal, bool mutating, quint64 serialBefore) :
+		m_journal(mutating ? journal : nullptr)
+	{
+		if (m_journal != nullptr) { m_previousFloor = m_journal->holdEvictionAfter(serialBefore); }
+	}
+	~EvictionHold() { release(); }
+	EvictionHold(const EvictionHold&) = delete;
+	EvictionHold& operator=(const EvictionHold&) = delete;
+	void release()
+	{
+		if (m_journal != nullptr) { m_journal->releaseEvictionHold(m_previousFloor); }
+		m_journal = nullptr;
+	}
+
+private:
+	ProjectJournal* m_journal;
+	quint64 m_previousFloor = 0;
+};
 
 /*! The record an outer mutating call writes for a step that also holds nested
  *  changes whose own inverse was not kept (the nested record was folded into this
@@ -412,32 +464,19 @@ void markFoldedNestedChanges(ControlResult* result, int folded, int foldedBefore
 	// A whole-session checkpoint (script.run, Q050-044) restores everything its nested commands did.
 	if (descriptor.value(QStringLiteral("covers_nested")).toBool(false)) { return; }
 	const QString prior = descriptor.value(QStringLiteral("mechanism")).toString();
+	const QString foldedNote = QStringLiteral("a command this call ran inside itself changed the "
+		"project and its own inverse is not part of this record, so this step is not reported as reversible");
 	descriptor.insert(QStringLiteral("reversible"), false);
-	descriptor.insert(QStringLiteral("mechanism"), QStringLiteral("a command this call ran inside itself changed the "
-		"project and its own inverse is not part of this record, so this step is not reported as reversible")
+	descriptor.insert(QStringLiteral("mechanism"), foldedNote
 		+ (prior.isEmpty() ? QString() : QStringLiteral(" (") + prior + QStringLiteral(")")));
+	// When the outer handler supplied no descriptor, stamp one so recordTransactionOf records
+	// irreversible rather than re-deriving a journalled-true_inverse claim that covers this step.
+	if (descriptor.isEmpty())
+	{
+		descriptor.insert(QStringLiteral("before"), QJsonObject());
+		descriptor.insert(QStringLiteral("inverse"), QJsonObject());
+	}
 	result->result.insert(QStringLiteral("__transaction"), descriptor);
-}
-
-/*! Runs the handler and turns an exception into the typed control error it
- *  becomes. The translation happens in the frame that ran the handler, so the
- *  frame's bookkeeping still runs: the records of the children this call ran are
- *  written by it, and not left for a later command to flush under its own name. */
-ControlResult runHandlerGuarded(const std::function<ControlResult(const QJsonObject&)>& handler,
-	const QString& commandId, bool mutating, const QJsonObject& args)
-{
-	try
-	{
-		return handler(args);
-	}
-	catch (const std::exception& e)
-	{
-		return controlErrorFromException(commandId, mutating, exceptionText(e));
-	}
-	catch (...)
-	{
-		return controlErrorFromException(commandId, mutating, QString());
-	}
 }
 
 } // namespace
@@ -453,6 +492,7 @@ ControlResult ControlRegistry::runHandler(
 
 	ProjectJournal* journal = Engine::projectJournal();
 	const quint64 serialBefore = journal != nullptr ? journal->topStepSerial() : 0;
+	EvictionHold evictionHold(journal, mutating, serialBefore);
 
 	// Who else is running: a nested mutating call is part of its outermost mutating
 	// ancestor's step, and the count of folded nested records tells that ancestor
@@ -471,7 +511,13 @@ ControlResult ControlRegistry::runHandler(
 		 *  decrement and an outer dispatch layer catches it: a leaked depth then
 		 *  silences the observer for every later top-level edit and a leaked class
 		 *  count makes the next one look nested or wrapped, so its record is never
-		 *  written. */
+		 *  written. The guard is constructed FIRST: the bracket's beginEdit() may
+		 *  capture a whole-project snapshot, and anything that runs during that
+		 *  capture (a plug-in's saveState, say) must see this handler as running
+		 *  (m_depth) and as its (mutating/wrapper) class, or it would be treated
+		 *  as a top-level edit of its own. Destruction is the reverse, so
+		 *  endEdit() runs while the depth is still held. A capture that throws
+		 *  therefore restores every count it had raised. */
 		struct DepthGuard
 		{
 			int& depth;
@@ -490,12 +536,12 @@ ControlResult ControlRegistry::runHandler(
 				wrapperDepth -= static_cast<int>(!mutating);
 			}
 		};
-		const EditBracket edit(journal, mutating, commandId);
 		DepthGuard depthGuard{m_depth, m_mutatingDepth, m_wrapperDepth, mutating};
+		const EditBracket edit(journal, mutating, commandId);
 		// A handler that throws (a file that could not be written, a plug-in that
 		// could not be loaded) becomes a TYPED control error here, in the frame
 		// that ran it - and the frame's bookkeeping below still runs.
-		result = runHandlerGuarded(handler, commandId, mutating, args);
+		result = control::runHandlerGuarded(handler, commandId, mutating, args);
 	}
 	// Q050-518 (ControlDeferred.h): a handler may have deferred its reply. A mutating or nested call is
 	// finished here, with the blocking wait, so everything below sees its real result; only a
@@ -517,7 +563,7 @@ ControlResult ControlRegistry::runHandler(
 		// can evict steps while the handler runs, so the depth can be exactly
 		// what it was before the call even though a step was pushed. (Found by
 		// measurement - docs/UNDO-BOUNDS.md, "the step serial".)
-		const quint64 produced = journal->topStepSerial();
+		const quint64 produced = settledStepSerial(journal, serialBefore, mutating, commandId, result);
 		if (produced != serialBefore)
 		{
 			step = produced;
@@ -527,6 +573,7 @@ ControlResult ControlRegistry::runHandler(
 			coalesced = mayCoalesce(commandId, enclosedByWrapper, enclosedByMutating) && coalesceStepOf(*journal, commandId, args, true);
 		}
 	}
+	evictionHold.release();  // settled: the bounds apply to the one step this call left
 	// A dry run changes NOTHING and so must leave the journal exactly as it found
 	// it: recording one put a non-reversible record on top of the last real step,
 	// and the next control.undo refused 'irreversible' while the edit the caller
@@ -553,7 +600,7 @@ void ControlRegistry::recordCall(const QString& commandId, const QJsonObject& ar
 	bool coalesced, quint64 step, bool mutating, bool changed, bool enclosedByMutating, bool enclosedByWrapper,
 	int foldedBefore)
 {
-	m_foldedNestedRecords += static_cast<int>(foldsIntoEnclosingStep(mutating, changed, enclosedByMutating, result->result));
+	m_foldedNestedRecords += static_cast<int>(foldsIntoEnclosingStep(mutating, changed, enclosedByMutating));
 	const bool ownStep = recordsItsOwnStep(mutating, changed, enclosedByMutating);
 	// A recorded call that produced NO journal step breaks a coalescing run: its record is not a step the run
 	// can extend, so the next press must open its own step and record (a call that records nothing leaves the

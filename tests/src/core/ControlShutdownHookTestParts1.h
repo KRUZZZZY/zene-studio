@@ -211,6 +211,49 @@ void ControlShutdownHookTest::aTrickledIncompleteNamedPipeRequestDoesNotExtendTh
 		"trickling an incomplete request kept the named-pipe client alive past its deadline");
 }
 #endif
+void ControlShutdownHookTest::anEmptyPipeNameIsRefusedAtListenTime() {
+	// The behavioural half, on every platform: the shape rules are pure Qt
+	// (include/ControlPipePath.h) and listenWin32() calls this very function
+	// on Windows, so the empty-name refusal is executed here, not scanned
+	// for. An empty component, a too-short path, or a bare-namespace-shaped
+	// name with a different case must all be refused; a one-character name
+	// and a longest-legal name must pass; one past the bound must refuse.
+	const QString bareNamespace = QStringLiteral("\\\\.\\pipe\\");
+	QVERIFY2(!control::pipePathShapeError(bareNamespace).isEmpty(),
+		"the bare namespace (empty pipe name) was accepted");
+	QVERIFY2(!control::pipePathShapeError(QStringLiteral("\\\\.\\PIPE\\")).isEmpty(),
+		"the bare namespace in another case was accepted");
+	QVERIFY2(!control::pipePathShapeError(QString()).isEmpty(),
+		"an empty path was accepted");
+	QVERIFY(control::pipePathShapeError(QStringLiteral("\\\\.\\pipe\\x")).isEmpty());
+	QVERIFY(control::pipePathShapeError(
+		bareNamespace + QString(256 - bareNamespace.size(), QLatin1Char('x'))).isEmpty());
+	QVERIFY2(!control::pipePathShapeError(
+		bareNamespace + QString(257 - bareNamespace.size(), QLatin1Char('x'))).isEmpty(),
+		"a name past the 256-character bound was accepted");
+
+#if defined(Q_OS_WIN)
+	// The end-to-end half, Windows only: the refusal reaches listen() as the
+	// typed InvalidArgs kind, leaves no listener and no hook behind, and a
+	// valid name on the same server still listens afterwards.
+	ControlRegistry* registry = ControlRegistry::instance();
+	ControlServer server(registry);
+	QString error;
+	QVERIFY2(!server.listen(bareNamespace, &error),
+		"listen() accepted the bare namespace with an empty pipe name");
+	QCOMPARE(server.lastErrorKind(), ControlErrorKind::InvalidArgs);
+	QVERIFY2(!server.isListening(), "the empty pipe name left the server listening");
+	QCOMPARE(registry->shutdownHookCount(), 0);
+	const QString pipeName = QStringLiteral("\\\\.\\pipe\\zene-empty-name-%1-%2")
+		.arg(static_cast<qulonglong>(GetCurrentProcessId()))
+		.arg(static_cast<qulonglong>(GetTickCount64()));
+	QVERIFY2(server.listen(pipeName, &error), qPrintable(error));
+	QVERIFY2(server.isListening(), "listen() refused a valid pipe name after the refusal");
+	QCOMPARE(registry->shutdownHookCount(), 1);
+	server.close();
+	QCOMPARE(registry->shutdownHookCount(), 0);
+#endif
+}
 void ControlShutdownHookTest::aHookSurvivesTheRegistryInstanceItWasRegisteredOn() {
 	ControlRegistry* registry = ControlRegistry::instance();
 	int ran = 0;
@@ -467,5 +510,63 @@ void ControlShutdownHookTest::aClosedListenerTakesItsHookWithItBeforeTheNextList
 	// The owner died: the newest hook is removed by the destructor; the old
 	// one must already be gone. A hook left behind captures freed `this`.
 	QCOMPARE(registry->shutdownHookCount(), 0);
+#endif
+}
+void ControlShutdownHookTest::closingListenerDisablesNotifierBeforeDeferredDeletion() {
+#if !defined(Q_OS_UNIX)
+	return;
+#else
+	ControlRegistry* registry = ControlRegistry::instance();
+	QTemporaryDir dir(QDir::tempPath() + QStringLiteral("/zene-notifier-XXXXXX"));
+	QVERIFY2(dir.isValid(), "no temporary directory for the socket path");
+	const QString path = dir.filePath(QStringLiteral("notifier.sock"));
+	int oldActivations = 0;
+	{
+		ControlServer server(registry);
+		QString error;
+		QVERIFY2(server.listen(path, &error), qPrintable(error));
+		QSocketNotifier* oldNotifier = server.m_notifier;
+		QVERIFY(oldNotifier != nullptr);
+		QVERIFY(oldNotifier->isEnabled());
+		QObject::connect(oldNotifier, &QSocketNotifier::activated, &server,
+			[&oldActivations](int) { ++oldActivations; });
+
+		server.close();
+		// Before any processEvents() can run the DeferredDelete, close() must
+		// already have disabled the notifier: it is still registered on the
+		// (now closed) fd integer until the event loop deletes it.
+		QVERIFY(server.m_notifier == nullptr);
+		QVERIFY2(!oldNotifier->isEnabled(),
+			"close() left the listener notifier enabled until deferred deletion");
+		QCOMPARE(oldActivations, 0);
+		QVERIFY(!server.isListening());
+
+		// Same-turn re-listen reuses the fd integer; the stale notifier must
+		// stay disabled while the fresh one is enabled.
+		QVERIFY2(server.listen(path, &error), qPrintable(error));
+		QVERIFY(server.m_notifier != nullptr);
+		QVERIFY(server.m_notifier != oldNotifier);
+		QVERIFY(server.m_notifier->isEnabled());
+		QVERIFY(!oldNotifier->isEnabled());
+
+		TestSocket client;
+		client.fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+		QVERIFY(client.fd >= 0);
+		sockaddr_un address{};
+		address.sun_family = AF_UNIX;
+		const QByteArray nativePath = QFile::encodeName(path);
+		QVERIFY(nativePath.size() < static_cast<qsizetype>(sizeof(address.sun_path)));
+		std::memcpy(address.sun_path, nativePath.constData(), static_cast<size_t>(nativePath.size() + 1));
+		QVERIFY(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+		QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+		// The deferred deletion may have run by now; do not touch oldNotifier.
+		QCOMPARE(oldActivations, 0);
+		QVERIFY(server.isListening());
+
+		server.close();
+		server.close();
+		QVERIFY(!server.isListening());
+	}
+	QCOMPARE(oldActivations, 0);
 #endif
 }

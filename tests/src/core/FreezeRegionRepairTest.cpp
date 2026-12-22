@@ -276,6 +276,30 @@ private slots:
 		QVERIFY2(noClipMuted(track), "unfreeze must still release the clips");
 	}
 
+	//! Cluster 5428: freezeTo() over an existing take replaced the muted-clip record without releasing the clips
+	//! it named, so unfreezing the new take left the old freeze's clip muted for good.
+	void replacingAFreezeReleasesTheClipsTheOldOneMuted()
+	{
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		SampleTrack* track = trackWithOneClip(scratch.path());
+		QVERIFY(track != nullptr);
+		const QString wav = taketest::writeToneWav(scratch.filePath(QStringLiteral("take.wav")), 330.0);
+
+		std::vector<std::pair<tick_t, tick_t>> cut;
+		const auto inside = arrangement::isolateRegion(track, 60, 120, &cut);
+		QCOMPARE(inside.size(), std::size_t{1});
+		QString why;
+		QVERIFY2(track->freezeTo(wav, 60, 120, asMuted(inside), &why, true), qPrintable(why));
+		QCOMPARE(track->frozenTake().mutedClips.size(), std::size_t{1});
+
+		// Freeze B (a whole-track take) replaces A and mutes nothing.
+		QVERIFY2(track->freezeTo(wav, 0, 200, {}, &why, false), qPrintable(why));
+		QVERIFY2(noClipMuted(track), "replacing a freeze must hand back the clips the old one muted");
+		track->unfreeze();
+		QVERIFY2(noClipMuted(track), "unfreezing the replacement must leave no clip muted");
+	}
+
 	//! A2: with a tempo map in force, the take's playback frames at the region's START and END equal the
 	//! frames the render actually cuts for those ticks (BounceInPlace::prepareRenderTracks' window) and the
 	//! timeline frames the tempo map gives; the one-rate arithmetic would be off by thousands of frames.

@@ -31,10 +31,9 @@
  * It is built and registered only inside `if(WANT_WASM)` in tests/CMakeLists.txt, the
  * same guard as WasmSandboxTest, because it needs the wasmtime C API to link.
  *
- * IT HAS NEVER BEEN EXECUTED. WANT_WASM degrades to OFF when the wasmtime C API is not
- * on the find path (CMakeLists.txt:957-963), which is the case on the box this was
- * written on; no build has compiled or run this file. It is source a build with wasmtime
- * can run, and docs/KNOWN-LIMITATIONS.md says so plainly.
+ * It runs in a build that has the wasmtime C API on the find path (`WANT_WASM=ON`);
+ * on a box without it the target is not built at all. The suite was first executed
+ * in such a build on 2026-11-30 (cluster 4562), where every case passed.
  *
  * ABI doc section references in the slot names refer to docs/WASM-EFFECT-ABI.md.
  */
@@ -110,12 +109,91 @@ std::string latencyGlobal(int value)
 		+ std::to_string(value) + "))";
 }
 
+std::string abiGlobal(int value)
+{
+	return std::string(" (global (export \"abi\") i32 (i32.const ")
+		+ std::to_string(value) + "))";
+}
+
 const char* const kImportGetParam =
 	" (import \"env\" \"host_get_param\" (func $host_get_param (param i32) (result f32)))";
 const char* const kImportLog =
 	" (import \"env\" \"host_log\" (func $host_log (param i32 i32)))";
 const char* const kImportTransport =
 	" (import \"env\" \"host_get_transport_state\" (func $host_get_transport_state (result i32)))";
+
+// ---- s10: the log text belongs to the most recent call ---------------------
+//
+// process() logs only while the byte at kLogSwitch is non-zero, so the test drives a
+// logging call and a silent one deterministically: no timing, no second module. The probe
+// exports log nothing at all, which is what makes them the silent-call cases for the other
+// two entry points into a module, and one of them traps, for the failure path.
+constexpr std::uint32_t kLogSwitch = 1024;
+constexpr char kLoggedText[] = "first call";
+
+std::string callLogModuleWat()
+{
+	return std::string("(module") + kImportLog
+		+ " (memory (export \"memory\") 3)"
+		" (func (export \"process\") (param i32 i32 i32 f32) (result i32)"
+		"  (if (i32.load8_u (i32.const " + std::to_string(kLogSwitch) + "))"
+		"   (then (call $host_log (i32.const " + std::to_string(kScratch) + ")"
+		"    (i32.const " + std::to_string(sizeof(kLoggedText) - 1) + "))))"
+		"  (i32.const 0))"
+		" (func (export \"quiet\") (result i32) (i32.const 7))"
+		" (func (export \"quiet_void\"))"
+		" (func (export \"trap\") (result i32) (unreachable)))";
+}
+
+//! Load the log-contract module and install the text its logging call reports.
+bool loadCallLogModule(WasmSandbox& sandbox, std::string& error)
+{
+	if (!loadWat(sandbox, callLogModuleWat(), error)) { return false; }
+	return sandbox.writeMemory(kScratch, kLoggedText, sizeof(kLoggedText) - 1);
+}
+
+//! One block through process(), logging or silent as @a logs says.
+bool runProcessCall(WasmSandbox& sandbox, bool logs)
+{
+	const std::uint8_t flag = logs ? 1 : 0;
+	if (!sandbox.writeMemory(kLogSwitch, &flag, sizeof(flag))) { return false; }
+	return sandbox.callProcess(0, 0, 1, 48000.0f).ok();
+}
+
+//! A process() that logged nothing must not hand back the previous call's text.
+bool silentProcessCallDropsEarlierText(WasmSandbox& sandbox)
+{
+	return runProcessCall(sandbox, true) && runProcessCall(sandbox, false)
+		&& sandbox.takeLog().empty();
+}
+
+//! The same for the two probe entry points: callVoid() and callI32() log nothing.
+bool silentProbeCallsDropEarlierText(WasmSandbox& sandbox)
+{
+	if (!runProcessCall(sandbox, true)) { return false; }
+	if (!sandbox.callVoid("quiet_void").ok()) { return false; }
+	if (!sandbox.takeLog().empty()) { return false; }
+	if (!runProcessCall(sandbox, true)) { return false; }
+	const CallResult probe = sandbox.callI32("quiet");
+	if (!probe.ok() || probe.returnValue != 7) { return false; }
+	return sandbox.takeLog().empty();
+}
+
+//! A call that traps without logging must not hand back the previous call's text either.
+bool trappingCallDropsEarlierText(WasmSandbox& sandbox)
+{
+	if (!runProcessCall(sandbox, true)) { return false; }
+	if (!sandbox.callI32("trap").trapped()) { return false; }
+	return sandbox.takeLog().empty();
+}
+
+//! The call that did log is reported, and read exactly once.
+bool loggingCallIsReportedOnce(WasmSandbox& sandbox)
+{
+	if (!runProcessCall(sandbox, true)) { return false; }
+	if (QString::fromStdString(sandbox.takeLog()) != QString::fromUtf8(kLoggedText)) { return false; }
+	return sandbox.takeLog().empty();
+}
 
 // The declared channel count the host will actually use, or -1 when the module failed to
 // load. Factored out so each clamp case is one call rather than a copy of the whole
@@ -203,14 +281,25 @@ private slots:
 	void abiPlanesAreInputThenOutput();
 	// s2: process() without linear memory is refused
 	void abiMemoryExportIsRequired();
+	// s3: a process() whose TYPE is not the ABI's is refused at load, not at call time
+	void abiProcessSignatureIsValidated();
 	// s4.1: channels is an i32 global, defaulted and clamped
 	void abiChannelsIsAGlobalAndIsClamped();
 	// s4.2: latency is an i32 global, defaulted and clamped
 	void abiLatencyIsAGlobalAndIsClamped();
+	// s4.3: abi = 1 (or absent) loads; any other declared version is refused
+	void abiVersionIsEnforcedOnLoad();
+	void abiVersionMismatchIsRefused();
+	// s4.3: a FUNCTION named abi is not a declaration, like channels (s4.1)
+	void abiVersionFunctionExportIsIgnored();
+	// s4.3: a refused load leaves the sandbox able to load a supported module
+	void abiVersionRefusalLeavesTheSandboxUsable();
 	// s6: parameter slots are 16 anonymous floats; out of range reads 0
 	void abiParamIndexOutOfRangeIsZero();
 	// s10: host_log truncates and never traps on a bad range
 	void abiHostLogIsBoundedAndSafe();
+	// s10: the text belongs to the most recent call, not to an earlier one
+	void abiHostLogBelongsToTheMostRecentCall();
 	// s10: host_get_transport_state reports the host's state
 	void abiTransportStateIsExposed();
 	// s8: the i32 return value is recorded, not acted on
@@ -296,6 +385,65 @@ void WasmAbiConformanceTest::abiMemoryExportIsRequired()
 	qInfo("ABI conformance: memory-less process() refused: %s", error.c_str());
 }
 
+void WasmAbiConformanceTest::abiProcessSignatureIsValidated()
+{
+	// s3 fixes the type: process(i32 in, i32 out, i32 frames, f32 rate) -> i32. A module
+	// that exports the right NAME with another type must be refused by the LOAD: accepting
+	// it reports the effect ready and then fails its first block, which quarantines the
+	// module mid-playback instead of telling the user at load time.
+	const std::string wrongTypes[] = {
+		// Too few parameters.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32) "
+		"(result i32) (i32.const 0)))",
+		// The sample rate as i32: the ABI says f32 (s3/s7).
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 i32) "
+		"(result i32) (i32.const 0)))",
+		// An offset as f32.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param f32 i32 i32 f32) "
+		"(result i32) (i32.const 0)))",
+		// No result.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 f32)))",
+		// An i64 result.
+		"(module (memory (export \"memory\") 1) (func (export \"process\") (param i32 i32 i32 f32) "
+		"(result i64) (i64.const 0)))",
+	};
+	for (const std::string& wat : wrongTypes)
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(!loadWat(sandbox, wat, error),
+			qPrintable("accepted a wrongly typed process(): " + QString::fromStdString(wat)));
+		QVERIFY(!sandbox.hasProcess());
+		QVERIFY2(error.find("process") != std::string::npos, error.c_str());
+	}
+
+	// The check must not reject the ABI's own type, nor a probe module that exports no
+	// process() at all (s1: those stay loadable).
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(loadWat(sandbox, moduleWat("", "", "(i32.const 0)"), error),
+			qPrintable(QString::fromStdString(error)));
+		QVERIFY(sandbox.hasProcess());
+	}
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		QVERIFY2(loadWat(sandbox, "(module (memory (export \"memory\") 1))", error),
+			qPrintable(QString::fromStdString(error)));
+		QVERIFY(!sandbox.hasProcess());
+	}
+
+	// A rejected load leaves the sandbox able to take a good module afterwards.
+	WasmSandbox reused;
+	std::string error;
+	QVERIFY(!loadWat(reused, wrongTypes[0], error));
+	qInfo("ABI conformance: wrongly typed process() refused at load: %s", error.c_str());
+	QVERIFY2(loadWat(reused, moduleWat("", "", "(i32.const 0)"), error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(reused.hasProcess());
+}
+
 void WasmAbiConformanceTest::abiChannelsIsAGlobalAndIsClamped()
 {
 	std::string error;
@@ -323,6 +471,75 @@ void WasmAbiConformanceTest::abiLatencyIsAGlobalAndIsClamped()
 	QCOMPARE(effectiveLatency(moduleWat("", latencyGlobal(-5), "(i32.const 0)"), error), 0);
 	// Absent -> 0.
 	QCOMPARE(effectiveLatency(moduleWat("", "", "(i32.const 0)"), error), 0);
+}
+
+void WasmAbiConformanceTest::abiVersionIsEnforcedOnLoad()
+{
+	// A module declaring the host's version loads and runs, and the check leaves
+	// the other optional exports alone (s4.1, s4.2, s4.3).
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY2(loadWat(sandbox, moduleWat("", abiGlobal(1) + channelsGlobal(2) + latencyGlobal(64),
+		"(i32.const 0)"), error), qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QCOMPARE(sandbox.declaredChannels(), 2);
+	QCOMPARE(sandbox.declaredLatency(), 64);
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
+
+	// No `abi` export means version 1 (WasmAbi.h:53): it must still load.
+	QVERIFY2(loadWat(sandbox, moduleWat("", "", "(i32.const 0)"), error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
+}
+
+void WasmAbiConformanceTest::abiVersionMismatchIsRefused()
+{
+	// Every version the host does not implement is refused, older and newer alike
+	// (s4.3), and a refused module is never made callable.
+	for (const int declared : {0, 2, 999, -1})
+	{
+		WasmSandbox sandbox;
+		std::string error;
+		const std::string wat = moduleWat("", abiGlobal(declared), "(i32.const 0)");
+		QVERIFY2(!loadWat(sandbox, wat, error),
+			qPrintable(QStringLiteral("accepted abi ") + QString::number(declared)));
+		QVERIFY(!sandbox.hasProcess());
+		// The refusal says what it compared, so a module author can act on it.
+		QVERIFY2(error.find("module declares ABI version " + std::to_string(declared))
+			!= std::string::npos, error.c_str());
+		QVERIFY2(error.find("this host implements 1") != std::string::npos, error.c_str());
+	}
+}
+
+void WasmAbiConformanceTest::abiVersionFunctionExportIsIgnored()
+{
+	// Like `channels` (s4.1), a FUNCTION named `abi` declares nothing: the default
+	// version 1 applies and the module loads.
+	const std::string functionAbi =
+		"(module (memory (export \"memory\") 3)"
+		" (func (export \"abi\") (result i32) (i32.const 9))"
+		" (func (export \"process\") (param i32 i32 i32 f32) (result i32) (i32.const 0)))";
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY2(loadWat(sandbox, functionAbi, error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
+}
+
+void WasmAbiConformanceTest::abiVersionRefusalLeavesTheSandboxUsable()
+{
+	// A refused load must not poison the sandbox: the same instance takes a
+	// supported module afterwards and runs it (the re-instantiation path).
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY(!loadWat(sandbox, moduleWat("", abiGlobal(3), "(i32.const 0)"), error));
+	QVERIFY(!sandbox.hasProcess());
+	QVERIFY2(loadWat(sandbox, moduleWat("", abiGlobal(1), "(i32.const 0)"), error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY(sandbox.hasProcess());
+	QVERIFY(sandbox.callProcess(0, 0, 1, 48000.0f).ok());
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +592,22 @@ void WasmAbiConformanceTest::abiHostLogIsBoundedAndSafe()
 		qPrintable(QString::fromStdString(error)));
 	QVERIFY(second.callProcess(0, 0, 1, 48000.0f).ok());
 	QVERIFY(second.takeLog().empty());
+}
+
+void WasmAbiConformanceTest::abiHostLogBelongsToTheMostRecentCall()
+{
+	WasmSandbox sandbox;
+	std::string error;
+	QVERIFY2(loadCallLogModule(sandbox, error),
+		qPrintable(QString::fromStdString(error)));
+	QVERIFY2(silentProcessCallDropsEarlierText(sandbox),
+		"a process() call that logged nothing returned the previous call's text");
+	QVERIFY2(silentProbeCallsDropEarlierText(sandbox),
+		"a probe call that logged nothing returned the previous call's text");
+	QVERIFY2(trappingCallDropsEarlierText(sandbox),
+		"a call that trapped without logging returned the previous call's text");
+	QVERIFY2(loggingCallIsReportedOnce(sandbox),
+		"the call that logged was not reported exactly once");
 }
 
 void WasmAbiConformanceTest::abiTransportStateIsExposed()

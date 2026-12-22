@@ -149,17 +149,40 @@ ControlResult drawShape(const QJsonObject& args)
 	ControlResult error;
 	// Checked before editableClip, which may create the automation track: a refusal records nothing.
 	if (!resolveAutomationParameter(args, &target, &parameter, &error) || !shapeBoundsFit(args, parameter.model, &error)) { return error; }
+	const int start = args.value(QStringLiteral("start")).toInt();
+	const int end = args.value(QStringLiteral("end")).toInt();
+	const int step = args.value(QStringLiteral("step")).toInt(12);
+	// The same refusal AutomationClip::drawShape makes whole, checked here before editableClip can
+	// create the automation track or record its undo step: a refused draw must record nothing, and
+	// must not be acknowledged as a success that changed nothing. The point count is known from the
+	// song ticks alone (the clip origin cancels in end-start), so no clip is needed to judge it.
+	if (step <= 0)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'step' must be positive"));
+	}
+	const long long wanted = (static_cast<long long>(end) - start) / step + 2;
+	if (wanted > AutomationClip::DrawShapeMaxPoints)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("this draw would name %1 points, more than the limit of %2: widen 'step' or narrow 'start'..'end'")
+				.arg(wanted).arg(AutomationClip::DrawShapeMaxPoints));
+	}
 	AutomationClip* clip = editableClip(args, &target, &parameter, &error);
 	if (clip == nullptr) { return error; }
 	AutomatableModel* model = parameter.model;
 	const float low = model->inverseScaledValue(static_cast<float>(args.value(QStringLiteral("min")).toDouble(model->minValue<float>())));
 	const float high = model->inverseScaledValue(static_cast<float>(args.value(QStringLiteral("max")).toDouble(model->maxValue<float>())));
-	const int start = args.value(QStringLiteral("start")).toInt();
-	const int end = args.value(QStringLiteral("end")).toInt();
-	clip->drawShape(start - clip->startPosition().getTicks(), end - clip->startPosition().getTicks(),
+	if (!clip->drawShape(start - clip->startPosition().getTicks(), end - clip->startPosition().getTicks(),
 		static_cast<AutomationClip::Shape>(shapeNames().indexOf(args.value(QStringLiteral("shape")).toString())),
-		args.value(QStringLiteral("cycles")).toInt(1), low, high, args.value(QStringLiteral("step")).toInt(12),
-		static_cast<unsigned>(args.value(QStringLiteral("seed")).toInt(1)));
+		args.value(QStringLiteral("cycles")).toInt(1), low, high, step,
+		static_cast<unsigned>(args.value(QStringLiteral("seed")).toInt(1))))
+	{
+		// Unreachable while the pre-check above uses drawShape's own arithmetic, but a refusal
+		// drawShape reports must never be turned into a success here.
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("this draw would name more than %1 points: widen 'step' or narrow 'start'..'end'")
+				.arg(AutomationClip::DrawShapeMaxPoints));
+	}
 	return ControlResult::success(clipReply(target, parameter, clip));
 }
 
@@ -211,7 +234,8 @@ ControlResult setCurve(const QJsonObject& args)
 	ControlResult error;
 	if (!resolveAutomationParameter(args, &target, &parameter, &error)) { return error; }
 	AutomationClip* clip = existingAutomationClip(parameter.model);
-	const int at = args.value(QStringLiteral("ticks")).toInt() - (clip != nullptr ? clip->startPosition().getTicks() : 0);
+	if (automationClipIsUnsaved(clip)) { return unsavedAutomationClipRefusal(parameter.id()); }
+	const int at =args.value(QStringLiteral("ticks")).toInt() - (clip != nullptr ? clip->startPosition().getTicks() : 0);
 	if (clip == nullptr || !clip->getTimeMap().contains(at))
 	{
 		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no automation point at that tick"));

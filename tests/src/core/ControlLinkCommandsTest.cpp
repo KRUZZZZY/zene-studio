@@ -42,6 +42,9 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <cmath>
+#include <limits>
+
 #include <QtTest>
 
 #include <QJsonArray>
@@ -53,6 +56,7 @@
 #include "ControlReversibility.h"
 #include "Engine.h"
 #include "LinkSync.h"
+#include "LinkTransportProbeTestSupport.h"
 
 using namespace lmms;
 
@@ -140,6 +144,33 @@ const control::ReversibilityEntry* contractRow(const QString& id)
 	return control::ReversibilityTable::instance().lookup(id);
 }
 
+/*! The transport's receive buffer, and therefore what a peer's decoder ever sees
+ *  of an announcement: src/core/LinkUdpTransport.cpp hands ::recv() a buffer this
+ *  long, which keeps this many bytes of a datagram and DISCARDS the rest. A
+ *  literal on purpose: this is the number the assertion below is about
+ *  (link::MaxDatagramBytes names the same budget), so the regression still runs
+ *  against a tree that does not declare that constant. */
+constexpr int PeerReceiveBytes = 2048;
+
+//! What this instance publishes, stamped with a fixed send time so the payload
+//! is a function of the model's state and not of the wall clock.
+QByteArray announcementFrom(LinkSyncEngine* engine)
+{
+	return LinkSyncEngine::encodePacket(engine->buildPacket(1000000));
+}
+
+//! The name a peer reads out of this instance's announcement - decoded from the
+//! prefix a datagram receiver keeps - or a null string when it does not decode.
+QString announcedName(LinkSyncEngine* engine)
+{
+	link::LinkPeerPacket decoded;
+	if (!LinkSyncEngine::decodePacket(announcementFrom(engine).left(PeerReceiveBytes), &decoded))
+	{
+		return QString();
+	}
+	return decoded.name;
+}
+
 } // namespace
 
 class ControlLinkCommandsTest : public QObject
@@ -167,29 +198,7 @@ private slots:
 
 	//! Every command of the group declares the contract's parts: a group.verb
 	//! id, both schemas, a description and an empty `requires` (headless-safe).
-	void requiredCommandsAreRegistered()
-	{
-		ControlRegistry* registry = ControlRegistry::instance();
-		const QStringList mutating = {
-			QStringLiteral("link.set_enabled"), QStringLiteral("link.set_quantum"),
-			QStringLiteral("link.set_start_stop_sync"),
-			QStringLiteral("link.set_session_tempo")};
-		const QStringList all = QStringList{QStringLiteral("link.get_state")} + mutating;
-		for (const QString& id : all)
-		{
-			QVERIFY2(registry->hasCommand(id), qPrintable(QStringLiteral("missing command %1").arg(id)));
-			const ControlCommand* cmd = registry->command(id);
-			QVERIFY(cmd != nullptr);
-			QCOMPARE(cmd->group, QStringLiteral("link"));
-			QVERIFY(!cmd->verb.isEmpty());
-			QVERIFY(!cmd->description.isEmpty());
-			QVERIFY(!cmd->argsSchema.isEmpty());
-			QVERIFY(!cmd->resultSchema.isEmpty());
-			// SPEC A13 headless parity: the declaration exists and is empty.
-			QVERIFY2(cmd->requiresDecl.isEmpty(), qPrintable(id + " declares a requires excuse"));
-			QCOMPARE(cmd->mutating, mutating.contains(id));
-		}
-	}
+	void requiredCommandsAreRegistered();
 
 	/*! The read-only half answers with the MODEL it is speaking and the limits
 	 *  it does not paper over: an empty session before anything is enabled, the
@@ -247,6 +256,28 @@ private slots:
 		QVERIFY2(off.ok, qPrintable(off.errorMessage));
 		QCOMPARE(off.result.value(QStringLiteral("enabled")).toBool(), false);
 		QCOMPARE(state().value(QStringLiteral("peer_count")).toInt(), 0);
+	}
+
+	/*! THE RECEIPT BELONGS TO THE ATTEMPT, not to the transport's lifetime
+	 *  (cluster new-p17-86), in its two halves. A start that measured a delivery,
+	 *  then a stop: the measurement ended with the socket, so the report carries
+	 *  no receipt. The controlled socket outcomes and every report assertion live
+	 *  in tests/src/core/LinkTransportProbeTestSupport.h, so these slots stay
+	 *  calls.
+	 */
+	void aStopEndsTheReceipt()
+	{
+		QString problem;
+		QVERIFY2(linkprobetest::aStopEndsTheReceipt(&problem), qPrintable(problem));
+	}
+
+	//! The finding's `when`: the next start fails in socket setup, and the report
+	//! must not show the previous attempt's delivered receipt for it.
+	void aFailedStartDoesNotReportThePreviousProbe()
+	{
+		QString problem;
+		QVERIFY2(linkprobetest::aFailedStartDoesNotReportThePreviousProbe(&problem),
+			qPrintable(problem));
 	}
 
 	/*! A newer declaration is adopted and an older one is NOT - including the
@@ -483,6 +514,52 @@ private slots:
 			&decoded));
 	}
 
+	/*! A non-finite session tempo is refused at the model's own door.
+	 *  `std::clamp` cannot constrain NaN - both of its comparisons are false,
+	 *  so it returns the NaN it was given - and the value was stored as the
+	 *  session tempo, published to peers and handed to `lround`. A refusal
+	 *  moves nothing: not the session tempo, not the revision, not the
+	 *  engine's own tempo.
+	 */
+	void nonFiniteSessionTempoIsRefusedAtTheModel()
+	{
+		setEnabledForTest(false);
+		setEnabledForTest(true);
+		LinkSyncEngine* sync = LinkSyncEngine::instance();
+		const double before = sync->sessionTempo();
+		const QJsonObject beforeState = state();
+		const quint32 revision = revisionOf(beforeState);
+		const int engineBpm = engineTempo();
+		const bool wasLocal = beforeState.value(QStringLiteral("tempo_is_local")).toBool();
+		QVERIFY2(std::isfinite(before), qPrintable(QStringLiteral("the fixture's session tempo is %1").arg(before)));
+
+		const double refused[] = {
+			std::numeric_limits<double>::quiet_NaN(),
+			std::numeric_limits<double>::infinity(),
+			-std::numeric_limits<double>::infinity()};
+		for (const double bpm : refused)
+		{
+			sync->setSessionTempo(bpm);
+			const double sessionTempo = sync->sessionTempo();
+			QVERIFY2(std::isfinite(sessionTempo),
+				qPrintable(QStringLiteral("setSessionTempo(%1) stored a session tempo of %2")
+					.arg(bpm).arg(sessionTempo)));
+			QVERIFY2(sessionTempo == before,
+				qPrintable(QStringLiteral("setSessionTempo(%1) moved the session tempo to %2 (was %3)")
+					.arg(bpm).arg(sessionTempo).arg(before)));
+			QCOMPARE(revisionOf(state()), revision);
+			QCOMPARE(state().value(QStringLiteral("tempo_is_local")).toBool(), wasLocal);
+			QCOMPARE(state().value(QStringLiteral("session_tempo")).toDouble(), before);
+			QCOMPARE(engineTempo(), engineBpm);
+		}
+
+		// The refusal is for non-finite values ONLY: a finite value outside the
+		// session range keeps the old behaviour and is clamped, not refused.
+		sync->setSessionTempo(link::MinSessionTempo - 10.0);
+		QCOMPARE(sync->sessionTempo(), link::MinSessionTempo);
+		QCOMPARE(revisionOf(state()), revision + 1);
+	}
+
 	//! Every refusal is typed and changes nothing: the quantum range, the tempo
 	//! range, an unparseable bpm, and the one state refusal (declaring a session
 	//! tempo with no session joined, which would reach nobody).
@@ -585,6 +662,46 @@ private slots:
 		LinkSyncEngine::instance()->setEnabled(false);
 	}
 
+	/*! An announcement has to FIT the transport that carries it, and its label
+	 *  has to survive the trip.
+	 *
+	 *  The receiver reads every datagram into PeerReceiveBytes: `::recv()` keeps
+	 *  that many bytes and discards the rest, so a longer announcement reaches a
+	 *  peer cut mid-JSON, `decodePacket()` refuses it, and this instance is in
+	 *  nobody's session - while its own transport keeps reporting itself
+	 *  available and published_count keeps rising. The instance name is the only
+	 *  string this instance puts on the wire that a caller may make arbitrarily
+	 *  long (the peer id is `zene-<pid>-<random>`, a host name is short), so the
+	 *  name is what this test drives: a runaway one, then a name a person would
+	 *  write, then a second one that has to replace it.
+	 */
+	void longInstanceNameStillAnnouncesReadablePacket()
+	{
+		LinkSyncEngine* engine = LinkSyncEngine::instance();
+		const QString before = engine->instanceName();
+		engine->setSessionTempo(120.0);   // a tempo every reader accepts
+		const QString runaway(PeerReceiveBytes * 2, QLatin1Char('x'));
+		engine->setInstanceName(runaway);
+		const QByteArray payload = announcementFrom(engine);
+		QVERIFY2(payload.size() <= PeerReceiveBytes,
+			qPrintable(QStringLiteral("the announcement is %1 bytes, so a peer's %2-byte "
+				"receive buffer truncates it into unparseable JSON")
+				.arg(payload.size()).arg(PeerReceiveBytes)));
+		QVERIFY2(!engine->instanceName().isEmpty(), "the label was dropped, not bounded");
+		QCOMPARE(announcedName(engine), engine->instanceName());
+
+		// The normal path, and reconfiguration: a name a person would write is
+		// carried verbatim by the announcement and by link.get_state, and a
+		// second one replaces it.
+		engine->setInstanceName(QStringLiteral("Studio Mac#7"));
+		QCOMPARE(announcedName(engine), QStringLiteral("Studio Mac#7"));
+		QCOMPARE(state().value(QStringLiteral("instance")).toString(),
+			QStringLiteral("Studio Mac#7"));
+		engine->setInstanceName(QStringLiteral("Studio Mac#8"));
+		QCOMPARE(announcedName(engine), QStringLiteral("Studio Mac#8"));
+		engine->setInstanceName(before);
+	}
+
 private:
 	//! Enabled for the length of one model test, so the peer table is this
 	//! test's own business and not another fixture's.
@@ -600,6 +717,8 @@ private:
 			receivedUs == 0 ? LinkSyncEngine::monotonicMicros() : receivedUs);
 	}
 };
+
+#include "ControlLinkCommandsTestParts.h"
 
 QTEST_GUILESS_MAIN(ControlLinkCommandsTest)
 #include "ControlLinkCommandsTest.moc"

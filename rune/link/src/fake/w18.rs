@@ -183,6 +183,12 @@ fn lyrics(p: &mut FProject, a: &Value) -> Reply {
     Ok(json!({"clip": c.id, "set": notes.len(), "syllables": syllables.len()}))
 }
 
+/// A tick as the engine writes it in 4/4: bar.beat.sixteenth, and the ticks left over when there are any.
+fn position(t: i64) -> String {
+    let left = if t % 12 > 0 { format!(".{}", t % 12) } else { String::new() };
+    format!("{}.{}.{}{left}", t / 192 + 1, t % 192 / 48 + 1, t % 48 / 12 + 1)
+}
+
 fn consolidate(p: &mut FProject) -> Reply {
     let Some((st, en, tracks)) = p.arr.range.clone() else { return Err(("refused", "no range is selected (range.set)".into())) };
     let (mut done, mut refused, mut made, mut gone) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -192,7 +198,7 @@ fn consolidate(p: &mut FProject) -> Reply {
             continue;
         }
         if let Some(c) = hit.iter().find(|c| c.start < st || c.start + c.length > en) {
-            refused.push(json!({"detail": format!("{} ({}..{}) crosses the region's edge ({st}..{en}); split it there first (clip.split) - which half belongs to the consolidated clip is the caller's call", c.id, c.start, c.start + c.length), "track": t}));
+            refused.push(json!({"detail": format!("a clip from {} to {} crosses the edge of {} to {}: split it at the edge first - which half belongs to the consolidated clip is your call", position(c.start), position(c.start + c.length), position(st), position(en)), "track": t}));
             continue;
         }
         let ids: Vec<String> = hit.iter().map(|c| c.id.clone()).collect();

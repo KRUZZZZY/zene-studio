@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <unordered_set>
 
 #include "AudioEngine.h"
 #include "ControlEdit.h"
@@ -79,8 +80,8 @@ void replaceUnder(const std::vector<MidiClip*>& earlier, const MidiClip* recorde
 	const tick_t recordedStart = recorded->startPosition().getTicks();
 	for (MidiClip* clip : earlier)
 	{
-		std::vector<int> before;
-		for (const Note* note : clip->notes()) { before.push_back(note->id()); }
+		std::unordered_set<int> before;
+		for (const Note* note : clip->notes()) { before.insert(note->id()); }
 		// A clip's note plays at start + start offset + its own position (InstrumentTrack::play).
 		const tick_t origin = clip->startPosition().getTicks() + clip->startTimeOffset().getTicks();
 		for (const Note* note : recorded->notes())

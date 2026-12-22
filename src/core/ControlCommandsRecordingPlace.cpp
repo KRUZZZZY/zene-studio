@@ -148,7 +148,10 @@ ControlResult recoveryPlace(const QJsonObject& args)
 	result.insert(QStringLiteral("audio_untouched"), true);
 	result.insert(QStringLiteral("placed_track"), *placed);
 	result.insert(QStringLiteral("__transaction"),
-		transactionPayload(before, QStringLiteral("remove the placed track and put the offer back"), QJsonObject(),
+		// The inverse is the one recorded action step above, so it is advertised as the one
+		// command that replays it (cluster new-p14-46): a prose sentence in the op slot names
+		// nothing a client can invoke. journal_begin paired commands keep `applies: command`.
+		transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(),
 			true, QStringLiteral("action checkpoint: the recorded undo step removes the placed track through "
 				"control::removeTrack (as track.add's does) and rewrites the take's journal as in_progress; "
 				"redo places the file again and marks it restored. The take's WAV is never moved or deleted")));

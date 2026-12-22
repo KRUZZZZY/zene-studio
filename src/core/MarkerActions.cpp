@@ -36,6 +36,7 @@
 
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "MarkerActions.h"
 #include "ProjectMarkers.h"
 #include "Song.h"
 
@@ -201,6 +202,33 @@ void runMarkerAction(const Marker& marker)
 }
 
 } // namespace
+
+QString actionProblem(const QString& action, const QString& args)
+{
+	if (action.isEmpty()) { return QString(); }
+	if (action.startsWith(QStringLiteral("marker.")))
+	{
+		return QStringLiteral("'%1' is a marker command, not an action a marker can run").arg(action);
+	}
+	const ControlCommand* command = ControlRegistry::instance()->command(action);
+	if (command == nullptr) { return QStringLiteral("'%1' is not a registered command").arg(action); }
+	QJsonObject stored;
+	if (!args.isEmpty())
+	{
+		QJsonParseError parseError;
+		const QJsonDocument document = QJsonDocument::fromJson(args.toUtf8(), &parseError);
+		if (parseError.error != QJsonParseError::NoError)
+		{
+			return QStringLiteral("marker action '%1' has invalid args JSON: %2")
+				.arg(action, parseError.errorString());
+		}
+		if (!document.isObject()) { return QStringLiteral("marker action '%1' args must be a JSON object").arg(action); }
+		stored = document.object();
+	}
+	const QString invalid = ControlRegistry::validateArgs(command->argsSchema, stored);
+	return invalid.isEmpty() ? QString()
+		: QStringLiteral("marker action '%1': %2").arg(action, invalid);
+}
 
 int advance(tick_t tick, bool playing)
 {

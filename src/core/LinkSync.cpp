@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -72,6 +73,28 @@ constexpr quint64 MaxTransitAgeUs = static_cast<quint64>(link::PeerTimeoutMs) * 
 QString revisionOwnerFor(const LinkPeerPacket& packet)
 {
 	return packet.revisionOwner.isEmpty() ? packet.id : packet.revisionOwner;
+}
+
+/*! The label an announcement can carry: at most link::MaxInstanceNameChars
+ *  characters, cut between characters so the packet stays valid UTF-8. The
+ *  bound belongs to the WIRE, not to the UI: src/core/LinkUdpTransport.cpp
+ *  reads a datagram into link::MaxDatagramBytes and keeps no more of it, so a
+ *  longer label would push every announcement past what a peer can decode
+ *  (include/LinkSync.h, MaxInstanceNameChars). */
+QString boundedInstanceName(const QString& name)
+{
+	if (name.size() <= link::MaxInstanceNameChars)
+	{
+		return name;
+	}
+	int characters = link::MaxInstanceNameChars;
+	// A cut between the halves of a surrogate pair would put an unpaired
+	// surrogate in the JSON, which no reader can turn back into text.
+	if (name.at(characters - 1).isHighSurrogate())
+	{
+		--characters;
+	}
+	return name.left(characters);
 }
 
 //! Fractional part in [0, period): the phase inside one quantum.
@@ -148,8 +171,8 @@ LinkSyncEngine::LinkSyncEngine(QObject* parent) : QObject(parent)
 		.arg(QCoreApplication::applicationPid())
 		.arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
 	const QString host = QSysInfo::machineHostName();
-	m_name = host.isEmpty() ? m_peerId : QStringLiteral("%1#%2").arg(host)
-		.arg(QCoreApplication::applicationPid());
+	setInstanceName(host.isEmpty() ? m_peerId : QStringLiteral("%1#%2").arg(host)
+		.arg(QCoreApplication::applicationPid()));
 	m_transport = createLinkUdpTransport(this);
 	m_transport->setReceiver([this](const QByteArray& payload, quint64 receivedUs) {
 		handleDatagram(payload, receivedUs);
@@ -226,6 +249,11 @@ void LinkSyncEngine::setStartStopSync(bool on)
 	if (m_ableton != nullptr) { m_ableton->setStartStopSync(on); }
 }
 
+void LinkSyncEngine::setInstanceName(const QString& name)
+{
+	m_name = boundedInstanceName(name);
+}
+
 double LinkSyncEngine::sessionTempo() const
 {
 	return m_ableton != nullptr ? m_ableton->sessionTempo() : m_tempo;
@@ -233,6 +261,15 @@ double LinkSyncEngine::sessionTempo() const
 
 void LinkSyncEngine::setSessionTempo(double bpm)
 {
+	// A non-finite BPM is refused before either backend is touched: std::clamp
+	// cannot constrain NaN (its comparisons are all false, so it hands the NaN
+	// back), and the value would otherwise be stored as the session tempo,
+	// published to peers and passed to lround. A refusal writes nothing - the
+	// same rule the link.set_session_tempo handler states before it calls here.
+	if (!std::isfinite(bpm))
+	{
+		return;
+	}
 	if (m_ableton != nullptr)
 	{
 		m_tempo = bpm;
@@ -265,14 +302,46 @@ void LinkSyncEngine::onTick()
 	service();
 }
 
+bool LinkSyncEngine::sessionTempoIsDeclarable() const
+{
+	// A declaration is published only if it is STRICTLY newer than the one the
+	// session holds, or every peer rejects it and plays on at the old tempo.
+	// Below the top of the revision field the next revision is strictly greater,
+	// so any declaration wins; AT the top it cannot advance, and only an owner id
+	// that sorts above the current declaration's can still win the
+	// (revision, owner) order - once, because after that the owner is this
+	// instance's own id and is no longer greater than itself.
+	const quint32 highest = highestSeenRevision();
+	return highest != std::numeric_limits<quint32>::max() || m_peerId > m_revisionOwner;
+}
+
 void LinkSyncEngine::declareTempo(double bpm, quint64 nowUs)
 {
+	// A declaration that is not strictly newer than the one the session holds is
+	// rejected by every peer, so applying it here would leave this instance
+	// playing a tempo nobody else plays. Refuse instead: apply nothing, and put
+	// the session's tempo back into the engine (a plain transport.set_tempo is
+	// reconciled on the next service tick this way). m_tempo is above zero
+	// whenever the order is frozen - only a declaration or an adoption, both of
+	// which set it within [MinSessionTempo, MaxSessionTempo], carries the
+	// revision that far.
+	if (!sessionTempoIsDeclarable())
+	{
+		if (m_tempo > 0.0)
+		{
+			applyTempoToEngine(m_tempo);
+		}
+		return;
+	}
 	// Re-anchor FIRST: the beats played at the old tempo must still be beats
 	// after the new one takes effect, or every peer's phase jumps by the
 	// difference (file header, point 2).
+	const quint32 highest = highestSeenRevision();
 	rebase(nowUs);
 	m_tempo = std::clamp(bpm, link::MinSessionTempo, link::MaxSessionTempo);
-	m_revision = highestSeenRevision() + 1;
+	// Below the top the next revision wins outright; AT it, only the owner
+	// sessionTempoIsDeclarable() just accepted can (the revision cannot advance).
+	m_revision = highest == std::numeric_limits<quint32>::max() ? highest : highest + 1;
 	m_revisionOwner = m_peerId;
 	m_tempoIsLocal = true;
 	applyTempoToEngine(m_tempo);
@@ -467,12 +536,13 @@ double LinkSyncEngine::enginePhaseBeats() const
 	{
 		return 0.0;
 	}
-	const int ticksPerBar = song->ticksPerBar() > 0 ? song->ticksPerBar() : DefaultTicksPerBar;
-	const qint64 ticks = static_cast<qint64>(song->getPlayPos().getTicks());
-	const double bars = static_cast<double>(ticks % ticksPerBar) / ticksPerBar;
-	// Bars to beats at this model's rate (include/LinkSync.h, BeatsPerBar),
-	// then wrapped into the quantum.
-	return wrapPhase(bars * link::BeatsPerBar, static_cast<double>(m_quantum));
+	// A Link beat is a quarter note (DefaultTicksPerBar / 4 ticks), whatever the
+	// song's time signature: count quarter notes from the playhead, not a
+	// fraction of the song bar (a 3/4 bar is three beats, not four), then wrap
+	// into the quantum - the same arithmetic as AbletonLinkBridge::enginePhase.
+	constexpr double TicksPerBeat = DefaultTicksPerBar / 4.0;
+	const double beats = static_cast<double>(song->getPlayPos().getTicks()) / TicksPerBeat;
+	return wrapPhase(beats, static_cast<double>(m_quantum));
 }
 
 void LinkSyncEngine::ensureTransport()

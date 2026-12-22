@@ -25,9 +25,13 @@
 #include "TrackFolder.h"
 
 #include <QDomElement>
+#include <QJsonObject>
 #include <QStringList>
+#include <QToolButton>
 
 #include "AudioEngine.h"
+#include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "Engine.h"
 #include "FolderSummaryLane.h"
 #include "Mixer.h"
@@ -93,6 +97,28 @@ std::vector<TrackFolder::ChannelBinding> parseBindings( const QString & text )
 		bindings.push_back( binding );
 	}
 	return bindings;
+}
+
+/*! Reads a folder's own mixer channel out of its element, or -1 when `mixch`
+ *  names no channel a folder could own.
+ *
+ *  `mixch` is an INDEX READ FROM A FILE, and channel 0 is the MASTER:
+ *  Mixer::createChannel() numbers from 1, so a folder's own summing strip is
+ *  never 0. An unchecked toInt() answers 0 for "bad" (and for a value that
+ *  does not fit an int), which is a REAL channel - the folder then owned the
+ *  master, saved that index back, and could never be given a strip of its own
+ *  because enableRouting() only creates one while m_mixerChannel < 0. A value
+ *  that does not fully convert, or is not positive, is read as "no channel",
+ *  the state channelDeleted() leaves a routing folder in. The upper bound stays
+ *  a use-time check (~TrackFolder, releaseRouting): the mixer may not have
+ *  loaded its channels when the track is read.
+ */
+int parseFolderChannel( const QDomElement & element )
+{
+	if( !element.hasAttribute( QStringLiteral("mixch") ) ) { return -1; }
+	bool ok = false;
+	const int channel = element.attribute( QStringLiteral("mixch") ).toInt( &ok );
+	return ok && channel > 0 ? channel : -1;
 }
 
 /*! Appends what an ancestor routing folder routes for \a track: the track itself,
@@ -183,11 +209,49 @@ bool TrackFolder::play( const TimePos &, const f_cnt_t, const f_cnt_t, int )
 	return false;
 }
 
+namespace
+{
+
+//! The arrow follows the folder's collapsed flag: down while its children show, right while they are folded away.
+void showCollapsedState( QToolButton * arrow, const TrackFolder * folder )
+{
+	const bool collapsed = folder->isCollapsed();
+	arrow->setArrowType( collapsed ? Qt::RightArrow : Qt::DownArrow );
+	arrow->setAccessibleName( collapsed ? TrackFolder::tr( "Expand folder" ) : TrackFolder::tr( "Collapse folder" ) );
+	arrow->setToolTip( arrow->accessibleName() );
+}
+
+/*! gui-1129: the folder row's collapse arrow, just right of the header label. A click runs the same
+ *  `track.folder_set_collapsed` command the Folder menu runs (one undo step, the song marked modified), and the
+ *  arrow follows TrackFolder::stateChanged, so a collapse from the menu, the socket or an undo turns it too. */
+void addCollapseArrow( TrackFolder * folder, QWidget * header, const QWidget * label )
+{
+	auto* arrow = new QToolButton( header );
+	arrow->setObjectName( QStringLiteral( "folderCollapseArrow" ) );
+	arrow->setAutoRaise( true );
+	arrow->setFocusPolicy( Qt::StrongFocus );
+	arrow->setCursor( Qt::PointingHandCursor );
+	arrow->setFixedSize( 16, label->height() );
+	arrow->move( label->x() + label->width() + 2, label->y() );
+	showCollapsedState( arrow, folder );
+	QObject::connect( arrow, &QToolButton::clicked, folder, [folder] {
+		ControlRegistry::instance()->invoke( QStringLiteral( "track.folder_set_collapsed" ),
+			{ { QStringLiteral( "track" ), control::trackIdOf( folder ) },
+			  { QStringLiteral( "collapsed" ), !folder->isCollapsed() } } );
+	} );
+	QObject::connect( folder, &TrackFolder::stateChanged, arrow, [arrow, folder] { showCollapsedState( arrow, folder ); },
+		Qt::QueuedConnection );
+	arrow->show();
+}
+
+} // namespace
+
 /*! The folder's row: an ordinary `gui::TrackView`, with (0.5.0 ED-035) a
  *  FolderSummaryLane over its content: the children's clips as summary clips.
  *  The row carries the ordinary track header label, so the folder's own name is
  *  shown like every other row's.
  *
+ *  (gui-1129 since added the collapse arrow, addCollapseArrow() above.)
  *  0.3.0 drew NO folder affordance on it - no chevron, no pin, no child
  *  indent, no colour header - and collapses nothing in the list. That absence is
  *  stated in one line in docs/RELEASE-NOTES-v0.3.0-alpha.md and in
@@ -202,6 +266,7 @@ gui::TrackView * TrackFolder::createView( gui::TrackContainerView * view )
 	auto* label = new gui::TrackLabelButton( trackView, trackView->getTrackSettingsWidget() );
 	label->move( 3, 1 );
 	label->show();
+	addCollapseArrow( this, trackView->getTrackSettingsWidget(), label );
 	// 0.5.0 ED-035: the row draws the children's clips as summary clips, each edited as one.
 	new gui::FolderSummaryLane( this, trackView );
 	return trackView;
@@ -405,12 +470,18 @@ bool TrackFolder::alreadyRouted( Track * child ) const
  *  makes "the children's output summed through the folder" ride the existing
  *  model rather than a new one.
  */
+QString TrackFolder::routingRefusal() const
+{
+	if( m_mode == Mode::Routing || !children().empty() ) { return QString(); }
+	return QStringLiteral( "a routing folder needs at least one child to sum" );
+}
+
 bool TrackFolder::enableRouting( QString * error )
 {
 	if( m_mode == Mode::Routing ) { return true; }
-	if( children().empty() )
+	if( const QString refusal = routingRefusal(); !refusal.isEmpty() )
 	{
-		refuse( error, "a routing folder needs at least one child to sum" );
+		if( error != nullptr ) { *error = refusal; }
 		return false;
 	}
 	if( m_mixerChannel < 0 )
@@ -651,8 +722,7 @@ void TrackFolder::loadTrackSpecificSettings( const QDomElement & element )
 		? Mode::Routing : Mode::Group;
 	m_collapsed = element.attribute( QStringLiteral("collapsed") ).toInt() != 0;
 	m_pinned = element.attribute( QStringLiteral("pinned") ).toInt() != 0;
-	m_mixerChannel = element.hasAttribute( QStringLiteral("mixch") )
-		? element.attribute( QStringLiteral("mixch") ).toInt() : -1;
+	m_mixerChannel = parseFolderChannel( element );
 	m_savedChildChannels = element.hasAttribute( QStringLiteral("prevch") )
 		? parseBindings( element.attribute( QStringLiteral("prevch") ) )
 		: std::vector<ChannelBinding>();

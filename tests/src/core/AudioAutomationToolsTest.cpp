@@ -65,6 +65,15 @@ SampleClip* aClip(Track* track, tick_t at, int seconds = 2)
 	return clip;
 }
 
+//! Stands in for a control command landing mid-save: flips every switch once, right after the first read.
+int g_flipsLeft = 0;
+void flipAllSwitches()
+{
+	if (g_flipsLeft-- <= 0) { return; }
+	AutomationSwitches& s = AutomationSwitches::instance();
+	s.set(!s.reads(), !s.writes(), !s.punchedWrites());
+}
+
 } // namespace
 
 class AudioAutomationToolsTest : public QObject
@@ -120,6 +129,114 @@ private slots:
 		const int depthBefore = Engine::projectJournal()->undoDepth();
 		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}}).ok);
 		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
+	}
+
+	/*! ED-179 (new-p22-70): a tape start and a tape stop are the clip's whole speed envelope. Each ramp may be as
+	 *  long as the clip, but the pair must fit inside it: two ramps that overlap leave no stretch playing at the
+	 *  speed asked for, so the clip's envelope is ambiguous - the refusal the gain fades make for the same shape
+	 *  (checkFadesFit, ControlCommandsClipEdits.cpp), not a clamp. A refused pair writes nothing and adds no undo
+	 *  step. */
+	void aSpeedFadePairMustFitTheClip()
+	{
+		SampleClip* clip = aClip(m_track, 5760);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		const int tapeStart = length / 2;
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), tapeStart}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, tapeStart);
+		const int depth = Engine::projectJournal()->undoDepth();
+		const ControlResult overlap = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("fade_in"), tapeStart}, {QStringLiteral("fade_out"), length - tapeStart + 1}});
+		QVERIFY(!overlap.ok);
+		QCOMPARE(overlap.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(overlap.errorMessage.contains(QStringLiteral("overlap")), qPrintable(overlap.errorMessage));
+		QCOMPARE(clip->clipEdits().speedInTicks, tapeStart);  // the refused pair wrote nothing
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);  // and added no undo step
+	}
+
+	/*! A pair that exactly fills the clip is legal, and one ramp on its own is still clamped to the clip's length,
+	 *  as before the fit check (a tape start on a clip shorter than the fade asked for). Both keep working. */
+	void aSpeedFadePairMayFillTheWholeClip()
+	{
+		SampleClip* clip = aClip(m_track, 6720);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), length / 2},
+			{QStringLiteral("fade_out"), length - length / 2}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, length / 2);
+		QCOMPARE(clip->clipEdits().speedOutTicks, length - length / 2);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("fade_in"), length * 3},
+			{QStringLiteral("fade_out"), 0}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, length);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+	}
+
+	/*! A speed percent past int's range is still the caller's request, so it
+	 *  clamps to the limit (400 up, 25 down) and is one undo step - not a silent
+	 *  success with the value the clip already had, which is what
+	 *  QJsonValue::toInt() answers for it. */
+	void aHugeSpeedPercentClampsToTheLimit()
+	{
+		SampleClip* clip = aClip(m_track, 8640);
+		const QString id = control::clipIdOf(clip);
+		const int depthBefore = Engine::projectJournal()->undoDepth();
+		const ControlResult fast = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), 3000000000.0}});
+		QVERIFY2(fast.ok, qPrintable(fast.errorMessage));
+		QCOMPARE(clip->clipEdits().speedFrom, 400);
+		QCOMPARE(clip->clipEdits().speedTo, 400);  // 'to' follows 'from': a fixed varispeed
+		QVERIFY(Engine::projectJournal()->undoDepth() > depthBefore);  // the clamp is a real edit, one checkpoint
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), -3000000000.0}}).ok);
+		QCOMPARE(clip->clipEdits().speedFrom, 25);
+	}
+
+	/*! 'to' and the tape fades read the same way, so a request past int's range
+	 *  clamps to their limit (400 percent, the clip's own length in ticks)
+	 *  instead of standing still. Adapted to this branch's fit check: one huge
+	 *  fade at a time (both at the clip length would overlap and be refused). */
+	void aHugeSpeedFadeClampsToTheClipLength()
+	{
+		SampleClip* clip = aClip(m_track, 10560);
+		const QString id = control::clipIdOf(clip);
+		const int length = clip->length().getTicks();
+		QVERIFY(length >= 4);
+		const ControlResult r = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("to"), 3000000000.0}, {QStringLiteral("fade_in"), 3000000000.0}});
+		QVERIFY2(r.ok, qPrintable(r.errorMessage));
+		QCOMPARE(clip->clipEdits().speedFrom, 100);  // the ramp's start was not asked for
+		QCOMPARE(clip->clipEdits().speedTo, 400);
+		QCOMPARE(clip->clipEdits().speedInTicks, length);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("fade_in"), 0}, {QStringLiteral("fade_out"), 3000000000.0}}).ok);
+		QCOMPARE(clip->clipEdits().speedInTicks, 0);
+		QCOMPARE(clip->clipEdits().speedOutTicks, length);
+	}
+
+	/*! Representable out-of-range values keep the handler's pre-existing
+	 *  clamping: 401 -> 400, 24 -> 25, a negative fade -> 0. */
+	void representableSpeedArgumentsStillClamp()
+	{
+		SampleClip* clip = aClip(m_track, 12480);
+		const QString id = control::clipIdOf(clip);
+		QVERIFY(run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), id}, {QStringLiteral("from"), 401},
+			{QStringLiteral("to"), 24}, {QStringLiteral("fade_in"), -1}, {QStringLiteral("fade_out"), -1}}).ok);
+		QCOMPARE(clip->clipEdits().speedFrom, 400);
+		QCOMPARE(clip->clipEdits().speedTo, 25);
+		QCOMPARE(clip->clipEdits().speedInTicks, 0);
+		QCOMPARE(clip->clipEdits().speedOutTicks, 0);
+	}
+
+	/*! The schema still owns "is this an integer": a fractional percent stays
+	 *  invalid_args and writes nothing. */
+	void aFractionalSpeedIsRejected()
+	{
+		SampleClip* clip = aClip(m_track, 14400);
+		const ControlResult r = run(QStringLiteral("clip.speed"), {{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("from"), 100.5}});
+		QCOMPARE(r.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(clip->clipEdits().speedFrom, 100);
 	}
 
 	void theFadeCurve()
@@ -184,6 +301,32 @@ private slots:
 		QCOMPARE(root.firstChildElement().attribute(QStringLiteral("punched")), QStringLiteral("1"));
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!switches.punchedWrites());
+	}
+
+	void savingTheSwitchesTakesOneSnapshot()
+	{
+		AutomationSwitches& switches = AutomationSwitches::instance();
+		switches.set(true, true, false);
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("song"));
+		g_flipsLeft = 1;
+		AutomationSwitches::setAfterLoadHookForTest(&flipAllSwitches);
+		switches.save(doc, root);  // a set() lands after save() first reads the switches
+		AutomationSwitches::setAfterLoadHookForTest(nullptr);
+		QVERIFY(switches.punchedWrites() && !switches.reads() && !switches.writes());  // the flip did happen
+		// All attributes come from the state save() began with (all defaults), never a mix of both.
+		const QDomElement saved = root.firstChildElement();
+		QVERIFY(!saved.hasAttribute(QStringLiteral("read")));
+		QVERIFY(!saved.hasAttribute(QStringLiteral("write")));
+		QVERIFY(!saved.hasAttribute(QStringLiteral("punched")));
+
+		switches.set(true, true, false);
+		g_flipsLeft = 1;
+		AutomationSwitches::setAfterLoadHookForTest(&flipAllSwitches);
+		const bool persist = switches.shouldPersist();  // default state at the first read, so nothing to save
+		AutomationSwitches::setAfterLoadHookForTest(nullptr);
+		QVERIFY(!persist);
+		switches.set(true, true, false);
 	}
 };
 

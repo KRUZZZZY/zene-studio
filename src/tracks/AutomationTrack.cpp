@@ -79,9 +79,12 @@ void AutomationTrack::loadTrackSpecificSettings( const QDomElement & _this )
 	// A `follows` that is not a number is not a track id. QString::toInt() answers
 	// 0 for text it cannot parse, and 0 IS a track id (ids start at 0), so the
 	// failed conversion has to become the no-track sentinel -1, not track 0.
+	// A number below 0 is no track either: ids start at 0, and the saver below only
+	// writes non-negative ids, so keeping -2 here would make the project load as -2
+	// and, after a save, as -1 - the same file meaning two different things.
 	bool followsOk = false;
 	const int followsId = _this.attribute("follows", "-1").toInt(&followsOk);
-	m_followsTrack = followsOk ? followsId : -1;
+	m_followsTrack = (followsOk && followsId >= 0) ? followsId : -1;
 	// just in case something somehow wrent wrong...
 	if( type() == Type::HiddenAutomation )
 	{

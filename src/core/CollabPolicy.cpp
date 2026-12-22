@@ -138,9 +138,12 @@ bool arrayPathLike(const QJsonArray& array, int depth)
 
 bool pathLike(const QJsonValue& value, int depth)
 {
-	// Bounded: a hostile peer's deeply nested arguments cost at most four levels here, and the
-	// registry's own schema check refuses what the command does not declare.
-	if (depth > 4) { return false; }
+	// Bounded, and fail closed: a hostile peer's deeply nested arguments cost at most four
+	// levels of inspection here, and anything deeper is treated as path-like rather than
+	// waved through - the registry validates each command's own schema, but a wrapper
+	// command may forward nested arguments to a subcommand that reads a file, and only
+	// this walk stands between that and the host.
+	if (depth > 4) { return true; }
 	if (value.isArray()) { return arrayPathLike(value.toArray(), depth); }
 	if (!value.isObject()) { return false; }
 	const QJsonObject object = value.toObject();

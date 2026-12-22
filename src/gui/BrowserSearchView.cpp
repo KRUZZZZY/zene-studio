@@ -34,7 +34,6 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -52,6 +51,8 @@
 
 #include "BrowserCatalog.h"
 #include "BrowserResults.h"
+#include "BrowserFilterScroll.h"
+#include "BrowserSearchRow.h"
 #include "BrowserTagMenu.h"
 #include "ControlRegistry.h"
 #include "embed.h"
@@ -101,7 +102,7 @@ QPushButton* button(QWidget* parent, const QString& text, const char* command)
 BrowserSearchView::BrowserSearchView(QWidget* parent) :
 	SideBarWidget(tr("Search"), embed::getIconPixmap("zoom"), parent)
 {
-	auto* top = new QHBoxLayout;
+	auto* top = new BrowserSearchRow;  // gui-1129: the filters' row, which wraps
 	m_search = new QLineEdit(contentParent());
 	m_search->setPlaceholderText(tr("Search: kick OR snare, -loop, tag:drums, kind:audio, \"bass drum\""));
 	m_search->setAccessibleName(tr("Search the library"));
@@ -138,13 +139,21 @@ BrowserSearchView::BrowserSearchView(QWidget* parent) :
 		"title, artist and the sample rate, channels and length (at most %1 files are "
 		"opened per search)").arg(BrowserMaxProbes));
 	m_probe->setProperty("controlCommand", QStringLiteral("browser.query"));
-	top->addWidget(m_search, 1);
-	top->addWidget(m_kind);
-	top->addWidget(m_root);
-	top->addWidget(m_category);
-	top->addWidget(m_indexed);
-	top->addWidget(m_probe);
-	addContentLayout(top);
+	// gui-1129: the Browser panel is a side column (280 px at the shell's default, 220 px at its
+	// floor), narrower than one row of these controls. In one fixed horizontal row they ran past
+	// its right edge, where it clipped them: the metadata toggle lost its caption and the buttons
+	// their labels. The field takes a line of its own and the filters below it wrap, so every
+	// control keeps its whole size on whichever row the panel's width gives it.
+	addContentWidget(m_search);
+	auto* filters = new BrowserFilterScroll(contentParent());  // gui-1201: the rows below scroll in a short pane
+	addContentWidget(filters);
+	m_filterRows = filters->rows();
+	top->addUnit({m_kind});
+	top->addUnit({m_root});
+	top->addUnit({m_category});
+	top->addUnit({m_indexed});
+	top->addUnit({m_probe});
+	m_filterRows->addLayout(top);
 
 	buildTempoKeyRow();
 	buildActionRow();
@@ -153,6 +162,9 @@ BrowserSearchView::BrowserSearchView(QWidget* parent) :
 
 	m_scanStatus = new QLabel(contentParent());
 	m_scanStatus->setAccessibleName(tr("Library scan"));
+	// The index's own state is a sentence, not a figure: wrapped, so a damaged store's reason is read
+	// whole in the panel instead of being cut off at its edge.
+	m_scanStatus->setWordWrap(true);
 	addContentWidget(m_scanStatus);
 
 	m_collections = new QListWidget(contentParent());
@@ -220,10 +232,9 @@ void BrowserSearchView::buildTempoKeyRow()
 	// and on the same measurement the command filters on (the library index's
 	// import detection). 0 is "any" on each tempo side, so both at 0 is no filter
 	// at all - an untouched row restores the broader results, as Any category does.
-	auto* row = new QHBoxLayout;
+	auto* row = new BrowserSearchRow;  // gui-1129: the tempo/key row, which wraps
 	auto* label = new QLabel(tr("Tempo"), contentParent());
 	label->setAccessibleName(tr("Tempo"));
-	row->addWidget(label);
 	m_tempoMin = new QSpinBox(contentParent());
 	m_tempoMin->setAccessibleName(tr("Tempo from"));
 	m_tempoMin->setObjectName(QStringLiteral("browserSearchTempoMin"));
@@ -241,9 +252,6 @@ void BrowserSearchView::buildTempoKeyRow()
 	m_tempoMax->setToolTip(tr("Only the audio files whose measured tempo is at most this"));
 	m_tempoMax->setProperty("controlCommand", QStringLiteral("browser.query"));
 	auto* to = new QLabel(tr("to"), contentParent());
-	row->addWidget(m_tempoMin);
-	row->addWidget(to);
-	row->addWidget(m_tempoMax);
 	m_key = new QComboBox(contentParent());
 	m_key->setAccessibleName(tr("Key"));
 	m_key->setObjectName(QStringLiteral("browserSearchKey"));
@@ -255,14 +263,17 @@ void BrowserSearchView::buildTempoKeyRow()
 		const QString name = browserKeyName(pitchClass);
 		m_key->addItem(name, name);
 	}
-	row->addWidget(m_key);
-	row->addStretch(1);
-	addContentLayout(row);
+	// A caption and the bound it names stay on one row; the key filter wraps on its own so the
+	// panel's 220 px floor still holds each of them whole (gui-1129).
+	row->addUnit({label, m_tempoMin});
+	row->addUnit({to, m_tempoMax});
+	row->addUnit({m_key});
+	m_filterRows->addLayout(row);
 }
 
 void BrowserSearchView::buildActionRow()
 {
-	auto* actions = new QHBoxLayout;
+	auto* actions = new BrowserSearchRow;  // gui-1129: the action buttons' row, which wraps
 	auto* back = button(contentParent(), tr("Back"), "browser.history_go");  // WF-014
 	auto* forward = button(contentParent(), tr("Forward"), "browser.history_go");
 	auto* save = button(contentParent(), tr("Save as Collection..."), "browser.collection_save");
@@ -277,9 +288,8 @@ void BrowserSearchView::buildActionRow()
 	auto* rescan = button(contentParent(), tr("Rescan Library"), "browser.reindex");
 	auto* gallery = button(contentParent(), tr("Gallery"), "browser.thumbnail");  // WF-018
 	gallery->setCheckable(true);
-	for (QPushButton* each : {back, forward, save, media, m_unused, m_cleanup, rescan, gallery}) { actions->addWidget(each); }
-	actions->addStretch(1);
-	addContentLayout(actions);
+	for (QPushButton* each : {back, forward, save, media, m_unused, m_cleanup, rescan, gallery}) { actions->addUnit({each}); }
+	m_filterRows->addLayout(actions);
 	connect(back, &QPushButton::clicked, this, [this] { goHistory(-1); });
 	connect(forward, &QPushButton::clicked, this, [this] { goHistory(1); });
 	connect(save, &QPushButton::clicked, this, &BrowserSearchView::saveCollection);
@@ -533,6 +543,16 @@ void BrowserSearchView::refreshIndexStatus()
 		m_scanStatus->setText(tr("Scanning the library: %1 files, %2 measured").arg(status.value(QStringLiteral("scanned")).toInt())
 			.arg(status.value(QStringLiteral("analysed")).toInt()));
 		QTimer::singleShot(1000, this, &BrowserSearchView::refreshIndexStatus);
+		return;
+	}
+	// cluster new-p8-288: an index the store could not give us (a damaged browser-index.json, or a
+	// write that failed) is said here, on the index's own line beside Rescan Library, instead of
+	// being passed off as an index that was never built - which is what a whole-library search
+	// silently answering nothing used to look like.
+	const QString error = status.value(QStringLiteral("error")).toString();
+	if (!error.isEmpty())
+	{
+		m_scanStatus->setText(tr("Library index: %1").arg(error));
 		return;
 	}
 	const QDateTime built = QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(status.value(QStringLiteral("built_ms")).toDouble()));

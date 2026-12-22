@@ -80,7 +80,9 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 	impl.lastSeenRevision.assign(impl.params.size(), 0);
 	// The note queue is emptied here: prepare() is main-thread and the audio
 	// thread cannot be popping yet (the transport setup calls it before the
-	// plug-in is activated and processing starts).
+	// plug-in is activated and processing starts). Live MIDI input CAN still be
+	// pushing from its own thread; reset() drains through the queue's own
+	// protocol, which is safe against that (cluster 1894).
 	impl.noteQueue.reset();
 
 	impl.eventState.events = impl.paramEvents.data();
@@ -93,6 +95,12 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 	impl.outEvents.ctx = &impl;
 	impl.outEvents.try_push = &Impl::outEventsTryPush;
 
+	// A restart the plug-in asked for from release()/deactivate() has just been serviced by
+	// rescanWhileInactive() above, so this call is done with it - clear the flag BEFORE activate(), so that a
+	// restart or port rescan either activate() or start_processing() asks for stays pending for the next
+	// prepare(), which re-reads the layout deactivated, instead of being erased on the way out of the call
+	// that raised it (cluster new-p15-291). The plug-in is deactivated here, so nothing else can raise it.
+	impl.needsReprepare.store(false, std::memory_order_relaxed);
 	if (!impl.plugin->activate(impl.plugin, sampleRate, 1, static_cast<std::uint32_t>(maxBlockSize)))
 	{
 		setError(error, QStringLiteral("clap_plugin.activate() failed"));
@@ -107,7 +115,6 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 		return false;
 	}
 	impl.prepared = true;
-	impl.needsReprepare.store(false, std::memory_order_relaxed);
 	return true;
 }
 

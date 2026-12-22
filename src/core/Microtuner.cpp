@@ -42,7 +42,7 @@ Microtuner::Microtuner() :
 	m_enabledModel(false, this, tr("Microtuner on / off")),
 	m_scaleModel(this, tr("Selected scale")),
 	m_keymapModel(this, tr("Selected keyboard mapping")),
-	m_keyRangeImportModel(true)
+	m_keyRangeImportModel(true, this, tr("Import key range from the keymap"))
 {
 	for (unsigned int i = 0; i < MaxScaleCount; i++)
 	{
@@ -166,6 +166,14 @@ void Microtuner::updateKeymapList(int index)
 	}
 }
 
+
+NamedModels Microtuner::namedModels()
+{
+	return {{QStringLiteral("enabled"), &m_enabledModel},
+		{QStringLiteral("scale"), &m_scaleModel},
+		{QStringLiteral("keymap"), &m_keymapModel},
+		{QStringLiteral("range_import"), &m_keyRangeImportModel}};
+}
 
 void Microtuner::saveSettings(QDomDocument &document, QDomElement &element)
 {

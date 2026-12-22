@@ -39,8 +39,10 @@
 #include "MidiEvent.h"
 
 using lmms::MidiEvent;
+using lmms::RetroMidiBackend;
 using lmms::RetroMidiCapture;
 using lmms::RetroMidiEvent;
+using lmms::RetroMidiSource;
 
 namespace
 {
@@ -51,6 +53,13 @@ qulonglong asNumber(std::size_t value) { return static_cast<qulonglong>(value); 
 MidiEvent makeCc(int channel, int controller, int value)
 {
 	return MidiEvent(lmms::MidiControlChange, channel, controller, value);
+}
+
+//! An ALSA-sequencer source address: ports are numbered per client, so the
+//! client is as much of the identity as the port (cluster new-p14-243).
+RetroMidiSource alsaSource(std::uint16_t client, std::uint16_t port)
+{
+	return RetroMidiSource{lmms::RetroMidiBackend::AlsaSequencer, client, port};
 }
 
 } // namespace
@@ -104,7 +113,8 @@ private slots:
 			lmms::test::tlCountAllocations = true;
 			for (int i = 0; i < events; ++i)
 			{
-				capture.capture(makeCc(3, 74, i % 128), static_cast<std::uint32_t>(i), 21);
+				capture.capture(makeCc(3, 74, i % 128), static_cast<std::uint32_t>(i),
+					alsaSource(21, 5));
 			}
 			lmms::test::tlCountAllocations = false;
 			allocations = lmms::test::tlAllocationCount;
@@ -129,7 +139,7 @@ private slots:
 			QCOMPARE(static_cast<unsigned>(recorded.channel), 3u);
 			QCOMPARE(static_cast<unsigned>(recorded.param1), 74u);
 			QCOMPARE(static_cast<unsigned>(recorded.param2), static_cast<unsigned>(i % 128));
-			QCOMPARE(static_cast<unsigned>(recorded.source), 21u);
+			QVERIFY(recorded.source == alsaSource(21, 5));
 			QVERIFY((recorded.flags & lmms::RetroMidiFlagExternal) != 0);
 		}
 	}
@@ -159,13 +169,13 @@ private slots:
 		RetroMidiCapture capture;
 		capture.arm(true);
 
-		capture.capture(MidiEvent(lmms::MidiNoteOn, 2, 60, 100), 100, 7);
-		capture.capture(MidiEvent(lmms::MidiNoteOff, 2, 60, 64), 101, 7);
-		capture.capture(MidiEvent(lmms::MidiKeyPressure, 2, 60, 90), 102, 7);
-		capture.capture(MidiEvent(lmms::MidiProgramChange, 2, 12, 0), 103, 7);
-		capture.capture(MidiEvent(lmms::MidiChannelPressure, 2, 55, 0), 104, 7);
-		capture.capture(MidiEvent(lmms::MidiPitchBend, 2, 8192, 0), 105, 7);   // centre
-		capture.capture(MidiEvent(lmms::MidiPitchBend, 2, 16383, 0), 106, 7);  // full up
+		capture.capture(MidiEvent(lmms::MidiNoteOn, 2, 60, 100), 100, alsaSource(30, 7));
+		capture.capture(MidiEvent(lmms::MidiNoteOff, 2, 60, 64), 101, alsaSource(30, 7));
+		capture.capture(MidiEvent(lmms::MidiKeyPressure, 2, 60, 90), 102, alsaSource(30, 7));
+		capture.capture(MidiEvent(lmms::MidiProgramChange, 2, 12, 0), 103, alsaSource(30, 7));
+		capture.capture(MidiEvent(lmms::MidiChannelPressure, 2, 55, 0), 104, alsaSource(30, 7));
+		capture.capture(MidiEvent(lmms::MidiPitchBend, 2, 8192, 0), 105, alsaSource(30, 7));   // centre
+		capture.capture(MidiEvent(lmms::MidiPitchBend, 2, 16383, 0), 106, alsaSource(30, 7));  // full up
 
 		std::vector<RetroMidiEvent> window(16);
 		QCOMPARE(asNumber(capture.ring().copyOut(window.data(), window.size())), asNumber(7));
@@ -197,6 +207,35 @@ private slots:
 		QCOMPARE(static_cast<unsigned>(window[6].param2), 127u);
 	}
 
+	//! cluster new-p14-243: the source identity is carried whole - backend, ALSA
+	//! client and port. Two sequencer addresses that share port 0 but name
+	//! different clients are different sources, and an event captured with no
+	//! source given (the raw clients) keeps the raw identity, which no sequencer
+	//! address can equal.
+	void Mapping_CarriesTheFullSourceIdentity()
+	{
+		RetroMidiCapture capture;
+		capture.arm(true);
+
+		capture.capture(MidiEvent(lmms::MidiNoteOn, 1, 60, 100), 10, alsaSource(20, 0));
+		capture.capture(MidiEvent(lmms::MidiNoteOn, 1, 60, 100), 11, alsaSource(24, 0));
+		capture.capture(MidiEvent(lmms::MidiNoteOn, 1, 60, 100), 12);
+
+		std::vector<RetroMidiEvent> window(4);
+		QCOMPARE(asNumber(capture.ring().copyOut(window.data(), window.size())), asNumber(3));
+
+		QVERIFY(window[0].source == alsaSource(20, 0));
+		QVERIFY(window[1].source == alsaSource(24, 0));
+		// Same port number, different client: not the same source.
+		QCOMPARE(static_cast<unsigned>(window[1].source.port),
+			static_cast<unsigned>(window[0].source.port));
+		QVERIFY(!(window[1].source == window[0].source));
+
+		QVERIFY(window[2].source == RetroMidiSource{});
+		QVERIFY(window[2].source.backend == RetroMidiBackend::Raw);
+		QVERIFY(!(window[2].source == window[0].source));
+	}
+
 	//! SysEx and transport bytes are not recordable by the fixed-size capture
 	//! contract; channel messages remain the only captured event class.
 	void SysExAndTransportBytesAreNotRecorded()
@@ -204,15 +243,15 @@ private slots:
 		RetroMidiCapture capture;
 		capture.arm(true);
 
-		capture.capture(MidiEvent(lmms::MidiSysEx, "abc", 3), 200, 0);
+		capture.capture(MidiEvent(lmms::MidiSysEx, "abc", 3), 200);
 		QCOMPARE(asNumber(capture.ring().bufferedCount()), asNumber(0));
 
 		std::vector<RetroMidiEvent> window(4);
 		QCOMPARE(asNumber(capture.ring().copyOut(window.data(), window.size())), asNumber(0));
 
-		capture.capture(MidiEvent(lmms::MidiActiveSensing), 201, 0);
-		capture.capture(MidiEvent(lmms::MidiSync), 202, 0);
-		capture.capture(MidiEvent(lmms::MidiStop), 203, 0);
+		capture.capture(MidiEvent(lmms::MidiActiveSensing), 201);
+		capture.capture(MidiEvent(lmms::MidiSync), 202);
+		capture.capture(MidiEvent(lmms::MidiStop), 203);
 		QCOMPARE(asNumber(capture.ring().bufferedCount()), asNumber(0));
 	}
 

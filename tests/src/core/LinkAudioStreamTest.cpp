@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <QFile>
@@ -58,6 +59,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "LinkAudioSend.h"
 #include "LinkAudioStream.h"
 #include "SampleFrame.h"
 // Naming the probe is what links it (tests/CMakeLists.txt); its operator new is the whole program's.
@@ -124,6 +126,12 @@ struct LinkAudioStreamTestAccess
 		return true;
 	}
 
+	//! The socket half on its own, as configure() reaches it after its checks.
+	static bool open(LinkAudioStream& stream, const AudioStreamConfig& cfg, std::string* error)
+	{
+		return stream.openSocket(cfg, error);
+	}
+
 	static std::size_t rxFill(LinkAudioStream& stream) { return stream.m_rx.fill(); }
 
 	static std::size_t readRx(LinkAudioStream& stream, float* out, std::size_t frames)
@@ -152,6 +160,9 @@ private slots:
 	void ringKeepsOrderAcrossWrapAndRefusesOverflow();
 
 	void refusalsChangeNothing();
+	void receiveOnALanBindNeedsAPeer();
+	void loopbackReceiveStaysOpenWithoutAPeer();
+	void theSocketLayerNeverOpensAReceiveFromAnyLanEndpoint();
 
 	void largePeriodsKeepTheJitterTargetInsideItsSupportedRange();
 
@@ -161,6 +172,24 @@ private slots:
 	 *  them and the re-prime starts with fresh audio. Deterministic: the receive seams only
 	 *  (writeRx + enableReceiver), no thread, no sleep. */
 	void anUnderrunDiscardsTheStalePartialFrames();
+
+	/*! resetCounters()/publish() and disabling must clear the reported primed flag at once:
+	 *  report() read before the next audio period after a reconfigure or a disable must not
+	 *  still claim the jitter buffer is primed. Deterministic: the receive seams only for
+	 *  priming, and no process() period between the reconfigure/disable and the report. */
+	void reconfigureAndDisableClearThePrimedReportBeforeTheNextPeriod();
+
+	/*! An audio period already inside receivePeriod() when the stream is disabled must not
+	 *  publish its (old-epoch) primed verdict after the disable has completed: tap()
+	 *  (include/LinkAudioStream.h) lets an already-started period run to completion, and its
+	 *  final primed store would otherwise resurrect primed=true on the stopped stream.
+	 *  Controlled interleaving: the report-hold seam stops the period just before that store,
+	 *  the test disables, then releases the period and joins it. */
+	void anInFlightPeriodDoesNotRestorePrimedAfterDisable();
+
+	//! The same in-flight period across a reconfiguration to a fresh enabled stream: its stale
+	//! primed verdict must not appear on the new configuration before a new period primes it.
+	void anInFlightPeriodDoesNotRestorePrimedAfterReconfigure();
 
 	void loopbackExchangeIsSampleExact();
 
@@ -184,6 +213,13 @@ private slots:
 	 *  channel by channel instead - this pins that (the values themselves are pinned by
 	 *  loopbackExchangeIsSampleExact, which compares every sample of the round trip). */
 	void theFrameArrayIsNotReadAsAFlatFloatArray();
+
+	/*! The TX ring takes what fits and says how much it took (AudioRing::write). A chunk it
+	 *  accepted in part must be resent from the first frame it refused: advancing by the chunk
+	 *  instead loses the frames between the two, silently, and the peer plays a hole. The ring
+	 *  drains on the I/O thread, so a partial take at a chosen frame cannot be made without a
+	 *  race - the scripted writer is the seam (include/LinkAudioSend.h). */
+	void aPartiallyTakenChunkIsResentFromItsFirstRefusedFrame();
 
 	/*! The engine's sample rate changed (the audio device was switched): the frames queued for
 	 *  playback were captured at the old rate and must not be played at the new one. */

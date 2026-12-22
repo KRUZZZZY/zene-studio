@@ -41,6 +41,17 @@ const int TICKSPERBEAT = 480;
 //! The largest chunk body an SMF chunk can record: the chunk length field is 32 bits.
 const uint64_t SmfMaxChunkBody = 0xFFFFFFFFu;
 
+//! Does \a denominator have an exact exponent in a time-signature meta event?
+//!
+//! The event states a metre as `nn dd`, where `dd = log2(denominator)`, so only a nonzero
+//! power of two has an encoding. Counting right shifts for any other value writes a DIFFERENT
+//! metre (3 as 2, 6 as 4, 0 as 1) that no reader can tell from the session's own. 128 is the
+//! largest power of two the event's uint8_t denominator holds.
+inline bool denominatorIsEncodable(int denominator)
+{
+	return denominator > 0 && denominator <= 128 && (denominator & (denominator - 1)) == 0;
+}
+
 // Every writer below APPENDS to a growable byte vector. Nothing is written into a fixed-size buffer,
 // so a track is written whole up to the 32-bit SMF chunk length; a larger track is refused, never truncated.
 
@@ -171,6 +182,8 @@ struct Event
 				out.push_back(0x58);
 				out.push_back(0x04);
 				uint8_t power = 0;
+				// dd = log2(denominator). addEvent() refuses a denominator with no exact
+				// exponent (not a nonzero power of two), so this count never rounds.
 				for (uint32_t d = denominator; d > 1; d >>= 1) { power++; }
 				out.push_back(numerator);
 				out.push_back(power);
@@ -221,25 +234,40 @@ class MIDITrack
 		// A zero tempo is not a tempo: Event::writeToBuffer divides by it. Refused here, the one
 		// place every event enters, so addTempo() and a direct addEvent() both keep it out.
 		if (e.type == Event::TEMPO && e.tempo == 0) { return; }
+		// A time signature's denominator is written as its base-2 exponent (meta FF 58 dd). A
+		// denominator that is not a nonzero power of two has no exponent: counting right shifts
+		// would state a DIFFERENT metre (3 as 2). Refused here, so neither addTimeSignature() nor
+		// a direct addEvent() can put a metre the file cannot carry into it.
+		if (e.type == Event::TIME_SIG && !denominatorIsEncodable(e.denominator)) { return; }
 		Event E = e;
 		events.push_back(E);
 	}
 
 	inline void addNote(uint8_t pitch, uint8_t volume, double time, double duration)
 	{
+		const uint32_t startTick = (uint32_t) (time * TICKSPERBEAT);
+		const uint32_t endTick = (uint32_t) ((time + duration) * TICKSPERBEAT);
+		// A note that ends where it starts (or before) has no sounding length. Equal-time
+		// events sort note-offs before note-ons (for adjacent notes), so serializing it
+		// would put its note-off before its note-on and leave it sounding: omit it.
+		if (endTick <= startTick) { return; }
+
 		Event event; event.channel = channel;
 		event.volume = volume;
 
-		event.type = Event::NOTE_ON; event.pitch = pitch; event.time= (uint32_t) (time * TICKSPERBEAT);
+		event.type = Event::NOTE_ON; event.pitch = pitch; event.time = startTick;
 		addEvent(event);
 
-		event.type = Event::NOTE_OFF; event.pitch = pitch; event.time=(uint32_t) ((time+duration) * TICKSPERBEAT);
+		event.type = Event::NOTE_OFF; event.pitch = pitch; event.time = endTick;
 		addEvent(event);
 	}
 
 	//! A note at exact file ticks (480 per quarter note); no floating-point rounding.
 	inline void addNoteTicks(uint8_t pitch, uint8_t volume, uint32_t startTick, uint32_t endTick)
 	{
+		// As in addNote(): an empty or reversed range is omitted, never note-off first.
+		if (endTick <= startTick) { return; }
+
 		Event event; event.channel = channel;
 		event.volume = volume;
 		event.type = Event::NOTE_ON; event.pitch = pitch; event.time = startTick;

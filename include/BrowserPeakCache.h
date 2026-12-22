@@ -56,6 +56,8 @@
 
 #include <atomic>
 
+#include <QByteArray>
+#include <QFileInfo>
 #include <QHash>
 #include <QList>
 #include <QString>
@@ -71,6 +73,19 @@ struct LMMS_EXPORT BrowserPeak
 	float min = 0.0f;
 	float max = 0.0f;
 };
+
+/*! The peak of the frames [\a firstFrame, \a lastFrame] of \a peaks - the buckets of
+ *  a \a frames-frame file answered at \a bucketFrames frames per bucket.
+ *
+ *  Bucket i carries the frames [i * bucketFrames, (i + 1) * bucketFrames), and a span
+ *  that starts past the last frame carries none of them, so a renderer that spread the
+ *  buckets evenly over its own width would compress the file and draw a false silent
+ *  tail whenever the frame count is not a multiple of the bucket count. Mapping each
+ *  of its columns to the frames of the file and merging the buckets under them draws
+ *  the whole duration at the whole width, whichever bucket count answered it.
+ */
+LMMS_EXPORT BrowserPeak browserPeakForFrameSpan(const QList<BrowserPeak>& peaks, qint64 frames,
+	qint64 bucketFrames, qint64 firstFrame, qint64 lastFrame);
 
 /*! The peak cache. One entry per file, at a fixed fine resolution, aggregated
  *  on read to whatever resolution the caller asked for.
@@ -92,6 +107,9 @@ public:
 		QString path;
 		qint64 modifiedMs = 0;
 		qint64 sizeBytes = 0;
+		//! Content fingerprint: a sample of the file bytes plus its metadata-change
+		//! time, so a same-size replacement with a restored mtime is not a hit.
+		QByteArray fingerprint;
 		int sampleRate = 0;
 		int channels = 0;
 		qint64 frames = 0;
@@ -106,7 +124,10 @@ public:
 		bool cached = false;
 		//! The resolution actually answered: the request, clamped to the base.
 		int buckets = 0;
-		//! Frames per answered bucket (at least 1).
+		//! Frames per answered bucket (at least 1): bucket i holds the frames
+		//! [i * bucketFrames, (i + 1) * bucketFrames), the last span ending at
+		//! the file's own length. A span that begins past the last frame covers
+		//! no frame and its bucket is silence.
 		qint64 bucketFrames = 1;
 		int sampleRate = 0;
 		int channels = 0;
@@ -145,6 +166,12 @@ public:
 	void clear();
 	//! Drops one entry (the file changed under us, or a test wants a cold cache).
 	void forget(const QString& path);
+
+	//! Fingerprint of the file named by \a info: sampled content bytes and the
+	//! metadata-change time. Empty when the file cannot be sampled (the caller
+	//! then computes fresh peaks rather than trusting a cached entry). Shared by
+	//! the peak cache, the background PeakJobs worker and the PNG thumbnail path.
+	static QByteArray fingerprintFor(const QFileInfo& info);
 
 private:
 	BrowserPeakCache() = default;

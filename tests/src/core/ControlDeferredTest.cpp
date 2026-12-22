@@ -33,6 +33,7 @@
 // "The work" here is a job the test finishes by hand, so nothing sleeps and nothing races.
 
 #include "ControlDeferred.h"
+#include "ControlExportPresetSupport.h"
 #include "ControlRegistry.h"
 
 #include <QJsonArray>
@@ -209,6 +210,22 @@ private slots:
 			[&](const ControlResult& r) { fast += static_cast<int>(r.ok); });
 		QCOMPARE(fast, 1);
 		QCOMPARE(control::deferredInFlight(), 0);
+	}
+
+	//! The render child (render.render, the render queue) and the mastering child are started with the instance's
+	//! own --config: without it a child in a build tree adopts the development config and writes its session
+	//! markers into the user's real working directory, out of a sandboxed instance (found by Q050-513).
+	void aChildInheritsTheInstancesConfig()
+	{
+		using lmms::controlInheritedConfigArguments;
+		const QStringList expected{QStringLiteral("-c"), QStringLiteral("/tmp/sandbox/cfg.xml")};
+		QCOMPARE(controlInheritedConfigArguments({QStringLiteral("zene"), QStringLiteral("--engine"),
+			QStringLiteral("--config"), QStringLiteral("/tmp/sandbox/cfg.xml"), QStringLiteral("song.mmpz")}), expected);
+		QCOMPARE(controlInheritedConfigArguments({QStringLiteral("zene"), QStringLiteral("-c"),
+			QStringLiteral("/tmp/sandbox/cfg.xml")}), expected);
+		QCOMPARE(controlInheritedConfigArguments({QStringLiteral("zene"), QStringLiteral("--engine")}), QStringList());
+		// A dangling flag names no file: nothing is inherited rather than an empty path.
+		QCOMPARE(controlInheritedConfigArguments({QStringLiteral("zene"), QStringLiteral("--config")}), QStringList());
 	}
 };
 

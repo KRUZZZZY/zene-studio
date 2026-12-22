@@ -287,6 +287,41 @@ void NotePlaybackTest::monstroRandomLfoAtLowSampleRateRenders() {
 	}
 	Engine::getSong()->clearProject();
 }
+void NotePlaybackTest::monstroReportsConfiguredReleaseTime() {
+	// The release knob is a duration in milliseconds, but the synth keeps the
+	// per-sample increment 1 / (ms / 1000) / rate for its envelope. Reporting the
+	// increment as the duration gave the 1.5 ms floor for a 4000 ms release, and
+	// the note handle then ended 1.5 ms after note-off, cutting the release tail
+	// (NotePlayHandle::actualReleaseFramesToDo -> InstrumentSoundShaping::releaseFrames
+	// -> Instrument::desiredReleaseFrames).
+	Engine::getSong()->clearProject();
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	QVERIFY(track != nullptr);
+	Instrument* instrument = track->loadInstrument(QStringLiteral("monstro"));
+	QVERIFY(instrument != nullptr);
+
+	const auto setRelease = [instrument](float env1Ms, float env2Ms) {
+		QDomDocument document;
+		QDomElement settings = document.createElement(QStringLiteral("monstro"));
+		settings.setAttribute(QStringLiteral("e1rel"), env1Ms);
+		settings.setAttribute(QStringLiteral("e2rel"), env2Ms);
+		instrument->restoreState(settings);
+	};
+
+	// normal path: the configured duration, not the per-sample increment
+	setRelease(4000.f, 250.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 4000.f);
+	// either envelope can be the longer one
+	setRelease(250.f, 4000.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 4000.f);
+	// reconfiguration after the first load is picked up
+	setRelease(1234.f, 0.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 1234.f);
+	// the zero release keeps the short floor that avoids a click
+	setRelease(0.f, 0.f);
+	QCOMPARE(instrument->desiredReleaseTimeMs(), 1.5f);
+	Engine::getSong()->clearProject();
+}
 void NotePlaybackTest::repeatsSoundAsMoreHits() {
 	Note* note = oneNote();
 	QVERIFY(run(QStringLiteral("note.edit"), edit(note, {{QStringLiteral("repeats"), 3}})).ok);
@@ -474,33 +509,52 @@ void NotePlaybackTest::aLoopWrapIsAPassAndASeekBackIsNot() {
 	song->stop();
 	timeline.setLoopEnabled(false);
 }
-void NotePlaybackTest::aLoopWrapCountPassesTheThirtyTwoBitLimit() {
-	oneNote();
+void NotePlaybackTest::aSeekPastALoopedClipsEndIsNotAPass() {
+	oneNote();  // one clip with one note: the clip is what plays, and it plays its own loop
 	Song* song = Engine::getSong();
-	Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
-	// A failed QCOMPARE returns from this function before its last lines, and a loop left on or a count left at
-	// the 32-bit limit would fail the tests that run after it: the guard puts both back on every return path.
-	struct RestoreLoop
+	// The piano roll's play button plays the clip with its own loop (Song::playMidiClip(clip, true)),
+	// so the clip's own bounds - not the timeline's loop points - are the loop in force.
+	Timeline& clipTimeline = song->getTimeline(Song::PlayMode::MidiClip);
+	clipTimeline.setLoopEnabled(false);
+	const tick_t clipStart = -m_clip->startTimeOffset().getTicks();
+	const tick_t clipEnd = m_clip->length().getTicks() - m_clip->startTimeOffset().getTicks();
+	QVERIFY(clipEnd > clipStart);
+	// A failing comparison returns before the last lines: the guard stops the transport and leaves the
+	// clip loop off, so the tests that run after this one start from a stopped, unlooped transport.
+	struct RestoreTransport
 	{
 		Song* song;
-		Timeline& timeline;
-		std::uint64_t wraps;
-		~RestoreLoop()
+		Timeline& clipTimeline;
+		~RestoreTransport()
 		{
 			song->stop();
-			timeline.setLoopEnabled(false);
-			song->setLoopWrapsForTest(wraps);
+			clipTimeline.setLoopEnabled(false);
 		}
-	} restore{song, timeline, song->loopWraps()};
-	timeline.setLoopPoints(TimePos(0), TimePos(48));
-	timeline.setLoopEnabled(true);
-	song->setPlayPos(0, Song::PlayMode::Song);
-	MidiPlayback::instance().stopped();
-	const std::uint64_t limit = 0xFFFFFFFFull;
-	song->setLoopWrapsForTest(limit);
-	song->playSong();
-	QCOMPARE(static_cast<std::uint64_t>(song->loopWraps()), limit);
-	for (int period = 0; period < 2000 && song->loopWraps() == limit; ++period) { Engine::audioEngine()->renderNextPeriod(); }
-	QCOMPARE(static_cast<std::uint64_t>(song->loopWraps()), limit + 1);
+	} restore{song, clipTimeline};
+	song->setPlayPos(clipStart, Song::PlayMode::MidiClip);
+	MidiPlayback::instance().stopped();  // a start, as after a stop: the pass counts from here
+	song->playMidiClip(m_clip, true);
+	QVERIFY(song->playMode() == Song::PlayMode::MidiClip);
+	Engine::audioEngine()->renderNextPeriod();
+	const auto before = song->loopWraps();
+	QCOMPARE(MidiPlayback::instance().pass(), 0);
+	// The piano roll's marker drag seeks this timeline (TimeLineWidget::mouseMoveEvent ->
+	// m_timeline->setTicks), here to a tick past the clip's end while the clip loops.
+	song->setPlayPos(clipEnd + 24, Song::PlayMode::MidiClip);
+	Engine::audioEngine()->renderNextPeriod();
+	// The correction lands on a tick boundary, which can fall in a later period.
+	for (int period = 0; period < 64 && song->getPlayPos().getTicks() >= clipEnd; ++period)
+	{
+		Engine::audioEngine()->renderNextPeriod();
+	}
+	QVERIFY(song->getPlayPos().getTicks() < clipEnd);  // back inside the clip's loop
+	QCOMPARE(song->loopWraps(), before);              // a seek is not a wrap (include/Song.h loopWraps)
+	QCOMPARE(MidiPlayback::instance().pass(), 0);    // nor a pass, so a recurrence stays on pass 0
+	// A tick that PLAYS on to the clip's end is still a wrap, and still exactly one pass.
+	for (int period = 0; period < 4000 && song->loopWraps() == before; ++period)
+	{
+		Engine::audioEngine()->renderNextPeriod();
+	}
+	QCOMPARE(song->loopWraps(), before + 1);
 	QCOMPARE(MidiPlayback::instance().pass(), 1);
 }

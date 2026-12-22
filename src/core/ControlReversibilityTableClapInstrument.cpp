@@ -75,13 +75,15 @@ const ReversibilityRow kClapInstrumentRows[] = {
 	R("plugin.output_bus_route", RC::TrueInverse, true,
 		"a route is one channel id per bus, held by the instrument's InstrumentOutputBuses and saved with the track",
 		"action checkpoint: the recorded undo step routes the bus back to the channel it had (or nowhere) through "
-		"InstrumentOutputBuses::route; a VST3 aux bus the route activated stays active (no audible effect while "
-		"unrouted)",
+		"InstrumentOutputBuses::route and puts the bus activation back to what it was before the route "
+		"(restoreActivation), so a VST3 aux bus that was inactive is inactive again; the redo switches the buses "
+		"on again; the advertised inverse is control.undo (the step itself)",
 		""),
 	R("plugin.output_buses_create_channels", RC::TrueInverse, true,
 		"the command creates mixer channels and routes buses to them; neither existed before",
 		"action checkpoint: the recorded undo step un-routes every bus it routed and deletes the channels it created "
-		"(Mixer::deleteChannel, found by persistent id); the redo creates and routes them again",
+		"(Mixer::deleteChannel, found by persistent id) and puts the bus activation back to what it was; the redo "
+		"creates, routes and switches them on again",
 		""),
 	R("plugin.midi_parts", RC::NotMutating, false,
 		"reads an instrument track's MIDI parts (InstrumentMidiParts, a RackZones list)",
@@ -120,6 +122,11 @@ const ReversibilityRow kClapInstrumentRows[] = {
 	R("rack.layer_zone_remove", RC::TrueInverse, true,
 		"a removed zone is pure data",
 		"action checkpoint: the recorded undo step re-inserts the captured zone at its own index", ""),
+	R("rack.layer_zone_set", RC::TrueInverse, true,
+		"a zone is pure data - a key range, a velocity range and the layer it plays on - at a fixed index of the zone list",
+		"action checkpoint: the recorded undo step writes the captured zone's previous key and velocity ranges back at "
+		"its own index (RackZones::assign of the whole list), so the first-match order is unchanged",
+		""),
 	R("rack.layer_set", RC::TrueInverse, true,
 		"a layer's mix (mute, solo, level) is three values of the layer rack's own data, published as each layer bus's gain",
 		"action checkpoint: the recorded undo step writes the layer's previous mix back (InstrumentLayers::setMix), which "

@@ -46,7 +46,13 @@
 #include <QStandardPaths>
 
 #include <chrono>
+#include <cstdint>
+#include <limits>
 #include <thread>
+
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 
 #include "lmmsconfig.h"
 
@@ -105,6 +111,39 @@ double valueOf(const QJsonObject& device, const char* key)
 bool available(const QJsonObject& device, const char* key)
 {
 	return device.value(QLatin1String(key)).toObject().value(QStringLiteral("available")).toBool();
+}
+
+//! The process's VmSize from /proc/self/status in bytes; the largest value when it cannot be read.
+std::uint64_t vmSizeBytes()
+{
+	QFile status(QStringLiteral("/proc/self/status"));
+	if (!status.open(QIODevice::ReadOnly)) { return std::numeric_limits<std::uint64_t>::max(); }
+	const QList<QByteArray> lines = status.readAll().split('\n');
+	for (const QByteArray& line : lines)
+	{
+		if (!line.startsWith("VmSize:")) { continue; }
+		return line.mid(7).simplified().split(' ').value(0).toULongLong() * 1024;
+	}
+	return std::numeric_limits<std::uint64_t>::max();
+}
+
+//! The memory-lock mode this host's RLIMIT_MEMLOCK allows, computed from the host alone (gui-1203): everything
+//! pinned when the limit is unlimited or covers VmSize plus 256 MiB, the render buffers when it is above zero.
+QString expectedMemoryLockMode()
+{
+#ifdef __linux__
+	rlimit limit{};
+	if (getrlimit(RLIMIT_MEMLOCK, &limit) != 0) { return QStringLiteral("none"); }
+	constexpr std::uint64_t margin = std::uint64_t{256} * 1024 * 1024;
+	const auto soft = static_cast<std::uint64_t>(limit.rlim_cur);
+	if (limit.rlim_cur == RLIM_INFINITY || (soft >= margin && soft - margin >= vmSizeBytes()))
+	{
+		return QStringLiteral("all");
+	}
+	return soft > 0 ? QStringLiteral("render_buffers") : QStringLiteral("none");
+#else
+	return QStringLiteral("none");
+#endif
 }
 
 constexpr const char* DeviceReadings[] = {"sample_rate", "input_sample_rate", "period_frames", "buffer_frames", "input_latency",
@@ -187,6 +226,42 @@ private slots:
 				key);
 			QVERIFY2(!reading.contains(QStringLiteral("value")), key);  // unavailable, not a zero
 			QVERIFY2(!reading.value(QStringLiteral("unit")).toString().isEmpty(), key);
+		}
+	}
+
+	//! gui-1203: late periods on a swapped-out host came from major page faults on the render thread, so the report
+	//! says what the process pinned: the mode, and a summary a musician can read next to the late-period count.
+	void reportsTheMemoryLockPolicy()
+	{
+		const QJsonObject device = cpuLoad().value(QStringLiteral("audio_device")).toObject();
+		const QJsonObject memory = device.value(QStringLiteral("memory_lock")).toObject();
+		QVERIFY2(!memory.isEmpty(), "audio_device has no memory_lock");
+
+		const QString mode = memory.value(QStringLiteral("mode")).toString();
+		QVERIFY2(mode == QLatin1String("all") || mode == QLatin1String("render_buffers") || mode == QLatin1String("none"),
+			qPrintable(mode));
+		const QString summary = memory.value(QStringLiteral("summary")).toString();
+		QVERIFY2(summary == QLatin1String("all") || summary == QLatin1String("none")
+				|| summary.startsWith(QLatin1String("render buffers only (limit ")),
+			qPrintable(summary));
+		QCOMPARE(mode, expectedMemoryLockMode());
+		// The summary says what the mode says.
+		QCOMPARE(summary == QLatin1String("all"), mode == QLatin1String("all"));
+		QCOMPARE(summary == QLatin1String("none"), mode == QLatin1String("none"));
+		QCOMPARE(memory.value(QStringLiteral("unlimited")).isBool(), true);
+		for (const char* key : {"limit_bytes", "locked_bytes", "regions_locked", "regions_skipped"})
+		{
+			QVERIFY2(memory.value(QLatin1String(key)).isDouble(), key);
+			QVERIFY2(memory.value(QLatin1String(key)).toDouble() >= 0, key);
+		}
+		// Only the render buffers are pinned one by one; a locked byte is within the limit when there is one.
+		if (mode == QLatin1String("render_buffers"))
+		{
+			QVERIFY(memory.value(QStringLiteral("locked_bytes")).toDouble() <= memory.value(QStringLiteral("limit_bytes")).toDouble());
+			// The engine's two input buffers are registered in its constructor, after the policy was applied,
+			// so they are pinned synchronously inside Engine::init - not left to a thread that may start later.
+			QVERIFY(memory.value(QStringLiteral("locked_bytes")).toDouble() > 0);
+			QVERIFY(memory.value(QStringLiteral("regions_locked")).toDouble() >= 2);
 		}
 	}
 

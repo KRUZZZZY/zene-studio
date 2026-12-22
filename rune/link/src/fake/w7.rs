@@ -122,6 +122,12 @@ impl FW7 {
         json!({"track": track, "name": p.tracks.iter().find(|t| t.id == track).map(|t| t.name.clone()).unwrap_or_default(), "lane_count": lanes.as_array().map_or(0, |a| a.len()),
             "lanes": lanes, "take_count": takes, "composite": self.composite(p, track), "play_all_takes": self.play_all.contains(track), "take_groups": []})
     }
+    /// Whether the lane's takes cover all of [begin, end) without a hole (`comp.select_group` asks this).
+    pub(super) fn covers(&self, p: &FProject, track: &str, lane: i64, begin: i64, end: i64) -> bool {
+        let mut takes: Vec<(i64, i64)> = p.clips.iter().filter(|c| c.track == track && self.lane_of.get(&c.id).copied().unwrap_or(0) == lane).map(|c| (c.start, c.start + c.length)).collect();
+        takes.sort();
+        takes.iter().fold(begin, |to, (s, e)| if *s <= to { to.max(*e) } else { to }) >= end
+    }
     fn has_lane(&self, track: &str, lane: i64) -> Result<(), (&'static str, String)> {
         let lanes = self.lanes.get(track).cloned().unwrap_or_default();
         if lanes.iter().any(|x| x.0 == lane) {

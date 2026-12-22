@@ -139,6 +139,8 @@ private:
 	void paintGhosts(QPainter& p) const;
 	void paintNotes(QPainter& p) const;
 	void paintNote(QPainter& p, const Note& note, const QRect& r) const;
+	//! The note the Draw tool would make, in @a note, in @a solid: the fill and the edge a note paints.
+	void paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid) const;
 	void paintDragPreview(QPainter& p) const;
 	void paintDrawPreview(QPainter& p) const;
 	void paintHoverPreview(QPainter& p) const;  //!< the Draw tool's note under the idle pointer
@@ -255,7 +257,7 @@ private:
 	int m_muteTo = -1;                   //!< a mute stroke's state: 1 mute, 0 unmute, -1 not yet decided
 	QString m_justDrawn;                 //!< the note the last click drew: a double-click that drew it is not a properties request
 	ulong m_drawnAt = 0;                 //!< the timestamp of the release that drew it
-	double m_wheelNotches = 0.0;         //!< Alt+wheel notches left over from a partial wheel event
+	qint64 m_wheelAngle = 0;              //!< Alt+wheel angle units left over from a partial notch
 	int m_auditionKey = -1;
 	std::vector<std::pair<int, int>> m_painted;  //!< the paint tool's cells so far: key, start tick
 	double m_panTicks = 0;               //!< the view at a middle-button press

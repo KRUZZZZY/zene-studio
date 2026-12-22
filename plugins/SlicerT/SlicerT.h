@@ -29,6 +29,9 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#ifdef LMMS_TESTING
+#include <functional>
+#endif
 
 #include "AutomatableModel.h"
 #include "ComboBoxModel.h"
@@ -158,13 +161,33 @@ private:
 
 	InstrumentTrack* m_parentTrack;
 
-	//! The playhead the audio thread last published (cluster 4468): three atomics, written by the render
-	//! thread and read by pollPlayhead() on the GUI thread. The render thread never emits a signal.
+	//! The playhead the audio thread last published (cluster 4468): the current position and its
+	//! slice start/end packed as fractions into ONE atomic word, written by the render thread and
+	//! read by pollPlayhead() on the GUI thread. The render thread never emits a signal. One word
+	//! means one store and one load: every load returns exactly one publication whole, however
+	//! many note jobs of this instrument publish at once, with no spin, lock or retry on either
+	//! thread (cluster new-p12-252, round 2 - the round-1 compare-exchange version claim spun on
+	//! the audio thread and its relaxed payloads did not formally synchronize with the reader).
+	//! The fractions are GUI drawing coordinates, quantized to 21-22 bits (steps under 1e-6 of
+	//! the sample, far below a pixel); the stop sentinel (-1, 0, 0) is word 0. The layout is in
+	//! SlicerT.cpp beside publishPlayhead().
 	void publishPlayhead(float current, float start, float end) noexcept;
 	void pollPlayhead();
-	std::atomic<float> m_playheadCurrent{-1.f};
-	std::atomic<float> m_playheadStart{0.f};
-	std::atomic<float> m_playheadEnd{0.f};
+	//! Runs immediately before the single store of publishPlayhead(), at the publication boundary
+	//! where a GUI poll used to read a new current against the old start/end. Empty in a shipping
+	//! build; a test installs a hook that polls or publishes there.
+	void playheadPublishHook() const;
+	std::atomic<std::uint64_t> m_playhead{0};
+#ifdef LMMS_TESTING
+protected:
+	//! Test seams (cluster new-p12-252): the hook a regression test installs at the exact store
+	//! boundary above, and reads/writes that let it publish and poll without private access. Absent
+	//! from a shipping build, which does not define LMMS_TESTING.
+	std::function<void()> m_playheadPublishHook;
+	void testPublishPlayhead(float current, float start, float end) noexcept { publishPlayhead(current, start, end); }
+	void testPollPlayhead() { pollPlayhead(); }
+private:
+#endif
 	//! The values pollPlayhead() last emitted (GUI thread only).
 	float m_shownCurrent = -1.f;
 	float m_shownStart = 0.f;

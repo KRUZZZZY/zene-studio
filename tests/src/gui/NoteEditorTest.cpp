@@ -24,21 +24,32 @@
 
 #include <QtTest>
 
+#include <QAbstractItemView>
 #include <QActionGroup>
+#include <QApplication>
 #include <QComboBox>
+#include <QDir>
+#include <QHash>
 #include <QImage>
 #include <QJsonArray>
+#include <QMenu>
 #include <QPainter>
+#include <QStyle>
+#include <QStyleOptionComboBox>
 #include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
 
+#include <limits>
+
+#include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "ControllerLaneView.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
+#include "MusicalTime.h"
 #include "Note.h"
 #include "NoteCanvas.h"
 #include "NoteEditor.h"
@@ -48,6 +59,7 @@
 #include "Shell.h"
 #include "ShellChrome.h"
 #include "ShellLayout.h"
+#include "ShellOverflow.h"
 #include "MenuTestSupport.h"
 #include "Song.h"
 #include "StepRecorderWidget.h"
@@ -66,6 +78,42 @@ ControlResult invoke(const QString& id, const QJsonObject& args = {})
 
 bool undo() { return invoke(QStringLiteral("control.undo")).ok; }
 
+//! How far into the key column the tonic's mark reaches and the narrower mark of the other
+//! in-scale keys does not (gui-1129).
+constexpr int kKeyBarProbe = 4;
+
+//! The note editor's lane chooser: the box it announces as "Expression lane".
+QComboBox* laneChooser(NoteEditor* editor)
+{
+	for (QComboBox* box : editor->findChildren<QComboBox*>())
+	{
+		if (box->accessibleName() == NoteEditor::tr("Expression lane")) { return box; }
+	}
+	return nullptr;
+}
+
+//! The first separator of the lane chooser: the item that carries no data, so it names neither a lane's
+//! number nor a controller's id (NoteEditorToolbar::buildLaneChooser inserts two of them).
+int firstSeparator(const QComboBox* box)
+{
+	for (int i = 0; i < box->count(); ++i)
+	{
+		if (!box->itemData(i).isValid()) { return i; }
+	}
+	return -1;
+}
+
+//! The width the lane chooser draws its current name in: its style's frame, padding and arrow taken
+//! out of the box, which is what Qt clips the name to (gui-1201).
+int laneFieldWidth(QComboBox* box)
+{
+	QStyleOptionComboBox option;
+	option.initFrom(box);
+	option.rect = box->rect();
+	option.currentText = box->currentText();
+	return box->style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, box).width();
+}
+
 Note* noteAt(MidiClip* clip, int position, int key)
 {
 	for (Note* note : clip->notes())
@@ -73,6 +121,109 @@ Note* noteAt(MidiClip* clip, int position, int key)
 		if (note->pos().getTicks() == position && note->key() == key) { return note; }
 	}
 	return nullptr;
+}
+
+//! How many pixels of @a band differ from the colour that fills most of it: the glyphs of a label drawn
+//! there, and none at all when the row painted no label.
+int inkPixels(const QImage& image, const QRect& band)
+{
+	QHash<QRgb, int> counts;
+	for (int y = band.top(); y <= band.bottom(); ++y)
+	{
+		for (int x = band.left(); x <= band.right(); ++x) { ++counts[image.pixel(x, y)]; }
+	}
+	QRgb face = 0;
+	int most = -1;
+	for (auto it = counts.cbegin(); it != counts.cend(); ++it)
+	{
+		if (it.value() > most) { most = it.value(); face = it.key(); }
+	}
+	int ink = 0;
+	for (int y = band.top(); y <= band.bottom(); ++y)
+	{
+		for (int x = band.left(); x <= band.right(); ++x)
+		{
+			if (image.pixel(x, y) != face) { ++ink; }
+		}
+	}
+	return ink;
+}
+
+//! Counts the paints one widget receives. A test drains the queue, acts, and pumps it again: what a paint
+//! went to then was asked for by the act (no waits and no timers - the queue is empty when the act starts).
+class PaintProbe : public QObject
+{
+public:
+	void reset() { m_paints = 0; }
+	int paints() const { return m_paints; }
+
+protected:
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() == QEvent::Paint) { ++m_paints; }
+		return QObject::eventFilter(watched, event);
+	}
+
+private:
+	int m_paints = 0;
+};
+
+/*! cluster-4309 evidence: `canvas` before/after the Alt+wheel drive, written to
+ *  $ZENE_EVIDENCE_PNG when set (two frames side by side) - the screenshot a
+ *  reviewer reads. The "before" frame is `before`, the "after" is the canvas as
+ *  it stands when this is called. Placed after the QCOMPARE assertions in the
+ *  wheel slots so the red/green verdict is unchanged. */
+void saveWheelEvidence(const QImage& before, QWidget* canvas)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || canvas == nullptr || before.isNull()) { return; }
+	QCoreApplication::processEvents();
+	const QImage afterImage = canvas->grab().toImage();
+	if (afterImage.isNull()) { return; }
+	const int gap = 16;
+	QImage combined(before.width() + afterImage.width() + gap,
+		std::max(before.height(), afterImage.height()), QImage::Format_ARGB32_Premultiplied);
+	combined.fill(Qt::transparent);
+	QPainter painter(&combined);
+	painter.drawImage(0, 0, before);
+	painter.drawImage(before.width() + gap, 0, afterImage);
+	painter.end();
+	combined.save(QString::fromLocal8Bit(path), "PNG");
+}
+
+/*! gui-1211 evidence: the open Groove submenu (listing the named groove) beside the
+ *  editor, written to $ZENE_EVIDENCE_PNG when set - the screenshot a reviewer reads. */
+void saveGrooveEvidence(QMenu* grooveMenu, QWidget* editor)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || grooveMenu == nullptr || editor == nullptr) { return; }
+	grooveMenu->popup(editor->mapToGlobal(QPoint(10, 10)));
+	QCoreApplication::processEvents();
+	const QImage menuImage = grooveMenu->grab().toImage();
+	const QImage editorImage = editor->grab().toImage();
+	grooveMenu->close();
+	if (menuImage.isNull() || editorImage.isNull()) { return; }
+	const int gap = 16;
+	QImage combined(menuImage.width() + editorImage.width() + gap,
+		std::max(menuImage.height(), editorImage.height()), QImage::Format_ARGB32_Premultiplied);
+	combined.fill(Qt::transparent);
+	QPainter painter(&combined);
+	painter.drawImage(0, 0, menuImage);
+	painter.drawImage(menuImage.width() + gap, 0, editorImage);
+	painter.end();
+	combined.save(QString::fromLocal8Bit(path), "PNG");
+}
+
+/*! new-p9-87 evidence: the editor with the controller lane after the stroke at the last ticks,
+ *  committed curve and readout in place, written to $ZENE_EVIDENCE_PNG when set - the picture a
+ *  reviewer reads. */
+void saveLaneEvidence(QWidget* lane)
+{
+	const QByteArray path = qgetenv("ZENE_EVIDENCE_PNG");
+	if (path.isEmpty() || lane == nullptr) { return; }
+	QCoreApplication::processEvents();
+	const QImage image = lane->window()->grab().toImage();
+	if (!image.isNull()) { image.save(QString::fromLocal8Bit(path), "PNG"); }
 }
 
 } // namespace
@@ -317,6 +468,103 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{2});
 	}
 
+	//! new-p9-305: a 3 px move must be sampled every 2 px at most. This move's end sits above the note and
+	//! its start left of it; the only sampled point of the path inside the note is its top-left corner,
+	//! the move's middle sample. One step (3/2 truncated to 1, the old count) samples only the end and
+	//! jumps over that corner.
+	void anEraseStrokeSamplesEveryTwoPixelsOnASparseMove()
+	{
+		constexpr int start = 300;
+		constexpr int key = 62;
+		m_clip->addNote(Note(TimePos(48), TimePos(start), key, 100), false);
+		m_clip->rearrangeAllNotes();
+		Note* note = noteAt(m_clip, start, key);
+		QVERIFY(note != nullptr);
+
+		NoteCanvas* canvas = m_editor->canvas();
+		const QRect rect = canvas->noteRect(*note);
+		QVERIFY(rect.width() > 8);  // a long note: its touch target is its rect, no wider target to save it
+		const QPoint from(rect.left() - 1, rect.top() + 2);
+		const QPoint to(rect.left(), rect.top() - 1);
+		const QPoint corner(rect.left(), rect.top());
+		QVERIFY(!rect.contains(from) && !rect.contains(to));
+		QVERIFY(canvas->noteAt(from) == nullptr && canvas->noteAt(to) == nullptr);
+		QCOMPARE(canvas->noteAt(corner), note);
+
+		// The picture before and after the stroke, kept when ZENE_GUI_EVIDENCE names a directory (as in
+		// NoteEditorFlTest): the note this corner-crossing move erases, and the row without it.
+		const auto keepEvidence = [canvas, rect](const QString& name) {
+			const QString dir = qEnvironmentVariable("ZENE_GUI_EVIDENCE");
+			if (dir.isEmpty()) { return; }
+			const QRect around = rect.adjusted(-24, -rect.height(), 24, rect.height());
+			canvas->grab().toImage().copy(around.intersected(canvas->rect())).save(dir + QLatin1Char('/') + name, "PNG");
+		};
+		keepEvidence(QStringLiteral("erase-sparse-before.png"));
+
+		m_editor->setTool(NoteTool::Erase);
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(canvas, to);
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);
+		keepEvidence(QStringLiteral("erase-sparse-after.png"));
+		QVERIFY2(noteAt(m_clip, start, key) == nullptr, "the corner the sparse move crossed was not erased");
+		QVERIFY(undo());
+		QVERIFY(noteAt(m_clip, start, key) != nullptr);
+	}
+
+	//! new-p9-305: a stroke released at a new position (no final move event) still crosses the notes
+	//! between the last move and the release point - as the Paint stroke already samples on release.
+	void anEraseStrokeSamplesItsReleaseSegment()
+	{
+		constexpr int start = 300;
+		constexpr int key = 62;
+		m_clip->addNote(Note(TimePos(48), TimePos(start), key, 100), false);
+		m_clip->rearrangeAllNotes();
+		Note* note = noteAt(m_clip, start, key);
+		QVERIFY(note != nullptr);
+
+		NoteCanvas* canvas = m_editor->canvas();
+		const QRect rect = canvas->noteRect(*note);
+		const QPoint from(rect.left() - 16, rect.center().y());
+		const QPoint to = rect.center();
+		QVERIFY(canvas->noteAt(from) == nullptr);
+		QVERIFY(rect.contains(to));
+
+		m_editor->setTool(NoteTool::Erase);
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);  // no move: release is the only step
+		QVERIFY2(noteAt(m_clip, start, key) == nullptr, "the note on the release segment was not erased");
+		QVERIFY(undo());
+		QVERIFY(noteAt(m_clip, start, key) != nullptr);
+	}
+
+	//! new-p9-305: the Mute stroke shares the Erase stroke's path walk, so its release segment counts too.
+	void aMuteStrokeSamplesItsReleaseSegment()
+	{
+		constexpr int start = 300;
+		constexpr int key = 62;
+		m_clip->addNote(Note(TimePos(48), TimePos(start), key, 100), false);
+		m_clip->rearrangeAllNotes();
+		Note* note = noteAt(m_clip, start, key);
+		QVERIFY(note != nullptr);
+		QVERIFY(!note->muted());
+
+		NoteCanvas* canvas = m_editor->canvas();
+		const QRect rect = canvas->noteRect(*note);
+		const QPoint from(rect.left() - 16, rect.center().y());
+		const QPoint to = rect.center();
+		QVERIFY(canvas->noteAt(from) == nullptr);
+		QVERIFY(rect.contains(to));
+
+		m_editor->setTool(NoteTool::Mute);
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);  // no move: release is the only step
+		Note* crossed = noteAt(m_clip, start, key);
+		QVERIFY(crossed != nullptr);
+		QVERIFY2(crossed->muted(), "the note on the release segment was not muted");
+		QVERIFY(undo());
+		QVERIFY(!noteAt(m_clip, start, key)->muted());
+	}
+
 	void aRubberBandSelects()
 	{
 		m_editor->setTool(NoteTool::Select);
@@ -337,6 +585,88 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{2});
 	}
 
+	//! cluster new-p23-192: folding to the used keys of an EMPTY clip has nothing to fold to, so the grid
+	//! shows every key - and the header says so: the button unchecks itself, and the state the editor
+	//! reports is none, not a folded view of all 128 keys. Driven through the button a user clicks.
+	void foldingToTheUsedKeysOfAnEmptyClipShowsEveryKeyAndReportsNone()
+	{
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		empty->changeLength(TimePos(192));
+		m_editor->resize(1600, 800);  // room for the whole header, so the button is on screen
+		m_editor->setClip(empty);
+		QCoreApplication::processEvents();  // the header's reflow
+		NoteGrid& g = m_editor->state().grid;
+		QCOMPARE(g.rowCount(), 128);
+		QCOMPARE(g.fold(), NoteFold::None);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to used keys"));
+		QVERIFY2(fold != nullptr, "the toolbar has no Fold to used keys button");
+		QVERIFY2(fold->isVisible(), "the toolbar shows the Fold to used keys button");
+		QTest::mouseClick(fold, Qt::LeftButton, Qt::NoModifier, fold->rect().center());
+		QCOMPARE(g.rowCount(), 128);
+		QCOMPARE(g.fold(), NoteFold::None);
+		QVERIFY2(!fold->isChecked(), "the button reports no fold when every key is shown");
+		QCOMPARE(m_editor->describe().value(QStringLiteral("fold")).toString(), QStringLiteral("none"));
+		// Evidence for the report's screenshot, not an assertion: the header's own fold entries, where a
+		// narrow editor keeps them, with no fold checked.
+		const QString shot = qEnvironmentVariable("ZENE_FOLD_SHOT");
+		if (!shot.isEmpty()) { QVERIFY(saveFoldMenu(shot)); }
+		m_editor->setClip(m_clip);
+		delete empty;
+	}
+
+	void switchingToAnEmptyClipClearsTheActiveFoldButton()
+	{
+		m_editor->resize(1600, 800);
+		QCoreApplication::processEvents();
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to used keys"));
+		QVERIFY(fold != nullptr);
+		QTest::mouseClick(fold, Qt::LeftButton);
+		QVERIFY(fold->isChecked());
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Used);
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		m_editor->setClip(empty);
+		QCOMPARE(m_editor->state().grid.rowCount(), 128);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::None);
+		QVERIFY(!fold->isChecked());
+		m_editor->setClip(m_clip);
+		delete empty;
+	}
+
+	void drumFoldSurvivesWhenNamedKeysArriveAsTheClipChanges()
+	{
+		m_editor->setFold(NoteFold::Drums);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Drums);
+		const QString track = control::trackIdOf(m_track);
+		QVERIFY(invoke(QStringLiteral("key_names.preset"), {{QStringLiteral("track"), track}, {QStringLiteral("preset"), QStringLiteral("gm_drums")}}).ok);
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(empty != nullptr);
+		m_editor->setClip(empty);
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::Drums);
+		QCOMPARE(m_editor->state().grid.rowCount(), 47);
+		m_editor->setClip(m_clip);
+		delete empty;
+		QVERIFY(invoke(QStringLiteral("key_names.preset"), {{QStringLiteral("track"), track}, {QStringLiteral("preset"), QStringLiteral("none")}}).ok);
+	}
+
+	void clearingTheScaleClearsTheActiveFoldButton()
+	{
+		QVERIFY(invoke(QStringLiteral("scale.set"), {{QStringLiteral("scale"), QStringLiteral("Major")}}).ok);
+		QTimer* tick = nullptr;
+		for (QTimer* timer : m_editor->findChildren<QTimer*>()) { if (timer->interval() == 33) { tick = timer; } }
+		QVERIFY(tick != nullptr);
+		QMetaObject::invokeMethod(tick, "timeout");
+		m_editor->setFold(NoteFold::Scale);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to scale"));
+		QVERIFY(fold != nullptr);
+		QVERIFY(fold->isChecked());
+		QVERIFY(invoke(QStringLiteral("scale.set"), {{QStringLiteral("scale"), QString()}}).ok);
+		QMetaObject::invokeMethod(tick, "timeout");
+		QCOMPARE(m_editor->state().grid.fold(), NoteFold::None);
+		QVERIFY(!fold->isChecked());
+	}
+
 	void theVelocityLaneDrawsAndIsOneUndo()
 	{
 		m_editor->setLane(NoteLane::Velocity);
@@ -351,6 +681,54 @@ private slots:
 		QVERIFY(undo());
 		QCOMPARE(static_cast<int>(m_clip->notes()[0]->getVolume()), 100);
 		QCOMPARE(static_cast<int>(m_clip->notes()[1]->getVolume()), 100);
+	}
+
+	void theTimbreLaneDrawsAndIsOneUndo()
+	{
+		m_editor->setLane(NoteLane::Timbre);
+		NoteLaneView* lane = m_editor->laneView();
+		const int x0 = static_cast<int>(m_editor->state().grid.xOfTick(0));
+		const int x1 = static_cast<int>(m_editor->state().grid.xOfTick(192));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x0, 2));
+		QTest::mouseMove(lane, QPoint(x1, 2));
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x1, 2));
+		QVERIFY(m_clip->notes()[0]->mpeTimbre() > 100);
+		QVERIFY(m_clip->notes()[1]->mpeTimbre() > 100);
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes()[0]->mpeTimbre(), 0);
+		QCOMPARE(m_clip->notes()[1]->mpeTimbre(), 0);
+	}
+
+	void thePressureLaneDrawsAndIsOneUndo()
+	{
+		m_editor->setLane(NoteLane::Pressure);
+		NoteLaneView* lane = m_editor->laneView();
+		const int x0 = static_cast<int>(m_editor->state().grid.xOfTick(0));
+		const int x1 = static_cast<int>(m_editor->state().grid.xOfTick(192));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x0, 2));
+		QTest::mouseMove(lane, QPoint(x1, 2));
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x1, 2));
+		QVERIFY(m_clip->notes()[0]->mpePressure() > 100);
+		QVERIFY(m_clip->notes()[1]->mpePressure() > 100);
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes()[0]->mpePressure(), 0);
+		QCOMPARE(m_clip->notes()[1]->mpePressure(), 0);
+	}
+
+	void thePitchLaneDrawsAndIsOneUndo()
+	{
+		m_editor->setLane(NoteLane::Pitch);
+		NoteLaneView* lane = m_editor->laneView();
+		const int x0 = static_cast<int>(m_editor->state().grid.xOfTick(0));
+		const int x1 = static_cast<int>(m_editor->state().grid.xOfTick(192));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x0, 2));
+		QTest::mouseMove(lane, QPoint(x1, 2));
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, QPoint(x1, 2));
+		QVERIFY(m_clip->notes()[0]->mpePitchCents() > 100);
+		QVERIFY(m_clip->notes()[1]->mpePitchCents() > 100);
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes()[0]->mpePitchCents(), 0);
+		QCOMPARE(m_clip->notes()[1]->mpePitchCents(), 0);
 	}
 
 	void aFastVelocityLaneStrokeTakesTheNotesItSkipsOver()
@@ -377,6 +755,41 @@ private slots:
 		QVERIFY(static_cast<int>(middle->getVolume()) > 190);  // the stem the drag skipped over
 	}
 
+	//! Cluster 5190: a fast stroke ends in the release. When the final move is coalesced away, the
+	//! release's own segment is still a segment the pointer travelled, so every stem it crosses -
+	//! and the stem it lands on - takes the value, as the paint tool's release closes its last
+	//! segment (NoteCanvas::mouseReleaseEvent). One move to the tick-96 stem, then the release
+	//! alone at the tick-192 stem: only that last walk can reach ticks 144 and 192.
+	void aFastVelocityLaneStrokeEndingInAReleaseTakesTheNotesItCrosses()
+	{
+		m_editor->setLane(NoteLane::Velocity);
+		NoteLaneView* lane = m_editor->laneView();
+		QVERIFY(lane != nullptr && lane->isVisible());
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 60}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24}}).ok);
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 144}, {QStringLiteral("length"), 24}}).ok);
+		const Note* middle = noteAt(m_clip, 96, 60);
+		const Note* skipped = noteAt(m_clip, 144, 62);
+		const Note* last = noteAt(m_clip, 192, 64);
+		QVERIFY(middle != nullptr && skipped != nullptr && last != nullptr);
+		QCOMPARE(static_cast<int>(skipped->getVolume()), 100);
+		QCOMPARE(static_cast<int>(last->getVolume()), 100);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPoint from(static_cast<int>(g.xOfTick(0)) + 1, 2);   // the first stem
+		const QPoint mid(static_cast<int>(g.xOfTick(96)) + 1, 2);   // the middle stem, by a move
+		const QPoint to(static_cast<int>(g.xOfTick(192)) + 1, 2);   // the last stem, by the release alone
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(lane, mid);
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, to);
+		QVERIFY(static_cast<int>(m_clip->notes()[0]->getVolume()) > 190);
+		QVERIFY(static_cast<int>(middle->getVolume()) > 190);
+		QVERIFY(static_cast<int>(skipped->getVolume()) > 190);  // between the last move and the release
+		QVERIFY(static_cast<int>(last->getVolume()) > 190);     // the stem the release lands on
+		QTest::mouseMove(lane, QPoint(lane->width() - 20, lane->height() - 20));  // park clear of the stems
+		captureWindowIfAsked(QStringLiteral("velocity-lane-fast-stroke-release"));
+	}
+
 	void anAltWheelMovesTheVelocityAsFarAsTheNotchesWent()
 	{
 		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
@@ -391,6 +804,66 @@ private slots:
 		QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 240), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
 		QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
 		QCOMPARE(static_cast<int>(note->getVolume()), 110);
+	}
+
+	void anAltWheelKeepsFractionalNotchesUntilTheyMakeWholeOnes()
+	{
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		QCOMPARE(static_cast<int>(note->getVolume()), 100);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPointF at(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		// A high-resolution wheel sends eight 15-unit events per notch: the first seven must not move
+		// the velocity at all, and the eighth completes one notch (+5). The old sign-only code moved
+		// it by a full step on the very first event.
+		for (int i = 0; i < 7; ++i)
+		{
+			QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+			QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			QCOMPARE(static_cast<int>(note->getVolume()), 100);
+		}
+		QWheelEvent eighth(at, at, QPoint(0, 0), QPoint(0, 15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(m_editor->canvas(), &eighth);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+		// The same holds going down: one -15 event is only a fraction of a notch and changes nothing.
+		QWheelEvent down(at, at, QPoint(0, 0), QPoint(0, -15), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(m_editor->canvas(), &down);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+	}
+
+	void anAltWheelAccumulatesSingleAngleUnitsExactly()
+	{
+		m_editor->setColorMode(NoteColor::Velocity);
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		const NoteGrid& g = m_editor->state().grid;
+		const QPointF at(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		const QImage before = m_editor->canvas()->grab().toImage();  // cluster-4309 evidence (after the asserts)
+		for (int i = 0; i < 120; ++i)
+		{
+			QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 1), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+			QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			QCOMPARE(static_cast<int>(note->getVolume()), i == 119 ? 105 : 100);
+		}
+		// Ten more exact one-notch sequences (1200 one-unit events, +50 velocity): the note's
+		// velocity colour moves visibly, and the after-frame shows the driven end state.
+		for (int n = 0; n < 10; ++n)
+		{
+			for (int i = 0; i < 120; ++i)
+			{
+				QWheelEvent wheel(at, at, QPoint(0, 0), QPoint(0, 1), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+				QCoreApplication::sendEvent(m_editor->canvas(), &wheel);
+			}
+			QCOMPARE(static_cast<int>(note->getVolume()), 110 + 5 * n);
+		}
+		QCOMPARE(static_cast<int>(note->getVolume()), 155);
+		saveWheelEvidence(before, m_editor->canvas());
 	}
 
 	void aTrackpadWheelScrollsAndZoomsWhereAMouseWheelDoes()
@@ -416,6 +889,76 @@ private slots:
 		QVERIFY(m_editor->state().grid.pixelsPerTick() > zoomBefore);
 	}
 
+	void aTrackpadWheelDrivesEveryBranchPixelOnly()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		const QPointF at(100.0, 100.0);
+		NoteGrid& g = m_editor->state().grid;
+		// Shift+wheel scrolls sideways: a pixel-only vertical delta must move scrollTicks, not nothing.
+		g.setScrollTicks(100);
+		QWheelEvent shiftWheel(at, at, QPoint(0, 60), QPoint(0, 0), Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &shiftWheel);
+		QVERIFY(g.scrollTicks() < 100);
+		// A sideways two-finger trackpad swipe sends pixelDelta.x() only: it must scroll sideways too.
+		g.setScrollTicks(100);
+		QWheelEvent sideWheel(at, at, QPoint(60, 0), QPoint(0, 0), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &sideWheel);
+		QVERIFY(g.scrollTicks() < 100);
+		// Alt+wheel off a note resizes the rows in the direction wheeled: positive pixels grow them.
+		const int rowsBefore = g.rowHeight();
+		const QPointF offNote(300.0, 100.0);
+		QWheelEvent altWheel(offNote, offNote, QPoint(0, 60), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &altWheel);
+		QCOMPARE(g.rowHeight(), rowsBefore + 1);
+		QWheelEvent altWheelBack(offNote, offNote, QPoint(0, -60), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &altWheelBack);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+		// Alt+wheel over a note edits its velocity: 120 pixels is one notch, as 120 angle units are.
+		QVERIFY(invoke(QStringLiteral("note.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("key"), 62}, {QStringLiteral("position"), 96}, {QStringLiteral("length"), 24},
+			{QStringLiteral("velocity"), 100}}).ok);
+		const Note* note = noteAt(m_clip, 96, 62);
+		QVERIFY(note != nullptr);
+		const QPointF onNote(g.xOfTick(96) + 2, g.yOfKey(62) + g.rowHeight() / 2);
+		QWheelEvent noteWheel(onNote, onNote, QPoint(0, 120), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(canvas, &noteWheel);
+		QCOMPARE(static_cast<int>(note->getVolume()), 105);
+		// Optional evidence capture (repo pattern): after ten more Alt pixel wheels the rows stand
+		// taller, the state this test drove; the product's window.screenshot renders it when asked.
+		const QString shot = qEnvironmentVariable("ZENE_CLUSTER_4308_SCREENSHOT");
+		if (!shot.isEmpty())
+		{
+			for (int i = 0; i < 10; ++i)
+			{
+				QWheelEvent grow(offNote, offNote, QPoint(0, 60), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+				QCoreApplication::sendEvent(canvas, &grow);
+			}
+			g.setScrollTicks(0);
+			g.setScrollY(std::max(0, g.rowOfKey(64) * g.rowHeight()));
+			m_editor->activateWindow();
+			QCoreApplication::processEvents();
+			const ControlResult taken = invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+			if (!taken.ok) { QVERIFY(m_editor->grab().save(shot, "PNG")); }
+		}
+	}
+
+	void aZeroDeltaScrollPhaseWheelDoesNotShrinkRows()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		NoteGrid& g = m_editor->state().grid;
+		// Trackpads bracket a scroll gesture with ScrollBegin/ScrollEnd events that carry no delta
+		// at all: off a note with Alt held they must be no-ops, not a row-height step down.
+		const int rowsBefore = g.rowHeight();
+		const QPointF offNote(300.0, 100.0);
+		QWheelEvent begin(offNote, offNote, QPoint(0, 0), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::ScrollBegin, false);
+		QCoreApplication::sendEvent(canvas, &begin);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+		QWheelEvent end(offNote, offNote, QPoint(0, 0), QPoint(0, 0), Qt::NoButton, Qt::AltModifier, Qt::ScrollEnd, false);
+		QCoreApplication::sendEvent(canvas, &end);
+		QCOMPARE(g.rowHeight(), rowsBefore);
+	}
+
 	void aRightClickOnAKeyDoesNotAuditionIt()
 	{
 		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
@@ -436,6 +979,88 @@ private slots:
 		QVERIFY(piano->isKeyPressed(64));
 		QTest::mouseRelease(keyboard, Qt::LeftButton, Qt::NoModifier, at);
 		QVERIFY(!piano->isKeyPressed(64));
+	}
+
+	//! gui-1129: with a scale highlighted the tonic's rows read stronger than the other in-scale
+	//! rows, so C5 is findable at a glance next to B4 and D5 instead of looking like either.
+	void theScaleHighlightMarksTheRootRowDifferently()
+	{
+		highlightCMajorFrom(64);
+		const NoteGrid& g = m_editor->state().grid;
+		const QImage image = m_editor->canvas()->grab().toImage();
+		const int x = static_cast<int>(g.xOfTick(600)) + 6;  // between two grid lines, past the notes
+		const QColor root = rowColour(image, 60, x);
+		const QColor third = rowColour(image, 64, x);
+		const QColor beyond = rowColour(image, 61, x);  // C#5, outside C major
+		QVERIFY(g.inScale(60) && g.inScale(64) && !g.inScale(61));
+		QVERIFY2(third != beyond, qPrintable(QStringLiteral("an in-scale row is tinted (%1) against an out-of-scale one (%2)")
+			.arg(third.name(), beyond.name())));
+		QVERIFY2(root != third, qPrintable(QStringLiteral("C5 (%1) must not look like the in-scale E5 (%2)")
+			.arg(root.name(), third.name())));
+		QVERIFY2(root != beyond, qPrintable(QStringLiteral("C5 (%1) must stand out from C#5 (%2)")
+			.arg(root.name(), beyond.name())));
+	}
+
+	//! gui-1129: the key column beside the grid marks the same root row more strongly than the
+	//! other in-scale keys, so the two halves of the piano roll agree on which row is the tonic.
+	void theKeyColumnMarksTheRootKeyMoreStronglyThanTheOtherScaleKeys()
+	{
+		highlightCMajorFrom(64);
+		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
+		QVERIFY(keyboard != nullptr && keyboard->isVisible());
+		const QImage image = keyboard->grab().toImage();
+		// Both keys carry the in-scale mark in its first columns ...
+		QVERIFY2(rowColour(image, 60, 1) == rowColour(image, 64, 1), "both in-scale keys carry the accent mark");
+		// ... and only the tonic's reaches the probe column, 4 px in.
+		const QColor root = rowColour(image, 60, kKeyBarProbe);
+		const QColor third = rowColour(image, 64, kKeyBarProbe);
+		QVERIFY2(root != third, qPrintable(QStringLiteral("the tonic's key mark (%1) must differ from another in-scale "
+			"key's (%2)").arg(root.name(), third.name())));
+	}
+
+	//! gui-1201-session-notes-d-pr1: below 16 px rows the key column names only the C of each octave, so a
+	//! fold whose keys hold no C at all (D major: D E F# G A B C#) left the column with no name on any row
+	//! while the notes kept theirs. The first row shown whole now carries the reference, and rows tall
+	//! enough name every key as before.
+	void theKeyColumnNamesARowWhenNoCIsOnScreen()
+	{
+		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
+		QVERIFY(keyboard != nullptr && keyboard->isVisible());
+		NoteGrid& g = m_editor->state().grid;
+		g.setRowHeight(14);  // the default: shorter than the 16 px at which every key is named
+		// The probe's own control: at this row height a C row IS named, so ink in a row is a label.
+		highlightCMajorFrom(60);
+		const QImage named = keyboard->grab().toImage();
+		QVERIFY2(inkPixels(named, labelBand(named, 60)) > 0, "C5's row carries its name at 14 px rows");
+		foldToDMajorFromTheToolbar();
+		g.setScrollY(0);
+		emit m_editor->stateChanged();
+		const QImage image = keyboard->grab().toImage();
+		const int top = g.rows()[0];
+		const int plain = firstWhiteKeyBelow(g, 0);
+		QVERIFY2(!NoteGrid::isBlackKey(top) && plain > 0, "the two probe rows are white keys, filled with one colour");
+		QVERIFY2(inkPixels(image, labelBand(image, top)) > 0,
+			qPrintable(QStringLiteral("no row of the key column is named: %1 (the top row) and %2 are both blank")
+				.arg(NoteGrid::keyName(top), NoteGrid::keyName(plain))));
+		QVERIFY2(inkPixels(image, labelBand(image, plain)) == 0, "only the reference row is named, not every row");
+		g.setRowHeight(24);  // taller rows name every key, the reference row or not
+		emit m_editor->stateChanged();
+		const QImage tall = keyboard->grab().toImage();
+		QVERIFY2(inkPixels(tall, labelBand(tall, plain)) > 0, "a 24 px row carries its key's name");
+	}
+
+	void anOffscreenCDoesNotHideTheKeyReference()
+	{
+		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
+		QVERIFY(keyboard != nullptr && keyboard->isVisible());
+		NoteGrid& g = m_editor->state().grid;
+		g.setRowHeight(14);
+		g.setScrollY(g.rowOfKey(71) * 14);
+		keyboard->resize(keyboard->width(), 11 * 14);
+		emit m_editor->stateChanged();
+		QCOMPARE(g.yOfKey(60), keyboard->height());
+		const QImage image = keyboard->grab().toImage();
+		QVERIFY2(inkPixels(image, labelBand(image, 71)) > 0, "an offscreen C must not suppress the visible reference");
 	}
 
 	void anAgentsEditShowsAtOnce()
@@ -604,6 +1229,64 @@ private slots:
 		delete empty;
 	}
 
+	//! gui-1211: a clip opened while the canvas is too small leaves the fit pending; when layout
+	//! later gives the canvas its usable size (the canvas's own resize, with the editor's size
+	//! unchanged), the deferred fit runs then instead of leaving the default rows on screen.
+	void deferredFitRunsWhenTheCanvasGetsAUsableSize()
+	{
+		auto* editor = new NoteEditor;
+		editor->resize(1200, 640);
+		editor->show();
+		QVERIFY(QTest::qWaitForWindowExposed(editor));
+		editor->canvas()->resize(10, 10);  // below the fit's 60 px floor: the fit stays pending
+		MidiClip* narrow = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(narrow != nullptr);
+		narrow->addNote(Note(TimePos(48), TimePos(0), 60, 100), false);
+		narrow->addNote(Note(TimePos(48), TimePos(48), 64, 100), false);
+		narrow->rearrangeAllNotes();
+		narrow->changeLength(TimePos(192));
+		editor->setClip(narrow);
+		QVERIFY2(editor->canvas()->height() < 60 || editor->canvas()->width() < 60,
+			"precondition: the canvas was too small for the fit when the clip opened");
+		editor->canvas()->resize(1000, 500);  // layout gives the canvas its size; the editor does not resize
+		QCoreApplication::processEvents();  // resize events are posted, not delivered by resize()
+		QVERIFY2(editor->canvas()->width() >= 60 && editor->canvas()->height() >= 60,
+			"precondition: the canvas kept its usable size once the resize was delivered");
+		const QJsonObject state = editor->describe();
+		const int top = state.value(QStringLiteral("top_key")).toInt();
+		const int bottom = state.value(QStringLiteral("bottom_key")).toInt();
+		QVERIFY2(top >= 64 && bottom <= 60, "the deferred fit centred the used pitches once the canvas was sized");
+		QVERIFY2(state.value(QStringLiteral("row_height")).toInt() > 14, "the narrow range got the fitted taller rows");
+		delete editor;
+		delete narrow;
+	}
+
+	//! gui-1211 sibling: an explicit zoom before the canvas-sized retry wins - the retry must not
+	//! resurrect the deferred fit that setZoom cancelled (NoteEditor::setZoom clears m_pendingFit).
+	void explicitZoomWinsOverTheDeferredFitOnACanvasResize()
+	{
+		auto* editor = new NoteEditor;
+		editor->resize(1200, 640);
+		editor->show();
+		QVERIFY(QTest::qWaitForWindowExposed(editor));
+		editor->canvas()->resize(10, 10);
+		MidiClip* narrow = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(narrow != nullptr);
+		narrow->addNote(Note(TimePos(48), TimePos(0), 60, 100), false);
+		narrow->addNote(Note(TimePos(48), TimePos(48), 64, 100), false);
+		narrow->rearrangeAllNotes();
+		narrow->changeLength(TimePos(192));
+		editor->setClip(narrow);
+		editor->setZoom(2.5);  // explicit zoom cancels the pending fit
+		editor->canvas()->resize(1000, 500);
+		QCoreApplication::processEvents();
+		QVERIFY2(editor->canvas()->width() >= 60 && editor->canvas()->height() >= 60,
+			"precondition: the canvas kept its usable size once the resize was delivered");
+		QCOMPARE(editor->describe().value(QStringLiteral("zoom")).toDouble(), 2.5);
+		delete editor;
+		delete narrow;
+	}
+
 	void thePaintToolLaysANoteOnEveryCellItCrossesAsOneEdit()
 	{
 		m_editor->setTool(NoteTool::Paint);
@@ -641,6 +1324,28 @@ private slots:
 			QVERIFY2(noteAt(m_clip, tick, 62) != nullptr, qPrintable(QStringLiteral("no painted note at %1").arg(tick)));
 		}
 		QCOMPARE(m_clip->notes().size(), std::size_t{19});
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	void aSparsePaintStrokeWithOneTickCellsAtFarZoomPaintsEveryTickItCrosses()
+	{
+		m_editor->setTool(NoteTool::Paint);
+		m_editor->setGridTicks(1);
+		m_editor->setZoom(0.02);  // the minimum zoom: one tick is 0.02 px, far narrower than two pixels
+		QCOMPARE(m_editor->state().gridTicks, 1);
+		const int y = point(300, 62).y();
+		const QPoint from(6, y);     // tick 300
+		const QPoint move(7, y);     // tick 350
+		const QPoint release(8, y);  // tick 400: a two-pixel drag spanning 100 one-tick cells
+		QTest::mousePress(m_editor->canvas(), Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(m_editor->canvas(), move);
+		QTest::mouseRelease(m_editor->canvas(), Qt::LeftButton, Qt::NoModifier, release);
+		for (int tick = 300; tick <= 400; ++tick)
+		{
+			QVERIFY2(noteAt(m_clip, tick, 62) != nullptr, qPrintable(QStringLiteral("no painted note at tick %1").arg(tick)));
+		}
+		QCOMPARE(m_clip->notes().size(), std::size_t{103});
 		QVERIFY(undo());
 		QCOMPARE(m_clip->notes().size(), std::size_t{2});
 	}
@@ -830,6 +1535,233 @@ private slots:
 		QVERIFY(noteAt(m_clip, 192, 64) != nullptr);
 	}
 
+	//! new-p8-172: with nothing selected the Notes menu acts on the whole clip
+	//! ("Acting on all %n note(s)"), so Edit > Delete must be enabled and delete
+	//! every note of the clip as one undo step - not be disabled over an empty
+	//! selection, as Copy/Cut/Duplicate already follow that scope.
+	void theEditDeleteDeletesEveryNoteWhenNothingIsSelected()
+	{
+		for (const Note* note : m_clip->notes()) { QVERIFY(!note->selected()); }
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* editEntry = test::menuAction(menu, {QStringLiteral("Edit")});
+		QVERIFY(editEntry != nullptr && editEntry->menu() != nullptr);
+		saveGrooveEvidence(editEntry->menu(), m_editor);
+		QAction* del = editDeleteAction(menu);
+		QVERIFY2(del != nullptr, "Notes > Edit has no Delete (note.remove_many) action");
+		QVERIFY2(del->isEnabled(), "Edit > Delete is disabled when nothing is selected, though the menu acts on all 2 notes");
+		del->trigger();
+		QCOMPARE(m_clip->notes().size(), std::size_t{0});
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	//! new-p8-172 sibling: with a selection, Edit > Delete deletes only the
+	//! selected notes - the clip fallback must not widen it beyond the scope.
+	void theEditDeleteDeletesOnlyTheSelectedNotes()
+	{
+		select({m_clip->notes()[0]});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* del = editDeleteAction(menu);
+		QVERIFY2(del != nullptr, "Notes > Edit has no Delete (note.remove_many) action");
+		QVERIFY2(del->isEnabled(), "Edit > Delete is disabled with a note selected");
+		del->trigger();
+		QCOMPARE(m_clip->notes().size(), std::size_t{1});
+		QVERIFY2(noteAt(m_clip, 192, 64) != nullptr, "the unselected note was deleted by a selection-scoped Delete");
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	//! new-p8-172 exhaustion: in an empty clip there is nothing in any scope,
+	//! so Edit > Delete stays disabled.
+	void theEditDeleteIsDisabledInAnEmptyClip()
+	{
+		QJsonArray ids;
+		for (const Note* note : m_clip->notes()) { ids.append(control::noteIdOf(note)); }
+		QVERIFY(invoke(QStringLiteral("note.remove_many"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)}, {QStringLiteral("notes"), ids}}).ok);
+		QCOMPARE(m_clip->notes().size(), std::size_t{0});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* del = editDeleteAction(menu);
+		QVERIFY2(del != nullptr, "Notes > Edit has no Delete (note.remove_many) action");
+		QVERIFY2(!del->isEnabled(), "Edit > Delete is enabled in an empty clip");
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+	}
+
+	//! gui-1211: a groove extracted by name appears by name in the Notes menu's Groove
+	//! submenu, and choosing it there applies it (one undo step). The source is swung
+	//! (every second 1/16 late by 4 ticks) so the extracted offsets are nonzero - a
+	//! grid-aligned source correctly extracts zero timing offsets and moves nothing.
+	void theNotesGrooveMenuListsNamedGroovesAndAppliesThem()
+	{
+		auto* source = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(source != nullptr);
+		for (int position : {0, 16, 24, 40, 48, 64, 72, 88})
+		{
+			source->addNote(Note(TimePos(6), TimePos(position), 60, 100), false);
+		}
+		source->rearrangeAllNotes();
+		const ControlResult extracted = invoke(QStringLiteral("groove.extract"),
+			{{QStringLiteral("clip"), control::clipIdOf(source)}, {QStringLiteral("name"), QStringLiteral("TestGroove1211")},
+				{QStringLiteral("grid"), 12}});
+		QVERIFY2(extracted.ok, qPrintable(extracted.errorMessage));
+		delete source;
+
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 62, 100), false);
+		m_clip->rearrangeAllNotes();
+		QVERIFY(noteAt(m_clip, 12, 62) != nullptr);
+
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* named = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("TestGroove1211")});
+		QVERIFY2(named != nullptr, "Notes > Groove does not list the extracted groove by name");
+		QCOMPARE(named->property("controlCommand").toString(), QStringLiteral("groove.apply"));
+		QVERIFY2(named->isEnabled(), "the named groove entry is disabled");
+		QAction* grooveEntry = test::menuAction(menu, {QStringLiteral("Groove")});
+		QVERIFY(grooveEntry != nullptr && grooveEntry->menu() != nullptr);
+		saveGrooveEvidence(grooveEntry->menu(), m_editor);
+
+		named->trigger();
+		QVERIFY2(noteAt(m_clip, 16, 62) != nullptr, "applying the named groove did not move the note to the groove tick");
+		QVERIFY(noteAt(m_clip, 12, 62) == nullptr);
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr, "one undo did not restore the note");
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("TestGroove1211")}}).ok);
+	}
+
+	//! gui-1211 r2: Extract Groove... through the Notes menu reads only the selected
+	//! notes when some are selected (the menu's stated scope). Slot 1 holds a selected
+	//! note at +4 ticks / velocity 120 and an unselected one at 0 / 60: whole-clip
+	//! extraction would average them to +2 / 90, selection extraction keeps +4 / 120.
+	void extractingAGrooveReadsOnlyTheSelectedNotes()
+	{
+		m_clip->addNote(Note(TimePos(48), TimePos(16), 62, 120), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 63, 60), false);
+		m_clip->rearrangeAllNotes();
+		select({noteAt(m_clip, 16, 62)});
+
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* extract = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("Extract Groove...")});
+		QVERIFY(extract != nullptr);
+		QVERIFY(runGrooveForm(extract, {{QStringLiteral("name"), QStringLiteral("SelGroove1211")},
+			{QStringLiteral("grid"), 12}}));
+
+		const QJsonObject step = grooveStep(QStringLiteral("SelGroove1211"), 1);
+		QCOMPARE(step.value(QStringLiteral("timing")).toInt(), 4);
+		QCOMPARE(step.value(QStringLiteral("velocity")).toInt(), 120);
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}).ok);
+	}
+
+	//! gui-1211 r2: both Apply Groove... (generic form) and the named pool entry move
+	//! only the selected notes - the unselected notes at slots 2 and 3 keep their
+	//! ticks and velocities - and each application is one undo step. With nothing
+	//! selected the whole clip is acted on instead (the round-1 test above).
+	void applyingAGrooveMovesOnlyTheSelectedNotes()
+	{
+		const QJsonArray steps = {
+			QJsonObject{{QStringLiteral("slot"), 0}, {QStringLiteral("timing"), 3}, {QStringLiteral("velocity"), 100}},
+			QJsonObject{{QStringLiteral("slot"), 1}, {QStringLiteral("timing"), -3}, {QStringLiteral("velocity"), 120}},
+			QJsonObject{{QStringLiteral("slot"), 2}, {QStringLiteral("timing"), 2}, {QStringLiteral("velocity"), 80}},
+			QJsonObject{{QStringLiteral("slot"), 3}, {QStringLiteral("timing"), -2}, {QStringLiteral("velocity"), 100}}};
+		QVERIFY(invoke(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), QStringLiteral("SelGroove1211")}, {QStringLiteral("length_ticks"), 48},
+				{QStringLiteral("step_ticks"), 12}, {QStringLiteral("steps"), steps}}).ok);
+		m_clip->addNote(Note(TimePos(48), TimePos(12), 62, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(24), 63, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(36), 65, 77), false);
+		m_clip->rearrangeAllNotes();
+
+		select({noteAt(m_clip, 12, 62)});
+		QMenu* menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* generic = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("Apply Groove...")});
+		QVERIFY(generic != nullptr);
+		QVERIFY(runGrooveForm(generic, {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}));
+		verifySelectionApply();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr && noteAt(m_clip, 12, 62)->getVolume() == 100,
+			"one undo did not restore the selected note after the generic apply");
+
+		select({noteAt(m_clip, 12, 62)});
+		menu = notesMenu();
+		QVERIFY(menu != nullptr);
+		QAction* named = test::menuAction(menu, {QStringLiteral("Groove"), QStringLiteral("SelGroove1211")});
+		QVERIFY2(named != nullptr, "Notes > Groove does not list the groove by name");
+		QAction* grooveEntry = test::menuAction(menu, {QStringLiteral("Groove")});
+		QVERIFY(grooveEntry != nullptr && grooveEntry->menu() != nullptr);
+		saveGrooveEvidence(grooveEntry->menu(), m_editor);
+		named->trigger();
+		verifySelectionApply();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 12, 62) != nullptr && noteAt(m_clip, 12, 62)->getVolume() == 100,
+			"one undo did not restore the selected note after the named apply");
+		QVERIFY(invoke(QStringLiteral("groove.remove"), {{QStringLiteral("name"), QStringLiteral("SelGroove1211")}}).ok);
+	}
+
+private:
+	//! What a selection-scoped apply must show: the selected slot-1 note took the
+	//! groove's tick (12 -> 9) and velocity (100 -> 120); the unselected notes at
+	//! 24 and 36 kept tick and velocity exactly. (A plain helper, not a slot: QtTest
+	//! would otherwise run it as a test with no fixture notes.)
+	void verifySelectionApply()
+	{
+		QVERIFY2(noteAt(m_clip, 9, 62) != nullptr, "the selected note did not move to the groove tick");
+		QCOMPARE(static_cast<int>(noteAt(m_clip, 9, 62)->getVolume()), 120);
+		QVERIFY2(noteAt(m_clip, 24, 63) != nullptr && noteAt(m_clip, 24, 63)->getVolume() == 100,
+			"the unselected note at 24 was moved by a selection-scoped apply");
+		QVERIFY2(noteAt(m_clip, 36, 65) != nullptr && noteAt(m_clip, 36, 65)->getVolume() == 77,
+			"the unselected note at 36 was moved by a selection-scoped apply");
+	}
+
+	//! Triggers @a entry (a Groove form entry), fills the CommandForm it opens with
+	//! @a fields and accepts it - the person's path through the generic entries.
+	bool runGrooveForm(QAction* entry, const QJsonObject& fields)
+	{
+		entry->trigger();
+		QCoreApplication::processEvents();
+		CommandForm* form = m_editor->findChild<CommandForm*>();
+		for (QWidget* top : QApplication::topLevelWidgets())
+		{
+			if (form == nullptr) { form = top->findChild<CommandForm*>(); }
+		}
+		if (form == nullptr) { return false; }
+		for (auto it = fields.begin(); it != fields.end(); ++it)
+		{
+			if (!form->setField(it.key(), it.value())) { form->close(); return false; }
+		}
+		form->accept();
+		QCoreApplication::processEvents();
+		return true;
+	}
+
+	//! The step @a slot of the named groove in the pool, read through groove.list.
+	QJsonObject grooveStep(const QString& name, int slot)
+	{
+		const QJsonArray steps = invoke(QStringLiteral("groove.list"), {{QStringLiteral("name"), name}})
+			.result.value(QStringLiteral("groove")).toObject().value(QStringLiteral("steps")).toArray();
+		for (const QJsonValue& value : steps)
+		{
+			const QJsonObject step = value.toObject();
+			if (step.value(QStringLiteral("slot")).toInt() == slot) { return step; }
+		}
+		return {};
+	}
+
+	//! The Notes > Edit > Delete action (note.remove_many) in a filled Notes menu, by its command id.
+	QAction* editDeleteAction(QMenu* menu) const
+	{
+		for (QAction* action : test::leafActions(menu))
+		{
+			if (action->property("controlCommand").toString() == QStringLiteral("note.remove_many")) { return action; }
+		}
+		return nullptr;
+	}
+
+private slots:
 	void theMuteToolTogglesTheNoteAndItsSelection()
 	{
 		m_editor->setTool(NoteTool::Mute);
@@ -907,6 +1839,53 @@ private slots:
 		QVERIFY(m_editor->laneView()->isVisible());
 	}
 
+	//! new-p9-87: a stroke drawn on screen to the last ticks stays inside the signed tick range.
+	//! At the minimum zoom (0.02 px/tick) a 20000-tick grid step is 400 px, so the whole stroke
+	//! fits inside the lane widget: press at x=1 (tick 2147460000), drag to x=401 (tick
+	//! 2147480000, the last snapped tick below INT_MAX), release - every pointer position is
+	//! inside the widget and the committed curve is visible in the capture. The bottom-right
+	//! corner's raw tick is already past INT_MAX, so the feeder clamp is exercised too. Without
+	//! the fix the stepping loop wraps past INT_MAX into negative ticks (a few dozen of them,
+	//! not a sweep of the whole range) and the commit is refused.
+	void aStrokeAtTheLastTicksOfTheClipStaysInRange()
+	{
+		constexpr int gridTicks = 20000;
+		constexpr int firstTick = 2147460000;
+		constexpr int topTick = 2147480000;
+
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		QCoreApplication::processEvents();
+		auto* lane = m_editor->findChild<ControllerLaneView*>(QStringLiteral("noteControllerLane"));
+		QVERIFY(lane != nullptr && lane->isVisible());
+
+		NoteGrid& g = m_editor->state().grid;
+		m_editor->state().gridTicks = gridTicks;
+		g.setScrollTicks(static_cast<double>(firstTick));
+		g.setPixelsPerTick(NoteGrid::minPixelsPerTick);  // 0.02 px/tick: one grid step is 400 px
+		QCOMPARE(static_cast<int>(g.xOfTick(topTick)), 400);
+
+		const QPoint from(1, 3);
+		const QPoint to(401, lane->height() - 4);
+		QVERIFY(lane->rect().contains(from) && lane->rect().contains(to));
+		QTest::mousePress(lane, Qt::LeftButton, Qt::NoModifier, from);
+		QTest::mouseMove(lane, to);
+		QTest::mouseRelease(lane, Qt::LeftButton, Qt::NoModifier, to);
+		QTest::mouseMove(lane, to);  // park the pointer: the readout shows the high-tick position
+
+		const ControllerLane* mod = m_clip->controllers().lane(ControllerKind::ControlChange, 1);
+		QVERIFY(mod != nullptr);
+		QCOMPARE(mod->points.size(), std::size_t{2});
+		QCOMPARE(mod->points[0].tick, firstTick);
+		QCOMPARE(mod->points[1].tick, topTick);
+		const int pointerTick = static_cast<int>(g.tickAtX(to.x()));
+		QVERIFY2(lane->readout().contains(musicaltime::positionText(pointerTick)),
+			qPrintable(QStringLiteral("readout '%1' does not name the pointer tick %2").arg(lane->readout()).arg(pointerTick)));
+		saveLaneEvidence(lane);  // after release: the committed curve and the readout, on screen
+		QVERIFY(undo());
+		QVERIFY(m_clip->controllers().empty());
+		m_editor->setControllerLane(QString());
+	}
+
 	//! ED-130: the lane chooser offers every controller number, not a fixed five, and follows a lane set by command.
 	void anyControllerNumberCanBeChosenFromTheLane()
 	{
@@ -940,6 +1919,33 @@ private slots:
 		m_editor->setControllerLane(QStringLiteral("cc:100"));
 		QCOMPARE(chooser->currentData().toString(), QStringLiteral("cc:100"));
 		m_editor->setControllerLane(QString());
+	}
+
+	//! gui-1201-main-velocity-d-val3 (sweep m0-train-58): the chooser drew "Velocit" - a box fixed at
+	//! 84 px while its style's padding and arrow take 40 of them. Every name it offers is drawn whole,
+	//! and the reported lane (Velocity) is the one it starts on.
+	void theLaneChooserDrawsItsWholeName()
+	{
+		QComboBox* chooser = laneChooser(m_editor);
+		QVERIFY2(chooser != nullptr, "the editor has no lane chooser");
+		QCOMPARE(chooser->currentText(), NoteEditor::tr("Velocity"));
+		QVERIFY2(laneFieldWidth(chooser) >= chooser->fontMetrics().horizontalAdvance(chooser->currentText()),
+			qPrintable(QStringLiteral("the start lane \"%1\" is clipped: %2 px of %3")
+				.arg(chooser->currentText())
+				.arg(laneFieldWidth(chooser))
+				.arg(chooser->fontMetrics().horizontalAdvance(chooser->currentText()))));
+		for (int i = 0; i < chooser->count(); ++i)
+		{
+			if (chooser->itemText(i).isEmpty()) { continue; }  // a separator between the lane groups
+			chooser->setCurrentIndex(i);
+			QCoreApplication::processEvents();  // the box fits itself to the name it now draws
+			const int room = laneFieldWidth(chooser);
+			const int needed = chooser->fontMetrics().horizontalAdvance(chooser->currentText());
+			QVERIFY2(room >= needed, qPrintable(QStringLiteral("\"%1\" needs %2 px, the chooser draws %3")
+				.arg(chooser->currentText()).arg(needed).arg(room)));
+		}
+		chooser->setCurrentIndex(0);
+		QCOMPARE(m_editor->state().lane, NoteLane::Velocity);  // back on the note lanes, on the reported one
 	}
 
 	void theNewViewFieldsAreDrivableOverTheSocket()
@@ -1015,7 +2021,147 @@ private slots:
 		QVERIFY(paint->isChecked());
 	}
 
+	//! gui-1129-session-note-editor-undo-v19 (Terra sweep m0-train-55): a note drawn with the Draw tool, then
+	//! Ctrl+Z without moving the pointer. The undo removes the note from the clip and repaints the note area and
+	//! the velocity lane - the note and its stem go. What the repaint then paints in that cell is the Draw tool's
+	//! idle hover preview, the one it paints over every empty cell (NoteCanvasInput.cpp:532 calls
+	//! paintHoverPreview at Drag::None, :555-566 fills the cell at 90/255), not the undone note: the sweep's
+	//! leftover is that preview, and it goes with the pointer. The velocity lane has no such preview - its stems
+	//! come from the clip's notes only (NoteLanePaint.cpp:89-111) - so nothing of it may stay. The three steps
+	//! are separate so that each one's branching stays small (the complexity gate counts test functions too).
+	void theUndoOfADrawnNoteRepaintsItsCellAsTheIdleHoverPreview()
+	{
+		drawTheNoteUnderTheIdlePointer();
+		undoTheNoteAndCountItsRepaints();
+		theUndoneCellPaintsTheIdlePreviewAndNoStem();
+		thePreviewGoesWithThePointer();
+	}
+
+	//! new-p23-196: the lane chooser lists the note lanes (a number), the controllers (an id) and two
+	//! separators, which carry no data at all. A current-index change onto a separator is not a lane change:
+	//! the handler read the missing data as lane 0 and silently dropped the editor onto Velocity, taking the
+	//! open controller curve with it. Qt's own keys, wheel and mouse click skip a separator (its item is
+	//! disabled, probe new-p23-196.r1/probe-3.log), so the index is driven here the way any other client of
+	//! the widget drives it - QComboBox::setCurrentIndex, which emits the very signal the finding names.
+	void theLaneChooserIgnoresItsSeparators()
+	{
+		QComboBox* chooser = laneChooser(m_editor);
+		QVERIFY2(chooser != nullptr, "the editor has no lane chooser");
+		const int separator = firstSeparator(chooser);
+		QVERIFY2(separator > 0, "the lane chooser has no separator");
+		// A controller curve is open: the jump must not take it away.
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		QCOMPARE(chooser->currentIndex(), chooser->findData(QStringLiteral("cc:1")));
+		chooser->setCurrentIndex(separator);
+		QCOMPARE(m_editor->state().controllerLane, QStringLiteral("cc:1"));
+		QCOMPARE(chooser->currentIndex(), chooser->findData(QStringLiteral("cc:1")));  // the box goes back to it
+		// A note lane is open: the jump must not report another lane.
+		m_editor->setLane(NoteLane::Pan);
+		chooser->setCurrentIndex(separator);
+		QCOMPARE(m_editor->state().lane, NoteLane::Pan);
+		QCOMPARE(chooser->currentIndex(), chooser->findData(static_cast<int>(NoteLane::Pan)));
+		QCOMPARE(chooser->currentText(), NoteEditor::tr("Pan"));
+	}
+
+	//! The path beside the guard, unchanged by it: the keys and the wheel walk the chooser's lanes and
+	//! controller lanes in order and step over a separator instead of landing on it.
+	void theLaneChooserKeysAndWheelStepOverTheSeparators()
+	{
+		QComboBox* chooser = laneChooser(m_editor);
+		QVERIFY2(chooser != nullptr, "the editor has no lane chooser");
+		const int separator = firstSeparator(chooser);
+		QVERIFY2(separator > 0, "the lane chooser has no separator");
+		const int before = separator - 1;
+		const int after = separator + 1;
+		m_editor->setLane(static_cast<NoteLane>(chooser->itemData(before).toInt()));
+		QCOMPARE(chooser->currentIndex(), before);
+		QTest::keyClick(chooser, Qt::Key_Down);
+		QCOMPARE(chooser->currentIndex(), after);
+		QCOMPARE(m_editor->state().controllerLane, chooser->itemData(after).toString());
+		QTest::keyClick(chooser, Qt::Key_Up);
+		QCOMPARE(chooser->currentIndex(), before);
+		QCOMPARE(m_editor->state().lane, static_cast<NoteLane>(chooser->itemData(before).toInt()));
+		// One wheel notch down is one item on, never the separator.
+		const QPointF at(10.0, 10.0);
+		QWheelEvent notch(at, at, QPoint(0, 0), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+		QCoreApplication::sendEvent(chooser, &notch);
+		QCOMPARE(chooser->currentIndex(), after);
+	}
+
 private:
+	//! Hover an empty cell inside the clip, then click it: the cell's preview pixel, the drawn note's own pixel,
+	//! and the velocity lane's picture before and with the note. The pointer rests on the cell, as in the sweep.
+	void drawTheNoteUnderTheIdlePointer()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		QVERIFY2(m_editor->laneView()->isVisible(), "the velocity lane is not on screen - it cannot be seen going empty");
+		m_editor->setTool(NoteTool::Draw);
+		m_undoCell = point(288, 62);
+		QVERIFY2(canvas->noteAt(m_undoCell) == nullptr, "the cell is not empty");
+
+		QTest::mouseMove(canvas, m_undoCell);
+		m_hoverPreviewPixel = canvas->grab().toImage().pixel(m_undoCell);
+		m_laneEmpty = m_editor->laneView()->grab().toImage();
+
+		// The click draws the note there (one note.add), and a drawn note paints solid, unlike the preview.
+		QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, m_undoCell);
+		QVERIFY2(noteAt(m_clip, 288, 62) != nullptr, "the click drew no note");
+		m_drawnPixel = canvas->grab().toImage().pixel(m_undoCell);
+		QVERIFY2(m_drawnPixel != m_hoverPreviewPixel, "a drawn note and the idle preview paint the same pixel");
+		QVERIFY2(m_editor->laneView()->grab().toImage() != m_laneEmpty, "the velocity lane painted no stem for the note");
+	}
+
+	//! Ctrl+Z, the pointer still on the cell - the Edit menu's Undo action runs control.undo (MainWindow.cpp:399,
+	//! :405) - and the repaints it asks the two views for. The probe's own control runs first, so a zero below is
+	//! the undo's and not the probe's.
+	void undoTheNoteAndCountItsRepaints()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		QWidget* lane = m_editor->laneView();
+		PaintProbe canvasProbe;
+		PaintProbe laneProbe;
+		canvas->installEventFilter(&canvasProbe);
+		lane->installEventFilter(&laneProbe);
+		QCoreApplication::processEvents();
+		canvasProbe.reset();
+		laneProbe.reset();
+		canvas->update();
+		lane->update();
+		QCoreApplication::processEvents();
+		QVERIFY2(canvasProbe.paints() > 0 && laneProbe.paints() > 0, "the repaint probe sees no paint at all");
+		QCoreApplication::processEvents();
+		canvasProbe.reset();
+		laneProbe.reset();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 288, 62) == nullptr, "the undo did not remove the note");
+		QCoreApplication::processEvents();
+		const int canvasPaints = canvasProbe.paints();
+		const int lanePaints = laneProbe.paints();
+		canvas->removeEventFilter(&canvasProbe);
+		lane->removeEventFilter(&laneProbe);
+		QVERIFY2(canvasPaints > 0, "the undo asked the note area for no repaint");
+		QVERIFY2(lanePaints > 0, "the undo asked the velocity lane for no repaint");
+	}
+
+	//! What the undo's repaint leaves under the pointer: the idle preview the same hole painted before a note
+	//! existed, not the note - and the velocity lane's empty picture, with no stem for the removed note.
+	void theUndoneCellPaintsTheIdlePreviewAndNoStem()
+	{
+		const QImage undone = m_editor->canvas()->grab().toImage();
+		QVERIFY2(undone.pixel(m_undoCell) != m_drawnPixel, "the undone note is still painted in its cell");
+		QCOMPARE(undone.pixel(m_undoCell), m_hoverPreviewPixel);
+		QVERIFY2(m_editor->laneView()->grab().toImage() == m_laneEmpty, "the velocity lane still paints the undone stem");
+	}
+
+	//! The preview is the pointer's paint, not the undo's: the pointer leaving the note area takes it away.
+	void thePreviewGoesWithThePointer()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		QEvent leave(QEvent::Leave);
+		QCoreApplication::sendEvent(canvas, &leave);
+		QVERIFY2(canvas->grab().toImage().pixel(m_undoCell) != m_hoverPreviewPixel,
+			"the idle preview is painted with the pointer off the note area");
+	}
 	//! The toolbar's button for the action named @a text, found as a user finds it: by its label.
 	ShellButton* toolButtonNamed(const QString& text) const
 	{
@@ -1024,6 +2170,18 @@ private:
 			if (button->defaultAction() != nullptr && button->defaultAction()->text() == text) { return button; }
 		}
 		return nullptr;
+	}
+
+	//! The report's GUI artifact for cluster 5190: the editor as the drag left it, grabbed into
+	//! $QWEN_CAPTURE_DIR when the harness asks for it. Nothing is written otherwise.
+	void captureWindowIfAsked(const QString& name)
+	{
+		const QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (dir.isEmpty()) { return; }
+		QCoreApplication::processEvents();
+		QVERIFY2(QDir().mkpath(dir), qPrintable(dir));
+		QVERIFY2(m_editor->grab().save(QDir(dir).filePath(name + QStringLiteral(".png"))),
+			qPrintable(QStringLiteral("the editor window could not be saved to ") + dir));
 	}
 
 	//! A real left click on the @a text button picks @a tool: the editor's tool, the button's checked state and
@@ -1058,10 +2216,77 @@ private:
 		return nullptr;
 	}
 
+	//! cluster new-p23-192 evidence, not an assertion: the toolbar's own More menu - which keeps the fold
+	//! entries once the editor is narrow - painted to @a path, so the report can show what they report.
+	bool saveFoldMenu(const QString& path)
+	{
+		auto* row = m_editor->findChild<ShellOverflowRow*>();
+		if (row == nullptr) { return false; }
+		m_editor->resize(520, 700);  // narrow enough that the fold buttons move into the More menu
+		QCoreApplication::processEvents();
+		QMenu* menu = row->moreButton()->menu();
+		menu->popup(m_editor->mapToGlobal(QPoint(40, 40)));
+		QCoreApplication::processEvents();
+		const bool saved = menu->grab().save(path);
+		menu->hide();
+		return saved;
+	}
+
 	QPoint point(int tick, int key) const
 	{
 		const NoteGrid& g = m_editor->state().grid;
 		return QPoint(static_cast<int>(g.xOfTick(tick)) + 2, g.yOfKey(key) + g.rowHeight() / 2);
+	}
+
+	//! The colour @a image paints at @a x in @a key's row: the row's middle, below its top line.
+	QColor rowColour(const QImage& image, int key, int x) const
+	{
+		const NoteGrid& g = m_editor->state().grid;
+		return image.pixelColor(x, g.yOfKey(key) + g.rowHeight() / 2);
+	}
+
+	//! The grid's scale context set to C major (root C), scrolled so @a key's row is the top one.
+	void highlightCMajorFrom(int key)
+	{
+		static const std::array<bool, 12> cMajor{true, false, true, false, true, true, false, true, false, true, false, true};
+		NoteGrid& g = m_editor->state().grid;
+		g.setScaleMask(cMajor, 0);
+		g.setScrollY(g.rowOfKey(key) * g.rowHeight());
+		emit m_editor->stateChanged();
+	}
+
+	//! The grid's scale context set to D major (root D), which holds no C at all, and the fold to that scale
+	//! clicked on the toolbar's own button - the path a user takes, not setFold.
+	void foldToDMajorFromTheToolbar()
+	{
+		static const std::array<bool, 12> dMajor{false, true, true, false, true, false, true, true, false, true, false, true};
+		NoteGrid& g = m_editor->state().grid;
+		g.setScaleMask(dMajor, 2);
+		ShellButton* fold = toolButtonIn(m_editor, QStringLiteral("Fold to scale"));
+		QVERIFY2(fold != nullptr && fold->isVisible(), "the toolbar shows the fold button");
+		QTest::mouseClick(fold, Qt::LeftButton, Qt::NoModifier, fold->rect().center());
+		QCOMPARE(g.fold(), NoteFold::Scale);
+		QVERIFY2(g.rowOfKey(60) < 0, "D major holds no C, so no row of the fold can name an octave");
+	}
+
+	//! Where @a key's name is painted in @a image: past the scale mark (6 px at most) and inside the row's
+	//! own fill, so a white row's label band holds its glyphs and nothing else.
+	QRect labelBand(const QImage& image, int key) const
+	{
+		const NoteGrid& g = m_editor->state().grid;
+		return QRect(6, g.yOfKey(key) + 1, image.width() - 11, std::max(1, g.rowHeight() - 3));
+	}
+
+	//! The first white key below row @a row of the fold, or -1: a black key's face starts a third of the way
+	//! in, so only a white row is filled with one colour across the label band.
+	static int firstWhiteKeyBelow(const NoteGrid& g, int row)
+	{
+		for (int r = row + 1; r < g.rowCount(); ++r)
+		{
+			const int key = g.rows()[static_cast<std::size_t>(r)];
+			if (!NoteGrid::isBlackKey(key)) { return key; }
+		}
+		return -1;
 	}
 
 	void drag(const QPoint& from, const QPoint& to, Qt::KeyboardModifiers mods = Qt::NoModifier)
@@ -1093,6 +2318,12 @@ private:
 	InstrumentTrack* m_track = nullptr;
 	MidiClip* m_clip = nullptr;
 	NoteEditor* m_editor = nullptr;
+	//! The gui-1129 scenario's captured pictures: the cell under the idle pointer, its preview pixel, the
+	//! drawn note's own pixel, and the velocity lane's picture before the note.
+	QPoint m_undoCell;
+	QRgb m_hoverPreviewPixel = 0;
+	QRgb m_drawnPixel = 0;
+	QImage m_laneEmpty;
 };
 
 QTEST_MAIN(NoteEditorTest)

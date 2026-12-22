@@ -25,6 +25,7 @@
 #include "NoteLaneKeys.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <vector>
 
 #include <QCoreApplication>
@@ -235,7 +236,7 @@ public:
 		: LaneKeys(lane, editor)
 	{
 		a11y::describeCanvas(lane, QAccessible::Slider, [this] { return value(); });
-		a11y::CanvasKeyCursor::of(lane)->setMark([this] { return QRect(xOfTick(m_tick) - 4, 1, 9, m_lane->height() - 2); });
+		a11y::CanvasKeyCursor::of(lane)->setMark([this] { return QRect(xOfTick(cursorTick()) - 4, 1, 9, m_lane->height() - 2); });
 	}
 
 protected:
@@ -250,6 +251,7 @@ protected:
 
 	void handle(const QKeyEvent* event) override
 	{
+		clampCursor();
 		if (move(event->key(), modsOf(event).testFlag(Qt::ControlModifier))) { return; }
 		switch (event->key())
 		{
@@ -257,13 +259,32 @@ protected:
 			case Qt::Key_Down: change(-1); break;
 			case Qt::Key_PageUp: change(maximum() / 8 + 1); break;
 			case Qt::Key_PageDown: change(-(maximum() / 8 + 1)); break;
-			case Qt::Key_Insert: write(m_tick, currentValue(), false); break;
+			case Qt::Key_Insert: write(cursorTick(), currentValue(), false); break;
 			case Qt::Key_L: openList(QStringLiteral("controller")); break;
-			default: write(m_tick, 0, true); break;  // Delete, Backspace
+			default: write(cursorTick(), 0, true); break;  // Delete, Backspace
 		}
 	}
 
 private:
+	//! Re-clamp the cursor into the clip it is about to edit. It is parked by tick, so a clip switch - or
+	//! the same clip shrinking - leaves it past the new clip's end, and every edit below writes there.
+	//! The upper bound matches End and step(): the last tick, never below 0.
+	void clampCursor()
+	{
+		if (m_editor == nullptr || m_editor->clip() == nullptr) { return; }
+		const std::int64_t last = std::max<std::int64_t>(0, static_cast<std::int64_t>(m_editor->clip()->length().getTicks()) - 1);
+		m_tick = static_cast<int>(std::clamp<std::int64_t>(m_tick, 0, last));
+	}
+
+	//! The cursor tick itself, without mutating: the a11y mark draws on it and the callback can fire with
+	//! no clip open, so it re-derives the same clamp read-only.
+	int cursorTick() const
+	{
+		if (m_editor == nullptr || m_editor->clip() == nullptr) { return m_tick; }
+		const std::int64_t last = std::max<std::int64_t>(0, static_cast<std::int64_t>(m_editor->clip()->length().getTicks()) - 1);
+		return static_cast<int>(std::clamp<std::int64_t>(m_tick, 0, last));
+	}
+
 	//! The cursor keys; false for any other.
 	bool move(int key, bool ctrl)
 	{
@@ -290,13 +311,18 @@ private:
 	int currentValue() const
 	{
 		const ControllerLane* shown = lane();
-		return shown != nullptr && !shown->points.empty() ? shown->valueAt(m_tick) : (maximum() + 1) / 2;
+		return shown != nullptr && !shown->points.empty() ? shown->valueAt(cursorTick()) : (maximum() + 1) / 2;
 	}
 
+	//! One grid step along the clip's time axis, clamped into it - over the cursor clampCursor() left
+	//! in handle(), so the step starts from a tick inside the clip. The sum is taken in 64 bits: a
+	//! cursor on a clip's last tick can lie within one step of tick_t's maximum, and adding there in
+	//! `int` wrapped to a negative tick that the clamp then sent to the clip's start.
 	void step(int direction)
 	{
-		const int length = static_cast<int>(m_editor->clip()->length().getTicks());
-		m_tick = std::clamp(m_tick + direction * std::max(1, state().gridTicks), 0, std::max(0, length - 1));
+		const std::int64_t last = std::max<std::int64_t>(0, static_cast<std::int64_t>(m_editor->clip()->length().getTicks()) - 1);
+		const std::int64_t moved = static_cast<std::int64_t>(m_tick) + static_cast<std::int64_t>(direction) * std::max(1, state().gridTicks);
+		m_tick = static_cast<int>(std::clamp<std::int64_t>(moved, 0, last));
 	}
 
 	void toPoint(bool forward)
@@ -315,12 +341,15 @@ private:
 
 	void change(int delta)
 	{
-		write(m_tick, std::clamp(currentValue() + delta, 0, maximum()), false);
+		write(cursorTick(), std::clamp(currentValue() + delta, 0, maximum()), false);
 	}
 
 	//! The lane with the point at @a tick set to @a value (or, with @a remove, taken out): ONE clip.controllers_set.
+	//! @a tick is clamped into the clip here as well as in handle(): no caller can emit a tick past its end.
 	void write(int tick, int value, bool remove)
 	{
+		clampCursor();
+		tick = cursorTick();
 		if (state().controllerLane.isEmpty()) { return; }
 		QJsonArray points;
 		bool placed = false;
@@ -345,14 +374,14 @@ private:
 	{
 		const ControllerLane* shown = lane();
 		return shown != nullptr && std::any_of(shown->points.begin(), shown->points.end(),
-			[this](const ControllerPoint& point) { return point.tick == m_tick; });
+			[this](const ControllerPoint& point) { return point.tick == cursorTick(); });
 	}
 
 	QString value() const
 	{
 		if (m_editor == nullptr || m_editor->clip() == nullptr) { return tr("No clip open"); }
 		if (state().controllerLane.isEmpty()) { return tr("No controller lane chosen"); }
-		return tr("%1 at %2: %3%4").arg(state().controllerLane, musicaltime::positionText(m_tick)).arg(currentValue())
+		return tr("%1 at %2: %3%4").arg(state().controllerLane, musicaltime::positionText(cursorTick())).arg(currentValue())
 			.arg(onPoint() ? tr(", a point") : QString());
 	}
 

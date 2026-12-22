@@ -40,6 +40,8 @@
 #include <QMenuBar>
 #include <QSaveFile>
 
+#include "ControlEventHub.h"
+#include "ControlFrontEnd.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "ConfigManager.h"
@@ -55,6 +57,8 @@ namespace lmms
 {
 
 using namespace control;
+using shortcutcommands::allBindings;
+using shortcutcommands::menuBindings;
 namespace sm = gui::ShortcutMap;
 namespace ps = gui::panelshortcuts;
 
@@ -66,6 +70,7 @@ const QString ExportFormat = QStringLiteral("zene-shortcuts");
 const QString PanelsField = QStringLiteral("panels");
 const QString OverridesField = QStringLiteral("overrides");
 
+//! The live menus; null in an instance without a window, whose map is the front end's (menuBindings).
 QMenuBar* bar()
 {
 	gui::MainWindow* window = controlMainWindow();
@@ -129,7 +134,10 @@ ControlResult storeShortcuts(QMenuBar* menus, const QJsonObject& overrides, cons
 	store.insert(PanelsField, panels);
 	QPointer<QMenuBar> guarded(menus);
 	return gui::uistore::write(QLatin1String(sm::StoreKey), store, std::move(result), inverse,
-		[guarded] { if (!guarded.isNull()) { sm::apply(guarded); } });
+		[guarded] {
+			if (!guarded.isNull()) { sm::apply(guarded); }
+			ControlEventHub::publishInterfaceEvent(QStringLiteral("shortcuts_changed"), {});  // a front end reads them again
+		});
 }
 
 //! The binding @a id has in @a scope, or nullptr.
@@ -142,18 +150,21 @@ const sm::Binding* findBinding(const QList<sm::Binding>& all, const QString& id,
 	return nullptr;
 }
 
-//! Every binding - menu and panel - in one list, for a scoped clash check and for the list command.
-QList<sm::Binding> allBindings(QMenuBar* menus)
+/*! Add the row of an action that can be bound though @a all has none for it: a plug-in action has its row only once it is bound
+ *  (Q050-055.2), and with neither a window nor a front end there is nothing to check a menu action's id by. */
+void addBindable(QList<sm::Binding>* all, const QMenuBar* menus, const QString& scope, const QString& id)
 {
-	QList<sm::Binding> all = sm::bindings(menus);
-	for (const sm::Binding& binding : ps::bindings()) { all.append(binding); }
-	return all;
+	if (findBinding(*all, id, scope) != nullptr) { return; }
+	if (ps::isPluginAction(scope, id)) { all->append(ps::pluginBinding(scope, id)); }
+	else if (menus == nullptr && scope.isEmpty() && FrontEnd::instance().actions().isEmpty())
+	{
+		all->append(shortcutcommands::storedBinding(id, {}, {}, {}));
+	}
 }
 
 ControlResult listShortcuts(const QJsonObject& args)
 {
 	QMenuBar* menus = bar();
-	if (menus == nullptr) { return noInterface(QStringLiteral("shortcuts.list")); }
 	const QString query = args.value(QStringLiteral("query")).toString();
 	const QString wantedScope = args.value(QStringLiteral("scope")).toString();
 	const QList<sm::Binding> all = allBindings(menus);
@@ -237,9 +248,9 @@ Resolved resolveSet(const QList<sm::Binding>& all, const QString& scope, const Q
 	if (!out.clash.isEmpty() && !args.value(QStringLiteral("force")).toBool())
 	{
 		out.error = ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("%1 is already %2's key in %3; pass force: true to move it here")
+			QStringLiteral("%1 is already %2's key in %3; pass force: true to move it to %4")
 				.arg(out.keys, out.clash.join(QStringLiteral(", ")),
-					scope.isEmpty() ? QStringLiteral("the menu map") : scope));
+					scope.isEmpty() ? QStringLiteral("the menu map") : scope, id));
 	}
 	return out;
 }
@@ -247,13 +258,11 @@ Resolved resolveSet(const QList<sm::Binding>& all, const QString& scope, const Q
 ControlResult setShortcut(const QJsonObject& args)
 {
 	QMenuBar* menus = bar();
-	if (menus == nullptr) { return noInterface(QStringLiteral("shortcuts.set")); }
 	const QString scope = args.value(QStringLiteral("scope")).toString();
 	if (const ControlResult bad = checkScope(scope); !bad.ok) { return bad; }
 	const QString id = args.value(QStringLiteral("id")).toString();
 	QList<sm::Binding> all = allBindings(menus);
-	// Q050-055.2: a plug-in action has its row only once it is bound; this is the set that binds it.
-	if (ps::isPluginAction(scope, id) && findBinding(all, id, scope) == nullptr) { all.append(ps::pluginBinding(scope, id)); }
+	addBindable(&all, menus, scope, id);
 	const Resolved resolved = resolveSet(all, scope, id, args);
 	if (!resolved.error.ok) { return resolved.error; }
 	Stores stores{sm::overrides(), panelOverrides(), {}, {}};
@@ -282,7 +291,6 @@ ControlResult setShortcut(const QJsonObject& args)
 ControlResult resetShortcuts(const QJsonObject& args)
 {
 	QMenuBar* menus = bar();
-	if (menus == nullptr) { return noInterface(QStringLiteral("shortcuts.reset")); }
 	const QString scope = args.value(QStringLiteral("scope")).toString();
 	if (const ControlResult bad = checkScope(scope); !bad.ok) { return bad; }
 	QJsonObject overrides = sm::overrides();
@@ -347,7 +355,6 @@ bool writeShortcutSet(const QString& path, const QJsonObject& document, ControlR
 ControlResult exportShortcuts(const QJsonObject& args)
 {
 	QMenuBar* menus = bar();
-	if (menus == nullptr) { return noInterface(QStringLiteral("shortcuts.export")); }
 	const QString path = args.value(QStringLiteral("file")).toString();
 	const QJsonObject doc = shortcutSetJson(menus);
 	// Written whole or not at all: a short write must not leave a truncated set reported as exported.
@@ -473,7 +480,6 @@ ControlResult listPresets()
 ControlResult applyPreset(const QJsonObject& args)
 {
 	QMenuBar* menus = bar();
-	if (menus == nullptr) { return noInterface(QStringLiteral("shortcuts.preset_apply")); }
 	const gui::ShortcutPreset* preset = gui::shortcutPreset(args.value(QStringLiteral("preset")).toString());
 	if (preset == nullptr)
 	{
@@ -483,7 +489,7 @@ ControlResult applyPreset(const QJsonObject& args)
 			QStringLiteral("no shortcut preset '%1' (shortcuts.preset_list names %2)")
 				.arg(args.value(QStringLiteral("preset")).toString(), ids.join(QStringLiteral(", "))));
 	}
-	const QList<sm::Binding> all = sm::bindings(menus);
+	const QList<sm::Binding> all = menuBindings(menus);
 	QJsonObject before = sm::overrides();
 	QJsonObject wanted;
 	QStringList unknown;
@@ -572,7 +578,6 @@ void importPanelMap(const QJsonObject& incomingPanels, const QStringList& known,
 ControlResult importShortcuts(const QJsonObject& args)
 {
 	QMenuBar* menus = bar();
-	if (menus == nullptr) { return noInterface(QStringLiteral("shortcuts.import")); }
 	QJsonObject incoming;
 	QJsonObject incomingPanels;
 	bool hasPanels = false;

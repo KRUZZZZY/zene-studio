@@ -127,6 +127,12 @@ private:
 	//! Error recovery for the capture PCM (overrun/suspend), the read-side twin
 	//! of handleError()'s write-side one.
 	int handleCaptureError( int _err );
+	//! cluster 5489: what the capture loop does with a failed wait or read.
+	//! True: recovered (or closing), keep reading. False: the error cannot be
+	//! recovered from - the failure is parked and published and the loop stops.
+	bool recoverCaptureOrStop( int _err );
+	//! cluster 5489: one capture period, read and widened into m_captureWide.
+	snd_pcm_sframes_t readCaptureBlock();
 	//! Reports the capture failures the capture thread parked (see
 	//! m_captureOverrunError). NOT for the capture thread: this runs on the
 	//! thread that closes the capture, which is not an audio thread.
@@ -168,6 +174,13 @@ private:
 	//! The same for the suspend recovery (the two recoveries report
 	//! different failures).
 	std::atomic<int> m_captureSuspendError;
+	//! cluster 5489: the error the capture thread STOPPED on (one it could not
+	//! recover from), parked like the two above; 0 while the capture runs.
+	std::atomic<int> m_captureFailedError{0};
+	//! Capture thread only: consecutive recoveries whose prepare failed. A failed
+	//! recovery is retried up to kCaptureRecoveryAttempts times, then it is fatal.
+	int m_captureFailedRecoveries = 0;
+	static constexpr int kCaptureRecoveryAttempts = 3;
 } ;
 
 } // namespace lmms

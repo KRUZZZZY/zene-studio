@@ -22,10 +22,12 @@
  *
  * The resolution order a device's state is answered by, and why, is documented
  * where it is implemented (`hostedDeviceState`, in the support file): a live
- * pid, then this session's record, then the plugin's own answer, then the family
- * table. The record outranking the plugin matters: a plugin re-instantiated
- * after a crash reports a healthy mode and would otherwise hide the crash that
- * emptied the slot.
+ * pid, then a plugin that positively reports in-process (no client in its slot,
+ * so the family's crash history says nothing about this device), then this
+ * session's record, then the plugin's own answer, then the family table. The
+ * record outranking the rest matters: a plugin re-instantiated after a crash
+ * reports a healthy mode and would otherwise hide the crash that emptied the
+ * slot.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -59,7 +61,9 @@
 #include "Instrument.h"
 #include "InstrumentTrack.h"
 #include "Mixer.h"
+#include "MixerPostInserts.h"
 #include "Plugin.h"
+#include "Rack.h"
 #include "Song.h"
 
 namespace lmms
@@ -132,6 +136,25 @@ void appendChain(QJsonArray* chains, const QString& targetId)
 	chains->append(chainJson(target));
 }
 
+//! A channel's own chain, its rack's parallel chains (each with its `chain` number, as plugin.* takes it) and, when it holds
+//! a device, its post-fader inserts.
+void appendChannelChains(QJsonArray* chains, MixerChannel* channel)
+{
+	const QString id = control::channelIdOf(channel);
+	appendChain(chains, id);
+	ControlTarget target;
+	ControlResult ignored;
+	if (!resolveControlTarget(id, &target, &ignored)) { return; }
+	for (int i = 1; i < channel->m_rack.chainCount(); ++i)
+	{
+		target.chain = channel->m_rack.chain(i);
+		QJsonObject chain = chainJson(target);
+		chain.insert(QStringLiteral("chain"), i);
+		chains->append(chain);
+	}
+	if (!channel->m_postInserts.chain().effects().empty()) { appendChain(chains, postinserts::targetOf(id)); }
+}
+
 //! Every track's chain, then every mixer channel's - the same walk
 //! dsp.get_state makes, so `oop.get_state` answers for exactly the devices
 //! `plugin.*` can address.
@@ -149,7 +172,7 @@ QJsonArray allChains()
 	{
 		for (int i = 0; i < static_cast<int>(mixer->numChannels()); ++i)
 		{
-			appendChain(&chains, control::channelIdOf(mixer->mixerChannel(i)));
+			appendChannelChains(&chains, mixer->mixerChannel(i));
 		}
 	}
 	return chains;

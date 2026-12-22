@@ -432,6 +432,12 @@ fn layer_zones_menu_views_and_the_strip_latency_read() {
     press(&mut r, "ins-zf-add");
     assert_eq!(last(&r, "rack.layer_zone_add"), json!({"target": t, "layer": "layer-0", "low_key": 48, "high_key": 127, "low_velocity": 0, "high_velocity": 200}));
     assert_eq!(get(&r, "rack.layers", json!({"target": t}))["zones"][0]["low_key"], 48);
+    // Changed in place by the form's ranges: the same zone, one step.
+    press(&mut r, "ins-zf-lk-uu");
+    press(&mut r, "ins-zone-set-zone-0");
+    assert_eq!(last(&r, "rack.layer_zone_set"), json!({"target": t, "zone": "zone-0", "low_key": 60, "high_key": 127, "low_velocity": 0, "high_velocity": 200}));
+    let zones = get(&r, "rack.layers", json!({"target": t}))["zones"].clone();
+    assert_eq!((zones.as_array().unwrap().len(), &zones[0]["low_key"], &zones[0]["layer"]), (1, &json!(60), &json!("layer-0")));
     press(&mut r, "ins-zone-rm-zone-0");
     assert_eq!(get(&r, "rack.layers", json!({"target": t}))["zones"], json!([]));
     clean(&r, "layer zones");

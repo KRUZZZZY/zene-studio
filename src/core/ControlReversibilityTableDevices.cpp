@@ -44,7 +44,8 @@ const ReversibilityRow kDeviceRows[] = {
 		"action checkpoint: the recorded undo step takes the copies out and recreates any replaced device at its slot", ""),
 	R("plugin.ab", RC::TrueInverse, true,
 		"a recall or toggle puts stored settings on a device; storing writes only the session's A/B slots",
-		"action checkpoint: the recorded undo step puts the device's previous settings document back", ""),
+		"action checkpoint: the recorded undo step puts the device's previous settings document back for a "
+		"recall or toggle, and the previous A/B slots back for a store", ""),
 	R("plugin.organise", RC::TrueInverse, true,
 		"it writes one plug-in's favourite / hidden / folder entry in the config file (plugins/organiser) - the user's "
 		"interface, not the project; the previous entry is one bounded object",
@@ -291,7 +292,8 @@ const ReversibilityRow kDeviceRows[] = {
 	R("device.external_preset_remove", RC::TrueInverse, true, "it deletes a saved device preset",
 		"Track journal checkpoint: the preset list is part of the track's <midiport>", ""),
 	R("monitor.control_room", RC::NotMutating, false, "it changes what the speakers get - never the project or a render; trims are preferences", "no write", ""),
-	R("mixer.crossfader", RC::TrueInverse, true, "it moves the crossfader or puts a channel on a side", "closure plus a model journal step", ""),
+	R("mixer.crossfader", RC::TrueInverse, true, "it moves the crossfader or puts a channel on a side",
+		"action checkpoint: the recorded undo step puts the previous crossfader position and side back", ""),
 	R("browser.preview_output", RC::NotMutating, false, "it chooses where previews play, a preference in the config file; the project is untouched", "no write", ""),
 	R("mixer.find", RC::NotMutating, false, "it reads channel names. Nothing is written", "no write", ""),
 	R("mixer.adjust", RC::TrueInverse, true, "it moves several faders and pans", "journal checkpoints of the volume and pan models", ""),

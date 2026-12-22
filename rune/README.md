@@ -2019,7 +2019,7 @@ Engine: `0.4.0-alpha.8838`, 955 commands in 79 groups (`parity/control-surface.j
   `revisions.restore {reload: true}` through the file queue. The engine puts the revision over the file
   (keeping the replaced file as `rev0`) and reopens it, so the session is the revision; Rune follows as
   after an open. It asks first and says when unsaved changes would be lost. The link counts that event as
-  an open for the unsaved-changes rule (`link/src/session.rs`).
+  an open for the unsaved-changes rule (`link/src/session.rs`). One Undo takes both back.
 
 Short of the Qt app (inventory rows `item-list-panel` and `project-notes` are deferred): the notes editor
 has no formatting (bold, italic, font, colour, alignment); the note list has no expression-lane column;
@@ -2041,8 +2041,9 @@ Measured on the real engine (reproductions in `~/.cache/zene-tmp/rune-w16/probe/
 - `project.notes_set` with 1,048,576 bytes of text, inside the documented 1 MiB, gets no reply at all;
   1,048,000 bytes are answered (`repro_notes_size.py`). Rune refuses above 1,000,000 bytes and says so.
 - `revisions.restore {reload: true}` announces one `project_changed` event named `revisions.restore`
-  (no `project.open` event), records no undo step of its own, and is refused for a file that is not the
-  open project (`p7.py`, `p8.py`).
+  (no `project.open` event). Since `050/m0-train-89` it leaves exactly one undo step, and Undo puts back
+  both the file and the session it replaced; for a file that is not the open project it restores the file
+  and says in `reload_note` that nothing was reopened.
 
 Tests: `the_table_moves_selects_edits_steps_inserts_and_removes_from_the_keyboard`, three in
 `w16_tests.rs` (demo, all platforms), `w16_more_tests.rs` and `w16_file_tests.rs` (fake engine, unix),
@@ -2568,6 +2569,18 @@ writes a picture (`tests/snap_engine.rs`) fails there; hosted Windows has one.
 
 On every platform a headless run with `--settle-ms` waited its whole limit once the engine had an answer for the
 window's next frame; it now settles when nothing is on its way (the snapshot test: 5.8 s before, 0.9 s after).
+
+## On m0-train-89 (wave 5, integration)
+
+The engine line and this front end stand on the product line `050/m0-train-89` (987 commands). What changed here:
+
+- **Restore and reopen** is one undo step (above), so the menu's Undo names it and says what it puts back.
+- **Layer zones** can be changed in place: Change on a zone's row sends `rack.layer_zone_set`, one undo step,
+  where it took a remove and an add.
+- **Linked clips** now share their controller lanes as well as their notes.
+- **The manual** has 11 guides, and the feedback form is one of its pages.
+- `export.stage_src_quality` is not used: no render command takes the staged choice, so the export page keeps
+  `export.set_src_quality`.
 
 ## Hosted CI
 

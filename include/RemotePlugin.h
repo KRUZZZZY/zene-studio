@@ -178,6 +178,7 @@ public:
 	//! one). processMessage also runs on the audio thread, where a log would allocate and lock, so the refusal is
 	//! only recorded there and this main-thread side reports it. Called from applyDeferredClientRequests(),
 	//! updateAudioBuffer(), processFinished() and the destructor.
+	//! A request whose arguments are not complete integers is reported as that: it carries no count to quote.
 	//! @return true when a refusal was waiting and has now been reported
 	bool reportRefusedChannelCounts();
 
@@ -207,10 +208,16 @@ public:
 	void updateSampleRate( sample_rate_t _sr );
 
 
+	//! Toggles the client's editor. The client answers no toggle - it flips its own window and returns
+	//! (RemoteVstPlugin::processMessage()) - so the last known visibility is flipped here, under the lock the
+	//! send takes: a save reads it (cachedUIVisible()) and would otherwise write the state from before the
+	//! toggle. An unknown visibility (-1) has nothing to flip and stays unknown, so a save still omits it.
 	virtual void toggleUI()
 	{
 		lock();
 		sendMessage( IdToggleUI );
+		const int visible = m_uiVisible;
+		if( visible >= 0 ) { m_uiVisible = visible == 1 ? 0 : 1; }
 		unlock();
 	}
 
@@ -270,15 +277,36 @@ public:
 	message waitForMessage( const message & _wm, bool _busyWaiting = false )
 	{
 		lock();
+		// A busy wait processes Qt events, and the deferred timer's pump would then read the very reply this
+		// wait is blocked on. The wait reads every message itself, so the pump stands down until it ends.
+		++m_explicitWaitDepth;
 		const message reply = RemotePluginBase::waitForMessage( _wm, _busyWaiting );
+		--m_explicitWaitDepth;
 		unlock();
 		return reply;
 	}
 
-	//! Audio ports controller this plugin is connected to. It is never null: the
-	//! constructor requires one (Part C - the legacy single/interleaved-buffer
-	//! processing path is gone, so every RemotePlugin has ports).
-	auto audioPorts() -> RemotePluginAudioPortsController& { return *m_audioPorts; }
+	//! Audio ports controller this plugin is connected to. Precondition: the
+	//! controller is still alive - a plug-in that can outlive its owner (the
+	//! VST2 control dialog holds its plug-in in a QSharedPointer) must use
+	//! audioPortsController() and handle the severed case instead. The
+	//! constructor requires a controller (Part C - the legacy
+	//! single/interleaved-buffer processing path is gone, so every
+	//! RemotePlugin starts with ports).
+	auto audioPorts() -> RemotePluginAudioPortsController&
+	{
+		return *m_audioPorts.load(std::memory_order_acquire);
+	}
+
+	//! The audio ports controller this plugin is connected to, or null once
+	//! that controller has been destroyed and this plug-in severed from it
+	//! (detachAudioPortsController()). Callers that can run after the owning
+	//! effect is gone - settings save/load on a dialog-held plug-in - must
+	//! use this handle and skip the ports when it is null.
+	auto audioPortsController() const -> RemotePluginAudioPortsController*
+	{
+		return m_audioPorts.load(std::memory_order_acquire);
+	}
 
 	//! pid of the client process, or 0 when none is running. Feature row 80
 	//! (out-of-process hosting, board card #670) reports this through `oop.*`;
@@ -312,7 +340,8 @@ public slots:
 	virtual void hideUI();
 
 protected:
-	//! Set by the main thread (applyDeferredClientRequests, init) and read on the audio thread (process), so atomic.
+	//! Set by the main thread (applyDeferredClientRequests, init), by the client's exit (processFinished, which runs
+	//! on the thread that owns the QProcess) and read on the audio thread (process), so atomic.
 	std::atomic<bool> m_failed;
 
 private:
@@ -331,6 +360,9 @@ private:
 	std::atomic<bool> m_refusalPending{false};
 	std::atomic<int> m_refusedInCount{0};
 	std::atomic<int> m_refusedOutCount{0};
+	//! Whether the refused request carried argument(s) that are not complete integers, so there is no
+	//! count to quote when it is reported (cluster new-p14-252).
+	std::atomic<bool> m_refusedCountsMalformed{false};
 
 	//! Set by the audio thread when a client message needs main-thread work; read by the main thread, which
 	//! clears it under m_commMutex. The fields below are written only under m_commMutex (audio thread inside
@@ -387,7 +419,8 @@ private:
 	MidiChannelOverflow m_midiOverflow;
 	//! Refusals already reported on the main thread (main thread only).
 	std::uint64_t m_reportedDrops = 0;
-	//! Editor visibility as last known: from a query, a show or a hide, or a late reply read by any wait. -1: unknown.
+	//! Editor visibility as last known: from a query, a show, a hide or a toggle, or a late reply read by any
+	//! wait. -1: unknown.
 	//! Written by the main thread and by processMessage() (which the audio thread can run), so atomic.
 	std::atomic<int> m_uiVisible{-1};
 	//! Queries abandoned at their timeout, per reply id: their replies still arrive, and are not the answers to later
@@ -460,7 +493,26 @@ private:
 
 	QRecursiveMutex m_commMutex;
 
-	RemotePluginAudioPortsController* const m_audioPorts = nullptr;
+	//! Number of waitForMessage() calls in progress. Read and written only under m_commMutex; pumpBeforeBuffer()
+	//! reads nothing while it is non-zero, so a nested event loop cannot take the reply a wait is blocked on.
+	int m_explicitWaitDepth = 0;
+
+	//! Called by ~RemotePluginAudioPortsController when the controller dies
+	//! while this plug-in is still connected to it (m_buffers still points
+	//! here): severs the link and fails the instance, so no later operation
+	//! dereferences the dead controller. Atomic stores only - no lock, no
+	//! allocation, no logging - and the controller is destroyed by its owner
+	//! under the same model-change exclusion that already governs every
+	//! other ports teardown, so the audio thread cannot be rendering
+	//! through this plug-in at the same time.
+	void detachAudioPortsController();
+	friend class RemotePluginAudioPortsController;
+
+	//! The connected audio ports controller, null after
+	//! detachAudioPortsController(). Atomic because the plug-in's own
+	//! thread (message handling in a period) and the control thread that
+	//! destroys the controller both touch it.
+	std::atomic<RemotePluginAudioPortsController*> m_audioPorts{nullptr};
 
 	//! The block the client reads and writes. Only process() touches it, and only while a request is
 	//! outstanding or after its reply.

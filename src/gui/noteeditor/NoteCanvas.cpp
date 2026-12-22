@@ -88,6 +88,18 @@ void paintEdge(QPainter& p, const Note& note, const QRect& r, const QColor& soli
 	p.drawRect(r.adjusted(0, 0, -1, -1));
 }
 
+//! The fill of an in-scale row. The tonic's rows are mixed a third of the way to the accent, so the root reads
+//! stronger than the other in-scale rows at a glance (gui-1129); the mix follows every theme, as both roles do,
+//! where a fixed second tint would not.
+QColor scaleRowFill(const tokens::Palette& pal, bool root)
+{
+	constexpr qreal tonic = 0.35;
+	if (!root) { return pal.scaleRow; }
+	return QColor::fromRgbF(pal.scaleRow.redF() + (pal.accent.redF() - pal.scaleRow.redF()) * tonic,
+		pal.scaleRow.greenF() + (pal.accent.greenF() - pal.scaleRow.greenF()) * tonic,
+		pal.scaleRow.blueF() + (pal.accent.blueF() - pal.scaleRow.blueF()) * tonic);
+}
+
 } // namespace
 
 NoteCanvas::NoteCanvas(NoteEditor* editor)
@@ -116,8 +128,10 @@ NoteCanvas::NoteCanvas(NoteEditor* editor)
 			"Ctrl+B copy, cut, paste and duplicate; Delete removes the selection; the arrow keys move it. Alt+wheel "
 			"over a note changes its velocity (Ctrl+Alt finely, Shift+Alt nudges it). The wheel scrolls; with Ctrl it "
 			"zooms, with Shift it scrolls sideways; the middle button drags the view. Without a mouse: Alt+Left and "
-			"Alt+Right go to the previous and next note (Shift adds it), Alt+Up and Alt+Down to the chord's note above "
-			"and below, Home and End to the first and last; Ctrl+Left and Ctrl+Right shorten and lengthen the selection, "
+			"Alt+Right go to the previous and next note, Alt+Up and Alt+Down to the chord's note above "
+			"and below, Home and End to the first and last; Shift adds the note the walk reaches, with Alt and with "
+			"Shift+Left and Shift+Right (Shift+Up and Shift+Down nudge an octave); "
+			"Ctrl+Left and Ctrl+Right shorten and lengthen the selection, "
 			"Ctrl+Up and Ctrl+Down change its velocity; Insert adds a note after the cursor, Enter opens its properties, "
 			"Ctrl+Shift+L the editable note list."));
 	installKeyboardAccess();  // theme 10 (NoteCanvasAccess.cpp)
@@ -264,6 +278,12 @@ bool NoteCanvas::onStartHandle(const Note& note, const QPoint& pos) const
 void NoteCanvas::resizeEvent(QResizeEvent*)
 {
 	m_state.grid.setViewport(width(), height());
+	// gui-1211: layout can give the canvas its usable size after the editor's own resize check
+	// ran (the parent is resized before its children are laid out), leaving a clip opened on a
+	// small canvas unfitted at the default rows. Retry the deferred fit now that we are sized;
+	// fitIfPending is a no-op without a pending fit or below its size floor, and an explicit
+	// zoom (setZoom) has already cleared the flag, so it cannot resurrect a cancelled fit.
+	m_editor->fitIfPending();
 }
 
 void NoteCanvas::paintEvent(QPaintEvent* event)
@@ -295,7 +315,7 @@ void NoteCanvas::paintRows(QPainter& p, const QRect& area) const
 	{
 		const int key = g.rows()[static_cast<std::size_t>(row)];
 		QColor fill = NoteGrid::isBlackKey(key) ? pal.keyBlackRow : pal.keyWhiteRow;
-		if (m_state.highlightScale && g.inScale(key)) { fill = pal.scaleRow; }
+		if (m_state.highlightScale && g.inScale(key)) { fill = scaleRowFill(pal, key % 12 == g.scaleRoot()); }
 		const int y = row * rowH - g.scrollY();
 		p.fillRect(QRect(area.left(), y, area.width(), rowH - 1), fill);
 		if (key % 12 == 0) { p.fillRect(QRect(area.left(), y + rowH - 1, area.width(), 1), pal.gridBeat); }
@@ -430,6 +450,25 @@ void NoteCanvas::paintNote(QPainter& p, const Note& note, const QRect& r) const
 		p.drawText(r.adjusted(4, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft, label);
 	}
 	if (note.slide()) { p.fillRect(QRect(r.right() - 3, r.top(), 3, r.height()), pal.text); }
+}
+
+void NoteCanvas::paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid) const
+{
+	// The note under the Draw tool, before it exists: the fill and the edge a real note paints, so the
+	// note under the pointer reads as the note the click makes. The edge is what a bare tint lacks - it
+	// marks where the note starts and ends, which is what stays legible where the crosshair cursor sits
+	// on the middle of the cell. The idle preview and the preview the press shows both come through
+	// here, so the same prospective note looks the same before and during the gesture.
+	if (note.isEmpty()) { return; }
+	QColor fill = solid;
+	fill.setAlpha(170);
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);  // a 1 px edge stays crisp, not smeared over two pixels
+	p.fillRect(note, fill);
+	p.setPen(QPen(solid, 1));
+	p.setBrush(Qt::NoBrush);
+	p.drawRect(note.adjusted(0, 0, -1, -1));
+	p.restore();
 }
 
 bool NoteCanvas::stroked(const Note& note) const

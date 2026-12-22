@@ -53,6 +53,29 @@ bool flag(const QDomElement& element, const QString& name)
 	return element.attribute(name, QStringLiteral("0")).toInt() != 0;
 }
 
+//! The latency override @a text records, in frames, clamped to the range the option supports: -1 is the
+//! device's own latency, MaxLatencyOverride the largest. Read in a wider type than the option holds, so a
+//! value above the top of the range is the top of it rather than a failed read that drops the override; a
+//! run of digits past that wider type is above the top by its length, and text that is not a whole number
+//! is -1, the default.
+int latencyOverrideOf(const QString& text)
+{
+	bool ok = false;
+	const qlonglong value = text.toLongLong(&ok);
+	if (ok) { return static_cast<int>(std::clamp<qlonglong>(value, -1, DeviceOptions::MaxLatencyOverride)); }
+	const QString digits = text.trimmed();  // toLongLong reads past whitespace too
+	qsizetype at = 0;
+	const bool negative = digits.startsWith(QLatin1Char('-'));
+	if (negative || digits.startsWith(QLatin1Char('+'))) { ++at; }
+	if (at == digits.size()) { return -1; }
+	for (; at < digits.size(); ++at)
+	{
+		const ushort digit = digits.at(at).unicode();
+		if (digit < '0' || digit > '9') { return -1; }
+	}
+	return negative ? -1 : DeviceOptions::MaxLatencyOverride;
+}
+
 } // namespace
 
 QString DeviceOptions::shownName(const QString& name) const
@@ -113,8 +136,7 @@ void DeviceOptions::load(const QDomElement& element)
 	editorScale = ok && std::isfinite(scale) ? std::clamp(scale, MinEditorScale, MaxEditorScale) : 1.f;
 	genericEditor = flag(element, kGenericEditor);
 	keepRunning = flag(element, kKeepRunning);
-	const int latency = element.attribute(kLatency).toInt(&ok);
-	latencyOverride = ok ? std::clamp(latency, -1, MaxLatencyOverride) : -1;
+	latencyOverride = latencyOverrideOf(element.attribute(kLatency));
 }
 
 } // namespace lmms

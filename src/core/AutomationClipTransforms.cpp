@@ -228,11 +228,33 @@ float shapeAt(AutomationClip::Shape shape, double x, float random)
 	return 0.f;
 }
 
-/*! The most points one drawShape may name. A draw over more is refused whole, before the
- *  range is cleared: the request is refused, not quietly thinned, because a caller that
- *  asked for a point every tick over the whole song has asked for something no clip can
- *  hold. 1<<16 is far above any draw a person makes and far below anything that hurts. */
-constexpr long long DrawShapeMaxPoints = 1 << 16;
+/*! DrawShapeMaxPoints (include/AutomationClip.h) is the most points one drawShape may name.
+ *  A draw over more is refused whole, before the range is cleared: the request is refused, not
+ *  quietly thinned, because a caller that asked for a point every tick over the whole song has
+ *  asked for something no clip can hold. 1<<16 is far above any draw a person makes and far
+ *  below anything that hurts. */
+
+/*! ED-184: the curve a drawn shape gives the segments that start at its samples. A continuous
+ *  shape is written as one sample per @a step ticks, so the straight line between two samples is
+ *  the shape. A square and a random draw are piecewise constant by definition: each of their
+ *  samples HOLDS to the next one. Left without a curve of its own, a generated segment follows
+ *  the CLIP's progression, which a new clip sets to Discrete (src/core/AutomationClip.cpp:125):
+ *  the sine, triangle and saw a draw wrote played as held steps. */
+AutomationNode::Curve drawnCurve(AutomationClip::Shape shape)
+{
+	switch (shape)
+	{
+	case AutomationClip::Shape::Square:
+	case AutomationClip::Shape::Random:
+		return AutomationNode::Curve::Hold;
+	case AutomationClip::Shape::Sine:
+	case AutomationClip::Shape::Triangle:
+	case AutomationClip::Shape::Saw:
+	case AutomationClip::Shape::Adsr:
+		break;
+	}
+	return AutomationNode::Curve::Linear;
+}
 
 //! A whole-range ADSR envelope at @a x (0..1): attack 10%, decay to 60% by 30%, release the last 20%.
 float adsrAt(double x)
@@ -245,20 +267,21 @@ float adsrAt(double x)
 
 } // namespace
 
-void AutomationClip::drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed)
+bool AutomationClip::drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed)
 {
-	if (end <= start || step <= 0) { return; }
+	if (end <= start || step <= 0) { return false; }
 	// The point count is known before anything is edited: a draw inserts one point every
 	// @a step ticks, so a wide range at a fine step names an impractical number of them
 	// (0..INT_MAX by 1 is two billion insertions, which exhausts memory and stalls the
 	// application). A draw over more than DrawShapeMaxPoints is refused whole - before
 	// the range is cleared - rather than half-drawn.
 	const long long wanted = (static_cast<long long>(end) - start) / step + 2;
-	if (wanted > DrawShapeMaxPoints) { return; }
+	if (wanted > DrawShapeMaxPoints) { return false; }
 	QMutexLocker m(&m_clipMutex);
 	std::mt19937 rng(seed);
 	std::uniform_real_distribution<float> uniform(0.f, 1.f);
 	const double span = static_cast<double>(end - start);
+	const AutomationNode::Curve curve = drawnCurve(shape);
 	for (auto it = m_timeMap.lowerBound(start); it != m_timeMap.end() && it.key() <= end;) { it = m_timeMap.erase(it); }
 	for (long long at = start;; at += step)  // wide: a step past INT_MAX must end the loop
 	{
@@ -267,11 +290,18 @@ void AutomationClip::drawShape(int start, int end, Shape shape, int cycles, floa
 		const double phase = std::fmod(x * std::max(1, cycles), 1.0);
 		const float level = shape == Shape::Adsr ? adsrAt(x) : shapeAt(shape, phase, uniform(rng));
 		const float value = low + (high - low) * level;
-		m_timeMap[tick] = AutomationNode(this, value, tick);
+		AutomationNode point(this, value, tick);
+		// The segment that STARTS at a sample is the one the drawing wrote (include/AutomationNode.h:156),
+		// so it takes the shape's own curve. The last sample's segment leaves the range - it runs to a
+		// point the draw did not write - so that point keeps the clip's progression, as do the points
+		// before and after the range: a draw over part of a clip does not turn its other segments.
+		if (tick != end) { point.setCurve(curve); }
+		m_timeMap[tick] = point;
 		if (tick == end) { break; }
 	}
 	generateTangents();
 	emit dataChanged();
+	return true;
 }
 
 namespace
@@ -287,12 +317,18 @@ bool transformInputsAreFinite(double timeScale, int timeOffset, double valueScal
 }
 
 /*! @a pos rescaled about @a start and shifted by @a timeOffset, as a tick clamped into
- *  [0, INT_MAX]. The scaling is done in long double and the round is made only after the
- *  result is clamped, so a scale far outside the representable range cannot overflow the
- *  conversion or the following integer addition. */
+ *  [0, INT_MAX]. The distance from the start is taken in double, not in int first: a range
+ *  wider than int - one that starts at a negative tick and covers an extreme one, which
+ *  transformRange() puts no width limit on - wrapped an int `pos - start` and put the point on
+ *  a tick the caller never named (cluster new-p8-275). For any distance an int can hold the
+ *  double is exact, so the product below is the same one the int expression produced. The
+ *  scaling is done in long double and the round is made only after the result is clamped, so a
+ *  scale far outside the representable range cannot overflow the conversion or the following
+ *  integer addition. */
 int transformedTick(int start, int pos, double timeScale, int timeOffset)
 {
-	const long double scaled = static_cast<long double>(start) + (pos - start) * timeScale;
+	const long double scaled = static_cast<long double>(start)
+		+ (static_cast<double>(pos) - static_cast<double>(start)) * timeScale;
 	const long double limit = static_cast<long double>(std::numeric_limits<int>::max());
 	const long double clamped = std::clamp(scaled + timeOffset, 0.0L, limit);
 	return static_cast<int>(std::llround(clamped));
@@ -387,11 +423,10 @@ int AutomationClip::transformRange(int start, int end, double timeScale, int tim
 namespace
 {
 
-//! Douglas-Peucker over @a points[first..last]: marks in @a keep the points that matter.
-void simplify(const std::vector<std::pair<int, float>>& points, std::size_t first, std::size_t last, float tolerance,
-	std::vector<bool>& keep)
+//! The point of @a points strictly inside (first, last) farthest from the chord first-last, and that distance.
+std::pair<std::size_t, float> farthestFromChord(const std::vector<std::pair<int, float>>& points, std::size_t first,
+	std::size_t last)
 {
-	if (last <= first + 1) { return; }
 	const auto [x0, y0] = points[first];
 	const auto [x1, y1] = points[last];
 	float worst = -1.f;
@@ -402,22 +437,78 @@ void simplify(const std::vector<std::pair<int, float>>& points, std::size_t firs
 		const float distance = std::abs(points[i].second - static_cast<float>(y0 + (y1 - y0) * t));
 		if (distance > worst) { worst = distance; at = i; }
 	}
-	if (worst <= tolerance) { return; }
-	keep[at] = true;
-	simplify(points, first, at, tolerance, keep);
-	simplify(points, at, last, tolerance, keep);
+	return {at, worst};
 }
 
-//! Keep custom-curve nodes and their endpoints as anchors for thinning.
+/*! Douglas-Peucker over @a points[first..last]: marks in @a keep the points that matter. The
+ *  ranges still to split wait on an explicit heap stack rather than the call stack: a curve
+ *  whose every split leaves nearly all its points on one side (a zigzag of growing
+ *  amplitude splits off one point at a time) nests one level per point, so recursion could exhaust the thread's
+ *  stack on a large clip. The marks do not depend on the order ranges are taken in. */
+void simplify(const std::vector<std::pair<int, float>>& points, std::size_t first, std::size_t last, float tolerance,
+	std::vector<bool>& keep)
+{
+	std::vector<std::pair<std::size_t, std::size_t>> pending{{first, last}};
+	while (!pending.empty())
+	{
+		const auto [from, to] = pending.back();
+		pending.pop_back();
+		if (to <= from + 1) { continue; }
+		const auto [at, worst] = farthestFromChord(points, from, to);
+		if (worst <= tolerance || at == from) { continue; }  // at == from: every distance was NaN, nothing to split on
+		keep[at] = true;
+		pending.emplace_back(from, at);
+		pending.emplace_back(at, to);
+	}
+}
+
+/*! Whether the node @a it starts a segment with a curve of its own: a custom curve (hold, bend,
+ *  smooth, or a linear one that does not merely continue a run of them) or hand-locked tangents.
+ *  @a previous is the curve of the node before it. */
+bool startsOwnSegment(AutomationClip::timeMap::const_iterator it, AutomationNode::Curve previous)
+{
+	if (it.value().lockedTangents()) { return true; }
+	const AutomationNode::Curve curve = it.value().curve();
+	if (curve == AutomationNode::Curve::Clip) { return false; }
+	if (curve != AutomationNode::Curve::Linear) { return true; }
+	return previous != AutomationNode::Curve::Linear;  // the first point of a linear run starts it
+}
+
+//! Whether the node after @a it merely continues a run of linear segments.
+bool continuesLinearRun(const AutomationClip::timeMap& nodes, AutomationClip::timeMap::const_iterator it)
+{
+	const auto next = std::next(it);
+	return next != nodes.end() && next.value().curve() == AutomationNode::Curve::Linear;
+}
+
+/*! Keep custom-curve nodes and their endpoints as anchors for thinning. A point INSIDE a run of
+ *  linear segments is the one exception: the line that replaces it is the run's own line through
+ *  its kept neighbours, and the simplifier already bounds by the tolerance how far that line
+ *  strays, so thinning the point does not change the shape the run draws. A point that STARTS
+ *  such a run stays an anchor, because removing it would hand the segment before the run - whose
+ *  own curve, or the clip's, can be a hold or a bend - the ramp. The segments a drawn shape
+ *  writes are exactly such a run (drawnCurve, ED-184), so a draw followed by automation.thin
+ *  still thins instead of finding every drawn point an anchor. */
 void markThinningAnchors(const AutomationClip::timeMap& nodes, std::vector<bool>& keep)
 {
 	std::size_t i = 0;
+	AutomationNode::Curve previous = AutomationNode::Curve::Clip;
 	for (auto it = nodes.begin(); it != nodes.end(); ++it, ++i)
 	{
-		const bool definesOwnSegment = it.value().curve() != AutomationNode::Curve::Clip
-			|| it.value().lockedTangents();
+		const bool definesOwnSegment = startsOwnSegment(it, previous);
 		if (INVAL(it) != OUTVAL(it) || definesOwnSegment) { keep[i] = true; }
-		if (definesOwnSegment && i + 1 < keep.size()) { keep[i + 1] = true; }
+		// The node that ENDS a linear run starts the next segment, so its own curve (or the clip's)
+		// governs from there on: keeping it is what stops thinning from handing the segment after the
+		// run - a hold, say - to the ramp. A drawn shape's last sample is exactly this point, and it
+		// can sit on the line the simplifier would replace it with.
+		if (previous == AutomationNode::Curve::Linear && it.value().curve() != AutomationNode::Curve::Linear)
+		{
+			keep[i] = true;
+		}
+		// The point a custom segment reaches is an anchor too - unless it only continues a linear
+		// run, where the line through the kept neighbours is still that run's own line.
+		if (definesOwnSegment && !continuesLinearRun(nodes, it) && i + 1 < keep.size()) { keep[i + 1] = true; }
+		previous = it.value().curve();
 	}
 }
 
@@ -444,6 +535,24 @@ float AutomationClip::bendValueAt(timeMap::const_iterator v, std::int64_t offset
 	const double bend = v.value().bend();
 	const double shaped = bend >= 0.0 ? std::pow(t, 1.0 + 4.0 * bend) : 1.0 - std::pow(1.0 - t, 1.0 - 4.0 * bend);
 	return static_cast<float>(OUTVAL(v) + (INVAL(next) - OUTVAL(v)) * shaped);
+}
+
+/*! cluster new-p15-21: the rate a Bend segment's value changes at (curve units per tick) - the
+ *  derivative of the shaped() term bendValueAt() scales the segment's rise by. A caller that has to
+ *  re-anchor a truncated Bend segment at a tick needs it to keep the shape it cut through. Past the
+ *  segment's end (t = 1 with a negative bend) the shaped term rises without bound; there the slope is
+ *  reported as 0 rather than as an infinity that no tangent could carry. */
+float AutomationClip::bendSlopeAt(timeMap::const_iterator v, std::int64_t offset) const
+{
+	const auto next = std::next(v);
+	const std::int64_t tickSpan = std::max<std::int64_t>(1, static_cast<std::int64_t>(POS(next)) - POS(v));
+	const double t = std::clamp(static_cast<double>(offset) / tickSpan, 0.0, 1.0);
+	const double bend = v.value().bend();
+	const double shapedSlope = bend >= 0.0
+		? (1.0 + 4.0 * bend) * std::pow(t, 4.0 * bend)
+		: (1.0 - 4.0 * bend) * std::pow(1.0 - t, -4.0 * bend);
+	const double slope = (INVAL(next) - OUTVAL(v)) / static_cast<double>(tickSpan) * shapedSlope;
+	return std::isfinite(slope) ? static_cast<float>(slope) : 0.f;
 }
 
 int AutomationClip::thin(float tolerance)

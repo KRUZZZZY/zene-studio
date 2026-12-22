@@ -99,7 +99,14 @@ void MidiClient::applyPortName( MidiPort* )
 
 void MidiClient::addPort( MidiPort* port )
 {
-	m_midiPorts.push_back( port );
+	// A port registers itself once, from its constructor. A second add of the
+	// same pointer would strand a duplicate entry that the destructor's single
+	// removePort cannot pair with, leaving ~MidiClient to touch freed memory
+	// (new-p21-239). Refuse the duplicate so add/remove stay one-to-one.
+	if( std::find( m_midiPorts.begin(), m_midiPorts.end(), port ) == m_midiPorts.end() )
+	{
+		m_midiPorts.push_back( port );
+	}
 }
 
 
@@ -112,11 +119,12 @@ void MidiClient::removePort( MidiPort* port )
 		return;
 	}
 
-	auto it = std::find(m_midiPorts.begin(), m_midiPorts.end(), port);
-	if( it != m_midiPorts.end() )
-	{
-		m_midiPorts.erase( it );
-	}
+	// Erase every entry for this port, not just the first: a duplicate left
+	// by an older double-add must not dangle for ~MidiClient to touch
+	// (new-p21-239). Subclass overrides still dispatch here unchanged.
+	m_midiPorts.erase(
+		std::remove( m_midiPorts.begin(), m_midiPorts.end(), port ),
+		m_midiPorts.end() );
 }
 
 
@@ -153,8 +161,14 @@ void MidiClientRaw::parseData( const unsigned char c )
 	{
 		if( c == MidiSystemReset )
 		{
+			/* System Reset is a real-time message too (cluster new-p18-55):
+			 * dispatch it like the clock family below and leave the running
+			 * status untouched, exactly as the rule at the top of this
+			 * function states. Clearing m_status here discarded the next
+			 * running-status message (and aborted a message the reset was
+			 * interleaved into) while every other real-time byte resumed
+			 * the surrounding message. */
 			m_midiParseData.m_midiEvent.setType( MidiSystemReset );
-			m_midiParseData.m_status = 0;
 			processParsedEvent();
 			return;
 		}
@@ -314,9 +328,11 @@ void MidiClientRaw::processParsedEvent()
 	// the same event set as MIDI learn on this path - every parsed event, before the
 	// per-port loop, so an event no port is subscribed to is still recorded. A raw
 	// client has no tick of its own, so the engine's per-period transport tick is
-	// the stamp, and it has no source-port id. The guard is outside capture() so
-	// that while nothing is armed this is one relaxed atomic load per event and the
-	// tick load is not even evaluated.
+	// the stamp, and it has no ALSA address either: its source identity is the
+	// default one (backend Raw, client 0, port 0), which no sequencer address can
+	// equal (cluster new-p14-243). The guard is outside capture() so that while
+	// nothing is armed this is one relaxed atomic load per event and the tick load
+	// is not even evaluated.
 	if (m_retroCapture.isArmed())
 	{
 		m_retroCapture.capture(m_midiParseData.m_midiEvent, RetroMidiCapture::publishedTick());

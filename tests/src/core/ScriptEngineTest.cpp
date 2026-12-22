@@ -27,6 +27,8 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <atomic>
 #include <cmath>
@@ -200,6 +202,61 @@ private slots:
 		QCOMPARE(ScriptEngine::parseVersionHeader("--! lmms-api 0.1\n"), QStringLiteral("0.1"));
 		QCOMPARE(ScriptEngine::parseVersionHeader("--! lmms-api 2.7\nprint(1)"), QStringLiteral("2.7"));
 		QCOMPARE(ScriptEngine::parseVersionHeader("print(1)"), QString());
+	}
+
+	//! cluster new-p12-230: a `--! ...-api` line inside a Lua string literal is
+	//! string CONTENT, not a header - the parser must not mistake it for one.
+	//! The real header still parses from the leading comment area, before any
+	//! code; a code-first script whose only "header" lives in a string declares
+	//! no version (and the loader must refuse it, not honour the string).
+	void versionHeaderIgnoresStringContents()
+	{
+		using namespace lmms;
+		QCOMPARE(ScriptEngine::parseVersionHeader(QStringLiteral(
+			"local s = [[\n--! zene-api 9.0\n]]\n--! zene-api 0.1\n")), QStringLiteral("0.1"));
+		QCOMPARE(ScriptEngine::parseVersionHeader(QStringLiteral(
+			"--x[\nlocal s = [[\n--! zene-api 9.0\n]]\n")), QString());
+		QCOMPARE(ScriptEngine::parseVersionHeader(QStringLiteral(
+			"-- comment\rlocal s = [[\n--! zene-api 9.0\n]]\n")), QString());
+		// The reported shape: valid leading header, then a long string whose
+		// second line looks like a 9.0 header. The regex matched the string
+		// line first (Multiline ^) and the loader rejected the script.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("--! zene-api 0.1\nlocal s = [[\n--! zene-api 9.0\n]]\n")),
+			QStringLiteral("0.1"));
+		// A code-first script: the string is the only candidate, so no header.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("local s = [[\n--! zene-api 9.0\n]]\nprint(s)\n")),
+			QString());
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("local s = [==[\n--! lmms-api 9.0\n]==]\n")),
+			QString());
+		// A header line after code still declares (placement outside strings
+		// is unchanged by this fix); only string contents are excluded.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("print(1)\n--! zene-api 9.0\n")), QStringLiteral("9.0"));
+		// Comments and blank lines before the header are the leading area:
+		// the header still parses there.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("-- a comment\n\n--! zene-api 0.2\nprint(1)\n")),
+			QStringLiteral("0.2"));
+		// Inside a block COMMENT the line is still comment text: it declares.
+		QCOMPARE(ScriptEngine::parseVersionHeader(
+			QStringLiteral("--[[ block\n--! zene-api 9.0\n]]\n--! zene-api 0.1\n")),
+			QStringLiteral("9.0"));
+		// runFile integration: the string-contents case must RUN, not be
+		// refused as requiring API 9.0.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("string-header.lua"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		file.write(QStringLiteral("--! zene-api %1\nlocal s = [[\n--! zene-api 9.0\n]]\nprint('string header script ran')\n")
+			.arg(QString::fromLatin1(ZENE_LUA_API_MAJOR_MINOR_STRING)).toUtf8());
+		file.close();
+		QString error;
+		QCOMPARE(int(ScriptEngine::instance()->runFile(path, &error)), int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
 	}
 
 	// --- G1: engine runs a script, output observed via LuaLog ---
@@ -752,6 +809,93 @@ lmms.log():info('queued a model write')
 
 	// --- command queue ---
 
+	/*! Cluster new-p12-246: processCommands() must report the number of
+	 *  commands drain() actually applied, not a before/after pending()
+	 *  delta. When the producer enqueues while the apply side drains, the
+	 *  depth difference undercounts: pending() before the drain misses the
+	 *  commands added during it.
+	 *
+	 *  Deterministic seam, no threads or sleeps: the first command renames
+	 *  a track, and Track::setName() emits nameChanged() while that command
+	 *  is being applied. A one-shot slot connected to nameChanged()
+	 *  enqueues one more command - the same interleaving as a script worker
+	 *  pushing while the apply side drains, but replayed synchronously on
+	 *  this thread. drain() keeps consuming until the queue is empty, so
+	 *  BOTH commands are applied by this one processCommands() call: the
+	 *  correct report is 2. The old depth-delta report is before(1) -
+	 *  after(0) = 1, silently swallowing the second command - it was
+	 *  applied, but neither the return value nor commandsApplied says so. */
+	void testProcessCommandsCountsCommandsAppliedWhileDraining()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		engine->setAutoApply(false);
+		engine->processCommands(); // start from an empty queue
+		QCOMPARE(engine->pendingCommandCount(), 0);
+
+		auto* track = dynamic_cast<InstrumentTrack*>(
+			Track::create(Track::Type::Instrument, Engine::patternStore()));
+		QVERIFY(track != nullptr);
+
+		// Producer-during-drain, replayed synchronously: when the first
+		// command's rename is applied, enqueue one more command.
+		bool enqueuedDuringDrain = false;
+		QObject::connect(track, &Track::nameChanged, engine,
+			[engine, &enqueuedDuringDrain]() {
+				if (!enqueuedDuringDrain)
+				{
+					enqueuedDuringDrain = true;
+					ScriptCommand extra;
+					extra.type = ScriptCommand::Type::AddCheckPoint;
+					extra.object0 = nullptr;
+					engine->enqueue(extra);
+				}
+			});
+
+		ScriptCommand rename;
+		rename.type = ScriptCommand::Type::SetTrackName;
+		setCommandTarget(rename, track);
+		QVERIFY(setCommandText(rename, QStringLiteral("drained")));
+		QVERIFY(engine->enqueue(rename));
+		QCOMPARE(engine->pendingCommandCount(), 1);
+
+		QSignalSpy appliedSpy(engine, &ScriptEngine::commandsApplied);
+		QCOMPARE(engine->processCommands(), 2);
+		QCOMPARE(appliedSpy.count(), 1);
+		QCOMPARE(appliedSpy.at(0).at(0).toInt(), 2);
+		QCOMPARE(engine->pendingCommandCount(), 0);
+		QCOMPARE(track->name(), QStringLiteral("drained"));
+		engine->setAutoApply(true);
+	}
+
+	/*! The quiet paths of the same contract: an empty queue applies
+	 *  nothing and says nothing, and a plain drain reports exactly the
+	 *  commands it took. */
+	void testProcessCommandsOnAnEmptyQueueReportsZero()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		engine->setAutoApply(false);
+		engine->processCommands();
+		QCOMPARE(engine->pendingCommandCount(), 0);
+
+		QSignalSpy appliedSpy(engine, &ScriptEngine::commandsApplied);
+		QCOMPARE(engine->processCommands(), 0);
+		QCOMPARE(appliedSpy.count(), 0);
+
+		ScriptCommand noOp;
+		noOp.type = ScriptCommand::Type::AddCheckPoint;
+		noOp.object0 = nullptr;
+		QVERIFY(engine->enqueue(noOp));
+		QVERIFY(engine->enqueue(noOp));
+		QCOMPARE(engine->pendingCommandCount(), 2);
+		QCOMPARE(engine->processCommands(), 2);
+		QCOMPARE(appliedSpy.count(), 1);
+		QCOMPARE(appliedSpy.at(0).at(0).toInt(), 2);
+		QCOMPARE(engine->pendingCommandCount(), 0);
+		engine->setAutoApply(true);
+	}
+
 	void testCommandQueueOverflowDropsWithoutBlocking()
 	{
 		using namespace lmms;
@@ -837,6 +981,62 @@ for i = 1, 20000 do clip:addNoteAt(60, i, 10, 100) end
 		QString okError;
 		QCOMPARE(int(engine->runFile(okPath, &okError)), int(ScriptEngine::RunResult::Ok));
 		QVERIFY2(okError.isEmpty(), qPrintable(okError));
+	}
+
+	//! A script FILE whose read FAILS must be refused, not run as a short
+	//! script: a read error returns the bytes delivered so far, which are only
+	//! a PREFIX, so running them reports a successful run while silently
+	//! skipping the rest. /proc/self/mem opens and fails every read with EIO -
+	//! the shape a filesystem or network share produces mid-read - and its name
+	//! is unrelated to the script, so the refusal can only come from the read's
+	//! error state. The case is left out where that device does not exist.
+	void testScriptFileWithReadErrorIsRefused()
+	{
+		using namespace lmms;
+		const QString unreadablePath = QStringLiteral("/proc/self/mem");
+		if (!QFileInfo::exists(unreadablePath))
+		{
+			qInfo().noquote() << "no" << unreadablePath << "on this platform: case left out";
+			return;
+		}
+		auto* engine = ScriptEngine::instance();
+		QString error;
+		const auto result = engine->runFile(unreadablePath, &error);
+		qInfo().noquote() << "unreadable script result:" << int(result) << error;
+		QCOMPARE(int(result), int(ScriptEngine::RunResult::ScriptError));
+		QVERIFY2(error.contains(QStringLiteral("cannot read")), qPrintable(error));
+		// Nothing of the file reached Lua: the refusal happens before the
+		// worker is asked, so no script ran and no log line was produced.
+		QVERIFY2(engine->takeLogMessages().isEmpty(), "a failed read must not reach Lua");
+	}
+
+	//! The other half of the same contract: when the read DOES reach the end of
+	//! the file, the whole script runs - the tail after the first complete
+	//! statement is not skipped. This is the "valid prefix" control for the
+	//! refusal above: the same header and first statement, followed by more
+	//! script, must both run.
+	void testScriptFileSourceIsReadToTheEnd()
+	{
+		using namespace lmms;
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("whole.lua"));
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write(QStringLiteral("--! zene-api %1.%2\n"
+					"print('prefix ran')\n"
+					"print('tail ran')\n")
+					.arg(ZENE_LUA_API_VERSION_MAJOR).arg(ZENE_LUA_API_VERSION_MINOR).toUtf8());
+		}
+		auto* engine = ScriptEngine::instance();
+		QString error;
+		QCOMPARE(int(engine->runFile(path, &error)), int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		const QString logs = engine->takeLogMessages().join(QLatin1Char('\n'));
+		qInfo().noquote() << "whole script logs:" << logs;
+		QVERIFY2(logs.contains(QStringLiteral("prefix ran")), qPrintable(logs));
+		QVERIFY2(logs.contains(QStringLiteral("tail ran")), qPrintable(logs));
 	}
 
 	//! The MIDI-in buffer is a fixed-size ring: when it is full the write is

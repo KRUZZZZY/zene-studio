@@ -31,12 +31,49 @@
 
 #include <QDomDocument>
 #include <QDomElement>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 
+#include "ControlModulationSupport.h"
 #include "ModulationTestSupport.h"
 
 using namespace modtest;
+
+namespace
+{
+
+//! A Steps source whose stepCount names more values than the fixed array holds
+//! (cluster new-p16-42). steps[1] = -0.5 is the value a correctly bounded
+//! outputAt(17.5) must return: cycle 17 mod the clamped count 16 is step 1.
+ModulatorSource oversizedStepsSource()
+{
+	ModulatorSource source;
+	source.shape = ModulationShape::Steps;
+	source.rateHz = 1.0f;
+	source.phase = 0.0f;
+	for (int i = 0; i < ModulatorSource::MaxSteps; ++i) { source.steps[static_cast<std::size_t>(i)] = 0.0f; }
+	source.steps[0] = 1.0f;
+	source.steps[1] = -0.5f;
+	source.stepCount = ModulatorSource::MaxSteps + 5;
+	return source;
+}
+
+//! The saved <modulator> steps attribute of a one-modulator layer holding @a source.
+QString savedStepsAttribute(const ModulatorSource& source)
+{
+	ModulationLayer layer;
+	layer.addModulator(QStringLiteral("seq"), source);
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("root"));
+	doc.appendChild(root);
+	layer.saveSettings(doc, root);
+	return root.firstChildElement(QStringLiteral("modulation-layer"))
+		.firstChildElement(QStringLiteral("modulator"))
+		.attribute(QStringLiteral("steps"));
+}
+
+} // namespace
 
 // This file deliberately starts no Engine: every assertion here is over a
 // VALUE (the LFO's output for a source, a source's validity, the layer's own
@@ -214,6 +251,55 @@ private slots:
 		back.loadSettings(root.firstChildElement());
 		QCOMPARE(back.modulator(0)->source.stepCount, 3);
 		QCOMPARE(back.modulator(0)->source.steps[1], -0.5f);
+	}
+
+	//! Cluster new-p16-42: a stepCount past the fixed steps array must not be
+	//! indexed - in the validation gate, in either serializer (the JSON state
+	//! reply and the project file), or in the audio-thread outputAt, whose
+	//! modulo would land past the array just the same. The XML loader already
+	//! clamped its derived count (readSource); that guard is pinned here too.
+	void anOversizedStepCountCannotIndexPastTheStepsArray()
+	{
+		const ModulatorSource oversized = oversizedStepsSource();
+		ModulationLayer layer;
+		QString why;
+		QVERIFY(!layer.validSource(oversized, &why));
+		QVERIFY(why.contains(QStringLiteral("step")));
+		ModulatorSource negative = oversized;
+		negative.stepCount = -3;
+		QVERIFY(!layer.validSource(negative, &why));
+
+		const QJsonArray jsonSteps = modulationSourceJson(oversized).value(QStringLiteral("steps")).toArray();
+		QCOMPARE(jsonSteps.size(), ModulatorSource::MaxSteps);
+		QCOMPARE(jsonSteps.at(0).toDouble(), 1.0);
+		QCOMPARE(jsonSteps.at(1).toDouble(), -0.5);
+
+		const QStringList saved = savedStepsAttribute(oversized).split(QLatin1Char(','), Qt::SkipEmptyParts);
+		QCOMPARE(saved.size(), ModulatorSource::MaxSteps);
+
+		// Cycle 17: unbounded it is steps[17] (past the array); bounded to the
+		// array's own 16 it wraps to steps[1].
+		QCOMPARE(rounded(ModulationLayer::outputAt(oversized, 17.5)), -0.5);
+
+		// A malformed project spelling out 20 step values loads clamped to the
+		// array, exactly as before this fix.
+		QDomDocument doc;
+		QVERIFY(doc.setContent(QStringLiteral(
+			"<modulation-layer><modulator name=\"x\" shape=\"steps\" rate=\"1\" phase=\"0\" "
+			"unipolar=\"0\" active=\"1\" steps=\"0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,"
+			"0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1\"/></modulation-layer>")));
+		ModulationLayer loaded;
+		QVERIFY(loaded.loadSettings(doc.documentElement()));
+		QCOMPARE(loaded.modulator(0)->source.stepCount, ModulatorSource::MaxSteps);
+
+		// The normal path is untouched: in-range counts validate, serialize
+		// and play exactly as their values say.
+		ModulatorSource normal = oversized;
+		normal.stepCount = 3;
+		QVERIFY(layer.validSource(normal, &why));
+		QCOMPARE(modulationSourceJson(normal).value(QStringLiteral("steps")).toArray().size(), 3);
+		QCOMPARE(rounded(ModulationLayer::outputAt(normal, 3.5)), 1.0);
+		evidence("oversized-step-count", QStringLiteral("validation, JSON, save and outputAt all bound to MaxSteps"));
 	}
 
 };

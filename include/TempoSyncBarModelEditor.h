@@ -83,6 +83,10 @@ private:
 	QString m_tempoSyncDescription;
 
 	QPointer<MeterDialog> m_custom;
+
+	//! The model modelChanged() last bound this editor's signals to, so rebinding or
+	//! detaching can disconnect sliderMoved -> disableSync() from the previous model.
+	QPointer<TempoSyncKnobModel> m_boundModel;
 };
 
 } // namespace lmms::gui

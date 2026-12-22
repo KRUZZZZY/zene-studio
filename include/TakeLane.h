@@ -201,7 +201,8 @@ public:
 	//! Reconciles a group after a take clip is removed; split fragments on the lane keep the take alive.
 	void removeTakeClip(int groupId, int laneIndex, const std::vector<Clip*>& clips);
 	//! After a project or journal load, republishes the persistent choices to clip runtime mirrors.
-	void synchronizeTakePlayback(const std::vector<Clip*>& clips) const;
+	//! A loaded choice naming a lane its group has no take on falls back to the group's newest take.
+	void synchronizeTakePlayback(const std::vector<Clip*>& clips);
 	const std::vector<TakeGroupSelection>& takeGroups() const { return m_takeGroups; }
 	int activeTakeLane(int groupId) const;
 	bool userChoseTake(int groupId) const;
@@ -247,6 +248,20 @@ public:
 	//! not cover it (there is no "default lane" answer: an uncovered tick is
 	//! simply not comped).
 	bool resolve(int tick, int* laneIndex, int* sourceOffset) const;
+	//! The index in segments() of the segment resolve() answers \p tick with: the first one, in order, that starts at
+	//! or before \p tick and ends after it; -1 when none covers it. Reads only (render path: InstrumentTrack::compPlays).
+	//! O(log n): two binary searches, no allocation. \p probes, when given, receives how many lookup steps it took -
+	//! the test seam for the lookup's bound.
+	int segmentIndexAt(int tick, int* probes = nullptr) const;
+
+	/*! Whether any segment of the composite names lane \p laneIndex: the one question SampleTrack::play()
+	 *  asks of each MUTED take before it schedules it (src/tracks/SampleTrack.cpp, namedByComposite).
+	 *  Answered from the published per-lane index below, not by walking the composite: a loaded composite's
+	 *  segment count is not bounded (src/core/TakeLanePersistence.cpp keeps every valid segment), so a walk
+	 *  here grew the render callback's work with the project (cluster new-p12-220). O(log lanes) steps,
+	 *  reads only, allocates nothing. \p probes, when given, receives how many lookup steps it took - the
+	 *  test seam for the lookup's bound. */
+	bool laneInComposite(int laneIndex, int* probes = nullptr) const;
 
 	/*! The take the composite would read at \p tick: the clip on the resolved
 	 *  lane whose own range covers \p tick AND the slipped tick, plus its source
@@ -309,10 +324,21 @@ private:
 	//! Merges neighbouring segments that are the same lane at the same slip.
 	void mergeSegments();
 	int fillGaps(int spanBegin, int spanEnd);
+	//! Recomputes m_coverEnd and m_lanesInComposite from m_segments. Every write to m_segments ends with
+	//! it (under the change lock).
+	void reindexSegments();
 	void publishTakeGroup(int groupId, int activeLane, const std::vector<Clip*>& clips) const;
 
 	std::vector<TakeLane> m_lanes;
 	std::vector<TakeLaneSegment> m_segments;
+	//! m_coverEnd[i] is the largest endTick among m_segments[0..i]: non-decreasing even when a loaded composite
+	//! overlaps, so segmentIndexAt() binary-searches it for the first segment that still covers a tick (cluster new-p8-235).
+	std::vector<int> m_coverEnd;
+	//! The distinct lane indices m_segments names, ascending: laneInComposite() binary-searches it, so the
+	//! render callback's "is this lane comped" answer costs O(log lanes), not a walk of the composite (whose
+	//! segment count no authoring limit and no load bounds). reindexSegments() keeps it level with m_segments
+	//! under the same change lock, so it is never read stale or while it is being written (cluster new-p12-220).
+	std::vector<int> m_lanesInComposite;
 	std::vector<TakeGroupSelection> m_takeGroups;
 	int m_nextLaneIndex = 0;
 	std::atomic<bool> m_playAllTakes{false};

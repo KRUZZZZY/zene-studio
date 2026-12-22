@@ -170,6 +170,49 @@ void ArrangerTimelineTest::theLandmarksAreFoundAndNamed() {
 	QCOMPARE(landmarks::at(21 * Bar, 0).kind, Landmark::Kind::Loop);
 	timeline.setLoopEnabled(false);
 }
+void ArrangerTimelineTest::aMarkerNearTheTickLimitKeepsARepresentableSpan() {
+	using landmarks::Landmark;
+	constexpr tick_t MaxTick = std::numeric_limits<tick_t>::max();
+	// A long-position project: a clip one bar short of the limit makes the song long enough that the navigator's
+	// span is the limit itself (ArrangerNavigator.cpp:366-372), so its right end names the last ticks.
+	clipAt(m_track, MaxTick - Bar, Bar);
+	QCOMPARE(Engine::getSong()->length(), MaxTick / Bar);
+	ProjectMarkers::instance().add(MaxTick - 5, QStringLiteral("Edge"), QString());
+
+	// The user path: Alt-click at the navigator's right end names that marker (the pointer's reach is four pixels'
+	// worth of ticks) and zooms to its span. Before the fix the span ended before its start, so the zoom was refused.
+	installArrangerNavigator(getGUI()->songEditor());
+	auto* bar = getGUI()->songEditor()->findChild<QToolBar*>(QStringLiteral("arrangerNavigator"));
+	QVERIFY(bar != nullptr);
+	auto* navigator = bar->findChild<QAbstractSlider*>();
+	QVERIFY2(navigator != nullptr, "the navigator is not a slider");
+	QVERIFY(run(QStringLiteral("arrangement.navigator"), {{QStringLiteral("visible"), true}}).ok);
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 4}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	bar->show();
+	navigator->show();
+	QCoreApplication::processEvents();
+	// A toolbar added after its window was laid out stays unsized here, as the ruler's own height test notes;
+	// the test gives the slider a size to click in (the ticks a pointer reaches are set when it paints).
+	navigator->resize(std::max(200, navigator->width()), std::max(20, navigator->height()));
+	navigator->repaint();
+	const int before = m_editor->zoomingModel()->value();
+	QTest::mouseClick(navigator, Qt::LeftButton, Qt::AltModifier, QPoint(navigator->width() - 1, navigator->height() / 2));
+	QVERIFY2(m_editor->zoomingModel()->value() > before, "the navigator did not zoom to the marker at the tick limit");
+	// The state the gesture left, for the proof manifest's screenshot: only written when a path is asked for.
+	const QString shot = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT");
+	if (!shot.isEmpty()) { getGUI()->songEditor()->grab().save(shot); }
+
+	// The end is the largest representable tick, one bar's reach held back - never a wrapped tick before the start.
+	const Landmark span = landmarks::at(MaxTick - 5, 20);
+	QCOMPARE(span.kind, Landmark::Kind::Marker);
+	QCOMPARE(span.start, MaxTick - 5);
+	QCOMPARE(span.end, MaxTick);
+	// A pointer at the very last tick still names it, and its end stays inside the representable range rather
+	// than wrapping negative.
+	const Landmark last = landmarks::at(MaxTick, 20);
+	QCOMPARE(last.start, MaxTick - 5);
+	QCOMPARE(last.end, MaxTick);
+}
 void ArrangerTimelineTest::theNavigatorIsAReadableSliderOverTheSong() {
 	installArrangerNavigator(getGUI()->songEditor());
 	auto* bar = getGUI()->songEditor()->findChild<QToolBar*>(QStringLiteral("arrangerNavigator"));
@@ -311,7 +354,7 @@ void ArrangerTimelineTest::positionLineZoomRefusesNonFiniteAndClampsOversized() 
 }
 void ArrangerTimelineTest::everyTimelineTestIsAPrivateSlot() {
 	for (const char* name : {"aBurstOfRealNudgesIsOneUndoStep()", "theNavigatorRangeIncludesSongsNearTheTickLimit()",
-		"oversizedScrollPositionsReachTheEndOfTheArranger()"})
+		"oversizedScrollPositionsReachTheEndOfTheArranger()", "reversingASampleIsOneUndoStep()"})
 	{
 		QVERIFY2(staticMetaObject.indexOfSlot(name) >= 0, name);
 	}
@@ -365,4 +408,70 @@ void ArrangerTimelineTest::oversizedScrollPositionsReachTheEndOfTheArranger()
 	const ControlResult result = run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 2147483648LL}});
 	QVERIFY(result.ok);
 	QCOMPARE(scrollbar->value(), scrollbar->maximum());
+}
+
+
+/*! Cluster new-p15-247: a ruler lane hit names the tick under the pointer - the arranger's own start plus the
+ *  pointer's pixel offset. A song that reaches the tick limit (a project imported through the DAWproject
+ *  interchange may carry a clip at exactly tick_t's last tick: DawProjectSession.cpp's LastTick) puts the
+ *  scroll bar on the last bar line the range holds, 127 ticks under that limit. Summed in tick_t, one bar's
+ *  worth of pointer offset passes the limit and wraps negative: the hit test then names no tick at all, so a
+ *  click on the chord in that very bar did nothing. The offset and the sum are taken in a wider type now and
+ *  saturate at the range's last tick, where the chord still sounds. */
+void ArrangerTimelineTest::aRulerLaneClickAtTheTickLimitNamesTheChordThere()
+{
+	auto* lanes = m_editor->findChild<ArrangerRulerLanes*>();
+	QVERIFY(lanes != nullptr);
+	using Lane = ArrangerRulerLanes::Lane;
+
+	// Material ending on the last whole bar line: the arranger's scroll bar reaches that line and no further.
+	const tick_t maxTick = std::numeric_limits<tick_t>::max();
+	const tick_t lastBarLine = (maxTick / Bar) * Bar;
+	clipAt(m_track, lastBarLine - Bar, Bar);
+	QCOMPARE(Engine::getSong()->length(), maxTick / Bar);
+	QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), maxTick}}).ok);
+	QCOMPARE(m_editor->currentPosition().getTicks(), lastBarLine);
+
+	// One bar of chord in that last bar: a hit one and a half bars right of the view's start is past the
+	// chord's start and inside the bar it sounds.
+	QVERIFY(run(QStringLiteral("chord.set"), {{QStringLiteral("pos"), lastBarLine}, {QStringLiteral("chord"), QStringLiteral("Major")},
+		{QStringLiteral("root"), 7}, {QStringLiteral("length"), Bar}}).ok);
+	lanes->relayout();
+	const QRect lane = lanes->laneRect(Lane::Chords);
+	QVERIFY2(!lane.isEmpty(), "the chord lane is not drawn");
+
+	const int contentLeft = m_editor->timeLine()->markerX(m_editor->currentPosition());
+	const int x = contentLeft + static_cast<int>(1.5 * Bar * m_editor->pixelsPerBar() / TimePos::ticksPerBar());
+	const QPoint at(x, lane.center().y());
+	QVERIFY2(lanes->rect().contains(at), qPrintable(QStringLiteral("the click at %1,%2 is outside the %3x%4 ruler lanes")
+		.arg(at.x()).arg(at.y()).arg(lanes->width()).arg(lanes->height())));
+	QTest::mouseClick(lanes, Qt::LeftButton, Qt::NoModifier, at);
+	QCOMPARE(Engine::getSong()->getPlayPos().getTicks(), lastBarLine);
+}
+
+void ArrangerTimelineTest::aZoomSpanAtTheMaximumTickDoesNotWrap() {
+	const tick_t maxTick = std::numeric_limits<tick_t>::max();
+	const tick_t lastBarLine = (maxTick / Bar) * Bar;
+	clipAt(m_track, lastBarLine - Bar, Bar);
+	QCOMPARE(Engine::getSong()->length(), maxTick / Bar);
+
+	// Normal path: an ordinary span still fits and scrolls to its start.
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("start"), 0}, {QStringLiteral("end"), 4 * Bar}}).ok);
+	QCOMPARE(m_editor->currentPosition().getTicks(), 0);
+
+	// The span at the maximum tick: its one-tick floor must not wrap negative. A wrapped span
+	// has no width, so the fit divides by it and lands at the minimum zoom; a one-tick span at
+	// the end fits at the maximum zoom, scrolled to the scrollbar's last position.
+	QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("start"), maxTick}, {QStringLiteral("end"), maxTick}}).ok);
+	QCOMPARE(m_editor->currentPosition().getTicks(), m_editor->horizontalScroll()->maximum());
+	QCOMPARE(m_editor->pixelsPerBar(), 400);
+	// What the span left on screen, for a human to see (the TouchLayoutTest convention). Taken
+	// after the zoom, before this case ends; reads state only, no effect on the assertions above.
+	const QString evidence = qEnvironmentVariable("ZENE_EVIDENCE_DIR");
+	if (!evidence.isEmpty())
+	{
+		QCoreApplication::processEvents();
+		QVERIFY2(m_editor->grab().save(evidence + QStringLiteral("/arranger-zoom-span-max-tick.png"), "PNG"),
+			qPrintable(evidence + QStringLiteral("/arranger-zoom-span-max-tick.png")));
+	}
 }

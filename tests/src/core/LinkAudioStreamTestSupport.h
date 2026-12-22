@@ -128,6 +128,18 @@ bool waitForPublishHolds(std::uint64_t count, int timeoutMs)
 	return LinkAudioStreamSeam::publishHolds() >= count;
 }
 
+//! Wait until the audio thread has reached the report hold \a count times: its period has
+//! computed the primed flag but not published it yet, and will not until the hold is released,
+//! so a test can land a disable/reconfigure in exactly that window. Bounded wait for the
+//! counter, not for a moment in time (the same pattern as waitForSendHolds above).
+bool waitForReportHolds(std::uint64_t count, int timeoutMs)
+{
+	QElapsedTimer clock;
+	clock.start();
+	while (LinkAudioStreamSeam::reportHolds() < count && clock.elapsed() < timeoutMs) { QTest::qWait(1); }
+	return LinkAudioStreamSeam::reportHolds() >= count;
+}
+
 //! Wait until the I/O thread has dealt with a packet: either it counted it or it rejected it
 //! as a packet at another rate. The wait is for the counter, not for a moment in time.
 bool waitForPacketHandled(const LinkAudioStream& stream, int timeoutMs)

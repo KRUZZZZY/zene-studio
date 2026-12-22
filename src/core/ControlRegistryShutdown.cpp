@@ -100,7 +100,22 @@ void ControlRegistry::runShutdownHooks()
 	shutdownHooks().clear();
 	for (const ShutdownHookEntry& entry : hooks)
 	{
-		if (entry.hook) { entry.hook(); }
+		if (!entry.hook) { continue; }
+		// One hook's failure must not take the remaining ones with it. The store
+		// is already drained, so a throw that escaped the loop would drop every
+		// hook after the throwing one for good - and this runs from a
+		// QTimer::timeout slot (ControlSession's last-resort guard) and from
+		// main()'s exit, where an escaping exception ends the process before the
+		// control socket's hook can unlink its file. Contained silently on
+		// purpose: a diagnostic here would allocate and re-enter Qt while widget
+		// teardown, plugin destructors and the audio thread are being stopped.
+		try
+		{
+			entry.hook();
+		}
+		catch (...)
+		{
+		}
 	}
 }
 

@@ -38,6 +38,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <memory>
+
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -104,19 +106,6 @@ ControlResult handleBusCreate()
 	}
 
 	const int before = static_cast<int>(mixer->numChannels());
-	// SPEC A16 deliverable 5, the mixer.add_channel shape: a created channel has
-	// no before-state, so the inverse is the OPERATION - ONE action step deletes
-	// the bus this command is about to create. A fresh bus carries only
-	// defaults (its name, its fader and no sends), so removing it restores the
-	// mixer exactly; the before-state records the channel count.
-	control::addUndoStep(
-		[mixer, before]() {
-			if (static_cast<int>(mixer->numChannels()) > before)
-			{
-				mixer->deleteChannel(static_cast<int>(mixer->numChannels()) - 1);
-			}
-		},
-		[mixer]() { mixer->createBusChannel(); });
 	const int index = mixer->createBusChannel();
 	MixerChannel* channel = mixer->mixerChannel(index);
 	// The new bus's PERSISTENT id (MixerChannel::id()), not its index: the
@@ -124,6 +113,33 @@ ControlResult handleBusCreate()
 	// by position would name a different channel once an earlier one is removed
 	// (SPEC-stable-ids.md slice 2).
 	const QString channelIdText = control::channelIdOf(channel);
+	// SPEC A16 deliverable 5, the mixer.add_channel shape: a created channel has
+	// no before-state, so the inverse is the OPERATION - ONE action step deletes
+	// the bus this command created. It identifies that bus by the persistent id
+	// above, never by position or by a channel-count comparison (cluster 5709,
+	// found in mixer.add_channel and mirrored here): a channel removed or added
+	// after this command, with no undo step of its own, would make a
+	// count-based step leave the created bus behind or delete the wrong
+	// channel. A fresh bus carries only defaults (its name, its fader and no
+	// sends), so removing it restores the mixer exactly; the before-state
+	// records the channel count. The redo builds a fresh bus under a NEW id,
+	// so the id the step tracks lives in a shared cell both halves update.
+	auto createdId = std::make_shared<QString>(channelIdText);
+	control::addUndoStep(
+		[mixer, createdId]() {
+			if (createdId->isEmpty()) { return; }
+			ControlResult error;
+			MixerChannel* created = resolveMixerChannel(*createdId, &error);
+			if (created != nullptr)
+			{
+				mixer->deleteChannel(created->index());
+				createdId->clear();
+			}
+		},
+		[mixer, createdId]() {
+			const int newIndex = mixer->createBusChannel();
+			*createdId = control::channelIdOf(mixer->mixerChannel(newIndex));
+		});
 
 	QJsonObject result;
 	result.insert(QStringLiteral("channel"), channelIdText);

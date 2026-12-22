@@ -31,6 +31,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QNetworkProxy>
 #include <QSslCertificate>
@@ -38,10 +39,12 @@
 #include <QSslError>
 #include <QSslKey>
 #include <QSslSocket>
+#include <QJsonObject>
 #include <QTimer>
 #include <QTcpServer>
 #include <QTemporaryDir>
 
+#include "ControlStemSupport.h"
 #include "StemSeparation/StemModelStore.h"
 
 using namespace lmms;
@@ -421,6 +424,58 @@ private slots:
 		else { qputenv("LMMS_STEM_MODEL", previous); }
 	}
 
+	/*! Luna cluster new-p16-240: when LMMS_STEM_MODEL names a path that is not
+	 *  there, the first-use fetch used to download the pinned model into
+	 *  defaultModelDir() and report success - while defaultModelPath(), the path
+	 *  every backend opens, stayed the missing override. Success for a model the
+	 *  separation still cannot find is a lie, and 166 MB went to a directory
+	 *  nothing reads. The fetch must refuse, and say which explicit path it will
+	 *  not download over.
+	 *  No network enters this: the managed directory cannot even be created (its
+	 *  parent is a regular file), so the pre-fix code fails at mkpath() and the
+	 *  refusal is proved by its reason, deterministically. */
+	void testAMissingExplicitModelPathIsNeverFetchedOver()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const auto previousModel = qgetenv("LMMS_STEM_MODEL");
+		const auto previousDir = qgetenv("LMMS_STEM_MODEL_DIR");
+
+		const auto blocker = writeFile(dir.filePath(QStringLiteral("not-a-directory")),
+			QByteArrayLiteral("a regular file where the model directory would go"));
+		QVERIFY(!blocker.isEmpty());
+		const auto managedDir = dir.filePath(QStringLiteral("not-a-directory/models"));
+		qputenv("LMMS_STEM_MODEL_DIR", managedDir.toUtf8());
+
+		// Set, and missing: the operator's own path, which separation reads.
+		const auto explicitPath = dir.filePath(QStringLiteral("operator.onnx"));
+		qputenv("LMMS_STEM_MODEL", explicitPath.toUtf8());
+		QVERIFY(!StemModelStore::isModelPresent(explicitPath));
+		QVERIFY(!StemModelStore::isOffline());
+
+		std::atomic<bool> cancel{false};
+		QString error;
+		const bool fetched = StemModelStore::fetchDefaultModelIfMissing(cancel, {}, &error);
+
+		// A download lands in defaultModelDir(); the model is read from
+		// defaultModelPath(). Nothing this call can do makes them the same file.
+		QVERIFY2(!fetched, "a fetch that cannot make defaultModelPath() available reported success");
+		QVERIFY2(error.contains(QStringLiteral("LMMS_STEM_MODEL")),
+			qPrintable(QStringLiteral("the refusal must name the explicit path it will not "
+				"download over, got: ") + error));
+		QVERIFY2(error.contains(explicitPath),
+			qPrintable(QStringLiteral("the refusal must name '%1', got: ").arg(explicitPath) + error));
+		QVERIFY2(!QFileInfo::exists(managedDir),
+			"the fetch touched the managed model directory it would have downloaded into");
+		// The gate the front ends consult says the same thing.
+		QVERIFY(!StemModelStore::canFetchDefaultModel());
+
+		if (previousModel.isEmpty()) { qunsetenv("LMMS_STEM_MODEL"); }
+		else { qputenv("LMMS_STEM_MODEL", previousModel); }
+		if (previousDir.isEmpty()) { qunsetenv("LMMS_STEM_MODEL_DIR"); }
+		else { qputenv("LMMS_STEM_MODEL_DIR", previousDir); }
+	}
+
 	/*! Luna cluster new-p12-255: two downloads of one model into one directory
 	 *  must not share one partial file. The second caller used to open
 	 *  `<name>.onnx.part` with truncation while the first was still streaming
@@ -705,6 +760,85 @@ private slots:
 
 		QSslConfiguration::setDefaultConfiguration(previous);
 		server.close();
+	}
+
+	/* Cluster 4092: a successful availability probe must not be remembered
+	 * for the life of the process. `stem.get_state` probes once while the
+	 * model exists, then the model disappears; a later call must report the
+	 * backend unavailable (and `stem.job_start` must refuse) instead of
+	 * answering `available: true` beside `model_present: false` from the
+	 * cached success. The source is named before the model exists so the
+	 * refusal can only come from the availability gate, and offline mode
+	 * disables the fetch-on-first-use path that would otherwise bypass it.
+	 *
+	 * This lives in StemModelStoreTest, whose binary is the only one that
+	 * touches the process-wide stem surface here: the surface (and the
+	 * backend it constructs with the model path current at first use) is a
+	 * singleton, so in StemSplitPipelineTest the same test would poison the
+	 * GUI-split tests that follow it (their jobs would run against the
+	 * deleted temp model). */
+	void testAvailabilityDropsWhenTheModelDisappears()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString modelPath = dir.filePath(QStringLiteral("model.onnx"));
+		const QString stub = QStringLiteral(LMMS_TEST_DATA_DIR)
+			+ QStringLiteral("/stub-4stem-linear.onnx");
+		QVERIFY(QFile::copy(stub, modelPath));
+		const QString sourcePath = dir.filePath(QStringLiteral("mix.wav"));
+		QFile source(sourcePath);
+		QVERIFY(source.open(QIODevice::WriteOnly));
+		QCOMPARE(static_cast<qint64>(source.write(QByteArrayLiteral("RIFF"))), qint64{4});
+		source.close();
+
+		const QByteArray previousModel = qgetenv("LMMS_STEM_MODEL");
+		const QByteArray previousOffline = qgetenv("LMMS_STEM_OFFLINE");
+		qputenv("LMMS_STEM_MODEL", QFile::encodeName(modelPath));
+		qputenv("LMMS_STEM_OFFLINE", QByteArrayLiteral("1"));
+		struct EnvRestore
+		{
+			QByteArray model;
+			QByteArray offline;
+			~EnvRestore()
+			{
+				if (model.isEmpty()) { qunsetenv("LMMS_STEM_MODEL"); }
+				else { qputenv("LMMS_STEM_MODEL", model); }
+				if (offline.isEmpty()) { qunsetenv("LMMS_STEM_OFFLINE"); }
+				else { qputenv("LMMS_STEM_OFFLINE", offline); }
+			}
+		} restore{previousModel, previousOffline};
+
+		bool found = false;
+		const auto jobsBefore = control::stemJobs(0, false, &found).value(
+			QStringLiteral("count")).toInt();
+		QVERIFY(found);
+
+		const QJsonObject present = control::stemState();
+		QVERIFY2(present.value(QStringLiteral("model_present")).toBool(),
+			"the model exists for the first probe");
+		QVERIFY2(present.value(QStringLiteral("available")).toBool(),
+			qPrintable(present.value(QStringLiteral("error")).toString()));
+
+		QVERIFY(QFile::remove(modelPath));
+
+		const QJsonObject gone = control::stemState();
+		QVERIFY2(!gone.value(QStringLiteral("model_present")).toBool(),
+			"the model is gone for the second probe");
+		QVERIFY2(!gone.value(QStringLiteral("available")).toBool(),
+			"availability must drop when the model disappears, not stay cached");
+		QVERIFY2(!gone.value(QStringLiteral("error")).toString().isEmpty(),
+			"a dropped availability must name the reason");
+
+		int jobId = -1;
+		QJsonObject job;
+		QString error;
+		QVERIFY2(!control::stemStartJob(sourcePath, 0, DefaultStemQuality, &jobId, &job, &error),
+			"stem.job_start must refuse once the model is gone");
+		QVERIFY2(!error.isEmpty(), "the refusal must name the reason");
+		QCOMPARE(error, gone.value(QStringLiteral("error")).toString());
+		const auto jobsAfter = control::stemJobs(0, false, &found).value(
+			QStringLiteral("count")).toInt();
+		QCOMPARE(jobsAfter, jobsBefore);
 	}
 
 };

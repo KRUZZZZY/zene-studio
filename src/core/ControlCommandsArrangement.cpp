@@ -58,6 +58,41 @@ namespace
 //! mechanism text quotes.
 constexpr int MaxTrackSnapshotChars = StructuralSnapshotLimit;
 
+//! A track track.add's undo removed: its document and its row, so the redo can put back THE SAME track.
+struct RemovedTrack
+{
+	QString xml;
+	int index = -1;
+};
+
+//! Captures @a track before track.add's undo removes it. Without it the redo built a NEW track - a new trk-<n> id
+//! and new journal ids - so every later step recorded against the original (a rename, a mute, a clip on it)
+//! named a dead object: its redo was skipped and the redo stack lost it (Q050-512, measured with track.rename).
+void captureRemovedTrack(const Track* track, const Song* song, RemovedTrack* into)
+{
+	into->index = trackIndexIn(song, track);
+	if (!captureTrackXml(track, &into->xml, StructuralSnapshotLimit)) { into->xml.clear(); }
+}
+
+//! track.add's redo: the removed track rebuilt from its document (its trk-<n> id, its journal ids, its state), on
+//! the channel the add made for it, at its row. nullptr when nothing was captured: the caller builds a new one.
+Track* restoreRemovedTrack(const RemovedTrack& removed, Song* song, int* channelId)
+{
+	if (removed.xml.isEmpty()) { return nullptr; }
+	Track* restored = restoreTrackFromXml(removed.xml, song);
+	if (restored == nullptr) { return nullptr; }
+	if (*channelId >= 0)
+	{
+		routeNewTrack(restored, makeNamedChannel(restored->name(), channelId));
+		restored->setLinkedChannelId(*channelId);
+	}
+	if (removed.index >= 0 && removed.index < static_cast<int>(song->tracks().size()))
+	{
+		moveTrackToIndex(restored, removed.index);
+	}
+	return restored;
+}
+
 //! The Track::Type a track.add type name selects - the same mapping the
 //! creation below uses, so the undo step's redo cannot disagree with it.
 Track::Type trackTypeForName(const QString& typeName)
@@ -99,6 +134,18 @@ QJsonObject trackSnapshot(const QJsonObject& before, const QString& inverseOp,
 	return control::transactionPayload(before, inverseOp, QJsonObject(), reversible, mechanism);
 }
 
+//! cluster 980: a track.remove inverse is the undo step the call left on the journal,
+//! so the replayable inverse is the command that runs it (control.undo, no arguments);
+//! `describes` says what that step recreates, as the prose `op` used to (and is no command).
+QJsonObject trackRestoreByUndo(const QJsonObject& before, const QString& describes, const QString& mechanism)
+{
+	QJsonObject tx = control::transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), true, mechanism);
+	QJsonObject inverse = tx.value(QStringLiteral("inverse")).toObject();
+	inverse.insert(QStringLiteral("describes"), describes);
+	tx.insert(QStringLiteral("inverse"), inverse);
+	return tx;
+}
+
 /*! 0.5.0 Q050-022: the track.remove transaction. The inverse is recorded over the
  *  owner AND its child automation lanes as ONE step, so \a laneCount says how big
  *  the group was and \a captured whether the all-or-nothing capture succeeded. Kept
@@ -107,7 +154,7 @@ QJsonObject trackRemovalTransaction(const QJsonObject& before, bool captured, in
 {
 	if (captured && laneCount > 0)
 	{
-		return trackSnapshot(before,
+		return trackRestoreByUndo(before,
 			QStringLiteral("recreate the track and its %1 child automation lanes from their captured XML").arg(laneCount),
 			QStringLiteral("action checkpoint (structural step): the track's own XML (Track::saveState - "
 				"its clips and their notes included) AND the XML of each of its %1 child automation lanes "
@@ -115,20 +162,18 @@ QJsonObject trackRemovalTransaction(const QJsonObject& before, bool captured, in
 				"and the recorded undo step recreates the whole group at its original indices with "
 				"Track::create(element, song), the same call the project loader makes. THE CLIPS AND THE "
 				"LANES COME BACK with it, because each is IN its captured document; a checkpoint taken after "
-				"the delete could not, since ~Track destroys them first").arg(laneCount),
-			true);
+				"the delete could not, since ~Track destroys them first").arg(laneCount));
 	}
 	if (captured)
 	{
-		return trackSnapshot(before, QStringLiteral("recreate the track from its captured XML"),
+		return trackRestoreByUndo(before, QStringLiteral("recreate the track from its captured XML"),
 			QStringLiteral("action checkpoint (structural step): the track's own XML "
 				"(Track::saveState - its clips and their notes included) is captured "
 				"before the delete and the recorded undo step recreates it with "
 				"Track::create(element, song), the same call the project loader makes, "
 				"at the index it was removed from. THE CLIPS COME BACK with it, "
 				"because they are IN the captured document; a checkpoint taken after "
-				"the delete could not, since ~Track destroys them first"),
-			true);
+				"the delete could not, since ~Track destroys them first"));
 	}
 	if (laneCount > 0)
 	{
@@ -206,6 +251,7 @@ void registerTrackAdd(ControlRegistry& registry)
 		{QStringLiteral("soloed"), control::booleanProperty()},
 		{QStringLiteral("muted_by_solo"), control::booleanProperty()},  // Q050-521
 		{QStringLiteral("muted_own"), control::booleanProperty()},
+		{QStringLiteral("locked"), control::booleanProperty()},  // Rune W2
 		{QStringLiteral("track_count"), control::numberProperty()},
 		{QStringLiteral("visible"), control::booleanProperty()},
 	});
@@ -232,15 +278,20 @@ void registerTrackAdd(ControlRegistry& registry)
 		if (!control::readNewTrackSpec(args, type, &spec, &refusal)) { return refusal; }
 		auto holder = std::make_shared<int>(-1);
 		auto channelHolder = std::make_shared<int>(-1);  // the channel made for it; a redo makes it under the same id
+		auto removed = std::make_shared<RemovedTrack>();  // what the undo took away, for the redo to put back
 		control::addUndoStep(
-			[holder, channelHolder]() {
-				if (Track* live = control::trackWithId(*holder)) { control::removeTrack(live); }
+			[holder, channelHolder, removed, song]() {
+				if (Track* live = control::trackWithId(*holder)) { captureRemovedTrack(live, song, removed.get()); control::removeTrack(live); }
 				*holder = -1;
 				control::deleteChannelWithId(*channelHolder);
 			},
-			[song, type, spec, holder, channelHolder]() {
-				Track* created = createTrackOfType(type, song);
-				if (created != nullptr) { control::finishNewTrack(created, spec, channelHolder.get()); }
+			[song, type, spec, holder, channelHolder, removed]() {
+				Track* created = restoreRemovedTrack(*removed, song, channelHolder.get());
+				if (created == nullptr)
+				{
+					created = createTrackOfType(type, song);
+					if (created != nullptr) { control::finishNewTrack(created, spec, channelHolder.get()); }
+				}
 				*holder = created != nullptr ? created->id() : -1;
 			});
 
@@ -295,6 +346,7 @@ void registerTrackRemove(ControlRegistry& registry)
 		{QStringLiteral("soloed"), control::booleanProperty()},
 		{QStringLiteral("muted_by_solo"), control::booleanProperty()},  // Q050-521
 		{QStringLiteral("muted_own"), control::booleanProperty()},
+		{QStringLiteral("locked"), control::booleanProperty()},  // Rune W2
 		{QStringLiteral("type"), control::stringProperty()},
 		{QStringLiteral("lanes_removed"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("visible"), control::booleanProperty()},
@@ -371,7 +423,8 @@ void registerTrackRename(ControlRegistry& registry)
 	cmd.id = QStringLiteral("track.rename");
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("rename");
-	cmd.description = QStringLiteral("Rename a track. Reversible through the ProjectJournal (Track checkpoint).");
+	cmd.description = QStringLiteral("Rename a track - a song track, or one of the Pattern Editor's own "
+		"(pattern.get_state lists their ids). Reversible through the ProjectJournal (Track checkpoint).");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("name"), control::stringProperty()},
@@ -383,7 +436,8 @@ void registerTrackRename(ControlRegistry& registry)
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
-		Track* track = control::resolveTrack(args.value(QStringLiteral("track")).toString(), &error);
+		// Rune W3: a Pattern Editor track too (pattern.get_state lists its id).
+		Track* track = control::resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), &error);
 		if (track == nullptr) { return error; }
 		const QString name = args.value(QStringLiteral("name")).toString();
 		if (name.isEmpty())
@@ -417,10 +471,10 @@ void registerTrackRename(ControlRegistry& registry)
 
 //! Every track's mute/solo state: the before-snapshot of the solo action, which
 //! changes more than one object (SPEC A16's documented snapshot fallback).
-QJsonArray muteSoloSnapshot()
+QJsonArray muteSoloSnapshot(const TrackContainer* container)
 {
 	QJsonArray tracks;
-	const TrackContainer::TrackList& list = Engine::getSong()->tracks();
+	const TrackContainer::TrackList& list = container->tracks();
 	for (int i = 0; i < static_cast<int>(list.size()); ++i)
 	{
 		QJsonObject entry;
@@ -435,7 +489,8 @@ QJsonArray muteSoloSnapshot()
 ControlResult setTrackMute(const QJsonObject& args)
 {
 	ControlResult error;
-	Track* track = control::resolveTrack(args.value(QStringLiteral("track")).toString(), &error);
+	// Rune W3: a Pattern Editor track too (pattern.get_state lists its id).
+	Track* track = control::resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), &error);
 	if (track == nullptr) { return error; }
 	const bool value = args.value(QStringLiteral("muted")).toBool();
 	const bool previous = track->isMuted();
@@ -463,13 +518,25 @@ ControlResult setTrackMute(const QJsonObject& args)
 ControlResult setTrackSolo(const QJsonObject& args)
 {
 	ControlResult error;
-	Track* track = control::resolveTrack(args.value(QStringLiteral("track")).toString(), &error);
+	// Rune W3: a Pattern Editor track too. A solo is its CONTAINER's action (Track::toggleSolo mutes the other tracks
+	// of the container the track is in), so the snapshot, the step and the reply's `tracks` are that container's:
+	// the song's tracks for a song track, as before, the Pattern Editor's for one of its own.
+	Track* track = control::resolveSongOrPatternTrack(args.value(QStringLiteral("track")).toString(), &error);
 	if (track == nullptr) { return error; }
+	const TrackContainer* container = track->trackContainer();
 	const bool value = args.value(QStringLiteral("solo")).toBool();
 	const bool previous = track->isSolo();
+	// A request for the flag the track already carries CHANGES nothing, so it
+	// records nothing either: its whole record is the composite checkpoint below
+	// and the transaction that describes it, and a checkpoint pushed for a request
+	// that changed nothing restores the state it found - a Ctrl+Z spent on nothing
+	// while the solo the user made stays in place (new-p15-3). "changed nothing"
+	// has to mean "recorded nothing" here, because control.undo reads the newest
+	// record and refuses to step past one it cannot reverse.
+	const bool changes = value != previous;
 	QJsonObject before;
 	before.insert(QStringLiteral("track"), args.value(QStringLiteral("track")).toString());
-	before.insert(QStringLiteral("tracks"), muteSoloSnapshot());
+	before.insert(QStringLiteral("tracks"), muteSoloSnapshot(container));
 
 	// The product's solo is a two-part action: the solo BoolModel carries the flag
 	// and Track::toggleSolo() applies the cross-track mute ("this track unmuted,
@@ -484,36 +551,42 @@ ControlResult setTrackSolo(const QJsonObject& args)
 	// flag plus every other track's mute - so a single-object checkpoint would
 	// make one agent command cost N Ctrl+Z presses. Every song track goes into
 	// ONE composite checkpoint instead, so one undo (control.undo or the GUI's
-	// own stack, which is the same stack) restores the whole action.
-	QVector<JournallingObject*> step;
-	for (Track* songTrack : Engine::getSong()->tracks()) { step.append(songTrack); }
-	control::addUndoStep(step);
+	// own stack, which is the same stack) restores the whole action. It is taken
+	// only for a request that changes the flag (see `changes` above).
+	if (changes)
+	{
+		QVector<JournallingObject*> step;
+		for (Track* sibling : container->tracks()) { step.append(sibling); }
+		control::addUndoStep(step);
+	}
 	track->setSolo(value);
 	// Only a request that CHANGED the flag runs the solo action: TrackView's
 	// dataChanged hook fires exactly when the model value moves, and a second
 	// toggle would otherwise re-capture the already-soloed mute states as the
 	// pre-solo snapshot (Track::m_mutedBeforeSolo), so the unsolo that follows
 	// restored the solo states instead of the ones that preceded them.
-	if (gui::getGUI() == nullptr && track->isSolo() != previous) { track->toggleSolo(); }
+	if (gui::getGUI() == nullptr && changes) { track->toggleSolo(); }
 
 	QJsonObject result;
 	result.insert(QStringLiteral("track"), args.value(QStringLiteral("track")).toString());
 	result.insert(QStringLiteral("soloed"), track->isSolo());
-	result.insert(QStringLiteral("tracks"), muteSoloSnapshot());
-	result.insert(QStringLiteral("__transaction"),
-		control::transactionPayload(before, QStringLiteral("track.set_solo"),
-			QJsonObject{{QStringLiteral("track"), args.value(QStringLiteral("track")).toString()},
-				// The state's undo target, not !value: an idempotent request changed
-				// nothing, and an inverse that unsoloed a track the caller asked to
-				// keep soloed is not the inverse of anything.
-				{QStringLiteral("solo"), previous}},
-			true,
-			QStringLiteral("composite checkpoint: every track of the song container is recorded "
-				"as ONE undo step, so the solo flag and the mute state of every other track "
-				"(which Track::toggleSolo writes from the solo model's dataChanged) are restored "
-				"together by one control.undo or one Ctrl+Z. LIMIT: Track::mutedBeforeSolo is "
-				"transient and is not part of the project file, so it is not restored - it is "
-				"re-derived on the next solo action")));
+	result.insert(QStringLiteral("tracks"), muteSoloSnapshot(container));
+	if (changes)
+	{
+		result.insert(QStringLiteral("__transaction"),
+			control::transactionPayload(before, QStringLiteral("track.set_solo"),
+				QJsonObject{{QStringLiteral("track"), args.value(QStringLiteral("track")).toString()},
+					// The flag this request found: the transaction describes the
+					// change above, so it is taken only when there is one.
+					{QStringLiteral("solo"), previous}},
+				true,
+				QStringLiteral("composite checkpoint: every track of the song container is recorded "
+					"as ONE undo step, so the solo flag and the mute state of every other track "
+					"(which Track::toggleSolo writes from the solo model's dataChanged) are restored "
+					"together by one control.undo or one Ctrl+Z. LIMIT: Track::mutedBeforeSolo is "
+					"transient and is not part of the project file, so it is not restored - it is "
+					"re-derived on the next solo action")));
+	}
 	return ControlResult::success(result);
 }
 
@@ -523,7 +596,8 @@ void registerTrackSetMute(ControlRegistry& registry)
 	cmd.id = QStringLiteral("track.set_mute");
 	cmd.group = QStringLiteral("track");
 	cmd.verb = QStringLiteral("set_mute");
-	cmd.description = QStringLiteral("Mute or unmute a track. Reversible through the ProjectJournal "
+	cmd.description = QStringLiteral("Mute or unmute a track - a song track, or one of the Pattern Editor's own "
+		"(pattern.get_state lists their ids). Reversible through the ProjectJournal "
 		"(the track's mute BoolModel checkpoint).");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
@@ -546,7 +620,8 @@ void registerTrackSetSolo(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("set_solo");
 	cmd.description = QStringLiteral("Solo or unsolo a track. This is the product's whole solo action: the "
 		"soloed track is unmuted and the others muted (TrackView drives that from the solo model), and "
-		"the result carries the mute/solo state of every track.");
+		"the result carries the mute/solo state of every track. A Pattern Editor track (pattern.get_state "
+		"lists their ids) is soloed among the Pattern Editor's tracks, and `tracks` is then those.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("solo"), control::booleanProperty()},

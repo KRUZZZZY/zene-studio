@@ -34,6 +34,7 @@
 #include <QTemporaryFile>
 #include <QtEndian>
 
+#include "ConfigManager.h"
 #include "ControlExportPresetSupport.h"
 #include "ControlHardwareIoSupport.h"
 #include "ControlRenderJob.h"
@@ -178,14 +179,18 @@ WavInfo readWavInfo(const QString& path)
 	return info;
 }
 
-//! Frames in a WAV file, from the real file size rather than the RIFF data size
-//! (the writer may still be finalising the header when the file is read).
+//! Frames in a WAV file: the audio the `data` chunk declares, bounded by what the
+//! file actually holds (a writer may still be finalising the header, and a header
+//! must never promise more frames than were written).
 qint64 wavFrameCount(const QString& path)
 {
 	const WavInfo info = readWavInfo(path);
 	if (info.dataOffset < 0) { return -1; }
 	QFileInfo fileInfo(path);
-	const qint64 audioBytes = fileInfo.size() - info.dataOffset;
+	const qint64 available = qMax<qint64>(0, fileInfo.size() - info.dataOffset);
+	// Everything after the data chunk - a LIST/INFO tag, the RIFF pad byte - is not
+	// audio, so the declared size is the count; the file bounds a stale header.
+	const qint64 audioBytes = info.declaredDataSize >= 0 ? qMin(info.declaredDataSize, available) : available;
 	const qint64 stride = info.bytesPerFrame > 0 ? info.bytesPerFrame : 4;
 	return audioBytes > 0 ? audioBytes / stride : 0;
 }
@@ -274,6 +279,8 @@ QString parseRenderArgs(const QJsonObject& args, QString* out, QString* formatNa
 	// its own command line, so an apply changes the render's OPTIONS rather than
 	// its renderer.
 	*settings = ControlExportPresetSettings::effective();
+	const QString refusedOption = controlReadRenderOptions(args, *formatName, &settings->options);
+	if (!refusedOption.isEmpty()) { return refusedOption; }
 	return parseRenderChannels(args, *format, channels);
 }
 
@@ -435,9 +442,8 @@ ControlResult renderSession(const QJsonObject& args)
 	// thread) and that leaves the running instance's event loop unable to quit
 	// cleanly. The session is serialised first, so the render is the audio truth
 	// of exactly the state an agent has built.
-	const QString tempProject = QDir::tempPath() +
-		QStringLiteral("/zene-render-%1-%2.mmp").arg(QCoreApplication::applicationPid())
-			.arg(QDateTime::currentMSecsSinceEpoch());
+	const QString tempProject = renderTempProjectPath(QCoreApplication::applicationPid(),
+		QDateTime::currentMSecsSinceEpoch());
 	if (!Engine::getSong()->saveProjectFile(tempProject))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
@@ -489,6 +495,9 @@ ControlResult renderSessionResult(const RenderReply& reply, const control::CliRe
 		QString::fromLatin1(controlExportPresetStereoModeName(settings.stereoMode)));
 	result.insert(QStringLiteral("applied_preset"),
 		ControlExportPresetSettings::activeName());
+	controlInsertEncoderJson(&result, settings.options, formatName);
+	result.insert(QStringLiteral("loop_repeats"), settings.options.loopRepeats);
+	result.insert(QStringLiteral("as_loop"), settings.options.asLoop);
 	result.insert(QStringLiteral("bytes"), static_cast<qint64>(info.size()));
 	insertRenderChannels(result, channels);
 	const bool wave = format == ProjectRenderer::ExportFileFormat::Wave;
@@ -524,10 +533,13 @@ void registerRenderRender(ControlRegistry& registry)
 	cmd.description = QStringLiteral("Render the current session to a file and return its hash "
 		"(headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render "
 		"only that span of the song (a selection), in which case the span is rendered exactly - "
-		"no tail bar and no loop repetition - and the reply reports the range and the frame "
+		"no tail bar, and once unless `loop_repeats` says otherwise - and the reply reports the range and the frame "
 		"count. The render is started with the export settings in force: the preset applied "
 		"through export.preset_apply (sample rate, bit depth, stereo mode), or the render path's "
-		"own defaults when none is applied. `channels`: 'stereo' (the default; a surround master is "
+		"own defaults when none is applied. `bit_rate` (kbit/s, mp3 and ogg), `compression_level` (flac, 0 fastest to 8 smallest) "
+		"set the encoder for this render, over the preset's; one the format has no use for is refused. `loop_repeats` plays "
+		"the song's loop section, or the range given, that many times; `as_loop` leaves out the bar after the end that a "
+		"whole-song render keeps for the tail. `channels`: 'stereo' (the default; a surround master is "
 		"folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the "
 		"surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused "
 		"on a stereo master, for a format other than wav, and with the loudness report on; the reply's "
@@ -537,8 +549,9 @@ void registerRenderRender(ControlRegistry& registry)
 		"Runs in a CHILD process. The reply is sent when the child ends; OTHER connections are "
 		"answered while it runs (the connection that sent it gets nothing else first), and the render is "
 		"listed, with a cancel, in task.list and app.tasks (docs/RENDER-CHILD-WAIT.md).");
-	cmd.argsSchema = objectSchema(
-		{{QStringLiteral("out"), stringProperty()},
+	QJsonObject properties{{QStringLiteral("out"), stringProperty()},
+			{QStringLiteral("loop_repeats"), controlLoopRepeatsProperty()},
+			{QStringLiteral("as_loop"), booleanProperty()},
 			{QStringLiteral("format"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
 				// BUILT-CAPABILITY list, not the format vocabulary: a build
 				// without LAME/libvorbis must not advertise mp3/ogg
@@ -547,8 +560,9 @@ void registerRenderRender(ControlRegistry& registry)
 			{QStringLiteral("start_ticks"), tickProperty()},
 			{QStringLiteral("end_ticks"), tickProperty()},
 			{QStringLiteral("channels"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-				{QStringLiteral("enum"), QJsonArray::fromStringList(surroundexport::channelModeNames())}}}},
-		{QStringLiteral("out")});
+				{QStringLiteral("enum"), QJsonArray::fromStringList(surroundexport::channelModeNames())}}}};
+	controlAddEncoderProperties(&properties);
+	cmd.argsSchema = objectSchema(properties, {QStringLiteral("out")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("path"), stringProperty()},
 		{QStringLiteral("frames"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
@@ -557,6 +571,10 @@ void registerRenderRender(ControlRegistry& registry)
 		{QStringLiteral("bit_depth"), stringProperty()},
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("applied_preset"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
+		{QStringLiteral("loop_repeats"), integerProperty()},
+		{QStringLiteral("as_loop"), booleanProperty()},
 		{QStringLiteral("range"), nullable(objectProperty())},
 		{QStringLiteral("bytes"), numberProperty()},
 		{QStringLiteral("format"), stringProperty()},
@@ -569,6 +587,13 @@ void registerRenderRender(ControlRegistry& registry)
 }
 
 } // namespace
+
+QStringList controlRenderChildConfigArgs()
+{
+	const QString& file = ConfigManager::inst()->configFile();
+	if (file.isEmpty()) { return {}; }
+	return {QStringLiteral("-c"), file};
+}
 
 QStringList controlRenderCliArguments(const QString& project, const QString& out, const QString& format,
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd)
@@ -584,7 +609,21 @@ QStringList controlRenderCliArguments(const QString& project, const QString& out
 	{
 		arguments << QStringLiteral("--loudness-report");
 	}
+	// The child renders with this instance's settings, and keeps its files where this instance keeps them.
+	arguments += controlRenderChildConfigArgs();
 	return arguments;
+}
+
+QStringList controlInheritedConfigArguments(const QStringList& own)
+{
+	for (int i = 0; i + 1 < own.size(); ++i)
+	{
+		if (own.at(i) == QLatin1String("--config") || own.at(i) == QLatin1String("-c"))
+		{
+			return {QStringLiteral("-c"), own.at(i + 1)};
+		}
+	}
+	return QStringList();
 }
 
 bool controlRenderProjectFile(const QString& project, const QString& out, int* exitCode)

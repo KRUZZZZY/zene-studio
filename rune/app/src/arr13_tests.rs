@@ -261,7 +261,16 @@ fn the_track_view_keeps_versions_types_the_input_transform_adds_a_bus_and_comps_
     r.rt.update(move |s, _| s.arr.range = Some(crate::arrange_model::Range { start: 0, end: 1920, tracks: ids }));
     r.run(Command::Desk(crate::desk::DeskCmd::Choose { slot: "t13-lane".into(), value: "0".into() }));
     r.settle();
+    let steps = r.fe.undo_depth();
     press(&mut r, "t13-comp-group");
+    assert!(r.rt.state.status.contains("has no take on lane 0"), "a lane without takes is refused: {}", r.rt.state.status);
+    assert_eq!(r.fe.undo_depth(), steps);
+    for t in [&a, &b] {
+        r.fe.apply("clip.import_file", json!({"path": "/fake/factory-samples/Kick Loop.wav", "track": t, "position": 0})).unwrap();
+    }
+    r.settle();
+    press(&mut r, "t13-comp-group");
+    assert_eq!(r.fe.undo_depth(), steps + 3, "two clips and one step for the comp");
     assert_eq!(last(&r, "comp.select_group"), json!({"tracks": [a, b], "lane": 0, "begin": 0, "end": 192}), "status {}", r.rt.state.status);
     clean(&r, "track view");
 }

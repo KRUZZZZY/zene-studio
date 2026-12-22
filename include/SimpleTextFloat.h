@@ -67,6 +67,9 @@ public:
 	void setSource(const QObject* source) { m_source = const_cast<QObject*>(source); }
 
 private:
+	//! Stacks the float above the top-level window of its source widget (if it has one).
+	void followWindowOfSource();
+
 	QLabel * m_textLabel;
 	QTimer * m_showTimer;
 	QTimer * m_hideTimer;

@@ -264,6 +264,22 @@ mod on_engine {
         until(&mut s, "the tempo edit counted", |s| s.project().modified());
     }
 
+    /// The regular read is an hour away here: the save alone makes the project clean and names its file.
+    #[test]
+    fn a_save_is_known_at_once_and_not_at_the_next_regular_read() {
+        let d = dir();
+        let fe = FakeEngine::start(&endpoint_in(&d), FakeConfig::default(), None).unwrap();
+        fe.apply("track.add", json!({"type": "instrument", "name": "Bass"})).unwrap();
+        assert!(fe.modified());
+        let mut s = Session::attach(&fe.socket, SessionOptions { state_poll: Duration::from_secs(3600), ..opts(&d) });
+        s.wait_ready(T).unwrap();
+        until(&mut s, "subscribed, the edit read", |s| s.subscription().is_some() && s.project().engine_modified);
+        let song = d.join("song.mmpz");
+        call(&s, "project.save", json!({"path": song}));
+        until(&mut s, "the save seen", |s| !s.project().modified());
+        until(&mut s, "the file read", |s| s.project().file.as_deref() == Some(song.as_path()));
+    }
+
     #[test]
     fn keepalive_holds_an_idle_connection_that_the_engine_would_close() {
         let d = dir();

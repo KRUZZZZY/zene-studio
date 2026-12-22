@@ -46,6 +46,7 @@
 #include "DeviceAbState.h"
 #include "ControlCommandDef.h"
 #include "ControlEdit.h"
+#include "ControlRackSupport.h"
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
 #include "ControlStructuralSupport.h"
@@ -54,6 +55,8 @@
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
+#include "MixerPostInserts.h"
+#include "Rack.h"
 #include "Song.h"
 
 namespace lmms
@@ -220,12 +223,20 @@ ControlResult chainCopy(const QJsonObject& args)
 		if (replace)
 		{
 			const std::vector<Effect*> existing = to.chain->effects();  // a copy: the removal changes the chain's list
-			removeDevicesRecorded(destinationResolver(oneArgs), existing);
+			// Devices the journal would not record a removal for stay: copying over them would leave a chain no undo restores.
+			if (removeDevicesRecorded(destinationResolver(oneArgs), existing) < static_cast<int>(existing.size()))
+			{
+				return Copied{{}, QStringLiteral("the undo journal is not recording, so the devices on %1 were not all replaced").arg(to.id)};
+			}
 		}
 		ControlResult why;
 		const QJsonArray ids = recreateDevices(destinationResolver(oneArgs), states, -1, &why);
-		// A device that could not be recreated stops the copy there; what was copied stays, and says so.
-		return Copied{ids, ids.size() != states.size() ? why.errorMessage : QString()};
+		// A device that could not be recreated stops the copy there; what was copied stays, and says so. The
+		// stopped reason falls back when the recreate reported no reason of its own (new-p22-94).
+		const QString stopped = ids.size() != states.size()
+			? (why.errorMessage.isEmpty() ? QStringLiteral("the devices were not all copied") : why.errorMessage)
+			: QString();
+		return Copied{ids, stopped};
 	}, QStringLiteral("action checkpoint: the recorded undo step takes the copies out and (with 'replace') recreates the devices "
 		"that were there, at their slots")));
 }
@@ -452,10 +463,21 @@ ControlResult pluginMove(const QJsonObject& args)
 	ControlTarget target;
 	ControlResult error;
 	if (!resolveChainTarget(args, &target, &error)) { return error; }
-	Effect* effect = resolveControlEffect(target, args.value(QStringLiteral("plugin")).toString(), &error);
+	const QString pluginId = args.value(QStringLiteral("plugin")).toString();
+	Effect* effect = resolveControlEffect(target, pluginId, &error);
 	if (effect == nullptr) { return error; }
 	const std::vector<Effect*>& effects = target.chain->effects();
-	const int from = static_cast<int>(std::find(effects.begin(), effects.end(), effect) - effects.begin());
+	const auto at = std::find(effects.begin(), effects.end(), effect);
+	// A device on another chain of the same channel is found by its id too (MX-102), but the move
+	// happens in the chain the call names ('chain' selects it): one that is not in that chain has no
+	// slot here, and the last slot of an empty chain (-1) is not a range to clamp a position into.
+	if (at == effects.end())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("%1 is on another chain of %2: name that chain with 'chain' (this chain carries %3)")
+				.arg(pluginId, target.id).arg(effects.size()));
+	}
+	const int from = static_cast<int>(at - effects.begin());
 	const int to = std::clamp(args.value(QStringLiteral("position")).toInt(), 0, static_cast<int>(effects.size()) - 1);
 	const QJsonObject result{{QStringLiteral("plugin"), effectIdOf(effect)}, {QStringLiteral("from"), from}, {QStringLiteral("position"), to}};
 	if (from == to) { return ControlResult::success(result); }  // already there: nothing changed, no step

@@ -46,6 +46,7 @@
  */
 
 #include "ControlRegistry.h"
+#include "ControlPipePath.h"
 
 // BUG 15 (cluster 3118): the thread owner the Windows acceptor uses, so a body
 // that returned on its own is joined before the next one replaces it. When the
@@ -60,6 +61,14 @@
 #	include "RestartableThread.h"
 #	define LMMS_HAVE_RESTARTABLE_THREAD 1
 #endif
+
+// BUG 6 (cluster new-p21-105): the chunked pipe-write loop behind
+// ControlServerWin32::writeAll is portable (include/NamedPipeWrite.h) because the
+// Windows half of the control transport is inside `#if defined(Q_OS_WIN)` and this
+// host compiles none of it. The case below calls THAT loop - the product's own code,
+// with a writer that plays the pipe - so it runs the same assertions whether the
+// zero-progress guard is in the tree or has been reversed out of it.
+#include "NamedPipeWrite.h"
 
 // The monotonic-deadline case reads the accepted client's stored deadline, which
 // is private state. The same `#define private public` seam the collab invite
@@ -100,6 +109,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -377,6 +387,32 @@ QStringList sourceCodeLines(const QString& text)
 	return lines;
 }
 
+//! Counts the hook the re-registration case adds from inside a hook that then
+//! throws. File scope, so it cannot dangle: the hook store is process-lifetime,
+//! and a case that failed before its own runShutdownHooks() must leave nothing
+//! behind for init() to run later.
+int reregisteredHookRuns = 0;
+
+/*! Runs the registry's shutdown hooks and reports whether a hook's exception
+ *  made it out to the caller. The shutdown path runs this from a
+ *  QTimer::timeout slot (ControlSession.cpp's last-resort guard) and on the way
+ *  out of main(), where an escaping exception ends the process; the store is
+ *  drained before the hooks run, so an escape also loses every hook that had not
+ *  run yet - the control socket's close() is one of them.
+ */
+bool runShutdownHooksEscapingException()
+{
+	try
+	{
+		ControlRegistry::instance()->runShutdownHooks();
+	}
+	catch (...)
+	{
+		return true;
+	}
+	return false;
+}
+
 } // namespace
 
 class ControlShutdownHookTest : public QObject
@@ -434,6 +470,12 @@ private slots:
 	//! the forced-exit shutdown path would call close() on freed memory.
 	void aClosedListenerTakesItsHookWithItBeforeTheNextListen();
 
+	//! new-p9-89: close() must disable the listener notifier before its
+	//! deferred deletion and before closing the fd, so a same-turn
+	//! re-listen() reusing the fd integer cannot be woken by the stale
+	//! notifier still registered on that integer.
+	void closingListenerDisablesNotifierBeforeDeferredDeletion();
+
 	//! BUG 15 (cluster 3118): re-listening after the Windows acceptor stopped on
 	//! its own. The acceptor breaks out of its loop when CreateNamedPipeW fails
 	//! and clears m_win32Listening on the way out, so the server is "not
@@ -444,15 +486,54 @@ private slots:
 	//! restarts with no join between them, a double join and the destructor.
 	void aFinishedAcceptThreadIsJoinedBeforeTheNextStart();
 
+	//! BUG 6 (cluster new-p21-105): a pipe write that COMPLETES with zero bytes used
+	//! to be treated as progress. The chunked write loop added the reported count to
+	//! its offset and retried the remainder, so a completion that reported nothing
+	//! re-offered the same range with the same size and could never end - on the
+	//! client's thread, with the connection's idle deadline never refreshed (only a
+	//! positive count refreshed it). WriteFile documents lpNumberOfBytesWritten as
+	//! "potentially erroneous" for an asynchronous handle and zeroes it before doing
+	//! any work, so a TRUE return with zero is a documented outcome.
+	//! The loop is portable and this case drives it through the normal, refused,
+	//! zero-byte, one-byte-at-a-time and changing-appetite paths; a zero-byte
+	//! completion ends the write as a stall after ONE offer of the range.
+	void namedPipeWriteStopsWhenAChunkTakesNothing();
+
 	//! Removal is targeted, ids are never reused, and running twice runs once:
 	//! the store is the process's, so a second pass must not re-run what the
 	//! first already did.
 	void removalIsTargetedAndTheStoreIsDrainedOnce();
 
+	//! Cluster new-p21-99: a hook that throws must not abort the hooks after it.
+	//! The store is drained before the loop runs, so an escape loses every later
+	//! hook for good - and on the forced-exit route the socket hook is the only
+	//! thing that unlinks the control socket's file.
+	void aThrowingHookDoesNotAbortTheRemainingHooks();
+
+	//! Exhaustion: when every hook throws, nothing escapes and the store is still
+	//! drained once, so a second pass runs nothing.
+	void everyThrowingHookIsContainedAndTheStoreIsDrainedOnce();
+
+	//! Reconfiguration: a hook that re-registers and then throws. The hook it
+	//! added must survive to the next pass (the take-and-clear rule), and the
+	//! later hook of this pass must still have run.
+	void aThrowingHookThatReregistersLeavesTheNewHookForTheNextPass();
+
 	//! The socket path the hook exists to remove: with the server alive, the
 	//! shutdown path (not the destructor) is what unlinks it. This is the
 	//! behaviour main.cpp's normal exit and the last-resort guard both rely on.
 	void theShutdownPathUnlinksALiveServersSocket();
+
+	//! Cluster 4083: the bare namespace `\\.\pipe\` (an empty pipe-name
+	//! component) must be refused at start-up, not reported as listening.
+	//! listenWin32() used to check only the prefix and the maximum length, so
+	//! exactly `\\.\pipe\` passed both, success was returned, and
+	//! CreateNamedPipeW failed later on the accept thread - the listener
+	//! silently died after startup had already reported success. The shape
+	//! rules are pure Qt (include/ControlPipePath.h), so this slot executes
+	//! the very function listenWin32() calls on every platform; on Windows
+	//! it also drives the real listen().
+	void anEmptyPipeNameIsRefusedAtListenTime();
 
 	//! BUG 8: a POSIX client's idle deadline is anchored to the MONOTONIC clock,
 	//! not the adjustable wall clock. `QDateTime::currentMSecsSinceEpoch()` moves

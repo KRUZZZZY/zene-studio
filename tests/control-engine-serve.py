@@ -43,14 +43,17 @@ DISPLAY_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY")
 class ServeInstance(H.Instance):
     """An instance started with `--engine`, optionally with a project and with no display variables."""
 
-    def __init__(self, binary, project=None, engine=True, no_display=False):
+    def __init__(self, binary, project=None, engine=True, no_display=False, socket=True):
         super().__init__(binary, extra_env=NO_DISPLAY_ENV if no_display else None)
         self.project = project
         self.engine = engine
         self.no_display = no_display
+        self.socket = socket
 
     def argv(self):
-        line = [self.binary, "--config", self.config_path, "--control-socket", self.socket_path]
+        line = [self.binary, "--config", self.config_path]
+        if self.socket:
+            line += ["--control-socket", self.socket_path]
         if self.engine:
             line.append("--engine")
         if self.project:
@@ -123,8 +126,9 @@ def check_no_gui_application(binary):
             problems.append("control.ping interface is %r, expected 'none'" % ping.get("interface"))
         if "with no interface" not in instance.stderr_text():
             problems.append("the serve line is missing from stderr")
-    # The control: the application in the same environment must NOT come up.
-    with serve(binary, engine=False, no_display=True) as control:
+    # The control: the application in the same environment must NOT come up. It gets no control socket, because with
+    # one and no display it starts without its interface on purpose (cluster 502, src/core/main.cpp).
+    with serve(binary, engine=False, no_display=True, socket=False) as control:
         exited, code, _ = control.wait_for_exit(EXIT_BOUND)
         if not exited or code == 0:
             problems.append("CONTROL: the application started with no display (exited=%r code=%r); "

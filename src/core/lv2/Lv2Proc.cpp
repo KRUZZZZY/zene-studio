@@ -184,7 +184,8 @@ class Lv2ProcSuspender : NoCopyNoMove
 {
 public:
 	Lv2ProcSuspender(Lv2Proc* proc)
-		: m_proc(proc)
+		: m_audioHeld(Engine::audioEngine()->requestChangesGuard())
+		, m_proc(proc)
 		, m_wasActive(proc->m_instance)
 	{
 		if (m_wasActive) { m_proc->shutdownPlugin(); }
@@ -194,6 +195,9 @@ public:
 		if (m_wasActive) { m_proc->initPlugin(); }
 	}
 private:
+	//! No period runs the processor between the free and the new instance: run() dereferences m_instance unchecked.
+	//! First member, so it is let go after the destructor has made the new one.
+	const AudioEngine::RequestChangesGuard m_audioHeld;
 	Lv2Proc* const m_proc;
 	const bool m_wasActive;
 };
@@ -515,7 +519,17 @@ void Lv2Proc::initPlugin()
 
 void Lv2Proc::shutdownPlugin()
 {
+	// The worker thread runs the plug-in's work(), which may touch the instance and the
+	// ports it was connected to. Join it before any of them is freed: member destruction
+	// alone would free m_ports (and m_workLock) first, since both are declared after
+	// m_worker (cluster new-p21-231).
+	m_worker.reset();
+
 	lilv_instance_deactivate(m_instance);
+#ifdef LMMS_TESTING
+	workerAliveAtInstanceFreeForTest = m_worker.has_value();
+	audioHeldAtInstanceFreeForTest = Engine::audioEngine()->isChangeInModelHeld();
+#endif
 	lilv_instance_free(m_instance);
 	m_instance = nullptr;
 

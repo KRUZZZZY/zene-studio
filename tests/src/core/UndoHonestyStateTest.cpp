@@ -440,6 +440,66 @@ private slots:
 		journal->clearJournal();
 	}
 
+	/*! Luna new-p23-69: journalTrackMove() recorded a step for an index the song
+	 *  does not have.
+	 *
+	 *  Only NEGATIVE indices were refused, so a `toIndex` at or past the track
+	 *  count was accepted and a structural step was pushed. Its replay asks the
+	 *  helper's own sibling, moveTrackToIndex() (:223-239), for that index - and
+	 *  the sibling refuses a past-the-end index - so the step changes nothing
+	 *  while it still sits on the undo stack: the next control.undo consumes it
+	 *  and takes back no edit at all, exactly the "one honest step" rule the
+	 *  reorder is recorded under.
+	 *
+	 *  Both indices must be held to the list the step replays against, the rule
+	 *  the sibling applies - and a destination the song HAS must still be
+	 *  recorded, so the guard cannot swallow the reorder.
+	 */
+	void aTrackMoveOutsideTheContainerIsNotRecorded()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		QVERIFY(journal->isJournalling());
+		journal->clearJournal();
+
+		QVERIFY(!revtest::addTrack().isEmpty());
+		QVERIFY(!revtest::addTrack().isEmpty());
+		QVERIFY(!revtest::addTrack().isEmpty());
+		Song* song = Engine::getSong();
+		QVERIFY(song != nullptr);
+		Track* track = song->tracks().back();
+		QVERIFY(track != nullptr);
+		const int count = static_cast<int>(song->tracks().size());
+		QVERIFY(count >= 3);
+		const int from = control::trackIndexIn(song, track);
+		QCOMPARE(from, count - 1);
+
+		// The premise: the replay of a past-the-end index IS the sibling's
+		// refusal, so a step recorded for one can only ever do nothing.
+		QVERIFY2(!control::moveTrackToIndex(track, count),
+			"the sibling accepts a past-the-end index: there would be no no-op to record");
+
+		// (1) No step for a destination the song does not have, and none for a
+		// source index it does not have either.
+		const int depth = journal->undoDepth();
+		QVERIFY2(!control::journalTrackMove(track, from, count),
+			"journalTrackMove recorded a step for a destination past the last track (new-p23-69)");
+		QVERIFY2(!control::journalTrackMove(track, count, 0),
+			"journalTrackMove recorded a step for a source index past the last track (new-p23-69)");
+		QCOMPARE(journal->undoDepth(), depth);
+
+		// (2) A destination the song HAS is still recorded - ONE step - and it is
+		// the reorder: the undo sends the track back to where it came from.
+		QVERIFY2(control::journalTrackMove(track, from, 0),
+			"journalTrackMove refused a destination the song has (new-p23-69)");
+		QCOMPARE(journal->undoDepth(), depth + 1);
+		QVERIFY(control::moveTrackToIndex(track, 0));
+		QCOMPARE(control::trackIndexIn(song, track), 0);
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(control::trackIndexIn(song, track), from);
+		journal->clearJournal();
+	}
+
 	/*! An explicit JOURNAL inverse is not reversible when its command left no step.
 	 *
 	 *  The registry used to take the handler's claim at its word: a command that
@@ -571,6 +631,46 @@ private slots:
 		QCOMPARE(missing.errorKind, ControlErrorKind::InvalidArgs);
 
 		QCOMPARE(depth(), before);
+	}
+
+	//! Newest A16 record (this split file has no lastRecord helper of its own).
+	QJsonObject newestRecord()
+	{
+		const QJsonArray all = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray();
+		return all.isEmpty() ? QJsonObject() : all.last().toObject();
+	}
+
+	//! cluster new-p14-60: a stopped seek moves the stopped timeline AND the Song
+	//! timeline; its reported inverse must restore BOTH prior positions. Replaying
+	//! the inverse (transport.seek with one tick value) sets both to that value
+	//! and loses the Song position when the two differed. The journal step was
+	//! always correct (it restores both); the descriptor lied. The reported
+	//! inverse must be control.undo, which runs that step.
+	void stoppedSeekInverseRestoresBothPriorPositions()
+	{
+		Song* song = Engine::getSong();
+		QVERIFY(song->playMode() == Song::PlayMode::None);
+		constexpr tick_t stoppedBefore = 192;
+		constexpr tick_t songBefore = 384;
+		constexpr tick_t target = 777;
+		song->setPlayPos(stoppedBefore, Song::PlayMode::None);
+		song->setPlayPos(songBefore, Song::PlayMode::Song);
+		QVERIFY(run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), target}}).ok);
+		QCOMPARE(song->getPlayPos(Song::PlayMode::None).getTicks(), target);
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), target);
+		const QJsonObject record = newestRecord();
+		QVERIFY(record.value(QStringLiteral("reversible")).toBool());
+		const QJsonObject inverse = record.value(QStringLiteral("inverse")).toObject();
+		const ControlResult replayed = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replayed.ok, qPrintable(QStringLiteral("replaying the reported inverse failed: ") + replayed.errorMessage));
+		QCOMPARE(song->getPlayPos(Song::PlayMode::None).getTicks(), stoppedBefore);
+		QCOMPARE(song->getPlayPos(Song::PlayMode::Song).getTicks(), songBefore);
+		// Restore for the next slot: seek back to the drained state and drop the
+		// step this seek plus the replay pushed, leaving older history alone.
+		QVERIFY(run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), 0}}).ok);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
 	}
 };
 

@@ -120,8 +120,8 @@ impl App {
             "ver.restore" => Plan::Ask(format!("Put revision {arg} back over {}? The file as it is now is kept as a revision first, and Undo puts it back. The open session is not changed until you reopen the file.", file()?.display())),
             "ver.restore_reopen" => {
                 let f = file()?;
-                let lost = if self.engine.file_info().is_none_or(|i| i.modified || !i.known) { " This project has unsaved changes: they are lost (the engine keeps them as one undo step, Undo Open)." } else { "" };
-                Plan::Ask(format!("Put revision {arg} back over {} and reopen it? The file as it is now is kept as a revision first (rev0), so restoring rev0 afterwards brings it back.{lost}", f.display()))
+                let lost = if self.engine.file_info().is_none_or(|i| i.modified || !i.known) { " This project has unsaved changes: the reopened session does not have them, and that Undo brings them back." } else { "" };
+                Plan::Ask(format!("Put revision {arg} back over {} and reopen it? The file as it is now is kept as a revision first (rev0). One Undo puts the file and the session back.{lost}", f.display()))
             }
             "ver.reopen" => Plan::Replace(FileOp::Open(file()?)),
             "ver.alt_save" => {

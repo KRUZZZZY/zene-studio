@@ -345,6 +345,19 @@ fn layer_zone(p: &mut FProject, cmd: &str, a: &Value) -> Reply {
         remove_zone(list, &s(a, "zone"), "layer rack")?;
         return Ok(json!({"target": t, "removed": a["zone"], "zones": list.clone()}));
     }
+    if cmd == "rack.layer_zone_set" {
+        // In place, as the engine: a field left out keeps its value; the layer and the list's order stay.
+        let list = entry(&mut p.desk.devices.rackx.layer_zones, &t);
+        let i = list.iter().position(|z| z["zone"] == a["zone"]).ok_or_else(|| ("not_found", format!("no zone '{}' on the layer rack", s(a, "zone"))))?;
+        let mut z = list[i].clone();
+        for k in ["low_key", "high_key", "low_velocity", "high_velocity"] {
+            if !a[k].is_null() { z[k] = a[k].clone(); }
+        }
+        range(&z, "low_key", "high_key", 127, "key")?;
+        range(&z, "low_velocity", "high_velocity", 200, "velocity")?;
+        list[i] = z;
+        return Ok(json!({"target": t, "zone": a["zone"], "zones": list.clone()}));
+    }
     let layer = s(a, "layer");
     let known = layer == "layer-0" || p.arr.console.layers.get(&t).is_some_and(|l| l.iter().any(|x| x["id"] == layer.as_str()));
     if !known { return Err(("not_found", format!("no layer '{layer}' on {t}"))); }
@@ -538,7 +551,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "rack.macro_target_add" => target_add(p, a),
         "rack.macro_target_remove" => target_remove(p, a),
         "rack.wrap" | "rack.remove_chain" => chains(p, cmd, a),
-        "rack.layer_zone_add" | "rack.layer_zone_remove" => layer_zone(p, cmd, a),
+        "rack.layer_zone_add" | "rack.layer_zone_remove" | "rack.layer_zone_set" => layer_zone(p, cmd, a),
         "patcher.set_wiring" => super::patcher::set(p, a),
         "track.drum_rack" | "track.drum_rack_pad_add" | "track.drum_rack_pad_set" => drums(p, cmd, a),
         _ => return None,

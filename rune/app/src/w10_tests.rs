@@ -65,7 +65,7 @@ fn the_manual_is_browsable_by_section_found_in_and_follows_its_links() {
     for id in ["quickstart", "window", "arrange", "mix", "access", "task-first-beat"] {
         assert!(has(&rt, &format!("manual-sec-{id}")), "section {id} listed");
     }
-    // Quick start: its six guides open from the section and from Help > Quick Start Guides.
+    // Quick start: its guides open from the section and from Help > Quick Start Guides.
     let qs = crate::command::action("help.quickstart").unwrap().command.clone();
     rt.update(move |s, _| s.run(qs));
     frames(&mut rt, 3);
@@ -92,8 +92,8 @@ fn the_manual_is_browsable_by_section_found_in_and_follows_its_links() {
     rt.update(move |s, _| s.run(acc));
     frames(&mut rt, 3);
     assert_eq!(rt.state.w10.section, "access");
-    let link = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.key.clone()).find(|k| k.starts_with("manual-link-") && rt.elements().iter().any(|x| x.key.as_deref() == Some(k) && x.label.as_deref().is_some_and(|l| l.contains("blocker form"))))
-        .expect("the blocker form's link");
+    let link = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.key.clone()).find(|k| k.starts_with("manual-link-") && rt.elements().iter().any(|x| x.key.as_deref() == Some(k) && x.label.as_deref().is_some_and(|l| l.contains("feedback form"))))
+        .expect("the feedback form's link");
     click(&mut rt, &link);
     assert!(rt.state.prefs.links_opened.iter().any(|u| u.contains("accessibility-report")), "{:?}", rt.state.prefs.links_opened);
     let v = crate::a11y_tests::violations(&rt, "the manual");

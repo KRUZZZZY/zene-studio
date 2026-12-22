@@ -24,6 +24,8 @@
 
 #include "ReferenceProject.h"
 
+#include <QCryptographicHash>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 
@@ -43,6 +45,16 @@ ReferenceProject::ChangeHook s_hook = nullptr;
 void announce()
 {
 	if (s_hook != nullptr) { s_hook(); }
+}
+
+//! The hash of the file at @a path, or an empty array when it cannot be read (new-p8-196).
+QByteArray fileHash(const QString& path)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return {}; }
+	QCryptographicHash hash(QCryptographicHash::Sha256);
+	hash.addData(&file);
+	return hash.result();
 }
 
 bool isClip(const QString& tag)
@@ -120,6 +132,8 @@ bool ReferenceProject::open(const QString& path, QString* why)
 	m_file = std::move(file);
 	m_path = QFileInfo(path).absoluteFilePath();
 	m_parsedAt = QFileInfo(path).lastModified();
+	m_parsedSize = QFileInfo(path).size();
+	m_parsedHash = fileHash(m_path);
 	announce();
 	return true;
 }
@@ -128,6 +142,9 @@ void ReferenceProject::close()
 {
 	m_file.reset();
 	m_path.clear();
+	m_parsedAt = {};
+	m_parsedSize = -1;
+	m_parsedHash.clear();
 	announce();
 }
 
@@ -138,7 +155,10 @@ QString ReferenceProject::sourceDir() const
 
 bool ReferenceProject::stale() const
 {
-	return isOpen() && QFileInfo(m_path).lastModified() != m_parsedAt;
+	if (!isOpen()) { return false; }
+	const QFileInfo info(m_path);
+	if (info.lastModified() != m_parsedAt || info.size() != m_parsedSize) { return true; }
+	return fileHash(m_path) != m_parsedHash;
 }
 
 QList<QDomElement> ReferenceProject::tracks() const

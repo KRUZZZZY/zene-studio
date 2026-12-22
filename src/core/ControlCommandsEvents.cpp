@@ -88,7 +88,11 @@ void registerEventsCommands(ControlRegistry& registry)
 			"away; events are not replayed, so after any gap reread the project, after subscribing so no change falls between. Delivery is bounded by 'queue_limit' "
 			"events (default 256, at most 4096) and 1 MiB per subscriber: a client that falls behind gets what was "
 			"queued, then one {\"event\":\"events_overflow\",...} line naming first_missed_seq, and the subscription "
-			"ends - subscribe again, then reread the project. A connection holds one subscription; a second is refused "
+			"ends - subscribe again, then reread the project. Q050-522: interface events arrive on the same connection in order - "
+			"{\"event\":\"plugin_editor\",\"kind\":\"opened\"|\"closed\",\"reason\",\"target\",\"plugin\",\"window\",...} "
+			"when a plug-in editor window opens or closes - with NO 'seq' (their 'project_seq' is the project position they "
+			"follow), so project seqs stay consecutive; a client that does not know an event name skips the line. "
+			"A connection holds one subscription; a second is refused "
 			"'busy'. A subscribed idle connection is not retired by the idle timeout. Runtime state only: never saved "
 			"in a project. Over the MCP bridge the lines are skipped, because a bridge call has no way to receive them.");
 		cmd.requiresEngine = false;

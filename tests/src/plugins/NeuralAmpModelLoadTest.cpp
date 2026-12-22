@@ -29,10 +29,15 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QDir>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPixmap>
+#include <QPushButton>
 #include <QTemporaryDir>
 
 #include <atomic>
@@ -47,12 +52,26 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "Engine.h"
+#include "NeuralAmpControlDialog.h"
 #include "NeuralAmpEffect.h"
 #include "SampleFrame.h"
 #include "nam/NamModel.h"
 
 using namespace lmms;
 using Clock = std::chrono::steady_clock;
+
+namespace lmms::nam::test_seam
+{
+// new-p14-205: defined here, declared extern in NamModelLoader.cpp under
+// ZENE_NAM_TEST_SEAM (this target defines it). The loader calls it with the
+// path representation each model open used. Defined by the test - not merely
+// declared - so this binary still builds and runs with the product loader
+// reverted: there the hook is never called, no wide selection is recorded,
+// and aModelUnderANonAsciiPathLoads fails even though a POSIX narrow open
+// finds the file. On Windows that narrow open reads the UTF-8 bytes as the
+// ANSI code page and misses the file; the wide selection is the fix.
+void (*onPathSelected)(bool widePath, const std::string& displayPath) = nullptr;
+}
 
 namespace
 {
@@ -101,6 +120,38 @@ Gate g_gate;
 
 void beforeLoad(const QString& path) { g_gate.onLoad(path); }
 
+std::atomic<int> g_widePathSelections{0};
+std::atomic<int> g_narrowPathSelections{0};
+
+void recordPathSelection(bool widePath, const std::string&)
+{
+	if (widePath)
+	{
+		g_widePathSelections.fetch_add(1);
+	}
+	else
+	{
+		g_narrowPathSelections.fetch_add(1);
+	}
+}
+
+/// Installs the loader's path-selection recorder for one scope (new-p14-205);
+/// the load worker reports on its thread, hence the atomic counters.
+struct PathSelectionRecorder
+{
+	PathSelectionRecorder()
+	{
+		g_widePathSelections = 0;
+		g_narrowPathSelections = 0;
+		nam::test_seam::onPathSelected = &recordPathSelection;
+	}
+
+	~PathSelectionRecorder()
+	{
+		nam::test_seam::onPathSelected = nullptr;
+	}
+};
+
 //! A one-layer WaveNet with 8 weights, named \a name so the status text identifies it. A
 //! non-positive \a sampleRate writes no sample_rate key, the fixture older tests load.
 void writeModel(const QString& path, const QString& name, double sampleRate = -1.0)
@@ -148,6 +199,25 @@ void applySettings(NeuralAmpEffect& effect, const QString& modelPath)
 	effect.loadSettings(root);
 }
 
+//! Sets LMMS_NAM_MODEL for its lifetime and restores the previous value, so an assertion that ends a
+//! case early cannot leave the default model active for the cases that follow.
+struct EnvModelPath
+{
+	explicit EnvModelPath(const QByteArray& value)
+	{
+		m_previous = qgetenv("LMMS_NAM_MODEL");
+		qputenv("LMMS_NAM_MODEL", value);
+	}
+	~EnvModelPath()
+	{
+		if (m_previous.isNull()) { qunsetenv("LMMS_NAM_MODEL"); }
+		else { qputenv("LMMS_NAM_MODEL", m_previous); }
+	}
+	EnvModelPath(const EnvModelPath&) = delete;
+	EnvModelPath& operator=(const EnvModelPath&) = delete;
+	QByteArray m_previous;
+};
+
 //! True when rendering a constant signal through the effect leaves every frame exactly as it was.
 bool rendersDry(NeuralAmpEffect& effect)
 {
@@ -160,6 +230,23 @@ bool rendersDry(NeuralAmpEffect& effect)
 		if (frame[0] != input[0] || frame[1] != input[1]) { return false; }
 	}
 	return true;
+}
+
+//! The dialog's Load button, found the way a user reaches it (the dialog names no widget).
+QPushButton* loadButton(QWidget& dialog)
+{
+	for (auto* button : dialog.findChildren<QPushButton*>())
+	{
+		if (button->text() == QStringLiteral("Load")) { return button; }
+	}
+	return nullptr;
+}
+
+//! Write a shot only when a directory is given; the proof manifest names the command that sets it.
+void saveShot(QWidget& widget, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_NAM_SHOT_DIR");
+	if (!dir.isEmpty()) { widget.grab().save(QDir(dir).filePath(name)); }
 }
 
 } // namespace
@@ -297,6 +384,50 @@ private slots:
 			"a setting without a model must stop processing through the prior model");
 	}
 
+	// new-p12-156: a model named by LMMS_NAM_MODEL is the effect's default, and the controls are the
+	// record of what is loaded - the dialog seeds its path field from them and saveSettings writes that
+	// attribute. The constructor used to start the load without recording the path, so the field came
+	// up blank and a project saved no model.
+	void theEnvironmentModelIsRecordedInTheControlsAndSaved()
+	{
+		EnvModelPath env(path("B").toLocal8Bit());
+		NeuralAmpEffect effect(nullptr, nullptr);
+		const QString requested = QString::fromLocal8Bit(qgetenv("LMMS_NAM_MODEL"));
+
+		// The constructor records the default before any worker result is involved.
+		QCOMPARE(effect.modelPath(), requested);
+		auto* controls = static_cast<NeuralAmpControls*>(effect.controls());
+		QVERIFY(controls != nullptr);
+		QCOMPARE(controls->modelPath(), requested);
+		QDomDocument doc;
+		QDomElement element = doc.createElement("effect");
+		controls->saveSettings(doc, element);
+		QCOMPARE(element.attribute("model"), requested);
+
+		// Recording the path does not replace starting the load: the same request is loaded, and the
+		// record stays the request while the worker finishes.
+		QVERIFY2(waitFor([&] { return loaded(effect, "B"); }), qPrintable(effect.modelStatus()));
+		QCOMPARE(controls->modelPath(), requested);
+	}
+
+	// new-p12-156: the recorded path is the request, not the result. An environment model that fails
+	// to parse is still the path the dialog shows and the one the project keeps, as a typed path is.
+	void anEnvironmentModelThatFailsToLoadIsStillRecorded()
+	{
+		EnvModelPath env(path("no_such_model").toLocal8Bit());
+		NeuralAmpEffect effect(nullptr, nullptr);
+		const QString requested = QString::fromLocal8Bit(qgetenv("LMMS_NAM_MODEL"));
+		QCOMPARE(effect.modelPath(), requested);
+		QDomDocument doc;
+		QDomElement element = doc.createElement("effect");
+		static_cast<NeuralAmpControls*>(effect.controls())->saveSettings(doc, element);
+		QCOMPARE(element.attribute("model"), requested);
+
+		QVERIFY2(waitFor([&] { return effect.modelStatus().startsWith("load failed"); }),
+			qPrintable(effect.modelStatus()));
+		QCOMPARE(effect.modelPath(), requested);
+	}
+
 	// The audio thread allocates nothing, locks nothing and never sees a half-built model while models
 	// are swapped under it, and the output stays finite.
 	void audioThreadAllocatesNothingWhileModelsSwap()
@@ -370,6 +501,38 @@ private slots:
 		QVERIFY(!zeroError.empty());
 	}
 
+	// new-p14-205: a model stored under a non-ASCII path (U+00E9, U+97F3,
+	// U+1F3B5 in the directory, U+00F3 in the file name) must load through the
+	// effect. The path reaches the loader as a QString; a narrow (UTF-8)
+	// conversion opened as a native Windows path misses the file. The
+	// path-selection recorder (see the test_seam definition above) makes the
+	// loader's wide-vs-narrow choice observable on POSIX, where both choices
+	// open the same UTF-8 bytes: the loaded status alone passed pre-fix here,
+	// the wide-selection assertions did not.
+	void aModelUnderANonAsciiPathLoads()
+	{
+		const PathSelectionRecorder recorder;
+		const QString directoryName = QStringLiteral("caf\u00E9-\u97F3-\U0001F3B5");
+		QVERIFY(QDir(m_dir.path()).mkdir(directoryName));
+		const QString directory = m_dir.filePath(directoryName);
+		const QString unicodeModel = directory + QStringLiteral("/m\u00F3del.nam");
+		writeModel(unicodeModel, "unicode");
+		QVERIFY(QFileInfo::exists(unicodeModel));
+
+		NeuralAmpEffect effect(nullptr, nullptr);
+		effect.setModelPath(unicodeModel);
+		QVERIFY2(waitFor([&] { return loaded(effect, "unicode"); }),
+			qPrintable(effect.modelStatus()));
+		QVERIFY2(g_widePathSelections.load() >= 1 && g_narrowPathSelections.load() == 0,
+			"effect did not load the model through a Unicode wide path");
+
+		effect.setModelPath(directory + QStringLiteral("/missing-\u00E9.nam"));
+		QVERIFY2(waitFor([&] { return effect.modelStatus().startsWith("load failed"); }),
+			qPrintable(effect.modelStatus()));
+		QVERIFY2(g_widePathSelections.load() >= 2 && g_narrowPathSelections.load() == 0,
+			"effect did not attempt the missing model through a wide path");
+	}
+
 	// new-p8-175: the effect must never run a model at a rate other than the one it was trained at.
 	// A model whose declared rate differs from the engine's is refused at load; a model that was
 	// loaded before the engine changes rate is bypassed. Both cases keep the audio dry instead of
@@ -415,7 +578,66 @@ private slots:
 		QVERIFY2(loaded(effect, "rate_match"), qPrintable(effect.modelStatus()));
 		QVERIFY2(!rendersDry(effect), "the model must run again at its own rate");
 	}
+
+	// new-p23-181: clearing the path field and pressing Load is a request for no model, the same
+	// request a saved setting without a model attribute makes. The dialog returned early on the
+	// empty field, so the effect kept running the model the field no longer showed.
+	void emptyPathLoadClearsTheModelTheDialogShows()
+	{
+		NeuralAmpEffect effect(nullptr, nullptr);
+		auto* controls = static_cast<NeuralAmpControls*>(effect.controls());
+		gui::NeuralAmpControlDialog dialog(controls);
+		dialog.show();
+		auto* edit = dialog.findChild<QLineEdit*>();
+		auto* load = loadButton(dialog);
+		QVERIFY(edit != nullptr);
+		QVERIFY(load != nullptr);
+
+		// Normal path: this very button loads a model, so the empty request below is the difference.
+		edit->setText(path("B"));
+		load->click();
+		QVERIFY2(waitFor([&] { return loaded(effect, "B"); }), qPrintable(effect.modelStatus()));
+		QVERIFY2(!rendersDry(effect), "the loaded model must process the audio first");
+		auto* status = dialog.findChild<QLabel*>();
+		QVERIFY(status != nullptr);
+		// The label polls the effect; wait for that poll so the recorded state is the one it shows.
+		QVERIFY2(waitFor([&] { return status->text().startsWith("loaded B "); }),
+			qPrintable(status->text()));
+		saveShot(dialog, QStringLiteral("new-p23-181-loaded.png"));
+
+		edit->clear();
+		load->click();
+		QVERIFY2(controls->modelPath().isEmpty(),
+			"the Load button must forward the empty path instead of returning early");
+		QVERIFY2(waitFor([&] { return effect.modelStatus() == "no model loaded"; }),
+			qPrintable(effect.modelStatus()));
+		QVERIFY2(rendersDry(effect), "no model may keep processing the audio after the empty request");
+		QVERIFY2(waitFor([&] { return status->text() == "no model loaded"; }),
+			qPrintable(status->text()));
+		saveShot(dialog, QStringLiteral("new-p23-181-cleared.png"));
+	}
+
+	// The same request typed as spaces: the field is trimmed first, so it is empty too and must clear.
+	void whitespaceOnlyPathLoadClearsTheModel()
+	{
+		NeuralAmpEffect effect(nullptr, nullptr);
+		auto* controls = static_cast<NeuralAmpControls*>(effect.controls());
+		gui::NeuralAmpControlDialog dialog(controls);
+		auto* edit = dialog.findChild<QLineEdit*>();
+		auto* load = loadButton(dialog);
+		QVERIFY(edit != nullptr);
+		QVERIFY(load != nullptr);
+		edit->setText(path("B"));
+		load->click();
+		QVERIFY2(waitFor([&] { return loaded(effect, "B"); }), qPrintable(effect.modelStatus()));
+
+		edit->setText(QStringLiteral("   "));
+		load->click();
+		QVERIFY(controls->modelPath().isEmpty());
+		QVERIFY2(waitFor([&] { return rendersDry(effect); }),
+			"a whitespace-only path is an empty request");
+	}
 };
 
-QTEST_GUILESS_MAIN(NeuralAmpModelLoadTest)
+QTEST_MAIN(NeuralAmpModelLoadTest)
 #include "NeuralAmpModelLoadTest.moc"

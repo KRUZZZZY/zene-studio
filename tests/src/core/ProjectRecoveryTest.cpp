@@ -24,6 +24,7 @@
 
 #include "ProjectRecovery.h"
 
+#include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -223,6 +224,87 @@ private slots:
 		QCOMPARE(d.projectLabel, QString("Other.mmp"));
 	}
 
+#ifdef Q_OS_UNIX
+	// Symlinks exist only where QFile::link makes one (Unix). On Windows it makes
+	// a .lnk shortcut, which Qt opens as the .lnk file itself (QFileInfo::isShortcut),
+	// so a shortcut is NOT another spelling of the same file and is not a case of
+	// this rule.
+
+	void aRecoveryRecordedThroughOnePathIsOfferedWhenTheProjectIsOpenedThroughASymlink()
+	{
+		// BUG cluster 5234. The autosave recorded the real path; the user opens
+		// the SAME file through a symlink. The strings differ, the file does not:
+		// refusing it as OtherProject hides the crashed session's unsaved work,
+		// and the next autosave writes over it.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("work")));
+		QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("links")));
+		const QString project = dir.filePath(QStringLiteral("work/song.mmp"));
+		const QString viaLink = dir.filePath(QStringLiteral("links/song.mmp"));
+		QVERIFY(writeWithTime(project, "<lmms/>", at(11, 11)));
+		QVERIFY(QFile::link(project, viaLink));
+
+		// both directions: recorded real / opened link, and recorded link / opened real
+		const RecoveryDecision opened = decideRecovery(
+			recoveryOf("/tmp/rec.mmp", project, at(11, 12), at(11, 11)), viaLink);
+		QVERIFY2(opened.offered(), qPrintable(why(opened)));
+		const RecoveryDecision recorded = decideRecovery(
+			recoveryOf("/tmp/rec.mmp", viaLink, at(11, 12), at(11, 11)), project);
+		QVERIFY2(recorded.offered(), qPrintable(why(recorded)));
+	}
+
+	void readingRealFilesOffersARecoveryOfTheSameProjectReachedThroughASymlink()
+	{
+		// The same file through the real sidecar: writeRecoveryIdentity records
+		// the path the autosaved session spelled, readRecoveryInfo reads it back,
+		// and the launch that opens the link must still be offered the recovery.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("work")));
+		QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("links")));
+		const QString project = dir.filePath(QStringLiteral("work/song.mmp"));
+		const QString viaLink = dir.filePath(QStringLiteral("links/song.mmp"));
+		const QString recoveryFile = dir.filePath(QStringLiteral("recover.mmp"));
+		QVERIFY(writeWithTime(project, "<lmms/>", at(11, 11)));
+		QVERIFY(writeWithTime(recoveryFile, "<lmms/>", at(11, 12)));
+		QVERIFY(QFile::link(project, viaLink));
+		QVERIFY(writeRecoveryIdentity(recoveryFile, project, at(11, 12)));
+
+		const RecoveryInfo info = readRecoveryInfo(recoveryFile);
+		QVERIFY(info.hasIdentity);
+		QCOMPARE(info.sourceProject, project);
+		const RecoveryDecision d = decideRecovery(info, viaLink);
+		QVERIFY2(d.offered(), qPrintable(why(d)));
+	}
+
+	void aSymlinkToADifferentProjectIsStillAnotherProject()
+	{
+		// Negative control for the symlink rule: resolving links must not make two
+		// different files the same project. The recovery names the file the link
+		// points AT (Other.mmp), which is not the project being opened.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString other = dir.filePath(QStringLiteral("Other.mmp"));
+		const QString track = dir.filePath(QStringLiteral("Track.mmp"));
+		const QString linkToOther = dir.filePath(QStringLiteral("link.mmp"));
+		QVERIFY(writeWithTime(other, "<lmms/>", at(11, 11)));
+		QVERIFY(writeWithTime(track, "<lmms/>", at(11, 11)));
+		QVERIFY(QFile::link(other, linkToOther));
+
+		const RecoveryDecision throughTheLink = decideRecovery(
+			recoveryOf("/tmp/rec.mmp", linkToOther, at(11, 12), at(11, 11)), track);
+		QCOMPARE(QString::fromLatin1(recoveryVerdictName(throughTheLink.verdict)),
+			QString("OtherProject"));
+		// and the other way round: a recovery of Track.mmp is not the recovery of
+		// the file the link names, even though opening the link reaches Other.mmp.
+		const RecoveryDecision asTheTarget = decideRecovery(
+			recoveryOf("/tmp/rec.mmp", track, at(11, 12), at(11, 11)), other);
+		QCOMPARE(QString::fromLatin1(recoveryVerdictName(asTheTarget.verdict)),
+			QString("OtherProject"));
+	}
+#endif // Q_OS_UNIX
+
 	void aStaleRecoveryOfAnotherProjectIsRefusedForBothReasons()
 	{
 		// Both safety rules point the same way; whichever is evaluated first, the
@@ -370,6 +452,60 @@ private slots:
 		QDateTime saved;
 		QVERIFY(parseRecoveryIdentity(formatRecoveryIdentity(odd, at(11, 12)), project, saved));
 		QCOMPARE(project, odd);
+	}
+
+	void aPathWithLineBreaksOrEdgeWhitespaceSurvivesTheRoundTrip_data()
+	{
+		QTest::addColumn<QString>("path");
+		QTest::newRow("newline") << QString("/home/u/songs/Track\nTwo.mmp");
+		QTest::newRow("newline then key-like text")
+			<< QString("/home/u/a\nsavedUTC=2000-01-01T00:00:00Z\nb.mmp");
+		QTest::newRow("carriage return") << QString("/home/u/Track\r\nTwo.mmp");
+		QTest::newRow("leading and trailing space") << QString("  /home/u/Track.mmp  ");
+		QTest::newRow("percent sign") << QString("/home/u/100%25 done.mmp");
+		QTest::newRow("non-ascii") << QString::fromUtf8("/home/u/m\xC3\xBCsik/\xE6\xAD\x8C.mmp");
+	}
+
+	void aPathWithLineBreaksOrEdgeWhitespaceSurvivesTheRoundTrip()
+	{
+		QFETCH(QString, path);
+		QString project;
+		QDateTime saved;
+		QVERIFY(parseRecoveryIdentity(formatRecoveryIdentity(path, at(11, 12)), project, saved));
+		QCOMPARE(project, path);
+		QCOMPARE(saved, at(11, 12));
+	}
+
+	void aSidecarWrittenByAnOlderBuildStillParses()
+	{
+		// Older builds wrote the path raw under `project=`; that must load as before.
+		QString project;
+		QDateTime saved;
+		QVERIFY(parseRecoveryIdentity(
+			QString("version=1\nproject=/home/u/100%25/a=b.mmp\nsavedUTC=2026-09-11T12:00:00Z\n"),
+			project, saved));
+		QCOMPARE(project, QString("/home/u/100%25/a=b.mmp"));
+	}
+
+	void aProjectWhosePathHasANewlineIsNotTakenForAnotherProject()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString recoveryFile = dir.filePath("recover.mmp");
+		// The project file is never created: Windows forbids control characters in
+		// file names, and the identity only records the path (a recovery whose
+		// project is gone is still offered). The sidecar, the file under test, is
+		// real on every platform.
+		const QString project = dir.filePath("Track\nTwo.mmp");
+
+		QVERIFY(writeWithTime(recoveryFile, "<lmms/>", at(11, 12)));
+		QVERIFY(writeRecoveryIdentity(recoveryFile, project, at(11, 12)));
+
+		const RecoveryInfo info = readRecoveryInfo(recoveryFile);
+		QVERIFY(info.hasIdentity);
+		QCOMPARE(info.sourceProject, project);
+		const RecoveryDecision d = decideRecovery(info, project);
+		QVERIFY2(d.offered(), qPrintable(why(d)));
 	}
 
 	void anAbsentPathStillRoundTrips()
@@ -522,6 +658,51 @@ private slots:
 		const RecoveryInfo info = readRecoveryInfo(recoveryFile);
 		QVERIFY(info.fileExists);
 		QVERIFY(!info.hasIdentity);
+	}
+
+	// ------------------------------------------------------------ dialog text --
+	// BUG new-p17-89: the label in the dialog is a file name and the dialog's text
+	// is rich text, so markup in a name must reach the user as the name.
+
+	//! The paragraph the dialog shows, with the sentences src/core/main.cpp passes.
+	static QString paragraph(const QString& label)
+	{
+		return recoveryProjectParagraph(label,
+				QStringLiteral("Project it belongs to: %1"),
+				QStringLiteral("It is a project that has not been saved yet."));
+	}
+
+	void aProjectNameIsShownAsItsNameAndNotAsMarkup()
+	{
+		// `Rock & Roll <live>.mmp` is a legal file name. Unescaped, the `<live>`
+		// is a tag to the rich-text engine and the `&` starts an entity, so the
+		// dialog shows something other than the project the recovery belongs to.
+		const QString shown = paragraph(QStringLiteral("Rock & Roll <live>.mmp"));
+		QVERIFY2(shown.contains(QStringLiteral("Rock &amp; Roll &lt;live&gt;.mmp")),
+				qPrintable(shown));
+		QVERIFY2(!shown.contains(QStringLiteral("<live>")), qPrintable(shown));
+	}
+
+	void anOrdinaryProjectNameIsShownUnchanged()
+	{
+		QCOMPARE(paragraph(QStringLiteral("Track.mmp")),
+				QStringLiteral("<p style=\"margin-left:6\">"
+						"Project it belongs to: Track.mmp</p>"));
+	}
+
+	void anUntitledProjectIsSaidToHaveNoName()
+	{
+		QCOMPARE(paragraph(QString()),
+				QStringLiteral("<p style=\"margin-left:6\">"
+						"It is a project that has not been saved yet.</p>"));
+	}
+
+	void aProjectNameThatLooksLikeAPlaceholderStaysLiteral()
+	{
+		// A name is data: `%1.mmp` must reach the dialog as `%1.mmp` and not be
+		// taken for a placeholder by the formatting around it.
+		const QString shown = paragraph(QStringLiteral("%1.mmp"));
+		QVERIFY2(shown.contains(QStringLiteral("%1.mmp")), qPrintable(shown));
 	}
 };
 

@@ -440,9 +440,9 @@ void PerformView::pressScene(int scene)
 {
 	if (m_learn->isChecked())
 	{
-		m_learn->setChecked(false);
 		const ControlResult learning = run(QStringLiteral("session.bind_learn"),
 			{{QStringLiteral("action"), QStringLiteral("scene")}, {QStringLiteral("scene"), scene}});
+		if (learning.ok) { m_learn->setChecked(false); }
 		m_notice = learning.ok ? tr("Play a note on the controller to bind it to %1").arg(sceneLabel(scene)) : learning.errorMessage;
 		refresh();
 		return;
@@ -456,8 +456,8 @@ void PerformView::pressStopAll()
 {
 	if (m_learn->isChecked())
 	{
-		m_learn->setChecked(false);
 		const ControlResult learning = run(QStringLiteral("session.bind_learn"), {{QStringLiteral("action"), QStringLiteral("stop_all")}});
+		if (learning.ok) { m_learn->setChecked(false); }
 		m_notice = learning.ok ? tr("Play a note on the controller to bind it to Stop All") : learning.errorMessage;
 		refresh();
 		return;
@@ -484,8 +484,11 @@ void PerformView::launchSelected()
 {
 	if (m_scenes <= 0) { return; }
 	const int scene = m_selected;
-	report(run(QStringLiteral("session.launch_scene"), {{QStringLiteral("scene"), scene}}));
-	moveSelection(1);
+	const ControlResult launched = run(QStringLiteral("session.launch_scene"), {{QStringLiteral("scene"), scene}});
+	report(launched);
+	// Only a launch that went through moves the window on. A refused one leaves its scene selected, so the next
+	// Enter asks for the scene the performer meant instead of skipping on to one that was never started.
+	if (launched.ok) { moveSelection(1); }
 }
 
 

@@ -217,6 +217,44 @@ QString documentIndexNamespaceUri()
 	return QStringLiteral( "urn:zene:core:1" );
 }
 
+namespace
+{
+
+/*! The URI the `z` prefix resolves to in scope at \a element, or an empty
+ *  QString when it is not bound at all. The NEAREST declaration wins, which is
+ *  XML's own rule and the one this build's writers rely on: the index writer
+ *  binds the prefix on the document's root, and a section writer binds it on
+ *  the section it emits (Song::writeLanesSection), so both spellings have to
+ *  resolve here rather than only the root's. */
+QString zPrefixUriInScope( const QDomElement & element )
+{
+	for( QDomNode node = element; node.isElement(); node = node.parentNode() )
+	{
+		const QDomElement candidate = node.toElement();
+		if( candidate.hasAttribute( documentIndexNamespaceAttribute() ) )
+		{
+			return candidate.attribute( documentIndexNamespaceAttribute() );
+		}
+	}
+	return QString();
+}
+
+} // namespace
+
+QDomElement documentIndexElement( const QDomElement & root )
+{
+	const QDomElement element = root.firstChildElement( documentIndexNodeName() );
+	if( element.isNull() ) { return QDomElement(); }
+
+	// Namespace processing is OFF in this build's reader (reduceDocumentSections()
+	// documents why), so the literal name `z:index` matches whatever namespace
+	// the document happened to bind `z` to. The binding is what tells this
+	// project's index from a foreign element that merely shares its name.
+	if( zPrefixUriInScope( element ) != documentIndexNamespaceUri() ) { return QDomElement(); }
+
+	return element;
+}
+
 const DocumentSection* DocumentIndex::section( const QString & name ) const
 {
 	for( const DocumentSection & candidate : sections )
@@ -310,7 +348,7 @@ DocumentIndex parseDocumentIndex( const QDomElement & root )
 {
 	DocumentIndex index;
 
-	const QDomElement element = root.firstChildElement( documentIndexNodeName() );
+	const QDomElement element = documentIndexElement( root );
 	if( element.isNull() ) { return index; }
 
 	for( QDomNode node = element.firstChild(); !node.isNull(); node = node.nextSibling() )
@@ -349,11 +387,14 @@ DocumentIndex parseDocumentIndex( const QDomElement & root )
 namespace
 {
 
-//! Is this the content element whose direct children are the sections?
-//! `contentDepth` is -1 outside it, so this is false elsewhere in the document.
-bool isContentElement( int contentDepth, const QString & name, const QString & contentElementName )
+//! Is this the content element whose direct children are the sections? Only
+//! a direct child of the document root qualifies (`depth == 1` at its start
+//! tag: the root is depth 0, its children start at depth 1). A same-named
+//! element inside another wrapper is foreign content, not the project body.
+bool isContentElement( int contentDepth, int depth, const QString & name,
+	const QString & contentElementName )
 {
-	return contentDepth < 0 && name == contentElementName;
+	return contentDepth < 0 && depth == 1 && name == contentElementName;
 }
 
 //! Is this a section the caller asked to remove - a DIRECT child of the content
@@ -435,7 +476,7 @@ bool scanSectionRanges( const QByteArray & data, const QString & contentElementN
 		{
 			const QString name = xml.qualifiedName().toString();
 
-			if( isContentElement( contentDepth, name, contentElementName ) )
+			if( isContentElement( contentDepth, depth, name, contentElementName ) )
 			{
 				contentDepth = depth;
 			}

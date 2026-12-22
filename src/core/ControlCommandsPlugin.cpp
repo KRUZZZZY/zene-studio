@@ -54,6 +54,7 @@ constexpr int MaxSnapshotChars = 65536;
 //! Which catalogue entries plugin.list returns for the given filters. The id
 //! reported is the entry's index in the *whole* catalogue, never in the
 //! filtered subset, so a dev-<n> means one device whatever the filter was.
+//! (The id is the entry's stable number - see ControlDeviceEntry::number.)
 bool matchesDeviceFilter(const ControlDeviceEntry& entry, const QString& format,
 	const QString& kind, bool loadableOnly)
 {
@@ -93,8 +94,10 @@ void registerPluginList(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("list");
 	cmd.description = QStringLiteral("Every device this build can load: built-in effect and "
 		"instrument modules plus the devices of the shipped hosting formats (LADSPA, LV2, "
-		"VST3 and CLAP), each with a dev-<n> id that is deterministic for the binary. dev-<n> "
-		"is a catalogue index, not a persisted project id, and 'loadable' says whether "
+		"VST3 and CLAP), each with a dev-<n> id that is stable for the process: a device keeps its "
+		"dev-<n> however the plug-in directory changes while Zene runs (a device added later gets a new "
+		"number, a removed device's id is refused rather than re-pointed at another device). dev-<n> "
+		"is a catalogue selector, not a persisted project id - a restart numbers the devices afresh - and 'loadable' says whether "
 		"plugin.load accepts the entry. Each entry carries 'vendor' - who made it, as its own "
 		"format reports it (\"Zene Studio\" for a built-in, the LADSPA maker, the LV2 author, "
 		"the VST3 or CLAP factory's vendor; empty when the format reports none, which the "
@@ -133,11 +136,10 @@ void registerPluginList(ControlRegistry& registry)
 		QJsonObject byFormat;
 		QJsonObject byKind;
 		int loadable = 0;
-		for (int i = 0; i < catalogue.size(); ++i)
+		for (const ControlDeviceEntry& entry : catalogue)
 		{
-			const ControlDeviceEntry& entry = catalogue.at(i);
 			if (!matchesDeviceFilter(entry, format, kind, loadableOnly)) { continue; }
-			list.append(controlDeviceJson(entry, i));
+			list.append(controlDeviceJson(entry));
 			byFormat.insert(entry.format, byFormat.value(entry.format).toInt() + 1);
 			byKind.insert(entry.kind, byKind.value(entry.kind).toInt() + 1);
 			if (entry.loadable) { ++loadable; }
@@ -162,6 +164,9 @@ ControlResult loadEffect(const ControlTarget& target, const ControlDeviceEntry& 
 	ControlResult error;
 	EffectChain* chain = resolveDeviceChain(target, args, &error);
 	if (chain == nullptr) { return error; }
+	// The chain's switch as it stood before the append: appending a device switches a chain on, and the load's
+	// undo - which takes that device off again - must put the switch back where the user left it (new-p14-80).
+	const bool chainWasEnabled = chain->isEnabled();
 	Effect* effect = controlInstantiateDevice(entry, chain, &error);
 	if (effect == nullptr) { return error; }
 	const int position = args.contains(QStringLiteral("position")) ? args.value(QStringLiteral("position")).toInt() : -1;
@@ -173,7 +178,7 @@ ControlResult loadEffect(const ControlTarget& target, const ControlDeviceEntry& 
 	// instrument REPLACEMENT has no such inverse: see loadInstrument.) The step
 	// finds the chain again by its target's id and the device by its slot: a
 	// removed track and its undo rebuild both as new objects.
-	control::journalEffectLoad(chain, effect, entry, index);
+	control::journalEffectLoad(chain, effect, entry, index, chainWasEnabled);
 
 	QJsonObject result;
 	result.insert(QStringLiteral("target"), target.id);
@@ -473,7 +478,8 @@ void registerPluginBypass(ControlRegistry& registry)
 		if (effect == nullptr) { return error; }
 
 		const bool previouslyEnabled = effect->isEnabled();
-		effect->setEnabled(!args.value(QStringLiteral("bypass")).toBool());
+		const bool wanted = !args.value(QStringLiteral("bypass")).toBool();
+		effect->setEnabled(wanted);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("target"), target.id);
@@ -481,24 +487,37 @@ void registerPluginBypass(ControlRegistry& registry)
 		result.insert(QStringLiteral("enabled"), effect->isEnabled());
 		result.insert(QStringLiteral("processing"), effect->isProcessingAudio());
 
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("enabled"), previouslyEnabled}});
-		// `bypass` and `enabled` are OPPOSITE flags - the handler above applies
-		// setEnabled(!bypass) - so the inverse restores the state the command found
-		// by asking for !previouslyEnabled. Storing previouslyEnabled here re-applied
-		// the change instead of undoing it: bypassing an enabled effect recorded an
-		// inverse that bypassed it again.
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("plugin.bypass")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("target"), target.id},
-						{QStringLiteral("plugin"), pluginId},
-						{QStringLiteral("bypass"), !previouslyEnabled}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("ProjectJournal (Effect enabled-model checkpoint)"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		// new-p23-15: the enabled MODEL refuses an equal value before it writes
+		// (AutomatableModel::setValue returns ahead of addJournalCheckPoint), so a
+		// call that asks for the state the effect already has pushes no journal
+		// step. Recording a transaction for it anyway put a record that describes
+		// no step - downgraded to reversible:false - on top of the last real edit,
+		// and control.undo reads the newest record first: it refused
+		// 'irreversible' while the edit the caller meant to take back stayed in
+		// place. Nothing changed, so nothing is recorded; the registry's own no-op
+		// rule (ControlRegistry::changedNothing) then reports changed:false and
+		// leaves the journal, the record list and any coalescing run alone.
+		if (wanted != previouslyEnabled)
+		{
+			QJsonObject transaction;
+			transaction.insert(QStringLiteral("before"),
+				QJsonObject{{QStringLiteral("enabled"), previouslyEnabled}});
+			// `bypass` and `enabled` are OPPOSITE flags - the handler above applies
+			// setEnabled(!bypass) - so the inverse restores the state the command found
+			// by asking for !previouslyEnabled. Storing previouslyEnabled here re-applied
+			// the change instead of undoing it: bypassing an enabled effect recorded an
+			// inverse that bypassed it again.
+			transaction.insert(QStringLiteral("inverse"),
+				QJsonObject{{QStringLiteral("op"), QStringLiteral("plugin.bypass")},
+					{QStringLiteral("args"),
+						QJsonObject{{QStringLiteral("target"), target.id},
+							{QStringLiteral("plugin"), pluginId},
+							{QStringLiteral("bypass"), !previouslyEnabled}}}});
+			transaction.insert(QStringLiteral("reversible"), true);
+			transaction.insert(QStringLiteral("mechanism"),
+				QStringLiteral("ProjectJournal (Effect enabled-model checkpoint)"));
+			result.insert(QStringLiteral("__transaction"), transaction);
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
