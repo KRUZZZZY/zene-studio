@@ -122,6 +122,11 @@ void registerFakes()
 	count.insert(QStringLiteral("maximum"), 9);
 	QJsonObject mode = prop("string");
 	mode.insert(QStringLiteral("enum"), QJsonArray{QStringLiteral("a"), QStringLiteral("b")});
+	QJsonObject nullableMode = prop("string");
+	nullableMode.insert(QStringLiteral("enum"),
+		QJsonArray{QStringLiteral("a"), QJsonValue(QJsonValue::Null), QStringLiteral("b")});
+	add("formtest.nullable", {{QStringLiteral("choice"), nullableMode}}, {},
+		[](const QJsonObject& args) { g_lastArgs = args; return ControlResult::success(); });
 	add("formtest.echo", {{QStringLiteral("name"), prop("string")}, {QStringLiteral("count"), count},
 		{QStringLiteral("ratio"), prop("number")}, {QStringLiteral("loud"), prop("boolean")},
 		{QStringLiteral("mode"), mode}, {QStringLiteral("items"), prop("array")}, {QStringLiteral("track"), prop("string")}},
@@ -566,6 +571,59 @@ private slots:
 		QString error;
 		QVERIFY2(formfield::readValue(line, spec, &value, &error), qPrintable(error));
 		QCOMPARE(value.toString(), QStringLiteral("  take name  "));
+	}
+
+	//! new-p14-452: an optional enum that offers an explicit null must round-trip null, not the
+	//! blank "(Default)". The blank item is first in the box, so writeChoice must not match null
+	//! against it before reaching the real null item; collect must then send the null, while a
+	//! genuinely blank (Undefined) field still omits the argument, and an enum without null
+	//! still reads a null write as the blank (the command's own default).
+	void anExplicitNullChoiceIsNotTheBlank()
+	{
+		CommandForm form(CommandCall{QStringLiteral("formtest.nullable"), {}, {}, QString(), true});
+		auto* box = form.findChild<QComboBox*>(QStringLiteral("field:choice"));
+		QVERIFY(box != nullptr);
+		QCOMPARE(box->itemText(0), QStringLiteral("(Default)"));
+		QVERIFY2(form.setField(QStringLiteral("choice"), QJsonValue(QJsonValue::Null)),
+			"the null choice was refused");
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QVERIFY2(args.contains(QStringLiteral("choice")), "an explicit null was omitted as the blank");
+		QVERIFY2(args.value(QStringLiteral("choice")).isNull(), "an explicit null was not collected as null");
+		// The blank is still the blank: clearing to Undefined omits the argument again.
+		QVERIFY(form.setField(QStringLiteral("choice"), QJsonValue(QJsonValue::Undefined)));
+		QCOMPARE(box->currentText(), QStringLiteral("(Default)"));
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QVERIFY2(!args.contains(QStringLiteral("choice")), "a blank choice was sent as an argument");
+		// A normal enum value on the same box still round-trips.
+		QVERIFY(form.setField(QStringLiteral("choice"), QStringLiteral("b")));
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("choice")).toString(), QStringLiteral("b"));
+		// GUI proof of the driven state when ZENE_FORM_SHOT names a folder.
+		QVERIFY(form.setField(QStringLiteral("choice"), QJsonValue(QJsonValue::Null)));
+		QVERIFY2(saveFormShot(form, QStringLiteral("command-form-null-choice.png")),
+			"the form's state could not be kept for the GUI proof");
+	}
+
+	//! new-p14-452 sibling: an optional enum with no null value keeps today's meaning of a null
+	//! write - it selects the blank "(Default)" and collect omits the argument (existing callers
+	//! pass null to mean "leave it to the command's default"). The explicit-null box above is the
+	//! only one whose null means something else.
+	void aNullWriteToAnEnumWithoutNullStillMeansTheBlank()
+	{
+		CommandForm form(echo({{QStringLiteral("track"), QStringLiteral("trk-1")}}));
+		QVERIFY(form.setField(QStringLiteral("name"), QStringLiteral("x")));
+		QVERIFY(form.setField(QStringLiteral("mode"), QStringLiteral("b")));
+		QVERIFY2(form.setField(QStringLiteral("mode"), QJsonValue(QJsonValue::Null)),
+			"a null write to the blank was refused");
+		auto* box = form.findChild<QComboBox*>(QStringLiteral("field:mode"));
+		QVERIFY(box != nullptr);
+		QCOMPARE(box->currentText(), QStringLiteral("(Default)"));
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QVERIFY2(!args.contains(QStringLiteral("mode")), "a blanked enum was sent as an argument");
 	}
 
 	void pathFieldsPreserveEdgeWhitespace()
