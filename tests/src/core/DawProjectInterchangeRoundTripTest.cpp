@@ -1681,6 +1681,146 @@ private slots:
 			"the automation refusal does not identify its unknown time unit");
 	}
 
+	//! Luna cluster new-p12-76: the unit that matters is the one declared where
+	//! the NOTES are. `notes` extends `timeline` in Project.xsd, so a <Notes>
+	//! element may carry its own `timeUnit`; a clip declares the unit of its
+	//! content in `contentTimeUnit` (the README's own example writes
+	//! `contentTimeUnit="beats"` on a <Clip>). Both were ignored, so a document
+	//! declaring a unit there was imported as beats - exactly the misplaced
+	//! notes the reader refuses elsewhere.
+	void notesElementTimeUnitIsRefused()
+	{
+		const QByteArray notesInFrames =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"beats\"><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"4\"><Notes timeUnit=\"frames\">"
+			"<Note time=\"1500\" duration=\"250\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(!dawProjectModelFromXml(notesInFrames, &model, &report, &error),
+			"a <Notes> element declaring timeUnit=\"frames\" was imported as beats");
+		QVERIFY2(error.contains(QStringLiteral("frames")),
+			"the refusal does not identify the unit the <Notes> element declared");
+	}
+
+	void mixedContentUnitDoesNotMisplacePlayStart()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"beats\"><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"4\" contentTimeUnit=\"seconds\" playStart=\"1\">"
+			"<Notes timeUnit=\"beats\"><Note time=\"2\" duration=\"0.5\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(!dawProjectModelFromXml(xml, &model, &report, &error),
+			"a seconds playStart was imported as beats");
+		QVERIFY(error.contains(QStringLiteral("seconds")));
+	}
+
+	void clipContentTimeUnitIsRefused()
+	{
+		const QByteArray notesInSeconds =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"beats\"><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"4\" contentTimeUnit=\"seconds\"><Notes>"
+			"<Note time=\"1500\" duration=\"250\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(!dawProjectModelFromXml(notesInSeconds, &model, &report, &error),
+			"a <Clip> declaring contentTimeUnit=\"seconds\" was imported as beats");
+		QVERIFY2(error.contains(QStringLiteral("seconds")),
+			"the refusal does not identify the unit the clip declared for its content");
+	}
+
+	//! The positive half: a document that declares the unit it is read in keeps
+	//! every position. The refusal is for a unit this module cannot place, not
+	//! for the attribute.
+	void notesThatDeclareBeatsKeepTheirPositions()
+	{
+		const QByteArray notesInBeats =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"beats\"><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"4\" contentTimeUnit=\"beats\"><Notes timeUnit=\"beats\">"
+			"<Note time=\"1.5\" duration=\"0.5\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(notesInBeats, &model, &report, &error), qPrintable(error));
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), 1);
+		QCOMPARE(model.tracks[0].clips[0].notes.size(), 1);
+		QVERIFY2(std::fabs(model.tracks[0].clips[0].notes[0].time - 1.5) < 1e-9,
+			"a note declared in beats was moved by the unit handling");
+	}
+
+	void clipsElementTimeUnitIsRefused()
+	{
+		const QByteArray notesInFrames =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"beats\"><Lanes track=\"t1\">"
+			"<Clips timeUnit=\"frames\">"
+			"<Clip time=\"0\" duration=\"4\"><Notes>"
+			"<Note time=\"1500\" duration=\"250\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(!dawProjectModelFromXml(notesInFrames, &model, &report, &error),
+			"a <Clips> element declaring timeUnit=\"frames\" was imported as beats");
+		QVERIFY2(error.contains(QStringLiteral("frames")),
+			"the refusal does not identify the unit the <Clips> element declared");
+	}
+
+	//! A <Notes> that declares beats does not make a SECONDS lane readable: the
+	//! clip's own time and duration sit on the lanes' axis, and this module would
+	//! place them as beats. The wider unit keeps its refusal.
+	void aSecondsLaneRefusesNotesThatDeclareBeats()
+	{
+		const QByteArray mixed =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"seconds\"><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"1\" duration=\"4\"><Notes timeUnit=\"beats\">"
+			"<Note time=\"1\" duration=\"0.5\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(!dawProjectModelFromXml(mixed, &model, &report, &error),
+			"a seconds lane was read as beats because its notes declared beats");
+		QVERIFY2(error.contains(QStringLiteral("seconds")),
+			"the refusal does not name the lanes' seconds unit");
+	}
+
 	//! Cluster new-p8-110: a `timeUnit` a top-level <Lanes> declares holds for the
 	//! timelines INSIDE that Lanes. It used to stay in state after the element
 	//! closed, so the sibling timeline that follows was read in a unit nobody

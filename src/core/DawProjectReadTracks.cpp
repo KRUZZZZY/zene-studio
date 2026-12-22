@@ -114,11 +114,11 @@ qint64 durationWithinTickRange(ReadState& state, qint64 startTicks, qint64 durat
 }
 
 //! A <Notes> timeline whose timeUnit this module cannot place: say why once, then skip the element.
-void refuseNotesTimeUnit(QXmlStreamReader& reader, ReadState& state)
+void refuseNotesTimeUnit(QXmlStreamReader& reader, ReadState& state, const QString& unit)
 {
 	if (state.error.isEmpty())
 	{
-		if (state.timeUnit == QLatin1String("seconds"))
+		if (unit == QLatin1String("seconds"))
 		{
 			state.error = QStringLiteral("a <Notes> timeline declares timeUnit=\"seconds\"; this "
 				"module places notes on a beat grid and will not guess the tempo curve that would "
@@ -127,7 +127,7 @@ void refuseNotesTimeUnit(QXmlStreamReader& reader, ReadState& state)
 		else
 		{
 			state.error = QStringLiteral("a <Notes> timeline declares unsupported timeUnit=\"%1\"; "
-				"this module supports only timeUnit=\"beats\"").arg(state.timeUnit);
+				"this module supports only timeUnit=\"beats\"").arg(unit);
 		}
 	}
 	skipElement(reader);
@@ -166,11 +166,41 @@ void parseNoteElement(QXmlStreamReader& reader, ReadState& state, DawProjectClip
 	}
 }
 
-void parseNotes(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip)
+//! The unit in force where the NOTES are, most specific first: the <Notes>
+//! element's own `timeUnit` (Project.xsd's `notes` extends `timeline`, which
+//! declares one), else the `contentTimeUnit` its <Clip> declares for its
+//! content (README's own example writes `contentTimeUnit="beats"` on a <Clip>),
+//! else the one the enclosing lanes left in state - which the format's own
+//! example leaves to the lanes.
+QString notesTimeUnit(const QXmlStreamReader& reader, const ReadState& state,
+	const QString& contentUnit)
 {
-	// The unit that matters is the one in force where the NOTES are, which the
-	// format's own example leaves to the enclosing lanes.
-	if (state.timeUnit != QLatin1String(DawProjectTimeUnit)) { refuseNotesTimeUnit(reader, state); return; }
+	const QString own = attribute(reader.attributes(), QStringLiteral("timeUnit"));
+	if (!own.isEmpty()) { return own; }
+	return contentUnit.isEmpty() ? state.timeUnit : contentUnit;
+}
+
+void parseNotes(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip,
+	const QString& contentUnit)
+{
+	// Three declarations decide and all must be beats: the unit the NOTES are in,
+	// the axis the clip's CONTENT is on (its `playStart` is an offset into that
+	// content, so a Notes-level override does not move it), and the axis the
+	// CLIP's own time and duration are on - the lanes' one, because a <Clip> has
+	// no `timeUnit` of its own. Any of the three read as beats misplaces the clip.
+	const QString unit = notesTimeUnit(reader, state, contentUnit);
+	if (unit != QLatin1String(DawProjectTimeUnit)) { refuseNotesTimeUnit(reader, state, unit); return; }
+	// playStart is on the clip's content axis, even when Notes overrides it.
+	if (!contentUnit.isEmpty() && contentUnit != QLatin1String(DawProjectTimeUnit))
+	{
+		refuseNotesTimeUnit(reader, state, contentUnit);
+		return;
+	}
+	if (state.timeUnit != QLatin1String(DawProjectTimeUnit))
+	{
+		refuseNotesTimeUnit(reader, state, state.timeUnit);
+		return;
+	}
 	while (!reader.atEnd())
 	{
 		reader.readNext();
@@ -244,7 +274,8 @@ bool isAutomationClipChild(const QXmlStreamReader& reader)
 //! Read one <Clip>'s children through its end tag: <Notes> into @a clip, the
 //! rest skipped and only REMEMBERED (cluster new-p8-116) - the loss is counted
 //! once per clip by countSkippedClipOnce, never per element.
-ClipContent parseClipContent(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip)
+ClipContent parseClipContent(QXmlStreamReader& reader, ReadState& state, DawProjectClip* clip,
+	const QString& contentUnit)
 {
 	ClipContent content;
 	while (!reader.atEnd())
@@ -255,7 +286,7 @@ ClipContent parseClipContent(QXmlStreamReader& reader, ReadState& state, DawProj
 		if (reader.name() == QLatin1String("Notes"))
 		{
 			content.hasNotes = true;
-			parseNotes(reader, state, clip);
+			parseNotes(reader, state, clip, contentUnit);
 		}
 		else if (isAudioClipChild(reader)) { content.hasAudio = true; skipElement(reader); }
 		else if (isAutomationClipChild(reader)) { content.hasAutomation = true; skipElement(reader); }
@@ -290,8 +321,31 @@ void countSkippedClipOnce(ReadState& state, const DawProjectClip& clip, const Cl
 	else { state.report->loss.automationClipsSkipped++; }
 }
 
+//! A <Clips> element may declare the unit its <Clip> children inherit
+//! (Project.xsd's `clips` extends `timeline`). The declaration holds only
+//! inside the element, so it is restored when the walk leaves it - the same
+//! rule parseNestedLanes follows for <Lanes>.
+class ClipsUnitScope
+{
+public:
+	ClipsUnitScope(const QXmlStreamReader& reader, ReadState& state)
+		: m_state(state), m_saved(state.timeUnit)
+	{
+		const QString unit = attribute(reader.attributes(), QStringLiteral("timeUnit"));
+		if (!unit.isEmpty()) { m_state.timeUnit = unit; }
+	}
+	~ClipsUnitScope() { m_state.timeUnit = m_saved; }
+	ClipsUnitScope(const ClipsUnitScope&) = delete;
+	ClipsUnitScope& operator=(const ClipsUnitScope&) = delete;
+
+private:
+	ReadState& m_state;
+	QString m_saved;
+};
+
 void parseClips(QXmlStreamReader& reader, ReadState& state)
 {
+	const ClipsUnitScope clipsUnit(reader, state);
 	while (!reader.atEnd())
 	{
 		reader.readNext();
@@ -302,7 +356,11 @@ void parseClips(QXmlStreamReader& reader, ReadState& state)
 		qint64 startTicks = 0;
 		qint64 durationTicks = 0;
 		DawProjectClip clip = readClipHeader(reader, state, &startTicks, &durationTicks);
-		const ClipContent content = parseClipContent(reader, state, &clip);
+		// The unit this clip declares for the content inside it. The clip's own
+		// `time` and `duration` stay on the lanes' unit; only the notes are read
+		// through it.
+		const QString contentUnit = attribute(reader.attributes(), QStringLiteral("contentTimeUnit"));
+		const ClipContent content = parseClipContent(reader, state, &clip, contentUnit);
 		if (content.hasNotes)
 		{
 			clip.duration = static_cast<double>(durationWithinTickRange(state, startTicks,
