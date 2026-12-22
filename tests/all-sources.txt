@@ -3011,6 +3011,7 @@ tests/src/core/CollabTransportTest.cpp
 tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
 tests/src/core/CollabTransportTestParts3.h
+tests/src/core/CollabUntrackedEditTest.cpp
 tests/src/core/CompSlipNonFiniteScaleTest.cpp
 tests/src/core/ConfigMigrationTest.cpp
 tests/src/core/ConsoleStripTest.cpp
