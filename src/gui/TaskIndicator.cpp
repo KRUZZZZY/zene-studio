@@ -218,11 +218,12 @@ bool TaskList::updateInPlace(const std::vector<TaskInfo>& newestFirst)
 
 void TaskList::rebuild(const std::vector<TaskInfo>& newestFirst)
 {
-	// A keyboard user's place survives a rebuild: the row of the focused Cancel keeps the focus.
-	int focused = -1;
-	for (int i = 0; i < rowCount(); ++i)
+	// A keyboard user's place survives a rebuild: the Cancel of the job that had the focus keeps it.
+	// The list is newest first, so the row NUMBER moves when a job begins or goes; the job's id does not.
+	int focusedId = -1;  // ids start at 1, so -1 names no job
+	for (const Row& row : m_live)
 	{
-		if (cancelButton(i) != nullptr && cancelButton(i) == focusWidget()) { focused = i; }
+		if (row.cancel != nullptr && row.cancel == focusWidget()) { focusedId = row.id; }
 	}
 	clearRows();
 	m_live.reserve(newestFirst.size());
@@ -232,7 +233,13 @@ void TaskList::rebuild(const std::vector<TaskInfo>& newestFirst)
 		m_rows->addWidget(makeRow(task, &live));
 		m_live.push_back(live);
 	}
-	if (QPushButton* again = cancelButton(focused)) { again->setFocus(Qt::OtherFocusReason); }
+	if (focusedId >= 0)
+	{
+		for (const Row& row : m_live)
+		{
+			if (row.id == focusedId && row.cancel != nullptr) { row.cancel->setFocus(Qt::OtherFocusReason); break; }
+		}
+	}
 	adjustSize();
 }
 
