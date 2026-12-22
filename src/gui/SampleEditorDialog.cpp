@@ -25,6 +25,7 @@
 #include "SampleEditorDialog.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 #include <QAction>
@@ -62,11 +63,11 @@ QHBoxLayout* rowLayout(QWidget* row)
 }
 
 /*! new-p10-351: the frame a length of @a length frames from @a from ends at, clamped to the source's @a frames.
- *  Both are frame counts the source can hold, so on a long source their int sum passes INT_MAX and wraps
- *  negative - which made the selection jump to [0, from). Add them in a wider type, clamp there, narrow back. */
-int endOfLength(int from, int length, int frames)
+ *  Both are frame counts the source can hold, so on a long source their sum can pass the source's end; saturate
+ *  before adding, so two 64-bit counts never wrap either. */
+FrameCount endOfLength(FrameCount from, FrameCount length, FrameCount frames)
 {
-	return static_cast<int>(std::min<qint64>(static_cast<qint64>(from) + length, frames));
+	return length > frames - from ? frames : from + length;
 }
 
 /*! Q050-106: the two destinations of a stereo split. A small, in-app dialog rather
@@ -149,10 +150,6 @@ SampleEditorDialog::SampleEditorDialog(SampleClip* clip, QWidget* parent) :
 	}
 	// The whole-source buttons follow the source layout, not the selection.
 	syncFields();
-	if (m_view->hasUnsupportedFrameCount())
-	{
-		report(tr("This sample is too long for the sample editor; its range cannot be selected or edited."), true);
-	}
 }
 
 SampleClip* SampleEditorDialog::clip() const
@@ -198,10 +195,16 @@ QWidget* SampleEditorDialog::buildFields()
 		*entry.field = field;
 	}
 	// Each field moves its own edge; a start past the end (or an end before the start) takes the other with it.
-	connect(m_start, qOverload<int>(&QSpinBox::valueChanged), this, [this](int v) { m_view->setRange(v, std::max(v, m_view->to())); });
-	connect(m_end, qOverload<int>(&QSpinBox::valueChanged), this, [this](int v) { m_view->setRange(std::min(m_view->from(), v), v); });
-	connect(m_length, qOverload<int>(&QSpinBox::valueChanged), this,
-		[this](int v) { m_view->setRange(m_view->from(), endOfLength(m_view->from(), v, m_view->frames())); });
+	// The fields count frames in 64 bits (SampleFrameField::frame()), so a source longer than INT_MAX works here.
+	connect(m_start, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+		[this](double v) { const FrameCount at = std::llround(v); m_view->setRange(at, std::max(at, m_view->to())); });
+	connect(m_end, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+		[this](double v) { const FrameCount at = std::llround(v); m_view->setRange(std::min(m_view->from(), at), at); });
+	connect(m_length, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+		const FrameCount length = std::llround(v);
+		const FrameCount from = m_view->from();
+		m_view->setRange(from, endOfLength(from, length, m_view->frames()));
+	});
 	m_unitBox = new QComboBox(row);
 	for (int i = 0; i < samplerange::unitNames().size(); ++i)
 	{
@@ -300,17 +303,17 @@ void SampleEditorDialog::setUnit(samplerange::Unit unit)
 
 void SampleEditorDialog::syncFields()
 {
-	const int from = m_view->from();
-	const int to = m_view->to();
+	const FrameCount from = m_view->from();
+	const FrameCount to = m_view->to();
 	const samplerange::Context ctx = context();
 	m_length->setLengthStart(from);
-	const std::pair<SampleFrameField*, int> values[] = {{m_start, from}, {m_end, to}, {m_length, to - from}};
+	const std::pair<SampleFrameField*, FrameCount> values[] = {{m_start, from}, {m_end, to}, {m_length, to - from}};
 	for (const auto& [field, value] : values)
 	{
 		// The fields show the selection; only the user's own edits move it.
 		const QSignalBlocker blocker(field);
-		field->setRange(0, m_view->frames());
-		field->setValue(value);
+		field->setFrameRange(m_view->frames());
+		field->setFrame(value);
 		field->setFormat(ctx, m_unit);
 	}
 	m_view->setAccessibleDescription(rangeText());
@@ -326,9 +329,8 @@ void SampleEditorDialog::syncFields()
 
 QString SampleEditorDialog::rangeText() const
 {
-	if (m_view->hasUnsupportedFrameCount()) { return tr("This sample is too long for the sample editor."); }
-	const int from = m_view->from();
-	const int to = m_view->to();
+	const FrameCount from = m_view->from();
+	const FrameCount to = m_view->to();
 	if (to <= from) { return tr("Nothing selected"); }
 	const samplerange::Context ctx = context();
 	return tr("%1 to %2, %3 long").arg(samplerange::frameText(from, ctx, m_unit), samplerange::frameText(to, ctx, m_unit),
@@ -337,8 +339,8 @@ QString SampleEditorDialog::rangeText() const
 
 QJsonObject SampleEditorDialog::describe() const
 {
-	const int from = m_view->from();
-	const int to = m_view->to();
+	const FrameCount from = m_view->from();
+	const FrameCount to = m_view->to();
 	const int channels = m_clip.isNull() ? 0 : m_clip->sample().channels();
 	return {{QStringLiteral("clip"), m_clip.isNull() ? QString() : control::clipIdOf(m_clip.data())},
 		{QStringLiteral("frames"), m_view->frames()}, {QStringLiteral("sample_rate"), context().sampleRate},
@@ -365,8 +367,8 @@ void SampleEditorDialog::report(const QString& message, bool failed)
 
 void SampleEditorDialog::apply(const QString& op, double gainDb, const QString& label)
 {
-	const int from = m_view->from();
-	const int to = m_view->to();
+	const FrameCount from = m_view->from();
+	const FrameCount to = m_view->to();
 	if (m_clip.isNull() || to <= from) { return; }
 	const QString range = rangeText();
 	const ControlResult result = runCommand(this, CommandCall{QStringLiteral("sample.edit_range"),
@@ -387,7 +389,7 @@ void SampleEditorDialog::apply(const QString& op, double gainDb, const QString& 
 void SampleEditorDialog::applyMono()
 {
 	if (m_clip.isNull()) { return; }
-	const int frames = m_view->frames();
+	const FrameCount frames = m_view->frames();
 	if (frames <= 0) { return; }
 	const ControlResult result = runCommand(this, CommandCall{QStringLiteral("sample.edit_range"),
 		{{QStringLiteral("clip"), control::clipIdOf(m_clip)}, {QStringLiteral("from"), 0},

@@ -284,13 +284,14 @@ int stepFrames(const Context& context, Unit unit)
 } // namespace samplerange
 
 SampleFrameField::SampleFrameField(bool length, QWidget* parent) :
-	QSpinBox(parent),
+	QDoubleSpinBox(parent),
 	m_length(length)
 {
+	setDecimals(0);  // whole frames, never a fraction of one
 	setKeyboardTracking(false);  // a typed value applies on Enter or when the focus leaves, not per keystroke
 	setAccelerated(true);
 	setCorrectionMode(QAbstractSpinBox::CorrectToPreviousValue);
-	setRange(0, 0);
+	setFrameRange(0);
 }
 
 bool SampleFrameField::event(QEvent* event)
@@ -309,7 +310,7 @@ bool SampleFrameField::event(QEvent* event)
 			return true;
 		}
 	}
-	return QSpinBox::event(event);
+	return QDoubleSpinBox::event(event);
 }
 
 void SampleFrameField::setFormat(const samplerange::Context& context, samplerange::Unit unit)
@@ -320,23 +321,38 @@ void SampleFrameField::setFormat(const samplerange::Context& context, samplerang
 	lineEdit()->setText(textFromValue(value()));  // the same value in the new unit
 }
 
-QString SampleFrameField::textFromValue(int value) const
+qint64 SampleFrameField::frame() const
 {
-	return samplerange::frameText(value, m_context, m_unit, m_length, m_at);
+	return static_cast<qint64>(std::llround(value()));
 }
 
-int SampleFrameField::valueFromText(const QString& text) const
+void SampleFrameField::setFrame(qint64 frame)
+{
+	setValue(static_cast<double>(frame));
+}
+
+void SampleFrameField::setFrameRange(qint64 maximum)
+{
+	setRange(0.0, static_cast<double>(std::max<qint64>(0, maximum)));
+}
+
+QString SampleFrameField::textFromValue(double value) const
+{
+	return samplerange::frameText(static_cast<qint64>(std::llround(value)), m_context, m_unit, m_length, m_at);
+}
+
+double SampleFrameField::valueFromText(const QString& text) const
 {
 	qint64 frame = 0;
 	if (!samplerange::frameFromText(text, m_context, m_unit, &frame, m_length, m_at)) { return value(); }
-	return static_cast<int>(std::clamp<qint64>(frame, minimum(), maximum()));
+	return static_cast<double>(std::clamp<qint64>(frame, std::llround(minimum()), std::llround(maximum())));
 }
 
 QValidator::State SampleFrameField::validate(QString& text, int&) const
 {
 	qint64 frame = 0;
 	if (!samplerange::frameFromText(text, m_context, m_unit, &frame, m_length, m_at)) { return QValidator::Intermediate; }
-	return frame >= minimum() && frame <= maximum() ? QValidator::Acceptable : QValidator::Intermediate;
+	return frame >= std::llround(minimum()) && frame <= std::llround(maximum()) ? QValidator::Acceptable : QValidator::Intermediate;
 }
 
 } // namespace lmms::gui
