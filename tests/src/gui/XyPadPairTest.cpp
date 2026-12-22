@@ -602,6 +602,9 @@ private slots:
 		QCOMPARE(dialog.macroId(true), QStringLiteral("macro-0"));  // still the first Twin
 	}
 
+	//! Cluster new-p12-293: defined in XyPadPairTestParts1.h (file-length split).
+	void thePadCanReceiveKeyboardFocus();
+
 	//! When the LAST macro is removed while the pad is open, the pad goes back to disabled with empty axis lists and
 	//! still emits changed(), so an open axis list reloads its now-empty rows instead of showing ghosts.
 	void thePadSaysChangedWhenTheLastMacroIsRemoved()
@@ -625,6 +628,8 @@ private slots:
 	}
 
 };
+
+#include "XyPadPairTestParts1.h"
 
 QTEST_MAIN(XyPadPairTest)
 #include "XyPadPairTest.moc"

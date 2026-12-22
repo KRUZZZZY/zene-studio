@@ -3427,6 +3427,11 @@ tests/src/gui/XyPadPairTest.cpp
 # pad claiming its own keys (arrows, Home / End, Ctrl+Shift+L) at an axis end over a window shortcut, split out of
 # XyPadPairTest.cpp so that file stays inside the file-length ratchet it already sits under.
 tests/src/gui/XyPadWindowShortcutTest.cpp
+# cluster new-p12-293 (2026-12): ALREADY-FIXED record - the XY pad takes keyboard focus
+# via a11y::describeCanvas (src/gui/AccessibleCanvas.cpp:77 sets Qt::StrongFocus);
+# XyPadPairTestParts1.h holds the focus regression case so XyPadPairTest.cpp stays
+# under the file-length ratchet (fork-NEW test part).
+tests/src/gui/XyPadPairTestParts1.h
 tests/src/plugins/HydrogenImportLocalFileMngTest.cpp
 tests/src/plugins/ZynNoteOffTest.cpp
 tests/src/plugins/ReverbSCRawProcessingTest.cpp
