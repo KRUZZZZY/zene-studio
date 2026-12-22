@@ -158,12 +158,23 @@ bool resolveSlot(const QString& projectPath, const QString& recoveryFile, const 
 	return false;
 }
 
-QByteArray readFileBytes(const QString& path, qint64 cap, QString* error)
+QByteArray readFileBytes(const QString& path, qint64 cap, QString* error,
+	bool* artefactPresent = nullptr)
 {
+	if (artefactPresent) { *artefactPresent = false; }
 	const QFileInfo info(path);
-	if (!info.exists() || !info.isFile())
+	if (!info.exists())
 	{
 		*error = QStringLiteral("no such revision artefact: %1").arg(path);
+		return QByteArray();
+	}
+	// The artefact is there from here on: a not-regular path, an over-cap
+	// file or an open/read failure is present but unreadable, not absent.
+	if (artefactPresent) { *artefactPresent = true; }
+	if (!info.isFile())
+	{
+		*error = QStringLiteral("%1 is not a regular file, so it cannot be read as a "
+			"revision artefact").arg(path);
 		return QByteArray();
 	}
 	if (info.size() > cap)
@@ -179,7 +190,13 @@ QByteArray readFileBytes(const QString& path, qint64 cap, QString* error)
 		*error = QStringLiteral("could not read %1").arg(path);
 		return QByteArray();
 	}
-	return file.readAll();
+	const QByteArray data = file.readAll();
+	if (file.error() != QFileDevice::NoError)
+	{
+		*error = QStringLiteral("could not read %1").arg(path);
+		return QByteArray();
+	}
+	return data;
 }
 
 QString sha256Of(const QByteArray& bytes)
@@ -404,8 +421,9 @@ QJsonObject revisionTimelineState(const QString& projectPath, const QString& rec
 }
 
 bool readRevisionBytes(const QString& projectPath, const QString& recoveryFile, const QString& id,
-	QByteArray* bytes, RevisionEntry* entry, QString* error)
+	QByteArray* bytes, RevisionEntry* entry, QString* error, bool* artefactPresent)
 {
+	if (artefactPresent) { *artefactPresent = false; }
 	RevisionSlot slot;
 	if (id == revisionLiveId())
 	{
@@ -415,12 +433,14 @@ bool readRevisionBytes(const QString& projectPath, const QString& recoveryFile, 
 	}
 	else if (!resolveSlot(projectPath, recoveryFile, id, &slot, error))
 	{
+		// An id naming nothing this timeline can hold: absent, not refused.
 		return false;
 	}
 
 	if (slot.source == QStringLiteral("git"))
 	{
 		if (!timelineGit::bytesOfCommit(projectPath, slot.commit, bytes, error)) { return false; }
+		if (artefactPresent) { *artefactPresent = true; }
 		*entry = RevisionEntry();
 		entry->id = slot.id;
 		entry->source = slot.source;
@@ -428,7 +448,7 @@ bool readRevisionBytes(const QString& projectPath, const QString& recoveryFile, 
 		entry->bytes = bytes->size();
 		return true;
 	}
-	*bytes = readFileBytes(slot.path, Bounds::MaxRevisionBytes, error);
+	*bytes = readFileBytes(slot.path, Bounds::MaxRevisionBytes, error, artefactPresent);
 	if (bytes->isEmpty() && !error->isEmpty()) { return false; }
 	*entry = findRevision(projectPath, recoveryFile, slot.id);
 	if (entry->id.isEmpty()) { entry->id = slot.id; entry->source = slot.source; }

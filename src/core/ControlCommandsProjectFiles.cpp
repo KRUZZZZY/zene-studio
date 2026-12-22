@@ -311,6 +311,15 @@ void registerProjectSave(ControlRegistry& registry)
 // surface
 // ---------------------------------------------------------------------------
 
+//! How a refused project.restore_revision is typed (cluster new-p18-3): a revision that is simply not
+//! in the retained set is NotFound; a revision that IS there but could not be installed (empty, over the
+//! cap, its rotation or copy refused) is Refused - not "not found" - the same split revisions.restore
+//! makes. \a revisionExisted is read BEFORE the restore, because a rotation moves the slots.
+ControlErrorKind restoreFailureKind(bool revisionExisted)
+{
+	return revisionExisted ? ControlErrorKind::Refused : ControlErrorKind::NotFound;
+}
+
 void registerProjectRestoreRevision(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -360,13 +369,14 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		//
 		// Read BEFORE the restore replaces the file: it decides what the undo is.
 		const bool liveExisted = QFileInfo::exists(target);
+		const bool revisionExisted = QFileInfo::exists(control::projectRevisionPath(target, revision));
 		// Cluster 1175: a revision-0 restore over the bytes a project.save wrote undoes that save, session included.
 		// Decided from the ledger BEFORE the restore moves the files.
 		const std::optional<control::SessionRestore> sessionRestore =
 			control::planRestoredSession(target, revision, liveExisted);
 		if (!control::restoreProjectRevision(target, revision, &error))
 		{
-			return ControlResult::failure(ControlErrorKind::NotFound, error);
+			return ControlResult::failure(restoreFailureKind(revisionExisted), error);
 		}
 		// What this restore brought in, identified by its CONTENT (Luna cluster
 		// 5738). The number the caller named is not a stable identity: this

@@ -365,6 +365,78 @@ private slots:
 		QVERIFY2(!song->isModified(), "a restore that undoes no save changed the session");
 		QVERIFY(run(QStringLiteral("control.undo")).ok);  // leave the stack as found
 	}
+
+	//! Cluster new-p18-3 (port): a revision that is simply not there is NotFound.
+	//! Guard case: passes before and after the fix.
+	void restoreOfAnAbsentRevisionIsNotFound()
+	{
+		const QString project = path(QStringLiteral("absent-rev-song.mmp"));
+		QVERIFY(writeBytes(project, documentWith(3)));
+		QVERIFY(!QFileInfo::exists(projectRevisionPath(project, 2)));
+
+		const ControlResult restored = run(QStringLiteral("project.restore_revision"),
+			QJsonObject{{QStringLiteral("path"), project}, {QStringLiteral("revision"), 2}});
+		QVERIFY(!restored.ok);
+		QCOMPARE(restored.errorKind, ControlErrorKind::NotFound);
+		QCOMPARE(readBytes(project), documentWith(3));
+	}
+
+	//! The revision EXISTS, but the live file is over the per-revision cap so
+	//! its rotation is refused. That is a refusal, not "not found", and the
+	//! live file is left exactly as it was.
+	void restoreRefusedByTheRotationIsRefusedNotNotFound()
+	{
+		const QString project = path(QStringLiteral("overcap-live-song.mmp"));
+		QVERIFY(writeBytes(projectRevisionPath(project, 1), documentWith(1)));
+		QFile live(project);
+		QVERIFY(live.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		QVERIFY(live.resize(ProjectRevisionPolicy::MaxRevisionBytes + 1));
+		live.close();
+
+		const ControlResult restored = run(QStringLiteral("project.restore_revision"),
+			QJsonObject{{QStringLiteral("path"), project}, {QStringLiteral("revision"), 1}});
+		QVERIFY(!restored.ok);
+		QVERIFY2(restored.errorKind != ControlErrorKind::NotFound,
+			"an existing revision refused by the rotation was reported as not found");
+		QCOMPARE(restored.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(QFileInfo(project).size(),
+			static_cast<qint64>(ProjectRevisionPolicy::MaxRevisionBytes + 1));
+	}
+
+	//! An existing but zero-byte revision is refused before the rotation; it
+	//! is not "not found" either.
+	void restoreOfAnEmptyRevisionIsRefusedNotNotFound()
+	{
+		const QString project = path(QStringLiteral("empty-rev-song.mmp"));
+		QVERIFY(writeBytes(project, documentWith(3)));
+		QVERIFY(writeBytes(projectRevisionPath(project, 1), QByteArray()));
+
+		const ControlResult restored = run(QStringLiteral("project.restore_revision"),
+			QJsonObject{{QStringLiteral("path"), project}, {QStringLiteral("revision"), 1}});
+		QVERIFY(!restored.ok);
+		QCOMPARE(restored.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(readBytes(project), documentWith(3));
+	}
+
+	//! An existing revision whose install fails at the (seamed) replacement
+	//! step - an I/O failure, not a missing revision - is Refused, and the
+	//! live file is left exactly as it was.
+	void restoreWithFailingReplacementIsRefusedNotNotFound()
+	{
+		const QString project = path(QStringLiteral("io-fail-song.mmp"));
+		QVERIFY(writeBytes(project, documentWith(3)));
+		QVERIFY(writeBytes(projectRevisionPath(project, 1), documentWith(1)));
+
+		setRevisionReplacementFailureForTest(true);
+		const ControlResult restored = run(QStringLiteral("project.restore_revision"),
+			QJsonObject{{QStringLiteral("path"), project}, {QStringLiteral("revision"), 1}});
+		setRevisionReplacementFailureForTest(false);
+		QVERIFY(!restored.ok);
+		QVERIFY2(restored.errorKind != ControlErrorKind::NotFound,
+			"an I/O failure installing an existing revision was reported as not found");
+		QCOMPARE(restored.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(readBytes(project), documentWith(3));
+	}
 };
 
 QTEST_GUILESS_MAIN(ProjectRestoreMissingTargetTest)
