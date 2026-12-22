@@ -30,8 +30,12 @@
 
 #include <QtTest>
 
+#include <QApplication>
+#include <QDir>
 #include <QJsonArray>
+#include <QPainter>
 #include <QTemporaryDir>
+#include <QToolTip>
 
 #include <span>
 #include <vector>
@@ -46,6 +50,9 @@
 #include "HardwareInsert.h"
 #include "HardwareIo.h"
 #include "MainWindow.h"
+#include "Effect.h"
+#include "EffectChain.h"
+#include "EffectControls.h"
 #include "Mixer.h"
 #include "MixerChannelView.h"
 #include "MixerView.h"
@@ -85,6 +92,54 @@ QString insertLine(int frames, const QString& source)
 	const double ms = frames * 1000.0 / Engine::audioEngine()->outputSampleRate();
 	return QStringLiteral("Hardware insert latency: %1 frames (%2 ms, %3)").arg(frames).arg(ms, 0, 'f', 1).arg(source);
 }
+
+//! The effects-latency line for @a frames at the engine's rate, as mixerLatencyText writes it.
+QString effectsLine(int frames)
+{
+	const double ms = frames * 1000.0 / Engine::audioEngine()->outputSampleRate();
+	return QStringLiteral("Effects latency: %1 frames (%2 ms)").arg(frames).arg(ms, 0, 'f', 1);
+}
+
+//! A GUI-safe latent device for the post-fader case below: real controls (the rack builds an
+//! EffectView for every device, and EffectView dereferences controls()), no parameters.
+class LatentProbeControls : public EffectControls
+{
+	Q_OBJECT
+public:
+	explicit LatentProbeControls(Effect* effect) : EffectControls(effect) {}
+	int controlCount() override { return 0; }
+	gui::EffectControlDialog* createView() override { return nullptr; }
+	QString nodeName() const override { return QStringLiteral("postfaderprobecontrols"); }
+	void saveSettings(QDomDocument&, QDomElement&) override {}
+	void loadSettings(const QDomElement&) override {}
+};
+
+//! Pass-through device reporting @a frames of latency - the same contract
+//! partd::LatentDelayEffect (tests/src/core/PhaseDMixerTestSupport.h) gives the core tests,
+//! with the controls the GUI rack requires.
+class LatentProbeEffect : public Effect
+{
+	Q_OBJECT
+public:
+	LatentProbeEffect(Model* parent, int frames) :
+		Effect(&descriptor(), parent, nullptr), m_controls(new LatentProbeControls(this)), m_frames(frames)
+	{
+	}
+	EffectControls* controls() override { return m_controls; }
+	int latencyFrames() const override { return m_frames; }
+	static const Plugin::Descriptor& descriptor()
+	{
+		static const Plugin::Descriptor value{
+			"postfaderprobe", "Post-fader latency probe", "Reports latency for the strip test", "Zene Studio",
+			0x0100, Plugin::Type::Effect, nullptr, nullptr, nullptr};
+		return value;
+	}
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Continue; }
+private:
+	LatentProbeControls* m_controls;
+	int m_frames;
+};
 
 } // namespace
 
@@ -172,6 +227,83 @@ private slots:
 		QCOMPARE(channel.value(QStringLiteral("hardware_insert_latency_frames")).toInt(-1), 0);
 		QCOMPARE(channel.value(QStringLiteral("hardware_insert_latency_source")).toString(), QStringLiteral("off"));
 		QVERIFY2(!tooltipOf(m_index).contains(QStringLiteral("Hardware insert")), qPrintable(tooltipOf(m_index)));
+	}
+
+	//! cluster new-p9-291: the strip tooltip's "Effects latency" and pdc.report's
+	//! chain_latency_frames must count BOTH of the channel's chains - the pre-fader fx chain
+	//! and the post-fader inserts (MX-082), whose latency PDC compensates (Mixer.cpp
+	//! resolveLatency sums both). Regression: the tooltip passed only m_fxChain, so a latent
+	//! post-fader device was invisible in the tooltip (and the wire field) even though PDC
+	//! delayed for it.
+	void aPostFaderInsertLatencyCountedInStripAndReport()
+	{
+		MixerChannel* channel = Engine::mixer()->mixerChannel(m_index);
+		QVERIFY(channel != nullptr);
+		QCOMPARE(channel->m_fxChain.latencyFrames(), 0);
+		QCOMPARE(channel->m_postInserts.chain().latencyFrames(), 0);
+		QVERIFY2(!tooltipOf(m_index).contains(QStringLiteral("Effects latency")), qPrintable(tooltipOf(m_index)));
+
+		auto* preFader = new LatentProbeEffect(&channel->m_fxChain, 441);
+		channel->m_fxChain.appendEffect(preFader);
+		QCOMPARE(channel->m_fxChain.latencyFrames(), 441);  // cached, refreshed by appendEffect
+		QVERIFY2(tooltipOf(m_index).contains(effectsLine(441)), qPrintable(tooltipOf(m_index)));
+		QCOMPARE(pdcChannel(m_id).value(QStringLiteral("chain_latency_frames")).toInt(-1), 441);
+
+		auto* postFader = new LatentProbeEffect(&channel->m_postInserts.chain(), 441);
+		channel->m_postInserts.chain().appendEffect(postFader);
+		QCOMPARE(channel->m_postInserts.chain().latencyFrames(), 441);
+
+		// The post-fader insert's latency now counts toward the channel's reported latency:
+		// the strip (through the mixer view's own sync) and pdc.report both name 882, not 441.
+		const QString tip = tooltipOf(m_index);
+
+		// Proof capture, off by default: ZENE_POSTFADER_SHOT=<dir> writes (1) the main window
+		// through the product's own window.screenshot (ControlCommandsShell.cpp
+		// registerScreenshot) and (2) the strip beside Qt's own tooltip label (QTipLabel, the
+		// top-level QToolTip::showText builds - a tooltip is its own window, so no main-window
+		// grab can contain it; the pattern MixerMeteringTest's savePeakTooltipProof uses).
+		if (const QString dir = qEnvironmentVariable("ZENE_POSTFADER_SHOT"); !dir.isEmpty())
+		{
+			auto* view = getGUI()->mixerView()->channelView(m_index);
+			QVERIFY(view != nullptr);
+			const QString windowPath = QDir(dir).absoluteFilePath(QStringLiteral("postfader-latency-window.png"));
+			const ControlResult taken = run(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("window"), QStringLiteral("main")}, {QStringLiteral("path"), windowPath}});
+			qInfo() << "captured the mixer window with window.screenshot window=main:" << windowPath << taken.ok;
+			QVERIFY2(taken.ok, qPrintable(taken.errorMessage));
+
+			QToolTip::showText(view->mapToGlobal(view->rect().center()), tip, view);
+			QCoreApplication::processEvents();
+			QWidget* tipLabel = nullptr;
+			for (QWidget* widget : QApplication::allWidgets())
+			{
+				if (QLatin1String(widget->metaObject()->className()) == QLatin1String("QTipLabel")) { tipLabel = widget; }
+			}
+			QVERIFY2(tipLabel != nullptr, "QToolTip::showText built no QTipLabel");
+			const QPixmap stripShot = view->grab();
+			const QPixmap tipShot = tipLabel->grab();
+			QPixmap out(stripShot.width() + tipShot.width() + 8, qMax(stripShot.height(), tipShot.height()));
+			out.fill(Qt::black);
+			QPainter painter(&out);
+			painter.drawPixmap(0, 0, stripShot);
+			painter.drawPixmap(stripShot.width() + 8, 0, tipShot);
+			painter.end();
+			const QString path = QDir(dir).absoluteFilePath(QStringLiteral("postfader-latency.png"));
+			qInfo() << "captured the strip beside its tooltip (QTipLabel grab):" << path;
+			QVERIFY2(out.save(path, "PNG"), qPrintable(path));
+		}
+
+		QVERIFY2(tip.contains(effectsLine(882)), qPrintable(tip));
+		QCOMPARE(pdcChannel(m_id).value(QStringLiteral("chain_latency_frames")).toInt(-1), 882);
+
+		channel->m_fxChain.removeEffect(preFader);
+		channel->m_postInserts.chain().removeEffect(postFader);
+		delete preFader;
+		delete postFader;
+		QCOMPARE(channel->m_fxChain.latencyFrames(), 0);
+		QCOMPARE(channel->m_postInserts.chain().latencyFrames(), 0);
+		QVERIFY2(!tooltipOf(m_index).contains(QStringLiteral("Effects latency")), qPrintable(tooltipOf(m_index)));
+		QCOMPARE(pdcChannel(m_id).value(QStringLiteral("chain_latency_frames")).toInt(-1), 0);
 	}
 
 private:

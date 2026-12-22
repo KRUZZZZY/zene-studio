@@ -23,6 +23,8 @@
  */
 #include "MixerStripInfo.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QJsonArray>
 
@@ -258,7 +260,12 @@ void describeStrip(MixerChannelView* view, Mixer* mixer, int index)
 {
 	MixerChannel* channel = mixer->mixerChannel(index);
 	const int rate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
-	QString tip = mixerLatencyText(channel->m_name, channel->m_fxChain.latencyFrames(),
+	// cluster new-p9-291: both of the channel's chains count - the post-fader inserts'
+	// latency is compensated in the PDC graph too (Mixer::resolveLatency, MX-082), so the
+	// strip names what the graph uses. Cached atomic loads only: no refreshLatency() here.
+	const int chainLatency = std::max(0, channel->m_fxChain.latencyFrames())
+		+ std::max(0, channel->m_postInserts.chain().latencyFrames());
+	QString tip = mixerLatencyText(channel->m_name, chainLatency,
 		channel->inputLatencyFrames(), index == 0 ? mixer->totalLatencyFrames() : -1, rate,
 		hardwareio::insertLatency(*channel), hardwareio::insertLatencySource(*channel));
 	if (!channel->m_note.isEmpty()) { tip += QLatin1Char('\n') + channel->m_note; }
