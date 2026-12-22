@@ -24694,9 +24694,6 @@
           "oversize": {
             "type": "boolean"
           },
-          "previous_setting": {
-            "type": "string"
-          },
           "saveable_bytes": {
             "type": "number"
           },
