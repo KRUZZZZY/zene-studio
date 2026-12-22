@@ -24,3 +24,5 @@ The unpaired fixture initialization is worth checking first when a crash stack o
 - Cause and completeness: not established; the fixture's missing teardown is a lead only. No caller or sibling is claimed fixed.
 - Collateral damage: no product or test code was changed, and no new limit or check was added. Project load and render were not separately tested.
 - Already-fixed / false-positive evidence: not applicable; the observed segfault is real and is not classified as either.
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> testfix-DawProjectMixerRoleImportTest` exited 1 (`submit-1.log`): gates and other mechanical checks passed, but `tests added or changed` failed. This check does not exempt a blocked investigation. No test was changed merely to satisfy it; the missing deterministic crash reproduction remains the blocker.
