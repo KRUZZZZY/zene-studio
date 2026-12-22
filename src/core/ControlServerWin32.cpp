@@ -108,7 +108,8 @@ constexpr DWORD kReadChunkBytes = 64 * 1024;
 //! How long a client thread waits for the server's thread to answer ONE request
 //! before it gives up and drops the connection, and the slice it re-checks the
 //! quit flag between waits.  Both are bounds on purpose: closeWin32() joins this
-//! thread, so no wait here may be indefinite (see the header of this file).
+//! thread, so no wait here may outlive the quit flag (see the header of this file).
+//! A deferred command's client waits on past the bound (awaitAnswer).
 constexpr int kDispatchWaitMs = 30000;
 constexpr int kQuitPollMs = 100;
 
@@ -135,8 +136,23 @@ struct Win32Dispatch
 	QByteArray request;
 	QByteArray response;
 	bool answeredOk = false;
+	//! The command was taken and answers later (ControlDeferred.h): the engine owes this client an answer.
+	std::atomic<bool> deferred{false};
 	QSemaphore answered;
 };
+
+//! Wait on the client's thread for \a dispatch's answer; false when there is none: the server's thread did not take
+//! the request in time, or the server quits. A deferred command (a render, a question to the front end) has no bound
+//! of its own, as on POSIX, where an awaiting client is never idle.
+bool awaitAnswer(Win32Dispatch& dispatch, const std::atomic<bool>& quit)
+{
+	for (int slice = 0; slice < kDispatchWaitMs / kQuitPollMs || dispatch.deferred.load(); ++slice)
+	{
+		if (dispatch.answered.tryAcquire(1, kQuitPollMs)) { return true; }
+		if (quit.load()) { return false; }
+	}
+	return false;
+}
 
 //! Wait for ONE overlapped pipe operation, bounded by its client idle deadline
 //! (or the infinite accept wait), or for the listener to go away.  On either
@@ -665,19 +681,14 @@ QByteArray ControlServer::win32Dispatch(const QByteArray& line, const std::share
 				pending->answeredOk = true;
 				pending->answered.release();
 			});
+			if (!pending->answeredOk) { pending->deferred.store(true); }
 			return;
 		}
 		pending->answered.release();
 	}, Qt::QueuedConnection);
 	if (!posted) { return QByteArray(); }
 
-	bool answered = false;
-	for (int slice = 0; slice < kDispatchWaitMs / kQuitPollMs && !answered; ++slice)
-	{
-		answered = pending->answered.tryAcquire(1, kQuitPollMs);
-		if (!answered && m_win32Quit.load()) { break; }
-	}
-	if (!answered) { return QByteArray(); }
+	if (!awaitAnswer(*pending, m_win32Quit)) { return QByteArray(); }
 	return pending->answeredOk ? pending->response : QByteArray();
 }
 
