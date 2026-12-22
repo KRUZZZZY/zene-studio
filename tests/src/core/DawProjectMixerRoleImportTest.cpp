@@ -30,6 +30,8 @@
 
 #include <QtTest>
 
+#include <cstdio>
+#include <cstdlib>
 #include <QString>
 
 #include "AudioDevice.h"
@@ -51,6 +53,14 @@ private slots:
 	void initTestCase()
 	{
 		Engine::init(true);
+		QVERIFY(std::atexit([] {
+			if (Engine::audioEngine() || Engine::getSong())
+			{
+				std::fputs("Engine still alive at test process exit\n", stderr);
+				std::fflush(stderr);
+				std::_Exit(EXIT_FAILURE);
+			}
+		}) == 0);
 		ControlRegistry::setReady(true);
 		// This fixture edits channel flags directly; keep the render thread out.
 		Engine::stopAudioEngine();
