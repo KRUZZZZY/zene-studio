@@ -345,16 +345,20 @@ void registerRemove(ControlRegistry& registry)
 }
 
 //! modulator.rate_set's arguments that write @a previous back: every field it sets, the step values
-//! and the envelope's attack included (they are kept whatever the shape).
-QJsonObject rateSetInverse(int index, const ModulatorSource& previous)
+//! and the envelope's attack included (they are kept whatever the shape). 'shape' is written only
+//! when the command changed it (@a shapeChanged): an unchanged shape needs no re-assertion for the
+//! replay to keep it, and a formula modulator's inverse then never has to name 'formula' at all
+//! (cluster new-p14-26, BUG 8 - a rate-only edit of a formula modulator left an inverse a
+//! rate_set replay could refuse at its shape schema).
+QJsonObject rateSetInverse(int index, const ModulatorSource& previous, bool shapeChanged)
 {
 	QJsonObject args{{QStringLiteral("modulator"), modulatorId(index)},
-		{QStringLiteral("shape"), modulationShapeName(previous.shape)},
 		{QStringLiteral("rate"), static_cast<double>(previous.rateHz)},
 		{QStringLiteral("phase"), static_cast<double>(previous.phase)},
 		{QStringLiteral("unipolar"), previous.unipolar},
 		{QStringLiteral("active"), previous.active},
 		{QStringLiteral("attack"), static_cast<double>(previous.attack)}};
+	if (shapeChanged) { args.insert(QStringLiteral("shape"), modulationShapeName(previous.shape)); }
 	QJsonArray steps;
 	const int count = std::clamp(previous.stepCount, 0, ModulatorSource::MaxSteps);
 	for (int i = 0; i < count; ++i) { steps.append(static_cast<double>(previous.steps[static_cast<std::size_t>(i)])); }
@@ -420,7 +424,8 @@ void registerRateSet(ControlRegistry& registry)
 
 		QJsonObject result = layerResult(songModulationLayer().layer(), index);
 		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(before, QStringLiteral("modulator.rate_set"), rateSetInverse(index, previous), true,
+			transactionPayload(before, QStringLiteral("modulator.rate_set"),
+				rateSetInverse(index, previous, previous.shape != wanted.shape), true,
 				QStringLiteral("action checkpoint: the recorded undo step writes the previous "
 					"source back and re-resolves the modulator's targets from the values they "
 					"had before it drove them")));
