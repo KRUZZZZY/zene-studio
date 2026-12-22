@@ -260,6 +260,60 @@ private slots:
 		QVERIFY2(g.pixelsPerTick() > 1.0, "and fills it: the view zoomed in on one note");
 	}
 
+	//! new-p18-68: Z fits the selected pitch span vertically too, not only horizontally. Keys 40 and
+	//! 100 are 61 rows apart: at the default 14 px rows they cannot both be on screen, at the 6 px
+	//! minimum they can, so zooming to the selection must shrink the rows until both are visible.
+	void zFitsAWideSelectionVertically()
+	{
+		m_clip->addNote(Note(TimePos(48), TimePos(0), 40, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(0), 100, 100), false);
+		m_clip->rearrangeAllNotes();
+		NoteGrid& g = m_editor->state().grid;
+		g.setRowHeight(14);
+		select({noteAt(m_clip, 0, 40), noteAt(m_clip, 0, 100)});
+		QTest::keyClick(m_editor, Qt::Key_Z);
+		QVERIFY2(g.rowHeight() < 14, qPrintable(QStringLiteral("row height stayed %1 px: the wide span was centred, not fitted")
+			.arg(g.rowHeight())));
+		QVERIFY2(g.yOfKey(100) >= 0 && g.yOfKey(40) + g.rowHeight() <= g.viewportHeight(),
+			qPrintable(QStringLiteral("selected keys offscreen: y(100)=%1 y(40)+row=%2 viewport=%3")
+				.arg(g.yOfKey(100)).arg(g.yOfKey(40) + g.rowHeight()).arg(g.viewportHeight())));
+	}
+
+	//! An unevenly folded selection must be centred by visible row, not pitch.
+	void zFitsAsymmetricFoldedSelection()
+	{
+		std::vector<int> keys{60, 62, 64};
+		for (int key = 0; key <= 127; ++key)
+		{
+			if (key >= 60 && key < 100) { continue; }
+			m_clip->addNote(Note(TimePos(48), TimePos(0), key, 100), false);
+			keys.push_back(key);
+		}
+		m_clip->rearrangeAllNotes();
+		select({noteAt(m_clip, 0, 20), noteAt(m_clip, 0, 100)});
+		NoteGrid& g = m_editor->state().grid;
+		g.setUsedKeys(keys);
+		g.setFold(NoteFold::Used);
+		g.setRowHeight(14);
+		QTest::keyClick(m_editor, Qt::Key_Z);
+		QVERIFY(g.yOfKey(100) >= 0);
+		QVERIFY(g.yOfKey(20) + g.rowHeight() <= g.viewportHeight());
+	}
+
+	//! new-p18-68 exhaustion: keys 0 and 127 cannot both fit any canvas even at the minimum row
+	//! height, so Z must at least shrink rows to that minimum (the most of the span that can show).
+	void zShrinksToTheMinimumForAnUnfittableSelection()
+	{
+		m_clip->addNote(Note(TimePos(48), TimePos(0), 0, 100), false);
+		m_clip->addNote(Note(TimePos(48), TimePos(0), 127, 100), false);
+		m_clip->rearrangeAllNotes();
+		NoteGrid& g = m_editor->state().grid;
+		g.setRowHeight(14);
+		select({noteAt(m_clip, 0, 0), noteAt(m_clip, 0, 127)});
+		QTest::keyClick(m_editor, Qt::Key_Z);
+		QCOMPARE(g.rowHeight(), g.minRowHeight());
+	}
+
 	void aRightDragDeletesEveryNoteItCrossesInOneUndo()
 	{
 		QWidget* canvas = m_editor->canvas();
