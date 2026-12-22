@@ -36,7 +36,7 @@ pub(super) fn handle(st: &mut State, cmd: &str, args: &Value) -> Reply {
         "control.undo_depth" => Ok(json!({
             "depth": st.undo.len(), "redo_depth": st.redo.len(), "can_undo": !st.undo.is_empty() || st.save_on_top.is_some(),
             "can_redo": !st.redo.is_empty(), "cap_steps": 100, "evicted": st.evicted, "bounded": st.evicted > 0,
-            "coalescing": {"enabled": true, "window_ms": 400, "commands": ["clip.move", "clip.resize", "mixer.set_pan", "mixer.set_volume", "plugin.param_set"]},
+            "coalescing": {"enabled": true, "window_ms": 400, "commands": ["clip.move", "clip.resize", "mixer.set_pan", "mixer.set_volume", "plugin.param_set", "songcontroller.param_set", "track.param_set"]},
         })),
         "project.new" | "project.new_document" => new_project(st, cmd, args),
         "project.save_version" => save_version(st),
@@ -105,6 +105,10 @@ fn replace(st: &mut State, mut p: FProject) -> FProject {
     p.w5.reference = st.project.w5.reference.take();
     // W6: the engine's configuration is not project state: it stays across new and open.
     p.prefs = st.project.prefs.clone();
+    // W20: so are the layout library, the look and the stored keys; the project's own layout is not.
+    let own = p.w16.shell.project_layout;
+    p.w16.shell = super::w16_shell::FShell { project_layout: own, ..st.project.w16.shell.clone() };
+    p.w20 = super::w20::FW20 { project_layout: p.w20.project_layout.take(), ..st.project.w20.clone() };
     std::mem::replace(&mut st.project, p)
 }
 

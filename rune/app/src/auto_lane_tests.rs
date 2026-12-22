@@ -8,7 +8,7 @@
 use rune::{Key, Mods};
 
 use crate::arrange_cmd::ArrCmd;
-use crate::arrange_tests::unix::{Rig, arrangement};
+use crate::arrange_tests::on_engine::{Rig, arrangement};
 use crate::auto_lanes::PAD;
 use crate::command::Command;
 use crate::model::*;

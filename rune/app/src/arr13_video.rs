@@ -3,8 +3,8 @@
 //! named by its file with its length, frame rate and size. A drag moves a clip (one
 //! `video.set_offset` at the drag's end, to a sixteenth), Left/Right move it a beat (Shift: a bar),
 //! Delete removes it (`video.clip_remove`); a typed position moves it; a typed path adds a clip at
-//! the play head (`video.clip_add`) or replaces the track (`video.attach`); Detach All. Not drawn:
-//! the Qt lane's thumbnails (decoded frames along each clip).
+//! the play head (`video.clip_add`) or replaces the track (`video.attach`); Detach All. Each clip shows
+//! pictures of its video along it (W20: `video.frame`, `previews.rs`).
 
 use rune::{Cursor, Drag, El, Key, Phase, Tx, el, row};
 use serde_json::{Value, json};
@@ -57,8 +57,19 @@ fn file_name(c: &Value) -> String {
     p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
 }
 
+/// The ticks the lane shows.
+fn span(clips: &[Value]) -> i64 {
+    clips.iter().filter_map(|c| c["end"].as_i64()).max().unwrap_or(0).max(16 * BEAT) * 5 / 4
+}
+
+/// How wide a clip is drawn.
+pub fn clip_w(clips: &[Value], c: &Value) -> f32 {
+    let ticks = c["end"].as_i64().unwrap_or(0) - c["offset"].as_i64().unwrap_or(0);
+    (ticks as f32 * W / span(clips) as f32).max(8.0)
+}
+
 fn lane(s: &App, t: &Theme, clips: &[Value]) -> El {
-    let total = clips.iter().filter_map(|c| c["end"].as_i64()).max().unwrap_or(0).max(16 * BEAT) * 5 / 4;
+    let total = span(clips);
     let px = |tick: i64| tick as f32 * W / total as f32;
     let mut e = el().key("v13-lane").size(W, LANE_H).fill(t.control).border(1.0, t.line).role("group").label(format!("Video lane: {} clips, {} beats shown", clips.len(), beats(total)));
     for (i, c) in clips.iter().enumerate() {
@@ -67,8 +78,9 @@ fn lane(s: &App, t: &Theme, clips: &[Value]) -> El {
         let name = format!("Video clip {}: {}, beats {} to {}, {:.1} s at {} fps, {}x{}{}{}", i + 1, file_name(c), beats(a), beats(b), c["duration"].as_f64().unwrap_or(0.0), c["fps"], c["width"], c["height"],
             if c["has_audio"] == true { ", with sound" } else { "" }, if c["exists"] == false { ", file missing" } else { "" });
         let (ik, id2) = (id.clone(), id.clone());
-        e = e.child(el().key(format!("v13-clip-{i}")).absolute(px(a) + off, 3.0).size((px(b) - px(a)).max(8.0), LANE_H - 6.0).radius(3.0).fill(if c["exists"] == false { t.control_hover } else { t.accent }).border(1.0, t.line)
+        e = e.child(el().key(format!("v13-clip-{i}")).absolute(px(a) + off, 3.0).size(clip_w(clips, c), LANE_H - 6.0).radius(3.0).fill(if c["exists"] == false { t.control_hover } else { t.accent }).border(1.0, t.line)
             .role("button").label(name.clone()).help(format!("{name}. Drag or Left/Right move it; Delete removes it")).focusable(true).focus_ring(2.0, 1.0, t.text).cursor(Cursor::Pointer)
+            .child(crate::previews::strip(s, c, clip_w(clips, c), LANE_H - 20.0).absolute(0.0, 14.0))
             .child(label(file_name(c), T_SMALL, t.on_accent).truncate().inert())
             .on_key(move |s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| on_key(s, &ik, a, ev))
             .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| on_drag(s, &id2, a, total, d, tx)));
@@ -96,6 +108,10 @@ pub fn view(s: &App, t: &Theme, d: &DeskView, r0: El) -> El {
         c = c.child(note(t, "This engine was built without video support."));
     }
     c = c.child(lane(s, t, &clips));
+    let pictures = crate::previews::strip_words(s, &clips, |x| clip_w(&clips, x));
+    if !pictures.is_empty() {
+        c = c.child(note(t, pictures).key("v13-pictures"));
+    }
     for (i, x) in clips.iter().enumerate() {
         let id = x["id"].as_str().unwrap_or("").to_string();
         c = c.child(row().gap(4.0).center_y().role("listitem").label(format!("Video clip {}: {}", i + 1, file_name(x)))
@@ -109,6 +125,6 @@ pub fn view(s: &App, t: &Theme, d: &DeskView, r0: El) -> El {
             .child(on_do(crate::ui::button(t).key("v13-add-clip").label("Add clip at play head").help("Add the file to the video track with its first frame at the play head").child(label("Add at play head", T_SMALL, t.text)), |s: &mut App| add(s, "video.clip_add")))
             .child(on_do(crate::ui::button(t).key("v13-attach").label("Attach, replacing the video track").help("Replace the whole video track with this one file at the play head").child(label("Attach (replace)", T_SMALL, t.text)), |s: &mut App| add(s, "video.attach")))
             .child(btn(t, "v13-detach".into(), "Detach all", "Take every video clip off the project (the files stay)".into(), if clips.is_empty() { say("The project has no video clip") } else { act("video.detach", json!({}), "Detach All Video") })))
-        .child(note(t, "Extract audio and render frames are in the Audio panel. The lane draws no thumbnails."));
+        .child(note(t, "Extract audio and render frames are in the Audio panel."));
     r0.child(c).child(side)
 }

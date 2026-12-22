@@ -29,7 +29,7 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W9: the chain canvas's wiring.
     "patcher",
     // W13: the Arrangement panel's views (`arr13.rs`).
-    "pattern", "clip", "comp", "range", "arrangement", "transport", "video",
+    "pattern", "clip", "comp", "range", "arrangement", "transport", "video", "view",
     // W15: the Console view's buses.
     "bus", "freeze", "note",
     // W16: the Workspace tab's key maps.
@@ -99,8 +99,6 @@ impl DeskUi {
 /// The engine's answers the panels show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeskView {
-    /// The tracks last copied from an engine that has no clipboard (`project.copy_tracks`' payload): the paste gives them back.
-    pub copied_tracks: Option<String>,
     /// Last answer per read key (`rkey`).
     pub reads: Vec<(String, Value)>,
     /// Why a read failed, in the engine's words.

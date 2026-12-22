@@ -1,23 +1,16 @@
 //! Deterministic lifecycle tests: the session against the fake engine (`zene-fake-engine`, a real
 //! process the supervisor spawns, kills and watches, or the in-process `FakeEngine`), each in an
-//! isolated runtime directory. Linux and macOS; on Windows the file compiles to one test that says
-//! why it did not run (the unix-socket transport is the only one until Q050-524).
+//! isolated runtime directory.
 
-#[cfg(not(unix))]
-#[test]
-fn lifecycle_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the lifecycle tests need the unix-socket transport; the Windows named-pipe transport is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     use serde_json::json;
-    use zene_link::fake::{FakeConfig, FakeEngine, load_project};
+    use zene_link::fake::{FakeConfig, FakeEngine, alive, kill, load_project};
+    use zene_link::runtime::endpoint_in;
     use zene_link::session::ReadyKind;
     use zene_link::{EngineSpec, ExitCheck, ExitChoice, ExitOutcome, LinkError, Session, SessionOptions, Status};
 
@@ -27,7 +20,7 @@ mod unix {
 
     /// A fresh short directory under /tmp (socket paths must stay short).
     fn dir() -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/zl-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let d = zene_link::fake::tmp().join(format!("zl-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -39,13 +32,6 @@ mod unix {
 
     fn spec(env: &[(&str, &str)], project: Option<&Path>) -> EngineSpec {
         EngineSpec { env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), project: project.map(Path::to_path_buf), ..EngineSpec::new(BIN) }
-    }
-
-    fn alive(pid: u32) -> bool {
-        Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
-    }
-    fn kill9(pid: u32) {
-        Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
     }
 
     /// Tick until `f` holds (or fail after `T`).
@@ -64,6 +50,7 @@ mod unix {
 
     /// A socket file nobody accepts on, made by a child process that has exited, so no process
     /// can still hold its listener (see `zene_link::fake::main_with`, `--stale-socket`).
+    #[cfg(unix)]
     fn stale_socket(path: &Path) {
         let st = Command::new(BIN).arg("--stale-socket").arg(path).status().unwrap();
         assert!(st.success() && path.exists(), "the stale socket at {} was not made: {st}", path.display());
@@ -96,18 +83,28 @@ mod unix {
     #[test]
     fn connection_refusal_is_reported_with_the_cause() {
         let d = dir();
-        let missing = d.join("none.sock");
+        let missing = endpoint_in(&d.join("none"));
         let s = Session::attach(&missing, opts(&d));
         let Status::Disconnected { reason } = s.status().clone() else { panic!("{:?}", s.status()) };
-        assert!(reason.contains("No engine is running") && reason.contains("none.sock"), "{reason}");
+        assert!(reason.contains("No engine is running") && reason.contains(&*missing.to_string_lossy()), "{reason}");
         assert!(s.status().sentence().contains("Engine > Reconnect"));
-        // A socket file nobody accepts on: refused, and said so.
-        let stale = d.join("stale.sock");
-        stale_socket(&stale);
-        let s = Session::attach(&stale, opts(&d));
-        let Status::Disconnected { reason } = s.status().clone() else { panic!("{:?}", s.status()) };
-        assert!(reason.contains("connection refused"), "{reason}");
-        assert!(stale.exists(), "attach never deletes anything");
+        // A socket file nobody accepts on: refused, and said so (a dead engine's pipe leaves nothing).
+        #[cfg(unix)]
+        {
+            let stale = d.join("stale.sock");
+            stale_socket(&stale);
+            let s = Session::attach(&stale, opts(&d));
+            let Status::Disconnected { reason } = s.status().clone() else { panic!("{:?}", s.status()) };
+            assert!(reason.contains("connection refused"), "{reason}");
+            assert!(stale.exists(), "attach never deletes anything");
+        }
+        // A file's path is no pipe's name.
+        #[cfg(windows)]
+        {
+            let s = Session::attach(d.join("engine.sock"), opts(&d));
+            let Status::Disconnected { reason } = s.status().clone() else { panic!("{:?}", s.status()) };
+            assert!(reason.contains(r"\\.\pipe\"), "{reason}");
+        }
     }
 
     #[test]
@@ -146,13 +143,13 @@ mod unix {
         call(&s, "track.add", json!({"name": "Unsaved"}));
         until(&mut s, "the unsaved edit noticed", |s| s.project().modified());
         let first = s.pid().unwrap();
-        kill9(first);
+        kill(first);
         until(&mut s, "ready again", |s| s.status().is_ready() && s.pid() != Some(first));
-        assert!(s.history().iter().any(|(_, st)| matches!(st, Status::EngineExited { exit, restarting: true, .. } if exit.signal == Some(9))), "{:#?}", s.history());
+        assert!(s.history().iter().any(|(_, st)| matches!(st, Status::EngineExited { exit, restarting: true, .. } if exit.signal == cfg!(unix).then_some(9))), "{:#?}", s.history());
         assert_eq!(s.ready_kind(), ReadyKind::Restarted);
         assert_eq!(s.generation(), 2);
         let notices = s.take_notices();
-        assert!(notices.iter().any(|n| n.contains("signal 9") && n.contains("song.json") && n.contains("Changes made after that save were lost")), "{notices:?}");
+        assert!(notices.iter().any(|n| n.contains(if cfg!(unix) { "signal 9" } else { "code 9" }) && n.contains("song.json") && n.contains("Changes made after that save were lost")), "{notices:?}");
         let state = call(&s, "project.get_state", json!({}));
         assert_eq!(state["file"], song.display().to_string());
         let tracks = call(&s, "track.overview", json!({}));
@@ -167,9 +164,9 @@ mod unix {
         let d = dir();
         let mut s = Session::supervise(spec(&[], None), SessionOptions { restart_limit: 1, ..opts(&d) });
         s.wait_ready(T).unwrap();
-        kill9(s.pid().unwrap());
+        kill(s.pid().unwrap());
         until(&mut s, "restarted once", |s| s.status().is_ready() && s.pids().len() == 2);
-        kill9(s.pid().unwrap());
+        kill(s.pid().unwrap());
         until(&mut s, "given up", |s| matches!(s.status(), Status::EngineExited { restarting: false, .. }));
         let text = s.status().sentence();
         assert!(text.contains("Engine > Restart") && text.contains("engine-2.log"), "{text}");
@@ -194,7 +191,7 @@ mod unix {
         s.stop_if_clean().unwrap();
 
         // The engine side dropping every client (attached, in-process engine).
-        let sock = d.join("e.sock");
+        let sock = endpoint_in(&d);
         let fe = FakeEngine::start(&sock, FakeConfig::default(), None).unwrap();
         let mut a = Session::attach(&sock, opts(&d));
         a.wait_ready(T).unwrap();
@@ -204,11 +201,14 @@ mod unix {
         // ... and the engine going away for good ends in Disconnected with the reason.
         fe.crash();
         until(&mut a, "disconnected", |a| matches!(a.status(), Status::Disconnected { .. }));
-        assert!(a.status().sentence().contains("connection refused"), "{}", a.status().sentence());
+        let gone = if cfg!(windows) { "No engine is running" } else { "connection refused" };
+        assert!(a.status().sentence().contains(gone), "{}", a.status().sentence());
     }
 
+    /// Unix: a pipe is no file, so nothing stale or foreign can be where it goes.
+    #[cfg(unix)]
     #[test]
-    fn a_stale_socket_is_cleaned_but_a_live_one_or_a_regular_file_is_never_touched() {
+    fn a_stale_socket_is_cleaned_but_a_regular_file_is_never_touched() {
         // Stale: a socket file nobody accepts on.
         let d = dir();
         std::fs::create_dir_all(d.join("rt")).unwrap();
@@ -227,11 +227,14 @@ mod unix {
         assert!(matches!(&err, Status::StartFailed { reason } if reason.contains("not a socket") && reason.contains("left untouched")), "{err:?}");
         assert_eq!(std::fs::read_to_string(d.join("rt/engine.sock")).unwrap(), "precious");
         assert!(s.pids().is_empty(), "no engine was started");
+    }
 
-        // A live engine's socket: refused, the engine keeps serving.
+    /// A live engine at the endpoint: refused, and it keeps serving.
+    #[test]
+    fn an_endpoint_a_live_engine_serves_is_never_taken() {
         let d = dir();
         std::fs::create_dir_all(d.join("rt")).unwrap();
-        let fe = FakeEngine::start(&d.join("rt/engine.sock"), FakeConfig::default(), None).unwrap();
+        let fe = FakeEngine::start(&endpoint_in(&d.join("rt")), FakeConfig::default(), None).unwrap();
         let mut s = Session::supervise(spec(&[], None), opts(&d));
         let err = s.wait_ready(T).unwrap_err();
         assert!(matches!(&err, Status::StartFailed { reason } if reason.contains("already running")), "{err:?}");
@@ -243,7 +246,7 @@ mod unix {
     #[test]
     fn a_seek_is_not_an_unsaved_change_but_a_tempo_edit_is() {
         let d = dir();
-        let fe = FakeEngine::start(&d.join("e.sock"), FakeConfig::default(), None).unwrap();
+        let fe = FakeEngine::start(&endpoint_in(&d), FakeConfig::default(), None).unwrap();
         let mut s = Session::attach(&fe.socket, opts(&d));
         s.wait_ready(T).unwrap();
         until(&mut s, "subscribed", |s| s.subscription().is_some());
@@ -264,7 +267,7 @@ mod unix {
     #[test]
     fn keepalive_holds_an_idle_connection_that_the_engine_would_close() {
         let d = dir();
-        let sock = d.join("e.sock");
+        let sock = endpoint_in(&d);
         let _fe = FakeEngine::start(&sock, FakeConfig { idle_close: Some(Duration::from_millis(150)), ..Default::default() }, None).unwrap();
         let quiet = |keepalive| SessionOptions {
             subscribe_events: false,
@@ -328,7 +331,7 @@ mod unix {
         assert!(alive(pid));
         let t0 = Instant::now();
         let out = s.exit(ExitChoice::Discard).unwrap();
-        assert!(matches!(out, ExitOutcome::Stopped { exit: Some(e) } if e.signal == Some(15)), "{out:?}");
+        assert!(matches!(out, ExitOutcome::Stopped { exit: Some(e) } if e.signal == if cfg!(unix) { Some(15) } else { None }), "{out:?}");
         assert!(t0.elapsed() < Duration::from_secs(3), "no wait for a quit that never reached the engine");
     }
 
@@ -351,7 +354,7 @@ mod unix {
     #[test]
     fn attached_engines_are_never_stopped_and_dropped_sessions_keep_unsaved_engines_alive() {
         let d = dir();
-        let sock = d.join("e.sock");
+        let sock = endpoint_in(&d);
         let fe = FakeEngine::start(&sock, FakeConfig::default(), None).unwrap();
         let mut a = Session::attach(&sock, opts(&d));
         a.wait_ready(T).unwrap();
@@ -370,7 +373,7 @@ mod unix {
         let pid = s.pid().unwrap();
         drop(s);
         assert!(alive(pid), "the engine with unsaved changes was left running");
-        kill9(pid);
+        kill(pid);
         // ... and one with nothing unsaved is stopped.
         let mut s = Session::supervise(spec(&[], None), opts(&dir()));
         s.wait_ready(T).unwrap();
@@ -445,7 +448,7 @@ mod unix {
     fn a_disposable_engine_ends_when_its_process_exits_without_dropping_the_session() {
         let d = dir();
         let out = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "unix::disposable_exit_helper", "--ignored", "--nocapture", "--test-threads=1"])
+            .args(["--exact", "on_engine::disposable_exit_helper", "--ignored", "--nocapture", "--test-threads=1"])
             .env("ZL_DISPOSABLE_EXIT_DIR", &d)
             .output()
             .unwrap();
@@ -454,7 +457,7 @@ mod unix {
         let pid: u32 = std::fs::read_to_string(d.join("pid")).expect("the helper wrote its engine's pid").trim().parse().unwrap();
         let gone = gone_within(pid, T);
         if !gone {
-            kill9(pid);
+            kill(pid);
         }
         assert!(gone, "engine {pid} outlived the process that started it: {said}");
         let log = std::fs::read_to_string(d.join("logs/protocol.log")).unwrap();

@@ -3,19 +3,12 @@
 //! facts, its peaks as art, and unusable items saying why; adding every kind of content by drag and
 //! by Enter, with lane refusals and the engine's own refusals visible; audition as engine state.
 
-#[cfg(not(unix))]
-#[test]
-fn browser_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the browser UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use rune::{Key, Mods};
     use serde_json::json;
     use zene_link::fake::library::{LibEntry, default_library};
 
-    use crate::arrange_tests::unix::{Rig, arrangement, collect};
+    use crate::arrange_tests::on_engine::{Rig, arrangement, collect};
     use crate::command::Command;
     use crate::library::LibKind;
     use crate::model::*;

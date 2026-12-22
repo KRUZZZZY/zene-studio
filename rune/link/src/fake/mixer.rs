@@ -32,6 +32,8 @@ pub struct FDevice {
     pub name: String,
     pub enabled: bool,
     pub params: Vec<FParam>,
+    /// W19: the file a Neural Amp holds and when it was opened (the engine loads it on a thread of its own).
+    pub model: Option<(String, std::time::Instant)>,
 }
 
 impl FDevice {
@@ -83,7 +85,7 @@ pub fn instrument(plugin: &str) -> FDevice {
             p("Output level", 0.0, 0.0, 1.0, 0.01, "number", true),
         ]),
     };
-    FDevice { id: "inst".into(), plugin: plugin.into(), name: name.into(), enabled: true, params }
+    FDevice { id: "inst".into(), plugin: plugin.into(), name: name.into(), enabled: true, params, model: None }
 }
 
 fn params_of(plugin: &str) -> Vec<FParam> {
@@ -111,7 +113,29 @@ fn param_json(k: usize, p: &FParam) -> Value {
 
 pub(super) fn device_json(d: &FDevice, i: usize) -> Value {
     let params: Vec<Value> = d.params.iter().enumerate().map(|(k, p)| param_json(k, p)).collect();
-    json!({"id": d.id, "index": i, "plugin": d.plugin, "display_name": d.name, "enabled": d.enabled, "processing": d.enabled, "wet": 1, "latency_frames": 0, "parameters": params})
+    let mut v = json!({"id": d.id, "index": i, "plugin": d.plugin, "display_name": d.name, "enabled": d.enabled, "processing": d.enabled, "wet": 1, "latency_frames": 0, "parameters": params});
+    if d.plugin == "neuralamp" {
+        let (path, state, status) = model_json(d);
+        v["model_path"] = json!(path);
+        v["model_state"] = json!(state);
+        v["model_status"] = json!(status);
+    }
+    v
+}
+
+/// W19: what a Neural Amp says of its model, in the engine's words (0.4.0-alpha, measured): it loads for a
+/// moment, then it is there or it says why not, keeping the path. A file named `48k` stands for one trained
+/// at another rate, `lstm` for another network.
+fn model_json(d: &FDevice) -> (String, &'static str, String) {
+    let Some((path, at)) = &d.model else { return (String::new(), "none", "no model loaded".into()) };
+    if at.elapsed() < std::time::Duration::from_millis(120) {
+        return (path.clone(), "loading", format!("loading {path}"));
+    }
+    match path {
+        p if p.contains("48k") => (path.clone(), "failed", "load refused: model trained at 48000 Hz, engine runs at 44100 Hz; rate adaptation is not implemented".into()),
+        p if p.contains("lstm") => (path.clone(), "failed", "load failed: unsupported architecture 'LSTM' (this build supports WaveNet A1 only)".into()),
+        _ => (path.clone(), "loaded", format!("loaded {path} [WaveNet] arrays=1 weights=6 receptive=0 samples trained@44100 Hz")),
+    }
 }
 
 /// A chain as `dsp.get_state` reports it; an instrument track's instrument rides along (`instrument`).
@@ -250,7 +274,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             }
             let plugin = e["plugin"].as_str().or(e["name"].as_str()).unwrap_or("").to_string();
             let id = p.next_id("fx");
-            let d = FDevice { id: id.clone(), name: e["display_name"].as_str().unwrap_or("").into(), params: params_of(&plugin), plugin: plugin.clone(), enabled: true };
+            let d = FDevice { id: id.clone(), name: e["display_name"].as_str().unwrap_or("").into(), params: params_of(&plugin), plugin: plugin.clone(), enabled: true, model: None };
             let chain = p.chains.entry(t.clone()).or_default();
             let at = a["position"].as_u64().map_or(chain.len(), |x| (x as usize).min(chain.len()));
             chain.insert(at, d);

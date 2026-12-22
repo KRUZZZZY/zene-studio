@@ -61,6 +61,16 @@ pub fn selected_channel(s: &App) -> Option<(TrackId, String, String)> {
 
 /// The reads the shown desk panel needs (none while it is hidden).
 pub fn wants(s: &App) -> Vec<(String, Value)> {
+    // W19: MIDI learn's reads, with the dock's and the inspector's.
+    let mut w = shown_wants(s);
+    if s.engine.desk().is_some() {
+        w.extend(crate::learn::wants(s));
+        w.extend(crate::step_input::wants(s));
+    }
+    w
+}
+
+fn shown_wants(s: &App) -> Vec<(String, Value)> {
     // W6: the Preferences window is modal; while it is open its page's reads are the ones wanted.
     if let Some(w) = crate::prefs_engine_ui::wants(s).filter(|_| s.engine.desk().is_some()) {
         return w;

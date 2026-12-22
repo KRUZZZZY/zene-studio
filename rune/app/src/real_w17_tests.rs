@@ -234,6 +234,7 @@ fn real_engine_the_controller_rack() {
     step(&mut r, &mut log, "undo the move", -1, |r| r.ctrl('z', false));
     assert_eq!(names(&r), ["Controller 1", "Wobble"]);
     // Connect a parameter of the instrument and one of an effect.
+    press(&mut r, "ctl-dev-inst");
     press(&mut r, "ctl-param-inst-0");
     step(&mut r, &mut log, "connect an instrument's parameter", 1, |r| press(r, "ctl-connect-0"));
     press(&mut r, &format!("ctl-dev-{fx}"));

@@ -58,6 +58,11 @@ pub struct ExportDialog {
     pub channels: String,
     /// W11: the exact span a Span range renders, in engine ticks.
     pub span: Option<(i64, i64)>,
+    /// W19: the file's encoder where it is not the settings': kbit/s of an MP3 or Ogg, a FLAC's level; and how often
+    /// the range (a whole song's loop section) plays, typed.
+    pub bit_rate: Option<i64>,
+    pub compression: Option<i64>,
+    pub repeats: TextEdit,
 }
 
 /// The export UI's state in the App: the question, and whether the render card shows.
@@ -90,6 +95,10 @@ pub enum ExportCmd {
     /// W11 (`export_more.rs`): the channels, an exact span, the song without its extra bar.
     Channels(String),
     Span(i64, i64),
+    /// W19 (`export_more.rs`): this file's bit rate and FLAC level (`None`: the settings'), the repeats typed (scripts).
+    BitRate(Option<i64>),
+    Compression(Option<i64>),
+    Repeats(String),
 }
 
 /// The engine's render settings as last read.
@@ -99,6 +108,26 @@ pub struct Settings {
     pub bit_depth: String,
     pub stereo_mode: String,
     pub preset: Option<String>,
+    /// W19: the encoder the applied preset sets, if it does.
+    pub bit_rate: Option<i64>,
+    pub compression: Option<i64>,
+}
+
+/// W19: what the engine's encoders take and what a render uses unless told otherwise (`export.get_settings`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Encoders {
+    pub bit_rates: Vec<i64>,
+    pub bit_rate: i64,
+    pub level: i64,
+    pub level_max: i64,
+}
+
+impl Encoders {
+    /// `None` for an engine that publishes none.
+    pub fn parse(v: &Value) -> Option<Encoders> {
+        let bit_rates: Vec<i64> = v["bit_rate_choices"].as_array()?.iter().filter_map(Value::as_i64).collect();
+        Some(Encoders { bit_rates, bit_rate: v["bit_rate"].as_i64()?, level: v["compression_level"].as_i64()?, level_max: v["compression_level_max"].as_i64()? })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,6 +137,9 @@ pub struct RenderInfo {
     pub formats_from_engine: bool,
     pub settings: Option<Settings>,
     pub presets: Vec<String>,
+    /// W19: the encoders' settings, and whether a render can repeat its range (`render.render`'s `loop_repeats`).
+    pub encoders: Option<Encoders>,
+    pub repeats: bool,
 }
 
 /// A render that has ended: what was asked, how it went, how long the engine took.
@@ -127,6 +159,9 @@ pub struct Renderer {
     schema_req: Option<u64>,
     presets_req: Option<u64>,
     want_presets: bool,
+    /// W19: `export.get_settings`, read with the presets and again after one is applied.
+    want_encoders: bool,
+    encoders_req: Option<u64>,
     want_preset: Option<Option<String>>,
     preset_req: Option<u64>,
     pub job: Option<RenderJob>,
@@ -161,10 +196,11 @@ impl Renderer {
     /// A read of the render settings is wanted or unanswered (the formats, the presets, a preset being
     /// applied): the link is not idle until they are answered, so a settle waits for them.
     pub fn reading(&self) -> bool {
-        self.want_presets || self.want_preset.is_some() || self.schema_req.is_some() || self.presets_req.is_some() || self.preset_req.is_some()
+        self.want_presets || self.want_preset.is_some() || self.schema_req.is_some() || self.presets_req.is_some() || self.preset_req.is_some() || self.want_encoders || self.encoders_req.is_some()
     }
     /// Read the presets (and, once per connection, the formats) again: the question is opening.
     pub fn refresh(&mut self) {
+        self.want_encoders = true;
         self.want_presets = true;
     }
     pub fn start(&mut self, req: RenderRequest) -> Result<(), String> {
@@ -209,6 +245,12 @@ impl Renderer {
                 self.want_presets = false;
             }
         }
+        if self.want_encoders && self.encoders_req.is_none() {
+            if let Ok(id) = conn.send("export.get_settings", json!({})) {
+                self.encoders_req = Some(id);
+                self.want_encoders = false;
+            }
+        }
         if self.preset_req.is_none() {
             if let Some(name) = self.want_preset.take() {
                 let args = match &name {
@@ -244,7 +286,7 @@ impl Renderer {
                 return true;
             }
         }
-        if [self.schema_req, self.presets_req, self.preset_req].contains(&Some(c.id)) {
+        if [self.schema_req, self.presets_req, self.preset_req, self.encoders_req].contains(&Some(c.id)) {
             self.settings_seen += 1;
         }
         if self.schema_req == Some(c.id) {
@@ -254,6 +296,7 @@ impl Renderer {
                     self.schema_bytes = v.to_string().len();
                     let cmd = v["commands"].as_array().into_iter().flatten().find(|x| x["id"] == "render.render");
                     let list: Vec<String> = cmd.and_then(|x| x["args_schema"]["properties"]["format"]["enum"].as_array()).into_iter().flatten().filter_map(|f| f.as_str().map(String::from)).collect();
+                    self.info.repeats = cmd.is_some_and(|x| x["args_schema"]["properties"]["loop_repeats"].is_object());
                     if !list.is_empty() {
                         self.info.formats = list;
                         self.info.formats_from_engine = true;
@@ -270,8 +313,14 @@ impl Renderer {
             }
             return true;
         }
+        if self.encoders_req == Some(c.id) {
+            self.encoders_req = None;
+            self.info.encoders = c.result.as_ref().ok().and_then(Encoders::parse);
+            return true;
+        }
         if self.preset_req == Some(c.id) {
             self.preset_req = None;
+            self.want_encoders = true;
             match &c.result {
                 Ok(v) => {
                     self.info.settings = Some(settings(v));
@@ -309,6 +358,8 @@ fn settings(v: &Value) -> Settings {
         bit_depth: v["bit_depth"].as_str().unwrap_or("16").into(),
         stereo_mode: v["stereo_mode"].as_str().unwrap_or("").into(),
         preset: v["applied_preset"].as_str().filter(|s| !s.is_empty()).map(String::from),
+        bit_rate: v["bit_rate"].as_i64(),
+        compression: v["compression_level"].as_i64(),
     }
 }
 
@@ -322,7 +373,7 @@ pub fn describe(s: &Settings) -> String {
         Some(p) => format!("preset \"{p}\""),
         None => "the engine's defaults".into(),
     };
-    format!("{:.1} kHz, {}-bit, {stereo} ({src})", s.sample_rate as f64 / 1000.0, s.bit_depth)
+    format!("{:.1} kHz, {}-bit, {stereo}{} ({src})", s.sample_rate as f64 / 1000.0, s.bit_depth, crate::export_more::encoder_words(s.bit_rate, s.compression))
 }
 
 /// The one sentence a finished render is announced with (once, in the status line).
@@ -361,7 +412,7 @@ impl ExportDialog {
         let stem: String = song.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
         let stem = if stem.trim_matches('-').is_empty() { "render".to_string() } else { stem };
         let path = dir.join(format!("{stem}.{format}"));
-        ExportDialog { format: format.into(), range: RangeChoice::Song, path: TextEdit::new(path.display().to_string()), from_bar: TextEdit::new("1"), to_bar: TextEdit::new("4"), problem: None, overwrite: None, channels: "stereo".into(), span: None }
+        ExportDialog { format: format.into(), range: RangeChoice::Song, path: TextEdit::new(path.display().to_string()), from_bar: TextEdit::new("1"), to_bar: TextEdit::new("4"), problem: None, overwrite: None, channels: "stereo".into(), span: None, bit_rate: None, compression: None, repeats: TextEdit::new("1") }
     }
 
     /// The range in engine ticks, or why it cannot be rendered.
@@ -403,9 +454,12 @@ pub fn request(d: &ExportDialog, p: &Project) -> Result<RenderRequest, String> {
     let out = destination(&d.path.text, &d.format)?;
     let range = d.ticks(p)?;
     let song_end = p.clips.iter().map(|c| engine_ticks(c.start + c.len)).max().unwrap_or(0);
-    let expected = expected_duration(range, song_end, p.tempo as f64, engine_ticks(BAR));
+    let repeats = crate::export_more::repeats(d)?;
+    let expected = crate::export_more::repeated(d, p, repeats, expected_duration(range, song_end, p.tempo as f64, engine_ticks(BAR)));
     let channels = (d.channels == "surround").then(|| d.channels.clone());
-    Ok(RenderRequest { out, format: d.format.clone(), range, expected, channels })
+    // W19: an encoder's setting goes with a format that has it; the engine refuses it beside another.
+    let (bit_rate, compression) = (d.bit_rate.filter(|_| crate::export_more::has_bit_rate(&d.format)), d.compression.filter(|_| d.format == "flac"));
+    Ok(RenderRequest { out, format: d.format.clone(), range, expected, channels, bit_rate, compression, repeats })
 }
 
 /// Elapsed time as the card says it.
@@ -529,6 +583,9 @@ pub fn parse(id: &str, rest: &str) -> Result<ExportCmd, String> {
         },
         "render.path" => ExportCmd::Path(rest.into()),
         "render.channels" => ExportCmd::Channels(rest.into()),
+        "render.bit_rate" => ExportCmd::BitRate(crate::export_more::setting(rest)?),
+        "render.compression" => ExportCmd::Compression(crate::export_more::setting(rest)?),
+        "render.repeats" => ExportCmd::Repeats(rest.into()),
         "render.preset" => ExportCmd::Preset((!rest.is_empty() && rest != "-").then(|| rest.to_string())),
         "render.start" => ExportCmd::Start,
         "render.replace" => ExportCmd::ConfirmOverwrite,

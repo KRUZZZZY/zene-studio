@@ -170,6 +170,10 @@ pub trait Engine {
     fn idle(&self) -> bool {
         true
     }
+    /// As `idle`, but for what only the UI's next frame can take: before the first frame that waits for ever.
+    fn settled(&self) -> bool {
+        self.idle()
+    }
     /// This engine draws real waveforms (a clip without one shows a placeholder, never demo art).
     fn real_waves(&self) -> bool {
         false
@@ -293,6 +297,14 @@ pub trait Engine {
     fn desk_act(&mut self, _cmd: &str, _args: &serde_json::Value, _label: &str) -> Result<(), String> {
         Err(crate::desk::NO_DESK.into())
     }
+    /// W19: a value of a knob being turned: one request in flight, the newest value waiting (`last`: sent at once).
+    fn knob_stream(&mut self, _cmd: &'static str, _args: serde_json::Value, _label: &str, _last: bool) -> Result<(), String> {
+        Err(crate::desk::NO_DESK.into())
+    }
+    /// W19: the turn is over: a value still waiting goes now.
+    fn knob_end(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     /// W2: the arrangement's engine views (markers, sections, locations, tempo map, folders, clip
     /// facts, automation). `None`: no engine (the demo has none of them).
     fn arrange(&self) -> Option<&crate::arrange_model::ArrangeView> {
@@ -331,6 +343,19 @@ pub trait Engine {
     fn proj_want(&mut self, _reads: &[(String, serde_json::Value)]) {}
     /// Read everything the Project panel shows again (files on disk changed outside the engine).
     fn proj_refresh(&mut self) {}
+    /// W20 (`front.rs`): the interface requests the engine handed to this window since the last frame, and
+    /// the engine's answers to the questions asked for them.
+    fn front_take(&mut self) -> Vec<crate::front::Work> {
+        Vec::new()
+    }
+    fn front_reply(&mut self, _request: &str, _answer: crate::front::Answer) {}
+    /// Ask the engine something whose answer comes back through `front_take`. `Err`: why nothing was sent.
+    fn front_ask(&mut self, _ask: crate::front::Ask) -> Result<(), String> {
+        Err(crate::desk::NO_DESK.into())
+    }
+    fn front_state(&self) -> Option<&crate::front::FrontState> {
+        None
+    }
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

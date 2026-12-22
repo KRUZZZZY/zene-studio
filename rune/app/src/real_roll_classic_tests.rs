@@ -4,7 +4,7 @@
 //! all notes and on a selection, a strum, and drawn pitch bends (one note, two notes with one curve, a
 //! node erased) are each ONE step of the engine's journal, one Undo restores the notes, and the UI's
 //! model equals the engine's after each. It also records the engine's own answers for what Rune does
-//! not offer: removing a note inside a `note.edit` (Glue as one step) and reading an `.xpt` clip.
+//! not offer: removing a note inside a `note.edit` and reading an `.xpt` clip.
 //!
 //! Evidence: `$ZENE_ENGINE_EVIDENCE/real-roll-classic/{evidence.json, classic.mmpz}`.
 
@@ -79,6 +79,18 @@ fn real_engine_classic_note_tools_and_drawn_pitch_bend() {
         assert_eq!(notes(&r, &clip), start, "one Undo puts {c:?} back");
     }
 
+    // ---- Glue: notes cut in two are whole again, one step.
+    r.call("note.slice", json!({"clip": clip, "at": 24}));
+    r.settle();
+    assert_eq!(notes(&r, &clip).len(), 7);
+    r.rt.update(|s, _| s.sel_notes.clear());
+    let d = r.depth();
+    r.run(Command::Roll(RollCmd::Classic(ClassicCmd::Glue)));
+    r.settle();
+    assert_eq!((notes(&r, &clip), r.depth() - d), (start.clone(), 1), "{}", r.rt.state.status);
+    log.push(json!({"tool": "Glue", "notes": notes(&r, &clip), "steps": 1}));
+    assert!(r.reconcile().is_empty());
+
     // ---- A strum: the chord's top note an eighth later.
     let stroke = |r: &mut Rig, a: (i64, u8), b: (i64, u8), m: Mods| {
         let (a, b) = (pt(r, a.0, a.1), pt(r, b.0, b.1));
@@ -133,7 +145,7 @@ fn real_engine_classic_note_tools_and_drawn_pitch_bend() {
         refusal("clip.import_file", json!({"track": keys, "path": xpt, "position": 0})),
     ];
     let commands: Vec<String> = r.call("control.commands_list", json!({}))["commands"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str().map(String::from)).collect();
-    assert!(!commands.iter().any(|c| c == "note.glue" || c.contains("xpt")), "a command that fills a gap: build its tool");
+    assert!(!commands.iter().any(|c| c.contains("xpt")), "a command that fills a gap: build its tool");
     let ev = json!({"engine": version, "commands": commands.len(), "steps": log, "gaps": gaps});
     eprintln!("real-roll-classic: {version}, {} commands; gaps {gaps:?}", commands.len());
     r.finish("classic.mmpz", &ev);

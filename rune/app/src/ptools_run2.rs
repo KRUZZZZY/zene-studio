@@ -27,7 +27,7 @@ impl App {
             },
             PtCmd::Measure(path) => {
                 let p = path.unwrap_or_else(|| field_text(self, "pt.measure"));
-                if !p.starts_with('/') && !std::path::Path::new(&p).is_absolute() {
+                if !std::path::Path::new(&p).is_absolute() {
                     return self.status = "Measure a file: type its full path (or Browse)".into();
                 }
                 self.pt_send("meter.measure_file".into(), json!({"path": p}), "Measure File".into(), true);

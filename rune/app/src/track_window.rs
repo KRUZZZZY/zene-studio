@@ -72,7 +72,7 @@ fn pattern_row(s: &App, id: &str) -> Option<Value> {
 
 pub fn wants(s: &App) -> Vec<(String, Value)> {
     let Some(w) = shown(s) else { return Vec::new() };
-    let mut v = vec![("track.param_list".to_string(), json!({"track": w.id}))];
+    let mut v = vec![("track.param_list".to_string(), json!({"track": w.id})), ("controller.surface_state".to_string(), json!({}))];
     if w.pattern {
         v.push(("pattern.get_state".into(), json!({})));
         v.extend(crate::pattern_devices::wants(s, &w.id));
@@ -108,6 +108,15 @@ fn words(name: &str) -> String {
         p => { let mut c = p.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default().replace('_', " ") }
     }).collect();
     w.join(" ")
+}
+
+/// A knob's name with its page and group, for a list of them all ("Volume LFO: LFO attack").
+pub fn full_name(r: &Row) -> String {
+    match place(&r.param) {
+        ("", _) => r.name.clone(),
+        (page, "") => format!("{}: {}", words(page), r.name),
+        (_, group) => format!("{}: {}", words(group), r.name),
+    }
 }
 
 /// A page's groups, each with its rows.
@@ -162,6 +171,8 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
             tabs = tabs.child(btn(t, "win-plugin".into(), "Plugin...", format!("{}'s instrument as knobs and switches (Synth view)", w.name), Command::Desk(DeskCmd::View("synth"))));
         }
     }
+    tabs = tabs.child(btn(t, "win-controllers".into(), "Controllers...", format!("Let a song controller move a knob of {} (Control view)", w.name), Command::Desk(DeskCmd::View("control"))))
+        .child(crate::learn::toggle(s, t, "win-learn".into()));
     let owner = Owner::Track(w.id.clone(), w.name.clone());
     let mut body = row().w_full().gap(8.0).flex_wrap().items_start();
     for (g, rs) in ps.iter().filter(|p| p.0 == cur).flat_map(|p| p.1.iter()) {
@@ -172,7 +183,7 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
     if ps.is_empty() {
         body = body.child(note(t, "The engine publishes no knob of this track's own."));
     }
-    let mut main = main.child(tabs).child(body);
+    let mut main = main.child(tabs).children(crate::learn::on(s).then(|| crate::learn::bar(t, d))).child(body);
     if w.pattern {
         main = main.child(crate::pattern_devices::devices(s, t, d, &w.id, &w.name, w.instrument));
     }

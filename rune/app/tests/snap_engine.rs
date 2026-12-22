@@ -8,37 +8,28 @@
 //! The engine is `zene-fake-engine`, a real process that `cargo test` builds for the workspace
 //! beside `zene-rune`. No display, no sound, nothing outside the test's own directory.
 
-#[cfg(not(unix))]
-#[test]
-fn snap_engine_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the snapshot engine tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+
+    use zene_link::fake::{alive, kill};
 
     const RUNE: &str = env!("CARGO_BIN_EXE_zene-rune");
     /// A cold GPU start under a loaded machine is slow; a run that takes longer than this is hung.
     const RUN_LIMIT: Duration = Duration::from_secs(180);
 
     fn fake_engine() -> PathBuf {
-        let p = Path::new(RUNE).parent().unwrap().join("zene-fake-engine");
+        let p = Path::new(RUNE).parent().unwrap().join(format!("zene-fake-engine{}", std::env::consts::EXE_SUFFIX));
         assert!(p.is_file(), "{} is missing: run `cargo test` for the workspace (rune/app), which builds it", p.display());
         p
     }
 
     fn dir(name: &str) -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/zr-snap-{}-{name}", std::process::id()));
+        let d = zene_link::fake::tmp().join(format!("zr-snap-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
-    }
-
-    fn alive(pid: u32) -> bool {
-        Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     }
 
     struct Run {
@@ -98,7 +89,7 @@ mod unix {
         let engine = log.split("started engine process ").nth(1).and_then(|r| r.split(':').next()).and_then(|p| p.trim().parse().ok());
         let engine = engine.unwrap_or_else(|| panic!("no engine was started; zene-rune said: {said}; protocol log: {log}"));
         let status = status.unwrap_or_else(|| {
-            stop_leftover(engine);
+            kill(engine);
             panic!("zene-rune --snap did not end within {RUN_LIMIT:?}: {said}")
         });
         Run { code: status.code(), engine, log, said }
@@ -112,16 +103,12 @@ mod unix {
         }
         let gone = !alive(r.engine);
         if !gone {
-            stop_leftover(r.engine);
+            kill(r.engine);
         }
         gone
     }
 
     /// A failed test leaves nothing behind: the pid is the one this test's own run logged.
-    fn stop_leftover(pid: u32) {
-        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-    }
-
     #[test]
     fn a_snapshot_run_that_edits_the_project_stops_its_engine() {
         let d = dir("ok");
@@ -133,6 +120,8 @@ mod unix {
         assert_eq!(r.code, Some(0), "{}", r.said);
         assert!(std::fs::metadata(&png).is_ok_and(|m| m.len() > 1000), "the snapshot was written: {}", r.said);
         assert!(r.log.contains("exit requested: Discard"), "stopped by the session, without saving: {}", r.log);
+        let blocked: Option<u32> = r.said.split("`init` blocked ").nth(1).and_then(|x| x.split(' ').next()).and_then(|x| x.parse().ok());
+        assert!(blocked.is_none_or(|ms| ms < 4500), "the run settles when the engine is quiet, not after its whole limit (5000 ms): {}", r.said);
         let _ = std::fs::remove_dir_all(&d);
     }
 

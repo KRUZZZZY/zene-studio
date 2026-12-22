@@ -138,6 +138,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let root = crate::export_ui::layer(root, s, &t);
     let root = crate::prefs_ui::layer(root, s, &t);
+    let root = crate::previews::layer(root, s, &t);
     let root = crate::crossfade::layer(root, s, &t);
     let root = crate::file_ui::layer(root, s, &t);
     // W14: the root follows the pointer for the tool menu; the roll keyboard's key-marker menu.
@@ -155,7 +156,7 @@ fn focused_transport_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.menu.is_some() || s.palette.is_some() || s.file_dialog.is_some() || s.export.dialog.is_some() || s.exit_prompt.is_some() || s.prefs.open.is_some() || s.arr.xfade.is_some() {
         return false;
     }
-    let Some(a) = s.prefs.rune.keys.action_for(ev) else { return false };
+    let Some(a) = s.prefs.keys().action_for(ev) else { return false };
     if !is_transport_key(&a.command) || (a.command == Command::TogglePlay && !space_plays_on(tx.focused())) {
         return false;
     }
@@ -517,7 +518,7 @@ fn menu_row(s: &App, t: &Theme, a: &'static Action) -> El {
     };
     let mut r = row().key(format!("mi-{}", a.id)).center_y().gap(8.0).h(26.0).px(8.0).radius(4.0).role(role).disabled(!live)
         .child(tick).child(label(action_title(s, a), T_BODY, c).grow(1.0));
-    if let Some(ch) = s.prefs.rune.keys.chord(a) {
+    if let Some(ch) = s.prefs.keys().chord(a) {
         r = r.child(label(ch.label(), T_NUM_SMALL, t.text_faint)).shortcut_hint(ch.label());
     }
     if let Some(on) = checked(s, &a.command) {
@@ -646,11 +647,11 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
         let on = i == picked;
         let live = available(s, &a.command);
         let cmd = a.command.clone();
-        let mut r = row().key(format!("pal-{}", a.id)).role("option").focus_selected(on).disabled(!live).label(format!("{}, {} > {}{}", action_title(s, a), menu_title(a.menu), a.title, s.prefs.rune.keys.chord(a).map_or(String::new(), |c| format!(", {}", c.label())))).center_y().gap(10.0).h(34.0).px(10.0).radius(5.0).cursor(Cursor::Pointer)
+        let mut r = row().key(format!("pal-{}", a.id)).role("option").focus_selected(on).disabled(!live).label(format!("{}, {} > {}{}", action_title(s, a), menu_title(a.menu), a.title, s.prefs.keys().chord(a).map_or(String::new(), |c| format!(", {}", c.label())))).center_y().gap(10.0).h(34.0).px(10.0).radius(5.0).cursor(Cursor::Pointer)
             .child(col().grow(1.0).min_w(0.0)
                 .child(label(action_title(s, a), T_STRONG, if live { t.text } else { t.text_faint }))
                 .child(label(format!("{} > {}", menu_title(a.menu), a.title), T_SMALL, t.text_faint)));
-        if let Some(ch) = s.prefs.rune.keys.chord(a) {
+        if let Some(ch) = s.prefs.keys().chord(a) {
             r = r.child(row().center().h(20.0).px(6.0).radius(4.0).border(1.0, t.line).child(label(ch.label(), T_NUM_SMALL, t.text_dim)));
         }
         r = if on { r.fill(t.control).border(1.0, t.accent) } else { r.hover(t.control_hover) };

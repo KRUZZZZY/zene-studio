@@ -6,21 +6,14 @@
 //! a dropped connection during a pass, interrupted captures offered, placed and dismissed, and the
 //! accessibility tree. The real engine (with its loopback capture fixture) is `real_record_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn record_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the recording UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::time::{Duration, Instant};
 
     use serde_json::json;
     use zene_link::fake::project::FProject;
     use zene_link::fake::record::InputSim;
 
-    use crate::arrange_tests::unix::{Rig, collect};
+    use crate::arrange_tests::on_engine::{Rig, collect};
     use crate::command::Command;
     use crate::model::*;
     use crate::record_model::*;

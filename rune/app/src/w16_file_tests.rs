@@ -1,13 +1,13 @@
 //! W16 over the fake engine: a revision is put back over the project's file and reopened in one
 //! engine call (`revisions.restore {reload: true}`), so the session becomes the revision.
-#![cfg(all(test, unix))]
+#![cfg(test)]
 
 use std::path::PathBuf;
 
 use serde_json::json;
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::Rig;
+use crate::arrange_tests::on_engine::Rig;
 use crate::command::Command;
 use crate::proj::{ProjCmd, ProjView};
 

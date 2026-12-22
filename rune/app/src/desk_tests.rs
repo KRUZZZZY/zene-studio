@@ -5,18 +5,11 @@
 //! values are refused before anything is sent, nothing is read while the panels are hidden, and
 //! every control is named. The real-engine version is `real_desk_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn desk_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the desk UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use serde_json::json;
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::desk::DeskCmd;
 
@@ -278,8 +271,12 @@ mod unix {
         press(&mut r, "mod-remove-modulator-0");
         assert!(r.fe.project().desk.devices.mods.is_empty());
         press(&mut r, "devices-view-control");
+        // W19: the chip is Rune's own learn (`w19_tests.rs`); Qt's switch stays a refusal of an engine without its GUI.
+        assert!(r.fe.apply("midi.learn_toggle", json!({})).unwrap_err().contains("GUI mode"));
         press(&mut r, "midi-learn");
-        assert!(r.rt.state.status.contains("GUI mode"), "{}", r.rt.state.status);
+        assert!(crate::learn::on(&r.rt.state) && r.fe.count("midi.learn_toggle") == 0);
+        press(&mut r, "midi-learn");
+        assert!(!crate::learn::on(&r.rt.state));
         typed(&mut r, "tmpl", "Pads");
         press(&mut r, "tmpl-apply-Pads");
         press(&mut r, "tmpl-delete-Pads");

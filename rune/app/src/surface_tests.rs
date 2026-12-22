@@ -120,6 +120,7 @@ fn every_shortcut_across_the_lanes_is_unique_and_reaches_its_action() {
             ChordKey::Enter => Key::Enter,
             ChordKey::Up => Key::Up,
             ChordKey::Down => Key::Down,
+            ChordKey::F(n) => Key::Function(n),
         };
         let hit = action_for_key(&KeyEvent { key, mods }).map(|a| a.id);
         assert_eq!(hit, Some(*id), "{} reaches {hit:?}, not {id}", c.label());
@@ -127,18 +128,11 @@ fn every_shortcut_across_the_lanes_is_unique_and_reaches_its_action() {
     assert!(bound.len() >= 60, "{} chords", bound.len());
 }
 
-#[cfg(not(unix))]
-#[test]
-fn surface_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the command surface UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::time::{Duration, Instant};
 
     use rune::{Key, Mods};
-    use crate::arrange_tests::unix::{Rig, arrangement};
+    use crate::arrange_tests::on_engine::{Rig, arrangement};
     use crate::command::Command;
     use crate::state::*;
     use crate::surface::*;
@@ -265,10 +259,14 @@ mod unix {
         let run = send(&mut r).unwrap();
         assert!(matches!(&run.state, RunState::Failed { kind, .. } if kind == "not_found"), "{run:?}");
         assert!(text_of(&r, "form-outcome-line").contains("not_found"), "the engine's kind and reason: {}", text_of(&r, "form-outcome-line"));
-        // A command the engine's serve mode cannot run says so, in the engine's words.
-        pick(&mut r, "window.get_state");
+        // A command that needs a window this window does not stand in for says so, in the engine's words;
+        // one it handles (W20) goes through the engine and is answered by this window.
+        pick(&mut r, "window.tidy");
         let run = send(&mut r).unwrap();
         assert!(matches!(&run.state, RunState::Failed { kind, message } if kind == "requires" && message.contains("no main window")), "{run:?}");
+        pick(&mut r, "window.get_state");
+        let run = send(&mut r).unwrap();
+        assert!(matches!(&run.state, RunState::Done(v) if v["editors"].is_array()), "{run:?}");
         pick(&mut r, "app.help");
         assert!(text_of(&r, "form-requires").contains("display"), "the declared need is said before sending");
     }

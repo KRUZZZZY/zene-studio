@@ -5,7 +5,7 @@
 use rune::{Key, Mods};
 use serde_json::json;
 
-use crate::arrange_tests::unix::{Rig, arrangement};
+use crate::arrange_tests::on_engine::{Rig, arrangement};
 use crate::command::Command;
 use crate::tools_ui::{Panel, TCmd};
 

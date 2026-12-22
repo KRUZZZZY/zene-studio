@@ -30,7 +30,7 @@ fn track(s: &App) -> Option<(String, String)> {
 }
 
 pub fn wants(s: &App) -> Vec<(String, Value)> {
-    let mut w: Vec<(String, Value)> = ["midi.device_list", "modulator.get_state", "controller.surface_state", "plugin.list"].iter().map(|c| (c.to_string(), json!({}))).collect();
+    let mut w: Vec<(String, Value)> = ["midi.device_list", "midi.reconnect_status", "modulator.get_state", "controller.surface_state", "plugin.list"].iter().map(|c| (c.to_string(), json!({}))).collect();
     if let Some((t, _)) = track(s) {
         w.push(("rack.layers".into(), json!({"target": t})));
         w.push(("automation.get_state".into(), json!({"track": t})));
@@ -101,6 +101,20 @@ fn midi_col(s: &App, t: &Theme, d: &DeskView, tr: &str) -> El {
     for p in ports["writable"].as_array().into_iter().flatten().filter_map(|p| p.as_str()) {
         out = out.child(btn(t, format!("ins-out-{p}"), p, format!("Send this track's notes to {p}"), act("track.midi_out", json!({"track": tr, "port": p, "enabled": true}), "MIDI Out")));
     }
+    // W19: the keyboards this track hears (`midi.reconnect_set`): what it plays, records and enters step by step.
+    let heard = d.get("midi.reconnect_status", &json!({})).and_then(|v| v["assignments"].as_array()).cloned().unwrap_or_default();
+    let mut from = row().gap(3.0).flex_wrap().key("ins-in").role("group").label("MIDI inputs of the track");
+    let readable: Vec<&str> = ports["readable"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).collect();
+    for p in &readable {
+        let on = heard.iter().any(|a| a["port"] == tr && a["direction"] == "read" && a["name"] == *p);
+        let mut a = json!({"port": tr, "name": p});
+        if on { a["detach"] = json!(true); }
+        from = from.child(chip(t, format!("ins-in-{p}"), p, format!("This track hears {p}"), on, act("midi.reconnect_set", a, if on { "MIDI In Off" } else { "MIDI In" })));
+    }
+    if readable.is_empty() {
+        from = from.child(note(t, "The MIDI client lists no input."));
+    }
+    c = c.child(label("MIDI in", T_STRONG, t.text)).child(from);
     c = c.child(label("MIDI out", T_STRONG, t.text)).child(out)
         .child(btn(t, "ins-out-off".into(), "MIDI out off", "Stop sending this track's notes out".into(), act("track.midi_out", json!({"track": tr, "enabled": false}), "MIDI Out")));
     // Controller mappings from the track's automation parameter ids.

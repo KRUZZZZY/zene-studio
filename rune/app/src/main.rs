@@ -58,6 +58,7 @@ mod proj_ui3;
 // W11 (wave 3): project tools, mastering, metering, hardware I/O and surround.
 mod ptools;
 mod export_more;
+mod folders;
 mod export_ui2;
 mod ptools_lists;
 mod ptools_run;
@@ -149,6 +150,10 @@ mod item_list_lane;
 mod item_list_more;
 mod notes;
 mod w16;
+// W20: this window as the engine's front end, and its keys in the engine.
+mod front;
+mod previews;
+mod keys_engine;
 mod w16_ui;
 mod lib_tree;
 mod look;
@@ -157,11 +162,11 @@ mod ws_layouts;
 mod ws_scripts;
 mod ws_launch;
 mod ws_engine;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod ws_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod lib_tree_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod ws_more_tests;
 #[cfg(all(test, unix))]
 mod real_ws_tests;
@@ -171,9 +176,9 @@ mod real_lib_tree_tests;
 mod real_ws_more_tests;
 #[cfg(test)]
 mod w16_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w16_file_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w16_more_tests;
 #[cfg(all(test, unix))]
 mod real_w16_tests;
@@ -193,6 +198,7 @@ mod zene_arrange;
 mod zene_audition;
 mod zene_desk;
 mod zene_proj;
+mod zene_front;
 mod zene_file;
 mod zene_history;
 mod zene_journal;
@@ -216,16 +222,16 @@ mod studio_theme;
 mod studio_plan;
 mod studio_ui;
 mod studio_ui2;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod studio_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod studio_more_tests;
 #[cfg(all(test, unix))]
 mod real_studio_tests;
 
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
 mod roll_tests;
@@ -287,7 +293,7 @@ mod tools_tests;
 mod real_tools_tests;
 #[cfg(all(test, unix))]
 mod real_journey_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod arrange_w2_tests;
 #[cfg(all(test, unix))]
 mod real_arrange_w2_tests;
@@ -311,6 +317,7 @@ mod real_prefs_tests;
 mod bus_menu;
 mod ctl_rack;
 mod knobs;
+mod learn;
 mod pattern_devices;
 mod track_window;
 mod audio_view;
@@ -319,21 +326,21 @@ mod takes_view;
 mod w7;
 mod w7_ui;
 mod wave_edit;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w7_tests;
 #[cfg(all(test, unix))]
 mod real_w7_tests;
 #[cfg(all(test, unix))]
 mod real_w7b_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod auto_lane_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod ctl_lane_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod launcher_w8_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod arrange_w8_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod mixer_w8_tests;
 #[cfg(all(test, unix))]
 mod real_w8_rig;
@@ -347,23 +354,23 @@ mod real_launcher_w8_tests;
 mod real_arrange_w8_tests;
 #[cfg(all(test, unix))]
 mod real_mixer_w8_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w17_tests;
 #[cfg(all(test, unix))]
 mod real_w17_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod devices_w9_tests;
 #[cfg(all(test, unix))]
 mod real_devices_w9_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod arr13_tests;
 #[cfg(all(test, unix))]
 mod real_arr13_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w15_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w15_mix_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w15_a11y_tests;
 #[cfg(all(test, unix))]
 mod real_w15_tests;
@@ -375,16 +382,24 @@ mod real_w15_sf2_tests;
 mod roll_tools_tests;
 #[cfg(all(test, unix))]
 mod real_roll_tools_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w14_tools_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod w18_tools_tests;
+#[cfg(test)]
+mod w20_tests;
+#[cfg(all(test, unix))]
+mod real_w20_tests;
 #[cfg(all(test, unix))]
 mod real_w18_tools_tests;
 #[cfg(all(test, unix))]
 mod real_w14_tools_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod a11y_canvas_tests;
+#[cfg(test)]
+mod w19_tests;
+#[cfg(all(test, unix))]
+mod real_w19_tests;
 
 use std::time::Duration;
 
@@ -445,11 +460,11 @@ fn engine_app(args: &[String]) -> Option<App> {
     use engine::Engine;
     let mut engine = zene::ZeneEngine::start(engine_session(args)?);
     // Recovery copies (Q050-512): `--recovery-dir`, else ZENE_RUNE_RECOVERY_DIR, else inside the
-    // sandbox for --engine-sandbox, else the user's state folder ($XDG_STATE_HOME/zene-rune/recovery).
+    // sandbox for --engine-sandbox, else `recovery` in the user's state folder ([`folders`]).
     let recovery = arg(args, "--recovery-dir").map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(std::path::PathBuf::from))
         .or_else(|| args.iter().any(|a| a == "--engine-sandbox").then(|| arg(args, "--engine-log-dir").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("zene-rune-sandbox-{}", std::process::id())).join("recovery")))
-        .or_else(|| std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))).map(|d| d.join("zene-rune/recovery")));
+        .or_else(|| folders::state().map(|d| d.join("recovery")));
     engine.files.recovery.configure(recovery);
     let model = engine.take_reload().unwrap_or_else(zene::empty_project);
     let sentence = engine.session.status().sentence();
@@ -519,7 +534,7 @@ fn init() -> App {
 }
 
 /// Rune's own settings (W6): `--rune-settings PATH`, else inside the sandbox for `--engine-sandbox`
-/// (a throwaway run never touches the user's file), else `$XDG_CONFIG_HOME/zene-rune/settings.json`.
+/// (a throwaway run never touches the user's file), else `settings.json` in the settings folder ([`folders`]).
 fn rune_settings(app: &mut App, args: &[String]) {
     let sandbox = args.iter().any(|a| a == "--engine-sandbox").then(|| arg(args, "--engine-log-dir").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("zene-rune-sandbox-{}", std::process::id())).join("rune-settings.json"));
     let file = arg(args, "--rune-settings").map(std::path::PathBuf::from).or(sandbox).or_else(prefs::default_file);
@@ -573,7 +588,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
             let wants = visible_audio(app);
             app.engine.want_waves(&wants);
         }
-        quiet = if app.engine.idle() { quiet + 1 } else { 0 };
+        quiet = if app.engine.settled() { quiet + 1 } else { 0 };
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
@@ -634,6 +649,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // W10: keep-on-top asked of the window, ended tasks said, the smooth-scroll follow.
     changed |= crate::w10::poll(s, tx);
     changed |= crate::w16::poll(s);
+    changed |= crate::step_input::poll(s);
+    // W20: the interface commands the engine handed to this window, answered in this frame.
+    changed |= crate::front::poll(s, tx);
+    changed |= crate::previews::poll(s, now, tx);
+    changed |= crate::keys_engine::follow(s);
     // The Project panel's shown view says which reads it needs (W5); a requested system file dialog
     // is handed to Rune with this frame's Tx.
     let wants = crate::proj_ui::wants(s);
@@ -864,7 +884,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down => return false,
             // W5: the question's own actions (Browse, version up/down) keep the key map's chords.
             _ => {
-                if let Some(a) = s.prefs.rune.keys.action_for(ev).filter(|a| matches!(a.id, "file.dialog_browse" | "file.version_up" | "file.version_down")) {
+                if let Some(a) = s.prefs.keys().action_for(ev).filter(|a| matches!(a.id, "file.dialog_browse" | "file.version_up" | "file.version_down")) {
                     s.run(a.command.clone());
                 }
             }
@@ -950,7 +970,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     // Rune's key map (W6): the defaults with the person's changes.
-    if let Some(a) = s.prefs.rune.keys.action_for(ev) {
+    if let Some(a) = s.prefs.keys().action_for(ev) {
         s.menu = None;
         s.run(a.command.clone());
         return true;

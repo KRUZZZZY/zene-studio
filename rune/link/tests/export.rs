@@ -4,14 +4,7 @@
 //! success without the file (missing, empty, another format) never reported as success. Linux and
 //! macOS; on Windows the file compiles to one test that says why it did not run.
 
-#[cfg(not(unix))]
-#[test]
-fn export_job_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the render-job tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
@@ -32,10 +25,10 @@ mod unix {
     }
 
     fn rig() -> Rig {
-        let dir = PathBuf::from(format!("/tmp/zx-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let dir = zene_link::fake::tmp().join(format!("zx-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let fe = FakeEngine::start(&dir.join("e.sock"), FakeConfig::default(), None).unwrap();
+        let fe = FakeEngine::start(&zene_link::runtime::endpoint_in(&dir), FakeConfig::default(), None).unwrap();
         // A clip with notes on bars 1-2 of the first track: the song ends at bar 2, renders 3 bars.
         let t = fe.project().tracks[0].id.clone();
         let c = fe.apply("clip.add", json!({"track": t, "position": 0, "length": 384})).unwrap();
@@ -47,7 +40,7 @@ mod unix {
     impl Rig {
         fn req(&self, name: &str, format: &str, range: Option<(i64, i64)>) -> RenderRequest {
             let end = self.fe.project().clips.iter().map(|c| c.start + c.length).max().unwrap_or(0);
-            RenderRequest { out: self.dir.join(name), format: format.into(), range, expected: expected_duration(range, end, 120.0, 192), channels: None }
+            RenderRequest { out: self.dir.join(name), format: format.into(), range, expected: expected_duration(range, end, 120.0, 192), ..Default::default() }
         }
         /// Drive the job as the UI's frames do until it ends; returns the outcome and the commands
         /// connection's round trips measured meanwhile (ms).

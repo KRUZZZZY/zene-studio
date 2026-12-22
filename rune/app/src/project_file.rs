@@ -168,8 +168,8 @@ pub fn typed_path(text: &str) -> Result<PathBuf, String> {
     if t.is_empty() {
         return Err("Type a file path first".into());
     }
-    let p = match t.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME").map(PathBuf::from).ok_or("~ cannot be expanded: HOME is not set")?.join(rest),
+    let p = match t.strip_prefix("~/").or_else(|| t.strip_prefix(r"~\").filter(|_| cfg!(windows))) {
+        Some(rest) => crate::folders::home().ok_or("~ cannot be expanded: the environment names no home folder")?.join(rest),
         None => PathBuf::from(t),
     };
     Ok(if p.is_absolute() { p } else { std::env::current_dir().map_err(|e| e.to_string())?.join(p) })
@@ -196,7 +196,7 @@ pub fn v2_path(p: PathBuf) -> PathBuf {
 /// The folder a dialog starts in: the project's own, else the current directory.
 fn start_dir(info: Option<&FileInfo>) -> String {
     let d = info.and_then(|i| i.recovered_from.clone().or_else(|| i.file.clone())).and_then(|f| f.parent().map(Path::to_path_buf)).or_else(|| std::env::current_dir().ok());
-    d.map(|d| format!("{}/", d.display())).unwrap_or_default()
+    d.map(|d| format!("{}{}", d.display(), std::path::MAIN_SEPARATOR)).unwrap_or_default()
 }
 
 impl App {

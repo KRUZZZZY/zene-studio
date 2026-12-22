@@ -8,7 +8,22 @@ use crate::proj::*;
 use crate::proj_run::{Plan, int_in, need, path_of};
 use crate::state::*;
 
+/// W19: `a` with the chosen encoder settings ("as set" and nothing chosen: without).
+fn with_encoder(mut a: Value, bit_rate: Option<&str>, level: Option<&str>) -> Value {
+    for (k, v) in [("bit_rate", bit_rate), ("compression_level", level)] {
+        if let Some(n) = v.and_then(|v| v.parse::<i64>().ok()) {
+            a[k] = json!(n);
+        }
+    }
+    a
+}
+
 impl App {
+    /// The chosen encoder setting of `fmt`, beside a format that has it.
+    fn encoded(&self, a: Value, fmt: &str) -> Value {
+        with_encoder(a, self.proj.choice("re.bit_rate").filter(|_| crate::export_more::has_bit_rate(fmt)), self.proj.choice("re.level").filter(|_| fmt == "flac"))
+    }
+
     pub(crate) fn proj_plan_render(&mut self, act: &str, arg: &str) -> Result<Plan, String> {
         let t = |k: &str| self.proj.text(k).to_string();
         let cat = self.engine.surface().and_then(|v| v.catalog());
@@ -18,7 +33,7 @@ impl App {
                 let (lo, hi) = range(cat, "export.preset_add", "sample_rate");
                 let rate = int_in(&t("rp.rate"), "the sample rate", lo.or(Some(44100.0)), hi.or(Some(192000.0)))?;
                 let pick = |slot: &str| self.proj.choice(slot).map(String::from).ok_or(format!("Choose the {} first", slot.trim_start_matches("rp.")));
-                Plan::Run("export.preset_add", json!({"name": need(&t("rp.name"), "a name for the preset")?, "sample_rate": rate, "bit_depth": pick("rp.bit_depth")?, "stereo_mode": pick("rp.stereo_mode")?}), "Add Render Preset".into())
+                Plan::Run("export.preset_add", with_encoder(json!({"name": need(&t("rp.name"), "a name for the preset")?, "sample_rate": rate, "bit_depth": pick("rp.bit_depth")?, "stereo_mode": pick("rp.stereo_mode")?}), self.proj.choice("rp.bit_rate"), self.proj.choice("rp.level")), "Add Render Preset".into())
             }
             "rp.remove" => {
                 Plan::Run("export.preset_remove", json!({"name": arg}), "Remove Render Preset".into())
@@ -36,13 +51,18 @@ impl App {
                 self.proj.choose("re.format", arg);
                 Plan::Nothing
             }
+            // W19: the encoder of the next stems and queued files; the settings' own is no choice.
+            "re.bit_rate" | "re.level" => {
+                self.proj.choose(act, arg);
+                Plan::Nothing
+            }
             "re.stems" => {
                 let mut a = json!({"out": path_of(&t("re.stems_dir"), "the folder for the stems")?, "format": fmt});
                 if !t("re.tail").trim().is_empty() {
                     let (lo, hi) = range(cat, "render.stems", "tail_bars");
                     a["tail_bars"] = json!(int_in(&t("re.tail"), "the tail in bars", lo.or(Some(0.0)), hi)?);
                 }
-                Plan::Run("render.stems", a, "Export Stems".into())
+                Plan::Run("render.stems", self.encoded(a, &fmt), "Export Stems".into())
             }
             "re.sections" => {
                 Plan::Run("render.sections", json!({"out": path_of(&t("re.sections_dir"), "the folder for the sections")?, "format": fmt}), "Export Sections".into())
@@ -52,7 +72,7 @@ impl App {
                 if let Some(q) = self.fresh_or_ask(&p) {
                     return Ok(Plan::Ask(q));
                 }
-                Plan::Run("render.queue_add", json!({"out": p, "format": fmt}), "Queue Render".into())
+                Plan::Run("render.queue_add", self.encoded(json!({"out": p, "format": fmt}), &fmt), "Queue Render".into())
             }
             "re.queue_cancel" => {
                 Plan::Run("render.queue_cancel", json!({"job": arg.parse::<i64>().map_err(|_| "no such job")?}), "Cancel Queued Render".into())

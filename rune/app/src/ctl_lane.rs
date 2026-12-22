@@ -96,6 +96,8 @@ pub struct CtlUi {
     pub step: bool,
     pub cursor: i64,
     pub octave: i32,
+    /// W19: what the engine knows of the mode, for the notes of a MIDI keyboard.
+    pub midi: crate::step_input::StepLink,
     /// A stroke on the lane (as the Qt lane: a drag draws a value at every grid step it crosses,
     /// Alt erases): (erasing, UI tick from the origin -> value, the last tick reached).
     pub paint: Option<(bool, std::collections::BTreeMap<i64, f64>, i64)>,

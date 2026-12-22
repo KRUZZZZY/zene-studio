@@ -95,6 +95,7 @@ pub fn handle(st: &mut State, cmd: &str, a: &Value) -> Option<(Reply, bool)> {
 
 fn stems(st: &State, a: &Value) -> Reply {
     let (dir, fmt) = (out_dir(a)?, format_of(a)?);
+    super::render::encoder(a, &fmt)?;
     let mut names = Vec::new();
     for (i, t) in st.project.tracks.iter().filter(|t| !t.muted).enumerate() {
         let n = format!("{:02}_{}.{fmt}", i + 1, safe(&t.name));
@@ -124,8 +125,9 @@ fn queue_add(st: &mut State, a: &Value) -> Reply {
         return Err(err("invalid_args", "'out' must be an absolute path"));
     }
     let fmt = format_of(a)?;
+    super::render::encoder(a, &fmt)?;
     st.w5.next_job += 1;
-    let j = json!({"job": st.w5.next_job, "kind": "render", "operation": "", "out": out, "format": fmt, "state": "running", "phase": "running", "progress": -1, "error": "", "report": {}});
+    let j = json!({"job": st.w5.next_job, "kind": "render", "operation": "", "out": out, "format": fmt, "bit_rate": a["bit_rate"], "compression_level": a["compression_level"], "loop_repeats": a["loop_repeats"].as_i64().unwrap_or(1), "state": "running", "phase": "running", "progress": -1, "error": "", "report": {}});
     st.w5.queue.push(j.clone());
     Ok(j)
 }

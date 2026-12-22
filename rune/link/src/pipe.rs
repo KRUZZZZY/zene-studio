@@ -22,7 +22,7 @@ type Handle = *mut c_void;
 
 /// `OVERLAPPED` (minwinbase.h).
 #[repr(C)]
-struct Overlapped {
+pub(crate) struct Overlapped {
     internal: usize,
     internal_high: usize,
     offset: u32,
@@ -41,10 +41,10 @@ unsafe extern "system" {
     fn WaitForMultipleObjects(count: u32, handles: *const Handle, all: i32, ms: u32) -> u32;
 }
 
-const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+pub(crate) const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
 /// The engine may learn who connects, and may not act as them.
 const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
-const INFINITE: u32 = u32::MAX;
+pub(crate) const INFINITE: u32 = u32::MAX;
 const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 258;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
@@ -71,24 +71,35 @@ struct Shared {
     /// The pipe; `None` once shut down. An operation holds it for reading, so it is never closed under one.
     pipe: RwLock<Option<File>>,
     closed: OwnedHandle,
-    /// Milliseconds a write may take; `INFINITE` for no limit.
+    /// Milliseconds a read and a write may take; `INFINITE` for no limit.
+    read_ms: AtomicU32,
     write_ms: AtomicU32,
 }
 
-struct PipeStream {
+pub(crate) struct PipeStream {
     shared: Arc<Shared>,
     /// This handle's own operations are one at a time (`&mut self`), so one event does.
     done: OwnedHandle,
 }
 
 impl PipeStream {
-    fn new(pipe: File) -> io::Result<PipeStream> {
-        let shared = Shared { pipe: RwLock::new(Some(pipe)), closed: event()?, write_ms: AtomicU32::new(INFINITE) };
+    pub(crate) fn new(pipe: File) -> io::Result<PipeStream> {
+        let shared = Shared { pipe: RwLock::new(Some(pipe)), closed: event()?, read_ms: AtomicU32::new(INFINITE), write_ms: AtomicU32::new(INFINITE) };
         Ok(PipeStream { shared: Arc::new(shared), done: event()? })
     }
 
+    /// A second handle on the same pipe.
+    pub(crate) fn try_clone(&self) -> io::Result<PipeStream> {
+        Ok(PipeStream { shared: self.shared.clone(), done: event()? })
+    }
+
+    /// How long a read waits (the fake engine's idle close; the link's own reads wait for ever).
+    pub(crate) fn set_read_timeout(&self, t: Option<Duration>) {
+        self.shared.read_ms.store(millis(t), Ordering::Relaxed);
+    }
+
     /// Start one operation with `start` and wait for it, for `closed`, or for `ms`. The bytes moved.
-    fn run(&self, ms: u32, start: impl FnOnce(Handle, *mut Overlapped) -> i32) -> io::Result<u32> {
+    pub(crate) fn run(&self, ms: u32, start: impl FnOnce(Handle, *mut Overlapped) -> i32) -> io::Result<u32> {
         let guard = self.shared.pipe.read().unwrap_or_else(|e| e.into_inner());
         let Some(pipe) = guard.as_ref().map(|f| f.as_raw_handle() as Handle) else {
             return Err(ErrorKind::BrokenPipe.into());
@@ -121,6 +132,10 @@ impl PipeStream {
     }
 }
 
+fn millis(t: Option<Duration>) -> u32 {
+    t.map_or(INFINITE, |t| u32::try_from(t.as_millis()).unwrap_or(INFINITE - 1).min(INFINITE - 1))
+}
+
 /// Whether `e` says the other end is gone or this one was shut down: a read then answers "end of stream".
 fn ended(e: &io::Error) -> bool {
     e.kind() == ErrorKind::BrokenPipe || matches!(e.raw_os_error(), Some(ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED))
@@ -136,8 +151,9 @@ impl Read for PipeStream {
             return Ok(0);
         }
         let (at, len) = (buf.as_mut_ptr(), count(buf.len()));
+        let ms = self.shared.read_ms.load(Ordering::Relaxed);
         // SAFETY: `buf` is borrowed until `run` returns, which is after the operation has ended.
-        match self.run(INFINITE, |pipe, o| unsafe { ReadFile(pipe, at.cast(), len, std::ptr::null_mut(), o) }) {
+        match self.run(ms, |pipe, o| unsafe { ReadFile(pipe, at.cast(), len, std::ptr::null_mut(), o) }) {
             Ok(n) => Ok(n as usize),
             Err(e) if ended(&e) => Ok(0),
             Err(e) => Err(e),
@@ -163,7 +179,7 @@ impl Write for PipeStream {
 
 impl Stream for PipeStream {
     fn try_clone_box(&self) -> Result<Box<dyn Stream>, LinkError> {
-        Ok(Box::new(PipeStream { shared: self.shared.clone(), done: event()? }))
+        Ok(Box::new(self.try_clone()?))
     }
     fn shutdown(&self) {
         // SAFETY: the event is open as long as `shared` is.
@@ -172,8 +188,7 @@ impl Stream for PipeStream {
         self.shared.pipe.write().unwrap_or_else(|e| e.into_inner()).take();
     }
     fn set_write_timeout(&self, t: Option<Duration>) {
-        let ms = t.map_or(INFINITE, |t| u32::try_from(t.as_millis()).unwrap_or(INFINITE - 1).min(INFINITE - 1));
-        self.shared.write_ms.store(ms, Ordering::Relaxed);
+        self.shared.write_ms.store(millis(t), Ordering::Relaxed);
     }
 }
 

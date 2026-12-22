@@ -16,18 +16,11 @@ fn the_tools_menu_entries_point_at_the_right_project_menu_items() {
     assert_eq!(crate::ptools_ui2::reading(&serde_json::Value::Null, "LUFS"), "no measurement", "a null reading is never a number");
 }
 
-#[cfg(not(unix))]
-#[test]
-fn ptools_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the Tools panel tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use serde_json::{Value, json};
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::ptools::{PtCmd, PtView};
     use crate::state::*;

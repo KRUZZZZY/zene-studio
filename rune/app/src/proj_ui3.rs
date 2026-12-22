@@ -13,6 +13,7 @@ use rune::{El, row};
 use serde_json::{Value, json};
 
 use crate::desk_ui::{btn, column, note};
+use crate::export_more::encoder_words;
 use crate::proj::*;
 use crate::proj_ui::{act, chips, field, outcome, path_field, read};
 use crate::state::*;
@@ -23,8 +24,23 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect()
 }
 
+/// The choice that leaves an encoder setting to the preset or the engine.
+const AS_SET: &str = "as set";
+
+fn as_set<'a>(all: impl Iterator<Item = &'a i64>) -> Vec<String> {
+    std::iter::once(AS_SET.to_string()).chain(all.map(i64::to_string)).collect()
+}
+
 pub fn render_view(s: &App, t: &Theme) -> El {
     let cat = s.engine.surface().and_then(|v| v.catalog());
+    // W19: what the encoders take, as the engine publishes it (an older one publishes nothing: no such rows).
+    let encoders = read(s, "export.get_settings", &json!({})).ok().and_then(crate::export::Encoders::parse);
+    let format = s.proj.choice("re.format").unwrap_or("wav").to_string();
+    let encoder = encoders.as_ref().and_then(|e| match format.as_str() {
+        "flac" => Some(chips(s, t, "re.level", &format!("FLAC level (set: {})", e.level), &as_set((0..=e.level_max).collect::<Vec<_>>().iter()), Some(s.proj.choice("re.level").unwrap_or(AS_SET)), Some("re.level"))),
+        f if crate::export_more::has_bit_rate(f) => Some(chips(s, t, "re.bit_rate", &format!("Bit rate in kbit/s (set: {})", e.bit_rate), &as_set(e.bit_rates.iter()), Some(s.proj.choice("re.bit_rate").unwrap_or(AS_SET)), Some("re.bit_rate"))),
+        _ => None,
+    });
     let mut pre = column(t, "re-presets", "Render presets", Some(330.0));
     match read(s, "export.preset_list", &json!({})) {
         Ok(v) => {
@@ -34,12 +50,12 @@ pub fn render_view(s: &App, t: &Theme) -> El {
             }
             for p in &list {
                 let n = p["name"].as_str().unwrap_or("").to_string();
-                let words = format!("{n}: {} Hz, {}-bit, {}", p["sample_rate"], p["bit_depth"].as_str().unwrap_or("?"), p["stereo_mode"].as_str().unwrap_or("?"));
+                let words = format!("{n}: {} Hz, {}-bit, {}", p["sample_rate"], p["bit_depth"].as_str().unwrap_or("?"), p["stereo_mode"].as_str().unwrap_or("?")) + &encoder_words(p["bit_rate"].as_i64(), p["compression_level"].as_i64());
                 pre = pre.child(row().key(format!("preset-{n}")).role("group").label(words.clone()).gap(4.0).center_y().w_full().child(label(words, T_SMALL, t.text).grow(1.0).truncate())
                     .child(btn(t, format!("preset-remove-{n}"), "Remove", format!("Remove the preset {n} (Undo puts it back)"), act("rp.remove", &n))));
             }
             let st = &v["settings"];
-            pre = pre.child(note(t, format!("The next render: {} Hz, {}-bit, {}{}", st["sample_rate"], st["bit_depth"].as_str().unwrap_or("?"), st["stereo_mode"].as_str().unwrap_or("?"), v["applied_preset"].as_str().map_or(String::new(), |p| format!(" (preset {p})")))));
+            pre = pre.child(note(t, format!("The next render: {} Hz, {}-bit, {}{}{}", st["sample_rate"], st["bit_depth"].as_str().unwrap_or("?"), st["stereo_mode"].as_str().unwrap_or("?"), encoder_words(st["bit_rate"].as_i64(), st["compression_level"].as_i64()), v["applied_preset"].as_str().map_or(String::new(), |p| format!(" (preset {p})")))));
         }
         Err(e) => pre = pre.child(note(t, e)),
     }
@@ -47,6 +63,8 @@ pub fn render_view(s: &App, t: &Theme) -> El {
     pre = pre.child(section(t, "New preset")).child(row().gap(4.0).child(field(s, t, "rp.name", "Preset name", "name", 120.0)).child(field(s, t, "rp.rate", &format!("Sample rate ({} to {} Hz)", lo.unwrap_or(44100.0), hi.unwrap_or(192000.0)), "Hz", 90.0)))
         .child(chips(s, t, "rp.bit_depth", "Bit depth", &choices(cat, "export.preset_add", "bit_depth"), None, None))
         .child(chips(s, t, "rp.stereo_mode", "Stereo mode", &choices(cat, "export.preset_add", "stereo_mode"), None, None))
+        .children(encoders.as_ref().map(|e| chips(s, t, "rp.bit_rate", "Bit rate of MP3 and Ogg", &as_set(e.bit_rates.iter()), Some(s.proj.choice("rp.bit_rate").unwrap_or(AS_SET)), None)))
+        .children(encoders.as_ref().map(|e| chips(s, t, "rp.level", "FLAC compression level", &as_set((0..=e.level_max).collect::<Vec<_>>().iter()), Some(s.proj.choice("rp.level").unwrap_or(AS_SET)), None)))
         .child(btn(t, "rp-add".into(), "Save preset", "Save the named render preset (one undo step)".into(), act("rp.add", ""))).child(outcome(s, t, "rp"));
     let mut opt = column(t, "re-options", "Export options", Some(300.0));
     match read(s, "export.get_settings", &json!({})) {
@@ -60,9 +78,11 @@ pub fn render_view(s: &App, t: &Theme) -> El {
     }
     let mut jobs = column(t, "re-jobs", "Stems, sections, queue", None)
         .child(chips(s, t, "re.format", "Format", &choices(cat, "render.stems", "format"), Some(s.proj.choice("re.format").unwrap_or("wav")), Some("re.format")))
+        .children(encoder)
         .child(section(t, "Stems (one file per unmuted track)")).child(row().gap(4.0).child(path_field(s, t, "re.stems_dir", "Folder for the stems", 170.0)).child(field(s, t, "re.tail", "Tail in bars", "tail 1", 60.0)))
         .child(btn(t, "re-stems".into(), "Export stems", "Render every unmuted track to its own file".into(), act("re.stems", "")))
         .child(section(t, "Sections (one file per named section)")).child(path_field(s, t, "re.sections_dir", "Folder for the sections", 170.0))
+        .children((encoders.is_some() && format != "wav").then(|| note(t, "The sections take their bit rate or level from the settings: the engine's command has no argument for them.")))
         .child(btn(t, "re-sections".into(), "Export sections", "Render each named section to its own file".into(), act("re.sections", "")))
         .child(section(t, "Render queue (in the background)")).child(path_field(s, t, "re.queue_out", "File to render to", 170.0))
         .child(btn(t, "re-queue".into(), "Queue a render", "Queue a render of the session as it is now".into(), act("re.queue", "")));
@@ -72,7 +92,7 @@ pub fn render_view(s: &App, t: &Theme) -> El {
                 let id = j["job"].as_i64().unwrap_or(0).to_string();
                 let st = j["state"].as_str().unwrap_or("?");
                 let p = j["progress"].as_f64().unwrap_or(-1.0);
-                let words = format!("Job {id}: {} to {} - {st}{}{}", j["kind"].as_str().unwrap_or(""), j["out"].as_str().unwrap_or(""), if p >= 0.0 { format!(", {:.0}%", p * 100.0) } else { String::new() }, j["error"].as_str().filter(|e| !e.is_empty()).map_or(String::new(), |e| format!(" ({e})")));
+                let words = format!("Job {id}: {} to {}{} - {st}{}{}", j["kind"].as_str().unwrap_or(""), j["out"].as_str().unwrap_or(""), encoder_words(j["bit_rate"].as_i64(), j["compression_level"].as_i64()), if p >= 0.0 { format!(", {:.0}%", p * 100.0) } else { String::new() }, j["error"].as_str().filter(|e| !e.is_empty()).map_or(String::new(), |e| format!(" ({e})")));
                 let mut r = row().key(format!("job-{id}")).role("listitem").label(words.clone()).gap(4.0).center_y().w_full().child(label(words, T_SMALL, t.text).grow(1.0).truncate());
                 if matches!(st, "queued" | "running") {
                     r = r.child(btn(t, format!("job-cancel-{id}"), "Cancel", format!("Cancel job {id}"), act("re.queue_cancel", &id)));

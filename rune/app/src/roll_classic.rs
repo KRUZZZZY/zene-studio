@@ -1,10 +1,10 @@
 //! W18: what the classic Qt piano roll (`src/gui/editors/PianoRoll.cpp`) has beside the note editor's
-//! tools: the length tools (Fill, Cut Overlaps, Min and Max Length as Last), Reverse Notes, the Strum
+//! tools: the length tools (Fill, Cut Overlaps, Min and Max Length as Last), Reverse Notes, Glue, the Strum
 //! tool, the drawn Pitch Bend tool and vertical zoom. As in Qt a length tool or Reverse acts on the
 //! selected notes, or on every note of the clip when none is selected.
 //!
 //! Each edit is ONE engine command and undo step: `note.edit` for lengths and positions,
-//! `note.pitch_curve_set` for a bend. The rules are the Qt functions', with one difference that is
+//! `note.pitch_curve_set` for a bend, `note.glue` for Glue. The rules are the Qt functions', with one difference that is
 //! this roll's own rule: a note never ends past its clip, so Fill and Min Length stop at the clip's
 //! end (Qt lets the note overhang).
 //!
@@ -18,9 +18,7 @@
 //! tool is in force. By keyboard the same curve is the Note Pitch Curve lane's (`ctl_lane.rs`),
 //! which Shift-click opens.
 //!
-//! Not here, because the engine has no command for it (measured on `0.4.0-alpha.8854`): Glue (a
-//! lengthened note and removed ones are `note.edit` and `note.remove_many`, two undo steps) and clip
-//! import and export as `.xpt`.
+//! Not here, because the engine has no command for it: clip import and export as `.xpt`.
 
 use rune::shape::LineCap;
 use rune::{El, Phase, Shape, canvas};
@@ -42,6 +40,8 @@ pub enum ClassicCmd {
     MinLength,
     MaxLength,
     Reverse,
+    /// Notes that touch or overlap on one key become one (`note.glue`).
+    Glue,
     /// Taller (1) or shorter (-1) key rows, or the default height (0).
     Rows(i8),
 }
@@ -105,7 +105,7 @@ pub fn shaped(cmd: ClassicCmd, picked: &[Note], all: &[Note], last_len: i64, cle
             ClassicCmd::MaxLength => n.len = n.len.min(last_len),
             // Mirrored in time inside the span the notes cover.
             ClassicCmd::Reverse => n.start = last - (n.start - first) - n.len,
-            ClassicCmd::Rows(_) => {}
+            ClassicCmd::Glue | ClassicCmd::Rows(_) => {}
         }
         n
     }).collect()
@@ -166,6 +166,9 @@ impl App {
         let all = self.pr_notes().to_vec();
         let picked = Some(self.selected_notes()).filter(|n| !n.is_empty()).unwrap_or_else(|| all.clone());
         // The end of the bar a tick of the clip falls in, by the clip's own bars as in Qt.
+        if c == ClassicCmd::Glue {
+            return self.glue(clip, picked);
+        }
         let bar = crate::metre::Metre::of(self.engine.arrange()).at(cstart).bar_len().max(1);
         let new = shaped(c, &picked, &all, self.last_note_len, clen, |t| (t + bar - 1).div_euclid(bar) * bar);
         let changed = new.iter().filter(|n| !picked.contains(n)).count();
@@ -182,6 +185,18 @@ impl App {
             }
         });
         self.status = format!("{what}: {changed} note{} {did} (one undo step)", if changed == 1 { "" } else { "s" });
+    }
+
+    fn glue(&mut self, clip: ClipId, mut notes: Vec<Note>) {
+        self.pr_active = true;
+        notes.sort_by_key(|n| (n.pitch, n.start));
+        if !notes.windows(2).any(|w| w[0].pitch == w[1].pitch && w[1].start <= w[0].start + w[0].len) {
+            self.status = "Glue: no two notes on one key touch or overlap; nothing was changed".into();
+            return;
+        }
+        let mut e = ToolEdit::new("note.glue", json!({})).on_clip(clip);
+        e.notes = Some(notes.iter().map(|n| n.id).collect());
+        self.run(Command::Tools(TCmd::Ask(ToolAsk::Edit(e), Some("Glue notes"))));
     }
 
     // ---- the Strum tool ------------------------------------------------------------------

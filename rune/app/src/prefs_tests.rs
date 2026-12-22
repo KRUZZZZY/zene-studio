@@ -230,13 +230,12 @@ fn every_page_is_named_and_the_engine_pages_say_why_they_are_empty_in_the_demo()
     let _ = Runtime::new(App::new(), ui::view, (1100.0, 640.0), Env { system_dark: false, scale: 1.0 });
 }
 
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use serde_json::json;
     use zene_link::fake::project::FProject;
 
     use super::*;
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
 
     fn rig(page: Page) -> Rig {
         let mut r = Rig::new(FProject::with_tracks(&["Bass".to_string()], 120));

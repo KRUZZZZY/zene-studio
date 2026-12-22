@@ -126,7 +126,7 @@ pub fn query(lib: &[LibEntry], a: &Value) -> Result<Value, (&'static str, String
     let tags: Vec<&str> = a["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
     // W10: `path` narrows to one folder, and must be absolute (the engine's sentence).
     let dir = a["path"].as_str().unwrap_or("");
-    if !dir.is_empty() && !dir.starts_with('/') {
+    if !dir.is_empty() && !super::net::absolute(&dir) {
         return Err(("invalid_args", format!("'path' must be absolute: '{dir}' would resolve against the process's working directory, which is not the browser's")));
     }
     let hits: Vec<&LibEntry> = lib

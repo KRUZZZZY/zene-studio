@@ -6,8 +6,8 @@
 //!   `scale` is not given; the zoom is held to 0.5..3; a call that changes nothing is no undo step.
 //! - `window.layout_list`, `window.layout_remove` (one step, `not_found` for an unknown name),
 //!   `window.layout_project_clear` (one step, `not_found` when the project remembers none).
-//! - `window.layout_save`, `layout_apply`, `layout_project_save`, `layout_project_apply`,
-//!   `shortcuts.preset_apply` and `shortcuts.bind_plugin` need the Qt window: refused `requires`.
+//! - `window.layout_apply` and `layout_project_apply` need a window or an attached front end: refused
+//!   `requires`. (Saving, listing and `shortcuts.*` are in `w20.rs`.)
 //! - `shortcuts.preset_list`: the four shipped maps.
 //! - `controller.script_start`, `script_state`, `script_stop` (`p13.out`): running scripts are device
 //!   state, no undo step and kept across undo. The file must be absolute and readable; this fake
@@ -81,7 +81,6 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
     let s = &p.w16.shell;
     match cmd {
         "window.appearance" if a.as_object().is_none_or(|o| o.is_empty()) => Some(Ok(look(s))),
-        "window.layout_list" => Some(Ok(json!({"layouts": s.layouts, "max_layouts": 32, "project_layout": s.project_layout, "project_layout_shown": false}))),
         "shortcuts.preset_list" => Some(Ok(presets())),
         "controller.script_state" => Some(match a["name"].as_str() {
             Some(n) => s.scripts.iter().find(|x| x.0 == n).map(|x| json!({"count": 1, "scripts": [script(x)]})).ok_or_else(|| not_running(n)),
@@ -160,8 +159,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             Ok(json!({"cleared": true}))
         }
         "window.layout_project_clear" => Err(("not_found", "this project remembers no layout".into())),
-        "window.layout_save" | "window.layout_apply" | "window.layout_project_save" | "window.layout_project_apply" | "shortcuts.preset_apply" => Err(needs_window(cmd)),
-        "shortcuts.bind_plugin" => Err(bind_plugin(a)),
+        "window.layout_apply" | "window.layout_project_apply" => Err(needs_window(cmd)),
         "controller.script_start" => script_start(s, a),
         "controller.script_stop" => match s.scripts.iter().position(|x| x.0 == name) {
             Some(i) => {
@@ -172,18 +170,6 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         },
         _ => return None,
     })
-}
-
-/// `shortcuts.bind_plugin` checks the device's form and the keys, then fails on the `shortcuts.set` it runs.
-fn bind_plugin(a: &Value) -> (&'static str, String) {
-    let dev = a["device"].as_str().unwrap_or("");
-    if dev.strip_prefix("dev-").is_none_or(|n| n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit())) {
-        return ("invalid_args", format!("'{dev}' is not a device id of the form dev-<n>"));
-    }
-    if a["keys"].as_str().unwrap_or("").is_empty() {
-        return ("invalid_args", "name the keys (Unbind on its row removes a binding)".into());
-    }
-    needs_window("shortcuts.set")
 }
 
 #[cfg(test)]
@@ -211,26 +197,22 @@ mod tests {
         // The layout library.
         p.w16.shell.layouts = vec!["Edit wide".into(), "Mix".into()];
         p.w16.shell.project_layout = true;
-        assert_eq!(get(&p, "window.layout_list"), json!({"layouts": ["Edit wide", "Mix"], "max_layouts": 32, "project_layout": true, "project_layout_shown": false}));
         assert_eq!(set(&mut p, "window.layout_remove", json!({"name": "Mix"})).unwrap(), json!({"count": 1, "name": "Mix"}));
         assert_eq!(set(&mut p, "window.layout_remove", json!({"name": "Mix"})).unwrap_err(), ("not_found", "no saved layout 'Mix'".to_string()));
         assert_eq!(set(&mut p, "window.layout_project_clear", json!({})).unwrap(), json!({"cleared": true}));
         assert_eq!(set(&mut p, "window.layout_project_clear", json!({})).unwrap_err().1, "this project remembers no layout");
-        for c in ["window.layout_save", "window.layout_apply", "window.layout_project_save", "window.layout_project_apply", "shortcuts.preset_apply"] {
+        for c in ["window.layout_apply", "window.layout_project_apply"] {
             assert_eq!(set(&mut p, c, json!({"name": "A"})).unwrap_err(), ("requires", format!("command '{c}' requires an interface: this instance has no main window")));
         }
         assert_eq!(get(&p, "shortcuts.preset_list")["presets"][1]["preset"], "ableton-live");
-        let bind = |p: &mut FProject, d: &str, k: &str| set(p, "shortcuts.bind_plugin", json!({"scope": "arranger", "device": d, "keys": k})).unwrap_err().1;
-        assert_eq!(bind(&mut p, "dev-1", "Ctrl+Alt+1"), "command 'shortcuts.set' requires an interface: this instance has no main window");
-        assert_eq!(bind(&mut p, "tripleoscillator", "Ctrl+Alt+1"), "'tripleoscillator' is not a device id of the form dev-<n>");
-        assert_eq!(bind(&mut p, "dev-1", ""), "name the keys (Unbind on its row removes a binding)");
         // Controller scripts.
+        let gone = crate::fake::tmp().join("nonexistent/x.lua").display().to_string();
         let lua = std::env::temp_dir().join(format!("zl-w16-{}-pad.lua", std::process::id()));
         std::fs::write(&lua, "function on_midi(event) end\n").unwrap();
         let path = lua.display().to_string();
         assert_eq!(get(&p, "controller.script_state"), json!({"count": 0, "scripts": []}));
         assert_eq!(set(&mut p, "controller.script_start", json!({"name": "a", "path": "relative.lua"})).unwrap_err(), ("invalid_args", "'path' must be an absolute file path".to_string()));
-        assert_eq!(set(&mut p, "controller.script_start", json!({"name": "a", "path": "/nonexistent/x.lua"})).unwrap_err(), ("refused", "cannot read the script '/nonexistent/x.lua'".to_string()));
+        assert_eq!(set(&mut p, "controller.script_start", json!({"name": "a", "path": gone})).unwrap_err(), ("refused", format!("cannot read the script '{gone}'")));
         assert_eq!(set(&mut p, "controller.script_start", json!({"name": "", "path": path})).unwrap_err().1, "a controller script needs a name");
         let r = set(&mut p, "controller.script_start", json!({"name": "pad", "path": path})).unwrap();
         assert_eq!((r["running"].clone(), r["input"].clone(), r["path"].clone()), (json!(true), json!(""), json!(path)));

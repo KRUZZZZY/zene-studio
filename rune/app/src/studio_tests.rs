@@ -9,7 +9,7 @@
 use serde_json::json;
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::Rig;
+use crate::arrange_tests::on_engine::Rig;
 use crate::command::Command;
 use crate::studio::{StudioCmd, View};
 
@@ -312,13 +312,14 @@ fn plugin_folders_are_added_and_removed_in_preferences() {
     set(&mut r, "pa.clap", "relative/dir");
     r.run(Command::Studio(StudioCmd::Do("paths.add".into(), "clap".into())));
     assert!(r.rt.state.status.contains("not a full path"), "{}", r.rt.state.status);
-    set(&mut r, "pa.clap", "/opt/clap");
+    let folder = if cfg!(windows) { r"C:\clap" } else { "/opt/clap" };
+    set(&mut r, "pa.clap", folder);
     press(&mut r, "folder-add-clap");
     answered(&mut r, "paths").unwrap();
     r.frames(10);
     r.settle();
-    assert_eq!(r.fe.project().w12.paths.get("clap").cloned(), Some(vec!["/opt/clap".to_string()]));
-    press(&mut r, "folder-remove-clap-/opt/clap");
+    assert_eq!(r.fe.project().w12.paths.get("clap").cloned(), Some(vec![folder.to_string()]));
+    press(&mut r, &format!("folder-remove-clap-{folder}"));
     answered(&mut r, "paths").unwrap();
     assert_eq!(r.fe.project().w12.paths.get("clap").cloned(), Some(Vec::new()));
     names_ok(&r, "folders");

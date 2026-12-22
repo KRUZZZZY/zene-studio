@@ -3,8 +3,8 @@
 //! with a visible focus, menus and dialogs are modal with no trap and give focus back), command
 //! discoverability (every action has a menu row showing its shortcut and a palette entry),
 //! scaling at the minimum window size and contrast of text and focus indicators from the theme
-//! tokens. The demo-mode tests run on every platform; the journey on the in-process fake engine
-//! (`unix` below) needs the unix-socket link (Windows is Q050-524).
+//! tokens. The demo-mode tests need nothing; the journey
+//! (`on_engine` below) runs against the in-process fake engine.
 //!
 //! These are deterministic checks of what the toolkit exposes. They are NOT a screen-reader
 //! session: no Orca, NVDA or VoiceOver was used (see rune/ADOPTION-PACKET.md).
@@ -424,19 +424,12 @@ fn text_focus_ring_and_state_colours_meet_contrast_in_both_themes() {
 
 // ---- the journey on the (fake) engine -------------------------------------------------------
 
-#[cfg(not(unix))]
-#[test]
-fn a11y_engine_journey_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the engine journey's accessibility checks need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use rune::{Key, Mods};
     use zene_link::fake::project::FProject;
 
     use super::{focused, tree_nodes, violations};
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::state::*;
 
@@ -562,7 +555,7 @@ mod unix {
     /// has a role, a name and its state; the dialogs are modal (the tree holds only them).
     #[test]
     fn the_journey_on_the_engine_exposes_roles_names_and_states() {
-        let mut r = rig(crate::arrange_tests::unix::arrangement());
+        let mut r = rig(crate::arrange_tests::on_engine::arrangement());
         let mut all = violations(&r.rt, "start");
         let keys = r.track("Keys").id;
         let clip = r.rt.state.project.clips.iter().find(|c| c.is_midi()).unwrap().id;

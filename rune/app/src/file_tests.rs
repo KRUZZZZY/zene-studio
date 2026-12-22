@@ -1,14 +1,7 @@
 //! Project files, the dirty rule, the engine's history and recovery copies (Q050-512), headless,
 //! against the in-process fake engine (which answers as the engine does: `link/src/fake/files.rs`).
 
-#[cfg(not(unix))]
-#[test]
-fn file_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the project-file UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
@@ -30,7 +23,7 @@ mod unix {
     static N: AtomicU32 = AtomicU32::new(0);
 
     fn dir() -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/zf-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let d = zene_link::fake::tmp().join(format!("zf-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -56,8 +49,8 @@ mod unix {
             Rig::at(dir(), p, None)
         }
         fn at(d: PathBuf, p: FProject, recovery: Option<PathBuf>) -> Rig {
-            let _ = std::fs::remove_file(d.join("e.sock"));
-            let fe = FakeEngine::start_with(&d.join("e.sock"), FakeConfig::default(), p).unwrap();
+            let _ = std::fs::remove_file(zene_link::runtime::endpoint_in(&d));
+            let fe = FakeEngine::start_with(&zene_link::runtime::endpoint_in(&d), FakeConfig::default(), p).unwrap();
             let opts = SessionOptions { log_dir: Some(d.join("logs")), state_poll: Duration::from_millis(40), reconnect_backoff: Duration::from_millis(20), ..Default::default() };
             let mut e = ZeneEngine::start(Session::attach(&fe.socket, opts));
             e.files.recovery.configure(recovery);
@@ -198,6 +191,8 @@ mod unix {
         r.until("the recent project is open", |r| r.info().file.as_deref() == Some(saved.as_path()));
     }
 
+    /// Unix: folders that refuse a file are made with permission bits.
+    #[cfg(unix)]
     #[test]
     fn errors_say_the_engines_reason_and_change_nothing() {
         let mut r = Rig::new(song());

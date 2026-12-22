@@ -3,21 +3,14 @@
 //! levels), a placeholder (never demo art) until they come, a `building` answer asked again, and
 //! the requests bounded.
 
-#[cfg(not(unix))]
-#[test]
-fn waveform_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the waveform UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::time::Duration;
 
     use serde_json::json;
     use zene_link::transport::default_transport;
     use zene_link::{ConnOptions, Connection};
 
-    use crate::arrange_tests::unix::{Rig, arrangement, collect};
+    use crate::arrange_tests::on_engine::{Rig, arrangement, collect};
     use crate::command::Command;
     use crate::model::*;
 

@@ -85,14 +85,19 @@ fn dialog(s: &App, t: &Theme, page: Page) -> El {
 /// Rune's key map: every action with its key, Change (press the new key), No Key, Default; a
 /// clash asks Replace or Cancel; Reset All; export and import a key map file.
 fn shortcuts(s: &App, t: &Theme) -> El {
-    let k = &s.prefs.rune.keys;
+    let k = s.prefs.keys();
     let mut top = group(t, "prefs-keys-tools", "Rune's key map")
-        .child(note(t, "These are Rune's own keys (the engine's shortcut commands are its Qt window's). A change works at once and is kept in Rune's settings file. A key already in use asks before it is taken."))
+        .child(note(t, if crate::keys_engine::on(s) { "The engine keeps these keys: each change is one undo step, and an agent or another program can make one too. A key already in use asks before it is taken." } else { "The keys are kept in Rune's settings file and work at once. A key already in use asks before it is taken." }))
         .child(line(t, "Find", field(t, "prefs-keys-filter", "Find an action or a key", &s.prefs.shortcuts, None, |s| &mut s.prefs.shortcuts, None)))
         .child(line(t, "Key map file", row().gap(6.0).grow(1.0).child(field(t, "prefs-keys-path", "Key map file path", &s.prefs.path, None, |s| &mut s.prefs.path, None))
             .child(btn(t, "prefs-keys-export".into(), "Export", "Export the key map to the file".into(), cmd(PrefsCmd::KeysExport)))
             .child(btn(t, "prefs-keys-import".into(), "Import", "Import a key map from the file (checked whole first)".into(), cmd(PrefsCmd::KeysImport)))
             .child(btn(t, "prefs-keys-reset-all".into(), "Reset All", "Put every key back to its default".into(), cmd(PrefsCmd::ResetKeys)))));
+    if crate::keys_engine::on(s) && !s.prefs.rune.keys.overrides.is_empty() {
+        top = top.child(row().key("prefs-keys-own").role("note").gap(6.0).center_y().w_full()
+            .child(label(format!("{} key(s) changed earlier are still in Rune's settings file only.", s.prefs.rune.keys.overrides.len()), T_BODY, t.text).grow(1.0).wrap())
+            .child(btn(t, "prefs-keys-move".into(), "Move Into the Engine", "Put the keys of Rune's settings file into the engine's key map (one undo step)".into(), cmd(PrefsCmd::KeysMove))));
+    }
     if let Some(cl) = s.prefs.clash {
         let other = crate::command::action(cl.other).map_or(cl.other, |a| a.title);
         top = top.child(row().key("prefs-clash").role("alert").gap(6.0).center_y().w_full()
@@ -108,7 +113,8 @@ fn shortcuts(s: &App, t: &Theme) -> El {
         if !q.is_empty() && !hay.contains(&q) {
             continue;
         }
-        let shown = if s.prefs.capture == Some(a.id) { "press a key...".to_string() } else { chord.clone().unwrap_or_else(|| "no key".into()) };
+        let unused = s.prefs.unused_keys.iter().find(|u| u.0 == a.id).map(|u| format!("{}: not a key this window can bind", u.1));
+        let shown = if s.prefs.capture == Some(a.id) { "press a key...".to_string() } else { chord.clone().or(unused).unwrap_or_else(|| "no key".into()) };
         let changed = if k.is_changed(a.id) { " (changed)" } else { "" };
         list = list.child(row().key(format!("prefs-key-{}", a.id)).role("listitem").label(format!("{}, {}: {shown}{changed}", a.title, menu_title(a.menu))).center_y().gap(6.0).w_full().h(TARGET + 2.0)
             .child(label(format!("{} > {}", menu_title(a.menu), a.title), T_LABEL, t.text).grow(1.0).min_w(0.0).truncate())
@@ -160,7 +166,7 @@ fn layouts(s: &App, t: &Theme) -> El {
         .child(group(t, "prefs-layout-save", "Save the window's layout")
             .child(line(t, "Name", row().gap(6.0).grow(1.0).child(field(t, "prefs-layout-name", "Layout name", &s.prefs.name, None, |s| &mut s.prefs.name, Some(PrefsCmd::LayoutSave)))
                 .child(btn(t, "prefs-layout-save-btn".into(), "Save", "Save the panels shown now under the name".into(), cmd(PrefsCmd::LayoutSave)))))
-            .child(note(t, "A layout is which panels show (browser, inspector, the dock and its tab) and the track height. Rune keeps layouts in its settings file: the engine's window.layout_* commands are its Qt window's.")))
+            .child(note(t, "A layout is which panels show (browser, inspector, the dock and its tab) and the track height. These are kept in Rune's settings file, on this computer; Window > Window Layouts keeps them in the engine.")))
         .child(group(t, "prefs-layouts", "Saved layouts").child(saved))
         .child(group(t, "prefs-layout-project", "This project's layout").child(note(t, project))
             .child(row().gap(6.0)
@@ -182,7 +188,7 @@ fn access(s: &App, t: &Theme) -> El {
     let r = &s.prefs.rune;
     let mut levels = row().gap(6.0).role("radiogroup").label("Announcements");
     for (a, id, name) in ANNOUNCE {
-        levels = levels.child(chip(t, format!("chip-prefs-announce-{id}"), name, format!("Announcements: {name}"), r.announce == *a, cmd(PrefsCmd::Announce(*a))));
+        levels = levels.child(chip(t, format!("chip-prefs-announce-{id}"), name, format!("Announcements: {name}"), s.prefs.announce() == *a, cmd(PrefsCmd::Announce(*a))));
     }
     let mut log = col().key("prefs-announce-log").role("log").label("Announcement log").w_full().gap(2.0);
     if s.prefs.log.is_empty() {

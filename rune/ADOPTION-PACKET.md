@@ -178,7 +178,7 @@ Reading it honestly: a command is equivalent when the Rune UI sends it in a test
 clients' events. Of the 22 equivalent advertised rows, 14 are claims of absence in the Qt app that Rune
 matches ("absent-in-both") and 6 are engine-level (the same engine serves both); only `hidpi` and
 `autosave-recovery` are Rune features, and the HiDPI evidence is headless. Every platform row is blocked:
-no Rune package exists, and Windows has no engine link.
+no Rune package exists, and the Windows link (a named pipe) has met only the fake engine.
 
 ## 7. Terra cases: all NOT RUN
 
@@ -205,7 +205,7 @@ The per-unit cases `rune-q050-506` to `rune-q050-515` are also NOT RUN (report, 
 
 ## 8. Open blockers and engine gaps
 
-**Blockers for adoption** (section 1 conditions): Windows engine link (Q050-524); macOS serve mode and
+**Blockers for adoption** (section 1 conditions): a run against a Windows engine (Q050-524); macOS serve mode and
 engine link never run; no real-device audio or input session; no Terra or assistive-technology session;
 no packaging; the hosted `build` workflow red at Configure/Build on all 7 jobs since the base (report
 §517), so serve mode has never compiled on Qt 5, MSVC or macOS in CI; the deferred rows in section 6.
@@ -234,8 +234,8 @@ no packaging; the hosted `build` workflow red at Configure/Build on all 7 jobs s
 
 ## 9. Unverified claims (platforms and tools)
 
-- **Windows:** Rune builds and its platform-independent tests pass under MSVC in hosted CI; with an
-  engine it shows the demo only (no named-pipe link). Nothing runs against an engine there.
+- **Windows:** Rune builds under MSVC in hosted CI and its tests run there against the fake engine over a named
+  pipe. Nothing has run against a real engine there.
 - **macOS:** hosted build and headless tests (arm64) only; the engine link, serve mode, plug-in editors
   (on-top only by design) and the `Cmd+` labels were never run against an engine or seen by a person.
   The `Cmd+` change is covered by a test that runs only on the hosted macOS runner, not yet pushed.

@@ -6,7 +6,7 @@
 use serde_json::json;
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::{Rig, arrangement};
+use crate::arrange_tests::on_engine::{Rig, arrangement};
 use crate::command::Command;
 use crate::prefs::{Page, TEXT_SIZES, ThemeChoice};
 use crate::prefs_cmd::PrefsCmd;
@@ -326,7 +326,7 @@ fn the_drawn_editors_pass_the_accessibility_check() {
         // The drawn items themselves are nodes a screen reader lists and the keyboard focuses.
         let tree = r.rt.accessibility_json();
         let mut all = Vec::new();
-        crate::arrange_tests::unix::collect(&tree, &mut all);
+        crate::arrange_tests::on_engine::collect(&tree, &mut all);
         let node = |key: &str| all.iter().find(|n| n["key"] == key && n["actions"].as_array().is_some_and(|a| a.iter().any(|x| x == "focus"))).and_then(|n| n["name"].as_str()).map(String::from);
         assert_eq!(node(&format!("clip-{riff}")).as_deref(), Some("MIDI clip riff, on Keys, bar 1 beat 1, 1 bar, selected"), "{tab:?}: a timeline clip");
         let own: &[(&str, &str)] = match tab {

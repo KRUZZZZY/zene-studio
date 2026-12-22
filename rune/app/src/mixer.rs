@@ -193,8 +193,14 @@ fn strip(s: &App, t: &Theme, o: &crate::mixer_opts::MixerOpts, tr: &Track, info:
         let n = info.and_then(|i| i.channel.as_deref()).and_then(|c| s.engine.mixer_view().and_then(|m| m.channels.iter().position(|x| x.0 == c)));
         e = e.child(label(n.map_or("-".to_string(), |n| format!("#{n}")), T_SMALL, t.text_faint).key(format!("strip-number-{id}")));
     }
+    // W19: in MIDI learn the pan and the fader have their buttons (`learn.rs`).
+    let learn = |key: &str, param: &str| {
+        let place = crate::learn::Place::own(info?.channel.as_deref()?, param);
+        crate::learn::buttons(s, t, &format!("{key}-{id}"), &format!("{} {param}", tr.name), &place).map(|b| b.flex_wrap().justify_center().max_w(sw - 4.0))
+    };
     if o.pan {
-        e = e.child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")));
+        e = e.child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")))
+            .children(learn("pan", "pan"));
     }
     let kind_line = if by_solo { "BY SOLO".to_string() } else if o.inserts { format!("{kind}{fx}") } else { kind.to_string() };
     // W17: a bus's kind line opens its menu (Freeze / Unfreeze), as a right-click on the strip does.
@@ -206,7 +212,8 @@ fn strip(s: &App, t: &Theme, o: &crate::mixer_opts::MixerOpts, tr: &Track, info:
     }
     e = e.child(if bus.is_some() { crate::bus_menu::opener(t, id, &tr.name, frozen, kind_line) } else { kind_line })
         .child(row().gap(6.0).child(meter).child(hint(fader, s, "Volume fader. Drag (Shift for fine moves); double-click for 0 dB; arrows when focused (1 dB a step); type a value in the inspector")))
-        .child(label(fader_text(tr.volume_db).replace(" (silent)", ""), T_NUM_SMALL, t.text).key(format!("db-{id}")));
+        .child(label(fader_text(tr.volume_db).replace(" (silent)", ""), T_NUM_SMALL, t.text).key(format!("db-{id}")))
+        .children(learn("fader", "volume"));
     if o.meter_info {
         // The Qt strip's meter line: the held pre-fader peak (the engine's reading).
         let pk = peak.map_or("pk -".to_string(), |(db, _)| if db <= -119.0 { "pk -inf".into() } else { format!("pk {db:.1}") });
@@ -271,7 +278,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         let pk = peak.map(|(db, c)| ((db * 10.0).round() as i32, c));
         let ver = (crate::timeline::track_hash(tr), s.sel == Selection::Track(tr.id), s.project.audible(tr), out, s.theme, s.meter(tr.id).is_some(), info.map(info_hash), pk, mv.map(|m| m.soloists.len()),
             // W9: the tooltip's delay compensation (`pdc.report`) is part of what the strip shows.
-            crate::devices_w9::strip_tip(s, info, &tr.name), format!("{o:?}{:?}", crate::bus_menu::bus(s, tr.id)));
+            crate::devices_w9::strip_tip(s, info, &tr.name), format!("{o:?}{:?}{}", crate::bus_menu::bus(s, tr.id), crate::learn::version(s)));
         rune::memo(format!("strip-{}", tr.id), ver, || strip(s, t, &o, tr, info, peak))
     };
     // Lane strips, a separator (`None`), then buses and the master.
@@ -309,7 +316,13 @@ pub fn view(s: &App, t: &Theme) -> El {
             .child(icon(&icons::PLUS, 14.0).color(t.text_dim)).child(label("Add", T_SMALL, t.text_dim));
         strips = strips.child(hint(on_cmd(add, Command::AddChannel), s, "Add an empty mixer channel (a bus). Route tracks into it from the inspector. One undo step"));
     }
-    strips
+    // W19: MIDI learn for the faders and pans; its line is there only in the mode.
+    let Some(d) = s.engine.desk().filter(|_| mv.is_some()) else { return strips };
+    let strips = strips.child(col().mx(4.0).my(8.0).child(crate::learn::toggle(s, t, "mixer-learn".into())));
+    if !crate::learn::on(s) {
+        return strips;
+    }
+    col().grow(1.0).min_h(0.0).w_full().child(row().w_full().px(8.0).child(crate::learn::bar(t, d))).child(strips)
 }
 
 fn info_hash(i: &StripInfo) -> u64 {

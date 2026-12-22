@@ -168,7 +168,10 @@ pub fn render(p: &FProject, args: &Value) -> Reply {
     let frames = ((end - start) as f64 * secs_per_tick * rate as f64).round() as usize;
     let mut pcm = Vec::with_capacity(frames * 4);
     // Which ticks sound, computed once per tick rather than per frame.
-    let sounding: Vec<bool> = (start..end).map(|t| !p.sounding_channels(t as f64 + 0.5).is_empty()).collect();
+    // W19: a range played again and again (`loop_repeats`; a whole song's loop section is not this fake's).
+    let again = if args["start_ticks"].is_i64() { args["loop_repeats"].as_i64().unwrap_or(1).max(1) } else { 1 };
+    let frames = frames * again as usize;
+    let sounding: Vec<bool> = std::iter::repeat_n(start..end, again as usize).flatten().map(|t| !p.sounding_channels(t as f64 + 0.5).is_empty()).collect();
     for i in 0..frames {
         let t = i as f64 / rate as f64;
         let tick = ((t / secs_per_tick) as usize).min(sounding.len().saturating_sub(1));

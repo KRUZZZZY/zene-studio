@@ -107,7 +107,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 }
 
 fn file_ok(path: &str) -> bool {
-    path.starts_with('/') && !path.starts_with("/nope")
+    super::net::absolute(path) && !path.starts_with("/nope")
 }
 
 fn record(p: &mut FProject, cmd: &str, a: &Value) -> Reply {
@@ -180,6 +180,19 @@ fn open_file(p: &mut FProject, a: &Value) -> Reply {
         return Err(bad("'path' must be an absolute path to an existing file".into()));
     }
     let ext = path.rsplit_once('.').map_or("", |x| x.1).to_lowercase();
+    // W19: an effect by its id; one of a parallel chain is found on its channel too, without `chain`.
+    let id = s(a, "plugin");
+    if !id.is_empty() && id != "inst" {
+        let own = p.chains.get(&t).map_or(0, |c| c.len());
+        let Some(d) = p.chains.get_mut(&t).and_then(|c| c.iter_mut().find(|d| d.id == id)) else {
+            return Err(("not_found", format!("no device {id} on {t} (its own chain carries {own})")));
+        };
+        if d.plugin != "neuralamp" || ext != "nam" {
+            return Err(("refused", format!("the device {id} does not open .{ext} files")));
+        }
+        d.model = Some((path.clone(), std::time::Instant::now()));
+        return Ok(json!({"device_plugin": "neuralamp", "path": path, "plugin": id, "target": t}));
+    }
     let Some(i) = p.instruments.get(&t).filter(|i| i.plugin == "audiofileprocessor" && ["wav", "ogg", "flac", "aif", "aiff", "mp3"].contains(&ext.as_str())) else {
         return Err(("refused", format!("the instrument on {t} does not open .{ext} files")));
     };

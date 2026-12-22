@@ -14,7 +14,6 @@ use crate::w16::W16Cmd;
 use crate::ws::WsCmd;
 
 const T: std::time::Duration = std::time::Duration::from_secs(60);
-const NEEDS: &str = "requires an interface: this instance has no main window";
 
 fn call(r: &Rig, cmd: &str, args: Value) -> Value {
     r.second.call(cmd, args.clone(), T).unwrap_or_else(|e| panic!("{cmd} {args}: {e}"))
@@ -102,16 +101,21 @@ fn real_engine_workspace_look_layouts_and_key_maps_w16() {
     r.until("the list is the engine's", |r| said(r, "lay-count") == "Your layouts, in every project - 1 of 32 saved");
     r.undo();
     r.until("undo brings Mix back", |r| names(r) == json!(["Edit wide", "Mix"]) && said(r, "lay-count").contains("2 of 32"));
-    // Save, Apply and the project's Remember need the engine's own window: sent, refused, the refusal shown.
-    r.rt.update(|s, _| s.w16.ws.layout_name = rune::TextEdit::new("Wide"));
-    ws(&mut r, WsCmd::LayoutSave(None));
-    r.until("the save's refusal is shown", |r| said(r, "lay-result") == format!("Layout: save 'Wide': the engine refused it: command 'window.layout_save' {NEEDS}"));
+    // "Mix" is the Qt window's: neither applied nor written over by this one (W20). A layout of its own is
+    // saved beside it, one step.
     ws(&mut r, WsCmd::LayoutApply("Mix".into()));
-    r.until("the apply's refusal is shown", |r| said(r, "lay-result").ends_with(&format!("command 'window.layout_apply' {NEEDS}")));
-    ws(&mut r, WsCmd::ProjectLayout("save"));
-    r.until("the remember's refusal is shown", |r| said(r, "lay-result").ends_with(&format!("command 'window.layout_project_save' {NEEDS}")));
+    r.until("the refusal to apply is shown", |r| said(r, "lay-result").contains("the engine's own (Qt) window"));
+    ws(&mut r, WsCmd::LayoutSave(Some("Mix".into())));
+    assert!(said(&r, "lay-result").contains("the engine's own (Qt) window"), "{}", said(&r, "lay-result"));
     m["layout_refusal"] = json!(said(&r, "lay-result"));
-    assert_eq!(names(&r), json!(["Edit wide", "Mix"]), "nothing was faked");
+    assert_eq!(names(&r), json!(["Edit wide", "Mix"]), "nothing was written");
+    r.rt.update(|s, _| s.w16.ws.layout_name = rune::TextEdit::new("Wide"));
+    let d = depth(&r);
+    ws(&mut r, WsCmd::LayoutSave(None));
+    r.until("saved as this window's kind", |r| call(r, "window.layout_list", json!({}))["kinds"]["Wide"] == "rune");
+    assert_eq!(depth(&r) - d, 1);
+    r.undo();
+    r.until("undone", |r| names(r) == json!(["Edit wide", "Mix"]));
     assert!(said(&r, "lay-project-state").starts_with("This project remembers no layout") && r.rt.find("lay-project-clear").is_none());
 
     // 4. A project that remembers a layout (written into its file as the Qt window does): Forget is one step.
@@ -138,7 +142,7 @@ fn real_engine_workspace_look_layouts_and_key_maps_w16() {
     r.undo();
     r.until("undo makes the project remember it again", |r| call(r, "window.layout_list", json!({}))["project_layout"] == true && r.rt.find("lay-project-clear").is_some());
 
-    // 5. Key maps: the engine's four shipped maps; Apply and the plug-in key need its window.
+    // 5. Key maps: the engine's four shipped maps; Apply maps this window's actions, one step; a plug-in's key is kept too.
     open(&mut r, "window.key_maps");
     r.until("the shipped maps are read", |r| r.rt.find("keys-apply-logic-pro").is_some());
     let presets = call(&r, "shortcuts.preset_list", json!({}));
@@ -148,17 +152,23 @@ fn real_engine_workspace_look_layouts_and_key_maps_w16() {
     }
     let d3 = depth(&r);
     r.click("keys-apply-accessibility");
-    r.until("the refusal is shown", |r| said(r, "keys-result") == format!("Key map: apply accessibility: the engine refused it: command 'shortcuts.preset_apply' {NEEDS}"));
+    r.until("the map is applied", |r| said(r, "keys-result").starts_with("Key map: apply accessibility: done"));
+    assert_eq!(depth(&r) - d3, 1);
     r.until("the panels are the catalogue's", |r| r.rt.find("keys-scope-perform").is_some());
     r.rt.update(|s, _| {
         s.w16.ws.device = rune::TextEdit::new("dev-1");
         s.w16.ws.keys = rune::TextEdit::new("Ctrl+Alt+1");
     });
     ws(&mut r, WsCmd::BindPlugin);
-    r.until("the plug-in key's refusal is shown", |r| said(r, "keys-result").ends_with(&format!("the engine refused it: command 'shortcuts.set' {NEEDS}")));
+    r.until("the engine keeps the plug-in's key", |r| said(r, "keys-result").ends_with(": done"));
+    assert_eq!(depth(&r) - d3, 2);
+    r.rt.update(|s, _| s.w16.ws.device = rune::TextEdit::new("dev-99999"));
+    ws(&mut r, WsCmd::BindPlugin);
+    r.until("the plug-in key's refusal is shown", |r| said(r, "keys-result").contains("the engine refused it: no device dev-99999"));
     m["bind_plugin_refusal"] = json!(said(&r, "keys-result"));
-    assert_eq!(depth(&r) - d3, 0, "a refusal is no step");
+    assert_eq!(depth(&r) - d3, 2, "a refusal is no step");
 
+    let d3 = depth(&r);
     // 6. Controller scripts, with no MIDI port named (nothing is connected): start, state, a Lua error, stop.
     let good = r.ev.join("pad.lua");
     std::fs::write(&good, "function on_midi(event)\n  zene.command('transport.stop', {})\nend\n").unwrap();

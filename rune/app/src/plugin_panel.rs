@@ -141,6 +141,12 @@ pub fn params(s: &App, t: &Theme, target: &str, d: &DeviceView) -> El {
     if d.params.len() > FILTER_FROM {
         list = list.child(row().center_y().gap(4.0).child(icon(&icons::LIST_FILTER, 12.0).color(t.text_faint)).child(entry(t, "param-filter", &format!("Filter the parameters of {} by name", d.name), 150.0, &s.plugins.filter, filter_field, submit_filter)));
     }
+    if s.engine.desk().is_some() {
+        list = list.child(row().child(crate::learn::toggle(s, t, format!("learn-on-{}", d.id))));
+        if let Some(d) = s.engine.desk().filter(|_| crate::learn::on(s)) {
+            list = list.child(crate::learn::bar(t, d).key(format!("learn-bar-{target}")));
+        }
+    }
     let shown = filtered(&d.params, &s.plugins.filter.text);
     if shown.is_empty() {
         list = list.child(label(format!("No parameter of {} has \"{}\" in its name", d.name, s.plugins.filter.text.trim()), T_SMALL, t.text_faint).wrap());
@@ -150,6 +156,10 @@ pub fn params(s: &App, t: &Theme, target: &str, d: &DeviceView) -> El {
     let mut rows = col().gap(2.0);
     for p in shown {
         rows = rows.child(param_row(s, t, target, d, p));
+        if !p.read_only {
+            let place = crate::learn::Place::device(target, &d.id, &p.index.to_string());
+            rows = rows.children(crate::learn::buttons(s, t, &format!("{target}-{}-{}", d.id, p.index), &format!("{} of {}", p.name, d.name), &place));
+        }
     }
     list.child(rows)
 }

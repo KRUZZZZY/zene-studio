@@ -17,6 +17,9 @@ use serde_json::{Value, json};
 
 use super::project::{FProject, Reply};
 
+/// The MIDI inputs the fake's client lists.
+pub const INPUTS: &[&str] = &["14:0 Midi Through:Midi Through Port-0"];
+
 /// The engine's catalogue: (key, page, title), in its order.
 pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("app/language", "General", "Language of the interface"),
@@ -152,7 +155,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "audio.io_list" => json!({"backend": DUMMY, "device": DUMMY, "note": "this backend opens a stereo pair only: anything routed beyond outputs 1/2 plays nowhere (JACK, ALSA and PortAudio open more)",
             "inputs": {"buses": [{"available": true, "channels": "1/2", "kind": "stereo", "name": "In 1/2"}], "capture": false, "channels": [{"available": true, "name": "In 1", "number": 1}, {"available": true, "name": "In 2", "number": 2}], "granted": 2, "requested": 2},
             "outputs": {"buses": [{"available": true, "channels": "1/2", "kind": "stereo", "name": "Out 1/2"}], "channels": [{"available": true, "name": "Out 1", "number": 1}, {"available": true, "name": "Out 2", "number": 2}], "granted": 2, "multichannel": false, "requested": 2}, "routes": []}),
-        "midi.device_list" => json!({"client": "ALSA-Sequencer (Advanced Linux Sound Architecture)", "configured": "", "count": 2, "readable": ["14:0 Midi Through:Midi Through Port-0"], "writable": ["14:0 Midi Through:Midi Through Port-0"]}),
+        "midi.device_list" => json!({"client": "ALSA-Sequencer (Advanced Linux Sound Architecture)", "configured": "", "count": 2, "readable": INPUTS, "writable": ["14:0 Midi Through:Midi Through Port-0"]}),
         "app.update_check_get" => {
             let mut v = updates_json(f);
             // W12: a check answered earlier in the session (placed by a test; nothing is ever requested).
@@ -169,7 +172,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             "suspension": if f.feedback { "compensation is SUSPENDED for cycle-permitted sends" } else { "nothing is suspended: the submode is off" }}),
         "app.version" => json!({"product": "Zene Studio", "proto": 1, "version": "fake-1", "build_options": ""}),
         "app.whats_new" => json!({"all": [{"version": "0.5.0", "title": "Zene Studio 0.5.0", "items": ["Settings presets, search and backup (Customise > Settings)."]}], "notes": {}}),
-        "app.tours" => json!({"tours": [{"name": "first-beat", "steps": 6, "title": "Your first beat"}, {"name": "mixing", "steps": 4, "title": "Mixing"}]}),
+        "app.tours" => json!({"tours": [{"name": "first-beat", "steps": 6, "title": "Your first beat"}, {"name": "mixing", "steps": 4, "title": "Mixing"}, {"name": "recording", "steps": 4, "title": "Recording"}]}),
         "app.ask" => {
             let q = s(a, "question").to_lowercase();
             let answers = if q.contains("record") {

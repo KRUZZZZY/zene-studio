@@ -114,7 +114,7 @@ impl App {
             XCmd::PresetSave | XCmd::PresetLoad => {
                 let Some(t) = self.ex_track() else { return };
                 let p = self.arr.extra.preset_edit.text.trim().to_string();
-                if !p.starts_with('/') { return self.status = "Type the preset's absolute path (.xpf) first".into(); }
+                if !std::path::Path::new(&p).is_absolute() { return self.status = "Type the preset's absolute path (.xpf) first".into(); }
                 let load = c == XCmd::PresetLoad;
                 self.arr_op(raw(if load { "track.preset_load" } else { "track.preset_save" }, json!({"path": p}), vec![("track", t)], vec![], "Load Track Preset", load));
             }

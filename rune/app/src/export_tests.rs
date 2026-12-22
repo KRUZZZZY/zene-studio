@@ -5,12 +5,6 @@
 //! the render preset as a named engine undo step, and the demo saying it cannot render. The
 //! real-engine version is `real_export_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn export_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the render UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
 #[test]
 fn the_demo_says_it_cannot_render() {
     let mut app = crate::state::App::new();
@@ -20,14 +14,13 @@ fn the_demo_says_it_cannot_render() {
     assert!(crate::command::parse("render.range 2 5").is_ok() && crate::command::parse("render.range 2").is_err());
 }
 
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     use zene_link::fake::render::Lie;
 
-    use crate::arrange_tests::unix::{Rig, arrangement};
+    use crate::arrange_tests::on_engine::{Rig, arrangement};
     use crate::command::Command;
     use crate::export::{ExportCmd, RangeChoice};
 
@@ -38,7 +31,7 @@ mod unix {
     fn rig() -> (Rig, PathBuf) {
         let mut r = Rig::new(arrangement());
         r.settle();
-        let d = std::env::temp_dir().join(format!("zene-export-ui-{}-{}", std::process::id(), r.fe.socket.parent().unwrap().file_name().unwrap().to_string_lossy()));
+        let d = std::env::temp_dir().join(format!("zene-export-ui-{}-{}", std::process::id(), r.d.file_name().unwrap().to_string_lossy()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         (r, d)

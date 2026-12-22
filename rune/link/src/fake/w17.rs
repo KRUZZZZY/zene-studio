@@ -3,13 +3,14 @@
 //! freeze. Shapes, refusals and undo steps are the real engine's, measured on
 //! `0.4.0-alpha.8854+0274469` (`build/zene-w4`; the probes are in the lane's scratch folder):
 //!
-//! - `param_set` of either kind makes one undo step per changed value and none for the value it has;
-//!   it clamps and rounds nothing. A Pattern Editor track has the same knobs.
-//! - A track knob's `default` is what a reset goes back to, and the engine makes it the restored value
-//!   when an undo or a project load restores the knob. The fake keeps the first default.
+//! - `param_set` of either kind makes no undo step for the value the knob has; it clamps and rounds nothing.
+//!   A Pattern Editor track has the same knobs. A run on one knob inside 400 ms is one step, and a value sent
+//!   again keeps no run open (`build/zene-w8`; W19).
+//! - A track knob's `default` is what a reset goes back to; an undo leaves it alone (`build/zene-w8`).
 //! - `songcontroller.add` numbers a nameless LFO by the list ("Controller 1"); `remove` refuses a
 //!   connected controller and a peak controller; `connect` takes any device parameter
-//!   (`inst/<i>`, `fx-<n>/<i>`) of a track or of a channel, and refuses one already connected.
+//!   (`inst/<i>`, `fx-<n>/<i>`) of a track or of a channel, or a track's own knob (`param`), and refuses one
+//!   already connected. `drives` gives the full names, which `target` finds again (the first of a name).
 //! - A mute or rename of a Pattern Editor track to what it is already is still a step.
 //!
 //! Measured on the engine of wave 5 (`build/zene-w5`, 970 commands): an instrument track's 83 knobs with their
@@ -87,18 +88,34 @@ fn knob_json(p: &FProject, track: &str, k: &Value) -> Value {
 const LFO: [(&str, &str, &str, f64, f64, f64, f64); 6] = [
     ("base", "Base value", "float", 0.5, 0.0, 1.0, 0.0010000000474974513), ("speed", "Oscillator speed", "float", 2.0, 0.009999999776482582, 20.0, 9.999999747378752e-05),
     ("amount", "Oscillator amount", "float", 1.0, -1.0, 1.0, 0.004999999888241291), ("phase", "Oscillator phase", "float", 0.0, 0.0, 360.0, 4.0),
-    ("wave", "Oscillator waveform", "int", 0.0, 0.0, 8.0, 1.0), ("multiplier", "Frequency Multiplier", "int", 0.0, 0.0, 2.0, 1.0),
+    ("wave", "Oscillator waveform", "int", 0.0, 0.0, 7.0, 1.0), ("multiplier", "Frequency Multiplier", "int", 0.0, 0.0, 2.0, 1.0),
 ];
 
 fn lfo_param(c: &FController, i: usize) -> Value {
     let (param, name, kind, _, lo, hi, step) = LFO[i];
-    json!({"param": param, "display_name": name, "type": kind, "value": c.values[i], "min": lo, "max": hi, "step": step})
+    let mut j = json!({"param": param, "display_name": name, "type": kind, "value": c.values[i], "min": lo, "max": hi, "step": step});
+    match param {
+        "wave" => j["choices"] = json!(["Sine", "Triangle", "Saw", "Square", "Moog saw", "Exponential", "White noise", "User wave"]),
+        "multiplier" => j["choices"] = json!(["x1", "x100", "/100"]),
+        _ => {}
+    }
+    j
+}
+
+/// The knob a `param_set` is for: a run on one is one undo step.
+pub fn knob_of(cmd: &str, a: &Value) -> Option<String> {
+    match cmd {
+        "track.param_set" => Some(format!("{}/{}", a["track"], a["param"])),
+        "songcontroller.param_set" => Some(format!("{}/{}", a["index"], a["param"])),
+        _ => None,
+    }
 }
 
 fn ctl_json(p: &FProject, i: usize) -> Value {
     let c = &p.w17.controllers[i];
     let params: Vec<Value> = if c.kind == "lfo" { (0..6).map(|k| lfo_param(c, k)).collect() } else { Vec::new() };
-    json!({"index": i, "name": c.name, "type": c.kind, "connections": p.w17.wires.values().filter(|u| **u == c.uid).count(), "params": params})
+    let drives: Vec<String> = p.w17.wires.iter().filter(|w| *w.1 == c.uid).map(|w| full_name(p, &w.0.0, &w.0.1)).collect();
+    json!({"index": i, "name": c.name, "type": c.kind, "connections": drives.len(), "drives": drives, "params": params})
 }
 
 fn at(p: &FProject, a: &Value) -> R<usize> {
@@ -107,10 +124,67 @@ fn at(p: &FProject, a: &Value) -> R<usize> {
         .ok_or(("not_found", format!("there is no controller at index {i} (the song has {}; songcontroller.list numbers them from 0)", p.w17.controllers.len())))
 }
 
-/// The parameter a connect or disconnect names, by its full name.
-fn parameter(p: &FProject, a: &Value) -> R<((String, String), String)> {
+/// A parameter's full name: `Keys>Volume`, `Keys>Envelopes/LFOs>Cutoff frequency`, `Keys>>Osc 1 volume` (an
+/// instrument's), `Dual Filter>Wet/Dry mix` (an effect's, whose chain it does not name).
+pub fn full_name(p: &FProject, target: &str, id: &str) -> String {
+    if let Some(c) = p.channels.iter().find(|c| c.id == target && !id.contains('/')) {
+        return format!("{}>{}", c.name, if id == "pan" { "Panning" } else { "Volume" });
+    }
+    let track = p.tracks.iter().find(|t| t.id == target).map(|t| t.name.clone()).or_else(|| p.w13.pattern_tracks.iter().find(|t| t.id == target).map(|t| t.name.clone())).unwrap_or_default();
+    if let Some((dev, i)) = id.split_once('/') {
+        let i = i.parse::<usize>().unwrap_or(usize::MAX);
+        let d = if dev == "inst" { p.instruments.get(target) } else { p.chains.get(target).and_then(|c| c.iter().find(|d| d.id == dev)) };
+        let (dn, pn) = d.map_or(Default::default(), |d| (d.name.clone(), d.params.get(i).map_or(String::new(), |x| x.name.clone())));
+        return if dev == "inst" { format!("{track}>>{pn}") } else { format!("{dn}>{pn}") };
+    }
+    let name = kind_of(p, target).ok().and_then(|k| knobs(p, &k).into_iter().find(|k| k["param"] == id)).and_then(|k| k["display_name"].as_str().map(String::from)).unwrap_or_default();
+    let part = match id.split('.').take(2).collect::<Vec<_>>()[..] {
+        ["filter", _] => "Envelopes/LFOs>",
+        ["env", "vol"] => "Envelopes/LFOs>Volume>",
+        ["env", "cut"] => "Envelopes/LFOs>Cutoff frequency>",
+        ["env", _] => "Envelopes/LFOs>Resonance>",
+        ["chord", _] => "Chords>",
+        ["arp", _] => "Arpeggio>",
+        ["tuning", _] => return format!("Microtuner>{name}"),
+        ["midi", _] => return format!("{track}>{track}>{name}"),
+        _ => "",
+    };
+    format!("{track}>{part}{name}")
+}
+
+/// The first parameter with this full name, as `controller.surface_state` and `drives` show it.
+pub fn by_name(p: &FProject, name: &str) -> Option<(String, String)> {
+    let tracks = p.tracks.iter().map(|t| (t.id.clone(), t.kind.clone())).chain(p.w13.pattern_tracks.iter().map(|t| (t.id.clone(), t.kind.clone())));
+    let own = tracks.flat_map(|(t, k)| knobs(p, &k).into_iter().map(move |r| (t.clone(), r["param"].as_str().unwrap_or("").to_string())));
+    let inst = p.instruments.iter().flat_map(|(t, d)| (0..d.params.len()).map(move |i| (t.clone(), format!("inst/{i}"))));
+    let fx = p.chains.iter().flat_map(|(t, c)| c.iter().flat_map(move |d| (0..d.params.len()).map(move |i| (t.clone(), format!("{}/{i}", d.id)))));
+    own.chain(inst).chain(fx).find(|(t, i)| full_name(p, t, i) == name)
+}
+
+/// The parameter a connect, disconnect, map, learn or flag names: where it is, and its full name. `param` is a track's own
+/// knob, or a mixer channel's volume or pan.
+pub fn parameter(p: &FProject, a: &Value) -> R<((String, String), String)> {
+    if let Some(k) = a["param"].as_str() {
+        let t = a["track"].as_str().unwrap_or("");
+        if t.starts_with("ch-") {
+            return match (p.channels.iter().any(|c| c.id == t), k) {
+                (false, _) => missing(format!("no mixer channel '{t}'")),
+                (_, "volume" | "pan") => Ok(((t.to_string(), k.to_string()), full_name(p, t, k))),
+                _ => missing(format!("a mixer channel's 'param' is volume or pan, not '{k}'")),
+            };
+        }
+        if !t.starts_with("trk-") {
+            return bad(format!("'{t}' is not a track id of the form trk-<n>"));
+        }
+        let ks = knobs(p, &kind_of(p, t)?);
+        if !ks.iter().any(|r| r["param"] == k) {
+            return missing(format!("{t} has no parameter '{k}' (it has: {})", ks.iter().filter_map(|k| k["param"].as_str()).collect::<Vec<_>>().join(", ")));
+        }
+        return Ok(((t.to_string(), k.to_string()), full_name(p, t, k)));
+    }
     let Some(t) = a["track"].as_str() else {
-        return missing(format!("no parameter named '{}' (give track + parameter, or the name controller.surface_state shows)", a["target"].as_str().unwrap_or("")));
+        let n = a["target"].as_str().unwrap_or("");
+        return by_name(p, n).map(|k| (k, n.to_string())).ok_or(("not_found", format!("no parameter named '{n}' (give track + parameter, or the name controller.surface_state shows)")));
     };
     let id = a["parameter"].as_str().unwrap_or("");
     let Some((plugin, i)) = id.split_once('/').and_then(|(d, i)| Some((d, i.parse::<usize>().ok()?))) else {
@@ -122,10 +196,67 @@ fn parameter(p: &FProject, a: &Value) -> R<((String, String), String)> {
     let chain = p.chains.get(t);
     let dev = if plugin == "inst" { p.instruments.get(t) } else { chain.and_then(|c| c.iter().find(|d| d.id == plugin)) };
     let count = p.instruments.get(t).map_or(0, |d| d.params.len()) + chain.map_or(0, |c| c.iter().map(|d| d.params.len()).sum());
-    match dev.and_then(|d| d.params.get(i).map(|x| format!("{}>>{}", d.name, x.name))) {
-        Some(n) => Ok(((t.to_string(), id.to_string()), n)),
+    match dev.filter(|d| i < d.params.len()) {
+        Some(_) => Ok(((t.to_string(), id.to_string()), full_name(p, t, id))),
         None => missing(format!("no parameter {id} on {t} (it exposes {count})")),
     }
+}
+
+/// The least and the most of a parameter named as `parameter` answers it.
+fn range_of(p: &FProject, t: &str, id: &str) -> Option<(f64, f64)> {
+    if t.starts_with("ch-") && !id.contains('/') {
+        return Some(if id == "pan" { (-1.0, 1.0) } else { (0.0, 2.0) });
+    }
+    if let Some((dev, i)) = id.split_once('/') {
+        let d = if dev == "inst" { p.instruments.get(t) } else { p.chains.get(t)?.iter().find(|d| d.id == dev) };
+        return d?.params.get(i.parse::<usize>().ok()?).map(|x| (x.min, x.max));
+    }
+    knobs(p, &kind_of(p, t).ok()?).iter().find(|k| k["param"] == id).and_then(|k| Some((k["min"].as_f64()?, k["max"].as_f64()?)))
+}
+
+/// A controller moved (0 to 127): what is mapped to it takes its place in the range. The bodies of the
+/// `parameter_moved` events the engine sends then; no undo step.
+pub fn controller_moved(p: &mut FProject, cc: i64, ch: i64, at: i64) -> Vec<Value> {
+    let maps: Vec<_> = p.arr.console.maps.iter().filter(|m| m.2 == cc && m.3 == ch).cloned().collect();
+    maps.into_iter().filter_map(|(t, id, ..)| {
+        let (lo, hi) = range_of(p, &t, &id)?;
+        let v = lo + (hi - lo) * at as f64 / 127.0;
+        let mut e = json!({"event": "parameter_moved", "track": t, "control": full_name(p, &t, &id), "controller": cc, "channel": ch, "value": v});
+        if let Some((dev, i)) = id.split_once('/') {
+            let d = if dev == "inst" { p.instruments.get_mut(&t) } else { p.chains.get_mut(&t)?.iter_mut().find(|d| d.id == dev) };
+            d?.params.get_mut(i.parse::<usize>().ok()?)?.value = v;
+            e["parameter"] = json!(id);
+            return Some(e);
+        }
+        match (p.channels.iter_mut().find(|c| c.id == t), id.as_str()) {
+            (Some(c), "pan") => c.pan = v,
+            (Some(c), _) => c.volume = v,
+            (None, _) => { p.w17.knobs.insert((t, id.clone()), v); }
+        }
+        e["param"] = json!(id);
+        Some(e)
+    }).collect()
+}
+
+/// The value of a parameter named as `parameter` answers it.
+pub fn value_of(p: &FProject, t: &str, id: &str) -> f64 {
+    if let Some(c) = p.channels.iter().find(|c| c.id == t && !id.contains('/')) {
+        return if id == "pan" { c.pan } else { c.volume };
+    }
+    if let Some((dev, i)) = id.split_once('/') {
+        let d = if dev == "inst" { p.instruments.get(t) } else { p.chains.get(t).and_then(|c| c.iter().find(|d| d.id == dev)) };
+        return d.and_then(|d| d.params.get(i.parse::<usize>().ok()?)).map_or(0.0, |x| x.value);
+    }
+    let set = p.w17.knobs.get(&(t.to_string(), id.to_string())).copied();
+    set.unwrap_or_else(|| kind_of(p, t).ok().and_then(|k| knobs(p, &k).into_iter().find(|k| k["param"] == id)).and_then(|k| k["default"].as_f64()).unwrap_or(0.0))
+}
+
+/// How the answers of the song controllers' commands name the parameter: as they were asked.
+fn named(a: &Value, mut r: Value) -> Value {
+    for k in ["track", "param", "parameter", "target"] {
+        if !a[k].is_null() { r[k] = a[k].clone(); }
+    }
+    r
 }
 
 /// A peak controller, as its Peak Controller effect publishes one (a test's fixture).
@@ -245,12 +376,12 @@ fn controller(p: &mut FProject, cmd: &str, a: &Value) -> Reply {
                 return refused(format!("'{name}' is already connected to a controller or mapped to MIDI; take that off first (songcontroller.disconnect, controller.unmap)"));
             }
             p.w17.wires.insert(key.clone(), p.w17.controllers[i].uid);
-            Ok(json!({"connected": true, "control": name, "index": i, "track": key.0, "parameter": key.1}))
+            Ok(named(a, json!({"connected": true, "control": name, "index": i})))
         }
         "songcontroller.disconnect" => {
             let (key, name) = parameter(p, a)?;
             let Some(uid) = p.w17.wires.remove(&key) else { return missing(format!("'{name}' is not connected to a song controller (a MIDI mapping is controller.unmap's)")) };
-            Ok(json!({"connected": false, "control": name, "index": p.w17.controllers.iter().position(|c| c.uid == uid), "track": key.0, "parameter": key.1}))
+            Ok(named(a, json!({"connected": false, "control": name, "index": p.w17.controllers.iter().position(|c| c.uid == uid)})))
         }
         "songcontroller.rename" => {
             let i = at(p, a)?;

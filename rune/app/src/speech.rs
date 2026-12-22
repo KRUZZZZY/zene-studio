@@ -34,7 +34,7 @@ pub struct Seen {
 
 /// The launcher state is wanted while the transport plays and every announcement is wanted.
 pub fn tools_wants(s: &App) -> Vec<ToolKey> {
-    if s.engine.tools().is_some() && s.playing() && s.prefs.rune.announce == Announce::All {
+    if s.engine.tools().is_some() && s.playing() && s.prefs.announce() == Announce::All {
         vec![ToolKey::Session]
     } else {
         Vec::new()
@@ -48,7 +48,7 @@ pub fn desk_wants(s: &App) -> Vec<(String, Value)> {
     let catalogue = s.engine.surface().and_then(|v| v.catalog()).is_some();
     // The user's own theme colours are followed on the same terms (`studio_theme.rs`).
     let mut w = crate::studio_theme::desk_wants(s);
-    if catalogue && s.engine.desk().is_some() && s.prefs.rune.announce == Announce::All {
+    if catalogue && s.engine.desk().is_some() && s.prefs.announce() == Announce::All {
         w.push(("meter.set_peak_watch".into(), json!({})));
     }
     w
@@ -193,7 +193,7 @@ fn peaks(s: &mut App) {
 pub fn follow(s: &mut App) {
     let spoken = crate::studio::follow(s);
     crate::studio_theme::follow(s);
-    if s.prefs.rune.announce == Announce::Off {
+    if s.prefs.announce() == Announce::Off {
         return;
     }
     if let Some(words) = spoken {

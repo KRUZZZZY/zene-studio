@@ -4,17 +4,10 @@
 //! Open and Save As questions, the render question, W8's crossfade editor, the menus and the
 //! palette), nothing visible is drawn outside the window.
 
-#[cfg(not(unix))]
-#[test]
-fn fit_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the shell-fit tests need the unix-socket transport (an engine shows every dock tab); Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::prefs::{THEMES, TEXT_SIZES, ThemeChoice};
     use crate::prefs_cmd::PrefsCmd;

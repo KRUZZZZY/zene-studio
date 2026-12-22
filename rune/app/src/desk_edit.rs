@@ -35,6 +35,14 @@ fn field_act(key: &str, text: &str) -> Result<(&'static str, Value, &'static str
         }
         "preset" => ("plugin.preset_save", json!({"target": arg(1), "plugin": arg(2), "name": name()?}), "Save Preset"),
         "chain" => ("chain.save", json!({"target": arg(1), "name": name()?}), "Save Chain Preset"),
+        // W19: the preset's name is all that follows, a colon in it too.
+        "chain-name" => {
+            let (was, to) = (key.split_once(':').map_or("", |x| x.1), name()?);
+            if was == to {
+                return Err(format!("The chain preset is called {to} already: nothing was sent"));
+            }
+            ("chain.rename", json!({"name": was, "to": to}), "Rename Chain Preset")
+        }
         "tmpl" => ("controller.template_save", json!({"name": name()?}), "Save Template"),
         "mod-new" => ("modulator.create", json!({"name": name()?}), "New Modulator"),
         "mod-rate" => {
@@ -86,6 +94,9 @@ impl App {
                 if cmd == "plugin.delta" {
                     let k = format!("delta:{}:{}", args["target"].as_str().unwrap_or(""), args["plugin"].as_str().unwrap_or(""));
                     self.desk.choose(&k, if args["on"] == true { "on" } else { "off" });
+                }
+                if let Some((c, l)) = crate::knobs::own_act(&cmd, &label) {
+                    return self.knob_act(c, &args, l);
                 }
                 match self.engine.desk_act(&cmd, &args, &label) {
                     Ok(()) => self.status = format!("{label}: sent"),

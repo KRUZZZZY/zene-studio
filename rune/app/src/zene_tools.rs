@@ -68,6 +68,14 @@ pub fn summary(cmd: &str, v: &Value) -> String {
     if parts.is_empty() { format!("{cmd}: done") } else { format!("{cmd}: {}", parts.join(", ")) }
 }
 
+/// Remember an edit until its depth probes are answered (bounded: an edit that made a step never asks).
+fn keep(set: &mut HashSet<u64>, id: u64) {
+    if set.len() > 64 {
+        set.clear();
+    }
+    set.insert(id);
+}
+
 impl ToolsLink {
     pub fn busy(&self) -> bool {
         !self.inflight.is_empty() || !self.edits.is_empty() || !self.dos.is_empty() || !self.selects.is_empty() || !self.probes.is_empty()
@@ -84,6 +92,8 @@ impl ToolsLink {
         self.selects.clear();
         self.probes.clear();
         self.depths.clear();
+        self.in_step.clear();
+        self.explained.clear();
         self.refused.clear();
         for g in self.view.got.values_mut() {
             g.stale = true;
@@ -139,10 +149,10 @@ impl ToolsLink {
         if let Some(cmd) = self.edits.get(&id).map(|e| e.0).or_else(|| self.settled.remove(&id)) {
             self.messages.push(summary(cmd, v));
             if matches!(cmd, "note.record_on" | "note.record_off") {
-                self.in_step.insert(id);
+                keep(&mut self.in_step, id);
             }
             if cmd == "range.consolidate" {
-                self.explained.insert(id);
+                keep(&mut self.explained, id);
             }
             self.view.last.insert(cmd, v.clone());
             self.view.version += 1;
@@ -160,8 +170,12 @@ impl ToolsLink {
                 self.messages.push(if inside { "Written inside the take's undo step (no new step)" } else { "The engine changed nothing, so there is no undo step for it" }.into());
             }
         }
-        self.in_step.clear();
-        self.explained.clear();
+        // An edit's answer and its second depth probe can come in different frames, so only the
+        // edits settled here are forgotten.
+        for id in &out {
+            self.in_step.remove(id);
+            self.explained.remove(id);
+        }
         // A refused edit made no step either: its UI step goes too (the refusal was said).
         out.extend(refused);
         out
@@ -367,5 +381,28 @@ impl ZeneEngine {
                 Ok(String::new())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_inside_a_take_is_said_so_when_its_depth_probe_comes_a_frame_later() {
+        let depth = |id| Completion { id, cmd: "control.undo_depth".into(), result: Ok(json!({"depth": 4, "evicted": 0})), elapsed: Default::default() };
+        let mut t = ToolsLink::default();
+        t.edits.insert(2, ("note.record_on", vec![]));
+        t.probes.insert(1, (2, false));
+        t.probes.insert(3, (2, true));
+        assert!(t.on_completion(&depth(1)));
+        t.outcome(2, None);
+        t.command_reply(2, &json!({}));
+        assert!(t.take_noops().is_empty(), "the probe after it is still under way");
+        t.take_messages();
+        assert!(t.on_completion(&depth(3)));
+        assert_eq!(t.take_noops(), [2]);
+        assert_eq!(t.take_messages(), ["Written inside the take's undo step (no new step)"]);
+        assert!(t.in_step.is_empty(), "a settled edit is forgotten");
     }
 }

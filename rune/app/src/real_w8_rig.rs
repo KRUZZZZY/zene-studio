@@ -44,6 +44,14 @@ impl Rig {
     /// Start an engine for test `name` (evidence in `$ZENE_ENGINE_EVIDENCE/<name>/`); `None` (and
     /// `DID NOT RUN` printed) without `ZENE_ENGINE_BIN`.
     pub fn start(name: &str) -> Option<Rig> {
+        Rig::start_with(name, None)
+    }
+    /// As `start`, the engine on its own in-process MIDI client: `midi.test_inject` plays its inputs, and no
+    /// port of the machine is opened (W19).
+    pub fn start_midi(name: &str) -> Option<Rig> {
+        Rig::start_with(name, Some("Test (in-process, no device)"))
+    }
+    fn start_with(name: &str, mididev: Option<&str>) -> Option<Rig> {
         let Some(bin) = std::env::var_os("ZENE_ENGINE_BIN").map(PathBuf::from) else {
             eprintln!("DID NOT RUN {name}: set ZENE_ENGINE_BIN (see rune/README.md)");
             return None;
@@ -54,6 +62,12 @@ impl Rig {
         std::fs::create_dir_all(&ev).unwrap();
         eprintln!("{name}: evidence in {}", ev.display());
         let sb = Sandbox::create(&ev.join("sandbox")).unwrap();
+        if let Some(m) = mididev {
+            let c = std::fs::read_to_string(&sb.config).unwrap();
+            let with = c.replacen(" audiodev=", &format!(" mididev=\"{m}\" audiodev="), 1);
+            assert_ne!(c, with, "no audioengine line in the sandbox's config");
+            std::fs::write(&sb.config, with).unwrap();
+        }
         let spec = |project: Option<&Path>| EngineSpec { config: Some(sb.config.clone()), env: sb.env.clone(), cwd: Some(sb.root.clone()), project: project.map(Path::to_path_buf), ..EngineSpec::new(&bin) };
         let o = SessionOptions { runtime_dir: Some(PathBuf::from(format!("/tmp/zw8-{}-{}", std::process::id(), name.len()))), log_dir: Some(ev.join("ui")), ready_timeout: T, spawn_timeout: T, ..Default::default() };
         let mut e = ZeneEngine::start(Session::supervise(spec(None), o));

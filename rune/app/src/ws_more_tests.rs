@@ -5,7 +5,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::{Rig, arrangement};
+use crate::arrange_tests::on_engine::{Rig, arrangement};
 use crate::command::Command;
 use crate::w16::W16Cmd;
 use crate::ws::WsCmd;
@@ -161,16 +161,18 @@ fn another_project_is_switched_to_after_the_unsaved_question_and_tracks_go_throu
     let t = r.rt.state.project.tracks[0].id;
     r.run(Command::SelectTrack(t));
     go(&mut r);
-    press(&mut r, "proj-paste");
-    assert!(name_of(&r, "proj-result").contains("the clipboard holds no tracks"), "{}", name_of(&r, "proj-result"));
     press(&mut r, "proj-copy");
     assert_eq!(last(&r, "project.copy_tracks"), json!({"tracks": [format!("trk-{t}")]}));
-    let n = r.rt.state.project.tracks.len();
+    assert!(name_of(&r, "proj-result").starts_with("Copied '"), "{}", name_of(&r, "proj-result"));
+    // W20: the engine answers the tracks as text; it is pasted into whichever project is open then.
+    let (n, steps) = (r.rt.state.project.tracks.len(), r.fe.undo_depth());
     press(&mut r, "proj-paste");
-    go(&mut r);
-    assert_eq!(r.rt.state.project.tracks.len(), n + 1, "{}", name_of(&r, "proj-result"));
-    let name = r.rt.state.project.tracks[0].name.clone();
-    assert_eq!(r.rt.state.project.tracks.iter().filter(|t| t.name == name).count(), 2);
+    assert!(last(&r, "project.paste_tracks")["payload"].is_string());
+    assert_eq!((r.rt.state.project.tracks.len(), r.fe.undo_depth()), (n + 1, steps + 1), "{}", name_of(&r, "proj-result"));
+    // With nothing copied the engine's own words say so.
+    r.rt.update(|s, _| s.front.tracks = None);
+    press(&mut r, "proj-paste");
+    assert!(name_of(&r, "proj-result").contains("the clipboard holds no tracks"), "{}", name_of(&r, "proj-result"));
     let v = crate::a11y_tests::violations(&r.rt, "Workspace > Other Projects");
     assert!(v.is_empty(), "{v:#?}");
     let _ = std::fs::remove_dir_all(&d);
@@ -229,16 +231,20 @@ fn the_launcher_projects_and_sync_views_fit_the_smallest_window() {
 fn a_mapped_controls_led_feedback_is_one_engine_command_read_back() {
     let mut p = arrangement();
     let t = p.tracks[2].id.clone();
+    p.instruments.insert(t.clone(), zene_link::fake::mixer::instrument("tripleoscillator"));
     p.edit("controller.map", &json!({"track": t, "parameter": "inst/0", "controller": 7})).unwrap();
+    // The control's name as the engine gives it (W19: `<track>>><parameter>`).
+    let name = p.read("controller.surface_state", &json!({})).unwrap().unwrap()["controls"][0]["control"].as_str().unwrap().to_string();
+    assert!(name.starts_with(&format!("{}>>", p.tracks[2].name)), "{name}");
     p.modified = false;
     let mut r = Rig::new(p);
     r.settle();
     r.run(Command::Desk(crate::desk::DeskCmd::Show(true)));
     r.run(Command::Desk(crate::desk::DeskCmd::Choose { slot: "devices-view".into(), value: "control".into() }));
     go(&mut r);
-    assert!(name_of(&r, "ctl-led-0").starts_with(&format!("LED feedback for {t}>>inst/0 (CC 7 ch 1)")), "{}", name_of(&r, "ctl-led-0"));
+    assert!(name_of(&r, "ctl-led-0").starts_with(&format!("LED feedback for {name} (CC 7 ch 1)")), "{}", name_of(&r, "ctl-led-0"));
     press(&mut r, "ctl-led-0");
-    assert_eq!(last(&r, "controller.feedback"), json!({"control": format!("{t}>>inst/0"), "enabled": true}));
+    assert_eq!(last(&r, "controller.feedback"), json!({"track": t, "parameter": "inst/0", "enabled": true}));
     assert_eq!(r.fe.apply("controller.surface_state", json!({})).unwrap()["controls"][0]["feedback"], true, "kept by the engine");
     press(&mut r, "ctl-led-0");
     assert_eq!(last(&r, "controller.feedback")["enabled"], false, "the chip shows the engine's flag, so the second press turns it off");

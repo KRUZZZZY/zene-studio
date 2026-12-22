@@ -75,14 +75,13 @@ fn the_note_tools_have_the_qt_editors_shortcuts_and_are_in_the_notes_menu() {
     }
 }
 
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use rune::{Key, Mods, PhysicalInput};
     use serde_json::{Value, json};
     use zene_link::fake::project::FProject;
 
     use super::classic;
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::model::*;
     use crate::roll_classic::ClassicCmd;
@@ -200,6 +199,38 @@ mod unix {
         r.rt.pointer_up(at.0 + 20.0, at.1);
         r.settle();
         assert_eq!(r.rt.state.last_note_len, 720);
+    }
+
+    #[test]
+    fn glue_joins_notes_that_meet_on_one_key_as_one_command_and_one_step() {
+        let (mut r, _) = open();
+        let start = engine(&r);
+        // Nothing meets: nothing is sent, and it says why.
+        r.rt.update(|s, _| s.sel_notes.clear());
+        r.run(classic(ClassicCmd::Glue));
+        assert!(r.rt.state.status.starts_with("Glue: no two notes"), "{}", r.rt.state.status);
+        assert!(sent(&r, "note.glue").is_empty());
+        let clip = sent(&r, "note.list").last().unwrap()["clip"].clone();
+        r.fe.apply("note.slice", json!({"clip": clip, "at": 24})).unwrap();
+        r.settle();
+        let cut = engine(&r);
+        assert_eq!(cut.len(), 7, "{cut:?}");
+        // One key's two halves selected: the others stay cut. By Qt's shortcut.
+        r.rt.update(|s, _| s.sel_notes = s.pr_notes().iter().filter(|n| n.pitch == 60).map(|n| n.id).collect());
+        let d = r.fe.undo_depth();
+        r.key(Key::Text("G".into()), Mods { shift: true, ..Mods::default() });
+        r.settle();
+        let glued = engine(&r);
+        assert_eq!((glued.len(), glued.contains(&(60, 0, 72)), r.fe.undo_depth()), (6, true, d + 1), "{}", r.rt.state.status);
+        // Without a selection, all of them.
+        r.rt.update(|s, _| s.sel_notes.clear());
+        r.run(classic(ClassicCmd::Glue));
+        r.settle();
+        assert_eq!(engine(&r), start);
+        r.run(Command::Undo);
+        r.settle();
+        assert_eq!(engine(&r), glued);
+        assert!(r.reconcile().is_empty());
     }
 
     #[test]

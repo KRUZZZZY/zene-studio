@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use zene_link::fake::mixer::instrument;
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::Rig;
+use crate::arrange_tests::on_engine::Rig;
 use crate::command::Command;
 use crate::desk::DeskCmd;
 
@@ -66,8 +66,9 @@ fn val(r: &Rig, t: &str, p: &str) -> f64 {
     v["params"].as_array().into_iter().flatten().find(|x| x["param"] == p).and_then(|x| x["value"].as_f64()).unwrap_or(f64::NAN)
 }
 
-/// Steps the act made, asserted.
+/// Steps the act made, asserted; each act comes later than the engine's merge window after the one before.
 fn steps(r: &mut Rig, want: usize, what: &str, go: impl FnOnce(&mut Rig)) {
+    r.fe.advance_merge_clock(std::time::Duration::from_secs(1));
     let d = r.fe.undo_depth();
     go(r);
     assert_eq!(r.fe.undo_depth() - d, want, "undo steps of {what}; status {}", r.rt.state.status);
@@ -216,6 +217,7 @@ fn the_controller_rack_adds_sets_connects_moves_renames_and_removes() {
     assert_eq!(names(&r), ["Controller 1", "Wobble"]);
     // A parameter is picked once; Connect; the controller then cannot go, in the engine's words.
     assert!(!has(&r, "ctl-connect-0"), "nothing is picked yet");
+    press(&mut r, "ctl-dev-inst");
     press(&mut r, "ctl-param-inst-0");
     steps(&mut r, 1, "connect", |r| press(r, "ctl-connect-0"));
     assert_eq!(list(&r)[0]["connections"], 1);

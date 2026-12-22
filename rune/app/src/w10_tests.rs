@@ -202,13 +202,12 @@ fn the_tool_menu_the_clock_and_the_note_labels_toggle() {
     assert!(labels(&rt) < before || before == 0, "note names gone: {before}");
 }
 
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use serde_json::json;
     use zene_link::fake::project::FProject;
 
     use super::*;
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
 
     fn rig() -> Rig {
         let mut r = Rig::new(FProject::with_tracks(&["Bass".to_string(), "Keys".to_string()], 120));

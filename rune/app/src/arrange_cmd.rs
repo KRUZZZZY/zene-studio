@@ -273,7 +273,7 @@ impl App {
         (!clips.is_empty()).then_some(Range { start: lo, end: hi, tracks })
     }
 
-    fn remember_zoom(&mut self) {
+    pub fn remember_zoom(&mut self) {
         let here = (self.ppb, self.scroll);
         self.arr.zoom_back.push(here);
         if self.arr.zoom_back.len() > 64 {
@@ -283,7 +283,7 @@ impl App {
         self.arr.zoom_prev = Some(here);
     }
 
-    fn zoom_span(&mut self, start: i64, end: i64) {
+    pub fn zoom_span(&mut self, start: i64, end: i64) {
         if end <= start {
             self.status = "Nothing to zoom to".into();
             return;

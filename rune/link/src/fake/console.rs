@@ -22,11 +22,16 @@ pub struct FConsole {
     /// VCA id -> (parent, links, phase lock, edit-set tracks).
     pub vca: BTreeMap<String, (String, Value, bool, Vec<String>)>,
     pub layers: BTreeMap<String, Vec<Value>>,
-    pub maps: Vec<(String, String, i64)>,
+    /// The track or channel, the parameter id (or a track's own knob), the controller and its channel.
+    pub maps: Vec<(String, String, i64, i64)>,
+    /// W19: the mapped controls with soft takeover on, by control name.
+    pub soft: Vec<(String, String)>,
+    /// W19: the MIDI inputs a track hears (`midi.reconnect_set`): track, port.
+    pub inputs: Vec<(String, String)>,
     pub formulas: BTreeMap<String, String>,
     pub triggers: BTreeMap<String, String>,
-    /// W16: the mapped controls with LED feedback on (`controller.feedback`), by control name.
-    pub feedback: Vec<String>,
+    /// W16: the mapped controls with LED feedback on (`controller.feedback`).
+    pub feedback: Vec<(String, String)>,
 }
 
 fn strip0(ch: &str) -> Value {
@@ -89,9 +94,21 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let t = a["target"].as_str().unwrap_or("");
             Ok(json!({"target": t, "layers": layers(p, t), "layer_count": x.layers.get(t).map_or(0, |l| l.iter().filter(|y| y["id"] != "layer-0").count()), "max_layers": 8, "zones": super::racks::layer_zones(p, t)}))
         }
-        "controller.surface_state" => Ok(json!({"count": x.maps.len(), "controls": x.maps.iter().map(|(t, par, cc)| json!({"control": format!("{t}>>{par}"), "controller": cc, "channel": 1, "feedback": x.feedback.contains(&format!("{t}>>{par}"))})).collect::<Vec<_>>()})),
+        "controller.surface_state" => Ok(json!({"count": x.maps.len(), "controls": x.maps.iter().map(|m| mapping(p, m)).collect::<Vec<_>>()})),
         _ => return None,
     })
+}
+
+/// One row of `controller.surface_state` (measured): `track` with a device's `parameter`, or with the `param` of a track's own
+/// knob or a mixer channel's volume or pan.
+fn mapping(p: &FProject, (t, par, cc, ch): &(String, String, i64, i64)) -> Value {
+    let x = &p.arr.console;
+    let (name, me) = (super::w17::full_name(p, t, par), (t.clone(), par.clone()));
+    let mut v = json!({"captured": false, "channel": ch, "control": name, "controller": cc, "display_name": name.rsplit('>').next().unwrap_or(""), "feedback": x.feedback.contains(&me),
+        "output_events_offered": 0, "output_events_written": 0, "soft_takeover": x.soft.contains(&me), "takeover_target": 0, "value": super::w17::value_of(p, t, par)});
+    v["track"] = json!(t);
+    v[if par.contains('/') { "parameter" } else { "param" }] = json!(par);
+    v
 }
 
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
@@ -170,29 +187,72 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "track.midi_out" if a["enabled"] != false => Err(("not_found", format!("no writable MIDI port '{}'", a["port"].as_str().unwrap_or("")))),
         "track.midi_out" => Ok(json!({"track": a["track"], "enabled": false})),
         "controller.map" => {
-            let (t, par, cc) = (a["track"].as_str().unwrap_or("").to_string(), a["parameter"].as_str().unwrap_or("").to_string(), a["controller"].as_i64().unwrap_or(0));
+            let ((t, par), name) = match super::w17::parameter(p, a) { Ok(x) => x, Err(e) => return Some(Err(e)) };
+            let (cc, ch) = (a["controller"].as_i64().unwrap_or(0), a["channel"].as_i64().unwrap_or(1));
+            // As the engine: a parameter follows one source, so a song controller's connection goes.
+            p.w17.wires.remove(&(t.clone(), par.clone()));
             p.arr.console.maps.retain(|m| !(m.0 == t && m.1 == par));
-            p.arr.console.maps.push((t.clone(), par.clone(), cc));
-            Ok(json!({"channel": 1, "control": format!("{t}>>{par}"), "controller": cc}))
+            let me = (t.clone(), par.clone());
+            p.arr.console.maps.push((t, par, cc, ch));
+            for (on, list) in [(a["feedback"] == true, &mut p.arr.console.feedback), (a["soft_takeover"] == true, &mut p.arr.console.soft)] {
+                list.retain(|x| *x != me);
+                if on { list.push(me.clone()); }
+            }
+            Ok(json!({"channel": ch, "control": name, "controller": cc}))
+        }
+        "midi.reconnect_set" => {
+            let (t, n) = (a["port"].as_str().unwrap_or("").to_string(), a["name"].as_str().unwrap_or("").to_string());
+            if !p.tracks.iter().any(|x| x.id == t && x.kind == "instrument") {
+                return Some(Err(("refused", format!("track '{t}' has no MIDI port to bind: only an instrument track carries one"))));
+            }
+            let (inputs, off) = (&mut p.arr.console.inputs, a["detach"] == true);
+            let me = (t.clone(), n.clone());
+            let held = inputs.contains(&me);
+            if off && !held {
+                return Some(Err(("refused", format!("'{n}' is not bound to {t} in the read direction: there is nothing to detach"))));
+            }
+            if !super::prefs::INPUTS.contains(&n.as_str()) {
+                return Some(Err(("not_found", format!("'{n}' is not a port the running client lists: see midi.clients_list for the names that exist right now"))));
+            }
+            inputs.retain(|x| *x != me);
+            if !off { inputs.push(me); }
+            Ok(json!({"address": "", "changed": off || !held, "detached": off, "direction": "read", "held_before": held, "identity": n, "live": true, "name": n, "port": t, "track": t}))
         }
         "controller.unmap" => {
-            let (t, par) = (a["track"].as_str().unwrap_or(""), a["parameter"].as_str().unwrap_or(""));
+            let ((t, par), name) = match super::w17::parameter(p, a) { Ok(x) => x, Err(e) => return Some(Err(e)) };
             let before = p.arr.console.maps.len();
             p.arr.console.maps.retain(|m| !(m.0 == t && m.1 == par));
-            if before == p.arr.console.maps.len() { return Some(Err(("not_found", format!("{t} {par} has no MIDI mapping")))); }
-            Ok(json!({"control": format!("{t}>>{par}")}))
+            if before == p.arr.console.maps.len() { return Some(Err(("not_found", "that parameter has no MIDI mapping".into()))); }
+            Ok(json!({"control": name}))
         }
         // W16: the refusals are the real engine's (measured, `rune-w16/probe/p16.out`); the reply of a
         // bound control was not measured (binding one on a real engine listens on the machine's MIDI inputs).
-        "controller.feedback" => {
+        "controller.feedback" | "controller.soft_takeover" => {
+            // By its place, or by its name when only one has it.
             let c = a["control"].as_str().unwrap_or("").to_string();
-            let maps = &p.arr.console.maps;
-            if maps.is_empty() { return Some(Err(("not_found", "this project has no MIDI-bound control: bind one with MIDI learn (midi.learn_toggle), or name one through controller.template_apply".into()))); }
-            if !maps.iter().any(|m| format!("{}>>{}", m.0, m.1) == c) { return Some(Err(("not_found", format!("no model in this project is named '{c}'")))); }
+            let maps: Vec<_> = p.arr.console.maps.iter().map(|m| (m.0.clone(), m.1.clone())).collect();
+            let me = if a.get("track").is_some() {
+                match super::w17::parameter(p, a) {
+                    Err(e) => return Some(Err(e)),
+                    Ok((me, _)) if maps.contains(&me) => me,
+                    Ok((_, name)) => return Some(Err(("not_found", format!("'{name}' is not driven by a MIDI controller")))),
+                }
+            } else {
+                if maps.is_empty() { return Some(Err(("not_found", "this project has no MIDI-bound control: bind one with MIDI learn (midi.learn_toggle), or name one through controller.template_apply".into()))); }
+                let mut found = maps.iter().filter(|m| super::w17::full_name(p, &m.0, &m.1) == c);
+                match (found.next(), found.next()) {
+                    (Some(m), None) => m.clone(),
+                    (Some(_), Some(_)) => return Some(Err(("refused", format!("'{c}' names 2 MIDI-bound controls, so which one to change is not answerable; nothing was changed")))),
+                    _ => return Some(Err(("not_found", format!("no model in this project is named '{c}'")))),
+                }
+            };
+            let c = super::w17::full_name(p, &me.0, &me.1);
             let on = a["enabled"] != false;
-            p.arr.console.feedback.retain(|x| *x != c);
-            if on { p.arr.console.feedback.push(c.clone()); }
-            Ok(json!({"control": c, "feedback": on}))
+            let led = cmd == "controller.feedback";
+            let list = if led { &mut p.arr.console.feedback } else { &mut p.arr.console.soft };
+            list.retain(|x| *x != me);
+            if on { list.push(me); }
+            Ok(json!({"control": c, if led { "feedback" } else { "soft_takeover" }: on}))
         }
         "modulator.formula_set" | "modulator.trigger_set" => {
             let m = a["modulator"].as_str().unwrap_or("").to_string();

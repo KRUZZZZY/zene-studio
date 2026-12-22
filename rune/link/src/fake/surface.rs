@@ -147,7 +147,7 @@ impl FSurface {
                 }
                 Ok(json!({"enabled": true, "window_ms": self.window_ms.unwrap_or(400)}))
             }
-            "window.get_state" | "task.show" | "window.undo_history" | "window.command_palette" => Err(("requires", format!("command '{cmd}' requires an interface: this instance has no main window"))),
+            "window.get_state" | "window.tidy" | "task.show" | "window.undo_history" | "window.command_palette" => Err(("requires", format!("command '{cmd}' requires an interface: this instance has no main window"))),
             "app.help" => Err(("requires", format!("command '{cmd}' requires a display (headless instance)"))),
             "mixer.cpu_load" => Ok(json!({"engine_percent": 1.0, "total_percent": 0.1, "synthesis_total_percent": 0.0, "channels": [{"channel": "ch-0", "name": "Master", "cpu_percent": 0.1, "devices": []}], "tracks": [], "late_periods": {"count": 0, "held": 64, "marks": []}, "audio_device": {"backend": "Dummy (no sound output)", "xruns": {"available": false, "unit": "count"}}})),
             c if c.starts_with("workflow.") => return self.workflow(c, args),

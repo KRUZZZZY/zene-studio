@@ -4,14 +4,7 @@
 //! undo and redo go to the engine's journal, a refused edit is reverted and said, strips are the
 //! engine's channels (nothing created behind the user's back), and no frame waits for the engine.
 
-#[cfg(not(unix))]
-#[test]
-fn sync_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the UI sync tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
@@ -31,7 +24,7 @@ mod unix {
     static N: AtomicU32 = AtomicU32::new(0);
 
     fn dir() -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/zy-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let d = zene_link::fake::tmp().join(format!("zy-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -57,7 +50,7 @@ mod unix {
     impl Rig {
         fn new(p: FProject) -> Rig {
             let d = dir();
-            let fe = FakeEngine::start_with(&d.join("e.sock"), FakeConfig::default(), p).unwrap();
+            let fe = FakeEngine::start_with(&zene_link::runtime::endpoint_in(&d), FakeConfig::default(), p).unwrap();
             let opts = SessionOptions { log_dir: Some(d.join("logs")), state_poll: Duration::from_millis(50), reconnect_backoff: Duration::from_millis(20), ..Default::default() };
             let mut e = ZeneEngine::start(Session::attach(&fe.socket, opts));
             let model = crate::engine::Engine::take_reload(&mut e).unwrap_or_else(empty_project);

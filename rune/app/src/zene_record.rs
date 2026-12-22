@@ -998,7 +998,7 @@ impl RecordLink {
 }
 
 /// Where takes are kept as files: a folder beside the project file ("<name> takes"), or for a
-/// project never saved `ZENE_RUNE_TAKES_DIR`, else `$XDG_STATE_HOME/zene-rune/takes` (never the
+/// project never saved `ZENE_RUNE_TAKES_DIR`, else `takes` in the state folder ([`crate::folders`]; never the
 /// temporary folder: a take must outlive a reboot). `None` when no folder can be made (the engine
 /// then picks its own place).
 fn takes_dir(p: &EProject) -> Option<std::path::PathBuf> {
@@ -1010,7 +1010,7 @@ fn takes_dir(p: &EProject) -> Option<std::path::PathBuf> {
         }
         None => match std::env::var_os("ZENE_RUNE_TAKES_DIR") {
             Some(d) => PathBuf::from(d),
-            None => std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?.join("zene-rune/takes"),
+            None => crate::folders::state()?.join("takes"),
         },
     };
     std::fs::create_dir_all(&dir).ok()?;

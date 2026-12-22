@@ -4,7 +4,7 @@
 use rune::{Key, Mods};
 use serde_json::json;
 
-use crate::arrange_tests::unix::Rig;
+use crate::arrange_tests::on_engine::Rig;
 use crate::command::Command;
 use crate::desk::DeskCmd;
 use crate::w15_tests::{ch, clean, get, keyon, press, sent, song};

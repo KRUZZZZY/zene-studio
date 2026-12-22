@@ -36,6 +36,11 @@ impl Art {
         }
         self.cache = Some(cache);
     }
+    /// An encoded picture, decoded on the image worker (W20: the video lane's).
+    pub fn decode(&mut self, bytes: Vec<u8>) -> Option<Image> {
+        // A window without `setup` (a test's) has no waker: its pictures show with its next frame.
+        Some(self.cache.get_or_insert_with(|| ImageCache::new(std::sync::Arc::new(|| {}))).load(bytes))
+    }
     /// Pattern `i` (wrapping), once loading has started.
     pub fn pattern(&self, i: usize) -> Option<&Image> {
         if self.images.is_empty() { None } else { self.images.get(i % self.images.len()) }

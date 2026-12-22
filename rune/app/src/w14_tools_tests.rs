@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::Rig;
+use crate::arrange_tests::on_engine::Rig;
 use crate::command::Command;
 use crate::model::*;
 use crate::tools_ui::{Panel, TCmd};

@@ -5,14 +5,7 @@
 //! window, closed with its device, refused, unavailable, a parent the engine cannot find) and the
 //! accessibility tree. The real-engine version is `real_plugin_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn plugin_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the plug-in UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
@@ -21,7 +14,7 @@ mod unix {
     use zene_link::fake::mixer::instrument;
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::{Rig, collect};
+    use crate::arrange_tests::on_engine::{Rig, collect};
     use crate::command::Command;
     use crate::plugins::{NativeWindow, PluginCmd, native_window, set_native_window};
 

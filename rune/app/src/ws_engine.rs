@@ -16,6 +16,7 @@
 use rune::{El, TextEdit, col, row};
 use serde_json::{Value, json};
 
+use crate::front::{Answer, Ask, Refusal, Then};
 use crate::desk::DeskView;
 use crate::desk_ui::{btn, chip, note};
 use crate::project_file::FileOp;
@@ -65,15 +66,31 @@ pub fn audio_args(on: bool, peer: &str, port: &str) -> Result<Value, String> {
     Ok(a)
 }
 
+/// The engine's answer to a copy: kept for a paste, here or in another project.
+pub fn copied(s: &mut App, name: String, v: &Value) -> Answer {
+    let Some(p) = v["payload"].as_str() else { return Err(Refusal { kind: "refused".into(), message: "the engine answered no tracks to keep".into() }) };
+    s.w16.ws.said = format!("Copied '{name}': switch to the other project and paste it there");
+    s.status = s.w16.ws.said.clone();
+    s.front.tracks = Some((name, p.to_string()));
+    Ok(json!({}))
+}
+
 pub fn run(s: &mut App, c: EngCmd) {
     match c {
         EngCmd::Switch(path, keep_reference) => s.file_replace(FileOp::SwitchProject { path: path.map(Into::into), keep_reference }),
         EngCmd::CopyTracks => match s.focus_track().and_then(crate::w7::etrack) {
-            Some(t) => send(s, "project.copy_tracks", json!({"tracks": [t]}), "Project: copy the selected track for another project".into()),
+            Some(t) => {
+                let name = s.focus_track().and_then(|id| s.project.track(id)).map(|t| t.name.clone()).unwrap_or_else(|| t.clone());
+                s.w16.ws.said.clear();
+                if let Err(why) = s.engine.front_ask(Ask { reply: None, cmd: "project.copy_tracks".into(), args: json!({"tracks": [t]}), then: Then::Tracks(name) }) {
+                    s.w16.ws.said = why;
+                }
+            }
             None => s.w16.ws.said = "Not sent: select a track to copy".into(),
         },
         EngCmd::PasteTracks => {
-            let args = s.engine.desk().and_then(|d| d.copied_tracks.as_ref()).map_or_else(|| json!({}), |p| json!({"payload": p}));
+            // Nothing copied here: the engine's own clipboard, or its refusal.
+            let args = s.front.tracks.as_ref().map_or(json!({}), |t| json!({"payload": t.1}));
             send(s, "project.paste_tracks", args, "Project: paste tracks from another project".into());
         }
         EngCmd::Audio(on) => match audio_args(on, &s.w16.launch.eng.peer.text, &s.w16.launch.eng.port.text) {

@@ -6,14 +6,7 @@
 //! to per-strip polling on an engine without `mixer.meters`; and transport keys work whenever
 //! focus is not in a text field. The real-engine versions are in `real_transport_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn transport_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the transport tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
@@ -35,7 +28,7 @@ mod unix {
     const T: Duration = Duration::from_secs(8);
 
     fn dir() -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/zt-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let d = zene_link::fake::tmp().join(format!("zt-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -64,7 +57,7 @@ mod unix {
         }
         pub fn with(p: FProject, cfg: FakeConfig) -> Rig {
             let d = dir();
-            let fe = FakeEngine::start_with(&d.join("e.sock"), cfg, p).unwrap();
+            let fe = FakeEngine::start_with(&zene_link::runtime::endpoint_in(&d), cfg, p).unwrap();
             let opts = SessionOptions { log_dir: Some(d.join("logs")), state_poll: Duration::from_millis(50), reconnect_backoff: Duration::from_millis(20), ..Default::default() };
             let mut e = ZeneEngine::start(Session::attach(&fe.socket, opts));
             let model = e.take_reload().unwrap_or_else(empty_project);

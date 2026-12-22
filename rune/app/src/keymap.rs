@@ -17,7 +17,7 @@ use crate::command::{ACTIONS, Action, Chord, ChordKey};
 pub const FILE_FORMAT: &str = "zene-rune-keys";
 
 /// The keys a binding may use, said when a captured key cannot be bound.
-pub const BINDABLE: &str = "letters, digits, punctuation, Space, Delete, Home, Enter and the arrow keys, alone or with Ctrl (Cmd on macOS) and Shift";
+pub const BINDABLE: &str = "letters, digits, punctuation, Space, Delete, Home, Enter, the arrow keys and F2 to F24, alone or with Ctrl (Cmd on macOS) and Shift";
 
 /// A chord in the file form: `Primary+Shift+K`, `Space`, `Shift+Left`.
 pub fn chord_text(c: &Chord) -> String {
@@ -32,6 +32,7 @@ pub fn chord_text(c: &Chord) -> String {
         ChordKey::Enter => "Enter".into(),
         ChordKey::Up => "Up".into(),
         ChordKey::Down => "Down".into(),
+        ChordKey::F(n) => format!("F{n}"),
     };
     format!("{}{}{k}", if c.primary { "Primary+" } else { "" }, if c.shift { "Shift+" } else { "" })
 }
@@ -61,9 +62,10 @@ pub fn parse_chord(text: &str) -> Result<Chord, String> {
         "left" => ChordKey::Left,
         "right" => ChordKey::Right,
         "escape" | "esc" => ChordKey::Escape,
-        "enter" => ChordKey::Enter,
+        "enter" | "return" => ChordKey::Enter,
         "up" => ChordKey::Up,
         "down" => ChordKey::Down,
+        s if s.len() > 1 && s.starts_with('f') && s[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => ChordKey::F(s[1..].parse().unwrap_or(1)),
         s if s.chars().count() == 1 => ChordKey::Char(s.chars().next().unwrap_or(' ')),
         _ => return Err(format!("'{text}': '{last}' is not a key Rune's key map takes ({BINDABLE})")),
     };
@@ -87,6 +89,9 @@ pub fn chord_from_event(ev: &KeyEvent) -> Result<Chord, String> {
         Key::Up => ChordKey::Up,
         Key::Down => ChordKey::Down,
         Key::Enter => ChordKey::Enter,
+        Key::Function(1) => return Err("F1 opens the help for the focused control and Shift+F1 is What's This?: they stay as they are".into()),
+        Key::Function(6) => return Err("F6 moves between the window's regions: it stays as it is".into()),
+        Key::Function(n) => ChordKey::F(*n),
         k => return Err(format!("{k:?} cannot be bound: Rune's key map takes {BINDABLE}")),
     };
     // A typed capital is Shift held; punctuation keeps the character the layout gave.
@@ -211,7 +216,8 @@ mod tests {
         assert_eq!(parse_chord("Ctrl+Shift+k").unwrap(), Chord { primary: true, shift: true, key: ChordKey::Char('k') });
         assert_eq!(parse_chord("Primary++").unwrap().key, ChordKey::Char('+'));
         assert!(parse_chord("Alt+K").unwrap_err().contains("not a modifier"));
-        assert!(parse_chord("F5").unwrap_err().contains("not a key"));
+        assert_eq!(parse_chord("F5").unwrap().key, ChordKey::F(5));
+        assert!(parse_chord("Insert").unwrap_err().contains("not a key"));
         assert!(parse_chord("").is_err());
     }
 

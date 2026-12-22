@@ -5,6 +5,7 @@
 //! two devices the Qt menu singles out: a Convolution Reverb's impulse response
 //! (`plugin.impulse_load`, the chosen file) and a Recorder's take (`plugin.record` on/off: no undo
 //! step, the engine's answer is said; `plugin.recorder_land` puts the last take on a new track).
+//! W19: a device that holds an amp model (Neural Amp) opens another here (`plugin.open_file`).
 //! Reads while open: `plugin.options` and the chain's `dsp.get_state` (the plug-in's name).
 
 use rune::{El, row};
@@ -41,6 +42,22 @@ fn plugin_name(d: &DeskView, target: &str, id: &str) -> Option<String> {
     let own = v["chains"][0]["devices"].as_array()?.iter().find(|x| x["id"] == id);
     // W17: or a device of the rack's parallel chains.
     own.or_else(|| crate::knobs::rack_device(d.get("rack.get_state", &json!({"channel": target}))?, id).map(|x| x.1))?["plugin"].as_str().map(String::from)
+}
+
+/// W19: what a device says of its amp model, in the engine's words, and whether the model failed; `None`
+/// for a device without one (or an engine that does not publish it).
+pub fn model(dev: &Value) -> Option<(String, bool)> {
+    let state = dev["model_state"].as_str()?;
+    let (path, said) = (dev["model_path"].as_str().unwrap_or(""), dev["model_status"].as_str().unwrap_or(state));
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    // The engine's words carry the whole path; the card has room for the file's name.
+    let said = if path.is_empty() { said.to_string() } else { said.replace(path, file) };
+    Some((if path.is_empty() || said.contains(file) { said } else { format!("{file}: {said}") }, state == "failed"))
+}
+
+/// Whether a device in this answer (`rack.get_state`, `dsp.get_state`) is still loading its model.
+pub fn loading(v: &Value) -> bool {
+    v["chains"].as_array().into_iter().flatten().flat_map(|k| k["device_list"].as_array().or(k["devices"].as_array()).into_iter().flatten()).any(|x| x["model_state"] == "loading")
 }
 
 fn names(s: &App, t: &Theme, target: &str, dv: &DeviceView, o: &Value) -> El {
@@ -89,6 +106,13 @@ pub fn more(s: &App, t: &Theme, d: &DeskView, target: &str, dv: &DeviceView) -> 
                 .child(btn(t, format!("more-rec-off-{id}"), "Stop", format!("Stop {name}'s take"), act("plugin.record", with("on", json!(false)), "Stop Recording")))
                 .child(btn(t, format!("more-rec-land-{id}"), "Take to a new track", format!("Put {name}'s last take on a new audio track"), act("plugin.recorder_land", dev.clone(), "Put the Last Take on a New Track"))))
                 .child(note(t, "The engine reports a take only in its answer to Record and Stop (shown in the status line)."));
+        }
+        // W19: any device that holds an amp model says so in its row.
+        _ if crate::knobs::device_of(d, target, &id).and_then(model).is_some() => {
+            let f = crate::drum_ui::chosen(s);
+            let go = if f.is_empty() { Command::Desk(DeskCmd::Say("Choose a .nam file first".into())) } else { act("plugin.open_file", with("path", json!(f)), "Open Amp Model") };
+            c = c.child(section(t, "Amp model")).child(crate::drum_ui::file_row(s, t, "more"))
+                .child(btn(t, format!("more-model-{id}"), "Open the chosen file", format!("Open the chosen .nam file in {name} as its amp model"), go));
         }
         _ => {}
     }

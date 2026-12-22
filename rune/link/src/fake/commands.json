@@ -1447,6 +1447,51 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"name": {
+"type": "string"
+},
+"to": {
+"type": "string"
+}
+},
+"required": [
+"name",
+"to"
+],
+"type": "object"
+},
+"description": "Rename a stored chain preset. The name is the key, so a rename onto a name the store already holds is refused, typed, and changes nothing. Reversible through a recorded action checkpoint that renames the file back.",
+"group": "chain",
+"id": "chain.rename",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"device_count": {
+"type": "integer"
+},
+"dir": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"renamed_to": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
 "root": {
 "description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
 }
@@ -4048,6 +4093,66 @@
 "properties": {
 "clip": {
 "type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The step cursor (`cursor`, ticks) of 'clip' - or, with none given, of the clip that takes the MIDI keys - whether that clip is `enabled`, and the `step` and `length` in force.",
+"group": "note",
+"id": "note.step_input_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"step": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Step entry from a MIDI keyboard, with no interface needed: while `enabled`, each key the clip's track receives is entered through note.step_input - at the clip's step cursor, with `length` ticks, moving the cursor on by `step` (both 12, a sixteenth, until set; `length` follows a new `step` unless gi",
+"group": "note",
+"id": "note.step_input_set",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
 },
 "edits": {
 "type": "array"
@@ -5357,12 +5462,28 @@
 ],
 "type": "string"
 },
+"bit_rate": {
+"enum": [
+64,
+128,
+160,
+192,
+256,
+320
+],
+"type": "integer"
+},
 "channels": {
 "enum": [
 "stereo",
 "surround"
 ],
 "type": "string"
+},
+"compression_level": {
+"maximum": 8,
+"minimum": 0,
+"type": "integer"
 },
 "format": {
 "enum": [
@@ -5412,11 +5533,23 @@
 "bit_depth": {
 "type": "string"
 },
+"bit_rate": {
+"type": [
+"integer",
+"null"
+]
+},
 "bytes": {
 "type": "integer"
 },
 "channels": {
 "type": "string"
+},
+"compression_level": {
+"type": [
+"integer",
+"null"
+]
 },
 "dir": {
 "type": "string"
@@ -6960,11 +7093,15 @@
 {
 "args_schema": {
 "additionalProperties": false,
-"properties": {},
+"properties": {
+"payload": {
+"type": "string"
+}
+},
 "required": [],
 "type": "object"
 },
-"description": "Paste the tracks project.copy_tracks put on the clipboard into this project, each keeping its mixer channel: the channel of the same name in this project, or a new one made with the source channel's name, colour, volume, pan and hardware routing (direct out, cue sends, insert send and return); 'crea",
+"description": "Paste the tracks of 'payload' (as project.copy_tracks answered it) or, without it, the tracks project.copy_tracks put on the clipboard, into this project, each keeping its mixer channel: the channel of the same name in this project, or a new one made with the source channel's name, colour, volume, pan and hardware routing (direct out, cue sends, insert send and return); 'created_channels' lists the new ones. A track on the master stays on it. Tracks get ids of their own. One undo step removes the tracks and the channels made for them.",
 "group": "project",
 "id": "project.paste_tracks",
 "mutating": true,
@@ -7160,6 +7297,11 @@
 "additionalProperties": false,
 "properties": {
 "setting": {
+"enum": [
+"on",
+"off",
+"default"
+],
 "type": "string"
 }
 },
@@ -7168,7 +7310,7 @@
 ],
 "type": "object"
 },
-"description": "Choose whether THIS project saves its undo history with it (WF-033): 'on' or 'off' overrides the global default (setting undohistory/persist, off unless changed), 'default' follows it. Saved with the project. The newest undo steps (undohistory/steps, 20) are written by project.save and the interface",
+"description": "Choose whether THIS project saves its undo history with it (WF-033): 'on' or 'off' overrides the global default (setting undohistory/persist, off unless changed), 'default' follows it. Saved with the project. The newest undo steps (undohistory/steps, 20) are written by project.save and the interface's Save as compressed whole-project snapshots under a cap (undohistory/capmb, 64 MB); steps made before it was turned on cannot be saved.",
 "group": "project",
 "id": "project.set_undo_history",
 "mutating": true,
@@ -8526,6 +8668,22 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"bit_rate": {
+"enum": [
+64,
+128,
+160,
+192,
+256,
+320
+],
+"type": "integer"
+},
+"compression_level": {
+"maximum": 8,
+"minimum": 0,
+"type": "integer"
+},
 "format": {
 "enum": [
 "wav",
@@ -8534,6 +8692,11 @@
 "mp3"
 ],
 "type": "string"
+},
+"loop_repeats": {
+"maximum": 1000,
+"minimum": 1,
+"type": "integer"
 },
 "out": {
 "type": "string"
@@ -8563,6 +8726,18 @@
 "bit_depth": {
 "type": "string"
 },
+"bit_rate": {
+"type": [
+"integer",
+"null"
+]
+},
+"compression_level": {
+"type": [
+"integer",
+"null"
+]
+},
 "count": {
 "type": "integer"
 },
@@ -8571,6 +8746,9 @@
 },
 "format": {
 "type": "string"
+},
+"loop_repeats": {
+"type": "integer"
 },
 "sample_rate": {
 "type": "integer"
@@ -8654,6 +8832,25 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"as_loop": {
+"type": "boolean"
+},
+"bit_rate": {
+"enum": [
+64,
+128,
+160,
+192,
+256,
+320
+],
+"type": "integer"
+},
+"compression_level": {
+"maximum": 8,
+"minimum": 0,
+"type": "integer"
+},
 "end_ticks": {
 "maximum": 2147483647,
 "minimum": 0,
@@ -8667,6 +8864,11 @@
 "mp3"
 ],
 "type": "string"
+},
+"loop_repeats": {
+"maximum": 1000,
+"minimum": 1,
+"type": "integer"
 },
 "operation": {
 "enum": [
@@ -12196,6 +12398,9 @@
 "feedback": {
 "type": "boolean"
 },
+"param": {
+"type": "string"
+},
 "parameter": {
 "type": "string"
 },
@@ -12214,7 +12419,7 @@
 ],
 "type": "object"
 },
-"description": "Map a parameter to a MIDI controller without learn: the parameter as automation.* addresses it (track + parameter) or by the name controller.surface_state shows ('target'); control-change 'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and 'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step.",
+"description": "Map a parameter to a MIDI controller without learn: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), a mixer channel's fader or pan ('track' its ch-<n> id, 'param' volume or pan), or by the name controller.surface_state shows ('target', which cannot tell two tracks of one name apart); control-change 'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and 'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step.",
 "group": "controller",
 "id": "controller.map",
 "mutating": true,
@@ -12227,6 +12432,9 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"param": {
+"type": "string"
+},
 "parameter": {
 "type": "string"
 },
@@ -12244,6 +12452,73 @@
 "group": "controller",
 "id": "controller.unmap",
 "mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"feedback": {
+"type": "boolean"
+},
+"param": {
+"type": "string"
+},
+"parameter": {
+"type": "string"
+},
+"soft_takeover": {
+"type": "boolean"
+},
+"target": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Map the parameter named - 'track' and 'parameter' or 'param', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; midi.learn_get_state says what is waited for and what the last one mapped.",
+"group": "midi",
+"id": "midi.learn_start",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "End the learn midi.learn_start began; `cancelled` is false when none was on.",
+"group": "midi",
+"id": "midi.learn_cancel",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Whether a learn midi.learn_start began is on (`learning`), the `control` it is for, what the `last` one mapped (`control`, `channel`, `controller`; null when none has) and, when the last mapping was refused, why (`refusal`).",
+"group": "midi",
+"id": "midi.learn_get_state",
+"mutating": false,
 "requires": [],
 "result_schema": {
 "type": "object"
@@ -14827,12 +15102,31 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"as_loop": {
+"type": "boolean"
+},
+"bit_rate": {
+"enum": [
+64,
+128,
+160,
+192,
+256,
+320
+],
+"type": "integer"
+},
 "channels": {
 "enum": [
 "stereo",
 "surround"
 ],
 "type": "string"
+},
+"compression_level": {
+"maximum": 8,
+"minimum": 0,
+"type": "integer"
 },
 "end_ticks": {
 "maximum": 2147483647,
@@ -14848,6 +15142,11 @@
 ],
 "type": "string"
 },
+"loop_repeats": {
+"maximum": 1000,
+"minimum": 1,
+"type": "integer"
+},
 "out": {
 "type": "string"
 },
@@ -14862,12 +15161,76 @@
 ],
 "type": "object"
 },
-"description": "Render the current session to a file and return its hash (headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render only that span of the song (a selection), in which case the span is rendered exactly - no tail bar and no loop repetition - and the reply reports the range",
+"description": "Render the current session to a file and return its hash (headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render only that span of the song (a selection), in which case the span is rendered exactly - no tail bar, and once unless `loop_repeats` says otherwise - and the",
 "group": "render",
 "id": "render.render",
 "mutating": false,
 "requires": [],
 "result_schema": {
+"additionalProperties": false,
+"properties": {
+"applied_preset": {
+"type": "string"
+},
+"as_loop": {
+"type": "boolean"
+},
+"bit_depth": {
+"type": "string"
+},
+"bit_rate": {
+"type": [
+"integer",
+"null"
+]
+},
+"bytes": {
+"type": "number"
+},
+"channel_layout": {
+"type": "string"
+},
+"channels": {
+"type": "integer"
+},
+"compression_level": {
+"type": [
+"integer",
+"null"
+]
+},
+"format": {
+"type": "string"
+},
+"frames": {
+"type": "integer"
+},
+"hardware_inserts": {
+"type": "object"
+},
+"loop_repeats": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"range": {
+"type": [
+"object",
+"null"
+]
+},
+"sample_rate": {
+"type": "integer"
+},
+"sha256": {
+"type": "string"
+},
+"stereo_mode": {
+"type": "string"
+}
+},
+"required": [],
 "type": "object"
 }
 },
@@ -16284,6 +16647,9 @@
 "path": {
 "type": "string"
 },
+"plugin": {
+"type": "string"
+},
 "target": {
 "type": "string"
 }
@@ -16300,6 +16666,22 @@
 "mutating": true,
 "requires": [],
 "result_schema": {
+"additionalProperties": false,
+"properties": {
+"device_plugin": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [],
 "type": "object"
 }
 },
@@ -19615,6 +19997,9 @@
 "index": {
 "type": "integer"
 },
+"param": {
+"type": "string"
+},
 "parameter": {
 "type": "string"
 },
@@ -19630,7 +20015,7 @@
 ],
 "type": "object"
 },
-"description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter) or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply gives `control` (the parameter's full name), `index` and `connected`. One undo step.",
+"description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), or by the name controller.surface_state shows ('target'). Refused, with nothing chan",
 "group": "songcontroller",
 "id": "songcontroller.connect",
 "mutating": true,
@@ -19643,6 +20028,9 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"param": {
+"type": "string"
+},
 "parameter": {
 "type": "string"
 },
@@ -19656,7 +20044,7 @@
 "required": [],
 "type": "object"
 },
-"description": "Take a parameter's connection to a song controller off (the parameter addressed as songcontroller.connect takes it). not_found when it has none; a MIDI mapping is controller.unmap's. The reply gives `control`, the `index` of the controller it was connected to and `connected` (false). One undo step, which connects it to the same controller again.",
+"description": "Take a parameter's connection to a song controller off (the parameter addressed as songcontroller.connect takes it). not_found when it has none; a MIDI mapping is controller.unmap's. The reply gives `control`, the `index` of the controller it was connected to and `connected` (false). One undo step, ",
 "group": "songcontroller",
 "id": "songcontroller.disconnect",
 "mutating": true,
@@ -23382,6 +23770,12 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"data": {
+"type": "object"
+},
+"kind": {
+"type": "string"
+},
 "name": {
 "type": "string"
 },
@@ -23394,7 +23788,7 @@
 ],
 "type": "object"
 },
-"description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused. At most 32 are kept ('max_layouts'), in the config file; one undo step.",
+"description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused; a layout of another 'kind' is replaced only with 'replace' true. At most 32 are kept ('max_layouts'), in the config file; one undo step. A front end in another process gives its own layout as 'kind' (its name) and 'data' (an object only it reads); without them it is the layout of this instance's window.",
 "group": "window",
 "id": "window.layout_save",
 "mutating": true,
@@ -23451,11 +23845,18 @@
 {
 "args_schema": {
 "additionalProperties": false,
-"properties": {},
+"properties": {
+"data": {
+"type": "object"
+},
+"kind": {
+"type": "string"
+}
+},
 "required": [],
 "type": "object"
 },
-"description": "Remember the window layout on screen with the project (the same parts window.layout_save keeps: 'captures' lists them), replacing the one it remembered ('replaced'). Saved with the project and put back when it opens; one undo step ('changed' false, and no step, when it remembered just this one).",
+"description": "Remember the window layout on screen with the project (the same parts window.layout_save keeps: 'captures' lists them), replacing the one it remembered ('replaced'). Saved with the project and put back when it opens; one undo step ('changed' false, and no step, when it remembered just this one). A front end in another process gives its own layout as 'kind' and 'data', as in window.layout_save.",
 "group": "window",
 "id": "window.layout_project_save",
 "mutating": true,
@@ -24444,12 +24845,21 @@
 },
 "enabled": {
 "type": "boolean"
+},
+"param": {
+"type": "string"
+},
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
 }
 },
 "required": [],
 "type": "object"
 },
-"description": "Turn LED/feedback output on or off for one MIDI-bound control. With feedback on, every control-change that moves the model is written back to the controller as a control-change on the channel the hardware transmits on, so a motorised fader or a lit ring follows the value the project holds - including after a project load, a MIDI-learn binding or an automation step. Enabling it also moves the control's MIDI port to Duplex mode, because a port that is not output-enabled cannot carry the write; that port mode is serialized in the project, which is why this command records a transaction. 'written' reports whether THIS call's own feedback write was handed to the port's output path, and 'output_events_written' is the port's own count of control-changes that reached the MIDI client - 'written': false with a port that is not output-enabled is the honest answer, not an error. Without a real controller attached nothing consumes the bytes; the count is a write to the client, not a proof that a lamp lit.",
+"description": "Turn LED/feedback output on or off for one MIDI-bound control (named as controller.soft_takeover names it). With feedback on, every control-change that moves the model is written back to the controller as a control-change on the channel the hardware transmits on, so a motorised fader or a lit ring follows the value the project holds - including after a project load, a MIDI-learn binding or an automation step. Enabling it also moves the control's MIDI port to Duplex mode, because a port that is not output-enabled cannot carry the write; that port mode is serialized in the project, which is why this command records a transaction. 'written' reports whether THIS call's own feedback write was handed to the port's output path, and 'output_events_written' is the port's own count of control-changes that reached the MIDI client - 'written': false with a port that is not output-enabled is the honest answer, not an error. Without a real controller attached nothing consumes the bytes; the count is a write to the client, not a proof that a lamp lit.",
 "group": "controller",
 "id": "controller.feedback",
 "mutating": true,
@@ -24734,6 +25144,221 @@
 "type": "object"
 }
 },
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"cascade",
+"tile"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Tidy the floating windows - detached panels, dialogs (not a modal prompt), plug-in windows - over the main window's screen: 'cascade' (the default: stepped from its top left corner, starting again before the middle) or 'tile' (a grid). Interface state.",
+"group": "window",
+"id": "window.tidy",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "One guided tour ('name', as app.tours lists it) for a front end that shows it itself: each step's 'title' and 'text', the 'target' it points at (a control's id; empty for none) and the 'panel' to show first. Reads only; app.tour plays it in the interface.",
+"group": "app",
+"id": "app.tour_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"max_width": {
+"maximum": 1920,
+"minimum": 16,
+"type": "integer"
+},
+"seconds": {
+"type": "number"
+},
+"ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "One picture of the project's video, for a preview that follows the play head: the frame at song position `ticks` or `seconds` (the play head when neither is given), at most `max_width` pixels wide (480; never larger than the video), written as a PNG. `file` is its path - each call a new name, the la",
+"group": "video",
+"id": "video.frame",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"points": {
+"maximum": 512,
+"minimum": 2,
+"type": "integer"
+},
+"stride": {
+"maximum": 2048,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "One mixer channel's stereo picture, for a phase scope (goniometer): `points`, its newest frames as [left, right] pairs, oldest first - 'points' of them (2..512, 256 by default), every 'stride'-th frame (1 by default; points times stride at most 4096) - and `correlation` (+1 in phase, 0 unrelated, -1",
+"group": "meter",
+"id": "meter.scope",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"level": {
+"enum": [
+"all",
+"errors",
+"off"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "What a screen reader is told without asking: 'level' all (errors, refused edits, recording starting and stopping, a project saved or opened, a finished job - the default), errors (errors and refusals only) or off. The same message is never spoken twice within a second, and values are spoken only for",
+"group": "view",
+"id": "view.announcements",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Which front end answers the interface commands: `window` (this instance has its own), `attached`, its `name`, what it `handles`, its `actions`, how many requests are `waiting` for it, and `delegable`, the commands a front end can take: those that require the interface and change no project state.",
+"group": "interface",
+"id": "interface.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Start a guided tour ('name', as app.tours lists it): each step points at a part of the window - showing its panel first when it is hidden - with Back, Next and Close. Interface state.",
+"group": "app",
+"id": "app.tour",
+"mutating": false,
+"requires": [
+"display",
+"interface"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "MX-137: open the Phase Scope (an open one is raised and moved) on mixer channel 'channel' (a ch-<n> id; left out, the open one's channel, else the master): a goniometer of the channel's newest frames - mono stands up the middle, out of phase lies flat, the left channel alone leans left - beside its ",
+"group": "window",
+"id": "window.phase_scope",
+"mutating": false,
+"requires": [
+"interface"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"channel_name": {
+"type": "string"
+},
+"correlation": {
+"type": "number"
+},
+"frames_seen": {
+"type": "number"
+},
+"shown": {
+"type": "boolean"
+}
+},
+"required": [],
 "type": "object"
 }
 }

@@ -167,14 +167,13 @@ fn the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key() {
     assert!(rt.state.rollx.marks.menu.is_none() && !has(&rt, "key-menu"));
 }
 
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use rune::{Key, Mods};
     use serde_json::{Value, json};
     use zene_link::fake::project::FProject;
 
     use super::{NoteTool, RollCmd, click, has};
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::key_marks::MarkCmd;
     use crate::model::*;

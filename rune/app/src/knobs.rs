@@ -3,16 +3,18 @@
 //! controller's (`songcontroller.list` / `songcontroller.param_set`, `ctl_rack.rs`); and for a device of a
 //! rack's parallel chain (`rack.get_state` / `plugin.param_set`, `cards_ui.rs`). A row is
 //! `{param, display_name, type: float|int|bool, value, min, max, step, default?, automated?, choices?}`;
-//! nothing about any one parameter is written here but that three of them are keys of the keyboard.
+//! nothing about any one parameter is written here but that three of them are keys of the keyboard. An LFO's
+//! shapes and multipliers are named by the engine's `choices` alone: an engine that sends none has a number there.
 //!
 //! - A **float or int** is a knob: drag up or down (Shift: fine), arrows (Shift: one engine step),
 //!   Enter or its number to type a value, double-click, Delete or Reset for the row's `default`.
 //! - A **bool** is a switch. A row with **`choices`** (its value is the index) is a radio group; more
 //!   than [`FEW`] of them open as a list from the chosen one's name.
-//! - **One edit, one undo step.** The engine merges no `param_set` into the one before it
-//!   (`control.undo_depth`'s `coalescing.commands` names neither `track.` nor `songcontroller.param_set`,
-//!   measured), so a drag is
-//!   drawn here and sent once, when it is let go: it is not heard while it moves.
+//! - **One turn, one undo step.** A drag sends its values while it moves, as a mixer fader does (one request
+//!   in flight, the newest value next), and is heard. The engine merges a run on one knob into one step while
+//!   the values come less than 400 ms apart; a knob held still for longer opens a second engine step (a value
+//!   sent again changes nothing and keeps no run open, measured), so the turn is one step of the UI's own
+//!   history, and one Undo takes all of it back. Escape puts back the value it had.
 //! - **What is drawn is the engine's value.** The one exception is the time between an edit and the
 //!   read that answers it: the value sent is drawn (and is what the next arrow counts from) until the
 //!   engine's own is back. A refused value goes back to the engine's with the reason said.
@@ -35,6 +37,8 @@ pub const FEW: usize = 9;
 pub struct KnobUi {
     /// (key, value when the drag began, value now).
     pub drag: Option<(String, f64, f64)>,
+    /// Whether the drag has sent a value.
+    streamed: bool,
     sent: Option<(String, f64)>,
 }
 
@@ -66,19 +70,6 @@ fn last_word(param: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
-/// Names for the selectors the engine publishes as bare numbers: an instrument LFO's shape
-/// (`EnvelopeAndLfoParameters::LfoShape`), a controller LFO's (`Oscillator::WaveShape`) and its frequency
-/// multiplier. Both shapes' `max` is one past the last shape: that value has no name and is not offered.
-fn known_choices(param: &str) -> Vec<String> {
-    let l: &[&str] = match param {
-        p if p.ends_with(".lfo.wave") => &["Sine", "Triangle", "Saw", "Square", "User wave", "Random"],
-        "wave" => &["Sine", "Triangle", "Saw", "Square", "Moog saw", "Exponential", "White noise", "User wave"],
-        "multiplier" => &["x 1", "x 100", "/ 100"],
-        _ => &[],
-    };
-    l.iter().map(|x| x.to_string()).collect()
-}
-
 impl Row {
     pub fn parse(v: &Value) -> Option<Row> {
         let param = v["param"].as_str()?.to_string();
@@ -91,7 +82,7 @@ impl Row {
             step: v["step"].as_f64().unwrap_or(0.0),
             default: v["default"].as_f64(),
             automated: v["automated"] == true,
-            choices: v["choices"].as_array().map_or_else(|| known_choices(&param), |c| c.iter().map(|c| c.as_str().map_or(c.to_string(), String::from)).collect()),
+            choices: v["choices"].as_array().map_or_else(Vec::new, |c| c.iter().map(|c| c.as_str().map_or(c.to_string(), String::from)).collect()),
             param,
         })
     }
@@ -193,8 +184,11 @@ impl Owner {
     pub fn name(&self) -> &str {
         match self { Owner::Track(_, n) | Owner::Controller(_, n) | Owner::Device(_, _, n) => n }
     }
+    fn args(&self, param: &str, v: f64) -> (&'static str, Value, &'static str) {
+        set_args(&match self { Owner::Track(id, _) => id.clone(), Owner::Controller(i, _) => format!("ctl-{i}"), Owner::Device(ch, id, _) => format!("{ch}/{id}") }, param, v)
+    }
     fn set(&self, param: &str, v: f64) -> Command {
-        let (cmd, args, label) = set_args(&match self { Owner::Track(id, _) => id.clone(), Owner::Controller(i, _) => format!("ctl-{i}"), Owner::Device(ch, id, _) => format!("{ch}/{id}") }, param, v);
+        let (cmd, args, label) = self.args(param, v);
         act(cmd, args, label)
     }
     /// The read whose answer shows this owner's knobs.
@@ -246,6 +240,51 @@ fn shown(s: &App, o: &Owner, r: &Row) -> f64 {
     let (cmd, args) = o.read();
     let waiting = s.engine.desk().is_some_and(|d| !d.settled(cmd, &args));
     s.desk.knob.sent.as_ref().filter(|x| waiting && x.0 == key).map_or(r.value, |x| x.1)
+}
+
+/// The command and the step's name when `cmd` is one of a knob's own acts: its values are one step a turn.
+pub fn own_act(cmd: &str, label: &str) -> Option<(&'static str, &'static str)> {
+    [("track.param_set", "Track Knob"), ("songcontroller.param_set", "Controller Knob"), ("plugin.param_set", "Device Parameter")].into_iter().find(|x| *x == (cmd, label))
+}
+
+impl App {
+    /// A knob's whole edit (a key step, a typed value, a switch, a choice): one value, one step.
+    pub fn knob_act(&mut self, cmd: &'static str, args: &Value, label: &'static str) {
+        match self.engine.knob_stream(cmd, args.clone(), label, true) {
+            Ok(()) => {
+                self.record_engine_step(label);
+                self.status = format!("{label}: sent");
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    /// The knob being turned has a new value: sent now or as soon as the last one is answered.
+    fn knob_turn(&mut self, o: &Owner, r: &Row, v: f64) {
+        let (cmd, args, label) = o.args(&r.param, v);
+        match self.engine.knob_stream(cmd, args, label, false) {
+            Ok(()) => self.desk.knob.streamed = true,
+            Err(e) => self.status = e,
+        }
+    }
+
+    /// The knob is let go (`back`: the drag was cancelled, its first value goes back).
+    fn knob_let_go(&mut self, o: &Owner, r: &Row, back: bool) {
+        let Some((key, from, now)) = self.desk.knob.drag.take() else { return };
+        if !std::mem::take(&mut self.desk.knob.streamed) {
+            return;
+        }
+        let v = if back { from } else { now };
+        let (cmd, args, label) = o.args(&r.param, v);
+        let sent = if back { self.engine.knob_stream(cmd, args, label, true) } else { self.engine.knob_end() };
+        self.record_engine_step(label);
+        self.desk.knob.sent = Some((key, v));
+        self.status = match sent {
+            Err(e) => e,
+            Ok(()) if back => format!("{} is back at {}", r.name, r.text(v)),
+            Ok(()) => format!("{} of {}: {} (one undo step)", r.name, o.name(), r.text(v)),
+        };
+    }
 }
 
 fn send(s: &mut App, o: &Owner, r: &Row, v: f64) {
@@ -331,6 +370,7 @@ fn knob(s: &App, t: &Theme, o: &Owner, r: &Row) -> El {
                 }
                 Phase::Down => {
                     let v = shown(s, &o3, &r3);
+                    s.desk.knob.streamed = false;
                     s.desk.knob.drag = Some((key.clone(), v, v));
                 }
                 Phase::Move => {
@@ -338,15 +378,13 @@ fn knob(s: &App, t: &Theme, o: &Owner, r: &Row) -> El {
                         let per = if tx.mods().shift { 600.0 } else { 150.0 };
                         let v = d.1 - f64::from(g.dy) / per * (r3.max - r3.min);
                         let on_step = if r3.step > 0.0 { r3.min + ((v - r3.min) / r3.step).round() * r3.step } else { v };
-                        d.2 = r3.tidy(on_step);
+                        let v = r3.tidy(on_step);
+                        if v != std::mem::replace(&mut d.2, v) {
+                            s.knob_turn(&o3, &r3, v);
+                        }
                     }
                 }
-                Phase::Up => {
-                    let d = s.desk.knob.drag.take();
-                    if let Some((_, _, v)) = d.filter(|d| !g.cancelled() && d.1 != d.2) {
-                        send(s, &o3, &r3, v);
-                    }
-                }
+                Phase::Up => s.knob_let_go(&o3, &r3, g.cancelled()),
             }
             tx.instant();
         });
@@ -403,9 +441,14 @@ pub fn control(s: &App, t: &Theme, o: &Owner, r: &Row) -> El {
 
 /// Rows laid out: the switches, the knobs, then the selectors.
 pub fn group(s: &App, t: &Theme, o: &Owner, rs: &[Row]) -> El {
+    // W19: in MIDI learn each has its button (`learn.rs`).
+    let learn = |r: &Row| crate::learn::place_of(o, &r.param).and_then(|n| crate::learn::buttons(s, t, &o.key(&r.param), &format!("{} of {}", r.name, o.name()), &n));
     let (mut sw, mut kn, mut se) = (row().w_full().gap(3.0).flex_wrap(), row().w_full().gap(4.0).flex_wrap(), rune::col().w_full().gap(4.0));
     for r in rs {
-        let c = control(s, t, o, r);
+        let mut c = control(s, t, o, r);
+        if let Some(l) = learn(r) {
+            c = rune::col().gap(2.0).child(c).child(l);
+        }
         match r {
             r if r.kind == Kind::Bool => sw = sw.child(c),
             r if !r.choices.is_empty() => se = se.child(c),

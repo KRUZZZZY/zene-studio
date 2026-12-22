@@ -7,21 +7,14 @@
 //! The real-engine version is `real_roll_tests.rs`; the 2,000-note frame measurement is
 //! `perf_piano_roll_2000_notes` at the end.
 
-#[cfg(not(unix))]
-#[test]
-fn piano_roll_engine_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the piano-roll engine tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::time::{Duration, Instant};
 
     use rune::{Key, Mods};
     use serde_json::json;
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::{Rig, collect};
+    use crate::arrange_tests::on_engine::{Rig, collect};
     use crate::command::Command;
     use crate::model::*;
     use crate::state::*;

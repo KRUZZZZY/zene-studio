@@ -112,11 +112,10 @@ impl Transport for Unsupported {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn missing_and_overlong_paths_are_typed() {
         let t = default_transport();

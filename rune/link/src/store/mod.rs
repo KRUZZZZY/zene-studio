@@ -1015,6 +1015,16 @@ impl ProjectStore {
                     continue;
                 }
                 Some("project_changed") => {}
+                Some("parameter_moved") => {
+                    // A MIDI controller's move: no project change and no `seq`, and the value itself.
+                    if let Some(f) = events::moved(ev) {
+                        f.apply(&mut self.base);
+                        self.version += 1;
+                    } else if let (Some(t), true) = (ev["track"].as_str(), ev["parameter"].is_string()) {
+                        self.refresh_devices(t);
+                    }
+                    continue;
+                }
                 _ => {
                     self.stats.events_ignored += 1;
                     continue;

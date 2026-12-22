@@ -7,21 +7,14 @@
 //! real one: the test answers it), and every control is named. The real-engine version is
 //! `real_proj_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn proj_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the Project panel tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use serde_json::json;
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::proj::{ProjCmd, ProjView};
     use crate::surface::RunState;
@@ -248,7 +241,7 @@ mod unix {
         assert!(r.rt.state.status.contains("Reopen") || r.fe.count("project.open") > 0, "{}", r.rt.state.status);
         // An unused file in the media folder: ticked, previewed, removed only after the question.
         std::fs::create_dir_all(d.join("media")).unwrap();
-        let unused = d.join("media/unused.wav");
+        let unused = d.join("media").join("unused.wav");
         std::fs::write(&unused, b"RIFF").unwrap();
         press(&mut r, "proj-refresh");
         press(&mut r, &format!("pk-media.clean-{}", unused.display()));
@@ -462,8 +455,13 @@ mod unix {
             assert!(crate::command::action(id).is_some(), "{id} is an action (so the key map and its editor list it)");
         }
         let up = Chord { primary: true, shift: true, key: ChordKey::Char('9') };
-        assert!(r.rt.state.prefs.rune.keys.conflict("file.version_up", up).is_none(), "Ctrl+Shift+9 is free");
-        r.rt.update(move |s, _| s.prefs.rune.keys.set("file.version_up", Some(up)));
+        r.settle();
+        assert!(r.rt.state.prefs.keys().conflict("file.version_up", up).is_none(), "Ctrl+Shift+9 is free");
+        // W20: the engine keeps this window's keys while it is attached.
+        r.run(Command::Prefs(crate::prefs_cmd::PrefsCmd::Bind("file.version_up", Some(up))));
+        r.settle();
+        r.frames(3);
+        r.settle();
         r.run(Command::SaveAs);
         r.frames(1);
         r.ctrl('9', true);

@@ -484,7 +484,7 @@
   },
   "midi.learn_toggle": {
    "status": "blocked",
-   "blocked_by": "the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools)"
+   "blocked_by": "the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune learns with midi.learn_start instead (W19) and reaches this one through the command form only, where the refusal is shown (real_engine_desk_routing_groups_and_device_tools)"
   },
   "stem.model_download": {
    "status": "blocked",
@@ -495,24 +495,49 @@
    "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   "window.layout_save": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_save' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "status": "equivalent",
+   "note": "W20: a layout is Rune's own `kind` and `data`; another front end's (or the Qt window's) is neither applied nor written over; the project's own comes on screen with it",
+   "evidence": [
+    "test:real_engine_w20_layouts_are_runes_own_kind_and_the_projects_comes_with_it",
+    "test:layouts_are_runes_own_kind_and_another_windows_is_never_applied_or_written_over",
+    "rune/app/src/ws_layouts.rs:1"
+   ]
   },
   "window.layout_project_apply": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_project_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "status": "equivalent",
+   "note": "W20: a layout is Rune's own `kind` and `data`; another front end's (or the Qt window's) is neither applied nor written over; the project's own comes on screen with it",
+   "evidence": [
+    "test:real_engine_w20_layouts_are_runes_own_kind_and_the_projects_comes_with_it",
+    "test:layouts_are_runes_own_kind_and_another_windows_is_never_applied_or_written_over",
+    "rune/app/src/ws_layouts.rs:1"
+   ]
   },
   "shortcuts.list": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.list' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "status": "equivalent",
+   "note": "W20: Rune's actions are the engine's bindings while it is attached; Preferences > Keyboard Shortcuts reads and writes them there and follows shortcuts_changed",
+   "evidence": [
+    "test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file",
+    "test:the_key_map_is_the_engines_a_clash_asks_and_undo_brings_a_key_back",
+    "rune/app/src/keys_engine.rs:1"
+   ]
   },
   "window.layout_project_save": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_project_save' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "status": "equivalent",
+   "note": "W20: a layout is Rune's own `kind` and `data`; another front end's (or the Qt window's) is neither applied nor written over; the project's own comes on screen with it",
+   "evidence": [
+    "test:real_engine_w20_layouts_are_runes_own_kind_and_the_projects_comes_with_it",
+    "test:layouts_are_runes_own_kind_and_another_windows_is_never_applied_or_written_over",
+    "rune/app/src/ws_layouts.rs:1"
+   ]
   },
   "window.fullscreen": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.fullscreen' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "stem.job_start": {
    "status": "equivalent",
@@ -527,16 +552,30 @@
    "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   "view.announcements": {
-   "status": "blocked",
-   "blocked_by": "no read of the level: the command's only argument is required and nothing reports it (W6 repro ~/.cache/zene-tmp/rune-w6/probe/repro_gaps.py, gap 3); Rune keeps its own level (Preferences > Accessibility), which its announcements obey"
+   "status": "equivalent",
+   "note": "W20: Preferences > Accessibility writes the engine's level and follows it (another client, an undo); without such an engine the level is Rune's own setting",
+   "evidence": [
+    "test:real_engine_w20_the_announcement_level_is_the_engines",
+    "test:the_announcement_level_is_the_engines"
+   ]
   },
   "app.about": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires` (the engine has no main window); Rune's About (Preferences > Help and About) shows app.version and Rune's own version instead (rune/app/src/prefs_engine_ui.rs:280)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.layout_apply": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.layout_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+   "status": "equivalent",
+   "note": "W20: a layout is Rune's own `kind` and `data`; another front end's (or the Qt window's) is neither applied nor written over; the project's own comes on screen with it",
+   "evidence": [
+    "test:real_engine_w20_layouts_are_runes_own_kind_and_the_projects_comes_with_it",
+    "test:layouts_are_runes_own_kind_and_another_windows_is_never_applied_or_written_over",
+    "rune/app/src/ws_layouts.rs:1"
+   ]
   },
   "stem.job_cancel": {
    "status": "blocked",
@@ -583,184 +622,327 @@
    ]
   },
   "collab.show_panel": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'collab.show_panel' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "shortcuts.export": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.export' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "status": "equivalent",
+   "note": "W20: Rune's actions are the engine's bindings while it is attached; Preferences > Keyboard Shortcuts reads and writes them there and follows shortcuts_changed",
+   "evidence": [
+    "test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file",
+    "test:the_key_map_is_the_engines_a_clash_asks_and_undo_brings_a_key_back",
+    "rune/app/src/keys_engine.rs:1"
+   ]
   },
   "shortcuts.import": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.import' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "status": "equivalent",
+   "note": "W20: Rune's actions are the engine's bindings while it is attached; Preferences > Keyboard Shortcuts reads and writes them there and follows shortcuts_changed",
+   "evidence": [
+    "test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file",
+    "test:the_key_map_is_the_engines_a_clash_asks_and_undo_brings_a_key_back",
+    "rune/app/src/keys_engine.rs:1"
+   ]
   },
   "shortcuts.preset_apply": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.preset_apply' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "status": "equivalent",
+   "note": "W20: Rune's actions are the engine's bindings while it is attached; Preferences > Keyboard Shortcuts reads and writes them there and follows shortcuts_changed",
+   "evidence": [
+    "test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file",
+    "test:the_key_map_is_the_engines_a_clash_asks_and_undo_brings_a_key_back",
+    "rune/app/src/keys_engine.rs:1"
+   ]
   },
   "shortcuts.reset": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.reset' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "status": "equivalent",
+   "note": "W20: Rune's actions are the engine's bindings while it is attached; Preferences > Keyboard Shortcuts reads and writes them there and follows shortcuts_changed",
+   "evidence": [
+    "test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file",
+    "test:the_key_map_is_the_engines_a_clash_asks_and_undo_brings_a_key_back",
+    "rune/app/src/keys_engine.rs:1"
+   ]
   },
   "shortcuts.set": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'shortcuts.set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
+   "status": "equivalent",
+   "note": "W20: Rune's actions are the engine's bindings while it is attached; Preferences > Keyboard Shortcuts reads and writes them there and follows shortcuts_changed",
+   "evidence": [
+    "test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file",
+    "test:the_key_map_is_the_engines_a_clash_asks_and_undo_brings_a_key_back",
+    "rune/app/src/keys_engine.rs:1"
+   ]
   },
   "task.show": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'task.show' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.accessibility_report": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.accessibility_report' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.ask": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.ask' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.attach": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.attach' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.attach_all": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.attach_all' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.command_palette": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.command_palette' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.detach": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.detach' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.detach_all": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.detach_all' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.focus_panel": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.focus_panel' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.get_state": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.get_state' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.header_get": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.header_get' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.header_set": {
    "status": "blocked",
    "blocked_by": "serve mode answers `requires`: \"command 'window.header_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
   },
   "window.input_meters": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.input_meters' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.large_clock": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.large_clock' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.livecode": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.livecode' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.mixer_zones": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.mixer_zones' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.modulators": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.modulators' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.note_editor_set": {
    "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.note_editor_set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838 by W16 and W14; reproductions ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json) and ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)); it acts on the Qt main window, which an engine fronted by Rune does not have. Rune does not send it: it reads the command's published tool list for its own tool menu, and the piano roll's tools and step input are Rune's own (test:real_engine_roll_tools_audition_and_key_markers), judged in the Qt workflow rows"
+   "blocked_by": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. The missing piece is an answer in Rune (front.rs)"
   },
   "window.phase_scope": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.phase_scope' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: a phase scope of one mixer channel (Window > Phase Scope): goniometer and correlation, read while it is open",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_phase_scope_follows_one_channel_and_stops_the_engines_tap_when_it_closes",
+    "rune/app/src/previews.rs:1"
+   ]
   },
   "window.pin": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.pin' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: answered by Rune for its two side panels, browser and inspector; shortfall: every other panel is refused, Rune's dock tabs cannot be pinned (test:real_engine_w20_the_window_answers_the_engines_interface_commands)"
   },
   "window.progression": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.progression' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.sample_editor": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.sample_editor' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.screenshot": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.screenshot' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.select": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.select' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.set_view": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.set_view' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.settings": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.settings' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.shortcuts": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.shortcuts' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.start_hub": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.start_hub' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.stay_on_top": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.stay_on_top' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.step_grid": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.step_grid' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.tempo_map": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.tempo_map' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.tidy": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.tidy' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.toggle": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.toggle' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: answered by Rune (front.rs) for every editor it has; shortfall: 'automation' is refused `not_found`, since Rune draws automation in the arrangement's lanes and has no such panel (test:real_engine_w20_the_window_answers_the_engines_interface_commands)"
   },
   "window.tool_menu": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.tool_menu' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838 by W16 and W14; reproductions ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json) and ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)); it acts on the Qt main window, which an engine fronted by Rune does not have. Rune's own tool menu at the pointer is the counterpart (row nav-tool-menu)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.tuner": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.tuner' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.undo_history": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.undo_history' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "window.update_check": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.update_check' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.update_download_page": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.update_download_page' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.whats_new": {
-   "status": "blocked",
-   "blocked_by": "serve mode answers `requires`: \"command 'window.whats_new' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8838, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p2.py (output p2.out, refusals.json)); it acts on the Qt main window, which an engine fronted by Rune does not have; whatever Rune offers in its place is Rune's own window and is judged in the Qt workflow rows"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "window.item_list": {
    "status": "blocked",
@@ -820,29 +1002,49 @@
    "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.fit_tracks' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
   },
   "arrangement.scroll": {
-   "status": "blocked",
-   "note": "W13: Rune scrolls its own arranger; the engine's own is the Qt window's view state",
-   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.scroll' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "arrangement.zoom": {
-   "status": "blocked",
-   "note": "W13: Rune zooms its own arranger; the engine's own is the Qt window's view state",
-   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "arrangement.zoom_back": {
-   "status": "blocked",
-   "note": "W13: Rune keeps its own zoom history (test:zoom_history_and_clip_stepping); the engine's own is the Qt window's view state",
-   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom_back' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "arrangement.zoom_forward": {
-   "status": "blocked",
-   "note": "W13: Rune keeps its own zoom history (test:zoom_history_and_clip_stepping); the engine's own is the Qt window's view state",
-   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom_forward' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "arrangement.zoom_toggle": {
-   "status": "blocked",
-   "note": "W13: Rune has its own zoom toggle; the engine's own is the Qt window's view state",
-   "blocked_by": "the engine a Rune front end starts has no main window and refuses it: \"command 'arrangement.zoom_toggle' requires an interface: this instance has no main window\"; reproduction ~/.cache/zene-tmp/rune-w13/probe/repro-interface-gated-arrangement.py (.out beside it)"
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
   },
   "arrangement.select_clip": {
    "status": "blocked",
@@ -1292,8 +1494,9 @@
    ]
   },
   "automation.editor_mode": {
-   "status": "blocked",
-   "blocked_by": "the engine refuses it in serve mode: 'command 'automation.editor_mode' requires an interface: this instance has no main window' (real-engine reproduction: ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)). Rune's automation lanes have their own Draw tool (W8)"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   },
   "note.audition_start": {
    "status": "equivalent",
@@ -1321,7 +1524,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/ws.rs:79",
-    "test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window",
+    "test:the_layout_library_lists_removes_and_forgets_and_leaves_another_windows_layouts_alone",
     "test:real_engine_workspace_look_layouts_and_key_maps_w16"
    ]
   },
@@ -1329,7 +1532,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/ws_layouts.rs:48",
-    "test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window",
+    "test:the_layout_library_lists_removes_and_forgets_and_leaves_another_windows_layouts_alone",
     "test:real_engine_workspace_look_layouts_and_key_maps_w16"
    ]
   },
@@ -1337,7 +1540,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/ws_layouts.rs:53",
-    "test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window",
+    "test:the_layout_library_lists_removes_and_forgets_and_leaves_another_windows_layouts_alone",
     "test:real_engine_workspace_look_layouts_and_key_maps_w16"
    ]
   },
@@ -1345,7 +1548,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/ws.rs:85",
-    "test:the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_engines_words",
+    "test:the_shipped_key_maps_are_applied_and_a_plug_in_gets_a_key_in_a_panel",
     "test:real_engine_workspace_look_layouts_and_key_maps_w16"
    ]
   },
@@ -1359,25 +1562,25 @@
   },
   "shortcuts.bind_plugin": {
    "status": "blocked",
-   "blocked_by": "serve mode refuses it: \"command 'shortcuts.set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8846, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p10.py, output p10.out line 42). Rune sends it from Workspace > Key Maps and shows that refusal (rune/app/src/ws_layouts.rs:71, test:real_engine_workspace_look_layouts_and_key_maps_w16); Rune's own key map binds its own actions only"
+   "blocked_by": "W20: sent from Workspace > Key Maps and kept by the engine (test:real_engine_workspace_look_layouts_and_key_maps_w16); the engine gap: without the Qt window shortcuts.list names no panel binding, so Rune can neither show the key nor act on it when it is pressed"
   },
   "project.copy_tracks": {
    "status": "equivalent",
+   "note": "W20: Workspace > Other Projects keeps the engine's payload and pastes it into the project open then",
    "evidence": [
-    "rune/app/src/ws_engine.rs:71",
+    "test:real_engine_other_projects_launcher_extras_and_sync_w16",
     "test:another_project_is_switched_to_after_the_unsaved_question_and_tracks_go_through_the_engines_clipboard",
-    "test:real_engine_other_projects_launcher_extras_and_sync_w16"
-   ],
-   "note": "an engine without a clipboard answers a payload, which Rune keeps for the paste"
+    "rune/app/src/ws_engine.rs:81"
+   ]
   },
   "project.paste_tracks": {
    "status": "equivalent",
+   "note": "W20: Workspace > Other Projects keeps the engine's payload and pastes it into the project open then",
    "evidence": [
-    "rune/app/src/ws_engine.rs:75",
+    "test:real_engine_other_projects_launcher_extras_and_sync_w16",
     "test:another_project_is_switched_to_after_the_unsaved_question_and_tracks_go_through_the_engines_clipboard",
-    "test:real_engine_other_projects_launcher_extras_and_sync_w16"
-   ],
-   "note": "real engine: refused while nothing was copied, then one pasted track and one undo step"
+    "rune/app/src/ws_engine.rs:91"
+   ]
   },
   "session.launch_group": {
    "status": "equivalent",
@@ -1485,6 +1688,161 @@
     "test:consolidate_range_says_what_the_engine_did_and_the_engines_range_can_be_taken",
     "test:real_engine_w18_note_automation_and_range_controls"
    ]
+  },
+  "midi.learn_start": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped",
+    "test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap",
+    "rune/app/src/learn.rs:1"
+   ]
+  },
+  "midi.learn_cancel": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped",
+    "test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap",
+    "rune/app/src/learn.rs:1"
+   ]
+  },
+  "midi.learn_get_state": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped",
+    "test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap",
+    "rune/app/src/learn.rs:1"
+   ]
+  },
+  "controller.soft_takeover": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped",
+    "test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap",
+    "rune/app/src/learn.rs:1"
+   ]
+  },
+  "note.step_input_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_midi_keyboard_enters_notes_step_by_step",
+    "test:step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor",
+    "rune/app/src/step_input.rs:1"
+   ]
+  },
+  "note.step_input_get": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_midi_keyboard_enters_notes_step_by_step",
+    "test:step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor",
+    "rune/app/src/step_input.rs:1"
+   ]
+  },
+  "midi.reconnect_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_midi_keyboard_enters_notes_step_by_step",
+    "test:step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor",
+    "rune/app/src/instrument_ui.rs:1"
+   ]
+  },
+  "chain.rename": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_chain_preset_is_renamed_in_its_row",
+    "test:a_chain_preset_is_renamed_in_its_row_and_a_taken_name_is_refused_in_the_engines_words",
+    "rune/app/src/devices_ui.rs:1"
+   ]
+  },
+  "app.help": {
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
+  },
+  "arrangement.set_tool": {
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
+  },
+  "arrangement.nudge": {
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
+  },
+  "plugin.selected_load": {
+   "status": "equivalent",
+   "note": "W20: Rune is the engine's front end (interface.attach): another client's call reaches this window as a request, is carried out here and answered (front.rs)",
+   "evidence": [
+    "test:real_engine_w20_the_window_answers_the_engines_interface_commands",
+    "test:every_command_the_window_says_it_answers_is_answered_and_done",
+    "rune/app/src/front.rs:32"
+   ]
+  },
+  "window.layout_get": {
+   "status": "equivalent",
+   "note": "W20: a layout is Rune's own `kind` and `data`; another front end's (or the Qt window's) is neither applied nor written over; the project's own comes on screen with it",
+   "evidence": [
+    "test:real_engine_w20_layouts_are_runes_own_kind_and_the_projects_comes_with_it",
+    "test:layouts_are_runes_own_kind_and_another_windows_is_never_applied_or_written_over",
+    "rune/app/src/ws_layouts.rs:1"
+   ]
+  },
+  "app.tour": {
+   "status": "equivalent",
+   "note": "W20: the engine's tours play on a card beside Rune's own controls, from Help > Guided Tours, Preferences or another client's app.tour",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_guided_tours_play_beside_runes_own_controls",
+    "rune/app/src/previews.rs:1"
+   ]
+  },
+  "app.tour_get": {
+   "status": "equivalent",
+   "note": "W20: the engine's tours play on a card beside Rune's own controls, from Help > Guided Tours, Preferences or another client's app.tour",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_guided_tours_play_beside_runes_own_controls",
+    "rune/app/src/previews.rs:1"
+   ]
+  },
+  "meter.scope": {
+   "status": "equivalent",
+   "note": "W20: a phase scope of one mixer channel (Window > Phase Scope): goniometer and correlation, read while it is open",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_phase_scope_follows_one_channel_and_stops_the_engines_tap_when_it_closes",
+    "rune/app/src/previews.rs:1"
+   ]
+  },
+  "video.frame": {
+   "status": "equivalent",
+   "note": "W20: pictures along each clip of the video lane, asked for one at a time",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_video_lane_shows_pictures_along_a_clip_and_a_move_asks_for_none",
+    "rune/app/src/arr13_video.rs:1"
+   ]
+  },
+  "app.online_help": {
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
+  },
+  "plugin.selected_editor_open": {
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
   }
  },
  "rows": [
@@ -1616,8 +1974,15 @@
     "render",
     "export"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine's render commands carry no compression level, bit rate or loop-repeat count: render.render takes only out, format, channels, start_ticks, end_ticks, and export.preset_add only name, sample_rate, bit_depth, stereo_mode, channels, format; a bit_rate or compression_level argument is refused `invalid_args: unexpected property` (reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 3). Built: Render/Export of the song, the loop, bars, the song without its extra bar and an exact span, stereo or surround (one WAV channel per speaker of a surround master; the engine's refusal on a stereo master is shown), presets, dither, resampling, loudness report, sections as files and the render queue (real_engine_render_export_workflow, real_engine_files_and_projects_complete, real_engine_project_tools_options_loudness_masking_hardware_w11)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_an_exports_encoder_settings_shape_the_file",
+    "test:real_engine_render_export_workflow",
+    "test:real_engine_files_and_projects_complete",
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:an_exports_bit_rate_compression_and_repeats_reach_the_engine_from_the_dialog_the_queue_and_the_presets"
+   ],
+   "note": "Measured in W19 (wave 5) on build/zene-w8 (984 commands). File > Render / Export: the song, the loop, bars, the song without its extra bar or an exact span, repeated any number of times, as WAV, FLAC (with its compression level), Ogg or MP3 (with their bit rate), stereo or surround; the render runs in the background and its file is checked. Stems, sections and the render queue are in the Project panel"
   },
   {
    "kind": "qt_workflow",
@@ -1971,8 +2336,9 @@
    "groups": [
     "midi"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine refuses midi.learn_toggle in serve mode (a GUI mode); Rune's MIDI learn button shows the refusal (W3)"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Measured in W19 and after it (wave 5) on build/zene-w17 (985 commands). Built: MIDI learn as a mode of the track's window, the inspector, the cards' parameters, the mixer and Devices > Control: each knob, switch and selector on every page and on parallel chains, and each strip's fader and pan, has Learn, says its controller and has Unmap; the song's mappings are listed with soft takeover, LED feedback and Unmap (test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped, test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap, test:a_mixer_strips_fader_and_pan_learn_a_controller_and_follow_it). Deferred, not equivalent: Qt's mode takes any control, and here the tempo, the song's pitch and a song controller's own knobs have no Learn button"
   },
   {
    "kind": "qt_workflow",
@@ -2089,11 +2455,11 @@
     "view"
    ],
    "status": "equivalent",
-   "note": "Rune's own level (All / Errors only / Off) in Preferences > Accessibility, obeyed by every announcement Rune makes and kept in Rune's settings file; the engine's view.announcements has no read (blocked), so the level is Rune's",
+   "note": "All / Errors only / Off in Preferences > Accessibility, obeyed by every announcement Rune makes; W20: the engine's view.announcements is written and followed while Rune is attached",
    "evidence": [
-    "test:layouts_full_screen_announcements_and_links",
-    "rune/app/src/prefs_cmd.rs:245",
-    "rune/app/src/prefs.rs:327"
+    "test:real_engine_w20_the_announcement_level_is_the_engines",
+    "test:the_announcement_level_is_the_engines",
+    "test:layouts_full_screen_announcements_and_links"
    ]
   },
   {
@@ -2379,14 +2745,15 @@
     "view"
    ],
    "status": "equivalent",
-   "note": "layouts (W6), F6 between regions, Keep on Top (Window > Keep on Top, asked of Rune's window; winit cannot on Wayland) and W10's Window > Crosshair Cursor: the engine's view.crosshair, always sent with its value and read back through settings.get ui/crosshair, a vertical and a horizontal guide through the pointer across the arranger (live values: a pointer move re-runs no view). Cascade and Tile arrange the Qt app's several tool windows; Rune floats one panel in the window, so they have nothing to arrange. Engine defect reported: view.crosshair with the value it already has still journals an undo step (reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps2.py (output gaps2.out))",
+   "note": "layouts (W6), F6 between regions, Keep on Top (Window > Keep on Top, asked of Rune's window; winit cannot on Wayland) and W10's Window > Crosshair Cursor: the engine's view.crosshair, always sent with its value and read back through settings.get ui/crosshair, a vertical and a horizontal guide through the pointer across the arranger (live values: a pointer move re-runs no view). Cascade and Tile arrange the Qt app's several tool windows; Rune floats one panel in the window, so they have nothing to arrange. Engine defect reported: view.crosshair with the value it already has still journals an undo step (reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps2.py (output gaps2.out)); W20: the layouts are kept by the engine too, as Rune's own kind",
    "evidence": [
     "test:the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it",
     "test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines",
     "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10",
     "test:layouts_full_screen_announcements_and_links",
     "test:landmarks_let_f6_jump_between_the_regions",
-    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again"
+    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again",
+    "test:real_engine_w20_layouts_are_runes_own_kind_and_the_projects_comes_with_it"
    ]
   },
   {
@@ -2448,9 +2815,12 @@
    "groups": [
     "app"
    ],
-   "status": "blocked",
-   "note": "not built in Rune",
-   "blocked_by": "app.tour requires a display in serve mode and no command reads a tour's steps (app.tours lists names and step counts only; W6 repro gap 4): Rune lists the tours in Preferences > Help and About but cannot play them"
+   "status": "equivalent",
+   "note": "W20: Help > Guided Tours lists the engine's tours; each step is a card beside Rune's own control for it (its panel shown first), with Back, Next, Close, spoken, and Escape; a target Rune lacks would be named in words (none of the 14 steps needs it). The Qt overlay also dims the window around the target; Rune does not",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_guided_tours_play_beside_runes_own_controls"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2630,7 +3000,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built: Rune's key map editor, layouts (W6), workflows (W1), MIDI mapping templates (W3); W12: Mackie Control (ports, Connect, Bank, Disconnect: fake engine only, MIDI ports; the real engine's port list and state are compared) and the OSC server (address, port, scope, Start, Stop; real engine on 127.0.0.1 port 0: test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements, test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each). W16: Workspace > Layouts lists the engine's layout library, removes a layout and forgets the project's layout (window.layout_list/remove/project_clear); Save, Apply and Remember are sent and refused by serve mode in the engine's words (blocked rows); Workspace > Key Maps lists the four shipped maps (shortcuts.preset_list); applying one and a key for a plug-in are refused by serve mode (blocked rows); Workspace > Scripts starts, shows and stops Lua controller scripts (controller.script_start/state/stop; real engine with no MIDI port named); a mapped control's LED feedback chip (controller.feedback, fake engine only) (test:the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window, test:the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_engines_words, test:controller_scripts_start_show_their_state_and_stop_without_an_undo_step, test:real_engine_workspace_look_layouts_and_key_maps_w16). Not built: pop-out panels (Rune has one window); the engine's layouts and key maps cannot be applied without its Qt window"
+   "note": "built: Rune's key map editor, layouts (W6), workflows (W1), MIDI mapping templates (W3); W12: Mackie Control (ports, Connect, Bank, Disconnect: fake engine only, MIDI ports; the real engine's port list and state are compared) and the OSC server (address, port, scope, Start, Stop; real engine on 127.0.0.1 port 0: test:real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements, test:controller_bindings_surfaces_osc_and_mpe_are_one_engine_command_each). W16: Workspace > Layouts lists the engine's layout library, removes a layout and forgets the project's layout (window.layout_list/remove/project_clear); Save, Apply and Remember are sent and refused by serve mode in the engine's words (blocked rows); Workspace > Key Maps lists the four shipped maps (shortcuts.preset_list); applying one and a key for a plug-in are refused by serve mode (blocked rows); Workspace > Scripts starts, shows and stops Lua controller scripts (controller.script_start/state/stop; real engine with no MIDI port named); a mapped control's LED feedback chip (controller.feedback, fake engine only) (test:the_layout_library_lists_removes_and_forgets_and_leaves_another_windows_layouts_alone, test:the_shipped_key_maps_are_applied_and_a_plug_in_gets_a_key_in_a_panel, test:controller_scripts_start_show_their_state_and_stop_without_an_undo_step, test:real_engine_workspace_look_layouts_and_key_maps_w16). W20: layouts are saved in the engine as Rune's own kind and applied, and the key maps are applied, without the Qt window (test:real_engine_w20_layouts_are_runes_own_kind_and_the_projects_comes_with_it, test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file). Not built: pop-out panels (Rune has one window); a plug-in's panel key is kept by the engine but not acted on in Rune (shortcuts.bind_plugin)."
   },
   {
    "kind": "qt_workflow",
@@ -2777,7 +3147,7 @@
     "project"
    ],
    "status": "blocked",
-   "blocked_by": "copy to another project: project.copy_tracks is refused in serve mode ('this instance has no clipboard', W8 probe ~/.cache/zene-tmp/rune-w8/p10.py); lock state is not read back (W2 GAP1). Built: lock/unlock (W2), flatten (track.flatten) and spacers set and removed with a label (track.set_spacer) in the More column (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); a spacer is not drawn as a gap in the arranger's track list (its rows are uniform)"
+   "blocked_by": "copy to another project is built (W20: the engine's payload, Workspace > Other Projects; test:real_engine_other_projects_launcher_extras_and_sync_w16); lock state is not read back (W2 GAP1). Built: lock/unlock (W2), flatten (track.flatten) and spacers set and removed with a label (track.set_spacer) in the More column (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); a spacer is not drawn as a gap in the arranger's track list (its rows are uniform)"
   },
   {
    "kind": "qt_workflow",
@@ -2938,8 +3308,8 @@
     "note"
    ],
    "status": "blocked",
-   "blocked_by": "Two engine gaps, measured by W18 on 0.4.0-alpha.8854 and .8857: (1) Glue (PianoRoll.cpp:5425) cannot be one undo step: joining notes is a resize plus removals, and note.edit refuses the removal (\"note.edit: edits[0].remove is not an editable note field\"), so it needs a command such as note.glue; (2) .xpt clip files (5382, 5384): clip.import_file answers \"is neither a MIDI file nor audio this build reads\" and no command writes one. Also not built: drawing a slide note directly (note.add and note.slide_set are two steps)",
-   "note": "W18 built: Cut overlaps, Min length as last, Max length as last, Reverse Notes and Fill, on the selection or else all notes, each one note.edit and one undo step (a note never passes the clip's end, where Qt would grow the clip); the Strum tool; the pitch-bend tool, which draws a note's curve on the note through note.pitch_curve_set, one undo step a drag (selected notes whose curves differ are bent one at a time: the command writes one curve to all the notes it names); vertical zoom of the key rows, 25% to 400%, by menu, keys and Ctrl+wheel over the keyboard. Built and tested: Single-note audition: a key held on the roll's keyboard, a pressed or dragged note, a note added by a click and the Play tool sound through the engine's note.audition_start/_stop (engine a483cb4c29), never an undo step; on the real engine the held key is read back through a second connection. Tests run on the Dummy device, so no person has HEARD it. The keyboard's semitone-marker menu (right-click a key, or Notes > Key Markers): mark or unmark the key, the key in every octave, the scale context from the key, one of the engine's chords on the key, unmark all, select all notes on the key; marks shade rows and are view state as in the Qt editor (the Qt menu's scale and chord come from its two combo boxes; Rune's are the engine's scale context and a chord stepper). Also W14: the note editor's tools (draw, select, slice, erase, play, paint, mute), each stroke one engine command and one undo step. Earlier lanes: W8 range selection and the note menu. Evidence of what is built: test:real_engine_classic_note_tools_and_drawn_pitch_bend, test:real_engine_roll_tools_audition_and_key_markers, test:real_engine_piano_roll_note_editing, test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step, test:each_stroke_tool_commits_once_as_one_engine_command_and_one_undo_step, test:the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key, test:the_select_and_play_tools_and_the_engines_tool_list, test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu"
+   "blocked_by": "An engine gap, measured by W18 on 0.4.0-alpha.8854 and .8857: .xpt clip files (5382, 5384): clip.import_file answers \"is neither a MIDI file nor audio this build reads\" and no command writes one. Also not built: drawing a slide note directly (note.add and note.slide_set are two steps)",
+   "note": "W18 built: Glue (note.glue, one step), Cut overlaps, Min length as last, Max length as last, Reverse Notes and Fill, on the selection or else all notes, each one note.edit and one undo step (a note never passes the clip's end, where Qt would grow the clip); the Strum tool; the pitch-bend tool, which draws a note's curve on the note through note.pitch_curve_set, one undo step a drag (selected notes whose curves differ are bent one at a time: the command writes one curve to all the notes it names); vertical zoom of the key rows, 25% to 400%, by menu, keys and Ctrl+wheel over the keyboard. Built and tested: Single-note audition: a key held on the roll's keyboard, a pressed or dragged note, a note added by a click and the Play tool sound through the engine's note.audition_start/_stop (engine a483cb4c29), never an undo step; on the real engine the held key is read back through a second connection. Tests run on the Dummy device, so no person has HEARD it. The keyboard's semitone-marker menu (right-click a key, or Notes > Key Markers): mark or unmark the key, the key in every octave, the scale context from the key, one of the engine's chords on the key, unmark all, select all notes on the key; marks shade rows and are view state as in the Qt editor (the Qt menu's scale and chord come from its two combo boxes; Rune's are the engine's scale context and a chord stepper). Also W14: the note editor's tools (draw, select, slice, erase, play, paint, mute), each stroke one engine command and one undo step. Earlier lanes: W8 range selection and the note menu. Evidence of what is built: test:real_engine_classic_note_tools_and_drawn_pitch_bend, test:real_engine_roll_tools_audition_and_key_markers, test:real_engine_piano_roll_note_editing, test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step, test:each_stroke_tool_commits_once_as_one_engine_command_and_one_undo_step, test:the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key, test:the_select_and_play_tools_and_the_engines_tool_list, test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu"
   },
   {
    "kind": "qt_workflow",
@@ -2950,9 +3320,20 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "note": "Not built: step input from a MIDI keyboard (the Qt editor's step recorder takes one; Rune opens no MIDI port), so the row is not equivalent. The gap it was blocked on is closed: note.list reports each note's lyric and slide (0.4.0-alpha.8854 and .8857), and W18 draws them, a syllable on the note and a band at a slide note's end, both also in the note's accessible value, from the store's own read of the clip (test:real_engine_lyrics_and_slides_are_drawn_on_the_notes, test:lyrics_and_slides_are_drawn_on_the_notes_and_follow_the_engine). Built by W18 besides: the note tools on every selected clip, notes to another track and split by pitch (test:real_engine_w18_note_automation_and_range_controls). Built by W8: drawn CC, pitch-bend, aftertouch, per-note pitch-curve and MPE lanes (test:a_cc_lane_is_drawn_and_edited_by_click_drag_and_keys, test:a_notes_pitch_curve_and_mpe_stream_are_drawn_lanes), the keyboard Step Input mode with the Qt mode's two QWERTY rows, octave keys, rests and the cursor (test:keyboard_step_input_enters_notes_at_the_cursor, test:real_engine_drawn_controller_lanes_and_step_input)",
-   "owner_accepted": false
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_midi_keyboard_enters_notes_step_by_step",
+    "test:real_engine_lyrics_and_slides_are_drawn_on_the_notes",
+    "test:real_engine_drawn_controller_lanes_and_step_input",
+    "test:real_engine_w18_note_automation_and_range_controls",
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor",
+    "test:lyrics_and_slides_are_drawn_on_the_notes_and_follow_the_engine",
+    "test:a_cc_lane_is_drawn_and_edited_by_click_drag_and_keys",
+    "test:a_notes_pitch_curve_and_mpe_stream_are_drawn_lanes",
+    "test:keyboard_step_input_enters_notes_at_the_cursor"
+   ],
+   "note": "W19 closed the last part, step input from a MIDI keyboard, measured on build/zene-w8 (984 commands): Step Input takes the computer's keys and the keys of the MIDI input the track hears (chosen in the Instrument view) at one cursor, one note and one undo step a key, as the Qt mode. W18: lyrics and slides drawn on the notes, the note tools on every selected clip, notes to another track, split by pitch. W8: drawn CC, pitch-bend, aftertouch, per-note pitch-curve and MPE lanes, octave keys and rests in Step Input"
   },
   {
    "kind": "qt_workflow",
@@ -3047,9 +3428,9 @@
    "groups": [
     "note"
    ],
-   "status": "blocked",
-   "blocked_by": "hardware and the Qt window: the Qt step recorder is the note editor's step-input mode fed by a MIDI keyboard. The engine enters it only through window.note_editor_set {step_input}, refused in serve mode ('requires an interface: this instance has no main window'; real-engine reproduction: ~/.cache/zene-tmp/rune-w14/repro_serve_mode_refusals.py (output logs/repro_serve.out)), and it needs a MIDI keyboard this machine's tests may not use. Built and tested instead: computer-keyboard step input on the open clip (W8: Notes > Step Input, the Z/Q rows enter notes at the engine's step cursor, Left/Right move it; test:real_engine_drawn_controller_lanes_and_step_input) and note.step_input as a form (W4)",
-   "note": "evidence of what is built: test:real_engine_drawn_controller_lanes_and_step_input"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Measured in W19 (wave 5) on build/zene-w8 (984 commands). Built: Step Input from a MIDI keyboard on the open clip (note.step_input_set, the track's input chosen with midi.reconnect_set): a key a step, rests, one cursor with the computer's keys (test:real_engine_a_midi_keyboard_enters_notes_step_by_step, test:step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor). Deferred, not equivalent: the classic step recorder takes keys held together as one step, a chord (StepRecorder.cpp, allCurStepNotesReleased); the engine enters every MIDI key at a step of its own: keys 60 and 64 held together land at ticks 0 and 24 with a step of 24"
   },
   {
    "kind": "qt_workflow",
@@ -3108,8 +3489,13 @@
     "chain",
     "bus"
    ],
-   "status": "blocked",
-   "blocked_by": "the phase scope: window.phase_scope is refused in serve mode ('requires an interface: this instance has no main window', W8 probe ~/.cache/zene-tmp/rune-w8/p11.py) and no other command reads a channel's goniometer frames. Built: sends, sidechains, returns (W3) and W8's post-fader inserts (mixer.post_inserts; effects added to ch-<n>/post from the inspector's effect list, removed) and route many (mixer.send_many: ticked channels sent or routed to the selected one) in the Routing panel's Console view (test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting, test:real_engine_console_and_instrument_views)"
+   "status": "equivalent",
+   "note": "W20: the phase scope of the selected strip (Window > Phase Scope, row phase-scope). Built before: sends, sidechains, returns (W3) and W8's post-fader inserts (mixer.post_inserts; effects added to ch-<n>/post from the inspector's effect list, removed) and route many (mixer.send_many: ticked channels sent or routed to the selected one) in the Routing panel's Console view (test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting, test:real_engine_console_and_instrument_views)",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting",
+    "test:real_engine_console_and_instrument_views"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -3142,7 +3528,7 @@
     "window"
    ],
    "status": "blocked",
-   "blocked_by": "two engine gaps (reproduction ~/.cache/zene-tmp/rune-w15/repro_gaps.py GAP 1 and GAP 2, engine 0.4.0-alpha.8838). GAP 1: mixer.meters carries rms_left/right and pre_peak_left/right but no post-fader peak, so the Qt mixer's default `peak` meter mode cannot be drawn from the engine (Rune draws the RMS reading raised by 3 dB for it, exact for a sine only, and says so in the Console view). GAP 2: window.mixer_zones, window.input_meters and window.phase_scope declare `requires: interface` and answer `requires` in serve mode, so the zones, Input Meters and Phase Scope of the Qt menu (MixerWindows.cpp:265) cannot be built. Built in W15 and proven on the fake and the real engine (test:the_mixer_strips_are_drawn_with_the_engines_view_options, test:the_meters_follow_the_meter_mode_and_scale_and_the_console_lists_every_view_choice, test:real_engine_mixer_strips_and_meters_follow_the_view_options): Rune's strips are drawn with the engine's window.mixer_view options: strip width (narrow / normal / wide), Mix / Routing view and compact / expanded density (which sections show), the pan, number, meter-readout, insert and send sections, Show Channels (all, instruments, audio, returns, used, selected with the manual set, Follow Arranger Selection by the Qt rule), meter mode rms and pre_fader, meter scale (-42 / -60 / -24 dB, linear), falloff and peak hold; the Console view lists every choice from the engine's schema, and Compare Channel EQ is in its Mixer tools column (test:real_engine_mixer_tools_buses_ganged_faders_crossfader_eq_compare_usage_and_crash_counts). NOT built, beside the two gaps: the macro knobs and the console section on the strips (Show Macros is set and read but draws nothing), a strip's own meter mode (vu / lufs) on its bar, the Routing Matrix and Masking Report as windows of this menu (they are panels elsewhere: Routing > Matrix, Tools), and another client's option change shows only at the next reread of window.mixer_view (the engine sends no event for it)"
+   "blocked_by": "two engine gaps (reproduction ~/.cache/zene-tmp/rune-w15/repro_gaps.py GAP 1 and GAP 2, engine 0.4.0-alpha.8838). GAP 1: mixer.meters carries rms_left/right and pre_peak_left/right but no post-fader peak, so the Qt mixer's default `peak` meter mode cannot be drawn from the engine (Rune draws the RMS reading raised by 3 dB for it, exact for a sine only, and says so in the Console view). GAP 2: window.mixer_zones, window.input_meters and window.phase_scope declare `requires: interface` and answer `requires` in serve mode, so the zones, Input Meters and Phase Scope of the Qt menu (MixerWindows.cpp:265) cannot be built. (W20: the Phase Scope is built, from meter.scope; the zones and Input Meters may now be answered by a front end, and Rune does not yet.) Built in W15 and proven on the fake and the real engine (test:the_mixer_strips_are_drawn_with_the_engines_view_options, test:the_meters_follow_the_meter_mode_and_scale_and_the_console_lists_every_view_choice, test:real_engine_mixer_strips_and_meters_follow_the_view_options): Rune's strips are drawn with the engine's window.mixer_view options: strip width (narrow / normal / wide), Mix / Routing view and compact / expanded density (which sections show), the pan, number, meter-readout, insert and send sections, Show Channels (all, instruments, audio, returns, used, selected with the manual set, Follow Arranger Selection by the Qt rule), meter mode rms and pre_fader, meter scale (-42 / -60 / -24 dB, linear), falloff and peak hold; the Console view lists every choice from the engine's schema, and Compare Channel EQ is in its Mixer tools column (test:real_engine_mixer_tools_buses_ganged_faders_crossfader_eq_compare_usage_and_crash_counts). NOT built, beside the two gaps: the macro knobs and the console section on the strips (Show Macros is set and read but draws nothing), a strip's own meter mode (vu / lufs) on its bar, the Routing Matrix and Masking Report as windows of this menu (they are panels elsewhere: Routing > Matrix, Tools), and another client's option change shows only at the next reread of window.mixer_view (the engine sends no event for it)"
   },
   {
    "kind": "qt_workflow",
@@ -3252,8 +3638,12 @@
    "groups": [
     "window"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine has no socket read of a channel's stereo picture: window.phase_scope declares `requires: interface` and answers `requires` in serve mode, and no other command reports a channel's left/right samples or correlation (948 commands checked; reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 1). Not faked in the UI"
+   "status": "equivalent",
+   "note": "W20: Window > Phase Scope: the selected strip's channel (the master when none has one) as a goniometer with its correlation, from meter.scope twenty times a second while open",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_phase_scope_follows_one_channel_and_stops_the_engines_tap_when_it_closes"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -3408,7 +3798,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Track: every knob track.param_list publishes of an instrument track (83: volume, panning, pitch, pitch range, base / first / last note, master pitch; the three envelopes with their LFOs; filter; chord stacking; arpeggio; MIDI input and output; tuning), a page per dotted prefix, with typed values, key steps, a reset to the engine's default, named selectors, one undo step per edit, and a test keyboard (test:real_engine_a_tracks_window_sets_its_own_knobs, test:the_track_window_sets_every_knob_as_one_step_and_follows_undo_and_other_clients, test:the_other_pages_have_their_knobs_switches_and_selectors); beside it the track's name, mute, solo, channel, note delay, files and presets (test:real_engine_card_more_and_the_track_column), the Plugin page (Synth view) and the Effects page (Chain view). Deferred, not equivalent: an LFO's user wave file cannot be chosen (no command names it); these knobs cannot be connected to a controller or automated from the window (songcontroller.connect and automation take <plugin>/<index> ids, and a track's own knobs have none); the envelope and LFO are knobs, not the Qt page's drawn graph; a knob's drag is sent when it is let go, because the engine merges no track.param_set steps, so it is not heard while it moves; no arrows to the previous and next instrument"
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Track: every knob track.param_list publishes of an instrument track (83: volume, panning, pitch, pitch range, base / first / last note, master pitch; the three envelopes with their LFOs; filter; chord stacking; arpeggio; MIDI input and output; tuning), a page per dotted prefix, with typed values, key steps, a reset to the engine's default, named selectors, one undo step per edit, and a test keyboard (test:real_engine_a_tracks_window_sets_its_own_knobs, test:the_track_window_sets_every_knob_as_one_step_and_follows_undo_and_other_clients, test:the_other_pages_have_their_knobs_switches_and_selectors); beside it the track's name, mute, solo, channel, note delay, files and presets (test:real_engine_card_more_and_the_track_column), the Plugin page (Synth view) and the Effects page (Chain view). W19 (build/zene-w8, 984 commands): a knob is heard while it turns, one undo step a turn; its own knobs are connected to a song controller (Controllers...) and, on the first page, learned from a MIDI controller; the Instrument view has the MIDI inputs the track hears (test:real_engine_knobs_are_heard_while_they_turn_and_controllers_take_a_tracks_own, test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped, test:real_engine_a_midi_keyboard_enters_notes_step_by_step). Deferred, not equivalent: an LFO's user wave file cannot be chosen (no command names it); a track's own knobs cannot be automated from the window (automation takes <plugin>/<index> ids, and they have none); the envelope and LFO are knobs, not the Qt page's drawn graph; no arrows to the previous and next instrument"
   },
   {
    "kind": "qt_workflow",
@@ -3603,8 +3993,15 @@
     "render",
     "export"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine's render commands carry no compression level, bit rate or loop-repeat count: render.render takes only out, format, channels, start_ticks, end_ticks, and export.preset_add only name, sample_rate, bit_depth, stereo_mode, channels, format; a bit_rate or compression_level argument is refused `invalid_args: unexpected property` (reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 3). Built: format, song / loop / bars / the song without its extra bar / an exact span, stereo or surround channels (W11; the_render_question_offers_surround_the_song_without_its_extra_bar_and_an_exact_span, real_engine_project_tools_options_loudness_masking_hardware_w11), the engine's render presets for sample rate, bit depth and stereo mode, dither, resampling quality and the loudness report (W5; real_engine_files_and_projects_complete, real_engine_render_export_workflow). The render question says which options the engine does not take"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_an_exports_encoder_settings_shape_the_file",
+    "test:real_engine_render_export_workflow",
+    "test:real_engine_files_and_projects_complete",
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:an_exports_bit_rate_compression_and_repeats_reach_the_engine_from_the_dialog_the_queue_and_the_presets"
+   ],
+   "note": "Measured in W19 (wave 5) on build/zene-w8 (984 commands). The question has the format, the bit rate (MP3, Ogg) or the compression level (FLAC) from what export.get_settings publishes, how often the range or the song's loop section plays, song / loop / bars / the song without its extra bar / an exact span, the channels and the render preset. Sampling rate, bit depth and stereo mode are a render preset's in the engine's commands: they are chosen by saving and applying one (Project panel > Render), which can set the encoder too, not per file as in the Qt dialog; dither, resampling and the loudness report are beside them there"
   },
   {
    "kind": "qt_workflow",
@@ -3650,8 +4047,9 @@
     "shortcuts"
    ],
    "status": "equivalent",
-   "note": "Help > Keyboard Shortcuts: every action with its key and menu, found by name or key, changed by pressing the new key (a clash asks Replace or Cancel), no key, default, reset all, export and import (checked whole), kept in Rune's settings file; the engine's shortcuts.* are its Qt window's (shortcuts.list answers requires in serve mode)",
+   "note": "Help > Keyboard Shortcuts: every action with its key and menu, found by name or key, changed by pressing the new key (a clash asks Replace or Cancel), no key, default, reset all, export and import (checked whole), kept in Rune's settings file; W20: while Rune is the engine's front end the keys are the engine's (shortcuts.*), else Rune's settings file",
    "evidence": [
+    "test:real_engine_w20_the_key_map_is_the_engines_with_undo_presets_and_a_file",
     "test:a_key_is_changed_by_pressing_it_a_clash_asks_first_and_the_map_is_kept_exported_and_reset",
     "rune/app/src/prefs_ui.rs:87",
     "rune/app/src/prefs_cmd.rs:92"
@@ -3702,9 +4100,12 @@
    "groups": [
     "app"
    ],
-   "status": "blocked",
-   "note": "not built in Rune",
-   "blocked_by": "as help-tours: app.tour requires a display; no command reads a tour's steps"
+   "status": "equivalent",
+   "note": "W20: Help > Guided Tours lists the engine's tours; each step is a card beside Rune's own control for it (its panel shown first), with Back, Next, Close, spoken, and Escape; a target Rune lacks would be named in words (none of the 14 steps needs it). The Qt overlay also dims the window around the target; Rune does not",
+   "evidence": [
+    "test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures",
+    "test:the_guided_tours_play_beside_runes_own_controls"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -3939,7 +4340,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "W7: the video track's clips are listed in the Audio panel with add/attach, Move here (video.set_offset), Remove, detach, extract audio and render frames (test:real_engine_audio_tools_w7); a drawn lane in the arranger with thumbnails is not built. W13: the Arrangement panel's Video view draws the video track along the song (each clip at its place and length, its file, size, frame rate and whether it has sound) and moves a clip by drag, arrow keys or a typed beat, adds at the play head, attaches, removes and detaches (test:real_engine_video_lane_view_preferences_range_clear_and_panic, test:the_video_lane_draws_the_engines_clips_and_moves_adds_and_removes_them). Shortfall against Qt: the lane is in the panel, not a row of the arranger, and it draws no thumbnails (video.render_frames could supply them; not built)."
+   "note": "W7: the video track's clips are listed in the Audio panel with add/attach, Move here (video.set_offset), Remove, detach, extract audio and render frames (test:real_engine_audio_tools_w7); a drawn lane in the arranger with thumbnails is not built. W13: the Arrangement panel's Video view draws the video track along the song (each clip at its place and length, its file, size, frame rate and whether it has sound) and moves a clip by drag, arrow keys or a typed beat, adds at the play head, attaches, removes and detaches (test:real_engine_video_lane_view_preferences_range_clear_and_panic, test:the_video_lane_draws_the_engines_clips_and_moves_adds_and_removes_them). W20: pictures along each clip (video.frame; test:real_engine_w20_tours_the_phase_scope_and_the_video_lanes_pictures). Shortfall against Qt: the lane is in the panel, not a row of the arranger."
   },
   {
    "kind": "qt_workflow",
@@ -3953,7 +4354,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Control: the song's controllers in order, Add LFO, an LFO's six knobs with its wave shapes and multipliers by name, rename, move up and down, remove (the engine's refusal of a connected or a peak controller is shown), and connecting or disconnecting any parameter of the devices of the selected track or its channel (test:real_engine_the_controller_rack, test:the_controller_rack_adds_sets_connects_moves_renames_and_removes); beside it MIDI controller maps and modulators (test:real_engine_console_and_instrument_views). Deferred, not equivalent: an LFO's user-defined wave file cannot be chosen (no command names it); a track's own volume, panning or pitch cannot be connected (\"'vol' is not a parameter id of the form <plugin>/<index>\"); and no engine read says which parameters a controller drives, only how many"
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Control: the song's controllers in order, Add LFO, an LFO's six knobs with its wave shapes and multipliers by name, rename, move up and down, remove (the engine's refusal of a connected or a peak controller is shown), and connecting or disconnecting any parameter of the devices of the selected track or its channel (test:real_engine_the_controller_rack, test:the_controller_rack_adds_sets_connects_moves_renames_and_removes); beside it MIDI controller maps and modulators (test:real_engine_console_and_instrument_views). W19 (build/zene-w8, 984 commands): each controller lists what it drives by full name, with Disconnect; a track's own knobs are connected too; an LFO's knobs are heard while they turn (test:real_engine_knobs_are_heard_while_they_turn_and_controllers_take_a_tracks_own, test:a_controller_lists_what_it_drives_and_takes_a_tracks_own_knob). Deferred, not equivalent: an LFO's user-defined wave file cannot be chosen (no command names it)"
   },
   {
    "kind": "qt_workflow",
@@ -4408,8 +4809,13 @@
    "groups": [
     "plugin"
    ],
-   "status": "blocked",
-   "blocked_by": "no engine command opens a NAM model file in the Neural Amp Modeler: plugin.open_file refuses it ('the instrument on ch-N does not open .nam files'), no command mentions .nam, and the model is not among the device's parameters (reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 4). Built and run on a real engine: the RNNoise Denoiser and the Neural Amp Modeler load as effects through the mixer's effect path, and their parameters are the plug-in panel's (real_engine_every_tools_list_row_actions_and_inherited_devices_w11)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_an_amps_card_opens_a_model_and_says_what_became_of_it",
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+    "test:an_amps_card_says_which_model_it_holds_and_opens_another"
+   ],
+   "note": "Measured in W19 (wave 5) on build/zene-w8 (984 commands). The RNNoise Denoiser and the Neural Amp Modeler load as effects with their parameters; an amp's card says which .nam file it holds and what became of it in the engine's words (loaded, or why not), and More opens another by a typed path or the system dialog, on a track, a channel and a parallel chain"
   },
   {
    "kind": "advertised",
@@ -4498,8 +4904,14 @@
    "groups": [
     "midi"
    ],
-   "status": "blocked",
-   "blocked_by": "midi.learn_toggle is refused by the serve-mode engine (GUI mode only); controller.map without learn needs automation parameter ids, not built in the UI (W3)"
+   "status": "equivalent",
+   "note": "Learn at every knob, fader and pan; the list of mappings with Unmap; the binding is saved with the project and there again after it is opened (the real-engine test)",
+   "evidence": [
+    "test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped",
+    "test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap",
+    "test:a_mixer_strips_fader_and_pan_learn_a_controller_and_follow_it",
+    "rune/app/src/learn.rs:1"
+   ]
   },
   {
    "kind": "advertised",

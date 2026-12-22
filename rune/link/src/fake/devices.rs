@@ -104,7 +104,6 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         }
         "chain.list" => json!({"count": d.chains.len(), "presets": d.chains.iter().map(|c| json!({"name": c.0, "device_count": c.1.len()})).collect::<Vec<_>>()}),
         "modulator.get_state" => mods_json(p),
-        "controller.surface_state" => json!({"controls": [], "count": 0}),
         "controller.template_list" => json!({"count": d.templates.len(), "templates": d.templates.iter().map(|t| json!({"name": t, "bindings": 0, "resolvable": 0, "missing": []})).collect::<Vec<_>>()}),
         "plugin.scan_cache_get_state" => json!({"entry_count": 80, "last_scan": {"report": "plugin-scan: 80 file(s), 0 quarantined"}, "quarantine_count": d.quarantine.len(),
             "quarantine": d.quarantine.iter().map(|q| json!({"path": q.0, "reason": q.1, "file_exists": false})).collect::<Vec<_>>()}),
@@ -180,6 +179,25 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
                     let count = new.len();
                     p.chains.insert(t.clone(), new);
                     Ok(json!({"name": n, "target": t, "device_count": count, "replaced": old.len()}))
+                }
+            }
+        }
+        // W19, measured on `build/zene-w8`: a file of the store under another name.
+        "chain.rename" => {
+            let (n, to) = (s(a, "name"), s(a, "to"));
+            let list = &mut p.desk.devices.chains;
+            let count = list.len();
+            if to.is_empty() || to == ".." || to.contains('/') {
+                return Some(Err(("invalid_args", format!("'{to}' is not a preset name: a bare file name without path separators is required"))));
+            }
+            if to != n && list.iter().any(|x| x.0 == to) {
+                return Some(Err(("invalid_args", format!("the store already holds a chain preset called '{to}'; remove it or rename it first"))));
+            }
+            match list.iter_mut().find(|x| x.0 == n) {
+                None => Err(nf(format!("no chain preset '{n}' in the store (/fake/workspace/presets/chainpresets/ holds {count})"))),
+                Some(x) => {
+                    x.0 = to.clone();
+                    Ok(json!({"device_count": x.1.len(), "dir": "/fake/workspace/presets/chainpresets/", "name": n, "path": format!("/fake/workspace/presets/chainpresets/{to}.zcp"), "renamed_to": to}))
                 }
             }
         }

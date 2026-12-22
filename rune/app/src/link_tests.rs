@@ -6,12 +6,6 @@
 //! (next to this test executable's directory); run alone with `-p zene-rune` it may be missing,
 //! and those cases then print that they did not run.
 
-#[cfg(not(unix))]
-#[test]
-fn link_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the UI link tests need the unix-socket transport; Windows is Q050-524");
-}
-
 #[test]
 fn the_demo_needs_no_engine_and_quits_at_once() {
     let mut a = crate::state::App::new();
@@ -20,8 +14,7 @@ fn the_demo_needs_no_engine_and_quits_at_once() {
     assert!(a.quit_requested && a.exit_prompt.is_none());
 }
 
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::{Path, PathBuf};
     use std::process::Command as Proc;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -29,7 +22,7 @@ mod unix {
 
     use rune::{Env, Runtime};
     use serde_json::json;
-    use zene_link::fake::{FakeConfig, FakeEngine, load_project};
+    use zene_link::fake::{FakeConfig, FakeEngine, alive, kill, load_project};
     use zene_link::{EngineSpec, Session, SessionOptions, Status};
 
     use crate::command::Command;
@@ -40,7 +33,7 @@ mod unix {
     static N: AtomicU32 = AtomicU32::new(0);
 
     fn dir() -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/zr-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let d = zene_link::fake::tmp().join(format!("zr-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -49,7 +42,7 @@ mod unix {
     /// The fake engine binary, if `cargo test` built it for the workspace.
     fn fake_bin() -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
-        let b = exe.parent()?.parent()?.join("zene-fake-engine");
+        let b = exe.parent()?.parent()?.join(format!("zene-fake-engine{}", std::env::consts::EXE_SUFFIX));
         b.is_file().then_some(b)
     }
 
@@ -92,14 +85,11 @@ mod unix {
         rt.state.engine.link_status().map(|s| s.label()).unwrap_or_default()
     }
 
-    fn alive(pid: u32) -> bool {
-        Proc::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
-    }
 
     #[test]
     fn attached_the_ui_shows_ready_and_the_engines_project_and_detaches_on_quit() {
         let d = dir();
-        let fe = FakeEngine::start(&d.join("e.sock"), FakeConfig::default(), None).unwrap();
+        let fe = FakeEngine::start(&zene_link::runtime::endpoint_in(&d), FakeConfig::default(), None).unwrap();
         let mut rt = rig(Session::attach(&fe.socket, opts(&d)));
         assert_eq!(chip(&rt), "Engine ready");
         assert!(rt.find("engine-status").is_some());
@@ -119,7 +109,7 @@ mod unix {
     #[test]
     fn an_unreachable_engine_opens_the_ui_with_an_actionable_status() {
         let d = dir();
-        let rt = rig(Session::attach(d.join("missing.sock"), opts(&d)));
+        let rt = rig(Session::attach(zene_link::runtime::endpoint_in(&d.join("missing")), opts(&d)));
         assert_eq!(chip(&rt), "Engine disconnected");
         assert!(rt.state.status.contains("No engine is running") && rt.state.status.contains("Engine > Reconnect"), "{}", rt.state.status);
         assert!(rt.state.project.tracks.is_empty());
@@ -187,7 +177,7 @@ mod unix {
         let pid = link(&mut rt).session.pid().unwrap();
         rt.update(|s, _| s.run(Command::NudgeTempo(3.0)));
         until(&mut rt, "unsaved", |a| a.engine_modified());
-        Proc::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
+        kill(pid);
         until(&mut rt, "ready on a new engine", |a| a.engine.link_status().is_some_and(|s| s.is_ready()) && a.status.contains("lost"));
         until(&mut rt, "the new engine's project read", |a| a.engine_link().is_some_and(|e| e.loaded()));
         frames(&mut rt, 2);

@@ -28,15 +28,15 @@ fn cmd(c: WCmd) -> Command {
 }
 
 /// Where this front end writes files the user asked for (retrospective takes, split channels):
-/// beside the project ("<name> takes"), else `ZENE_RUNE_TAKES_DIR`, else `$XDG_STATE_HOME/zene-rune/
-/// takes` (never the temporary folder: a take must outlive a reboot), as Q050-514's takes.
+/// beside the project ("<name> takes"), else `ZENE_RUNE_TAKES_DIR`, else `takes` in the state
+/// folder ([`crate::folders`]; never the temporary folder: a take must outlive a reboot), as Q050-514's takes.
 pub fn out_dir(s: &App) -> Option<PathBuf> {
     let file = s.engine.file_info().and_then(|f| f.file);
     let dir = match file {
         Some(f) => f.parent()?.join(format!("{} takes", f.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into()))),
         None => match std::env::var_os("ZENE_RUNE_TAKES_DIR") {
             Some(d) => PathBuf::from(d),
-            None => std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?.join("zene-rune/takes"),
+            None => crate::folders::state()?.join("takes"),
         },
     };
     std::fs::create_dir_all(&dir).ok()?;

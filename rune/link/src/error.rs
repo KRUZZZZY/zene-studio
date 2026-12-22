@@ -59,6 +59,7 @@ impl fmt::Display for LinkError {
             LinkError::Remote { cmd, kind, message } => write!(f, "{cmd}: {message} ({kind})"),
             LinkError::Protocol(s) => write!(f, "the engine sent something that is not the control protocol: {s}"),
             LinkError::Backpressure(n) => write!(f, "{n} requests are already waiting for the engine"),
+            LinkError::NotASocket(p) if cfg!(windows) => write!(f, r"{p} is not the name of a pipe (one starts with \\.\pipe\)"),
             LinkError::NotASocket(p) => write!(f, "{p} exists and is not a socket"),
             LinkError::InUse(p) => write!(f, "another engine is already running at {p}"),
             LinkError::PathTooLong(p) => write!(f, "the engine's socket path is too long: {p}"),

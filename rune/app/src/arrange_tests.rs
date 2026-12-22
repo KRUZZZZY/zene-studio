@@ -5,14 +5,7 @@
 //! reverted and said, one grid rule for drags, nudges and the inspector, keyboard and accessibility
 //! paths. The real-engine version is `real_arrange_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn arrangement_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the arrangement UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-pub(crate) mod unix {
+pub(crate) mod on_engine {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
@@ -32,7 +25,7 @@ pub(crate) mod unix {
     static N: AtomicU32 = AtomicU32::new(0);
 
     fn dir() -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/za-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let d = zene_link::fake::tmp().join(format!("za-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -57,13 +50,13 @@ pub(crate) mod unix {
     pub struct Rig {
         pub fe: FakeEngine,
         pub rt: Runtime<App>,
-        _d: PathBuf,
+        pub d: PathBuf,
     }
 
     impl Rig {
         pub fn new(p: FProject) -> Rig {
             let d = dir();
-            let fe = FakeEngine::start_with(&d.join("e.sock"), FakeConfig::default(), p).unwrap();
+            let fe = FakeEngine::start_with(&zene_link::runtime::endpoint_in(&d), FakeConfig::default(), p).unwrap();
             let opts = SessionOptions { log_dir: Some(d.join("logs")), state_poll: Duration::from_millis(50), reconnect_backoff: Duration::from_millis(20), ..Default::default() };
             let mut e = ZeneEngine::start(Session::attach(&fe.socket, opts));
             let model = crate::engine::Engine::take_reload(&mut e).unwrap_or_else(empty_project);
@@ -72,7 +65,7 @@ pub(crate) mod unix {
             let mut rt = Runtime::new(app, ui::view, (1366.0, 768.0), Env { system_dark: true, scale: 1.0 });
             rt.on_key = Some(crate::on_key);
             rt.poll = Some(crate::poll);
-            let mut r = Rig { fe, rt, _d: d };
+            let mut r = Rig { fe, rt, d };
             r.frames(3);
             r
         }

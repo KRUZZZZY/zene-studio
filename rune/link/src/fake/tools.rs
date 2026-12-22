@@ -68,6 +68,7 @@ pub fn noop(cmd: &str, r: &Value) -> bool {
     match cmd {
         "note.edit" | "note.step_set" => r["edited"] == 0,
         "note.slice" => r["sliced"] == 0,
+        "note.glue" => r["notes"] == json!([]),
         "note.transpose" | "note.velocity_scale" => r["notes_changed"] == 0,
         // groove.quantize that moves nothing records no step since the engine's groove-noop fix
         // (measured on 0.4.0-alpha.8829; on 0.4.0-alpha.8823 it was journalled even then).

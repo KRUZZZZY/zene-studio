@@ -27,8 +27,6 @@ use super::project::{FProject, Reply};
 pub struct FMore {
     /// (name, scene, columns).
     pub subscenes: Vec<(String, i64, Vec<i64>)>,
-    /// The tracks `project.copy_tracks` put on the engine's clipboard.
-    pub copied: Vec<super::project::FTrack>,
     named: i64,
     pub audio: Option<Value>,
 }
@@ -89,27 +87,6 @@ fn cell(p: &FProject, a: &Value) -> Result<(i64, i64), (&'static str, String)> {
         return Err(bad(format!("slot (track {t}, scene {sc}) is outside the grid ({} tracks x {} scenes); session.set_grid resizes it", g.1, g.0)));
     }
     Ok((t, sc))
-}
-
-/// Stands for the document a real payload holds.
-const PAYLOAD: &str = "AAAATHETRACKS=";
-
-fn copy_tracks(p: &mut FProject, a: &Value) -> Reply {
-    let ids: Vec<&str> = a["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    let copied: Vec<_> = p.tracks.iter().filter(|t| ids.contains(&t.id.as_str())).cloned().collect();
-    if copied.len() != ids.len() || ids.is_empty() {
-        return Err(("not_found", format!("no such track: {}", ids.join(", "))));
-    }
-    p.w16.more.copied = copied;
-    Ok(json!({"clipboard": false, "copied": ids.len(), "payload": PAYLOAD}))
-}
-
-fn paste_tracks(p: &mut FProject, a: &Value) -> Reply {
-    if a["payload"] != PAYLOAD || p.w16.more.copied.is_empty() {
-        return Err(("not_found", "the clipboard holds no tracks (project.copy_tracks puts them there; its reply's 'payload' works without one)".into()));
-    }
-    let pasted: Vec<String> = p.w16.more.copied.clone().iter().map(|t| p.add_track(&t.kind, &t.name)).collect();
-    Ok(json!({"count": pasted.len(), "created_channels": [], "pasted": pasted}))
 }
 
 fn create(p: &mut FProject, a: &Value) -> Reply {
@@ -201,8 +178,27 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "session.set_playlist" => playlist(p, a),
         "session.record_slot_land" => Err(("refused", "there is no finished take to land (the recorder is idle): session.record_slot records one, and it is finished once its cell has stopped".into())),
         "link.audio_set_enabled" => set_audio(p, a),
-        "project.copy_tracks" => copy_tracks(p, a),
-        "project.paste_tracks" => paste_tracks(p, a),
+        // W20 (zene-w8): without a clipboard the tracks are answered as a payload for the paste.
+        "project.copy_tracks" => {
+            let ids: Vec<&str> = a["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            match ids.iter().find(|i| !p.tracks.iter().any(|t| t.id == **i)) {
+                Some(i) => Err(("not_found", format!("no track '{i}'"))),
+                None => {
+                    let kept: Vec<Value> = p.tracks.iter().filter(|t| ids.contains(&t.id.as_str())).map(|t| json!([t.kind, t.name])).collect();
+                    Ok(json!({"clipboard": false, "copied": kept.len(), "payload": json!({"fake_tracks": kept}).to_string()}))
+                }
+            }
+        }
+        "project.paste_tracks" => match a["payload"].as_str() {
+            None => Err(("not_found", "the clipboard holds no tracks (project.copy_tracks puts them there; its reply's 'payload' works without one)".into())),
+            Some(t) => match serde_json::from_str::<Value>(t).ok().and_then(|v| v["fake_tracks"].as_array().cloned()) {
+                None => Err(("invalid_args", "'payload' is not one project.copy_tracks answered".into())),
+                Some(l) => {
+                    let ids: Vec<String> = l.iter().map(|t| p.add_track(t[0].as_str().unwrap_or("instrument"), t[1].as_str().unwrap_or("Track"))).collect();
+                    Ok(json!({"count": ids.len(), "created_channels": [], "pasted": ids}))
+                }
+            },
+        },
         "session.clear" => {
             p.w16.more.subscenes.clear();
             let x = &mut p.tools;

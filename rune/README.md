@@ -6,8 +6,9 @@ platform CI runs with the product's hosted CI. It is the Phase 0 prototype: by d
 data with simulated playback and **produces no sound**. With an engine it binds the same UI to a real
 Zene Studio engine through the engine link crate `link/` (Q050-506): `zene-rune --engine-bin PATH`
 starts and supervises `zene --engine` (serve mode: no Qt window), `zene-rune --engine SOCKET` attaches
-to a running engine. The link is a unix socket, or a named pipe on Windows (`link/src/pipe.rs`). The Windows side
-has unit tests against a pipe server of its own; it has not yet been run against a Windows engine (Q050-524).
+to a running engine. The link is a unix socket, or a named pipe on Windows (`link/src/pipe.rs`). The fake
+engine serves either, so the engine tests run on Windows too; Rune has not yet run against a real Windows engine
+(Q050-524).
 
 **It is not part of the product build.** The default CMake build, the Qt application, `ctest` and
 `tests/run-all-gates.sh` do not build or run anything here. Its checks are `cargo test` and the hosted
@@ -61,11 +62,9 @@ measurements, `app/src/perf_tests.rs`; 5 play-head rules;
 2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 5
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs`, the two in `real_arrange_tests.rs` and
 `real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 20 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7, `real_plugin_tests.rs`,
-`real_roll_tests.rs`, `real_export_tests.rs` and the 2 in `real_record_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 94 tests then (`MIN_TESTS` in the
-workflow holds the current count, see the newest lane section; counted
-from the `cfg(unix)` gates: every `#[test]` left once the items behind `#[cfg(unix)]` and
-`#[cfg(all(test, unix))]` are removed, following the `mod` declarations from both crate roots).
+`real_roll_tests.rs`, `real_export_tests.rs` and the 2 in `real_record_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows
+those are not compiled, nor are the few tests of socket files and permission bits; every other test runs there
+(`MIN_TESTS` in the workflow; see "Windows" below).
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
 their drivers (`spikes/s1_run.py`, `spikes/s2_run.py`) stay in the prototype and were not imported.
 
@@ -553,7 +552,7 @@ writes a copy of the session in the product's format (project file, its media un
 `HANDOFF.json`) with no journal step, no event and the file name and `modified` untouched (measured).
 While there are unsaved changes, a copy is written every 120 s (`ZENE_RUNE_RECOVERY_SECS`), never during
 a gesture, into `<recovery dir>/<project>-<hash>/` (`--recovery-dir`, `ZENE_RUNE_RECOVERY_DIR`, the
-sandbox for `--engine-sandbox`, else `$XDG_STATE_HOME/zene-rune/recovery`), swapped in whole; Rune adds
+sandbox for `--engine-sandbox`, else `$XDG_STATE_HOME/zene-rune/recovery`, on Windows `%LOCALAPPDATA%\zene-rune\recovery`), swapped in whole; Rune adds
 only `recovery.json` (original file, time). A save or Discard on close deletes it; media over 256 MiB
 turns copies off for that project (said). After an engine restart (or at start-up) a copy newer than
 the file is offered: open it (Save then asks where, suggesting the original), not now, or delete it.
@@ -682,7 +681,7 @@ is written out, never left to colour alone.
   nothing: Rune reads each clip back (`clip.get_state` frames, rate, channels; `sample.peaks` level),
   fits the clip to the take, and **keeps the take as a WAV file** (`clip.consolidate` over the take's
   region, into `<project> takes/` beside the project file, or `ZENE_RUNE_TAKES_DIR`, else
-  `$XDG_STATE_HOME/zene-rune/takes` for a project never saved; never the temporary folder; names
+  `$XDG_STATE_HOME/zene-rune/takes` (`%LOCALAPPDATA%\zene-rune\takes`) for a project never saved; never the temporary folder; names
   never reused). The take is then named in the panel and the status line: track, bar and beat,
   length, frames, rate, channels, peak, file; a take whose peak is below -90 dBFS is called SILENT, one
   with no frames EMPTY. Why a file: measured on the engine, a take held only in the session's memory
@@ -983,8 +982,8 @@ fields), `desk_ui.rs` (Routing), `devices_ui.rs` (Devices), `zene_desk.rs` (engi
   delta, replace with a catalogue effect, copy to another channel; the chain's presets (save, apply,
   delete), copy chain, bypass all / all on, clean; modulators (new LFO, rate halve/double/typed, shape
   from the schema, routes with depth, unbind, a Bind row over the open device's parameters, remove);
-  MIDI controller mappings (list, soft takeover) and templates (save, apply, delete); MIDI learn (the
-  engine's refusal is shown); the PDC report and a channel's manual delay (`pdc.set_offset`); the plug-in
+  MIDI controller mappings (list, soft takeover) and templates (save, apply, delete); MIDI learn (W19:
+  Rune's own mode, see below); the PDC report and a channel's manual delay (`pdc.set_offset`); the plug-in
   scan cache (records, last scan, quarantine add by path and release, background rescan and status); the
   selected channel's rack (parallel chains, chain routing, macros add/set/remove).
 
@@ -1011,7 +1010,7 @@ Engine gaps found here (reproductions in the W3 scratch probes): no read reports
 `mixer.get_state` lists sends without their on/off switch (only `routing.matrix` has it);
 `mixer.channel_eq` clamps out-of-range bands to +-18 dB silently instead of refusing (Rune refuses before
 sending); `controller.surface_state` reports `control: ""` for a mapped instrument parameter whose map
-reply named it (`A>>Osc 1 volume`); `midi.learn_toggle` is refused in serve mode (a GUI mode); there is no
+reply named it (`A>>Osc 1 volume`); `midi.learn_toggle` is refused in serve mode (a GUI mode; W19 uses `midi.learn_start`); there is no
 command that changes a track's instrument (`plugin.replace` refuses `inst`); there is no read of a device's
 delta switch (Rune shows what it last asked).
 
@@ -1264,7 +1263,7 @@ inherits it now; Export Tracks runs in the real-engine test and no marker appear
 working folder); no command lists templates; no
 command reads or writes project notes; `project.set_undo_history` publishes no enumeration; the
 separation model is not bundled (a sandbox cannot run a job). Not built: the export dialog's compression
-level, bit rate, per-render rate/depth outside presets and surround channels; Learn's shortcuts page and
+level and bit rate (W19: built, see below), per-render rate/depth outside presets and surround channels; Learn's shortcuts page and
 online manual; project diff/merge/conflicts, subprojects, audible diff, convert, realtime render, render
 queue bounce, copy/paste tracks between instances, `project.switch`.
 
@@ -1342,9 +1341,9 @@ engine's words):
   page), the keyboard shortcuts, the command reference, Ask (`app.ask`, offline; a command answer
   opens its form), What's New, the tours listed.
 
-**Rune's own** (the engine's `shortcuts.list`, `window.layout_save`, `window.fullscreen`, `app.tour`,
+**Rune's own** (since W20 the engine keeps the keys, the layouts and the announcement level while Rune is attached; when this was written the engine's `shortcuts.list`, `window.layout_save`, `window.fullscreen`, `app.tour`,
 `app.about` answer `requires` in serve mode: they belong to the Qt window), kept in Rune's settings file
-(`$XDG_CONFIG_HOME/zene-rune/settings.json`, `--rune-settings PATH`, inside the sandbox for
+(`$XDG_CONFIG_HOME/zene-rune/settings.json`, on Windows `%APPDATA%\zene-rune\settings.json`, `--rune-settings PATH`, inside the sandbox for
 `--engine-sandbox`; an `App` built by a test keeps them in memory unless the test names a file):
 
 - **Keyboard Shortcuts**: every action with its menu and key, found by name or key; Change waits for the
@@ -1634,8 +1633,8 @@ mixer's effect path; a MIDI export imported again with every note at its positio
 
 Engine gaps found here (reproductions in `~/.cache/zene-tmp/rune-w11/repro/`, W11 report): no socket read of a
 channel's stereo picture (`window.phase_scope` needs the Qt window), so no phase scope; `window.mixer_zones`
-needs the Qt window; the render commands take no compression level, bit rate or loop-repeat count; no command
-opens a NAM model file; a MIDI export and import loses one velocity step on some notes.
+needs the Qt window; the render commands took no compression level, bit rate or loop-repeat count and no
+command opened a NAM model file (both exist now, see W19); a MIDI export and import loses one velocity step on some notes.
 
 Not built here: Rune's own mixer strips still do not draw with the engine's mixer view options; a real
 SoundFont and a VST2 through Vestige were not loaded (none on this machine).
@@ -2240,8 +2239,7 @@ focusable items that take keys; the waveform says its selection; a take lane say
 **What the engine refuses, kept as it is.** `window.note_editor_set`, `window.tool_menu` and
 `automation.editor_mode` answer `requires an interface: this instance has no main window` in serve mode, and
 `midi.learn_toggle` is refused as a GUI mode (reproduction: `repro_serve_mode_refusals.py` in the lane's scratch
-directory). So live MIDI-keyboard step recording stays blocked (it also needs a MIDI keyboard); the
-computer-keyboard step input of W8 is what Rune has. `automation.record_mode_set` is refused for a parameter with
+directory). MIDI-keyboard step input came with W19 (`note.step_input_set`, see below). `automation.record_mode_set` is refused for a parameter with
 no automation clip, in the engine's words. Measured, not defects: `scale.define` accepts the name of a built-in
 scale; `automation.last_touched` stays `not_found` after `automation.trim_set`.
 
@@ -2415,7 +2413,7 @@ pop-out panels and multi-contact touch.
 Measured on the real engine (`~/.cache/zene-tmp/rune-w16/probe/`, `p10.py` to `p16.py` with their `.out`):
 `shortcuts.bind_plugin` answers "command 'shortcuts.set' requires an interface"; `project.copy_tracks`
 answers "this instance has no clipboard", so `project.paste_tracks` can never succeed there (three
-blocked rows); `session.clear` and `link.set_quantum` record an undo step even when nothing changes;
+blocked rows; `zene-w8` accepts all three, see W20); `session.clear` and `link.set_quantum` record an undo step even when nothing changes;
 `session.launch_group` is refused unless the column is a folder track's; previews play on the master
 (`ch-1`) until `browser.preview_output` names another channel.
 
@@ -2434,8 +2432,9 @@ What exists, each control one engine command and one undo step:
   knobs `track.param_list` publishes, drawn from its rows alone. A dotted name is a page (`env.vol.lfo.wave`: page
   `env`, group `vol.lfo`), so an engine that publishes more shows more. The test keyboard auditions notes and edits nothing.
 - **Knobs from rows** (`knobs.rs`): one drawn knob, switch and selector for the track's rows, a controller's, and a
-  device's. Two LFO shapes and a multiplier that the engine sends as bare numbers are named there.
-- **Controller rack** (`ctl_rack.rs`; Devices > Control): add an LFO, its knobs, name, order, remove, connect and disconnect.
+  device's. A knob is heard while it turns; every name of a selector is the engine's own (W19).
+- **Controller rack** (`ctl_rack.rs`; Devices > Control): add an LFO, its knobs, name, order, remove, connect and
+  disconnect, and what each one drives (W19).
 - **Parallel chains** (`cards_ui.rs`; Devices > Chain): a row of cards per chain, edited by device id.
 - **Bus menu** (`bus_menu.rs`; Mixer): a bus strip's kind line or a right-click: Freeze bus / Unfreeze bus.
 - **Pattern Editor tracks** (`arr13_pattern.rs`, `pattern_devices.rs`; Arrangement > Pattern): name, mute, solo, steps
@@ -2443,11 +2442,6 @@ What exists, each control one engine command and one undo step:
 
 Measured on `build/zene-w5` (970 commands; first on `zene-w4`), and copied by the fake (`fake/w17.rs`, `fake/racks.rs`):
 
-- `track.param_set` and `songcontroller.param_set` are not in the engine's coalescing list, so every one is an undo
-  step: a knob's drag is drawn here and sent once, when it is let go. It is not heard while it moves.
-- After an undo or a project load a knob's `default` is the restored value, so Reset goes there.
-- `env.*.lfo.wave` (0..6) and a controller's `wave` (0..8) come without `choices`, and their `max` is one past the last
-  shape. `filter.enabled`, `chord.enabled`, `arp.enabled` and `tuning.range_import` come without a display name.
 - `plugin.move` on a parallel chain's device needs `chain`. Without it, or with another chain's number, it answers success
   and moves nothing (with another's number it records an undo step too). `oop.get_state` lists the own chain only.
 - `freeze.bus` on a bus with something routed in but nothing to play fails with "the bus render failed (exit 1)".
@@ -2455,8 +2449,7 @@ Measured on `build/zene-w5` (970 commands; first on `zene-w4`), and copied by th
 - `clip.list` names a pattern's clips, and note commands edit them, but `clip.move`, `clip.resize` and `clip.delete` answer
   "no clip clip-N (the song has 0)"; `note.audition_start` and `track.move` refuse a Pattern Editor track.
 
-Not built: choosing an LFO's user wave file, connecting a track's own knob to a controller, and which parameters a
-controller drives (the engine has no command, no id and no read for them); a pattern's length, cloned steps and track order
+Not built: choosing an LFO's user wave file (the engine has no command for it); a pattern's length, cloned steps and track order
 (refused, above); a step's velocity and a pattern clip in the piano roll (allowed by the engine, not built).
 
 Tests: `w17_tests.rs` (fake engine, unix), unit tests in `knobs.rs` and `track_window.rs` (all platforms), and on a real
@@ -2484,8 +2477,97 @@ reader on it.
 
 **Not built.** Glue (`note.edit` cannot remove a note, so it would be two undo steps), `.xpt` clip files (no command reads
 or writes one), drawing a slide note in one stroke (two commands), a bend on several notes whose curves
-differ (`note.pitch_curve_set` writes one curve to all), `chain.rename` (its list is in the devices
-panel), step input from a MIDI keyboard.
+differ (`note.pitch_curve_set` writes one curve to all), `chain.rename` and step input from a MIDI
+keyboard (both W19, see below).
+
+## Knobs that are heard, controllers, amp models, MIDI learn, encoder settings (wave 5, W19)
+
+Measured on `build/zene-w8` (984 commands) and copied by the fake.
+
+- **A knob is heard while it turns** (`knobs.rs`, `DeskLink::stream`): one request in flight, the newest value next, as a
+  mixer fader. The engine merges a run on one knob into one step while its values come less than 400 ms apart. A value
+  sent again changes nothing and keeps no run open, so a knob held still for longer opens a second engine step; the turn
+  is one step of this UI's history, and one Undo takes all of it back. Escape puts the first value back.
+- **What a controller drives** (`ctl_rack.rs`): the full names in the row's `drives`, each with Disconnect. The picker has
+  a track's own knobs too (`songcontroller.connect {track, param}`). A full name can belong to two parameters (two
+  tracks of one name); the engine finds the first, so the list offers no Disconnect for a name that is there twice.
+- **An amp's model** (`cards_ui.rs`, `card_more.rs`): a device whose row has `model_state` says on its card which file it
+  holds and what became of it, in the engine's words; More opens the chosen `.nam` file in it (`plugin.open_file` with
+  the device's id, a parallel chain's too). The engine loads on a thread of its own and sends no event at the end, so the
+  card asks again while the state is `loading`.
+- **MIDI learn** (`learn.rs`): a mode, switched on in the track's window, the inspector, the mixer and Devices > Control.
+  Every knob, switch and selector shown then, on every page and on parallel chains, and each strip's fader and pan, has
+  Learn (`midi.learn_start`: the next controller moved is mapped, one undo step of the engine's), says its controller once
+  it has one, and has Unmap. Devices > Control lists the song's mappings with soft takeover, LED feedback and Unmap. A
+  parameter is named by its owner's id and its own, so two tracks may share a name. A controller's move is no project
+  change: the engine says it with `parameter_moved`, and the strip or the knobs shown follow.
+- **A MIDI keyboard** (`instrument_ui.rs`, `step_input.rs`): the Instrument view has the inputs the track hears
+  (`midi.reconnect_set`), and Step Input in the piano roll takes their keys too (`note.step_input_set`). There is one
+  cursor, the engine's: Rune sends its own moves, the grid and the note length, and follows the cursor a key moved.
+- **Encoder settings of an export** (`export_more.rs`, `export_ui2.rs`, `proj_ui3.rs`): the render question, the stems,
+  the queue and a new render preset take a bit rate (MP3, Ogg) or a FLAC level from what `export.get_settings` publishes;
+  "as set" sends none, and the preset's or the engine's own counts. The queue's and the presets' rows say theirs. The
+  question also has how often the range plays (`loop_repeats`; of a whole song, its loop section). `render.sections` takes
+  no encoder argument: the panel says so. A setting beside a format without it is never sent (the engine refuses it:
+  "bit_rate is for mp3 and ogg: a flac file has none").
+- **A chain preset's name** (`devices_ui.rs`): typed in its row (`chain.rename`, one undo step); a name taken is refused
+  in the engine's words.
+
+Tests: `w19_tests.rs` (fake engine), `real_w19_tests.rs` (six on the real engine; MIDI from its own in-process test
+client), and pure ones in `learn.rs` and `export_more.rs`.
+
+Not built: Learn buttons for the tempo, the song's pitch and a song controller's own knobs, an encoder setting for the
+sections, an LFO's user wave file.
+
+## The front end's side: interface commands, shortcuts, layouts, previews (wave 5, W20)
+
+`app/src/front.rs` (answers), `zene_front.rs` (link), `keys_engine.rs`, `ws_layouts.rs`, `previews.rs`; the fake's
+side is `link/src/fake/w20.rs`.
+
+- **Interface commands.** Rune attaches to an engine without a window (`interface.attach`) as "Rune", with the
+  commands in `front::HANDLES` and its action list. Another client's `window.get_state`, `arrangement.zoom`,
+  `app.help` and so on reach it as events and are answered from the frame loop; what it cannot do is refused with
+  the reason. It attaches again after a reconnect or an event overflow, waits while another front end is
+  attached, and detaches on exit.
+- **Shortcuts.** While attached the key map is the engine's (`shortcuts.*`): each change is one undo step, and a
+  change by another client, a shipped map or an undo is followed. Keys Rune cannot bind (Alt chords, sequences)
+  stay in the engine's map and are shown as unused. Keys in Rune's settings file move over with Move Into the
+  Engine. Without such an engine the settings file is used, as before.
+- **Layouts.** Workspace > Layouts saves Rune's layout with `kind` "rune" and its own `data`. A layout of another
+  kind can only be removed. A project's own layout comes on screen when it opens; the layout before it comes back
+  with a project that has none.
+- **Previews.** Help > Guided Tours, pictures along the video lane's clips, Window > Phase Scope.
+- **Also.** The announcement level is the engine's (`view.announcements`); a copied track is kept as the engine's
+  payload and pasted into the project open then.
+
+**Measured** on `zene-w8` (`real_w20_tests.rs`, `real_ws_tests.rs`, `real_ws_more_tests.rs`): 33 requests over the
+claimed commands answered, the slowest in 571 ms (the engine allows 5 s); all 14 tour steps have a control here;
+four pictures of an 8 s video.
+
+**Not built.** The delegable commands Rune does not claim (`window.detach`, `window.screenshot`,
+`window.mixer_zones` and others: their rows in `parity/INVENTORY.md`). Renaming a layout: the engine has no
+command, and save plus remove would be two undo steps. A plug-in's panel key (`shortcuts.bind_plugin`) is stored,
+but the engine lists no panel binding without its window, so Rune cannot act on it. Full screen and keep-on-top
+were tested up to the request to the window, not on a screen.
+
+## Windows (wave 5)
+
+The fake engine (`link/src/fake/net.rs`) listens on a named pipe made with the engine's own flags, so the
+tests that drive the UI against it run on Windows: 536 tests where 197 ran before. Running them found, and this
+fixed:
+
+- Rune found no folder of its own there (it knew only `XDG_*` and `HOME`), so the settings were not kept, no
+  recovery copies were written, and a take recorded in a project never saved was held in memory only.
+  `app/src/folders.rs` names the folders on each platform (`%APPDATA%\zene-rune`, `%LOCALAPPDATA%\zene-rune`).
+- A preset's path (`.xpf`) was refused unless it began with `/`, and `~\` was not the home folder.
+- A mistyped engine address was said to be "not a socket"; it now says what a pipe's name looks like.
+
+The same tests run on Linux under Wine: build for `x86_64-pc-windows-gnu` with Rust's own import libraries (clang
+and lld link it) and set Wine as cargo's runner, two tests at a time. Wine offers Rune no GPU, so the one test that
+writes a picture (`tests/snap_engine.rs`) fails there; hosted Windows has one.
+
+On every platform a headless run with `--settle-ms` waited its whole limit once the engine had an answer for the
+window's next frame; it now settles when nothing is on its way (the snapshot test: 5.8 s before, 0.9 s after).
 
 ## Hosted CI
 

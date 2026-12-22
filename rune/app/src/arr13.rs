@@ -66,6 +66,11 @@ pub fn shown(s: &App) -> &'static str {
     VIEWS.iter().find(|x| x.0 == v).map_or("panel", |x| x.0)
 }
 
+/// Whether the video lane is on screen.
+pub fn video_shows(s: &App) -> bool {
+    s.show_dock && s.dock_tab == crate::state::DockTab::Arrange && shown(s) == "video"
+}
+
 /// The reads of the shown view (none on the W2/W8 panel).
 pub fn wants(s: &App) -> Vec<(String, Value)> {
     match shown(s) {

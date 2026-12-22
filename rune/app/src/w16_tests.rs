@@ -219,18 +219,11 @@ fn the_note_list_types_pitch_and_velocity_and_refuses_what_the_roll_refuses() {
     assert!(rt.state.pr_notes().iter().all(|x| x.id != made));
 }
 
-#[cfg(not(unix))]
-#[test]
-fn item_list_engine_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the item list's engine tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use zene_link::fake::project::FProject;
 
     use super::*;
-    use crate::arrange_tests::unix::{Rig, arrangement};
+    use crate::arrange_tests::on_engine::{Rig, arrangement};
 
     fn open(p: FProject, x: Surface) -> Rig {
         let mut r = Rig::new(p);

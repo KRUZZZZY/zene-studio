@@ -47,6 +47,8 @@ pub const NO_STEP: &[&str] = &[
     "browser.peaks_start", "browser.preview_output",
     // W16 (0.4.0-alpha.8853, probe p15: the undo depth unchanged): launcher gestures and the track clipboard.
     "session.subscene_launch", "session.launch_group", "session.jump_slot", "session.release_slot", "project.copy_tracks",
+    // W19 (build/zene-w8, measured): the learn waits, and the step cursor is the editor's; what they lead to is a step.
+    "midi.learn_start", "midi.learn_cancel", "note.step_input_set",
     "surface.mcu_connect", "surface.mcu_disconnect", "surface.mcu_bank", "session.bindings_connect", "session.bind_learn", "meter.speak", "theme.export",
 ];
 

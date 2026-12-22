@@ -6,7 +6,7 @@ use rune::{Key, Mods};
 use serde_json::{Value, json};
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::{Rig, arrangement};
+use crate::arrange_tests::on_engine::{Rig, arrangement};
 use crate::command::Command;
 use crate::prefs::ThemeChoice;
 use crate::state::DockTab;
@@ -121,7 +121,7 @@ fn the_appearance_is_the_engines_one_step_a_field_and_the_launcher_follows_the_t
 }
 
 #[test]
-fn the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_needs_the_window() {
+fn the_layout_library_lists_removes_and_forgets_and_leaves_another_windows_layouts_alone() {
     let mut p = arrangement();
     p.w16.shell.layouts = vec!["Edit wide".into(), "Mix".into()];
     p.w16.shell.project_layout = true;
@@ -149,18 +149,20 @@ fn the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_ne
     assert_eq!(r.fe.count("window.layout_project_clear"), 1);
     assert_eq!(result(&r, "lay-project-state"), "This project remembers no layout.");
     assert!(r.rt.find("lay-project-clear").is_none() && r.rt.find("lay-project-apply").is_none() && r.rt.find("lay-project-save").is_some());
-    // What captures or rearranges the engine's own window is sent and refused in the engine's words.
-    const NEEDS: &str = "requires an interface: this instance has no main window";
-    typed(&mut r, "lay-name", "Wide");
-    assert_eq!(last(&r, "window.layout_save"), json!({"name": "Wide", "replace": false}));
-    assert_eq!(result(&r, "lay-result"), format!("Layout: save 'Wide': the engine refused it: command 'window.layout_save' {NEEDS}"));
+    // "Mix" and "Edit wide" are the Qt window's: they are neither applied nor written over (W20).
+    let sent = (r.fe.count("window.layout_save"), r.fe.count("window.layout_apply"), r.fe.undo_depth());
     ws(&mut r, WsCmd::LayoutApply("Mix".into()));
-    assert!(result(&r, "lay-result").ends_with(&format!("command 'window.layout_apply' {NEEDS}")), "{}", result(&r, "lay-result"));
+    assert!(result(&r, "lay-result").contains("the engine's own (Qt) window"), "{}", result(&r, "lay-result"));
     ws(&mut r, WsCmd::LayoutSave(Some("Mix".into())));
-    assert_eq!(last(&r, "window.layout_save"), json!({"name": "Mix", "replace": true}));
-    ws(&mut r, WsCmd::ProjectLayout("save"));
-    assert!(result(&r, "lay-result").ends_with(&format!("command 'window.layout_project_save' {NEEDS}")), "{}", result(&r, "lay-result"));
-    assert_eq!(result(&r, "lay-count"), "Your layouts, in every project - 2 of 32 saved", "nothing was faked");
+    assert!(result(&r, "lay-result").contains("the engine's own (Qt) window"), "{}", result(&r, "lay-result"));
+    assert_eq!((r.fe.count("window.layout_save"), r.fe.count("window.layout_apply"), r.fe.undo_depth()), sent);
+    typed(&mut r, "lay-name", "Wide");
+    let a = last(&r, "window.layout_save");
+    assert_eq!((&a["name"], &a["kind"], &a["replace"]), (&json!("Wide"), &json!("rune"), &json!(false)));
+    r.settle();
+    r.frames(3);
+    r.settle();
+    assert_eq!(result(&r, "lay-count"), "Your layouts, in every project - 3 of 32 saved");
     // An empty name is refused here.
     let sent = r.fe.count("window.layout_save");
     ws(&mut r, WsCmd::LayoutSave(None));
@@ -171,7 +173,7 @@ fn the_layout_library_lists_removes_and_forgets_and_shows_the_refusal_of_what_ne
 }
 
 #[test]
-fn the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_engines_words() {
+fn the_shipped_key_maps_are_applied_and_a_plug_in_gets_a_key_in_a_panel() {
     let mut r = Rig::new(arrangement());
     r.settle();
     open(&mut r, "window.key_maps");
@@ -179,12 +181,14 @@ fn the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_e
         assert!(r.rt.find(&format!("keys-apply-{id}")).is_some(), "{id}");
     }
     assert!(result(&r, "keys-row-ableton-live").contains("Ableton Live: 5 keys"), "{}", result(&r, "keys-row-ableton-live"));
-    r.click("keys-apply-fl-studio", false);
+    r.click("keys-apply-ableton-live", false);
     r.settle();
     r.frames(3);
     r.settle();
-    assert_eq!(last(&r, "shortcuts.preset_apply"), json!({"preset": "fl-studio"}));
-    assert_eq!(result(&r, "keys-result"), "Key map: apply fl-studio: the engine refused it: command 'shortcuts.preset_apply' requires an interface: this instance has no main window");
+    assert_eq!(last(&r, "shortcuts.preset_apply"), json!({"preset": "ableton-live"}));
+    assert!(result(&r, "keys-result").starts_with("Key map: apply ableton-live: done"), "{}", result(&r, "keys-result"));
+    let rec = r.rt.state.prefs.keys().chord_of("transport.record").map(|c| c.label());
+    assert_eq!((rec.as_deref(), r.fe.undo_depth()), (Some("F9"), 1), "the map is in use here, in one undo step");
     // A key for a plug-in: the panels are the engine's enumeration; nothing is sent without a device and keys.
     for x in ["arranger", "note_editor", "automation_editor", "perform"] {
         assert!(r.rt.find(&format!("keys-scope-{x}")).is_some(), "{x}");
@@ -196,8 +200,13 @@ fn the_shipped_key_maps_are_listed_and_what_needs_the_window_is_refused_in_the_e
     r.rt.update(|s, _| s.w16.ws.device = rune::TextEdit::new("dev-1"));
     typed(&mut r, "keys-keys", "Ctrl+Alt+1");
     assert_eq!(last(&r, "shortcuts.bind_plugin"), json!({"scope": "note_editor", "device": "dev-1", "keys": "Ctrl+Alt+1"}));
-    assert!(result(&r, "keys-result").ends_with("the engine refused it: command 'shortcuts.set' requires an interface: this instance has no main window"), "{}", result(&r, "keys-result"));
-    assert_eq!(r.fe.undo_depth(), 0, "no step for a refusal");
+    r.frames(3);
+    r.settle();
+    assert!(result(&r, "keys-result").ends_with(": done"), "{}", result(&r, "keys-result"));
+    r.rt.update(|s, _| s.w16.ws.device = rune::TextEdit::new("dev-9999"));
+    ws(&mut r, WsCmd::BindPlugin);
+    assert!(result(&r, "keys-result").contains("the engine refused it: no device dev-9999"), "{}", result(&r, "keys-result"));
+    assert_eq!(r.fe.undo_depth(), 2, "no step for a refusal");
     // Another view's menu entry changes the view; the shown view's entry closes the tab, as its tab does.
     open(&mut r, "window.layouts_engine");
     assert!(r.rt.state.show_dock && crate::ws::view_id(&r.rt.state) == "layouts" && r.rt.find("lay-save").is_some());
@@ -222,8 +231,9 @@ fn controller_scripts_start_show_their_state_and_stop_without_an_undo_step() {
     ws(&mut r, WsCmd::ScriptStart);
     assert_eq!((r.fe.count("controller.script_start"), result(&r, "script-result")), (0, "Not sent: a controller script needs a name".to_string()));
     r.rt.update(|s, _| s.w16.ws.script_name = rune::TextEdit::new("pad"));
-    typed(&mut r, "script-path", "/nonexistent/pad.lua");
-    assert_eq!(result(&r, "script-result"), "Script: start pad: the engine refused it: cannot read the script '/nonexistent/pad.lua'");
+    let gone = zene_link::fake::tmp().join("nonexistent/pad.lua").display().to_string();
+    typed(&mut r, "script-path", &gone);
+    assert_eq!(result(&r, "script-result"), format!("Script: start pad: the engine refused it: cannot read the script '{gone}'"));
     let path = lua.display().to_string();
     r.rt.update(move |s, _| s.w16.ws.script_path = rune::TextEdit::new(&path));
     r.click("script-start-btn", false);

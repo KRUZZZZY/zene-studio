@@ -97,14 +97,13 @@ fn the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it() {
     assert!(!has(&rt, "crosshair-v"));
 }
 
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use serde_json::json;
     use zene_link::fake::library::LibEntry;
     use zene_link::fake::project::FProject;
 
     use super::*;
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::w10_lib::{LibCmd, Src, current, listing};
 
     fn at(root: &str, rel: &str, secs: f64) -> LibEntry {

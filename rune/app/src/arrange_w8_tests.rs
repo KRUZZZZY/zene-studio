@@ -7,7 +7,7 @@ use rune::{Key, Mods};
 
 use crate::arrange_cmd::ArrCmd;
 use crate::arrange_model::ArrOp;
-use crate::arrange_tests::unix::{Rig, arrangement};
+use crate::arrange_tests::on_engine::{Rig, arrangement};
 use crate::command::Command;
 use crate::metre::Metre;
 use crate::model::*;
@@ -125,7 +125,7 @@ fn the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes() {
     r.rt.update(|s, _| s.arr.extra.spacer_edit.text = "Verse".into());
     press(&mut r, "arr-spacer-add");
     assert_eq!(extra(&r, "spacers")["spacers"][0]["label"], "Verse");
-    r.rt.update(|s, _| s.arr.extra.preset_edit.text = "/fake/keys.xpf".into());
+    r.rt.update(|s, _| s.arr.extra.preset_edit.text = zene_link::fake::tmp().join("keys.xpf").display().to_string());
     press(&mut r, "arr-preset-save");
     let steps = r.rt.state.undo.len();
     press(&mut r, "arr-preset-load");

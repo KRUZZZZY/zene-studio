@@ -27,10 +27,12 @@ use crate::theme::*;
 use crate::ui::{entry, label};
 
 pub fn wants(s: &App) -> Vec<(String, Value)> {
-    let mut w = vec![("oop.get_state".to_string(), json!({}))];
+    let mut w = vec![("oop.get_state".to_string(), json!({})), ("controller.surface_state".to_string(), json!({}))];
     if let Some((_, ch, _)) = crate::desk_ui::selected_channel(s) {
         w.push(("rack.get_state".into(), json!({"channel": ch})));
     }
+    // W19: a track's own devices, for what the mixer's picture of them leaves out (an amp's model).
+    w.extend(targets(s).into_iter().filter(|c| c.0.starts_with("trk-") && !c.2.is_empty()).map(|c| ("dsp.get_state".to_string(), json!({"target": c.0}))));
     if let Some((tg, q)) = search(s) {
         w.push(("plugin.param_search".into(), json!({"target": tg, "query": q})));
     }
@@ -84,6 +86,9 @@ fn card(s: &App, t: &Theme, d: &DeskView, target: &str, chain: i64, i: usize, n:
         .child(crate::desk_ui::value(s, t, format!("blend:{target}:{id}"), &format!("Blend {name} between its stored A (0) and B (1) settings"), "Blend A/B...".into(), "0.5".into(), 84.0))
         .child(btn(t, format!("card-rm-{id}"), "Remove", format!("Remove {name}"), act("plugin.unload", dev.clone(), "Remove Device")))
         .child(crate::card_more::toggle(s, t, target, dv)));
+    if let Some((said, failed)) = crate::knobs::device_of(d, target, &id).and_then(crate::card_more::model) {
+        c = c.child(label(said.clone(), T_SMALL, if failed { t.mute } else { t.text_dim }).key(format!("card-model-{id}")).role("status").label(format!("Amp model of {name}: {said}")).wrap());
+    }
     if let Some(h) = crate::devices_w9::hosting_of(d, target, &id) {
         c = c.child(crate::devices_w9::hosting_row(t, "card-host", target, &id, &h));
     }

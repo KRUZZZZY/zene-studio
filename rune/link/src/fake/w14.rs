@@ -148,6 +148,39 @@ fn slice(p: &mut FProject, a: &Value) -> Reply {
     Ok(json!({"clip": clip, "notes": made, "sliced": made.len()}))
 }
 
+/// `note.glue {clip, notes?}` (measured): on one key, notes that touch or overlap become the first of them.
+fn glue(p: &mut FProject, a: &Value) -> Reply {
+    let clip = a["clip"].as_str().unwrap_or("").to_string();
+    if !p.clips.iter().any(|c| c.id == clip) {
+        return Err(("not_found", format!("no clip '{clip}'")));
+    }
+    let only: Option<Vec<&str>> = a["notes"].as_array().map(|v| v.iter().filter_map(Value::as_str).collect());
+    let mut notes: Vec<(i64, i64, i64, String)> = p.notes.iter().filter(|n| n.clip == clip && only.as_ref().is_none_or(|o| o.contains(&n.id.as_str())))
+        .map(|n| (n.key, n.position, n.position + n.length, n.id.clone())).collect();
+    notes.sort();
+    // The run in progress: (key, start, end, id, grown).
+    let mut runs: Vec<(i64, i64, i64, String, bool)> = Vec::new();
+    let mut removed = Vec::new();
+    for (key, start, end, id) in notes {
+        match runs.last_mut().filter(|r| r.0 == key && start <= r.2) {
+            Some(r) => {
+                r.2 = r.2.max(end);
+                r.4 = true;
+                removed.push(id);
+            }
+            None => runs.push((key, start, end, id, false)),
+        }
+    }
+    runs.retain(|r| r.4);
+    if runs.is_empty() {
+        return Ok(json!({"clip": clip, "notes": [], "removed": []}));
+    }
+    let edits: Vec<Value> = runs.iter().map(|r| json!({"note": r.3, "length": r.2 - r.1})).collect();
+    p.edit("note.edit", &json!({"clip": clip, "edits": edits}))?;
+    p.edit("note.remove_many", &json!({"clip": clip, "notes": removed}))?;
+    Ok(json!({"clip": clip, "notes": runs.iter().map(|r| r.3.clone()).collect::<Vec<_>>(), "removed": removed}))
+}
+
 fn note_index(p: &FProject, cmd: &str, a: &Value) -> Result<(String, usize), (&'static str, String)> {
     let (clip, id) = (a["clip"].as_str().unwrap_or(""), a["note"].as_str().unwrap_or(""));
     if !p.clips.iter().any(|c| c.id == clip) {
@@ -345,6 +378,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     Some(match cmd {
         "note.audition_start" | "note.audition_stop" => audition(p, cmd, a),
         "note.slice" => slice(p, a),
+        "note.glue" => glue(p, a),
         "note.velocity_set" | "note.resize" | "note.move" | "note.probability_set" | "note.slide_set" => set_one(p, cmd, a),
         "note.copy" | "note.cut" | "note.paste" => clipboard(p, cmd, a),
         "note.record_on" | "note.record_off" | "note.record_end" => take(p, cmd, a),

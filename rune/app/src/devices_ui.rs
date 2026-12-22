@@ -109,7 +109,12 @@ fn device_column(s: &App, t: &Theme, d: &DeskView) -> El {
         c = c.child(row().gap(3.0).center_y().key(format!("chainp-{n}")).role("group").label(format!("Chain preset {n}, {} devices", pr["device_count"]))
             .child(label(format!("{n} ({} devices)", pr["device_count"]), T_SMALL, t.text).grow(1.0).truncate())
             .child(btn(t, format!("chainp-apply-{n}"), "Apply", format!("Apply chain preset {n} here (replaces this chain)"), act("chain.apply", json!({"target": tg, "name": n}), "Apply Chain Preset")))
+            // W19: its name typed (`chain.rename`, one undo step).
+            .children(crate::knobs::has(d, "chain.rename").then(|| value(s, t, format!("chain-name:{n}"), &format!("New name of chain preset {n}"), "Rename...".into(), n.clone(), 100.0)))
             .child(btn(t, format!("chainp-remove-{n}"), "x", format!("Delete chain preset {n}"), act("chain.remove", json!({"name": n}), "Delete Chain Preset"))));
+    }
+    if !d.commands.is_empty() && !crate::knobs::has(d, "chain.rename") {
+        c = c.child(note(t, "This engine cannot rename a chain preset: save the chain under the new name and delete the old one."));
     }
     c = c.child(btn(t, "chain-save".into(), "Save chain preset...", "Save this chain as a preset".into(), Command::Desk(DeskCmd::Edit(Some((format!("chain:{tg}"), "Chain".into()))))));
     if s.desk.editing.as_deref() == Some(&format!("chain:{tg}")) {
@@ -169,21 +174,12 @@ fn modulator_column(s: &App, t: &Theme, d: &DeskView) -> El {
 
 fn control_column(s: &App, t: &Theme, d: &DeskView) -> El {
     let mut c = column(t, "dev-ctrl", "MIDI controllers", None);
-    let controls = d.get("controller.surface_state", &json!({})).and_then(|v| v["controls"].as_array()).cloned().unwrap_or_default();
-    for (i, k) in controls.iter().enumerate() {
-        let ctl = k["control"].as_str().unwrap_or("").to_string();
-        let soft = k["soft_takeover"] == true;
-        let what = format!("{} (CC {} ch {})", if ctl.is_empty() { "unnamed control" } else { ctl.as_str() }, k["controller"], k["channel"]);
-        c = c.child(row().gap(3.0).center_y().key(format!("ctl-{i}")).role("group").label(format!("Mapped: {what}"))
-            .child(label(what.clone(), T_SMALL, t.text).grow(1.0).truncate())
-            .child(chip(t, format!("ctl-soft-{i}"), "Soft", format!("Soft takeover for {what}"), soft, act("controller.soft_takeover", json!({"control": ctl, "enabled": !soft}), "Soft Takeover")))
-            // W16: Qt's LED feedback toggle beside Soft takeover (`MidiControllerMenu.cpp:57`).
-            .child(chip(t, format!("ctl-led-{i}"), "LED", format!("LED feedback for {what}: the controller's lights and motor faders follow the parameter"), k["feedback"] == true, act("controller.feedback", json!({"control": ctl, "enabled": k["feedback"] != true}), "LED Feedback"))));
+    // W19: learned from a controller, listed with Unmap (`learn.rs`).
+    c = c.child(row().child(crate::learn::toggle(s, t, "midi-learn".into())));
+    if crate::learn::on(s) {
+        c = c.child(crate::learn::bar(t, d));
     }
-    if controls.is_empty() {
-        c = c.child(note(t, "No MIDI controller mappings in this project."));
-    }
-    c = c.child(btn(t, "midi-learn".into(), "MIDI learn", "Arm global MIDI learn".into(), act("midi.learn_toggle", json!({}), "MIDI Learn")));
+    c = c.child(crate::learn::list(t, d));
     c = c.child(section(t, "Templates"));
     for tp in d.get("controller.template_list", &json!({})).and_then(|v| v["templates"].as_array()).into_iter().flatten() {
         let n = tp["name"].as_str().unwrap_or("").to_string();

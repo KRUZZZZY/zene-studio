@@ -121,6 +121,8 @@ pub struct FProject {
     pub w13c: super::w13_clip::FW13Clip,
     /// W17 (wave 5): track knobs, song controllers, frozen buses (`w17.rs`).
     pub w17: super::w17::FW17,
+    /// W20 (wave 5): stored shortcut keys, front ends' layouts (`w20.rs`).
+    pub w20: super::w20::FW20,
     next: u64,
     next_ch: u64,
 }
@@ -194,6 +196,8 @@ impl FProject {
         }
         p.opaque = v["opaque"].clone();
         p.w5 = super::projects::FW5::from_json(&v["w5"]);
+        p.w20.project_layout = serde_json::from_value(v["layout"].clone()).unwrap_or(None);
+        p.w16.shell.project_layout = p.w20.project_layout.is_some();
         if let Some(l) = v.get("loop") {
             p.loop_enabled = l["enabled"].as_bool().unwrap_or(false);
             p.loop_start = l["start_ticks"].as_i64().unwrap_or(0);
@@ -205,7 +209,7 @@ impl FProject {
 
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
         let kinds: Vec<&str> = self.tracks.iter().map(|t| t.kind.as_str()).collect();
-        std::fs::write(path, json!({"tracks": self.track_names(), "kinds": kinds, "tempo": self.tempo, "loop": self.loop_json(), "opaque": self.opaque, "w5": self.w5.to_json()}).to_string())?;
+        std::fs::write(path, json!({"tracks": self.track_names(), "kinds": kinds, "tempo": self.tempo, "loop": self.loop_json(), "opaque": self.opaque, "w5": self.w5.to_json(), "layout": self.w20.project_layout.as_ref().filter(|_| self.w16.shell.project_layout)}).to_string())?;
         self.file = Some(path.to_path_buf());
         self.modified = false;
         Ok(())
@@ -276,6 +280,9 @@ impl FProject {
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
         // W17: a device of a rack's parallel chain.
         if let Some(r) = super::racks::read_in_chain(self, cmd, args) {
+            return Some(r);
+        }
+        if let Some(r) = super::w20::read(self, cmd, args) {
             return Some(r);
         }
         if let Some(r) = super::w17::read(self, cmd, args) {
@@ -366,6 +373,10 @@ impl FProject {
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
         // W17: a device of a rack's parallel chain, as one of the channel's own.
         if let Some(r) = super::racks::in_chain(self, cmd, a) {
+            return r.map(Some);
+        }
+        // W20: shortcut keys and front ends' layouts (no project content of the tracks changes).
+        if let Some(r) = super::w20::edit(self, cmd, a) {
             return r.map(Some);
         }
         // W17: track knobs, song controllers, Pattern Editor tracks, bus freeze.

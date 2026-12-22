@@ -1,20 +1,12 @@
 //! Deterministic project-store tests (Q050-507 acceptance 2-4): the store against the in-process
-//! fake engine, driven frame by frame as the UI drives it. Linux and macOS; on Windows the file
-//! compiles to one test that says why it did not run (unix-socket transport only until Q050-524).
+//! fake engine, driven frame by frame as the UI drives it.
 //!
 //! Each case names the rule it holds the store to: initial snapshot, incremental changes from
 //! another connection, a reply replacing an optimistic overlay (and a refusal reverting it), a late
 //! reply, a late event, a stale reread, duplicate and stale events, reconnect, events overflow,
 //! malformed lines, protocol mismatch and a bounded backlog under a flood.
 
-#[cfg(not(unix))]
-#[test]
-fn store_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the store tests need the unix-socket transport; the Windows named-pipe transport is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
@@ -30,7 +22,7 @@ mod unix {
     static N: AtomicU32 = AtomicU32::new(0);
 
     fn dir() -> PathBuf {
-        let d = PathBuf::from(format!("/tmp/zs-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let d = zene_link::fake::tmp().join(format!("zs-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -69,7 +61,7 @@ mod unix {
         }
         fn with(p: FProject, cfg: FakeConfig) -> Rig {
             let d = dir();
-            let fe = FakeEngine::start_with(&d.join("e.sock"), cfg, p).unwrap();
+            let fe = FakeEngine::start_with(&zene_link::runtime::endpoint_in(&d), cfg, p).unwrap();
             let s = Session::attach(&fe.socket, opts(&d));
             Rig { fe, s, st: ProjectStore::default(), frames: 0, _d: d }
         }

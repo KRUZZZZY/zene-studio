@@ -58,7 +58,7 @@ const CONTROLS: &[(&str, &str, &str, Option<&str>, &str)] = &[
 /// What the control with key `key` is: a menu item names its action; other controls are found in
 /// the table of named controls. `None`: nothing is recorded for that key.
 pub fn describe(s: &App, key: &str) -> Option<ContextHelp> {
-    let chord = |id: &str| crate::command::action(id).and_then(|a| s.prefs.rune.keys.chord(a)).map(|c| c.label());
+    let chord = |id: &str| crate::command::action(id).and_then(|a| s.prefs.keys().chord(a)).map(|c| c.label());
     if let Some(a) = key.strip_prefix("mi-").and_then(crate::command::action) {
         return Some(ContextHelp { key: key.into(), name: a.title.into(), help: a.help.into(), runs: Some(format!("{} ({})", a.title, a.id)), shortcut: chord(a.id), topic: topic_of(a.menu) });
     }

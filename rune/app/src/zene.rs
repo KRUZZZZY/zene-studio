@@ -177,6 +177,8 @@ pub struct ZeneEngine {
     pub tools: crate::zene_tools::ToolsLink,
     /// The Project panel's reads (W5, `zene_proj`); its acts run through the surface's runner.
     pub proj: crate::zene_proj::ProjLink,
+    /// W20: this window as the engine's front end (`interface.attach`), and the engine's key map.
+    pub front: crate::zene_front::FrontLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -256,6 +258,7 @@ impl ZeneEngine {
             arrange: Default::default(),
             tools: Default::default(),
             proj: Default::default(),
+            front: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -318,6 +321,7 @@ impl ZeneEngine {
             self.arrange.connected();
             self.tools.connected();
             self.proj.on_new_connection();
+            self.front.on_new_connection(self.session.ready_kind() != ReadyKind::Reconnected);
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -344,7 +348,10 @@ impl ZeneEngine {
             self.editors.on_event(ev);
             self.desk.on_event(ev);
             self.proj.on_event(ev);
+            self.front.on_event(ev);
         }
+        self.front.pump(&conn, self.session.subscription().map(|s| s.number));
+        self.messages.extend(self.front.take_messages());
         self.record.on_events(&evs);
         self.arrange.on_events(&evs);
         self.tools.on_events(&evs);
@@ -442,6 +449,7 @@ impl ZeneEngine {
         self.messages.extend(self.editors.take_messages());
         if !self.awaiting_load {
             self.desk.pump(&conn, self.conn_gen);
+            self.register_knob();
             self.share_catalog();
             for (id, cmd, label) in self.desk.take_steps() {
                 self.journal.sent_other(id, &cmd, &label);
@@ -594,7 +602,7 @@ impl ZeneEngine {
 
     /// A reply that is not the store's: library, peaks, transport.
     fn on_completion(&mut self, c: Completion) {
-        if self.surface.on_completion(&c) {
+        if self.surface.on_completion(&c) || self.front.on_completion(&c) {
             return;
         }
         if self.journal.on_completion(&c) || self.arrange.on_completion(&c) {
@@ -717,7 +725,12 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.desk.busy() || self.render.reading() || self.surface.busy() || self.arrange.busy() || self.tools.busy() || self.proj.busy()
+        self.in_flight() || self.front.waits_for_a_frame()
+    }
+
+    /// Something the engine has not answered yet.
+    fn in_flight(&self) -> bool {
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.desk.busy() || self.render.reading() || self.surface.busy() || self.arrange.busy() || self.tools.busy() || self.proj.busy() || self.front.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -742,6 +755,23 @@ impl ZeneEngine {
         self.messages.extend(self.record.take_notices());
         for c in std::mem::take(&mut self.record.stale_waves) {
             self.waves.forget(&c);
+        }
+    }
+
+    /// W19: a turned knob's requests join the UI's history like a fader's: one UI step a turn.
+    fn register_knob(&mut self) {
+        for (id, cmd, args) in self.desk.take_knob_sent() {
+            self.journal.sent(id, cmd, &args);
+            let scopes = args["target"].as_str().map(|t| zene_link::store::Scope::Devices(Some(t.to_string()))).into_iter().collect();
+            self.history.sent(id, Change::Op { cmd, args, report: false, scopes });
+        }
+        for (id, step) in self.desk.take_knob_done() {
+            self.history.outcome(id, step);
+            if !step {
+                self.journal.refused(id);
+                self.absorbed.extend(self.history.empty_step_of(id));
+            }
+            self.journal.touch();
         }
     }
 
@@ -878,6 +908,8 @@ pub fn compare(ui: &Project, truth: &Project) -> Mismatches {
 impl Drop for ZeneEngine {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        // An engine that goes on without this window refuses its interface commands again at once.
+        self.front.detach();
         // `session` drops after this: an engine this UI started is stopped only if nothing is
         // unsaved (zene_link::session, rule 4); an attached engine is never stopped.
     }
@@ -1129,7 +1161,11 @@ impl Engine for ZeneEngine {
     }
 
     fn idle(&self) -> bool {
-        !self.busy() && !self.library.view.loading && self.waves.in_flight() == 0 && self.library.art_pending() == 0 && !self.render.running()
+        self.settled() && !self.front.waits_for_a_frame()
+    }
+
+    fn settled(&self) -> bool {
+        !self.in_flight() && !self.library.view.loading && self.waves.in_flight() == 0 && self.library.art_pending() == 0 && !self.render.running()
     }
 
     fn library(&self) -> Option<&crate::library::LibView> {
@@ -1295,6 +1331,22 @@ impl Engine for ZeneEngine {
         self.proj.invalidate();
     }
 
+    fn front_take(&mut self) -> Vec<crate::front::Work> {
+        self.front.take()
+    }
+
+    fn front_reply(&mut self, request: &str, answer: crate::front::Answer) {
+        self.front.reply(request, answer);
+    }
+
+    fn front_ask(&mut self, ask: crate::front::Ask) -> Result<(), String> {
+        self.front.ask(ask)
+    }
+
+    fn front_state(&self) -> Option<&crate::front::FrontState> {
+        Some(&self.front.state)
+    }
+
     fn desk_want(&mut self, reads: &[(String, serde_json::Value)]) {
         self.desk.want(reads);
     }
@@ -1304,6 +1356,20 @@ impl Engine for ZeneEngine {
             return Err("the engine is not connected".into());
         }
         self.desk.act(cmd, args, label)
+    }
+
+    fn knob_stream(&mut self, cmd: &'static str, args: serde_json::Value, label: &str, last: bool) -> Result<(), String> {
+        let conn = self.session.connection().cloned().ok_or("the engine is not connected")?;
+        let sent = self.desk.stream(&conn, cmd, args, label, last);
+        self.register_knob();
+        sent
+    }
+
+    fn knob_end(&mut self) -> Result<(), String> {
+        let conn = self.session.connection().cloned().ok_or("the engine is not connected")?;
+        let sent = self.desk.end_stream(&conn);
+        self.register_knob();
+        sent
     }
 
     fn note_marks(&self, clip: ClipId) -> Option<&std::collections::HashMap<String, zene_link::store::model::NoteMark>> {

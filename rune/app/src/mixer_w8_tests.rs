@@ -6,7 +6,7 @@
 use serde_json::json;
 use zene_link::fake::project::FProject;
 
-use crate::arrange_tests::unix::Rig;
+use crate::arrange_tests::on_engine::Rig;
 use crate::command::Command;
 use crate::desk::DeskCmd;
 

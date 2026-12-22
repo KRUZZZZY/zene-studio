@@ -6,18 +6,11 @@
 //! track and tuning; the accessibility tree of every W4 panel. Real-engine evidence:
 //! `real_tools_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn w4_tools_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the W4 engine tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use serde_json::json;
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::Rig;
+    use crate::arrange_tests::on_engine::Rig;
     use crate::command::Command;
     use crate::model::*;
     use crate::tools::ToolKey;

@@ -197,6 +197,8 @@ pub enum Command {
     SaveAsV2,
     /// The Preferences window: engine settings, devices, keys, appearance, layouts, help (W6, `prefs_cmd.rs`).
     Prefs(crate::prefs_cmd::PrefsCmd),
+    /// W20: guided tours and the phase scope.
+    Preview(crate::previews::PvCmd),
     /// Recording, takes, the sample editor and audio tools (W7, `w7_ui.rs`).
     W7(crate::w7_ui::WCmd),
     /// Project tools, mastering, metering, hardware I/O and surround (W11, `ptools.rs`).
@@ -234,6 +236,8 @@ pub enum ChordKey {
     Enter,
     Up,
     Down,
+    /// A function key (F1 and F6 are the window's own: help, and moving between regions).
+    F(u8),
 }
 
 const fn key(c: char) -> Option<Chord> {
@@ -266,6 +270,7 @@ impl Chord {
             ChordKey::Enter => "Enter".into(),
             ChordKey::Up => "Up".into(),
             ChordKey::Down => "Down".into(),
+            ChordKey::F(n) => format!("F{n}"),
         };
         format!("{}{}{k}", if self.primary { PRIMARY } else { "" }, if self.shift { "Shift+" } else { "" })
     }
@@ -282,6 +287,7 @@ impl Chord {
             (Key::Left, ChordKey::Left) | (Key::Right, ChordKey::Right) => !m.cmd && m.shift == self.shift,
             (Key::Escape, ChordKey::Escape) | (Key::Enter, ChordKey::Enter) => true,
             (Key::Up, ChordKey::Up) | (Key::Down, ChordKey::Down) => !m.cmd && m.shift == self.shift,
+            (Key::Function(n), ChordKey::F(k)) => *n == k && m.cmd == self.primary && m.shift == self.shift && !m.alt,
             _ => false,
         }
     }
@@ -549,6 +555,7 @@ pub static ACTIONS: &[Action] = &[
     act("roll.cut_overlaps", "Cut Overlaps", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('c') }), "Shorten the selected notes (or all) that reach past the next note's start", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::CutOverlaps))),
     act("roll.min_length", "Min Length as Last", M::Notes, None, "Lengthen the selected notes (or all) that are shorter than the note last drawn, pressed or resized", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::MinLength))),
     act("roll.max_length", "Max Length as Last", M::Notes, None, "Shorten the selected notes (or all) that are longer than the note last drawn, pressed or resized", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::MaxLength))),
+    act("roll.glue", "Glue", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('g') }), "Join the selected notes (or all) that touch or overlap on one key", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Glue))),
     act("roll.reverse", "Reverse Notes", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('r') }), "Mirror the selected notes (or all) in time, inside the span they cover", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Reverse))),
     div(act("roll.rows_taller", "Taller Key Rows", M::Notes, None, "Zoom the piano roll's key rows in (25% to 400%). Ctrl+wheel over the keyboard does the same", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Rows(1))))),
     act("roll.rows_shorter", "Shorter Key Rows", M::Notes, None, "Zoom the piano roll's key rows out", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Rows(-1)))),
@@ -650,6 +657,7 @@ pub static ACTIONS: &[Action] = &[
     // ---- W10: the shell (w10.rs) ----
     div(act("help.manual", "Manual", M::Help, None, "The product manual, browsable by section, with a find field (Enter: next, Shift+Enter: previous); its links and the commands it names open", C::W10(crate::w10::W10Cmd::ManualAt("intro")))),
     act("help.quickstart", "Quick Start Guides", M::Help, None, "The manual's six quick start guides, in the order most projects need them", C::W10(crate::w10::W10Cmd::ManualAt("quickstart"))),
+    act("help.tours", "Guided Tours...", M::Help, None, "The engine's guided tours: each step on a card beside the control it is about", C::Preview(crate::previews::PvCmd::Tours)),
     act("help.reference", "Command Reference", M::Help, None, "Every engine command in groups, with its description and arguments (the Commands panel)", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Commands))),
     act("help.whats_this", "What's This?", M::Help, None, "Click a control to see what it is, the command it runs and its shortcut (Shift+F1)", C::W10(crate::w10::W10Cmd::WhatsThis(true))),
     act("help.for_this", "Help for This", M::Help, None, "What the control with the keyboard focus is, the command it runs and its shortcut, above the manual at its section (F1)", C::W10(crate::w10::W10Cmd::HelpFor(None))),
@@ -681,6 +689,7 @@ pub static ACTIONS: &[Action] = &[
     act("window.item_list_controller", "Item List: Controller Points", M::Window, None, "The piano roll's controller lane as a table: each point's position and value typed or stepped, Insert, Delete; one engine step for the whole lane", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Controller)))),
     act("window.item_list_automation", "Item List: Automation Points", M::Window, None, "The shown automation lane's points as a table: position and value (a share of the parameter's range) typed or stepped, the stored value beside it", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Automation)))),
     act("window.item_list_comp", "Item List: Comp Segments", M::Window, None, "The take lanes' comp as a table: each segment's start, end and lane typed or stepped; Insert splits a segment, Delete gives it to its neighbour's lane", C::W16(crate::w16::W16Cmd::List(Some(crate::item_list::Surface::Comp)))),
+    act("window.phase_scope", "Phase Scope", M::Window, None, "The stereo picture and phase correlation of the selected strip's channel (the master when none is selected)", C::Preview(crate::previews::PvCmd::Scope(None))),
     act("help.appearance", "Appearance...", M::Help, None, "The look the engine keeps for the interface: palette, workspace (standard or touch), interface zoom, accessible mode", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("look")))),
     act("window.layouts_engine", "Window Layouts", M::Window, None, "The engine's layout library: the saved layouts (apply, replace, remove) and the layout the project remembers", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("layouts")))),
     act("window.key_maps", "Key Maps", M::Window, None, "The shipped keyboard maps (accessibility, Ableton Live, FL Studio, Logic Pro) and a key that loads a plug-in", C::W16(crate::w16::W16Cmd::Ws(crate::ws::WsCmd::Open("keys")))),
@@ -1331,6 +1340,7 @@ impl App {
             C::Pt(c) => self.run_ptools(c),
             C::SaveAsV2 => self.run_file(command),
             C::Prefs(c) => self.run_prefs(c),
+            C::Preview(c) => crate::previews::run(self, c),
             C::W7(c) => self.run_w7(c),
             C::Studio(c) => self.run_studio(c),
             C::W10(c) => self.run_w10(c),

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::command::{Chord, Command};
 use crate::keymap::{self, KeyMap};
+use crate::keys_engine;
 use crate::prefs::*;
 use crate::state::App;
 
@@ -46,6 +47,10 @@ pub enum PrefsCmd {
     ClashCancel,
     ResetKey(&'static str),
     ResetKeys,
+    /// Close Preferences and play a guided tour (W20).
+    Tour(String),
+    /// The keys of Rune's settings file into the engine's key map (W20).
+    KeysMove,
     KeysExport,
     KeysImport,
     LayoutSave,
@@ -90,11 +95,14 @@ impl App {
     }
 
     fn bind(&mut self, id: &'static str, chord: Option<Chord>) {
-        if let Some(other) = chord.and_then(|c| self.prefs.rune.keys.conflict(id, c)) {
+        if let Some(other) = chord.and_then(|c| self.prefs.keys().conflict(id, c)) {
             let c = chord.unwrap_or(Chord { primary: false, shift: false, key: crate::command::ChordKey::Space });
             self.prefs.clash = Some(Clash { id, chord: c, other: other.id });
             self.refuse(format!("{} is already {}'s key. Replace takes it (that action is left without a key); Cancel keeps both as they are", c.label(), other.title));
             return;
+        }
+        if keys_engine::on(self) {
+            return self.engine_bind(id, chord, false);
         }
         self.prefs.rune.keys.set(id, chord);
         let title = crate::command::action(id).map_or(id, |a| a.title);
@@ -108,6 +116,12 @@ impl App {
         let path = self.prefs.path.text.trim().to_string();
         if path.is_empty() {
             return self.refuse("Type the file's path first: nothing was written or read".into());
+        }
+        if keys_engine::on(self) {
+            if let Err(why) = self.engine_keys_file(&path, export) {
+                self.refuse(why);
+            }
+            return;
         }
         if export {
             let text = serde_json::to_string_pretty(&self.prefs.rune.keys.export()).unwrap_or_default();
@@ -242,6 +256,11 @@ impl App {
                 }
                 None => self.refuse(format!("{}% is not a size Rune offers ({})", (z * 100.0).round(), TEXT_SIZES.iter().map(|x| format!("{}%", (x * 100.0).round())).collect::<Vec<_>>().join(", "))),
             },
+            PrefsCmd::Announce(a) if self.prefs.engine_announce.is_some() => {
+                if let Some(x) = ANNOUNCE.iter().find(|x| x.0 == a) {
+                    self.engine_announce(x.1, x.2);
+                }
+            }
             PrefsCmd::Announce(a) => {
                 self.prefs.rune.announce = a;
                 let name = ANNOUNCE.iter().find(|x| x.0 == a).map_or("", |x| x.2);
@@ -259,6 +278,9 @@ impl App {
             PrefsCmd::Bind(id, chord) => self.bind(id, chord),
             PrefsCmd::ClashReplace => {
                 if let Some(cl) = self.prefs.clash.take() {
+                    if keys_engine::on(self) {
+                        return self.engine_bind(cl.id, Some(cl.chord), true);
+                    }
                     self.prefs.rune.keys.set(cl.other, None);
                     self.bind(cl.id, Some(cl.chord));
                 }
@@ -267,6 +289,13 @@ impl App {
                 self.prefs.clash = None;
                 self.prefs.said = "Nothing was changed".into();
             }
+            PrefsCmd::ResetKey(id) if keys_engine::on(self) => self.engine_reset_key(id),
+            PrefsCmd::ResetKeys if keys_engine::on(self) => self.engine_reset_keys(),
+            PrefsCmd::Tour(name) => {
+                self.run_prefs(PrefsCmd::Close);
+                crate::previews::run(self, crate::previews::PvCmd::Tour(name));
+            }
+            PrefsCmd::KeysMove => self.engine_take_own_keys(),
             PrefsCmd::ResetKey(id) => {
                 self.prefs.rune.keys.reset(id);
                 let clashes = self.prefs.rune.keys.clashes();

@@ -326,7 +326,7 @@ fn session(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         }
         "mastering.run" => {
             let dir = a["out_dir"].as_str().unwrap_or("").to_string();
-            if !dir.starts_with('/') {
+            if !super::net::absolute(&dir) {
                 return Some(Err(bad("'out_dir' must be an absolute folder")));
             }
             if s.master.as_ref().is_some_and(|m| m.0 == "running") {

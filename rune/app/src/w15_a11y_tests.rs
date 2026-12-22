@@ -5,7 +5,7 @@
 
 use rune::{Key, Mods};
 
-use crate::arrange_tests::unix::Rig;
+use crate::arrange_tests::on_engine::Rig;
 use crate::command::Command;
 use crate::desk::DeskCmd;
 use crate::w15_tests::{rig, song};

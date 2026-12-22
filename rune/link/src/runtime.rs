@@ -63,14 +63,14 @@ impl RuntimeDir {
 
 /// The control endpoint of the engine whose runtime directory is `dir`: a socket file in it.
 #[cfg(not(windows))]
-fn endpoint_in(dir: &Path) -> PathBuf {
+pub fn endpoint_in(dir: &Path) -> PathBuf {
     dir.join(SOCKET_NAME)
 }
 
 /// The control endpoint of the engine whose runtime directory is `dir`: pipes live in a namespace of their own, so
 /// the name is made from the directory's (its end, which holds this process's id, when it is too long for one).
 #[cfg(windows)]
-fn endpoint_in(dir: &Path) -> PathBuf {
+pub fn endpoint_in(dir: &Path) -> PathBuf {
     let name: Vec<char> = dir.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let tail: String = name[name.len().saturating_sub(200)..].iter().collect();
     PathBuf::from(format!("{}zene-{tail}", crate::transport::PIPE_PREFIX))

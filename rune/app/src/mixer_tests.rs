@@ -5,19 +5,12 @@
 //! bypass, remove, failures), external changes, undo, refusals and the accessibility tree. The
 //! real-engine version is `real_mixer_tests.rs`.
 
-#[cfg(not(unix))]
-#[test]
-fn mixer_ui_tests_skipped_on_this_platform() {
-    eprintln!("SKIPPED: the mixer UI tests need the unix-socket transport; Windows is Q050-524");
-}
-
-#[cfg(unix)]
-mod unix {
+mod on_engine {
     use rune::{Key, Mods};
     use serde_json::json;
     use zene_link::fake::project::FProject;
 
-    use crate::arrange_tests::unix::{Rig, collect};
+    use crate::arrange_tests::on_engine::{Rig, collect};
     use crate::command::Command;
     use crate::model::*;
 

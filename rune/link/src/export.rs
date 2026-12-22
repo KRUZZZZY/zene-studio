@@ -40,7 +40,7 @@ pub const RENDER_TIMEOUT: Duration = Duration::from_secs(660);
 pub const TASK_POLL: Duration = Duration::from_millis(250);
 
 /// What the user asked for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct RenderRequest {
     pub out: PathBuf,
     pub format: String,
@@ -51,6 +51,11 @@ pub struct RenderRequest {
     /// `render.render`'s `channels` (W11): `surround` writes one WAV channel per speaker of a surround
     /// master; `None` leaves the engine's default (stereo, a surround master folded down).
     pub channels: Option<String>,
+    /// W19: the encoder of this file, over the render preset's: kbit/s (mp3, ogg), FLAC's level. `None`: the settings'.
+    pub bit_rate: Option<i64>,
+    pub compression: Option<i64>,
+    /// W19: how often the range (of a whole song: its loop section) plays; 0 and 1: once.
+    pub repeats: i64,
 }
 
 impl RenderRequest {
@@ -62,6 +67,10 @@ impl RenderRequest {
         }
         if let Some(c) = &self.channels {
             a["channels"] = json!(c);
+        }
+        let more = [("bit_rate", self.bit_rate), ("compression_level", self.compression), ("loop_repeats", Some(self.repeats).filter(|n| *n > 1))];
+        for (k, v) in more.into_iter().filter_map(|(k, v)| Some((k, v?))) {
+            a[k] = json!(v);
         }
         a
     }
@@ -512,7 +521,7 @@ mod tests {
         let bytes = wav::pcm_bytes(&pcm, 2, 8000, 16);
         std::fs::write(&out, &bytes).unwrap();
         let sha = media::sha256_file(&out).unwrap();
-        let req = RenderRequest { out: out.clone(), format: "wav".into(), range: Some((0, 96)), expected: Some((1.0, "test".into())), channels: None };
+        let req = RenderRequest { out: out.clone(), format: "wav".into(), range: Some((0, 96)), expected: Some((1.0, "test".into())), ..Default::default() };
         let reply = json!({"path": out.display().to_string(), "frames": 8000, "bytes": bytes.len(), "sha256": sha, "sample_rate": 8000, "bit_depth": "16"});
         let begun = SystemTime::now() - Duration::from_secs(1);
         match inspect(&reply, &req, begun) {

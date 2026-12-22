@@ -4,11 +4,15 @@
 //! octave apart (Z is C3, Q is C4; sharps on the row above each natural); `-` and `=` shift the
 //! octave, Right and Left move the cursor a step without a note (a rest, or back), Escape leaves
 //! the mode. Each key is ONE `note.step_input` (one engine undo step) at the cursor, with the grid
-//! step, the last note length and velocity. A MIDI keyboard is not a source here: Rune opens no MIDI
-//! port (the Qt mode also listens to the track's MIDI input).
+//! step, the last note length and velocity.
+//!
+//! W19: a MIDI keyboard enters notes too, as in Qt: the engine takes the keys the clip's track receives
+//! (`note.step_input_set`; Rune opens no MIDI port), each at the same cursor, which is the engine's:
+//! [`poll`] sends this mode's clip, grid, length and moves, and follows the cursor a played key moved
+//! (`note.step_input_get`). Which keyboard the track hears is chosen in the Instrument view (`MIDI in`).
 
 use rune::{Key, KeyEvent};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::model::*;
 use crate::state::*;
@@ -28,6 +32,64 @@ const BASE: i32 = 48;
 pub fn key_of(ch: &str, octave: i32) -> Option<u8> {
     let k = KEYS.iter().find(|(c, _)| c.eq_ignore_ascii_case(ch))?.1 + BASE + 12 * octave;
     (0..128).contains(&k).then_some(k as u8)
+}
+
+const SET: &str = "note.step_input_set";
+const GET: &str = "note.step_input_get";
+/// The act's name, by which its answer is known to need no words.
+pub const LABEL: &str = "MIDI Step Input";
+
+/// What the engine was told of the mode: the clip, the grid step and the note length in engine ticks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepLink {
+    told: Option<(String, i64, i64)>,
+    /// The cursor as last told or read, in UI ticks: another one is this UI's own move.
+    at: i64,
+}
+
+/// The mode's read, while an engine that has it enters a MIDI keyboard's notes.
+pub fn wants(s: &App) -> Vec<(String, Value)> {
+    // (Asked at once: the first read is also what has the engine's commands listed.)
+    let known = s.engine.desk().is_some_and(|d| d.commands.is_empty() || crate::knobs::has(d, SET));
+    let clip = s.pr_geometry().filter(|_| s.tools.ctl.step && known).and_then(|g| s.engine_clip_id(g.0));
+    clip.map(|c| (GET.to_string(), json!({"clip": c}))).into_iter().collect()
+}
+
+/// Once a frame: keep the engine's step input at this mode's clip, grid and cursor, and this cursor at the engine's.
+pub fn poll(s: &mut App) -> bool {
+    let has = s.engine.desk().is_some_and(|d| crate::knobs::has(d, SET));
+    let now = Some(&s.tools.ctl).filter(|c| c.step && has).and_then(|_| s.pr_geometry()).and_then(|g| s.engine_clip_id(g.0)).map(|c| {
+        (c, s.grid(false).max(ENGINE_TICK) / ENGINE_TICK, s.last_note_len.max(ENGINE_TICK) / ENGINE_TICK)
+    });
+    let (was, cursor) = (s.tools.ctl.midi.clone(), s.tools.ctl.cursor);
+    let run = |s: &mut App, a: Value| {
+        let status = s.status.clone();
+        s.run(crate::desk_ui::act(SET, a, LABEL));
+        s.status = status;
+    };
+    let Some(me) = now else {
+        if let Some((clip, ..)) = was.told {
+            s.tools.ctl.midi = StepLink::default();
+            run(s, json!({"clip": clip, "enabled": false}));
+            return true;
+        }
+        return false;
+    };
+    if was.told.as_ref() != Some(&me) || was.at != cursor {
+        s.tools.ctl.midi = StepLink { told: Some(me.clone()), at: cursor };
+        run(s, json!({"clip": me.0, "enabled": true, "step": me.1, "length": me.2, "position": cursor / ENGINE_TICK}));
+        return true;
+    }
+    let args = json!({"clip": me.0});
+    let read = s.engine.desk().filter(|d| d.settled(GET, &args)).and_then(|d| d.get(GET, &args)).filter(|v| v["enabled"] == true).and_then(|v| v["cursor"].as_i64());
+    match read.map(|c| c * ENGINE_TICK).filter(|c| *c != cursor) {
+        // A key was played: the cursor is where the engine put it.
+        Some(at) => {
+            (s.tools.ctl.cursor, s.tools.ctl.midi.at) = (at, at);
+            true
+        }
+        None => false,
+    }
 }
 
 impl App {

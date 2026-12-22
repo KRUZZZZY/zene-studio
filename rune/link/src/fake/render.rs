@@ -48,6 +48,35 @@ struct Preset {
     rate: u32,
     depth: String,
     stereo: String,
+    /// W19: the encoder a preset sets, if it does.
+    bit_rate: Option<i64>,
+    level: Option<i64>,
+}
+
+/// W19: the bit rates and the highest FLAC level the engine's encoders take (`export.get_settings`, measured).
+pub const BIT_RATES: &[i64] = &[64, 128, 160, 192, 256, 320];
+pub const LEVEL_MAX: i64 = 8;
+
+/// W19: the encoder settings of a request beside its format, refused in the engine's words.
+pub fn encoder(a: &Value, format: &str) -> Result<(), (&'static str, String)> {
+    let bad = |m: String| Err(("invalid_args", m));
+    if let Some(b) = a["bit_rate"].as_i64() {
+        if !BIT_RATES.contains(&b) {
+            return bad("bit_rate: value not in the allowed set".into());
+        }
+        if !format.is_empty() && !["mp3", "ogg"].contains(&format) {
+            return bad(format!("bit_rate is for mp3 and ogg: a {format} file has none"));
+        }
+    }
+    if let Some(l) = a["compression_level"].as_i64() {
+        if l > LEVEL_MAX {
+            return bad(format!("compression_level: {l} is above the maximum {LEVEL_MAX}"));
+        }
+        if !format.is_empty() && format != "flac" {
+            return bad(format!("compression_level is for flac: a {format} file has none"));
+        }
+    }
+    Ok(())
 }
 
 pub struct Renders {
@@ -72,7 +101,7 @@ const SRC: &[&str] = &["linear", "sinc_fastest", "sinc_medium", "sinc_best"];
 
 impl Renders {
     pub fn new(delay: Duration) -> Renders {
-        let presets = vec![Preset { name: "Master 48k".into(), rate: 48_000, depth: "24".into(), stereo: "stereo".into() }];
+        let presets = vec![Preset { name: "Master 48k".into(), rate: 48_000, depth: "24".into(), stereo: "stereo".into(), bit_rate: None, level: None }];
         Renders { tasks: Mutex::new(Vec::new()), cancel: Mutex::new(Vec::new()), next: AtomicU64::new(1), delay_ms: AtomicU64::new(delay.as_millis() as u64), lie: Mutex::new(Lie::None), presets: Mutex::new((presets, None)), applied: AtomicBool::new(false), opts: Mutex::new(("off".into(), "linear".into(), false)) }
     }
     pub fn set_delay(&self, d: Duration) {
@@ -94,14 +123,22 @@ impl Renders {
         }
     }
 
+    /// The encoder the applied preset sets.
+    fn encoders(&self) -> (Option<i64>, Option<i64>) {
+        let p = self.presets.lock().unwrap();
+        p.1.as_ref().and_then(|n| p.0.iter().find(|x| &x.name == n)).map_or((None, None), |x| (x.bit_rate, x.level))
+    }
+
     fn opts_json(&self) -> Value {
         let o = self.opts.lock().unwrap();
-        json!({"dither": o.0 != "off", "dither_mode": o.0, "dither_mode_choices": DITHER, "loudness_report": o.2, "src_quality": o.1, "src_quality_choices": SRC})
+        let (rate, level) = self.encoders();
+        json!({"bit_rate": rate.unwrap_or(160), "bit_rate_choices": BIT_RATES, "compression_level": level.unwrap_or(5), "compression_level_max": LEVEL_MAX, "dither": o.0 != "off", "dither_mode": o.0, "dither_mode_choices": DITHER, "loudness_report": o.2, "src_quality": o.1, "src_quality_choices": SRC})
     }
 
     fn settings_json(&self) -> Value {
         let (rate, depth, stereo, name) = self.settings();
-        json!({"active": name.is_some(), "applied_preset": name, "sample_rate": rate, "bit_depth": depth, "stereo_mode": stereo, "name": name.clone().unwrap_or_default(), "format": "", "channels": "", "path": ""})
+        let (bit_rate, level) = self.encoders();
+        json!({"active": name.is_some(), "applied_preset": name, "bit_rate": bit_rate, "compression_level": level, "sample_rate": rate, "bit_depth": depth, "stereo_mode": stereo, "name": name.clone().unwrap_or_default(), "format": "", "channels": "", "path": ""})
     }
 
     /// `task.list`, `task.cancel`, `export.preset_list`, `export.preset_apply`, `export.get_settings`.
@@ -160,11 +197,14 @@ impl Renders {
                 if !(44_100..=192_000).contains(&rate) {
                     return Some(Err(("invalid_args", format!("sample_rate {rate} is outside 44100..192000"))));
                 }
+                if let Err(e) = encoder(args, args["format"].as_str().unwrap_or("")) {
+                    return Some(Err(e));
+                }
                 let mut p = self.presets.lock().unwrap();
                 let replaced = p.0.iter().any(|x| x.name == name);
                 p.0.retain(|x| x.name != name);
-                p.0.push(Preset { name: name.clone(), rate: rate as u32, depth: args["bit_depth"].as_str().unwrap_or("16").into(), stereo: args["stereo_mode"].as_str().unwrap_or("stereo").into() });
-                Ok(json!({"name": name, "replaced": replaced, "sample_rate": rate, "bit_depth": args["bit_depth"], "stereo_mode": args["stereo_mode"]}))
+                p.0.push(Preset { name: name.clone(), rate: rate as u32, depth: args["bit_depth"].as_str().unwrap_or("16").into(), stereo: args["stereo_mode"].as_str().unwrap_or("stereo").into(), bit_rate: args["bit_rate"].as_i64(), level: args["compression_level"].as_i64() });
+                Ok(json!({"name": name, "replaced": replaced, "sample_rate": rate, "bit_depth": args["bit_depth"], "stereo_mode": args["stereo_mode"], "bit_rate": args["bit_rate"], "compression_level": args["compression_level"]}))
             }
             "export.preset_remove" => {
                 let name = args["name"].as_str().unwrap_or("");
@@ -177,7 +217,7 @@ impl Renders {
             }
             "export.preset_list" => {
                 let p = self.presets.lock().unwrap();
-                let list: Vec<Value> = p.0.iter().map(|x| json!({"name": x.name, "sample_rate": x.rate, "bit_depth": x.depth, "stereo_mode": x.stereo, "format": "", "channels": ""})).collect();
+                let list: Vec<Value> = p.0.iter().map(|x| json!({"name": x.name, "sample_rate": x.rate, "bit_depth": x.depth, "stereo_mode": x.stereo, "format": "", "channels": "", "bit_rate": x.bit_rate, "compression_level": x.level})).collect();
                 drop(p);
                 let s = self.settings_json();
                 Ok(json!({"count": list.len(), "presets": list, "active": s["active"], "applied_preset": s["applied_preset"], "settings": s}))
@@ -209,6 +249,7 @@ impl Renders {
         if !["wav", "flac", "ogg", "mp3"].contains(&format.as_str()) {
             return Err(("invalid_args", format!("args: property 'format' must be one of wav, flac, ogg, mp3 (got '{format}')")));
         }
+        encoder(args, &format)?;
         // As the engine (W11, measured): a surround export needs a surround master and a WAV.
         if args["channels"] == "surround" {
             let master = project.channels.iter().find(|c| c.master).map(|c| c.id.clone()).unwrap_or_default();
@@ -263,6 +304,10 @@ impl Renders {
         end("done", "");
         r["format"] = json!(format);
         r["bit_depth"] = json!(depth);
+        let (set, level) = self.encoders();
+        r["bit_rate"] = json!(args["bit_rate"].as_i64().or(set).filter(|_| ["mp3", "ogg"].contains(&format.as_str())));
+        r["compression_level"] = json!(args["compression_level"].as_i64().or(level).filter(|_| format == "flac"));
+        r["loop_repeats"] = json!(args["loop_repeats"].as_i64().unwrap_or(1));
         r["stereo_mode"] = json!(stereo);
         r["applied_preset"] = json!(preset.unwrap_or_default());
         Ok(r)

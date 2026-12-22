@@ -1,4 +1,4 @@
-//! A small fake engine for the deterministic tests: a JSON-lines server on a unix socket that
+//! A small fake engine for the deterministic tests: a JSON-lines server on a unix socket (a named pipe on Windows, [`net`]) that
 //! answers the commands the link and the project store use, keeps a small project (tracks,
 //! channels, clips, notes, tempo, an undo journal: [`project`]) that it saves to and opens from a
 //! JSON file (track names and tempo only), and pushes `project_changed` events to subscribers. Run in-process ([`FakeEngine::start`]) or as the `zene-fake-engine`
@@ -57,125 +57,82 @@ impl FakeConfig {
     }
 }
 
-#[cfg(unix)]
 pub mod arrange;
-#[cfg(unix)]
 mod arrange_edit;
-#[cfg(unix)]
 pub mod clips;
-#[cfg(unix)]
 pub mod desk;
-#[cfg(unix)]
 pub mod devices;
-#[cfg(unix)]
 pub mod editors;
-#[cfg(unix)]
 pub mod library;
-#[cfg(unix)]
 mod files;
-#[cfg(unix)]
 pub mod mixer;
-#[cfg(unix)]
+mod net;
+pub use net::{alive, kill, tmp};
 pub mod project;
-#[cfg(unix)]
 pub mod record;
-#[cfg(unix)]
 pub mod render;
-#[cfg(unix)]
 pub mod transport;
-#[cfg(unix)]
 pub mod surface;
 /// W4: the note tools, harmony, tuning and launcher commands.
-#[cfg(unix)]
 pub mod tools;
-#[cfg(unix)]
 pub mod session;
 /// W5 (wave 2): files and projects, complete.
-#[cfg(unix)]
 pub mod projects;
-#[cfg(unix)]
 mod projects_edit;
-#[cfg(unix)]
 mod projects_jobs;
 /// W6: the Settings catalogue, devices, update checks, crash reporter, safe start, help reads.
-#[cfg(unix)]
 pub mod prefs;
 /// W7: take lanes, warp, sample bakes (`w7.rs`); punch, options, captures, freeze, stems, video (`w7_rec.rs`).
-#[cfg(unix)]
 pub mod w7;
-#[cfg(unix)]
 pub mod w7_rec;
 /// W11 (wave 3): project tools, mastering, metering, hardware I/O and surround.
-#[cfg(unix)]
 pub mod w11;
 /// W12 (wave 3): live code, theme roles, launcher bindings, ramps, OSC, collaboration, Link, MIDI clock, MCU.
-#[cfg(unix)]
 pub mod studio;
 /// W8: note pitch curves, MPE streams and step input.
-#[cfg(unix)]
 mod curves;
 /// W17 (wave 5): track knobs, song controllers, Pattern Editor track edits, bus freeze.
-#[cfg(unix)]
 pub mod w17;
 /// W14 (wave 4): single-note audition and the slice tool.
-#[cfg(unix)]
 pub mod w14;
-#[cfg(unix)]
 mod w18;
 /// W8: visibility sets, spacers, roles, presets, input transform, articulations, section moves, VCA edits.
-#[cfg(unix)]
 mod extras;
 /// W8: mixer console, view options, meters, VCA nesting, hosting, layers, MIDI ports, controller maps, modulator formulas.
-#[cfg(unix)]
 mod console;
 /// W10: tags, categories, collections, browser history and sources, the index, plug-in organisation.
-#[cfg(unix)]
 pub mod browse;
 /// W9: rack zones, split, wrap, macro pair and targets, patcher state, layer zones, drum racks.
-#[cfg(unix)]
 pub mod racks;
 /// W9: chain wiring (`patcher.*`).
-#[cfg(unix)]
 pub mod patcher;
 /// W9: device options, the recorder, note delay, files opened in an instrument.
-#[cfg(unix)]
 mod options;
 /// W9: plug-in hosting (`oop.*`).
-#[cfg(unix)]
 mod hosting;
 /// W9: a layer instrument's parameters (`plugin.param_*` with plug-in `layer-<n>`).
-#[cfg(unix)]
 mod layers;
 // Wave 4, W16: the project notes.
-#[cfg(unix)]
 pub mod w16;
 /// W13 (wave 4): folder routing and summary clips, track versions, the Pattern Editor's tracks.
-#[cfg(unix)]
 pub mod w13;
 /// W13: a clip's gain envelope, pre-fades, snap point, link groups, and the arranger's view preferences.
-#[cfg(unix)]
 mod w13_clip;
 // W15: device tools measured on the real engine in wave 4 (no-op steps, parameter search), mixer view state.
-#[cfg(unix)]
 mod w15;
 // Wave-4 integration: unix-only like the `desk` and `project` modules it is written on (it was not gated).
-#[cfg(unix)]
 pub mod w15_mix;
-#[cfg(unix)]
 pub mod w16_browser;
-#[cfg(unix)]
 pub mod w16_session;
-#[cfg(unix)]
 pub mod w16_shell;
+/// W20: the front end an engine without a window hands interface commands to; `shortcuts.*`; layouts.
+pub mod w20;
 
-#[cfg(unix)]
 pub use imp::*;
 
-#[cfg(unix)]
 mod imp {
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
@@ -185,10 +142,11 @@ mod imp {
 
     use super::FakeConfig;
     use super::files;
+    use super::net::{Conn, Listener};
     use super::project::{FProject, is_edit};
     use super::transport::Clock;
 
-    type Writer = Arc<Mutex<UnixStream>>;
+    type Writer = Arc<Mutex<Conn>>;
 
     /// The engine merges a run of the same command on the same target inside this window
     /// (docs/UNDO-BOUNDS.md in the engine tree).
@@ -241,7 +199,7 @@ mod imp {
         started: Instant,
         state: Mutex<State>,
         subscribers: Mutex<HashMap<u64, Writer>>,
-        streams: Mutex<HashMap<u64, UnixStream>>,
+        streams: Mutex<HashMap<u64, Conn>>,
         writers: Mutex<HashMap<u64, Writer>>,
         seq: Mutex<u64>,
         session: Mutex<String>,
@@ -280,6 +238,8 @@ mod imp {
         prefs_rt: Mutex<super::prefs::FPrefsRt>,
         /// W12: the OSC server, collaboration, the control surface: runtime state, never journalled.
         studio_rt: Mutex<super::studio::FStudioRt>,
+        /// W20: the attached front end (runtime state, never journalled).
+        front: Mutex<super::w20::FFront>,
         /// W10: the browser's session state (history, sources, index).
         browse: Mutex<super::browse::FSession>,
     }
@@ -296,6 +256,7 @@ mod imp {
 
     pub struct FakeEngine {
         shared: Arc<Shared>,
+        accepting: Mutex<Option<std::thread::JoinHandle<()>>>,
         pub socket: PathBuf,
     }
 
@@ -311,7 +272,7 @@ mod imp {
 
         /// Listen at `socket` serving `project` (built by the test).
         pub fn start_with(socket: &Path, cfg: FakeConfig, project: FProject) -> std::io::Result<FakeEngine> {
-            let listener = UnixListener::bind(socket)?;
+            let listener = Listener::bind(socket)?;
             let renders = super::render::Renders::new(cfg.render_delay);
             let shared = Arc::new(Shared {
                 cfg,
@@ -343,10 +304,11 @@ mod imp {
                 desk_ui: Mutex::new(Default::default()),
                 prefs_rt: Mutex::new(Default::default()),
                 studio_rt: Mutex::new(Default::default()),
+                front: Mutex::new(Default::default()),
                 browse: Mutex::new(Default::default()),
             });
             let sh = shared.clone();
-            std::thread::spawn(move || {
+            let accepting = std::thread::spawn(move || {
                 for s in listener.incoming() {
                     if sh.stop.load(Ordering::SeqCst) {
                         break;
@@ -360,7 +322,7 @@ mod imp {
                     std::thread::spawn(move || serve(sh2, id, s));
                 }
             });
-            Ok(FakeEngine { shared, socket: socket.to_path_buf() })
+            Ok(FakeEngine { shared, accepting: Mutex::new(Some(accepting)), socket: socket.to_path_buf() })
         }
 
         /// Block until a client sent `control.quit`; returns its `save` flag.
@@ -386,11 +348,15 @@ mod imp {
             self.shared.writers.lock().unwrap().clear();
         }
 
-        /// Stop like a crash: connections close, the socket file stays behind (stale).
+        /// Stop like a crash: connections close, the socket file stays behind (stale; a pipe leaves nothing).
         pub fn crash(&self) {
             self.shared.stop.store(true, Ordering::SeqCst);
             self.drop_connections();
-            let _ = UnixStream::connect(&self.socket); // wake the accept loop so it ends
+            // Wake the accept loop so it ends, and see it end: the endpoint is then free for the next engine.
+            let accepting = self.accepting.lock().unwrap().take();
+            if let (Ok(_), Some(t)) = (Conn::connect(&self.socket), accepting) {
+                let _ = t.join();
+            }
         }
 
         /// Stop like a clean quit: as `crash`, and the socket file is removed.
@@ -413,6 +379,15 @@ mod imp {
         /// Run `cmd` as another control client would: the project changes and subscribers get the event.
         pub fn apply(&self, cmd: &str, args: Value) -> Result<Value, String> {
             handle(&self.shared, None, cmd, &args).map_err(|(k, m)| format!("{k}: {m}"))
+        }
+        /// W20: `cmd` as another control client calls it, when the attached front end is to answer it:
+        /// the test keeps the app running while it waits on the receiver.
+        pub fn ask_front(&self, cmd: &str, args: Value) -> Option<std::sync::mpsc::Receiver<super::w20::FReply>> {
+            hand_over(&self.shared, cmd, &args, None)
+        }
+        /// W20: what is attached, as `interface.get_state` says.
+        pub fn front(&self) -> Value {
+            self.apply("interface.get_state", json!({})).unwrap_or(Value::Null)
         }
         /// The render tasks and export settings (Q050-513 hooks: delay, a lying render).
         pub fn renders(&self) -> &super::render::Renders {
@@ -525,9 +500,10 @@ mod imp {
         pub fn manual_merge_clock(&self) {
             self.shared.state.lock().unwrap().merge_clock = Some(Duration::ZERO);
         }
+        /// On from where the merge reads now: a test that has not set the clock leaves wall time here.
         pub fn advance_merge_clock(&self, by: Duration) {
             let mut st = self.shared.state.lock().unwrap();
-            let now = st.merge_clock.expect("manual_merge_clock first");
+            let now = st.merge_clock.unwrap_or_else(|| st.born.elapsed());
             st.merge_clock = Some(now + by);
         }
         pub fn undo_depth(&self) -> usize {
@@ -668,7 +644,13 @@ mod imp {
         }
     }
 
-    fn serve(sh: Arc<Shared>, conn: u64, s: UnixStream) {
+    /// W20: the stored keys changed (no `seq` of its own, as measured).
+    fn keys_changed(sh: &Shared) {
+        let (seq, session) = (*sh.seq.lock().unwrap(), sh.session.lock().unwrap().clone());
+        write_subscribers(sh, &format!("{}\n", json!({"event": "shortcuts_changed", "project_seq": seq, "session": session})));
+    }
+
+    fn serve(sh: Arc<Shared>, conn: u64, s: Conn) {
         let w: Writer = Arc::new(Mutex::new(match s.try_clone() {
             Ok(w) => w,
             Err(_) => return,
@@ -693,6 +675,18 @@ mod imp {
             };
             sh.requests.lock().unwrap().push(req.clone());
             let cmd = req["cmd"].as_str().unwrap_or("").to_string();
+            if let Some(rx) = hand_over(&sh, &cmd, &req["args"], Some(conn)) {
+                // W20: the attached front end answers this one; other requests go on meanwhile.
+                let (w, id) = (w.clone(), req["id"].clone());
+                std::thread::spawn(move || {
+                    let reply = match front_answer(rx, &cmd) {
+                        Ok(result) => json!({"id": id, "ok": true, "result": result}),
+                        Err((kind, message)) => json!({"id": id, "ok": false, "error": {"kind": kind, "message": message}}),
+                    };
+                    let _ = writeln!(w.lock().unwrap(), "{reply}");
+                });
+                continue;
+            }
             let reply = match handle(&sh, Some((conn, &w)), &cmd, &req["args"]) {
                 Ok(result) => json!({"id": req["id"], "ok": true, "result": result}),
                 Err((kind, message)) => json!({"id": req["id"], "ok": false, "error": {"kind": kind, "message": message}}),
@@ -710,11 +704,40 @@ mod imp {
             }
         }
         sh.subscribers.lock().unwrap().remove(&conn);
+        front_gone(&sh, conn);
         sh.streams.lock().unwrap().remove(&conn);
         sh.writers.lock().unwrap().remove(&conn);
     }
 
     type Reply = Result<Value, (&'static str, String)>;
+
+    /// W20: the front end's connection closed: it is detached.
+    fn front_gone(sh: &Shared, conn: u64) {
+        let mut f = sh.front.lock().unwrap();
+        if f.conn == Some(conn) {
+            f.forget("disconnected");
+            sh.state.lock().unwrap().project.w20.actions.clear();
+        }
+    }
+
+    /// W20: a command the attached front end handles, sent to it as an event; where its answer arrives.
+    /// `None`: the engine answers itself (a call by the front end is refused in `handle_command`).
+    fn hand_over(sh: &Shared, cmd: &str, args: &Value, from: Option<u64>) -> Option<std::sync::mpsc::Receiver<super::w20::FReply>> {
+        let mut f = sh.front.lock().unwrap();
+        let to = f.conn.filter(|c| f.handles.iter().any(|h| h == cmd) && Some(*c) != from)?;
+        let w = sh.writers.lock().unwrap().get(&to).cloned()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut e = f.hand_over(cmd, args, tx);
+        e["subscription"] = json!(format!("sub-{to}"));
+        e["session"] = json!(*sh.session.lock().unwrap());
+        drop(f);
+        let _ = writeln!(w.lock().unwrap(), "{e}");
+        Some(rx)
+    }
+
+    fn front_answer(rx: std::sync::mpsc::Receiver<super::w20::FReply>, cmd: &str) -> super::w20::FReply {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| Err(("busy".into(), format!("the front end did not answer '{cmd}' within 5000 ms"))))
+    }
 
     /// One command. `conn` is the requesting connection (`None`: a test acting as another client).
     fn handle(sh: &Shared, conn: Option<(u64, &Writer)>, cmd: &str, args: &Value) -> Reply {
@@ -746,6 +769,11 @@ mod imp {
             }
         }
         r
+    }
+
+    /// W19: whether the clip's track is bound to a MIDI input.
+    fn heard(p: &FProject, clip: &str) -> bool {
+        p.clips.iter().find(|c| c.id == clip).is_some_and(|c| p.arr.console.inputs.iter().any(|i| i.0 == c.track))
     }
 
     /// (journal steps, commands in the newest step, evicted): a change says a step was recorded.
@@ -838,6 +866,22 @@ mod imp {
                 sh.subscribers.lock().unwrap().insert(id, w.clone());
                 return Ok(json!({"subscription": format!("sub-{id}"), "seq": seq, "session": session, "queue_limit": args["queue_limit"].as_i64().unwrap_or(256)}));
             }
+            _ if cmd.starts_with("interface.") => {
+                let subscribed = conn.is_some_and(|c| sh.subscribers.lock().unwrap().contains_key(&c.0));
+                let mut f = sh.front.lock().unwrap();
+                if let Some(r) = f.command(conn.map(|c| c.0), subscribed, cmd, args) {
+                    sh.state.lock().unwrap().project.w20.actions = f.actions.clone();
+                    return r;
+                }
+            }
+            "app.tour_get" | "meter.scope" | "video.frame" => {
+                let st = sh.state.lock().unwrap();
+                let at = sh.clock.lock().unwrap().position(&st.project) as i64;
+                return sh.front.lock().unwrap().preview(&st.project, cmd, args, at);
+            }
+            _ if conn.is_some() && sh.front.lock().unwrap().owns(conn.map(|c| c.0), cmd) => {
+                return Err(("refused", format!("this connection is the front end that answers '{cmd}'")));
+            }
             "events.get_state" => return Ok(json!({"seq": *sh.seq.lock().unwrap(), "session": session, "overflows": 0})),
             _ => {}
         }
@@ -895,11 +939,51 @@ mod imp {
             if announces && r.is_ok() {
                 emit(sh, "edit", cmd, args.clone());
             }
+            if cmd == "midi.reconnect_status" {
+                // W19: the tracks' MIDI inputs are the project's.
+                let rows: Vec<Value> = sh.state.lock().unwrap().project.arr.console.inputs.iter().map(|(t, n)| json!({"address": "", "direction": "read", "identity": n, "identity_matches": 1, "live": true, "lost": false, "name": n, "port": t, "reconnects": 0})).collect();
+                return r.map(|mut v| { (v["assignment_count"], v["live_count"], v["assignments"]) = (json!(rows.len()), json!(rows.len()), json!(rows)); v });
+            }
             return r;
         }
         // W12: the OSC server, collaboration and the control surface (no undo step, no event).
         if let Some(r) = super::studio::interface(&mut sh.studio_rt.lock().unwrap(), cmd, args) {
             return r;
+        }
+        // W19: a message on the test MIDI port (`midi.test_inject`) does what a player's would: a controller ends a
+        // learn with its mapping, a key goes in at the step cursor. Each is the engine's own edit.
+        if cmd == "midi.test_inject" {
+            let b = |i: usize| args["bytes"][i].as_i64().unwrap_or(0);
+            if b(0) & 0xF0 == 0xB0 && sh.desk_ui.lock().unwrap().learn.is_none() {
+                let moved = super::w17::controller_moved(&mut sh.state.lock().unwrap().project, b(1), (b(0) & 0x0F) + 1, b(2));
+                let session = sh.session.lock().unwrap().clone();
+                for mut e in moved {
+                    e["session"] = json!(session);
+                    write_subscribers(sh, &format!("{e}\n"));
+                }
+            }
+            let edit = {
+                let mut ui = sh.desk_ui.lock().unwrap();
+                match b(0) & 0xF0 {
+                    0xB0 => ui.learn.take().map(|(mut a, control)| {
+                        (a["controller"], a["channel"]) = (json!(b(1)), json!((b(0) & 0x0F) + 1));
+                        ui.learned = json!({"channel": a["channel"], "control": control, "controller": b(1)});
+                        ("controller.map", a)
+                    }),
+                    // The clip's track hears the port only once it is bound to it.
+                    0x90 if b(2) > 0 && ui.steps.on && heard(&sh.state.lock().unwrap().project, &ui.steps.clip) => {
+                        let x = &mut ui.steps;
+                        let a = json!({"clip": x.clip, "key": b(1), "position": x.cursor, "length": x.length, "velocity": (b(2) * 200 + 63) / 127});
+                        x.cursor += x.step;
+                        Some(("note.add", a))
+                    }
+                    _ => None,
+                }
+            };
+            if let Some((c, a)) = edit {
+                handle(sh, conn, c, &a)?;
+            }
+            return Ok(json!({"messages": 1, "port": "Test keyboard"}));
         }
         let mut st = sh.state.lock().unwrap();
         if let Some(r) = super::desk::interface(&mut sh.desk_ui.lock().unwrap(), &st.project, cmd, args) {
@@ -983,6 +1067,7 @@ mod imp {
                 // W16: running controller scripts are device state.
                 st.project.w16.shell.scripts = cur.w16.shell.scripts.clone();
                 st.project.w16.browser = cur.w16.browser.clone();
+                st.project.w20.actions = cur.w20.actions.clone();
                 // W9: a chain's authored wiring is session state too (`patcher.rs`).
                 st.project.desk.devices.rackx.wirings = cur.desk.devices.rackx.wirings.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
@@ -1009,7 +1094,11 @@ mod imp {
                 if let Some(c) = &changes {
                     r["changes"] = c.clone();
                 }
+                let keys = st.project.w20.keys != if kind == "undo" { &st.redo } else { &st.undo }.last().map(|p| p.w20.keys.clone()).unwrap_or_default();
                 drop(st);
+                if keys {
+                    keys_changed(sh);
+                }
                 emit_with(sh, kind, cmd, json!({}), changes.as_ref());
                 Ok(r)
             }
@@ -1036,9 +1125,10 @@ mod imp {
                         if is_edit(cmd) {
                             // As the engine (docs/UNDO-BOUNDS.md): a fader or pan run on one channel
                             // inside 400 ms is one step.
-                            // `plugin.param_set` merges per parameter (Q050-515, `control.undo_depth`'s coalescing list).
-                            let target = if cmd.starts_with("rack.macro_set") { format!("{}/{}{}", args["channel"].as_str().unwrap_or(""), args["macro"].as_str().unwrap_or(""), args["x_macro"].as_str().unwrap_or("")) } else if cmd == "plugin.param_set" { format!("{}/{}/{}", args["target"].as_str().unwrap_or(""), args["plugin"].as_str().unwrap_or(""), args["index"]) } else { args["channel"].as_str().unwrap_or("").to_string() };
-                            let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan" | "plugin.param_set" | "rack.macro_set" | "rack.macro_set_pair")
+                            // `plugin.param_set` merges per parameter (Q050-515, `control.undo_depth`'s coalescing list);
+                            // W19: so do a track's and a song controller's knobs (`w17::knob_of`).
+                            let target = if cmd.starts_with("rack.macro_set") { format!("{}/{}{}", args["channel"].as_str().unwrap_or(""), args["macro"].as_str().unwrap_or(""), args["x_macro"].as_str().unwrap_or("")) } else if cmd == "plugin.param_set" { format!("{}/{}/{}", args["target"].as_str().unwrap_or(""), args["plugin"].as_str().unwrap_or(""), args["index"]) } else if let Some(k) = super::w17::knob_of(cmd, args) { k } else { args["channel"].as_str().unwrap_or("").to_string() };
+                            let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan" | "plugin.param_set" | "track.param_set" | "songcontroller.param_set" | "rack.macro_set" | "rack.macro_set_pair")
                                 && st.last_step.as_ref().is_some_and(|(c, t, at)| c == cmd && *t == target && st.merge_now().saturating_sub(*at) < MERGE_WINDOW)
                                 && !st.undo.is_empty();
                             if merge {
@@ -1061,6 +1151,9 @@ mod imp {
                             st.redo_cmds.clear();
                             st.redo_n.clear();
                             drop(st);
+                            if super::w20::KEY_EDITS.contains(&cmd) {
+                                keys_changed(sh);
+                            }
                             emit_with(sh, "edit", cmd, args.clone(), changes.as_ref());
                         }
                         Ok(r)
@@ -1248,7 +1341,7 @@ mod imp {
     /// (measured: 46 of 3,000 connects accepted with spawns running, 0 of 3,000 without).
     pub fn main_with(args: Vec<String>) -> i32 {
         if let (Some("--stale-socket"), Some(path)) = (args.get(1).map(String::as_str), args.get(2)) {
-            return match UnixListener::bind(path) {
+            return match Listener::bind(Path::new(path)) {
                 Ok(_) => 0,
                 Err(e) => {
                     eprintln!("fake engine: --stale-socket {path}: {e}");
@@ -1291,10 +1384,4 @@ mod imp {
         fe.stop();
         0
     }
-}
-
-#[cfg(not(unix))]
-pub fn main_with(_args: Vec<String>) -> i32 {
-    eprintln!("zene-fake-engine: unix sockets only; the Windows transport is Q050-524");
-    2
 }

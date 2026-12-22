@@ -462,7 +462,7 @@ fn device_tools(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             }
             let fid = p.next_id("fx");
             let mk = |n: &str, v: f64, lo: f64, hi: f64, st: f64, k: &'static str| super::mixer::FParam { name: n.into(), value: v, min: lo, max: hi, step: st, kind: k, read_only: false };
-            let dev = super::mixer::FDevice { id: fid.clone(), plugin: "receiver".into(), name: "Receiver".into(), enabled: true, params: vec![mk("Effect enabled", 1.0, 0.0, 1.0, 1.0, "boolean"), mk("Wet/Dry mix", 1.0, -1.0, 1.0, 0.01, "number"), mk("Level", 1.0, 0.0, 2.0, 0.01, "number"), mk("Replace", 0.0, 0.0, 1.0, 1.0, "boolean")] };
+            let dev = super::mixer::FDevice { id: fid.clone(), plugin: "receiver".into(), name: "Receiver".into(), enabled: true, model: None, params: vec![mk("Effect enabled", 1.0, 0.0, 1.0, 1.0, "boolean"), mk("Wet/Dry mix", 1.0, -1.0, 1.0, 0.01, "number"), mk("Level", 1.0, 0.0, 2.0, 0.01, "number"), mk("Replace", 0.0, 0.0, 1.0, 1.0, "boolean")] };
             let c = p.chains.entry(t.clone()).or_default();
             let at = a["position"].as_u64().map_or(c.len(), |x| (x as usize).min(c.len()));
             c.insert(at, dev);

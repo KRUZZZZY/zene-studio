@@ -332,8 +332,8 @@ fn help(s: &App, t: &Theme, d: &DeskView) -> El {
     }
     let mut tours = group(t, "prefs-tours", "Guided tours");
     for x in get(d, "app.tours").and_then(|v| v["tours"].as_array()).into_iter().flatten() {
-        tours = tours.child(note(t, format!("{} ({} steps)", st(x, "title"), st(x, "steps"))));
+        let title = format!("{} ({} steps)", st(x, "title"), st(x, "steps"));
+        tours = tours.child(crate::desk_ui::btn(t, format!("prefs-tour-{}", st(x, "name")), &title, format!("Start the tour {title}"), Command::Prefs(PrefsCmd::Tour(st(x, "name")))));
     }
-    tours = tours.child(note(t, "The tours run over the engine's Qt window: app.tour needs a display, and no command reads a tour's steps, so Rune lists them but cannot play them."));
     rune::col().w_full().gap(10.0).child(about).child(ask).child(news).child(tours)
 }

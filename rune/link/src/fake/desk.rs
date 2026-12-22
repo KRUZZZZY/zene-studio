@@ -59,6 +59,68 @@ pub struct FDesk {
 pub struct FDeskUi {
     pub listen_mode: Option<String>,
     pub listening: Vec<String>,
+    /// W19: MIDI learn: what the next controller is mapped to (the request, its full name), and the last mapping made.
+    pub learn: Option<(Value, String)>,
+    pub learned: Value,
+    /// W19: step input from the track's MIDI input: the clip, its cursor, step and length in engine ticks.
+    pub steps: FSteps,
+}
+
+/// The clip that takes the notes a MIDI keyboard plays, a step at a time.
+#[derive(Clone, Debug, Default)]
+pub struct FSteps {
+    pub clip: String,
+    pub on: bool,
+    pub cursor: i64,
+    pub step: i64,
+    pub length: i64,
+}
+
+fn learn_json(ui: &FDeskUi) -> Value {
+    json!({"control": ui.learn.as_ref().map_or("", |l| &l.1), "last": ui.learned, "learning": ui.learn.is_some(), "refusal": ""})
+}
+
+fn steps_json(ui: &FDeskUi, asked: &str) -> Value {
+    // One clip at a time; the step and the length are the mode's, whichever clip is asked.
+    let x = &ui.steps;
+    let mine = asked.is_empty() || x.clip == asked;
+    let (step, length) = if x.step == 0 { (12, 12) } else { (x.step, x.length) };
+    json!({"clip": if mine { &x.clip } else { asked }, "cursor": if mine { x.cursor } else { 0 }, "enabled": mine && x.on, "length": length, "step": step})
+}
+
+/// W19: MIDI learn and step input from a MIDI keyboard: the editor's state, no undo step (measured).
+fn midi(ui: &mut FDeskUi, p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    Some(match cmd {
+        "midi.learn_start" => super::w17::parameter(p, a).map(|(_, name)| {
+            ui.learn = Some((a.clone(), name));
+            learn_json(ui)
+        }),
+        "midi.learn_cancel" => {
+            let was = ui.learn.take().is_some();
+            let mut v = learn_json(ui);
+            v["cancelled"] = json!(was);
+            Ok(v)
+        }
+        "midi.learn_get_state" => Ok(learn_json(ui)),
+        "note.step_input_get" | "note.step_input_set" => {
+            let c = s(a, "clip");
+            if !c.is_empty() && !p.clips.iter().any(|x| x.id == c) {
+                return Some(Err(err("not_found", format!("no clip {c} (the song has {})", p.clips.len()))));
+            }
+            if cmd == "note.step_input_set" {
+                let was = steps_json(ui, &c);
+                // `length` follows a new `step` unless given.
+                let n = |k: &str| a[k].as_i64().or(was[k].as_i64()).unwrap_or(0);
+                let on = a["enabled"].as_bool().unwrap_or(was["enabled"] == true);
+                if on || ui.steps.clip == c {
+                    let length = a["length"].as_i64().or(a["step"].as_i64()).unwrap_or(n("length"));
+                    ui.steps = FSteps { cursor: a["position"].as_i64().unwrap_or(was["cursor"].as_i64().unwrap_or(0)), step: n("step"), length, on, clip: c.clone() };
+                }
+            }
+            Ok(steps_json(ui, &c))
+        }
+        _ => return None,
+    })
 }
 
 fn err(kind: &'static str, m: String) -> (&'static str, String) {
@@ -183,7 +245,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 
 /// The listen bus (interface state, no journal step, no event), or `None`.
 pub fn interface(ui: &mut FDeskUi, p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
-    if let Some(r) = super::devices::interface(cmd, a) {
+    if let Some(r) = super::devices::interface(cmd, a).or_else(|| midi(ui, p, cmd, a)) {
         return Some(r);
     }
     match cmd {

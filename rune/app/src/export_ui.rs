@@ -68,7 +68,7 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
         fmts = fmts.child(pick(t, format!("render-format-{f}"), &f.to_uppercase(), *f == d.format, ExportCmd::Format(f.clone())));
     }
     let from_engine = r.is_some_and(|r| r.info.formats_from_engine);
-    let mut range = row().gap(6.0).role("radiogroup").label("What to render")
+    let mut range = row().gap(6.0).flex_wrap().center_y().role("radiogroup").label("What to render")
         .child(pick(t, "render-range-song".into(), "Whole song", d.range == RangeChoice::Song, ExportCmd::Range(RangeChoice::Song)))
         .child(pick(t, "render-range-loop".into(), "Loop region", d.range == RangeChoice::Loop, ExportCmd::Range(RangeChoice::Loop)))
         .child(pick(t, "render-range-bars".into(), "Bars", d.range == RangeChoice::Bars, ExportCmd::Range(RangeChoice::Bars)))
@@ -80,6 +80,10 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
         range = range.child(field(t, "render-from", "From bar", &d.from_bar, Some(56.0), |d| &mut d.from_bar))
             .child(label("to", T_LABEL, t.text_dim))
             .child(field(t, "render-to", "To bar (included)", &d.to_bar, Some(56.0), |d| &mut d.to_bar));
+    }
+    // W19: how many times it plays, where the engine can repeat.
+    if r.is_some_and(|r| r.info.repeats) {
+        range = range.child(label("times", T_LABEL, t.text_dim)).child(field(t, "render-repeats", if d.range == RangeChoice::Song { "How many times the song's loop section plays" } else { "How many times the range plays" }, &d.repeats, Some(48.0), |d| &mut d.repeats));
     }
     let range_words = match crate::export::request(d, &s.project) {
         Ok(req) => req.expected.map_or(String::new(), |(secs, how)| format!("Expected length {secs:.2} s: {how}.")),
@@ -104,13 +108,14 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
         .child(text("The engine renders the project as it is now (saved or not), offline: nothing plays. The render runs in the background; editing and the transport go on.").font(T_SMALL).color(t.text_dim).w_full().wrap())
         .child(line(t, "Format", fmts))
         .child(text(if from_engine { "The formats this engine build can write." } else { "The engine's format list has not been read: these are the usual four; the engine refuses one it cannot write." }).font(T_SMALL).color(t.text_faint).w_full().wrap())
+        .children(crate::export_ui2::encoder(t, d, r.and_then(|r| r.info.encoders.as_ref())).map(|e| line(t, if d.format == "flac" { "Compression" } else { "Bit rate" }, e)))
         .child(line(t, "Render", range))
         .child(text(range_words).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-expected"))
         .child(line(t, "Channels", crate::export_ui2::channels(t, d)))
         .child(text(crate::export_ui2::CHANNEL_WORDS).font(T_SMALL).color(t.text_faint).w_full().wrap())
         .child(line(t, "Preset", presets))
         .child(text(settings_words).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-settings"))
-        .child(text(crate::export_more::NOT_OFFERED).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-not-offered"))
+        .child(text(crate::export_more::not_offered(r.map(|r| &r.info))).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-not-offered"))
         .child(line(t, "File", field(t, "render-path", "File to render to", &d.path, None, |d| &mut d.path)))
         .child(text("A full path. The extension follows the format (added when there is none).").font(T_SMALL).color(t.text_faint).w_full().wrap());
     let mut buttons = row().gap(8.0).justify_end().w_full().child(choice(t, "render-close", "Cancel", ExportCmd::CloseDialog, false));

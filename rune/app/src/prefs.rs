@@ -11,7 +11,7 @@
 //!   `shortcuts.*`, `window.layout_save`, `window.fullscreen`, `app.tour` answer `requires` in serve
 //!   mode, measured): the theme, the text size, the announcement level, the key map (`keymap.rs`)
 //!   and saved layouts. They are kept in Rune's settings file, `settings.json` under
-//!   `$XDG_CONFIG_HOME/zene-rune` (or `~/.config/zene-rune`); `--rune-settings PATH` names another.
+//!   the user's settings folder ([`crate::folders`]); `--rune-settings PATH` names another.
 //!   Tests use a file in their sandbox; an `App` built without a file keeps them in memory only.
 
 use std::path::{Path, PathBuf};
@@ -126,11 +126,11 @@ impl Default for RuneSettings {
     }
 }
 
-fn layout_json(l: &Layout) -> Value {
+pub fn layout_json(l: &Layout) -> Value {
     json!({"browser": l.browser, "inspector": l.inspector, "dock": l.dock, "tab": l.tab, "density": l.density})
 }
 
-fn layout_of(v: &Value) -> Option<Layout> {
+pub fn layout_of(v: &Value) -> Option<Layout> {
     Some(Layout { browser: v["browser"].as_bool()?, inspector: v["inspector"].as_bool()?, dock: v["dock"].as_bool()?, tab: v["tab"].as_str()?.into(), density: v["density"].as_str()?.into() })
 }
 
@@ -202,9 +202,9 @@ impl RuneSettings {
     }
 }
 
-/// The default settings file: `$XDG_CONFIG_HOME/zene-rune/settings.json`, else `~/.config/...`.
+/// The default settings file, in the user's settings folder ([`crate::folders`]).
 pub fn default_file() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))).map(|d| d.join("zene-rune/settings.json"))
+    crate::folders::config().map(|d| d.join("settings.json"))
 }
 
 /// Text fields of the window.
@@ -229,6 +229,14 @@ pub struct Clash {
 #[derive(Default)]
 pub struct Prefs {
     pub rune: RuneSettings,
+    /// The engine's key map as Rune's bindings (W20; `None`: this engine keeps none for a front end).
+    pub engine_keys: Option<KeyMap>,
+    /// Keys in the engine's map this window cannot bind: (action, keys), and the link version followed.
+    pub unused_keys: Vec<(String, String)>,
+    pub engine_seen: Option<u64>,
+    pub engine_announce: Option<Announce>,
+    /// The last change of a key sent to the engine and not answered yet (its label).
+    pub key_act: Option<String>,
     /// Where Rune's settings are kept (`None`: in memory only).
     pub file: Option<PathBuf>,
     pub open: Option<Page>,
@@ -265,6 +273,14 @@ pub struct Prefs {
 }
 
 impl Prefs {
+    /// What a screen reader is told: the engine's preference while this window is attached to it, else Rune's own.
+    pub fn announce(&self) -> Announce {
+        self.engine_announce.unwrap_or(self.rune.announce)
+    }
+    /// The key map in use: the engine's while this window is attached to it (`keys_engine.rs`), else Rune's own.
+    pub fn keys(&self) -> &KeyMap {
+        self.engine_keys.as_ref().unwrap_or(&self.rune.keys)
+    }
     /// Remember a change of Rune's own settings in its file (a failure is said, never hidden).
     pub fn persist(&mut self) -> Result<(), String> {
         match &self.file {
@@ -342,7 +358,7 @@ impl App {
 
 /// Speak queued announcements as the level allows, and log each. Errors are assertive.
 pub fn say(s: &mut App, tx: &mut rune::Tx, text: String, error: bool) {
-    let spoken = match s.prefs.rune.announce {
+    let spoken = match s.prefs.announce() {
         Announce::All => true,
         Announce::Errors => error,
         Announce::Off => false,
