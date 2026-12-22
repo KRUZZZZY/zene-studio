@@ -4841,3 +4841,8 @@ tests/src/gui/AutomationDropUndoTest.cpp
 # cluster new-p16-292: a standalone checkable AutomatableButton toggles its model on mouse release through nextCheckState() - regression test (fork-NEW) and report.
 tests/src/gui/AutomatableButtonMouseTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p16-292.md
+# cluster new-p23-182: a note stored with a negative or unparseable id keeps its constructor
+# id on the document-load path and is counted as a load assignment (Note.cpp:712-713), so the
+# project counter can never re-hand the kept number out. Regression test and report are fork-NEW.
+tests/src/core/NegativeNoteIdTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p23-182.md
