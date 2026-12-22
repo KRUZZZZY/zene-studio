@@ -23,7 +23,7 @@
  */
 
 /*! Luna's patrol reported that `sample.crop` answers `discarded` as
- *  `size - (sourceOut - sourceIn)` (src/core/ControlCommandsSampleTools.cpp:98) and that a
+ *  `size - (sourceOut - sourceIn)` (src/core/ControlCommandsSampleTools.cpp:99) and that a
  *  malformed window from a project file - "a project with an out-of-range SampleWindow is
  *  cropped" - could make that unsigned subtraction wrap. It cannot: the window cannot leave the
  *  source. `SampleClip::setSampleWindow()` clamps through `SampleWindow::clamped()` and rejects an
@@ -39,6 +39,9 @@
  */
 
 #include <QtTest>
+
+#include <array>
+#include <span>
 
 #include <QDomDocument>
 #include <QDomElement>
@@ -167,6 +170,45 @@ private slots:
 		QCOMPARE(cropped.errorKind, ControlErrorKind::Refused);
 		QVERIFY2(cropped.errorMessage.contains(QStringLiteral("nothing to crop")), qPrintable(cropped.errorMessage));
 		QCOMPARE(static_cast<f_cnt_t>(clip->sample().sampleSize()), size);
+	}
+
+	//! A warp marker exactly at the window's exclusive end (`sourceFrame == sourceOut`) pins
+	//! a frame the crop discards - the half-open window [sourceIn, sourceOut) holds frames
+	//! sourceIn..sourceOut-1 - so `sample.crop` must refuse it, exactly as it refuses a marker
+	//! past the end. A marker on the last kept frame (sourceOut - 1) with sourceIn == 0 stays
+	//! on the same audio, so the crop still applies. (cluster new-p20-11-port)
+	void cropRefusesAMarkerAtItsExclusiveEnd()
+	{
+		const QString id = makeToneClip();
+		QVERIFY(!id.isEmpty());
+		f_cnt_t size = 0;
+		SampleClip* clip = clipOf(id, &size);
+		QVERIFY(clip != nullptr);
+		QVERIFY(size > 32);
+
+		// Keep the first half of the source played; the newline marker sits on the first
+		// frame the crop would discard, sourceOut itself.
+		clip->setSampleWindow(SampleWindow(0, size / 2));
+		QCOMPARE(clip->sampleWindow(), SampleWindow(0, size / 2));
+		const std::array<WarpMarker, 2> atEnd{WarpMarker{0, 0}, WarpMarker{size / 2, 48}};
+		QVERIFY2(clip->setWarpMarkers(std::span<const WarpMarker>(atEnd.data(), atEnd.size())),
+			"the at-end marker set was rejected");
+		QCOMPARE(clip->warpMarkers().size(), 2);
+
+		const ControlResult cropped = run(QStringLiteral("sample.crop"), QJsonObject{{QStringLiteral("clip"), id}});
+		QCOMPARE(cropped.ok, false);
+		QCOMPARE(cropped.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(static_cast<f_cnt_t>(clip->sample().sampleSize()), size);
+		QCOMPARE(clip->warpMarkers().size(), 2);
+
+		// The last frame the crop keeps (sourceOut - 1) still pins the same audio once the
+		// frames after it are gone, so the same crop applies.
+		const std::array<WarpMarker, 2> inside{WarpMarker{0, 0}, WarpMarker{size / 2 - 1, 48}};
+		QVERIFY2(clip->setWarpMarkers(std::span<const WarpMarker>(inside.data(), inside.size())),
+			"the inside marker set was rejected");
+		const ControlResult kept = run(QStringLiteral("sample.crop"), QJsonObject{{QStringLiteral("clip"), id}});
+		QVERIFY2(kept.ok, qPrintable(kept.errorMessage));
+		QCOMPARE(static_cast<f_cnt_t>(clip->sample().sampleSize()), size / 2);
 	}
 };
 
