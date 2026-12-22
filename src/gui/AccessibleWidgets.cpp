@@ -153,9 +153,9 @@ public:
 		return type == QAccessible::ValueInterface ? static_cast<QAccessibleValueInterface*>(this) : Control::interface_cast(type);
 	}
 
-	QVariant currentValue() const override { return read([](const AutomatableModel* m) { return m->value<float>(); }); }
-	QVariant maximumValue() const override { return read([](const AutomatableModel* m) { return m->maxValue<float>(); }); }
-	QVariant minimumValue() const override { return read([](const AutomatableModel* m) { return m->minValue<float>(); }); }
+	QVariant currentValue() const override { return read([this](const AutomatableModel* m) { return m->value<float>() + displayOffset(); }); }
+	QVariant maximumValue() const override { return read([this](const AutomatableModel* m) { return m->maxValue<float>() + displayOffset(); }); }
+	QVariant minimumValue() const override { return read([this](const AutomatableModel* m) { return m->minValue<float>() + displayOffset(); }); }
 	QVariant minimumStepSize() const override { return read([](const AutomatableModel* m) { return m->step<float>(); }); }
 
 	void setCurrentValue(const QVariant& value) override
@@ -164,7 +164,7 @@ public:
 		{
 			bool converted = false;
 			const float number = value.toFloat(&converted);
-			if (converted) { model->setValue(number); }
+			if (converted) { model->setValue(number - displayOffset()); }
 		}
 	}
 
@@ -185,6 +185,13 @@ private:
 	{
 		const AutomatableModel* model = modelOf(widget());
 		return model != nullptr ? QVariant(get(model)) : QVariant();
+	}
+
+	//! The adjustment an LcdSpinBox adds to its model value in order to show it (0 for every other control).
+	float displayOffset() const
+	{
+		const auto* lcd = qobject_cast<const LcdSpinBox*>(widget());
+		return lcd != nullptr ? static_cast<float>(lcd->displayOffset()) : 0.f;
 	}
 };
 
