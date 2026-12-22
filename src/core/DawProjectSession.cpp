@@ -119,6 +119,13 @@ QString defaultMixerChannelName(int position)
 double panFromEngine(double panning) { return (panning + 100.0) / 200.0; }
 double panToEngine(double pan) { return pan * 200.0 - 100.0; }
 
+//! The centre of a mixer STRIP's balance: MixerChannel::m_panModel is -1 hard left ..
+//! +1 hard right with 0 at the centre (include/Mixer.h:129-134, src/core/Mixer.cpp:403),
+//! a different scale from the track panning model panToEngine speaks. The format's
+//! <Pan> is normalized 0..1 with 0.5 at the centre, so a declared 0.5 is exactly this
+//! value - the one declared pan the strip's own model can take as written.
+constexpr float StripPanCentre = 0.f;
+
 //! The product's own creation path for a type: a Pattern track goes through
 //! Song::addPatternTrack (which the container needs), everything else through
 //! Track::create - the same two arms the arrangement group uses.
@@ -363,7 +370,9 @@ DawProjectModel dawProjectModelFromSong(Song* song, DawProjectLossReport* loss)
 	// The mixer's own strips: one bare <Channel> per MixerChannel, in mixer
 	// order, carrying the fader, its mute and its solo. A track POINTS at the
 	// strip it feeds (below) rather than owning it, because an LMMS MixerChannel
-	// is a summing strip several tracks may share.
+	// is a summing strip several tracks may share. The strip's pan is deliberately
+	// left at hasPan false: the writer emits no strip <Pan> (LOSSY #6), so the
+	// session path has nothing to say about one, and entry.pan stays the default.
 	Mixer* mixer = Engine::mixer();
 	for (int index = 0; index < static_cast<int>(mixer->numChannels()); index++)
 	{
@@ -632,6 +641,15 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 		channel->m_muteModel.setValue(entry.mute);
 		channel->m_soloModel.setValue(entry.solo);
 		applyMixerChannelRole(channel, entry.role);
+		// A declared pan is applied when it says what the strip's own model means
+		// exactly - the centre, which is what puts a strip a previous session left off
+		// centre back where the document says it is. Every other declared pan is counted
+		// at the reader (panNotWritten), so a declared pan is either applied or counted,
+		// never neither.
+		if (entry.hasPan && entry.pan == 0.5)
+		{
+			channel->m_panModel.setValue(StripPanCentre);
+		}
 	}
 	resetMasterForEmptyMixerModel(mixer, model);
 	removeMixerChannelsPast(mixer, qMax(1, model.mixerChannels.size()));
