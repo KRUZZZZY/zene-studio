@@ -100,13 +100,45 @@ QString dragKey(const QString& kind)
 	return QStringLiteral("samplefile");
 }
 
+namespace
+{
+
+//! Exact sort keys for a result row, kept apart from the rounded/integer-KB and second-precision
+//! display text (PathRole/KindRole occupy Qt::UserRole/+1 on the Name column).
+constexpr int SizeSortRole = Qt::UserRole + 2;
+constexpr int ModifiedSortRole = Qt::UserRole + 3;
+
+//! A result row that sorts Size and Modified by their exact numeric metadata, not by the display
+//! text derived from it (1025 and 2047 bytes both display "1"; times 500 ms apart share a second).
+class ResultRow : public QTreeWidgetItem
+{
+public:
+	bool operator<(const QTreeWidgetItem& other) const override
+	{
+		const QTreeWidget* widget = treeWidget();
+		const int column = widget != nullptr ? widget->sortColumn() : -1;
+		if (column == Size || column == Modified)
+		{
+			const int role = column == Size ? SizeSortRole : ModifiedSortRole;
+			const QVariant mine = data(column, role);
+			const QVariant theirs = other.data(column, role);
+			if (mine.isValid() && theirs.isValid()) { return mine.toLongLong() < theirs.toLongLong(); }
+		}
+		return QTreeWidgetItem::operator<(other);
+	}
+};
+
+} // namespace
+
 QTreeWidgetItem* rowOf(const QJsonObject& item)
 {
-	auto* row = new QTreeWidgetItem;
+	auto* row = new ResultRow;
 	row->setText(Name, item.value(QStringLiteral("name")).toString());
 	row->setText(Kind, item.value(QStringLiteral("kind")).toString());
 	const auto sizeBytes = jsonInteger(item.value(QStringLiteral("size_bytes")));
 	const auto modifiedMs = jsonInteger(item.value(QStringLiteral("modified_ms")));
+	row->setData(Size, SizeSortRole, QVariant(static_cast<qlonglong>(sizeBytes)));
+	row->setData(Modified, ModifiedSortRole, QVariant(static_cast<qlonglong>(modifiedMs)));
 	// A missing file has no metadata: show a placeholder rather than a real-looking 0 KB / 1970-01-01.
 	if (sizeBytes < 0) { row->setText(Size, QStringLiteral("-")); }
 	else { row->setData(Size, Qt::DisplayRole, sizeBytes / 1024); }
