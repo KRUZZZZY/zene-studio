@@ -448,10 +448,13 @@ void AutomatableModel::loadSettings( const QDomElement& element, const QString& 
 		if( element.hasAttribute( name ) )
 			// attribute => read the element's value from the attribute list
 		{
+			const float initial = m_initValue;
 			setInitValue( LocaleHelper::toFloat( element.attribute( name ) ) );
 			// WF-033: the id an undo snapshot carries (saveSettings); absent from every project file.
 			const QString snapshotId = element.attribute( name + snapshotIdSuffix() );
 			if( !snapshotId.isEmpty() ) { changeID( snapshotId.toInt() ); }
+			// An undo puts a value back; it does not decide what the control resets to.
+			if( UndoRestoreScope::active() ) { m_initValue = initial; }
 		}
 		else
 		{
@@ -467,6 +470,7 @@ namespace
 {
 //! ConnectionRestoreScope's state (Q050-331): one flag per thread, so no lock and no interference between threads.
 thread_local bool t_connectionRestore = false;
+thread_local bool t_undoRestore = false;
 } // namespace
 
 ConnectionRestoreScope::ConnectionRestoreScope() :
@@ -484,6 +488,16 @@ bool ConnectionRestoreScope::active()
 {
 	return t_connectionRestore;
 }
+
+UndoRestoreScope::UndoRestoreScope() :
+	m_previous(t_undoRestore)
+{
+	t_undoRestore = true;
+}
+
+UndoRestoreScope::~UndoRestoreScope() { t_undoRestore = m_previous; }
+
+bool UndoRestoreScope::active() { return t_undoRestore; }
 
 std::atomic<jo_id_t> AutomatableModel::s_lastTouched{0};
 

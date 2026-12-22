@@ -43,6 +43,9 @@ using RC = ReversibilityClass;
 //! A literal row: R(id, class, reversible, reason, mechanism, fallback).
 #define R(id, cls, rev, reason, mechanism, fallback) \
 	{ id, cls, reason, mechanism, fallback, rev, nullptr }
+//! A row whose consecutive calls on the same @a target are one undo step (docs/UNDO-BOUNDS.md): a knob being dragged.
+#define RC(id, cls, rev, reason, mechanism, fallback, target) \
+	{ id, cls, reason, mechanism, fallback, rev, target }
 
 const ReversibilityRow kRuneLinkRows[] = {
 	R("transport.loop_get", RC::NotMutating, false,
@@ -91,10 +94,10 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"no write: track.param_set is the writer", ""),
 	R("track.param_get", RC::NotMutating, false,
 		"a read of one of a track's own knobs: it writes nothing", "no write: track.param_set is the writer", ""),
-	R("track.param_set", RC::TrueInverse, true,
+	RC("track.param_set", RC::TrueInverse, true,
 		"each knob is an AutomatableModel of the track, a JournallingObject, and the write changes that one model",
 		"ProjectJournal (the model's checkpoint, taken before the write; the recorded inverse is track.param_set "
-		"with the previous value)", ""),
+		"with the previous value)", "", "track,param"),
 	R("songcontroller.list", RC::NotMutating, false,
 		"a read of the song's controllers (the Controller Rack) and an LFO's knobs: it writes nothing",
 		"no write: songcontroller.add, remove, param_set, connect and disconnect are the writers", ""),
@@ -152,11 +155,11 @@ const ReversibilityRow kRuneLinkRows[] = {
 	R("browser.favorites_remove", RC::NotMutating, false,
 		"it takes a path out of the user's favourites in the config file, which the project does not hold",
 		"no write to the project; browser.favorites_add puts it back", ""),
-	R("songcontroller.param_set", RC::TrueInverse, true,
+	RC("songcontroller.param_set", RC::TrueInverse, true,
 		"the write changes one knob of one LFO controller",
 		"action checkpoint (control::addUndoStep: undo writes the previous value to the knob of the controller at that "
 		"place, found again by index and name - never by pointer, an undone add having deleted the object; the recorded "
-		"inverse is songcontroller.param_set with the previous value)", ""),
+		"inverse is songcontroller.param_set with the previous value)", "", "index,param"),
 	R("songcontroller.connect", RC::TrueInverse, true,
 		"a parameter that had no connection gains one; taking it off again is the whole inverse (a parameter that "
 		"already has a connection or a MIDI mapping is refused, so nothing is replaced)",

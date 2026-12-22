@@ -52,6 +52,23 @@ private:
 	bool m_previous;
 };
 
+/*! Open while ProjectJournal puts one object of an undo or a redo step back: a value read then is the control's value, not
+ *  what it resets to. A project or preset load is no such restore - there the value read is the default, as it always
+ *  was. Never on the audio thread. */
+class LMMS_EXPORT UndoRestoreScope
+{
+public:
+	UndoRestoreScope();
+	~UndoRestoreScope();
+	UndoRestoreScope(const UndoRestoreScope&) = delete;
+	UndoRestoreScope& operator=(const UndoRestoreScope&) = delete;
+
+	static bool active();
+
+private:
+	bool m_previous;
+};
+
 } // namespace lmms
 
 #endif // LMMS_CONNECTION_RESTORE_SCOPE_H

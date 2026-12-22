@@ -1,5 +1,5 @@
 /*
- * ControlCommandsSongController.cpp - songcontroller.list / add / remove / param_set / connect / disconnect
+ * ControlCommandsSongController.cpp - songcontroller.list / add / remove / rename / move / param_set
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -43,6 +43,7 @@
 #include "AutomatableModel.h"
 #include "ControlAutomationSupport.h"
 #include "ControlCommandDef.h"
+#include "ControlCommandsSongControllerShared.h"
 #include "ControlDeviceSupport.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
@@ -59,6 +60,7 @@ namespace lmms
 {
 
 using namespace control;
+using namespace songcontroller;
 
 namespace
 {
@@ -99,14 +101,42 @@ QString kindOf(const AutomatableModel* model)
 	return dynamic_cast<const IntModel*>(model) != nullptr ? QStringLiteral("int") : QStringLiteral("float");
 }
 
+//! The names of a selector knob's values, counted from 0; empty for a knob that is none.
+QJsonArray choicesOf(const QString& name)
+{
+	if (name == QLatin1String("wave"))
+	{
+		return {QStringLiteral("Sine"), QStringLiteral("Triangle"), QStringLiteral("Saw"), QStringLiteral("Square"),
+			QStringLiteral("Moog saw"), QStringLiteral("Exponential"), QStringLiteral("White noise"), QStringLiteral("User wave")};
+	}
+	if (name == QLatin1String("multiplier")) { return {QStringLiteral("x1"), QStringLiteral("x100"), QStringLiteral("/100")}; }
+	return {};
+}
+
 QJsonObject paramJson(const QString& name, const AutomatableModel* model)
 {
-	return QJsonObject{{QStringLiteral("param"), name}, {QStringLiteral("display_name"), model->displayName()},
+	QJsonObject row{{QStringLiteral("param"), name}, {QStringLiteral("display_name"), model->displayName()},
 		{QStringLiteral("type"), kindOf(model)},
 		{QStringLiteral("value"), static_cast<double>(model->value<float>())},
 		{QStringLiteral("min"), static_cast<double>(model->minValue<float>())},
 		{QStringLiteral("max"), static_cast<double>(model->maxValue<float>())},
 		{QStringLiteral("step"), static_cast<double>(model->step<float>())}};
+	if (const QJsonArray choices = choicesOf(name); !choices.isEmpty()) { row.insert(QStringLiteral("choices"), choices); }
+	return row;
+}
+
+//! The full names of the parameters @a controller drives, as songcontroller.connect's 'target' takes them.
+QJsonArray drivenBy(const Controller* controller)
+{
+	QJsonArray names;
+	for (ControllerConnection* connection : ControllerConnection::connections())
+	{
+		if (connection->getController() != controller) { continue; }
+		const AutomatableModel* model = ControllerSurface::findModel(
+			[connection](const AutomatableModel& candidate) { return candidate.controllerConnection() == connection; });
+		if (model != nullptr) { names.append(model->fullDisplayName()); }
+	}
+	return names;
 }
 
 QJsonObject controllerJson(int index, const Controller* controller)
@@ -116,18 +146,20 @@ QJsonObject controllerJson(int index, const Controller* controller)
 	for (int i = 0; i < models.size(); ++i) { params.append(paramJson(QLatin1String(LfoParamNames[i]), models.at(i))); }
 	return QJsonObject{{QStringLiteral("index"), index}, {QStringLiteral("name"), controller->name()},
 		{QStringLiteral("type"), typeName(controller->type())},
-		{QStringLiteral("connections"), controller->connectionCount()}, {QStringLiteral("params"), params}};
+		{QStringLiteral("connections"), controller->connectionCount()}, {QStringLiteral("drives"), drivenBy(controller)}, {QStringLiteral("params"), params}};
 }
 
+} // namespace
+
 //! The controller at place \a index of the song's list, or nullptr.
-Controller* controllerAt(int index)
+Controller* songcontroller::controllerAt(int index)
 {
 	const ControllerVector& controllers = Engine::getSong()->controllers();
 	return index >= 0 && index < static_cast<int>(controllers.size()) ? controllers.at(static_cast<std::size_t>(index)) : nullptr;
 }
 
 //! The controller `index` names; nullptr with \a error filled when there is none there.
-Controller* resolveController(const QJsonObject& args, int* index, ControlResult* error)
+Controller* songcontroller::resolveController(const QJsonObject& args, int* index, ControlResult* error)
 {
 	const QJsonValue given = args.value(QStringLiteral("index"));
 	*index = given.isDouble() && std::floor(given.toDouble()) == given.toDouble() ? given.toInt(-1) : -1;
@@ -140,6 +172,9 @@ Controller* resolveController(const QJsonObject& args, int* index, ControlResult
 	}
 	return controller;
 }
+
+namespace
+{
 
 ControlResult listControllers(const QJsonObject&)
 {
@@ -396,139 +431,6 @@ ControlResult paramSet(const QJsonObject& args)
 	return ControlResult::success(result);
 }
 
-// ---------------------------------------------------------------------------
-// connect / disconnect
-// ---------------------------------------------------------------------------
-
-//! The parameter a call names, as controller.map takes it: track + parameter (automation.*'s address), else 'target'
-//! (the name controller.surface_state shows). \a error may be null: a step that finds nothing does nothing.
-AutomatableModel* parameterOf(const QJsonObject& args, ControlResult* error)
-{
-	ControlResult ignored;
-	ControlResult* out = error != nullptr ? error : &ignored;
-	if (args.contains(QStringLiteral("track")))
-	{
-		ControlTarget target;
-		AutomationParameter parameter;
-		return resolveAutomationParameter(args, &target, &parameter, out) ? parameter.model : nullptr;
-	}
-	const QString name = args.value(QStringLiteral("target")).toString();
-	AutomatableModel* model = ControllerSurface::instance().resolveTarget(name);
-	if (model == nullptr)
-	{
-		*out = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no parameter named '%1' (give track + "
-			"parameter, or the name controller.surface_state shows)").arg(name));
-	}
-	return model;
-}
-
-//! The arguments of \a args that name the parameter, for a step to find it again.
-QJsonObject addressOf(const QJsonObject& args)
-{
-	QJsonObject address;
-	for (const char* key : {"track", "parameter", "target"})
-	{
-		if (args.contains(QLatin1String(key))) { address.insert(QLatin1String(key), args.value(QLatin1String(key))); }
-	}
-	return address;
-}
-
-//! The place in the song's list of the controller \a model is connected to, or -1 (no connection, or a MIDI mapping).
-int connectedIndex(const AutomatableModel* model)
-{
-	ControllerConnection* connection = model->controllerConnection();
-	if (connection == nullptr) { return -1; }
-	const ControllerVector& controllers = Engine::getSong()->controllers();
-	const auto found = std::find(controllers.begin(), controllers.end(), connection->getController());
-	return found != controllers.end() ? static_cast<int>(found - controllers.begin()) : -1;
-}
-
-void connectStep(const QJsonObject& address, int index)
-{
-	AutomatableModel* model = parameterOf(address, nullptr);
-	Controller* controller = controllerAt(index);
-	if (model == nullptr || controller == nullptr || model->controllerConnection() != nullptr) { return; }
-	model->setControllerConnection(new ControllerConnection(controller));
-}
-
-void disconnectStep(const QJsonObject& address, int index)
-{
-	AutomatableModel* model = parameterOf(address, nullptr);
-	if (model != nullptr && connectedIndex(model) == index) { model->setControllerConnection(nullptr); }
-}
-
-QJsonObject connectionJson(const QJsonObject& address, const AutomatableModel* model, int index)
-{
-	QJsonObject result = address;
-	result.insert(QStringLiteral("control"), model->fullDisplayName());
-	result.insert(QStringLiteral("index"), index);
-	result.insert(QStringLiteral("connected"), connectedIndex(model) == index && index >= 0);
-	return result;
-}
-
-//! Why \a model cannot be connected to \a controller, or an empty message.
-QString connectRefusal(const AutomatableModel* model, const Controller* controller)
-{
-	if (controller->type() == Type::Dummy)
-	{
-		return QStringLiteral("that place holds no controller (one the project file named could not be made)");
-	}
-	if (model->controllerConnection() != nullptr)
-	{
-		return QStringLiteral("'%1' is already connected to a controller or mapped to MIDI; take that off first "
-			"(songcontroller.disconnect, controller.unmap)").arg(model->fullDisplayName());
-	}
-	if (controller->hasModel(model))
-	{
-		return QStringLiteral("'%1' is a knob of that controller, or of one it is driven by: the connection would feed "
-			"the controller from itself").arg(model->fullDisplayName());
-	}
-	return QString();
-}
-
-ControlResult connectParameter(const QJsonObject& args)
-{
-	ControlResult error;
-	int index = -1;
-	Controller* controller = resolveController(args, &index, &error);
-	if (controller == nullptr) { return error; }
-	AutomatableModel* model = parameterOf(args, &error);
-	if (model == nullptr) { return error; }
-	const QString refusal = connectRefusal(model, controller);
-	if (!refusal.isEmpty()) { return ControlResult::failure(ControlErrorKind::Refused, refusal); }
-	const QJsonObject address = addressOf(args);
-	model->setControllerConnection(new ControllerConnection(controller));
-	addUndoStep([address, index]() { disconnectStep(address, index); }, [address, index]() { connectStep(address, index); });
-	Engine::getSong()->setModified();
-	QJsonObject result = connectionJson(address, model, index);
-	result.insert(QStringLiteral("__transaction"), transactionPayload(address, QStringLiteral("songcontroller.disconnect"), address,
-		true, QStringLiteral("action checkpoint: the recorded undo step takes the connection off again")));
-	return ControlResult::success(result);
-}
-
-ControlResult disconnectParameter(const QJsonObject& args)
-{
-	ControlResult error;
-	AutomatableModel* model = parameterOf(args, &error);
-	if (model == nullptr) { return error; }
-	const int index = connectedIndex(model);
-	if (index < 0)
-	{
-		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("'%1' is not connected to a song controller "
-			"(a MIDI mapping is controller.unmap's)").arg(model->fullDisplayName()));
-	}
-	const QJsonObject address = addressOf(args);
-	model->setControllerConnection(nullptr);
-	addUndoStep([address, index]() { connectStep(address, index); }, [address, index]() { disconnectStep(address, index); });
-	Engine::getSong()->setModified();
-	QJsonObject result = connectionJson(address, model, index);
-	QJsonObject inverse = address;
-	inverse.insert(QStringLiteral("index"), index);
-	result.insert(QStringLiteral("__transaction"), transactionPayload(inverse, QStringLiteral("songcontroller.connect"), inverse,
-		true, QStringLiteral("action checkpoint: the recorded undo step connects the parameter to the same controller again")));
-	return ControlResult::success(result);
-}
-
 void add(ControlRegistry& registry, const char* verb, bool mutating, const QString& description, const QJsonObject& args,
 	ControlResult (*handler)(const QJsonObject&))
 {
@@ -541,18 +443,19 @@ void registerSongControllerCommands(ControlRegistry& registry)
 {
 	const QString row = QStringLiteral(" A controller's row: `index` (its place in the list, from 0 - the number every "
 		"other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, "
-		"dummy), `connections` (how many parameters it drives) and `params`.");
+		"dummy), `connections` (how many parameters it drives), `drives` (their full names) and `params`.");
 	const QString knobs = QStringLiteral(" An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave "
 		"(0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier "
 		"(0 x1, 1 x100, 2 /100) - the names the project file saves them under.");
 	const QJsonObject index = integerProperty();
-	const QJsonObject which{{QStringLiteral("track"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
+	const QJsonObject which{{QStringLiteral("track"), stringProperty()}, {QStringLiteral("param"), stringProperty()},
+		{QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("target"), stringProperty()}};
 
 	add(registry, "list", false, QStringLiteral("The song's controllers - the Controller Rack's LFO controllers and the "
 		"peak controllers its Peak Controller effects publish - in the order the project keeps them.") + row
 		+ QStringLiteral(" `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, "
-		"`min`, `max` and `step`; it is empty for the other types (a peak controller's knobs are its effect's: "
+		"`min`, `max`, `step` and, for wave and multiplier, `choices`; it is empty for the other types (a peak controller's knobs are its effect's: "
 		"plugin.param_get).") + knobs + QStringLiteral(" Read-only."), objectSchema({}), listControllers);
 	add(registry, "add", true, QStringLiteral("Add an LFO controller at the end of the song's list ('type' is 'lfo', the "
 		"default and the only one this makes; 'name' is optional - the engine numbers it otherwise). The reply is its "
@@ -576,14 +479,16 @@ void registerSongControllerCommands(ControlRegistry& registry)
 	add(registry, "param_set", true, QStringLiteral("Set one knob of the LFO controller at 'index'.") + knobs
 		+ QStringLiteral(" 'value' is a number inside the knob's range (a whole number for wave and multiplier); "
 		"anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back with "
-		"`previous` and `changed`. One undo step; none when the knob already has that value."),
+		"`previous` and `changed`. One undo step - a run of calls on one knob, as a drag makes, is one step - and none when the "
+		"knob already has that value."),
 		objectSchema({{QStringLiteral("index"), index}, {QStringLiteral("param"), stringProperty()},
 			{QStringLiteral("value"), numberProperty()}},
 			{QStringLiteral("index"), QStringLiteral("param"), QStringLiteral("value")}), paramSet);
 	QJsonObject connectArgs = which;
 	connectArgs.insert(QStringLiteral("index"), index);
 	add(registry, "connect", true, QStringLiteral("Connect a parameter to the controller at 'index', so the controller "
-		"drives it: the parameter as automation.* addresses it (track + parameter) or by the name "
+		"drives it: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as "
+		"track.param_list names it (track + param), or by the name "
 		"controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a "
 		"connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply "
 		"gives `control` (the parameter's full name), `index` and `connected`. One undo step."),

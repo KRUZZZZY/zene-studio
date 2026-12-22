@@ -37,6 +37,7 @@
 #include "lmms_math.h"
 #include "Song.h"
 #include "AutomationClip.h"
+#include "ConnectionRestoreScope.h"
 
 namespace lmms
 {
@@ -82,7 +83,10 @@ void ProjectJournal::restoreState( SavedObject & saved )
 
 	const bool previous = isJournalling();
 	setJournalling( false );
-	jo->restoreState( saved.data.content().firstChildElement() );
+	{
+		const UndoRestoreScope restoring;
+		jo->restoreState( saved.data.content().firstChildElement() );
+	}
 	setJournalling( previous );
 	Engine::getSong()->setModified();
 

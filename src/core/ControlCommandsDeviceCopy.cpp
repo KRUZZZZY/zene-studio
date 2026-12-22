@@ -46,6 +46,7 @@
 #include "DeviceAbState.h"
 #include "ControlCommandDef.h"
 #include "ControlEdit.h"
+#include "ControlRackSupport.h"
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
 #include "ControlStructuralSupport.h"
@@ -54,6 +55,8 @@
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
+#include "MixerPostInserts.h"
+#include "Rack.h"
 #include "Song.h"
 
 namespace lmms
@@ -446,6 +449,29 @@ bool reslot(const QJsonObject& args, int from, int to)
 	return true;
 }
 
+/*! Makes @a target and @a chain name the chain @a effect is on. A device id finds a device on any of a channel's chains, so
+ *  a call that names no chain moves it on its own; one that names another chain is refused, never answered as done. */
+bool addressOwnChain(const Effect* effect, ControlTarget* target, QJsonObject* chain, ControlResult* error)
+{
+	EffectChain* own = effect->effectChain();
+	if (own == target->chain) { return true; }
+	if (chain->contains(QStringLiteral("chain")))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("%1 is not on chain %2 of %3; leave "
+			"'chain' out to move it on the chain it is on").arg(effectIdOf(effect))
+			.arg(chain->value(QStringLiteral("chain")).toInt()).arg(target->id));
+		return false;
+	}
+	const Rack* rack = resolveRack(target->id, error);
+	for (int i = 1; rack != nullptr && i < rack->chainCount(); ++i)
+	{
+		if (rack->chain(i) == own) { chain->insert(QStringLiteral("chain"), i); target->chain = own; return true; }
+	}
+	const QString post = postinserts::targetOf(target->id);
+	*chain = QJsonObject{{QStringLiteral("target"), post}};
+	return resolveControlTarget(post, target, error) && target->chain == own;
+}
+
 //! plugin.move: one device to another slot of its own chain, one undo step (recorded by chain and slot, not by pointer).
 ControlResult pluginMove(const QJsonObject& args)
 {
@@ -454,13 +480,14 @@ ControlResult pluginMove(const QJsonObject& args)
 	if (!resolveChainTarget(args, &target, &error)) { return error; }
 	Effect* effect = resolveControlEffect(target, args.value(QStringLiteral("plugin")).toString(), &error);
 	if (effect == nullptr) { return error; }
+	QJsonObject chain{{QStringLiteral("target"), target.id}};
+	if (args.contains(QStringLiteral("chain"))) { chain.insert(QStringLiteral("chain"), args.value(QStringLiteral("chain"))); }
+	if (!addressOwnChain(effect, &target, &chain, &error)) { return error; }
 	const std::vector<Effect*>& effects = target.chain->effects();
 	const int from = static_cast<int>(std::find(effects.begin(), effects.end(), effect) - effects.begin());
 	const int to = std::clamp(args.value(QStringLiteral("position")).toInt(), 0, static_cast<int>(effects.size()) - 1);
 	const QJsonObject result{{QStringLiteral("plugin"), effectIdOf(effect)}, {QStringLiteral("from"), from}, {QStringLiteral("position"), to}};
 	if (from == to) { return ControlResult::success(result); }  // already there: nothing changed, no step
-	QJsonObject chain{{QStringLiteral("target"), target.id}};
-	if (args.contains(QStringLiteral("chain"))) { chain.insert(QStringLiteral("chain"), args.value(QStringLiteral("chain"))); }
 	reslot(chain, from, to);
 	addUndoStep([chain, from, to]() { reslot(chain, to, from); }, [chain, from, to]() { reslot(chain, from, to); });
 	Engine::getSong()->setModified();

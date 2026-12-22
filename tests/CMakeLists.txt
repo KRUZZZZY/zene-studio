@@ -9195,6 +9195,16 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 900
 	)
+	# What the Rune device windows needed of the knobs they show (W17). Dummy audio, no sound.
+	add_test(NAME ControlRuneEngineKnobs
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-engine-knobs.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlRuneEngineKnobs PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
 	# Rune engine lane 3 (2026-12-21): the instrument window's pages, a Pattern Editor track's devices, controller names
 	# and order, track payloads, favourites, the post-fader peak and the phase scope read, through the socket. Dummy
 	# loopback, no sound. Also run in serve mode by tests/serve-mode-suite.py.

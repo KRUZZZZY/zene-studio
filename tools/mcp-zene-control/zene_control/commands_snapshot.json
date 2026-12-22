@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-22T00:04:24Z",
+  "captured_at": "2026-12-22T00:46:43Z",
   "commands": [
     {
       "args_schema": {
@@ -35722,7 +35722,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Add an LFO controller at the end of the song's list ('type' is 'lfo', the default and the only one this makes; 'name' is optional - the engine numbers it otherwise). The reply is its row. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives) and `params`. One undo step.",
+      "description": "Add an LFO controller at the end of the song's list ('type' is 'lfo', the default and the only one this makes; 'name' is optional - the engine numbers it otherwise). The reply is its row. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives), `drives` (their full names) and `params`. One undo step.",
       "group": "songcontroller",
       "id": "songcontroller.add",
       "mutating": true,
@@ -35737,6 +35737,9 @@
         "properties": {
           "index": {
             "type": "integer"
+          },
+          "param": {
+            "type": "string"
           },
           "parameter": {
             "type": "string"
@@ -35753,7 +35756,7 @@
         ],
         "type": "object"
       },
-      "description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter) or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply gives `control` (the parameter's full name), `index` and `connected`. One undo step.",
+      "description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply gives `control` (the parameter's full name), `index` and `connected`. One undo step.",
       "group": "songcontroller",
       "id": "songcontroller.connect",
       "mutating": true,
@@ -35766,6 +35769,9 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "param": {
+            "type": "string"
+          },
           "parameter": {
             "type": "string"
           },
@@ -35795,7 +35801,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The song's controllers - the Controller Rack's LFO controllers and the peak controllers its Peak Controller effects publish - in the order the project keeps them. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives) and `params`. `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, `min`, `max` and `step`; it is empty for the other types (a peak controller's knobs are its effect's: plugin.param_get). An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. Read-only.",
+      "description": "The song's controllers - the Controller Rack's LFO controllers and the peak controllers its Peak Controller effects publish - in the order the project keeps them. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives), `drives` (their full names) and `params`. `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, `min`, `max`, `step` and, for wave and multiplier, `choices`; it is empty for the other types (a peak controller's knobs are its effect's: plugin.param_get). An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. Read-only.",
       "group": "songcontroller",
       "id": "songcontroller.list",
       "mutating": false,
@@ -35851,7 +35857,7 @@
         ],
         "type": "object"
       },
-      "description": "Set one knob of the LFO controller at 'index'. An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. 'value' is a number inside the knob's range (a whole number for wave and multiplier); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back with `previous` and `changed`. One undo step; none when the knob already has that value.",
+      "description": "Set one knob of the LFO controller at 'index'. An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. 'value' is a number inside the knob's range (a whole number for wave and multiplier); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back with `previous` and `changed`. One undo step - a run of calls on one knob, as a drag makes, is one step - and none when the knob already has that value.",
       "group": "songcontroller",
       "id": "songcontroller.param_set",
       "mutating": true,
@@ -38010,7 +38016,7 @@
         ],
         "type": "object"
       },
-      "description": "Set one of a track's own knobs. An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. An instrument track also has its window's other pages, a prefix each: filter.enabled, type, cutoff, q; env.vol.*, env.cut.* and env.res.* (predelay, attack, hold, decay, sustain, release, amount, lfo.predelay, lfo.attack, lfo.speed, lfo.amount, lfo.wave, lfo.x100, lfo.env_amount); chord.enabled, type, range; arp.enabled, type, range, repeats, cycle, skip, miss, time, gate, direction, mode; midi.in.enabled, channel (0 any), velocity (-1 as played); midi.out.enabled, channel, velocity, note, program, bank_msb, bank_lsb (-1 off); midi.base_velocity; tuning.enabled, scale, keymap, range_import. 'value' is a number inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and `changed`. One undo step; none when the knob already has that value. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+      "description": "Set one of a track's own knobs. An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. An instrument track also has its window's other pages, a prefix each: filter.enabled, type, cutoff, q; env.vol.*, env.cut.* and env.res.* (predelay, attack, hold, decay, sustain, release, amount, lfo.predelay, lfo.attack, lfo.speed, lfo.amount, lfo.wave, lfo.x100, lfo.env_amount); chord.enabled, type, range; arp.enabled, type, range, repeats, cycle, skip, miss, time, gate, direction, mode; midi.in.enabled, channel (0 any), velocity (-1 as played); midi.out.enabled, channel, velocity, note, program, bank_msb, bank_lsb (-1 off); midi.base_velocity; tuning.enabled, scale, keymap, range_import. 'value' is a number inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and `changed`. One undo step - a run of calls on one knob, as a drag makes, is one step - and none when the knob already has that value. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
       "group": "track",
       "id": "track.param_set",
       "mutating": true,
@@ -44775,8 +44781,8 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-rhaaw39g/zene.sock",
-    "version": "0.4.0-alpha.8858+3a6fded"
+    "source_socket": "/tmp/zctl-run-qu7zadz5/zene.sock",
+    "version": "0.4.0-alpha.8859+eb0a916"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

@@ -118,7 +118,9 @@ bool runChild(const BounceInPlace::PreparedRender& prepared, int channelId, QStr
 	const int exitCode = finished ? renderer.exitCode() : -1;
 	if (!finished || exitCode != 0)
 	{
-		*error = QStringLiteral("the bus render failed (exit %1)").arg(exitCode);
+		*error = Engine::getSong()->length() <= 0
+			? QStringLiteral("the song has no clips: there is nothing to render")
+			: QStringLiteral("the bus render failed (exit %1)").arg(exitCode);
 		return false;
 	}
 	return true;

@@ -107,6 +107,8 @@ Track* resolveTrack(const QString& id, ControlResult* error);
 //! command that moves, removes or restructures a track keeps resolveTrack, whose refusal names the Pattern Editor.
 //! \p inPatternEditor, when given, says which container the track is in.
 Track* resolveSongOrPatternTrack(const QString& id, ControlResult* error, bool* inPatternEditor = nullptr);
+//! One of a track's own knobs, by the name track.param_list gives it; nullptr with @a error filled when there is none.
+AutomatableModel* trackKnob(const QString& track, const QString& name, ControlResult* error);
 //! Resolve "clip-<n>"; false with \p error filled when it does not exist.
 bool resolveClip(const QString& id, ClipRef* ref, ControlResult* error);
 //! Resolve a clip that carries notes. Refused (typed) when the clip's track is

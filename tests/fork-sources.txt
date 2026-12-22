@@ -4306,10 +4306,13 @@ src/core/ControlCommandsNoteAudition.cpp
 src/core/ControlCommandsPattern.cpp
 # 2026-12-03 (Rune engine lane 2): the third list of engine-gap checks (fork-NEW).
 tests/control-rune-engine-gaps3.py
+tests/control-rune-engine-knobs.py
 # 2026-12-03 (Rune engine lane 2): track.param_list / param_get / param_set - a track's own knobs (fork-NEW).
 src/core/ControlCommandsTrackParams.cpp
 # 2026-12-03 (Rune engine lane 2): songcontroller.* - the song's LFO and peak controllers (fork-NEW), and their test.
 src/core/ControlCommandsSongController.cpp
+src/core/ControlCommandsSongControllerConnect.cpp
+src/core/ControlCommandsSongControllerShared.h
 tests/control-song-controllers.py
 # 2026-12-21 (Rune engine lane 3): the instrument window's models by name, for track.param_* (fork-NEW).
 include/NamedModel.h

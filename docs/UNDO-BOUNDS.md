@@ -110,6 +110,8 @@ registry and `control.undo_depth`:
 | `clip.resize` | `clip` | dragging a clip's edge |
 | `mixer.set_volume` | `channel` | dragging a fader |
 | `plugin.param_set` | `target,plugin,name,index` | dragging a device knob |
+| `track.param_set` | `track,param` | dragging one of a track's own knobs |
+| `songcontroller.param_set` | `index,param` | dragging a controller's knob |
 | `rack.macro_set` | `channel,macro` | dragging a macro |
 | `rack.macro_set_pair` | `channel,x_macro,y_macro` | dragging the XY pad (two macros, one step) |
 | `chord.set` | `pos` | re-editing the chord event at one timeline position |

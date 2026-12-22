@@ -74,8 +74,15 @@ QString typeOf(const AutomatableModel* model)
 }
 
 //! A selector's choices in the order its value counts them; empty for a knob that is none.
-QJsonArray choicesOf(const AutomatableModel* model)
+QJsonArray choicesOf(const NamedModel& param)
 {
+	const AutomatableModel* model = param.model;
+	// An envelope's LFO wave is a plain whole number; its names are EnvelopeAndLfoParameters::LfoShape's.
+	if (param.name.endsWith(QLatin1String("lfo.wave")))
+	{
+		return {QStringLiteral("Sine"), QStringLiteral("Triangle"), QStringLiteral("Saw"), QStringLiteral("Square"),
+			QStringLiteral("User wave"), QStringLiteral("Random")};
+	}
 	QJsonArray choices;
 	if (const auto* selector = dynamic_cast<const ComboBoxModel*>(model))
 	{
@@ -95,7 +102,7 @@ QJsonObject paramJson(const NamedModel& param)
 		{QStringLiteral("step"), static_cast<double>(model->step<float>())},
 		{QStringLiteral("default"), static_cast<double>(model->initValue<float>())},
 		{QStringLiteral("automated"), model->isAutomated()}};
-	if (const QJsonArray choices = choicesOf(model); !choices.isEmpty()) { row.insert(QStringLiteral("choices"), choices); }
+	if (const QJsonArray choices = choicesOf(param); !choices.isEmpty()) { row.insert(QStringLiteral("choices"), choices); }
 	return row;
 }
 
@@ -235,6 +242,14 @@ ControlResult paramSet(const QJsonObject& args)
 
 } // namespace
 
+AutomatableModel* control::trackKnob(const QString& track, const QString& name, ControlResult* error)
+{
+	Track* found = nullptr;
+	NamedModel param;
+	const QJsonObject where{{QStringLiteral("track"), track}, {QStringLiteral("param"), name}};
+	return resolveParam(where, &found, &param, error) ? param.model : nullptr;
+}
+
 void registerTrackParamCommands(ControlRegistry& registry)
 {
 	const QString which = QStringLiteral(" 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own "
@@ -287,7 +302,7 @@ void registerTrackParamCommands(ControlRegistry& registry)
 	set.description = QStringLiteral("Set one of a track's own knobs. ") + names + QStringLiteral(" 'value' is a number "
 		"inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is "
 		"refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and "
-		"`changed`. One undo step; none when the knob already has that value.") + which;
+		"`changed`. One undo step - a run of calls on one knob, as a drag makes, is one step - and none when the knob already has that value.") + which;
 	set.argsSchema = objectSchema({{QStringLiteral("track"), stringProperty()}, {QStringLiteral("param"), stringProperty()},
 		{QStringLiteral("value"), numberProperty()}},
 		{QStringLiteral("track"), QStringLiteral("param"), QStringLiteral("value")});

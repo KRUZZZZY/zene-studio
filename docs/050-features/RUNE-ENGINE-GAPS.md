@@ -374,3 +374,19 @@ bullet has a check in `tests/control-rune-engine-lane3.py` (ctest `ControlRuneEn
 **Already there, no work:** a parallel chain's devices answer to their own `fx-<n>` ids with the channel as target
 (ids are unique across the rack), so section 9's "not done" about a `chain` argument is closed (D15);
 `note.list` has `slide` and `lyric` (D14).
+
+## 11. Fifth list (2026-12-22, from the Rune device windows, W17)
+
+| Gap | Now |
+|---|---|
+| `track.param_set` and `songcontroller.param_set` were a step a call, so a knob could not be sent while it was dragged | a run on one knob is one step (docs/UNDO-BOUNDS.md) |
+| after an undo a knob's `default` was the restored value, so Reset went there | an undo leaves the default alone; a project load still sets it, as before |
+| a track's own knobs could not be connected to a controller | `songcontroller.connect` / `disconnect` take `track` + `param` |
+| nothing said which parameters a controller drives | `drives` in the controller's row |
+| an LFO's wave had no `choices` and a `max` one past the last wave; four switches had no display name | named, and the last wave is the maximum |
+| `plugin.move` on a parallel chain's device answered success and moved nothing | it moves on its own chain; another chain's number is refused |
+| `oop.get_state` left the parallel chains out | they are listed, with `chain` |
+| `freeze.bus` in a song with no clips said "the bus render failed (exit 1)" | the refusal says there is nothing to render |
+
+Open: `clip.move`, `clip.resize` and `clip.delete` do not reach a pattern's clips; `track.move` and `note.audition_start` refuse
+Pattern Editor tracks; no command sets an LFO's user wave file. Checks: `tests/control-rune-engine-knobs.py`.
