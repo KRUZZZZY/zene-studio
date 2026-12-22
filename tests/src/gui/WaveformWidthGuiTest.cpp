@@ -158,6 +158,43 @@ private slots:
 		QCOMPARE(flat, 0);
 	}
 
+	//! A 64-frame file wider than the peak answer: 64 frames asked at 1024 buckets
+	//! answer 64 buckets, so one bucket per column would paint only the first 64
+	//! columns and leave the rest transparent. Every column must carry the tone.
+	void aThumbnailStretchesShortFileAcrossWideWidth()
+	{
+		const QString path = m_dir.filePath(QStringLiteral("thumbnail-short.wav"));
+		browserfixture::WaveSpec spec;
+		spec.frames = 64;
+		spec.channels = 1;
+		spec.burstStartFrame = 0;
+		spec.burstFrames = 64;
+		spec.burstAmplitude = 32767;
+		QVERIFY2(browserfixture::writeWave(path, spec), "the 64-frame fixture was not written");
+		const QString out = m_dir.filePath(QStringLiteral("thumbnail-short.png"));
+		const auto drawn = ControlRegistry::instance()->invoke(QStringLiteral("browser.thumbnail"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("width"), 1024},
+				{QStringLiteral("height"), 40}, {QStringLiteral("out"), out}});
+		QVERIFY2(drawn.ok, qPrintable(drawn.errorMessage));
+
+		const QImage image(out);
+		QCOMPARE(image.width(), 1024);
+		QCOMPARE(image.height(), 40);
+		keepPicture(image, QStringLiteral("thumbnail-short.png"));
+		// A column carries the tone when any pixel in it is painted (non-transparent).
+		// The full-scale alternating burst reaches the top row only in columns whose
+		// frame is positive; a column on a negative frame stops one row short, so
+		// the top row alone would miscount painted columns as transparent.
+		int flat = 0;
+		for (int x = 0; x < image.width(); ++x)
+		{
+			bool painted = false;
+			for (int y = 0; y < image.height() && !painted; ++y) { painted = image.pixelColor(x, y).alpha() != 0; }
+			if (!painted) { ++flat; }
+		}
+		QCOMPARE(flat, 0);
+	}
+
 	//! The same file in the waveform preview: the widget spans its whole width over the
 	//! file's frames, so the right-hand columns carry the tone. Drawn one bucket per
 	//! column, every column from 257 rightwards is flat.
