@@ -3010,6 +3010,7 @@ tests/src/core/ControlProjectMmpzGitTest.cpp
 tests/src/core/ControlSessionRecordLandLoopTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
 tests/src/core/ControlSessionRecordLandPatternTest.cpp
+tests/src/core/ControlSessionRecordLandRowWithoutClipsTest.h
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
@@ -4848,3 +4849,5 @@ docs/qwen-fixes-2026-10/cluster-new-p16-292.md
 tests/src/core/NegativeNoteIdTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p23-182.md
 docs/qwen-fixes-2026-10/cluster-new-p12-182.md
+# cluster 4930-port (2026-10): arrangement landing onto a folder/neutral row is refused before the recorder ring is consumed - this report; the row-without-clips cases live in tests/src/core/ControlSessionRecordLandRowWithoutClipsTest.h
+docs/qwen-fixes-2026-10/cluster-4930-port.md
