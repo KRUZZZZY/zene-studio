@@ -262,6 +262,7 @@ void registerChainGetState(ControlRegistry& registry)
 		{QStringLiteral("name"), stringProperty()},
 		{QStringLiteral("path"), stringProperty()},
 		{QStringLiteral("bytes"), integerProperty()},
+		{QStringLiteral("sha256"), stringProperty()},
 		{QStringLiteral("device_count"), integerProperty()},
 		{QStringLiteral("devices"), arrayProperty()},
 		{QStringLiteral("dir"), stringProperty()},
