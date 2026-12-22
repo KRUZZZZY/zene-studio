@@ -489,6 +489,7 @@ QString pathRoleText(PathRole role)
 
 QString choiceLabel(const QJsonValue& value)
 {
+	if (value.isNull()) { return tr("None"); }
 	if (value.isBool()) { return value.toBool() ? tr("On") : tr("Off"); }
 	if (!value.isString()) { return valueText(value); }
 	QString text = value.toString();
