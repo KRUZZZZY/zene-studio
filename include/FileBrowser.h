@@ -101,8 +101,8 @@ private:
 	void restoreDirectoriesStates();
 
 	void onSearch(const QString& filter);
-	void onSearchStarted();
-	void onSearchFinished();
+	void onSearchStarted(quint64 generation);
+	void onSearchFinished(quint64 generation);
 
 	void addContentCheckBox();
 

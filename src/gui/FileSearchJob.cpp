@@ -75,7 +75,7 @@ void FileSearchJob::runSearch(Task task, quint64 generation)
 		if (!plain.isEmpty()) { tokens.push_back(plain); }
 	}
 
-	emit started();
+	emit started(generation);
 
 	for (const auto& path : task.paths)
 	{
@@ -97,7 +97,7 @@ void FileSearchJob::runSearch(Task task, quint64 generation)
 		}
 	}
 
-	emit finished();
+	emit finished(generation);
 }
 
 } // namespace lmms::gui
