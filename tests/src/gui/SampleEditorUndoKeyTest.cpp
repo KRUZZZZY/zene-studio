@@ -41,8 +41,8 @@
 #include <QImage>
 #include <QKeySequence>
 #include <QMenu>
+#include <QDoubleSpinBox>
 #include <QPushButton>
-#include <QSpinBox>
 #include <QTemporaryDir>
 
 #include <cmath>
@@ -101,10 +101,11 @@ bool sameSamples(const std::vector<SampleFrame>& left, const std::vector<SampleF
 	return true;
 }
 
-//! SampleFrameField has no Q_OBJECT, so findChildren<SampleFrameField*> would match any QSpinBox.
+//! SampleFrameField has no Q_OBJECT of its own, so it is found through its base class and the accessible
+//! name. The base is a QDoubleSpinBox since frames became 64-bit (cluster new-p8-214-port).
 SampleFrameField* field(QWidget* dialog, const QString& name)
 {
-	for (auto* spinBox : dialog->findChildren<QSpinBox*>())
+	for (auto* spinBox : dialog->findChildren<QDoubleSpinBox*>())
 	{
 		auto* candidate = dynamic_cast<SampleFrameField*>(spinBox);
 		if (candidate != nullptr && candidate->accessibleName() == name) { return candidate; }

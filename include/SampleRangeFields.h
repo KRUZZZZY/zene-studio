@@ -25,7 +25,7 @@
 #ifndef LMMS_GUI_SAMPLE_RANGE_FIELDS_H
 #define LMMS_GUI_SAMPLE_RANGE_FIELDS_H
 
-#include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QString>
 #include <QStringList>
 
@@ -78,18 +78,27 @@ LMMS_EXPORT int stepFrames(const Context& context, Unit unit);
 //! One of the sample editor's range fields - Start, End or Length - holding source frames and showing them
 //! in the chosen unit. Up and Down step it, typing replaces it (applied on Enter or when the focus leaves),
 //! and a screen reader reads the text it shows.
-class LMMS_EXPORT SampleFrameField : public QSpinBox
+/*! The frames are `qint64`: a source can be longer than `INT_MAX` frames (over 12 hours at 48 kHz), which a
+ *  `QSpinBox`'s `int` cannot hold. The base class still carries the value, as a `double`, because that is
+ *  what `QAbstractSpinBox` edits; every integral frame count a buffer can have - up to 2^53 - is exact in it,
+ *  and frame()/setFrame() are the 64-bit face the dialog and its readers use. */
+class LMMS_EXPORT SampleFrameField : public QDoubleSpinBox
 {
 public:
 	SampleFrameField(bool length, QWidget* parent = nullptr);
 	void setFormat(const samplerange::Context& context, samplerange::Unit unit);
 	//! A length field measures from the range's start.
 	void setLengthStart(qint64 at) { m_at = at; }
+	//! The frame the field holds.
+	qint64 frame() const;
+	void setFrame(qint64 frame);
+	//! Accept 0 .. @a maximum frames: the source's whole length, which is wider than an `int`.
+	void setFrameRange(qint64 maximum);
 
 protected:
 	bool event(QEvent* event) override;
-	QString textFromValue(int value) const override;
-	int valueFromText(const QString& text) const override;
+	QString textFromValue(double value) const override;
+	double valueFromText(const QString& text) const override;
 	QValidator::State validate(QString& text, int& pos) const override;
 
 private:

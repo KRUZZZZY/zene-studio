@@ -40,6 +40,27 @@
 namespace lmms::gui
 {
 
+namespace
+{
+
+//! The furthest a painted edge may sit from the widget before it is treated as off screen: an off-canvas
+//! coordinate is legal in a QRect, an int overflow is not.
+constexpr double kOffCanvas = 1.0e9;
+
+//! @a frame rounded to a pixel, kept off an int overflow. A source of 2^31 frames maps to whole pixels too.
+int pixelOf(double frame)
+{
+	return static_cast<int>(std::llround(std::clamp(frame, -kOffCanvas, kOffCanvas)));
+}
+
+//! @a frames rounded into [0, @a limit]; a double at the limit's edge never overflows the cast.
+FrameCount framesOf(double frames, FrameCount limit)
+{
+	return frames >= static_cast<double>(limit) ? limit : static_cast<FrameCount>(std::max<long long>(0, std::llround(frames)));
+}
+
+} // namespace
+
 SampleSelectionView::SampleSelectionView(QWidget* parent) :
 	QWidget(parent)
 {
@@ -57,11 +78,14 @@ SampleSelectionView::SampleSelectionView(QWidget* parent) :
 	});
 }
 
-void SampleSelectionView::setClip(SampleClip* clip)
+void SampleSelectionView::setClip(SampleClip* clip, FrameCount frames)
 {
-	const auto frameCount = clip != nullptr
-		? sampleeditor::detail::representableFrameCount(clip->sample().sampleSize()) : std::optional<int>{0};
-	const int frames = frameCount.value_or(0);
+	if (frames < 0)
+	{
+		// A SampleBuffer cannot hold INT64_MAX frames: 2^63 frames would be 73 exabytes, so this conversion is
+		// exact for every source that can exist.
+		frames = clip != nullptr ? static_cast<FrameCount>(clip->sample().sampleSize()) : 0;
+	}
 	// The same clip at the same length (after a gain, silence, reverse or fade) keeps its selection and its
 	// zoom, so the next action applies to it too; a new clip or length starts afresh (review L17 #5).
 	if (clip != m_clip || frames != m_frames)
@@ -71,16 +95,15 @@ void SampleSelectionView::setClip(SampleClip* clip)
 	}
 	m_clip = clip;
 	m_frames = frames;
-	m_unsupportedFrameCount = clip != nullptr && !frameCount.has_value();
-	m_thumbnail = clip != nullptr && !m_unsupportedFrameCount ? SampleThumbnail(clip->sample()) : SampleThumbnail();
+	m_thumbnail = clip != nullptr ? SampleThumbnail(clip->sample()) : SampleThumbnail();
 	update();
 	emit selectionChanged();
 }
 
-void SampleSelectionView::setRange(int from, int to)
+void SampleSelectionView::setRange(FrameCount from, FrameCount to)
 {
-	const int a = std::clamp(std::min(from, to), 0, m_frames);
-	const int b = std::clamp(std::max(from, to), 0, m_frames);
+	const FrameCount a = std::clamp(std::min(from, to), FrameCount{0}, m_frames);
+	const FrameCount b = std::clamp(std::max(from, to), FrameCount{0}, m_frames);
 	if (a == this->from() && b == this->to()) { return; }
 	m_anchor = a;
 	m_end = b;
@@ -88,31 +111,25 @@ void SampleSelectionView::setRange(int from, int to)
 	emit selectionChanged();
 }
 
-void SampleSelectionView::setSourceFrames(int frames)
-{
-	const int clamped = std::clamp(frames, 0, std::numeric_limits<int>::max());
-	if (clamped == m_frames) { return; }
-	m_frames = clamped;
-	m_anchor = m_end = 0;
-	m_viewFrom = m_viewSpan = 0;
-	update();
-	emit selectionChanged();
-}
-
-int SampleSelectionView::viewFrames() const
+FrameCount SampleSelectionView::viewFrames() const
 {
 	return m_viewSpan > 0 ? m_viewSpan : m_frames;
 }
 
-int SampleSelectionView::frameAt(int x) const
+FrameCount SampleSelectionView::frameAt(int x) const
 {
 	const double perPixel = static_cast<double>(viewFrames()) / std::max(1, width());
-	return std::clamp(static_cast<int>(m_viewFrom + x * perPixel), 0, m_frames);
+	const double at = static_cast<double>(m_viewFrom) + x * perPixel;
+	if (at <= 0.0) { return 0; }
+	if (at >= static_cast<double>(m_frames)) { return m_frames; }
+	return static_cast<FrameCount>(at);
 }
 
-int SampleSelectionView::xOf(int frame) const
+int SampleSelectionView::xOf(FrameCount frame) const
 {
-	return static_cast<int>(std::lround(static_cast<double>(frame - m_viewFrom) * width() / std::max(1, viewFrames())));
+	const double pixels = static_cast<double>(frame - m_viewFrom) * std::max(1, width())
+		/ static_cast<double>(std::max<FrameCount>(1, viewFrames()));
+	return pixelOf(pixels);
 }
 
 SampleSelectionView::Edge SampleSelectionView::edgeAt(int x) const
@@ -124,21 +141,21 @@ SampleSelectionView::Edge SampleSelectionView::edgeAt(int x) const
 	return toEnd <= toStart ? Edge::End : Edge::Start;
 }
 
-void SampleSelectionView::setView(qint64 first, qint64 span)
+void SampleSelectionView::setView(FrameCount first, FrameCount span)
 {
-	const qint64 least = std::min<qint64>(m_frames, std::max(1, width()));  // a frame a pixel at the most
-	span = std::clamp(span, least, std::max<qint64>(least, m_frames));
-	m_viewSpan = static_cast<int>(span >= m_frames ? 0 : span);
-	m_viewFrom = static_cast<int>(std::clamp<qint64>(first, 0, std::max<qint64>(0, m_frames - viewFrames())));
+	const FrameCount least = std::min(m_frames, static_cast<FrameCount>(std::max(1, width())));  // a frame a pixel at the most
+	span = std::clamp(span, least, std::max(least, m_frames));
+	m_viewSpan = span >= m_frames ? 0 : span;
+	m_viewFrom = std::clamp(first, FrameCount{0}, std::max<FrameCount>(0, m_frames - viewFrames()));
 	update();
 }
 
 void SampleSelectionView::zoomBy(double factor, int anchorX)
 {
 	if (m_frames <= 0 || factor <= 0.0) { return; }
-	const qint64 anchor = frameAt(anchorX);
-	const qint64 span = sampleeditor::detail::zoomedSpan(viewFrames(), factor);
-	setView(anchor - static_cast<qint64>(std::lround(static_cast<double>(anchorX) / std::max(1, width()) * span)), span);
+	const FrameCount anchor = frameAt(anchorX);
+	const FrameCount span = sampleeditor::detail::zoomedSpan(viewFrames(), factor, m_frames);
+	setView(anchor - framesOf(static_cast<double>(anchorX) / std::max(1, width()) * static_cast<double>(span), span), span);
 }
 
 void SampleSelectionView::zoomToSelection()
@@ -165,9 +182,40 @@ void SampleSelectionView::paintEvent(QPaintEvent*)
 	selection.setAlpha(70);
 	p.fillRect(QRect(left, 0, std::max(1, xOf(to()) - left), height()), selection);
 	p.setPen(pal.text);
-	const double scale = static_cast<double>(width()) / std::max(1, viewFrames());
-	const QRect whole(static_cast<int>(-std::lround(m_viewFrom * scale)), 0, static_cast<int>(std::lround(m_frames * scale)), height());
-	m_thumbnail.visualize({.sampleRect = whole, .viewportRect = rect()}, p);
+	const double scale = static_cast<double>(width()) / static_cast<double>(std::max<FrameCount>(1, viewFrames()));
+	const double wholeX = -static_cast<double>(m_viewFrom) * scale;
+	const double wholeW = static_cast<double>(m_frames) * scale;
+	if (wholeX < -kOffCanvas || wholeX + wholeW > kOffCanvas)
+	{
+		// cluster new-p8-214-port (round 5): the whole-source pixel rectangle cannot be held in an
+		// int, and clamping its origin and width independently puts the visible window entirely
+		// off screen - the waveform would disappear at close zoom near a wide source's end.
+		// Pass the visible window itself (rect() at viewFrom..viewFrom+viewFrames()) and carry
+		// the true frame offset at wide precision; the kept call below is for every window whose
+		// whole rectangle fits, which is every ordinary source. kOffCanvas is not raised: a
+		// qint64 source still exceeds it, and the mapping would still break.
+		SampleThumbnail::VisualizeParameters param;
+		param.sampleRect = rect();
+		param.viewportRect = rect();
+		const qint64 bufferFrames = m_clip.isNull() ? 0 : static_cast<qint64>(m_clip->sample().sampleSize());
+		const double ratio = bufferFrames > 0 && m_frames > 0
+			? static_cast<double>(bufferFrames) / static_cast<double>(m_frames) : 1.0;
+		param.frameSpan = std::max<qint64>(std::max(1, width()),
+			static_cast<qint64>(std::llround(static_cast<double>(viewFrames()) * ratio)));
+		// At least a buffer frame per pixel column (above): a close zoom over a stated-longer
+		// source would otherwise round the window's buffer span below the width and draw one
+		// flat frame. The offset clamps inside the buffer for the same reason: a window at the
+		// stated source's end rounds to the buffer's end, past its last frame.
+		const qint64 latestOffset = std::max<qint64>(0, bufferFrames - param.frameSpan);
+		param.frameOffset = std::clamp<qint64>(
+			static_cast<qint64>(std::llround(static_cast<double>(m_viewFrom) * ratio)), 0, latestOffset);
+		m_thumbnail.visualize(param, p);
+	}
+	else
+	{
+		const QRect whole(pixelOf(wholeX), 0, pixelOf(wholeW), height());
+		m_thumbnail.visualize({.sampleRect = whole, .viewportRect = rect()}, p);
+	}
 	if (to() > from())
 	{
 		paintHandle(p, from(), Edge::Start);
@@ -176,7 +224,7 @@ void SampleSelectionView::paintEvent(QPaintEvent*)
 	else { p.fillRect(QRect(left, 0, 1, height()), pal.text); }  // a click without a drag: where it was
 }
 
-void SampleSelectionView::paintHandle(QPainter& p, int frame, Edge edge) const
+void SampleSelectionView::paintHandle(QPainter& p, FrameCount frame, Edge edge) const
 {
 	const tokens::Palette& pal = tokens::palette();
 	const int x = xOf(frame);
@@ -194,14 +242,13 @@ void SampleSelectionView::paintHandle(QPainter& p, int frame, Edge edge) const
 	}
 }
 
-int SampleSelectionView::keyboardStep() const
+FrameCount SampleSelectionView::keyboardStep() const
 {
-	return std::max(1, viewFrames() / 100);
+	return std::max<FrameCount>(1, viewFrames() / 100);
 }
 
 QString SampleSelectionView::readout() const
 {
-	if (m_unsupportedFrameCount) { return tr("This sample is too long to select"); }
 	if (m_frames <= 0) { return tr("No audio"); }
 	return tr("Frames %1 to %2 of %3; showing %4 frames from %5")
 		.arg(from()).arg(to()).arg(m_frames).arg(viewFrames()).arg(m_viewFrom);
@@ -223,12 +270,12 @@ bool zoomKey(SampleSelectionView* view, int key, bool ctrl)
 	}
 }
 
-bool cursorKey(int key, int current, int step, int frames, int* target)
+bool cursorKey(int key, FrameCount current, FrameCount step, FrameCount frames, FrameCount* target)
 {
 	switch (key)
 	{
-		case Qt::Key_Left: *target = std::clamp(current - step, 0, frames); return true;
-		case Qt::Key_Right: *target = std::clamp(current + step, 0, frames); return true;
+		case Qt::Key_Left: *target = std::clamp(current - step, FrameCount{0}, frames); return true;
+		case Qt::Key_Right: *target = std::clamp(current + step, FrameCount{0}, frames); return true;
 		case Qt::Key_Home: *target = 0; return true;
 		case Qt::Key_End: *target = frames; return true;
 		default: return false;
@@ -239,7 +286,7 @@ bool cursorKey(int key, int current, int step, int frames, int* target)
 
 void SampleSelectionView::keyPressEvent(QKeyEvent* event)
 {
-	if (m_frames <= 0 || m_unsupportedFrameCount) { QWidget::keyPressEvent(event); return; }
+	if (m_frames <= 0) { QWidget::keyPressEvent(event); return; }
 	const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
 	if (ctrl && event->key() == Qt::Key_A)
 	{
@@ -255,7 +302,7 @@ void SampleSelectionView::keyPressEvent(QKeyEvent* event)
 		emit selectionChanged();
 		return;
 	}
-	int target = 0;
+	FrameCount target = 0;
 	if (cursorKey(event->key(), to(), keyboardStep(), m_frames, &target))
 	{
 		if (event->modifiers().testFlag(Qt::ShiftModifier)) { m_end = target; }
@@ -297,7 +344,7 @@ void SampleSelectionView::wheelEvent(QWheelEvent* event)
 	const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->angleDelta().x();
 	if (delta == 0 || m_frames <= 0) { return; }
 	if (event->modifiers().testFlag(Qt::ControlModifier)) { zoomBy(delta > 0 ? 1.25 : 0.8, static_cast<int>(event->position().x())); }
-	else { setView(m_viewFrom - static_cast<qint64>(delta) * viewFrames() / 1200, viewFrames()); }  // a notch: a tenth
+	else { setView(m_viewFrom - static_cast<FrameCount>(delta) * viewFrames() / 1200, viewFrames()); }  // a notch: a tenth
 	event->accept();
 }
 

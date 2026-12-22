@@ -71,6 +71,16 @@ public:
 
 		float sampleEnd = 1.0f; //!< Where the sample ends for drawing.
 
+		/*! cluster new-p8-214-port (round 5): a caller whose full-source pixel rectangle cannot be
+		 *  held in an int passes the visible window as @a sampleRect instead, with the window's
+		 *  left edge and span as offsets into the buffer at wide precision. visualize() adds the
+		 *  offset to the thumbnail index in qint64; the float ratios above collapse at 2.1e9 scale
+		 *  (sampleEnd - sampleStart rounds to ~0 there), so the windowed path never reads them.
+		 *  frameSpan > 0 selects the windowed path; the defaults (0) keep the whole-rectangle path
+		 *  every other caller uses, untouched. */
+		qint64 frameOffset = 0; //!< The windowed path's left edge in buffer frames.
+		qint64 frameSpan = 0; //!< The windowed path's span in buffer frames; 0 means unused.
+
 		bool reversed = false; //!< Determines if the waveform is drawn in reverse or not.
 
 		/*! Q050-125: the clip's clipped-gain shape, as a function of the normalised position across
