@@ -120,6 +120,17 @@ void captureWidget(QWidget* widget, const QString& name)
 	widget->grab().save(QStringLiteral("%1/%2.png").arg(dir, name), "PNG");
 }
 
+//! A comp strip state over lanes 0 and 1 spanning [begin, end), split at the middle (cluster new-p11-5).
+QJsonObject compStripState(int begin, int end)
+{
+	const int mid = (begin + end) / 2;
+	return {{QStringLiteral("lanes"), QJsonArray{QJsonObject{{QStringLiteral("lane"), 0}}, QJsonObject{{QStringLiteral("lane"), 1}}}},
+		{QStringLiteral("composite"), QJsonObject{{QStringLiteral("begin"), begin}, {QStringLiteral("end"), end},
+			{QStringLiteral("segments"), QJsonArray{
+				QJsonObject{{QStringLiteral("begin"), begin}, {QStringLiteral("end"), mid}, {QStringLiteral("lane"), 0}},
+				QJsonObject{{QStringLiteral("begin"), mid}, {QStringLiteral("end"), end}, {QStringLiteral("lane"), 1}}}}}}};
+}
+
 } // namespace
 
 class CanvasKeyboardTest : public QObject
@@ -614,6 +625,72 @@ private slots:
 		const int before = ran.size();
 		QTest::mouseDClick(&strip, Qt::LeftButton, Qt::NoModifier, at);
 		QCOMPARE(ran.size(), before + 1);
+	}
+
+	//! BUG 9 (cluster new-p11-5): setState() clamps the keyboard row and cursor for the new state but
+	//! left the marked range's anchor untouched, so a refresh (the panel's 300 ms timer, an undo)
+	//! whose span moved could keep announcing - and Enter could send to comp.select - a range
+	//! measured in the old span. A mark whose anchor still lies in the new span survives; one
+	//! outside it is dropped. Round 2: the span's exclusive end is a valid cursor/anchor tick
+	//! (End then Shift+Left marks to it, moveKey's clamp at :473 is inclusive), so an endpoint
+	//! mark survives an unchanged refresh; and a refresh that moves the cursor out of the span
+	//! while the anchor stays inside drops the mark instead of pairing the anchor with the
+	//! reset cursor, which would announce and comp a range nobody marked.
+	void aRefreshedCompStripDropsAMarkOutsideItsNewSpan()
+	{
+		QWidget host;
+		CompSwipeStrip strip(QStringLiteral("trk-999"), &host);
+		strip.resize(400, 60);
+		strip.setState(compStripState(0, 768));
+		host.resize(420, 80);
+		host.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&host));
+		QTest::mouseClick(&strip, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
+		QVERIFY(strip.hasFocus());
+		// Mark a range in the wide span: cursor a beat in, Shift+Right anchors there.
+		QTest::keyClick(&strip, Qt::Key_Right);
+		const int anchor = strip.keyTick();
+		QVERIFY(anchor > 0);
+		QTest::keyClick(&strip, Qt::Key_Right, Qt::ShiftModifier);
+		QCOMPARE(strip.keyAnchor(), anchor);
+		// A refresh that keeps the span keeps the mark.
+		strip.setState(compStripState(0, 768));
+		QCOMPARE(strip.keyAnchor(), anchor);
+		// A narrower span that moves the start past the mark: the anchor is dropped, not announced.
+		strip.setState(compStripState(384, 768));
+		QCOMPARE(strip.keyAnchor(), -1);
+		QVERIFY2(!strip.accessibleValue().contains(QStringLiteral("marked")), qPrintable(strip.accessibleValue()));
+		// The cursor itself was clamped to the span's start by the same refresh.
+		QCOMPARE(strip.keyTick(), 384);
+		// A valid mark ending at the span's exclusive end survives an unchanged refresh: End puts
+		// the cursor on m_end, Shift+Left anchors there and steps back a beat.
+		QTest::keyClick(&strip, Qt::Key_End);
+		QCOMPARE(strip.keyTick(), 768);
+		QTest::keyClick(&strip, Qt::Key_Left, Qt::ShiftModifier);
+		QCOMPARE(strip.keyAnchor(), 768);
+		// The live marked range (cursor outline + marked band on the cursor's lane), pictured
+		// before any refresh moves the span - the before/after pair with the drop below.
+		captureWidget(&strip, "comp-mark-before-refresh");
+		strip.setState(compStripState(384, 768));
+		QCOMPARE(strip.keyAnchor(), 768);
+		QVERIFY2(strip.accessibleValue().contains(QStringLiteral("marked")), qPrintable(strip.accessibleValue()));
+		// The same mark drops when the end moves inside it: the anchor is past the new span.
+		strip.setState(compStripState(0, 384));
+		QCOMPARE(strip.keyAnchor(), -1);
+		QVERIFY2(!strip.accessibleValue().contains(QStringLiteral("marked")), qPrintable(strip.accessibleValue()));
+		// A refresh that excludes the cursor while the anchor stays inside drops the mark: the
+		// reset cursor must not be paired with the old anchor into a fabricated range.
+		strip.setState(compStripState(0, 768));
+		QTest::keyClick(&strip, Qt::Key_Right);
+		QTest::keyClick(&strip, Qt::Key_Right, Qt::ShiftModifier);
+		QVERIFY(strip.keyAnchor() >= 0);
+		const int keptAnchor = strip.keyAnchor();
+		strip.setState(compStripState(0, keptAnchor));
+		QCOMPARE(strip.keyAnchor(), -1);
+		QVERIFY2(!strip.accessibleValue().contains(QStringLiteral("marked")), qPrintable(strip.accessibleValue()));
+		// The driven state, pictured for the reviewer (ZENE_LANE_CAPTURE_DIR): the cursor's lane
+		// outline with no marked-range band once the refresh has dropped the mark.
+		captureWidget(&strip, "comp-mark-dropped-on-refresh");
 	}
 
 	void enterAtExclusiveTakeSpanEndDoesNotExtendTheComp()
