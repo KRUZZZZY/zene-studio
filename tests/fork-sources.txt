@@ -4950,3 +4950,11 @@ docs/qwen-fixes-2026-10/cluster-new-p14-175-port.md
 tests/src/core/RemotePluginHandshakePumpTestParts.h
 # cluster new-p12-211: fix and verification report for the handshake pump port.
 docs/qwen-fixes-2026-10/cluster-new-p12-211-port.md
+# cluster new-p11-60: a device's preset folder comes from the device itself (a LADSPA label, a
+# hosted identity, an instrument display name, or the legacy shared folder) and was concatenated
+# into preset paths unchecked, so a label such as "../../outside" escaped the preset directory.
+# The regression (ControlDevicePresetDirTest) holds controlUserPresetDir/controlFactoryPresetDir
+# and the legacy folder to the preset tree while keeping every folder that already resolved
+# inside byte-identical, and every plugin.preset_* command refuses an unsafe folder typed.
+tests/src/core/ControlDevicePresetDirTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p11-60-port.md
