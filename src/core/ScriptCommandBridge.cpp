@@ -130,18 +130,25 @@ bool isPathKey(const QString& key)
 
 QJsonValue luaToJson(lua_State* L, int index, int depth, Conversion& conversion);
 
-//! A table whose keys are exactly 1..n is an array; any other table is an object.
+//! A table whose keys are exactly the integers 1..n is an array; any other table is an object.
+//! Counting keys is not enough: a sparse table can have as many keys as a Lua border it is not
+//! (e.g. {1, 2, [4]=4, [5]=5, extra=1}), and calling that a sequence would read the hole as null
+//! and drop the named entry - so every key is checked to be an integer in 1..length.
 bool isSequence(lua_State* L, int index)
 {
 	const auto length = static_cast<lua_Integer>(lua_rawlen(L, index));
+	if (length <= 0) { return false; }
 	int keys = 0;
+	bool inRange = true;
 	lua_pushnil(L);
 	while (lua_next(L, index) != 0)
 	{
+		const lua_Integer key = lua_type(L, -2) == LUA_TNUMBER && lua_isinteger(L, -2) ? lua_tointeger(L, -2) : 0;
+		if (key < 1 || key > length) { inRange = false; }
 		lua_pop(L, 1);
 		++keys;
 	}
-	return length > 0 && keys == length;
+	return inRange && keys == length;
 }
 
 QJsonValue tableToJson(lua_State* L, int index, int depth, Conversion& conversion)
@@ -169,7 +176,19 @@ QJsonValue tableToJson(lua_State* L, int index, int depth, Conversion& conversio
 	lua_pushnil(L);
 	while (lua_next(L, index) != 0)
 	{
-		if (lua_type(L, -2) == LUA_TSTRING) { object.insert(fromLuaString(L, -2), luaToJson(L, -1, depth + 1, conversion)); }
+		if (lua_type(L, -2) == LUA_TSTRING)
+		{
+			object.insert(fromLuaString(L, -2), luaToJson(L, -1, depth + 1, conversion));
+		}
+		else
+		{
+			// A non-string key in a table that is not a 1..n sequence (mixed array/object entries,
+			// a hole in an array, an out-of-range index) has no JSON object representation.
+			// Dropping it silently (cluster 5346-port) ran the command on data the script never
+			// sent, so the conversion fails instead, like the depth limit above.
+			conversion.fail(QStringLiteral("arguments contain a table that mixes array entries with "
+				"named entries, has holes in an array, or has a non-string key"));
+		}
 		lua_pop(L, 1);
 	}
 	return object;
@@ -315,11 +334,14 @@ int luaCommand(lua_State* L)
 		return pushFailure(L, QStringLiteral("'%1' expects a table of arguments (or none), got %2")
 			.arg(id, luaL_typename(L, 2)), QStringLiteral("invalid_args"));
 	}
-	Conversion conversion;
-	QJsonObject args = lua_istable(L, 2) ? luaToJson(L, 2, 0, conversion).toObject() : QJsonObject();
-	if (conversion.failed())
+	// Through tableToObject, so an array arguments table is refused here exactly as on the
+	// controller-script path: `.toObject()` on the array conversion used to discard it to {}
+	// and the command ran on defaults the script never sent (cluster 5346-port).
+	QJsonObject args;
+	QString conversionError;
+	if (!tableToObject(L, 2, args, &conversionError))
 	{
-		return pushFailure(L, QStringLiteral("'%1': %2").arg(id, conversion.error),
+		return pushFailure(L, QStringLiteral("'%1': %2").arg(id, conversionError),
 			controlErrorKindName(ControlErrorKind::InvalidArgs));
 	}
 	if (const QString why = refusalFor(id); !why.isEmpty()) { return pushFailure(L, why, QStringLiteral("refused")); }
@@ -370,12 +392,39 @@ int luaCommands(lua_State* L)
 
 bool tableToObject(lua_State* L, int index, QJsonObject& object, QString* error)
 {
-	Conversion conversion;
-	object = lua_istable(L, index) ? luaToJson(L, index, 0, conversion).toObject() : QJsonObject();
-	if (!conversion.failed()) { return true; }
 	object = QJsonObject();
-	if (error != nullptr) { *error = conversion.error; }
-	return false;
+	const int type = lua_type(L, index);
+	// No arguments (or an explicit nil) is an empty object, as zene.command(id) has always meant.
+	if (type == LUA_TNONE || type == LUA_TNIL) { return true; }
+	if (type != LUA_TTABLE)
+	{
+		if (error != nullptr)
+		{
+			*error = QStringLiteral("expects a table of arguments (or none), got %1")
+				.arg(QString::fromUtf8(lua_typename(L, type)));
+		}
+		return false;
+	}
+	Conversion conversion;
+	const QJsonValue converted = luaToJson(L, index, 0, conversion);
+	if (conversion.failed())
+	{
+		if (error != nullptr) { *error = conversion.error; }
+		return false;
+	}
+	// A proper Lua array converts to a QJsonArray, whose toObject() is empty: accepting it
+	// would discard the script's arguments and run the command on {} (cluster 5346-port).
+	// Every command's arguments are an object, so an array here is refused, not converted.
+	if (!converted.isObject())
+	{
+		if (error != nullptr)
+		{
+			*error = QStringLiteral("expects a table of arguments (an object), got an array");
+		}
+		return false;
+	}
+	object = converted.toObject();
+	return true;
 }
 
 void pushJsonObject(lua_State* L, const QJsonObject& object)

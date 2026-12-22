@@ -271,6 +271,50 @@ private slots:
 		QCOMPARE(out, QStringList{QStringLiteral("table true")});
 	}
 
+	/*! Array arguments (cluster 5346-port): a Lua array as the arguments table used to become an
+	 *  empty JSON object - `{}` - because the conversion's `.toObject()` on a `QJsonArray` is empty,
+	 *  so e.g. `track.add` ran with defaults and added a track the script never described. All
+	 *  command schemas are objects, so an array here is an `invalid_args` refusal, not `{}`. */
+	void aTopLevelArrayArgumentIsRefusedNotDiscarded()
+	{
+		const int tracksBefore = Engine::getSong()->tracks().size();
+		const QStringList out = run(QStringLiteral(
+			"local reply, err, kind = zene.command('events.get_state', {'discarded', 'also'})\n"
+			"print(type(reply) .. ' ' .. tostring(kind) .. ' '\n"
+			"  .. tostring(err ~= nil and err:find('array', 1, true) ~= nil))\n"
+			"local added, err2, kind2 = zene.command('track.add', {'instrument', 'Discarded'})\n"
+			"print(type(added) .. ' ' .. tostring(kind2))\n"));
+		QCOMPARE(out, (QStringList{QStringLiteral("nil invalid_args true"), QStringLiteral("nil invalid_args")}));
+		QCOMPARE(Engine::getSong()->tracks().size(), tracksBefore);
+	}
+
+	/*! A table that is neither a proper 1..n array nor a string-keyed object (mixed entries or a
+	 *  sparse/holey array) used to lose its numeric entries silently in the object conversion and
+	 *  the command ran on the remainder. That data cannot be represented in JSON, so it is refused
+	 *  like an over-deep table, at any nesting level. */
+	void aMixedOrSparseTableArgumentIsRefusedNotDiscarded()
+	{
+		const QStringList out = run(QStringLiteral(
+			"local r1, e1, k1 = zene.command('events.get_state', {values = {1, 2, extra = 'x'}})\n"
+			"print(type(r1) .. ' ' .. tostring(k1) .. ' ' .. tostring(e1 ~= nil))\n"
+			"local r2, e2, k2 = zene.command('events.get_state', {values = {[1] = 1, [3] = 3}})\n"
+			"print(type(r2) .. ' ' .. tostring(k2) .. ' ' .. tostring(e2 ~= nil))\n"
+			"local r3, e3, k3 = zene.command('events.get_state', {name = 'x', 999})\n"
+			"print(type(r3) .. ' ' .. tostring(k3) .. ' ' .. tostring(e3 ~= nil))\n"));
+		QCOMPARE(out, (QStringList{QStringLiteral("nil invalid_args true"), QStringLiteral("nil invalid_args true"),
+			QStringLiteral("nil invalid_args true")}));
+	}
+
+	/*! The refusal above must not reject data that does convert: a proper 1..n array field and an
+	 *  ordinary object still run, exactly as before. */
+	void aProperArrayFieldStillRuns()
+	{
+		const QStringList out = run(QStringLiteral(
+			"local reply, err = zene.command('events.get_state', {values = {1, 2, 3}})\n"
+			"print(type(reply) .. ' ' .. tostring(err == nil))\n"));
+		QCOMPARE(out, QStringList{QStringLiteral("table true")});
+	}
+
 	void aRegistryRefusalComesBackTyped()
 	{
 		const QStringList out = run(QStringLiteral(

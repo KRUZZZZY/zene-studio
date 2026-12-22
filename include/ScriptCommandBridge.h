@@ -89,8 +89,10 @@ LMMS_EXPORT bool sandboxPaths(const QString& id, QJsonObject& args, QString* err
 LMMS_EXPORT bool isPathArgument(const QString& id, const QString& key);
 
 //! Q050-081: the table at @a index as a JSON object (the conversion zene.command uses for its
-//! arguments) into @a object; false (with @a error) when the table nests deeper than the limit,
-//! which is refused rather than truncated to JSON null.
+//! arguments) into @a object; false (with @a error, and @a object cleared) when the table nests
+//! deeper than the limit, mixes array entries with named entries or has holes in an array, is a
+//! Lua array rather than an object, or is not a table at all (absent/nil means no arguments).
+//! Refused rather than truncated to JSON null, discarded to {}, or run on defaults.
 LMMS_EXPORT bool tableToObject(lua_State* L, int index, QJsonObject& object, QString* error);
 //! Q050-081: push @a object as a Lua table (the conversion zene.command uses for its reply).
 LMMS_EXPORT void pushJsonObject(lua_State* L, const QJsonObject& object);
