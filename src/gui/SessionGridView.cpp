@@ -228,6 +228,7 @@ void SessionGridView::rebuild(int tracks, int scenes)
 	m_dropCell = -1;
 	m_selected.clear();  // a cell's index means another cell in a grid of another size
 	m_playingScene.assign(static_cast<std::size_t>(tracks), -1);  // every authored track, drawn or not (cluster 5360)
+	m_queuedScene.assign(static_cast<std::size_t>(tracks), -1);
 	m_playingName.assign(static_cast<std::size_t>(m_tracks), QString());
 	m_sceneHasClip.assign(static_cast<std::size_t>(m_scenes), false);
 	for (int track = 0; track < m_tracks; ++track)
@@ -340,6 +341,7 @@ void SessionGridView::report(const ControlResult& result)
 void SessionGridView::readColumns(const QJsonArray& columns)
 {
 	std::fill(m_playingScene.begin(), m_playingScene.end(), -1);
+	std::fill(m_queuedScene.begin(), m_queuedScene.end(), -1);
 	m_phases.assign(static_cast<std::size_t>(std::max(m_gridTracks, 0)), QString());
 	for (const QJsonValue& value : columns)
 	{
@@ -348,6 +350,7 @@ void SessionGridView::readColumns(const QJsonArray& columns)
 		if (track < 0 || track >= m_gridTracks) { continue; }
 		m_playingScene[static_cast<std::size_t>(track)] = column.value(QStringLiteral("scene")).toInt();
 		m_phases[static_cast<std::size_t>(track)] = column.value(QStringLiteral("phase")).toString();
+		m_queuedScene[static_cast<std::size_t>(track)] = column.value(QStringLiteral("queued_scene")).toInt(-1);
 	}
 }
 
@@ -425,13 +428,20 @@ void SessionGridView::paintHeaders()
 }
 
 
+QString SessionGridView::cellPhase(int track, int scene) const
+{
+	const auto column = static_cast<std::size_t>(track);
+	if (m_queuedScene[column] == scene) { return QStringLiteral("launching"); }
+	return m_playingScene[column] == scene ? m_phases[column] : QString();
+}
+
+
 void SessionGridView::paintCell(int track, int scene)
 {
 	QToolButton* cell = cellButton(track, scene);
 	const int index = track * m_scenes + scene;
 	const QString& name = m_names[static_cast<std::size_t>(index)];
-	const bool here = m_playingScene[static_cast<std::size_t>(track)] == scene;
-	const QString phase = here ? m_phases[static_cast<std::size_t>(track)] : QString();
+	const QString phase = cellPhase(track, scene);
 	const bool playing = phase == QLatin1String("playing");
 	// 0.5.0 theme 14: every filled cell carries its play mark - its launch affordance and, by shape, its state.
 	cell->setText(name.isEmpty() ? QString() : sessiongrid::cellMark(phase, true) + name);
@@ -492,6 +502,11 @@ void SessionGridView::paintScenes(const QJsonArray& sceneStates)
 		// The row's state is over every authored track: a clip on a track this view does not draw still fills it.
 		sessiongrid::SceneState state = sessiongrid::sceneState(scene, m_scenes, m_names, m_playingScene, m_phases);
 		if (state == sessiongrid::SceneState::Empty && sceneHoldsClip(scene)) { state = sessiongrid::SceneState::Stopped; }
+		// A launch queued behind a sounding clip keeps its row "queued" (new-p8-220).
+		if (std::find(m_queuedScene.begin(), m_queuedScene.end(), scene) != m_queuedScene.end())
+		{
+			state = sessiongrid::SceneState::Queued;
+		}
 		button->setText(sessiongrid::sceneMark(state) + label);
 		if (button->font().italic() != (state == sessiongrid::SceneState::Empty))
 		{
@@ -535,9 +550,21 @@ void SessionGridView::releaseCell(int track, int scene)
 
 void SessionGridView::stopColumn(int track)
 {
-	const int scene = track >= 0 && track < m_tracks ? m_playingScene[static_cast<std::size_t>(track)] : -1;
-	if (scene < 0) { return; }
-	report(run(QStringLiteral("session.stop_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}}));
+	if (track < 0 || track >= m_tracks) { return; }
+	// The column Stop silences the column: the clip sounding on it AND a launch queued behind it,
+	// which would otherwise start at its grid line once the sounding clip is stopped (new-p8-220).
+	const int sounding = m_playingScene[static_cast<std::size_t>(track)];
+	const int queued = m_queuedScene[static_cast<std::size_t>(track)];
+	ControlResult result;
+	bool sent = false;
+	for (const int scene : {sounding, queued == sounding ? -1 : queued})
+	{
+		if (scene < 0) { continue; }
+		result = run(QStringLiteral("session.stop_slot"), {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}});
+		sent = true;
+		if (!result.ok) { break; }  // report the refusal and stop
+	}
+	if (sent) { report(result); }
 }
 
 
