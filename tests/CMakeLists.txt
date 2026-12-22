@@ -2957,6 +2957,9 @@ list(APPEND LMMS_TESTS src/gui/NoteEditorShellClearCaptureTest.cpp)
 # above: the mechanical negative control (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and
 # only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/AudioFileProcessorViewTest.cpp)
+# cluster new-p15-250-port: the navigator strip's own timer with a song behind it and after Engine::destroy() has taken
+# the song away. A companion file beside ArrangerKeysNavigatorTest, which is at the file-length ratchet's limit.
+list(APPEND LMMS_TESTS src/gui/ArrangerNavigatorLifetimeTest.cpp)
 # cluster gui-1204-session-b-piano-roll-alt-arrow-navigatio-3121c182d6f2: accessible mode's 52 px note
 # rows against window.note_editor_set's own resultSchema - the Inspector's "Edit notes" is clicked in the
 # real interface started in accessible mode, the reply the click produces is held to the schema, and the

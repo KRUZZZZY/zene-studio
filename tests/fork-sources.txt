@@ -4918,3 +4918,8 @@ docs/qwen-fixes-2026-10/cluster-Q050-359-forward.md
 docs/050-features/Q050-359-forward.md
 # cluster new-p14-118-port (2026-12): an instrument parameter index keeps its model for its lifetime.
 docs/qwen-fixes-2026-10/cluster-new-p14-118-port.md
+
+# cluster new-p15-250-port (2026-12): the navigator strip's timer re-reads the song, and stops once Engine::destroy()
+# has taken it away - a companion test file beside ArrangerKeysNavigatorTest, which is at the file-length limit.
+tests/src/gui/ArrangerNavigatorLifetimeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p15-250-port.md

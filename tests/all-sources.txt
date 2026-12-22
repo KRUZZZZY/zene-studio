@@ -3645,6 +3645,7 @@ tests/src/gui/ArrangerFileDropTestParts1.h
 tests/src/gui/ArrangerKeysNavigatorTest.cpp
 tests/src/gui/ArrangerKeysNavigatorTestParts1.h
 tests/src/gui/ArrangerMixedSelectionMoveTest.cpp
+tests/src/gui/ArrangerNavigatorLifetimeTest.cpp
 tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
 tests/src/gui/ArrangerTakePunchTest.cpp
 tests/src/gui/ArrangerTimelineTest.cpp
