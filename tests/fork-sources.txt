@@ -815,6 +815,7 @@ src/core/ControlPipePath.cpp
 tests/qt5-signal-overload-check.py
 tests/qt5-signal-overload-arm-check.py
 tests/arranger-zoom-no-gestures-check.py
+tests/win-iocp-operation-type-check.py
 docs/qwen-fixes-2026-10/cluster-ci-632a20737fe640fa.md
 docs/qwen-fixes-2026-10/cluster-ci-c22070dd8cbbc7c0.md
 docs/qwen-fixes-2026-10/cluster-ci-017caf2edd434b66.md
