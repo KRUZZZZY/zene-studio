@@ -233,6 +233,7 @@ void FileBrowser::onSearch(const QString& filter)
 	if (filter.isEmpty())
 	{
 		m_searchJob.cancel();  // BUG new-p15-66: a cleared query must not keep scanning the filesystem
+		m_searchIndicator->setRange(0, 1);
 		m_searchTreeWidget->hide();
 		m_fileBrowserTreeWidget->show();
 		return;
@@ -248,6 +249,7 @@ void FileBrowser::onSearch(const QString& filter)
 		// query's results. Show the empty result list instead, and stop the scan this query
 		// abandons just as the cleared-query branch above does.
 		m_searchJob.cancel();
+		m_searchIndicator->setRange(0, 1);
 		m_searchTreeWidget->clear();
 		m_searchTreeWidget->show();
 		m_fileBrowserTreeWidget->hide();
@@ -280,13 +282,17 @@ void FileBrowser::onSearchMatch(quint64 generation, const QString& path)
 	m_searchTreeWidget->addTopLevelItem(item);
 }
 
-void FileBrowser::onSearchStarted()
+void FileBrowser::onSearchStarted(quint64 generation)
 {
+	if (generation != m_searchGeneration) { return; }
+
 	m_searchIndicator->setRange(0, 0);
 }
 
-void FileBrowser::onSearchFinished()
+void FileBrowser::onSearchFinished(quint64 generation)
 {
+	if (generation != m_searchGeneration) { return; }
+
 	m_searchIndicator->setRange(0, 1);
 }
 
