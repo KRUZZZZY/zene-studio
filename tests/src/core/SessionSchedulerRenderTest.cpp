@@ -155,6 +155,30 @@ QByteArray pcmData( const QByteArray& wav )
 	return wav.mid( at + 8, std::min( declared, available ) );
 }
 
+/*! True when the WAV holds no audio above zero.
+ *
+ *  Measured on the PAYLOAD, not the file: a silent render still carries a valid
+ *  RIFF header, so comparing the whole file against zero bytes reports silence
+ *  as sound. Same helper SessionPlaybackRenderTest and SessionTransitionsTest
+ *  carry; it reuses this file's pcmData(), which bounds the payload by the
+ *  data chunk's declared size. */
+bool isSilent( const QByteArray& wav )
+{
+	const QByteArray pcm = pcmData( wav );
+	if( pcm.isEmpty() )
+	{
+		return true;
+	}
+	for( const char byte : pcm )
+	{
+		if( byte != '\0' )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 //! The sign of every frame's LEFT channel of the fixture's 16-bit stereo WAV:
 //! +1, -1, or 0. The export is always Depth16Bit/Stereo (see render()). */
 std::vector<int> leftSigns( const QByteArray& wav )
@@ -243,11 +267,31 @@ private slots:
 		const QByteArray second = render();
 
 		QVERIFY2( !first.isEmpty(), "the export produced no file" );
-		QVERIFY2( first != QByteArray( first.size(), '\0' ), "the render is silent" );
+		QVERIFY2( !isSilent( first ), "the render is silent" );
 		QVERIFY2( first == second, "two renders of the same song differ" );
 
 		printEvidence( "no-launch-run1", first );
 		printEvidence( "no-launch-run2", second );
+	}
+
+	//! The control on the silence assertion above: an all-zero clip renders
+	//! silence that still carries a valid WAV header, and the check has to say
+	//! so. Comparing the whole file against zero bytes - what this file did
+	//! before - cannot: the RIFF header is never zero.
+	void silenceIsMeasuredOnTheAudioNotTheHeader()
+	{
+		buildFixture( false, /*silent=*/true ); // an all-zero clip: nothing sounds
+		const QByteArray silent = render();
+		const QByteArray pcm = pcmData( silent );
+
+		QVERIFY2( !silent.isEmpty(), "the export produced no file" );
+		QVERIFY2( !pcm.isEmpty(), "the export carries no data chunk" );
+		qInfo( "silent render bytes=%d pcm=%d", static_cast<int>( silent.size() ),
+			static_cast<int>( pcm.size() ) );
+		QVERIFY2( isSilent( silent ), "an all-zero clip was reported as audio above zero" );
+		QVERIFY2( silent != QByteArray( silent.size(), '\0' ),
+			"the header alone makes a silent render differ from zero bytes, so the "
+			"whole-file comparison this test replaced could never fail" );
 	}
 
 	//! The sensitivity control: launching a clip on the song's only track must
@@ -339,8 +383,9 @@ private:
 	 *  shape: patternId -1 WITH its clip) and the renderer such a column gets
 	 *  on a sample track (sessionaudio::prepare's ensureHandle,
 	 *  src/core/SessionAudioCells.cpp:241) - so a launch renders the clip
-	 *  instead of only silencing the track. */
-	void buildFixture( bool withSessionAudio = false )
+	 *  instead of only silencing the track. With @a silent the arrangement's
+	 *  same buffer is all zero: a render that must not contain any audio. */
+	void buildFixture( bool withSessionAudio = false, bool silent = false )
 	{
 		Song* song = Engine::getSong();
 		song->clearProject();
@@ -350,7 +395,8 @@ private:
 		for( std::size_t f = 0; f < frames; ++f )
 		{
 			// Integer-derived, so the bits are identical on every platform.
-			const float value = static_cast<float>( ( f * 7 ) % 101 - 50 ) / 128.0f;
+			const float value = silent ? 0.0f
+				: static_cast<float>( ( f * 7 ) % 101 - 50 ) / 128.0f;
 			data[f][0] = value;
 			data[f][1] = -value;
 		}
