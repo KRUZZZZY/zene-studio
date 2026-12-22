@@ -4877,3 +4877,5 @@ tests/src/gui/TaskIndicatorFocusCaptureTest.cpp
 # deletion must survive the flush as a fresh visible dialog.
 tests/src/gui/SettingsDialogReopenTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-79.md
+# cluster new-p14-194: the strip Color actions are one undo step each
+tests/src/gui/MixerChannelColorUndoTest.cpp
