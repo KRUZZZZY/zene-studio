@@ -34,6 +34,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QResizeEvent>
 #include <QStyle>
 #include <QStyleOptionComboBox>
 
@@ -49,6 +50,7 @@
 #include "ShellChrome.h"
 #include "ShellIcons.h"
 #include "ShellOverflow.h"
+#include "Track.h"
 
 namespace lmms::gui
 {
@@ -167,7 +169,63 @@ int laneChooserWidth(QComboBox* box, const QString& text)
 //! room widens it, so no name is cut.
 constexpr int kLaneBoxWidth = 84;
 
+//! The header's clip title (new-p17-116): the clip's whole name, elided in the middle to the width the
+//! toolbar actually gives this label - between its 120 px minimum and 240 px maximum - and re-elided on
+//! every resize, so a narrow editor shows an ellipsis instead of clipping the name with none. The size
+//! hint comes from the whole name (capped at the maximum), not from the elided text on display, so
+//! widening the editor can widen the label again instead of the elided text pinning it at its narrowest.
+class ClipTitleLabel : public QLabel
+{
+public:
+	explicit ClipTitleLabel(QWidget* parent = nullptr) : QLabel(parent) {}
+
+	void setFullTitle(const QString& title)
+	{
+		m_fullTitle = title;
+		updateGeometry();
+		elideToWidth();
+	}
+
+	QSize sizeHint() const override
+	{
+		if (m_fullTitle.isEmpty()) { return QLabel::sizeHint(); }
+		const int extra = std::max(0, width() - contentsRect().width());
+		const int wanted = std::min(fontMetrics().horizontalAdvance(m_fullTitle) + extra, maximumWidth());
+		return QSize(wanted, QLabel::sizeHint().height());
+	}
+
+protected:
+	void resizeEvent(QResizeEvent* event) override
+	{
+		QLabel::resizeEvent(event);
+		elideToWidth();
+	}
+
+private:
+	void elideToWidth()
+	{
+		const int room = contentsRect().width();
+		const int target = room > 0 ? room : maximumWidth();
+		const QString elided = fontMetrics().elidedText(m_fullTitle, Qt::ElideMiddle, target);
+		if (elided != text()) { setText(elided); }
+	}
+
+	QString m_fullTitle;
+};
+
 } // namespace
+
+void NoteEditor::showClipTitle()
+{
+	const MidiClip* clip = m_state.clip.data();
+	const QString name = clip == nullptr ? tr("No clip")
+		: clip->name().isEmpty() ? tr("Untitled clip") : clip->name();
+	const Track* track = clip != nullptr ? clip->getTrack() : nullptr;
+	m_clipLabel->setToolTip(track != nullptr ? tr("%1 (track %2)").arg(name, track->name()) : name);
+	// m_clipLabel is the ClipTitleLabel buildToolbar creates: it elides the whole name to its
+	// current width, and re-elides whenever the toolbar resizes it (new-p17-116).
+	static_cast<ClipTitleLabel*>(m_clipLabel)->setFullTitle(name);
+}
 
 QWidget* NoteEditor::buildToolbar()
 {
@@ -183,7 +241,7 @@ QWidget* NoteEditor::buildToolbar()
 	// 0.5.0 Q050-141: adjacent targets keep the touch minimum apart in accessible mode.
 	row->setSpacing(tokens::targetSpacing(tokens::space::xxs));
 
-	m_clipLabel = new QLabel(bar);
+	m_clipLabel = new ClipTitleLabel(bar);
 	m_clipLabel->setFont(tokens::font(tokens::TextRole::Title));
 	m_clipLabel->setMinimumWidth(120);
 	m_clipLabel->setMaximumWidth(240);  // a long name is elided (showClipTitle), not let push the tools off
