@@ -247,6 +247,35 @@ private slots:
 		QVERIFY(placeholder != nullptr && placeholder->isVisible());
 	}
 
+	//! new-p14-312: keyboard focus inside a detached panel updates the shell's focused panel exactly as
+	//! it does docked - content()'s ancestor chain still meets its ShellPanel before ShellFloatButton's
+	//! `stop`, so panelOf records it, state() reports it, and the frame shows the focused mark.
+	void focusInsideADetachedPanelBecomesTheShellsFocusedPanel()
+	{
+		World world;
+		QVERIFY2(world.focus(QStringLiteral("arranger")), "the Arranger did not take the keyboard focus");
+		QVERIFY(world.shell.detachPanel(QStringLiteral("inspector")));
+		QVERIFY(world.shell.isDetached(QStringLiteral("inspector")));
+		// Clicking into the floating window activates it, then its editor takes the keys: drive both
+		// (World::focus waits on the shell window, which is no longer the active one).
+		QWidget* own = world.shell.floatingWindow(QStringLiteral("inspector"));
+		QVERIFY(own != nullptr);
+		own->activateWindow();
+		QVERIFY2(QTest::qWaitForWindowActive(own), "the detached window did not become active");
+		QWidget* content = world.shell.panel(QStringLiteral("inspector"))->content();
+		QVERIFY2(content->window() == own, "the inspector content is not in its floating window");
+		// Activation alone may land focus on the window; a click into the editor puts it on the
+		// content, which is the `focusChanged` Shell::onFocusChanged records.
+		content->setFocus();
+		QVERIFY2(QTest::qWaitFor([content]() { return content->hasFocus(); }),
+			"the inspector content did not take keyboard focus");
+		QCOMPARE(world.shell.model().focused(), QStringLiteral("inspector"));
+		QCOMPARE(world.shell.state().value(QStringLiteral("focused")).toString(),
+			QStringLiteral("inspector"));
+		QVERIFY(world.shell.panel(QStringLiteral("inspector"))->isFocusedPanel());
+		QVERIFY(!world.shell.panel(QStringLiteral("arranger"))->isFocusedPanel());
+	}
+
 	//! A focus that went stale - its panel was replaced in the region and is off screen - is not a target:
 	//! the view's main panel floats.
 	void floatOrDockIgnoresAFocusedPanelThatIsOffScreen()
