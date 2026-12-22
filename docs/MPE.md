@@ -188,8 +188,31 @@ What #649 adds is the sender.
 - **`NotePlayHandle::sendMpeExpressionMidi()`** (`src/core/NotePlayHandle.cpp`, declared in
   `include/NotePlayHandle.h`) sends two events — `MidiChannelPressure` with `mpePressure()`, then
   `MidiControlChange` with `MpeTimbreController` (74) and `mpeTimbre()` — on `midiChannel()`. A
-  note whose `hasMpeExpression()` is false sends **nothing at all**, so a project that never
-  captured expression reaches the instrument exactly as it did before.
+  note whose `hasMpeExpression()` is false sends **nothing** after its note-on, so a project that
+  never captured expression reaches the instrument exactly as it did before — with one exception
+  (cluster 5200). Pressure and CC74 are *channel state*: a receiver keeps them until something
+  replaces them, so an expressionless note could inherit the previous note's expression.
+  The track therefore keeps, per receiver channel and per axis (pressure, CC74), an **owner**:
+  `Neutral`, `NoteExpression` (the engine's own per-note send, which goes through
+  `InstrumentTrack::processMpeExpressionOutEvent`) or `Other` (everything else that reaches the
+  instrument: an articulation CC, a MIDI CC model, automation, live input). The slots are relaxed
+  atomics, keyed by the channel the *instrument* actually got the event on — with MIDI parts a
+  channel event is broadcast to every part channel and note-ons go to the part's channel, so the
+  note's input channel is not the key — and a second table, keyed by the event channel, does the
+  same for the external MIDI port (which filters by channel but never remaps it).
+  The note-on of an expressionless note (`NotePlayHandle::play()` passes
+  `clearStaleExpression`) takes each axis back by a compare-and-swap `NoteExpression → Neutral`
+  and, only on a success, sends pressure 0 / CC74 0 (the values `MpeNoteExpression{}` holds) to that
+  one channel **before** the note-on, so a receiver that samples its channel state when a voice
+  starts starts neutral. An axis owned by `Other` is never overwritten: a live pressure written
+  after an expressive note, and a CC74 articulation (sent before its note-on, so already `Other`),
+  are kept. An expressive note's own sends keep their order (after its note-on). It is
+  deliberately **not** done at note-off, so a release tail keeps the expression it was played with.
+  Realtime: relaxed atomics only, plus at most two events per expressionless note-on that follows
+  an expressive one; no allocation, no lock, no logging. Race bound: the owner slots are written
+  from the audio thread and from the MIDI-input thread with no lock, so a live write racing the
+  compare-and-swap can reach the receiver in either order — the same as two unsynchronised writers
+  to one channel today.
 - **When it runs.** (a) From `NotePlayHandle::play()`, immediately after the note-on and with the
   note-on's own `TimePos`/offset, so a stored expression arrives with the note it belongs to and
   sample-aligned inside the block. (b) From
@@ -396,7 +419,9 @@ registered ctest with a purpose-built subject.
 - **The subject:** `tests/src/plugins/MpeTestConsumer.cpp` — a minimal MIT-licensed instrument
   built as a MODULE from `tests/CMakeLists.txt` (never from `plugins/`, never installed). It keeps
   the channel pressure and CC74 that reached it through `Instrument::handleMidiEvent`, per MIDI
-  channel, resetting both on a note-on, and renders a CONSTANT level for a note:
+  channel, resetting both on a note-on (unless loaded with `retainstate=1`, the receiver that keeps
+  channel state like a real MPE instrument, which the cluster-5200 test uses), and renders a
+  CONSTANT level for a note:
   `kBaseLevel * (1 + pressure/127) * (1 + timbre/127)` — +100% per fully pressed axis, exactly 1.0
   when no expression reached it. **The fixture is the vehicle, and the tree has no other one**: this
   is the same device `tests/data/vst3-test-instrument` is for the VST3 host and
