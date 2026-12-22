@@ -158,6 +158,59 @@ private slots:
 		QVERIFY(isUntouched(dst, 0));
 		QCOMPARE(ring.available(), std::size_t(1));
 	}
+
+	// Cluster 5310 (port): available() sampled the write position before the
+	// read position, so a producer+consumer step landing between the loads
+	// (replayed here by the availableObserving seam) made the unsigned
+	// subtraction wrap to a near-maximum count. After the step the ring is
+	// empty, so the observed count must be 0, never a huge wrapped value.
+	// Port adaptation: this branch's read() is capacity-aware
+	// (cluster new-p18-35), so the seam hook passes the destination size in
+	// floats instead of the old frames-only signature.
+	void availableDoesNotUnderflowBetweenItsLoads()
+	{
+		InputChannelRing ring{64, 2};
+		const std::vector<float> first(20, 0.5f);
+		const std::vector<float> more(20, 0.25f);
+		QCOMPARE(ring.writeBlock(first.data(), 2, 10), std::size_t{10});
+
+		std::vector<float> scratch(40, 0.f);
+		const auto observed = ring.availableObserving([&ring, &more, &scratch] {
+			ring.writeBlock(more.data(), 2, 10);
+			ring.read(scratch.data(), scratch.size(), scratch.size() / 2);
+		});
+		QCOMPARE(observed, std::size_t{0});
+		QCOMPARE(ring.available(), std::size_t{0});
+
+		// Quiescent counts stay exact.
+		QCOMPARE(ring.writeBlock(first.data(), 2, 7), std::size_t{7});
+		QCOMPARE(ring.available(), std::size_t{7});
+		QCOMPARE(ring.read(scratch.data(), scratch.size(), 7), std::size_t{7});
+		QCOMPARE(ring.available(), std::size_t{0});
+	}
+
+	// Cluster 5310 (port), several producer/consumer cycles between the loads:
+	// the observed count must stay within the ring's capacity (and here the
+	// hook leaves the ring drained, so it is exactly 0).
+	void availableStaysWithinCapacityBetweenItsLoads()
+	{
+		InputChannelRing ring{64, 2};
+		const std::vector<float> first(20, 0.5f);
+		const std::vector<float> more(16, 0.25f);
+		QCOMPARE(ring.writeBlock(first.data(), 2, 10), std::size_t{10});
+
+		std::vector<float> scratch(128, 0.f);
+		const auto observed = ring.availableObserving([&ring, &more, &scratch] {
+			for (int cycle = 0; cycle < 5; ++cycle)
+			{
+				ring.writeBlock(more.data(), 2, 8);
+				ring.read(scratch.data(), scratch.size(), scratch.size() / 2);
+			}
+		});
+		QVERIFY(observed <= ring.capacity());
+		QCOMPARE(observed, std::size_t{0});
+		QCOMPARE(ring.available(), std::size_t{0});
+	}
 };
 
 QTEST_GUILESS_MAIN(InputChannelRingTest)
