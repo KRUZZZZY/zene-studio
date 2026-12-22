@@ -98,6 +98,7 @@
 #include "ChannelLevelMeter.h"
 #include "CommandLists.h"
 #include "DeviceCardState.h"
+#include "ProjectJournal.h"
 #include "ShellCommandMenus.h"
 #include "ShellSelection.h"
 #include "TransportReadouts.h"
@@ -1756,9 +1757,57 @@ private slots:
 		QVERIFY(run(QStringLiteral("plugin.ab"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), first},
 			{QStringLiteral("action"), QStringLiteral("store")}, {QStringLiteral("slot"), QStringLiteral("b")}}).ok);
 		card->refreshActivity();
-		QVERIFY(ab->isVisibleTo(card));
+		QVERIFY2(!ab->isVisibleTo(card), "one slot stored: the compare button promised a comparison with missing A");
 		QCOMPARE(ab->text(), QStringLiteral("B"));  // the letter, not a colour
 		QVERIFY(state->text().contains(QStringLiteral("Hearing B")));
+		QVERIFY(run(QStringLiteral("plugin.ab"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), first},
+			{QStringLiteral("action"), QStringLiteral("store")}, {QStringLiteral("slot"), QStringLiteral("a")}}).ok);
+		card->refreshActivity();
+		QVERIFY2(ab->isVisibleTo(card), "both slots stored: the compare button must show");
+		QVERIFY(state->text().contains(QStringLiteral("Hearing A")));
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! new-p12-71: with only one A/B slot stored the compare button stays hidden even though toggle has defined
+	//! behaviour (it copies the current settings into the missing slot): its tooltip promises a comparison with
+	//! a slot that is not there. Both slots stored, it shows and a click toggles by one undo step.
+	void theCompareButtonNeedsBothSlots()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString channel = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		const QString first = loadAnEffect(channel);
+		QVERIFY2(!first.isEmpty(), "DevicePanelTest must load an effect module built for this test");
+		DevicePanel panel;
+		panel.resize(1200, 300);
+		panel.show();
+		ShellSelection::instance()->setChannel(channel);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		DeviceCard* card = shownChildren<DeviceCard>(&panel).first();
+		QVERIFY(card != nullptr);
+		auto* ab = card->findChild<QToolButton*>(QStringLiteral("deviceAb"));
+		auto* state = card->findChild<QLabel*>(QStringLiteral("deviceState"));
+		QVERIFY(ab != nullptr && state != nullptr);
+		const auto store = [channel, first](const QString& slot) {
+			return run(QStringLiteral("plugin.ab"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), first},
+				{QStringLiteral("action"), QStringLiteral("store")}, {QStringLiteral("slot"), slot}});
+		};
+		QVERIFY2(store(QStringLiteral("a")).ok, "storing A failed");
+		card->refreshActivity();
+		QVERIFY2(!ab->isVisibleTo(card), "only A stored: the compare button must stay hidden");
+		QVERIFY2(state->text().contains(QStringLiteral("(only A stored)")), qPrintable(state->text()));
+		QVERIFY2(store(QStringLiteral("b")).ok, "storing B failed");
+		card->refreshActivity();
+		QVERIFY2(ab->isVisibleTo(card), "both slots stored: the compare button must show");
+		QVERIFY2(state->text().contains(QStringLiteral("(A and B stored)")), qPrintable(state->text()));
+		const quint64 before = Engine::projectJournal()->topStepSerial();
+		ab->click();
+		const ControlResult got = run(QStringLiteral("plugin.ab"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), first},
+			{QStringLiteral("action"), QStringLiteral("get")}});
+		QVERIFY2(got.ok, qPrintable(got.errorMessage));
+		QCOMPARE(got.result.value(QStringLiteral("current")).toString(), QStringLiteral("a"));
+		QVERIFY2(Engine::projectJournal()->topStepSerial() == before + 1,
+			"one click on the compare button must be one undo step");
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
