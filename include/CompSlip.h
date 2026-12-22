@@ -91,21 +91,30 @@ private:
  *  One READER per distinct slip of the clip's lane (at most MaxReaders; a further slip plays unslipped), each a
  *  Sample::PlaybackState that starts the slip's frames after the handle's own and is played every period with the
  *  handle's own ratio - LOCKSTEP, so it stays exactly the slip ahead wherever the handle is. A read past the
- *  take's window is silence: the take does not reach there.
+ *  take's window is silence: the take does not reach there. Every slipped span of the clip's lane is kept: the
+ *  spans live in a FIXED window of at most MaxSpans spans, refilled from the composite as playback passes its
+ *  last span (the CompSpanWindow pattern above), so a lane with more slipped spans than the window - an
+ *  in-budget comp at the authoring limit, or a legacy loaded composite over it - still plays every span slipped.
  *
  *  Scope, stated: built only for a take that renders linearly at its own pitch (no warp markers, no source tempo,
  *  not through the pitch-keeping stretcher) - the lockstep needs one ratio for both reads, which a warp's
  *  position-dependent rate does not give. Such a take, and an auditioned lane, play unslipped. A slipped span
  *  sounds where the take's clip is on the timeline (its handle's lifetime); the slip chooses what it reads there.
  *
- *  Threading: create() runs where the handle is constructed (it allocates the readers, as the handle's own
- *  construction does); render() is the audio thread's and neither allocates nor locks.
+ *  Threading: create() runs where the handle is constructed, on the audio thread's scheduling path. It first
+ *  settles the composite without allocating: a composite with no qualifying slipped span returns nullptr having
+ *  allocated nothing, so scheduling such a clip stays allocation-free. Only a composite that does have slipped
+ *  spans allocates the readers object (as it always did). render() is the audio thread's and neither allocates
+ *  nor locks; its refill reads the composite the way the comp gate's refill does, under the engine change guard
+ *  every composite mutation takes, so the segment list never changes mid-period.
  */
 class LMMS_EXPORT CompSlipReaders
 {
 public:
 	static constexpr int MaxReaders = 4;
-	static constexpr int MaxSpans = 32;
+	//! The fixed span window's capacity: the authoring budget for spans of one lane (a loaded composite over
+	//! the budget refills the window and still plays every span).
+	static constexpr int MaxSpans = TakeLaneModel::MaxCompositeSpansPerLane;
 
 	/*! The readers for @a clip's slipped spans in @a comp, or nullptr when the clip has none (the handle then pays
 	 *  nothing). @a sourceIn is the source frame the handle starts on; @a outputFramesPerTick converts the spans
@@ -122,7 +131,8 @@ public:
 	void discardPreparedConverterMode() noexcept;
 
 	int readerCount() const { return m_readerCount; }
-	int spanCount() const { return m_spanCount; }
+	//! Every qualifying slipped span of the clip's lane, settled in create() - not only the window currently held.
+	int spanCount() const { return m_totalSpans; }
 
 private:
 	struct Span
@@ -134,9 +144,14 @@ private:
 
 	CompSlipReaders() = default;
 
-	//! The reader of @a slipTicks: the one already open for it, a new one, or -1 when all are taken.
-	int readerFor(int slipTicks);
-	void addSpan(int fromTick, int toTick, int slipTicks, double outputFramesPerTick);
+	//! The segment's frames from the clip's start; false when it is another lane's or outside the clip.
+	bool spanFrames(const TakeLaneSegment& segment, f_cnt_t& frameFrom, f_cnt_t& frameTo) const noexcept;
+	//! The settled reader of @a slipTicks, or -1 when that slip has none; lookup only, never creates a reader.
+	int readerOf(int slipTicks) const noexcept;
+	//! Refills the window with the qualifying spans that end after @a fromFrame, in order, at most MaxSpans.
+	void fill(f_cnt_t fromFrame) noexcept;
+	//! Refills the window when the chunk [@a at, @a at + @a frames) reaches past its last span and more remain.
+	void refillIfShort(f_cnt_t at, f_cnt_t frames) noexcept;
 	void openReaders(f_cnt_t sourceIn, float sourceFramesPerTick);
 	//! Copies the frames of reader @a reader's spans inside [@a at, @a at + @a frames) from @a src to @a dst.
 	void copySpans(int reader, const SampleFrame* src, SampleFrame* dst, f_cnt_t frames, f_cnt_t at) const;
@@ -144,8 +159,19 @@ private:
 	std::array<int, MaxReaders> m_slips{};
 	std::array<std::optional<Sample::PlaybackState>, MaxReaders> m_readers;
 	int m_readerCount = 0;
+	// The fixed window render() copies from; refilled in place, never reallocated.
 	std::array<Span, MaxSpans> m_spans{};
-	int m_spanCount = 0;
+	int m_windowCount = 0;
+	bool m_hasMore = false;
+	//! Settled in create(): every qualifying slipped span, whether or not the window currently holds it.
+	int m_totalSpans = 0;
+	//! Refill context, settled in create(): the composite (owned by the clip's track, as the gate's model is),
+	//! this clip's lane and tick range, and the frame scale its spans were converted with.
+	const TakeLaneModel* m_model = nullptr;
+	int m_lane = 0;
+	int m_startTick = 0;
+	int m_endTick = 0;
+	double m_framesPerTick = 0.0;
 };
 
 } // namespace lmms
