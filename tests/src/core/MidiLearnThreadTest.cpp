@@ -25,6 +25,9 @@
 
 #include <QtTest>
 
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 
 #include "AutomatableModel.h"
@@ -83,6 +86,151 @@ Delivery deliverFromMidiInputThread(const MidiEvent& event)
 	return delivery;
 }
 
+//! The GUI thread's disarm/re-arm sequence, as the menu and focus filter run
+//! it: disarm, throw away anything queued, clear the focus, arm again and
+//! focus @a next. Runs on whatever thread the interleaving puts it on - the
+//! GUI thread in every use below (the probe's re-entrant calls included).
+void clearLearnAndRefocus(AutomatableModel* next)
+{
+	auto* learn = MidiLearn::instance();
+	learn->setEnabled(false);
+	learn->cancelPendingBinding();
+	learn->setFocusTarget(nullptr);
+	learn->setEnabled(true);
+	learn->setFocusTarget(next);
+}
+
+//! Deterministic-interleaving probe state. Mode 1 blocks the MIDI input thread
+//! at the publish point until the test releases it; modes 2 and 3 run the
+//! disarm/re-arm/focus sequence re-entrantly on the GUI thread at the bind
+//! point. Every mode fires once (consumed), so a later fresh control-change
+//! in the same test is never intercepted. Synchronisation is the condition
+//! variable, never a sleep: the bounded wait in awaitProbeReached() is only
+//! a deadlock guard, and no assertion depends on how long it takes.
+struct ProbeState
+{
+	std::mutex mutex;
+	std::condition_variable condition;
+	int mode = 0;
+	bool consumed = false;
+	bool reached = false;
+	bool released = false;
+	AutomatableModel* refocusTarget = nullptr;
+};
+
+ProbeState& probeState()
+{
+	static ProbeState state;
+	return state;
+}
+
+void midiLearnProbe(MidiLearn::ProbeStage stage)
+{
+	ProbeState& state = probeState();
+	int mode = 0;
+	AutomatableModel* target = nullptr;
+	{
+		std::unique_lock<std::mutex> lock(state.mutex);
+		mode = state.mode;
+		target = state.refocusTarget;
+		if (state.consumed)
+		{
+			return;
+		}
+		const bool matches = (mode == 1 && stage == MidiLearn::ProbeStage::BeforeRequestPublish)
+			|| (mode == 2 && stage == MidiLearn::ProbeStage::BeforeImmediateBind)
+			|| (mode == 3 && stage == MidiLearn::ProbeStage::BeforeApplyBind);
+		if (!matches)
+		{
+			return;
+		}
+		state.consumed = true;
+		if (mode == 1)
+		{
+			state.reached = true;
+			state.condition.notify_all();
+			state.condition.wait(lock, [&state]() { return state.released; });
+			return;
+		}
+	}
+	clearLearnAndRefocus(target);
+}
+
+void installProbe(int mode, AutomatableModel* target)
+{
+	ProbeState& state = probeState();
+	{
+		std::lock_guard<std::mutex> lock(state.mutex);
+		state.mode = mode;
+		state.consumed = false;
+		state.reached = false;
+		state.released = false;
+		state.refocusTarget = target;
+	}
+	MidiLearn::instance()->setProbeForTesting(&midiLearnProbe);
+}
+
+void resetProbe()
+{
+	MidiLearn::instance()->setProbeForTesting(nullptr);
+	ProbeState& state = probeState();
+	{
+		std::lock_guard<std::mutex> lock(state.mutex);
+		state.mode = 0;
+		state.consumed = false;
+		state.reached = false;
+		state.released = false;
+		state.refocusTarget = nullptr;
+	}
+	state.condition.notify_all();
+}
+
+bool awaitProbeReached()
+{
+	ProbeState& state = probeState();
+	std::unique_lock<std::mutex> lock(state.mutex);
+	return state.condition.wait_for(lock, std::chrono::seconds(30),
+		[&state]() { return state.reached; });
+}
+
+void releaseProbe()
+{
+	ProbeState& state = probeState();
+	{
+		std::lock_guard<std::mutex> lock(state.mutex);
+		state.released = true;
+	}
+	state.condition.notify_all();
+}
+
+//! After a stale request has been dropped, a fresh control-change for the
+//! re-armed learn must still bind the new focus (the drop did not wedge the
+//! learn or spend the new focus).
+void verifyFreshOffThreadCcBinds(AutomatableModel* target, int channel, int controllerNumber)
+{
+	const unsigned int before = MidiLearn::instance()->bindingCount();
+	deliverFromMidiInputThread(makeCc(channel, controllerNumber, 64));
+	QVERIFY(MidiLearn::instance()->hasPendingBinding());
+	QVERIFY(MidiLearn::instance()->applyPendingBinding());
+	QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
+	auto* controller = boundMidiController(target);
+	QVERIFY(controller != nullptr);
+	QCOMPARE(controller->midiPort().inputChannel(), channel + 1);
+	QCOMPARE(controller->midiPort().inputController(), controllerNumber);
+}
+
+//! The immediate-path twin of verifyFreshOffThreadCcBinds().
+void verifyFreshImmediateCcBinds(AutomatableModel* target, int channel, int controllerNumber)
+{
+	const unsigned int before = MidiLearn::instance()->bindingCount();
+	QVERIFY(MidiLearn::instance()->handleMidiEvent(makeCc(channel, controllerNumber, 64)));
+	QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
+	auto* controller = boundMidiController(target);
+	QVERIFY(controller != nullptr);
+	QCOMPARE(controller->midiPort().inputChannel(), channel + 1);
+	QCOMPARE(controller->midiPort().inputController(), controllerNumber);
+}
+
 //! Thread id as an integer, for QCOMPARE diagnostics.
 quintptr threadIdOf(Qt::HANDLE handle)
 {
@@ -111,6 +259,7 @@ private slots:
 	{
 		// Never leak an armed learn, a pending request, a dangling action or a
 		// dangling focus target into the next test.
+		resetProbe();
 		MidiLearnGui::instance()->setArmed(false);
 		MidiLearnGui::instance()->setAction(nullptr);
 		MidiLearn::instance()->setFocusTarget(nullptr);
@@ -374,6 +523,97 @@ private slots:
 		QCOMPARE(controller->midiPort().inputChannel(), 16);
 		QCOMPARE(controller->midiPort().inputController(), 127);
 		QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
+	}
+
+	// The finding's interleaving, deterministically: the MIDI input thread has
+	// passed the armed/focus checks and is parked immediately before it
+	// publishes its request (the probe). The GUI thread disarms, cancels,
+	// re-arms and focuses another control while it is parked, then releases
+	// it. The stale request must not be published - the generation the thread
+	// checked no longer exists - so nothing is left waiting to bind to the
+	// new focus, and a fresh control-change afterwards still binds it.
+	void StaleCcIsNotPublishedAfterDisarmAndRearmInterleave()
+	{
+		FloatModel first(0.5f, 0.0f, 1.0f, 0.01f);
+		FloatModel second(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+
+		MidiLearn::instance()->setFocusTarget(&first);
+		MidiLearn::instance()->setEnabled(true);
+		installProbe(1, &second);
+
+		const MidiEvent staleCc = makeCc(2, 74, 127);
+		std::thread inputThread([&staleCc]() {
+			MidiLearn::instance()->handleMidiEvent(staleCc);
+		});
+		const bool reachedPublishPoint = awaitProbeReached();
+		clearLearnAndRefocus(&second);
+		releaseProbe();
+		inputThread.join();
+
+		QVERIFY(reachedPublishPoint);
+		QVERIFY(!MidiLearn::instance()->hasPendingBinding());
+		QVERIFY(!MidiLearn::instance()->applyPendingBinding());
+		QVERIFY(first.controllerConnection() == nullptr);
+		QVERIFY(second.controllerConnection() == nullptr);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+
+		resetProbe();
+		verifyFreshOffThreadCcBinds(&second, 3, 33);
+	}
+
+	// The immediate sibling: a control-change handled on the GUI thread has
+	// passed the armed/focus checks when the learn state changes underneath
+	// it (the probe runs the disarm/cancel/re-arm/focus sequence re-entrantly
+	// on this thread, the only way GUI-thread work can interleave here). The
+	// binding must be revalidated against the state that was checked, or the
+	// stale control-change binds the newly focused control.
+	void StaleCcIsNotBoundImmediatelyAfterRearmInterleaves()
+	{
+		FloatModel first(0.5f, 0.0f, 1.0f, 0.01f);
+		FloatModel second(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+
+		MidiLearn::instance()->setFocusTarget(&first);
+		MidiLearn::instance()->setEnabled(true);
+		installProbe(2, &second);
+
+		QVERIFY(!MidiLearn::instance()->handleMidiEvent(makeCc(2, 74, 127)));
+		QVERIFY(first.controllerConnection() == nullptr);
+		QVERIFY(second.controllerConnection() == nullptr);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+		QVERIFY(MidiLearn::instance()->isEnabled());
+		QCOMPARE(MidiLearn::instance()->focusTarget(), static_cast<AutomatableModel*>(&second));
+
+		resetProbe();
+		verifyFreshImmediateCcBinds(&second, 4, 44);
+	}
+
+	// The deferred sibling: a request claimed for one learn is being applied
+	// when the learn state changes underneath it (probe, re-entrant as
+	// above). Claiming the pending slot is not enough - the claimed
+	// generation must still be current when the binding is built, or the
+	// stale request binds the newly focused control.
+	void StaleClaimIsNotBoundAfterRearmInterleavesBeforeApply()
+	{
+		FloatModel first(0.5f, 0.0f, 1.0f, 0.01f);
+		FloatModel second(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+
+		MidiLearn::instance()->setFocusTarget(&first);
+		MidiLearn::instance()->setEnabled(true);
+		deliverFromMidiInputThread(makeCc(2, 74, 127));
+		QVERIFY(MidiLearn::instance()->hasPendingBinding());
+
+		installProbe(3, &second);
+		QVERIFY(!MidiLearn::instance()->applyPendingBinding());
+		QVERIFY(first.controllerConnection() == nullptr);
+		QVERIFY(second.controllerConnection() == nullptr);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+		QVERIFY(!MidiLearn::instance()->hasPendingBinding());
+
+		resetProbe();
+		verifyFreshOffThreadCcBinds(&second, 5, 55);
 	}
 };
 

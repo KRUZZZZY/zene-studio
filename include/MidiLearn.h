@@ -125,6 +125,26 @@ public:
 	//! until the first binding. (tests / diagnostics)
 	Qt::HANDLE lastBindingThreadId() const;
 
+	//! Stages a test probe can synchronise at, each one after the armed/focus
+	//! checks have passed and immediately before the state change they guard:
+	//! before the MIDI input thread publishes its request, before the GUI
+	//! thread builds a binding immediately, and before the GUI thread builds
+	//! the deferred binding it has just claimed. (tests only)
+	enum class ProbeStage
+	{
+		BeforeRequestPublish,
+		BeforeImmediateBind,
+		BeforeApplyBind
+	};
+
+	using ProbeFunction = void (*)(ProbeStage);
+
+	//! Install (or, with null, remove) the test probe. Null in production: the
+	//! probe pointer is checked with one atomic load on paths that only run
+	//! for an armed learn's control-change, so the disarmed input path and the
+	//! MIDI input thread gain no allocation, lock or wait. (tests only)
+	void setProbeForTesting(ProbeFunction probe);
+
 private:
 	MidiLearn() = default;
 
@@ -141,6 +161,9 @@ private:
 	//! True when the calling thread is the application (GUI) thread.
 	static bool onGuiThread();
 
+	//! Run the test probe for @a stage, if one is installed. (tests only)
+	void invokeProbe(ProbeStage stage) const;
+
 	//! Armed flag, the pending control-change (channel and controller number) and a generation,
 	//! packed into one lock-free word (layout in MidiLearn.cpp). The MIDI input thread claims the
 	//! pending slot with a single compare-and-swap against the state it checked, so there is one
@@ -155,6 +178,7 @@ private:
 
 	std::atomic<unsigned int> m_bindingCount{0};
 	std::atomic<Qt::HANDLE> m_lastBindingThreadId{nullptr};
+	std::atomic<ProbeFunction> m_probe{nullptr};
 };
 
 } // namespace lmms
