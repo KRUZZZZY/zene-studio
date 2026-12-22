@@ -275,6 +275,25 @@ private slots:
 		verifyBrowserAndProjectTools(window, desktop);
 	}
 
+	//! The launcher panel owns the grid: clipLauncher() allocates the SessionGridView
+	//! unparented, and finalize() immediately mounts it, so ShellPanel::setContent
+	//! reparents it into the shell-owned launcher panel - destroyed with the main
+	//! window, never leaked. This pins that ownership chain: if the mount (or the
+	//! reparenting in setContent) goes away, this fails instead of leaking.
+	void clipLauncherIsOwnedByTheLauncherPanel()
+	{
+		auto& window = *getGUI()->mainWindow();
+		SessionGridView* grid = window.clipLauncher();
+		QVERIFY(grid != nullptr);
+		const ShellPanel* launcher = window.shell()->panel(QStringLiteral("launcher"));
+		QVERIFY(launcher != nullptr);
+		QCOMPARE(grid->parentWidget(), static_cast<const QWidget*>(launcher));
+		QCOMPARE(launcher->content(), static_cast<QWidget*>(grid));
+		// The chain runs up to the window: window -> Shell (child, MainWindow.cpp) ->
+		// parking -> launcher panel -> grid, so deleting the window deletes the grid.
+		QVERIFY(window.isAncestorOf(grid));
+	}
+
 private:
 	QTemporaryDir m_dir;
 };
