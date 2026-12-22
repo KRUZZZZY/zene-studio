@@ -176,7 +176,7 @@ BoundControl findBoundControl(const QString& spec, ControlResult* error)
 //! that there is no second one of its name. Without 'track', the one 'control' names (findBoundControl).
 BoundControl boundControlOf(const QJsonObject& args, ControlResult* error)
 {
-	if (!args.contains(QStringLiteral("track"))) { return findBoundControl(args.value(QStringLiteral("control")).toString(), error); }
+	if (!args.contains(QStringLiteral("track")) && !args.contains(QStringLiteral("index"))) { return findBoundControl(args.value(QStringLiteral("control")).toString(), error); }
 	const AutomatableModel* model = controllerMapParameter(args, error);
 	if (model == nullptr) { return {}; }
 	for (const BoundControl& bound : boundControls())
@@ -196,7 +196,7 @@ QJsonObject sameControl(const QJsonObject& args, const BoundControl& bound, QJso
 	{
 		if (it.key() != QLatin1String("target")) { values.insert(it.key(), it.value()); }
 	}
-	if (!address.contains(QStringLiteral("track"))) { values.insert(QStringLiteral("control"), bound.name); }
+	if (!address.contains(QStringLiteral("param")) && !address.contains(QStringLiteral("track"))) { values.insert(QStringLiteral("control"), bound.name); }
 	return values;
 }
 
@@ -251,6 +251,7 @@ QJsonObject controlStateSchema(std::initializer_list<std::pair<QString, QJsonObj
 		{QStringLiteral("track"), stringProperty()},
 		{QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("param"), stringProperty()},
+		{QStringLiteral("index"), integerProperty()},
 		{QStringLiteral("channel"), integerProperty(0, 16)},
 		{QStringLiteral("controller"), integerProperty(-1, 127)},
 		{QStringLiteral("soft_takeover"), booleanProperty()},
@@ -284,8 +285,8 @@ void registerControllerSurfaceState(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("surface_state");
 	cmd.description = QStringLiteral("Read-only: every control in this project that a MIDI "
 		"controller drives, addressed by the model's fullDisplayName(), and by 'track' with 'parameter' (a "
-		"device's) or 'param' (a track's own knob, a mixer channel's volume or pan), which tell two of one "
-		"name apart. Each entry carries the "
+		"device's) or 'param' (a track's own knob, a mixer channel's volume or pan), or by 'index' and 'param' (an LFO "
+		"controller's knob), which tell two of one name apart. Each entry carries the "
 		"MIDI channel and controller number, the soft-takeover flag and whether the hardware "
 		"has already taken the control over ('captured'), the value the takeover waits for "
 		"('takeover_target'), the LED/feedback flag and the port's two output counters. "
@@ -402,7 +403,7 @@ void registerControllerSoftTakeover(ControlRegistry& registry)
 		"movement after enabling, which is what makes a fresh binding wait for the knob.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("control"), stringProperty()}, {QStringLiteral("track"), stringProperty()},
-		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
+		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("index"), integerProperty()}, {QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("enabled"), booleanProperty()},
 		{QStringLiteral("target"), numberProperty()},
 	});
@@ -492,7 +493,7 @@ void registerControllerFeedback(ControlRegistry& registry)
 		"not a proof that a lamp lit.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("control"), stringProperty()}, {QStringLiteral("track"), stringProperty()},
-		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
+		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("index"), integerProperty()}, {QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("enabled"), booleanProperty()},
 	});
 	cmd.resultSchema = feedbackSchema();

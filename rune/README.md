@@ -2501,7 +2501,10 @@ Measured on `build/zene-w8` (984 commands) and copied by the fake.
   Learn (`midi.learn_start`: the next controller moved is mapped, one undo step of the engine's), says its controller once
   it has one, and has Unmap. Devices > Control lists the song's mappings with soft takeover, LED feedback and Unmap. A
   parameter is named by its owner's id and its own, so two tracks may share a name. A controller's move is no project
-  change: the engine says it with `parameter_moved`, and the strip or the knobs shown follow.
+  change: the engine says it with `parameter_moved`, and the strip or the knobs shown follow. In Devices > Control the
+  knobs of the song's own controllers have Learn too (`index` + `param`), and so have the song's tempo, pitch and volume,
+  which have no owner and go by name (`target`). The engine's name for such a knob is the controller's kind ("LFO
+  Controller>Oscillator speed"), so the list shows the controller's own name instead.
 - **A MIDI keyboard** (`instrument_ui.rs`, `step_input.rs`): the Instrument view has the inputs the track hears
   (`midi.reconnect_set`), and Step Input in the piano roll takes their keys too (`note.step_input_set`). There is one
   cursor, the engine's: Rune sends its own moves, the grid and the note length, and follows the cursor a key moved.
@@ -2514,11 +2517,10 @@ Measured on `build/zene-w8` (984 commands) and copied by the fake.
 - **A chain preset's name** (`devices_ui.rs`): typed in its row (`chain.rename`, one undo step); a name taken is refused
   in the engine's words.
 
-Tests: `w19_tests.rs` (fake engine), `real_w19_tests.rs` (six on the real engine; MIDI from its own in-process test
+Tests: `w19_tests.rs` (fake engine), `real_w19_tests.rs` (seven on the real engine; MIDI from its own in-process test
 client), and pure ones in `learn.rs` and `export_more.rs`.
 
-Not built: Learn buttons for the tempo, the song's pitch and a song controller's own knobs, an encoder setting for the
-sections, an LFO's user wave file.
+Not built: Learn buttons for mute and solo, the sends and the time signature; an encoder setting for the sections.
 
 ## The front end's side: interface commands, shortcuts, layouts, previews (wave 5, W20)
 
@@ -2581,6 +2583,14 @@ The engine line and this front end stand on the product line `050/m0-train-89` (
 - **The manual** has 11 guides, and the feedback form is one of its pages.
 - `export.stage_src_quality` is not used: no render command takes the staged choice, so the export page keeps
   `export.set_src_quality`.
+
+Then, on 989 commands:
+
+- **An LFO's own wave.** With "User wave" as the shape, a song controller and each envelope of a track's window show
+  the wave's file: choose an audio file, "Load the chosen file", or "Remove wave". File and shape are one undo step
+  (`songcontroller.wave_set`, `track.lfo_wave_set`).
+- **Chords in step input.** Keys held together on the MIDI keyboard are one step and one undo, each with its own
+  velocity. The step goes in when the first of them is let go.
 
 ## Hosted CI
 

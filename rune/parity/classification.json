@@ -1843,6 +1843,22 @@
    "status": "deferred",
    "owner_accepted": false,
    "note": "W20: the engine would hand it to an attached front end (interface.get_state `delegable`); Rune does not claim it, so the engine answers `requires`. Shortfall: not answered by Rune yet"
+  },
+  "songcontroller.wave_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_an_lfos_user_wave_is_a_file",
+    "test:an_lfos_user_wave_is_a_file_chosen_beside_its_shape",
+    "rune/app/src/knobs.rs:1"
+   ]
+  },
+  "track.lfo_wave_set": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_an_lfos_user_wave_is_a_file",
+    "test:an_lfos_user_wave_is_a_file_chosen_beside_its_shape",
+    "rune/app/src/knobs.rs:1"
+   ]
   }
  },
  "rows": [
@@ -2338,7 +2354,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "Measured in W19 and after it (wave 5) on build/zene-w17 (985 commands). Built: MIDI learn as a mode of the track's window, the inspector, the cards' parameters, the mixer and Devices > Control: each knob, switch and selector on every page and on parallel chains, and each strip's fader and pan, has Learn, says its controller and has Unmap; the song's mappings are listed with soft takeover, LED feedback and Unmap (test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped, test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap, test:a_mixer_strips_fader_and_pan_learn_a_controller_and_follow_it). Deferred, not equivalent: Qt's mode takes any control, and here the tempo, the song's pitch and a song controller's own knobs have no Learn button"
+   "note": "Measured in W19 and after it (wave 5) on build/zene-w17 (985 commands). Built: MIDI learn as a mode of the track's window, the inspector, the cards' parameters, the mixer and Devices > Control: each knob, switch and selector on every page and on parallel chains, and each strip's fader and pan, has Learn, says its controller and has Unmap; the song's mappings are listed with soft takeover, LED feedback and Unmap (test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped, test:a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unmap, test:a_mixer_strips_fader_and_pan_learn_a_controller_and_follow_it). Since 2026-12-22 also the song's tempo, pitch and volume and the song controllers' own knobs (test:real_engine_a_song_controllers_knob_and_the_songs_own_learn_a_controller, test:a_song_controllers_knob_and_the_songs_tempo_learn_a_controller_and_follow_it). Deferred, not equivalent: Qt's mode takes any control, and here mute and solo, the sends and the time signature have no Learn button"
   },
   {
    "kind": "qt_workflow",
@@ -3428,9 +3444,13 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Measured in W19 (wave 5) on build/zene-w8 (984 commands). Built: Step Input from a MIDI keyboard on the open clip (note.step_input_set, the track's input chosen with midi.reconnect_set): a key a step, rests, one cursor with the computer's keys (test:real_engine_a_midi_keyboard_enters_notes_step_by_step, test:step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor). Deferred, not equivalent: the classic step recorder takes keys held together as one step, a chord (StepRecorder.cpp, allCurStepNotesReleased); the engine enters every MIDI key at a step of its own: keys 60 and 64 held together land at ticks 0 and 24 with a step of 24"
+   "status": "equivalent",
+   "note": "Built: Step Input from a MIDI keyboard on the open clip (note.step_input_set, the track's input chosen with midi.reconnect_set): a key a step, keys held together one step (a chord, each key with its own velocity), rests, one cursor with the computer's keys; one undo step each. The step goes in when the first of its keys is let go, where Qt waits for the last. Measured on build/zene-wave (989 commands)",
+   "evidence": [
+    "test:real_engine_a_midi_keyboard_enters_notes_step_by_step",
+    "test:step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor",
+    "rune/app/src/step_input.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -3798,7 +3818,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Track: every knob track.param_list publishes of an instrument track (83: volume, panning, pitch, pitch range, base / first / last note, master pitch; the three envelopes with their LFOs; filter; chord stacking; arpeggio; MIDI input and output; tuning), a page per dotted prefix, with typed values, key steps, a reset to the engine's default, named selectors, one undo step per edit, and a test keyboard (test:real_engine_a_tracks_window_sets_its_own_knobs, test:the_track_window_sets_every_knob_as_one_step_and_follows_undo_and_other_clients, test:the_other_pages_have_their_knobs_switches_and_selectors); beside it the track's name, mute, solo, channel, note delay, files and presets (test:real_engine_card_more_and_the_track_column), the Plugin page (Synth view) and the Effects page (Chain view). W19 (build/zene-w8, 984 commands): a knob is heard while it turns, one undo step a turn; its own knobs are connected to a song controller (Controllers...) and, on the first page, learned from a MIDI controller; the Instrument view has the MIDI inputs the track hears (test:real_engine_knobs_are_heard_while_they_turn_and_controllers_take_a_tracks_own, test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped, test:real_engine_a_midi_keyboard_enters_notes_step_by_step). Deferred, not equivalent: an LFO's user wave file cannot be chosen (no command names it); a track's own knobs cannot be automated from the window (automation takes <plugin>/<index> ids, and they have none); the envelope and LFO are knobs, not the Qt page's drawn graph; no arrows to the previous and next instrument"
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Track: every knob track.param_list publishes of an instrument track (83: volume, panning, pitch, pitch range, base / first / last note, master pitch; the three envelopes with their LFOs; filter; chord stacking; arpeggio; MIDI input and output; tuning), a page per dotted prefix, with typed values, key steps, a reset to the engine's default, named selectors, one undo step per edit, and a test keyboard (test:real_engine_a_tracks_window_sets_its_own_knobs, test:the_track_window_sets_every_knob_as_one_step_and_follows_undo_and_other_clients, test:the_other_pages_have_their_knobs_switches_and_selectors); beside it the track's name, mute, solo, channel, note delay, files and presets (test:real_engine_card_more_and_the_track_column), the Plugin page (Synth view) and the Effects page (Chain view). W19 (build/zene-w8, 984 commands): a knob is heard while it turns, one undo step a turn; its own knobs are connected to a song controller (Controllers...) and, on the first page, learned from a MIDI controller; the Instrument view has the MIDI inputs the track hears (test:real_engine_knobs_are_heard_while_they_turn_and_controllers_take_a_tracks_own, test:real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped, test:real_engine_a_midi_keyboard_enters_notes_step_by_step). An envelope LFO's user wave is an audio file chosen beside its shape (track.lfo_wave_set; test:real_engine_an_lfos_user_wave_is_a_file). Deferred, not equivalent: a track's own knobs cannot be automated from the window (automation takes <plugin>/<index> ids, and they have none); the envelope and LFO are knobs, not the Qt page's drawn graph; no arrows to the previous and next instrument"
   },
   {
    "kind": "qt_workflow",
@@ -4352,9 +4372,16 @@
     "controller",
     "songcontroller"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Control: the song's controllers in order, Add LFO, an LFO's six knobs with its wave shapes and multipliers by name, rename, move up and down, remove (the engine's refusal of a connected or a peak controller is shown), and connecting or disconnecting any parameter of the devices of the selected track or its channel (test:real_engine_the_controller_rack, test:the_controller_rack_adds_sets_connects_moves_renames_and_removes); beside it MIDI controller maps and modulators (test:real_engine_console_and_instrument_views). W19 (build/zene-w8, 984 commands): each controller lists what it drives by full name, with Disconnect; a track's own knobs are connected too; an LFO's knobs are heard while they turn (test:real_engine_knobs_are_heard_while_they_turn_and_controllers_take_a_tracks_own, test:a_controller_lists_what_it_drives_and_takes_a_tracks_own_knob). Deferred, not equivalent: an LFO's user-defined wave file cannot be chosen (no command names it)"
+   "status": "equivalent",
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Control: the song's controllers in order, Add LFO, an LFO's six knobs with its wave shapes and multipliers by name, rename, move up and down, remove (the engine's refusal of a connected or a peak controller is shown), and connecting or disconnecting any parameter of the devices of the selected track or its channel (test:real_engine_the_controller_rack, test:the_controller_rack_adds_sets_connects_moves_renames_and_removes); beside it MIDI controller maps and modulators (test:real_engine_console_and_instrument_views). W19 (build/zene-w8, 984 commands): each controller lists what it drives by full name, with Disconnect; a track's own knobs are connected too; an LFO's knobs are heard while they turn (test:real_engine_knobs_are_heard_while_they_turn_and_controllers_take_a_tracks_own, test:a_controller_lists_what_it_drives_and_takes_a_tracks_own_knob). An LFO's user wave is an audio file chosen beside its shape (songcontroller.wave_set, build/zene-wave, 989 commands), file and shape one undo step",
+   "evidence": [
+    "test:real_engine_the_controller_rack",
+    "test:the_controller_rack_adds_sets_connects_moves_renames_and_removes",
+    "test:a_controller_lists_what_it_drives_and_takes_a_tracks_own_knob",
+    "test:real_engine_an_lfos_user_wave_is_a_file",
+    "test:an_lfos_user_wave_is_a_file_chosen_beside_its_shape",
+    "rune/app/src/knobs.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",

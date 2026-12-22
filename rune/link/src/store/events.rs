@@ -124,8 +124,12 @@ const FULL_COMMANDS: &[&str] = &[
 /// Clip commands that change geometry, gain or mute but never the notes inside.
 const CLIP_GEOMETRY: &[&str] = &["clip.move", "clip.resize", "clip.trim", "clip.slip", "clip.set_mute", "clip.set_gain", "clip.set_fade", "clip.fade_curve", "clip.set_locked"];
 
-/// What a `parameter_moved` event (a MIDI controller moved a parameter) sets in the store: a channel's volume or pan.
+/// What a `parameter_moved` event (a MIDI controller moved a parameter) sets in the store: a channel's volume or pan, or the
+/// tempo, which has no place in the event but its name (a track's or a device's own has one).
 pub fn moved(ev: &Value) -> Option<SetField> {
+    if ev["control"] == "Tempo" && ["track", "index"].iter().all(|k| ev[*k].is_null()) {
+        return ev["value"].as_f64().map(SetField::Tempo);
+    }
     let (c, v) = (ev["track"].as_str().filter(|t| t.starts_with("ch-"))?, ev["value"].as_f64()?);
     match ev["param"].as_str()? {
         "volume" => Some(SetField::ChannelVolume(c.into(), v)),

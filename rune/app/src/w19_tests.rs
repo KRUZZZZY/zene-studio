@@ -328,6 +328,45 @@ fn a_knob_learns_the_next_controller_moved_and_the_mappings_are_listed_with_unma
 }
 
 #[test]
+fn a_song_controllers_knob_and_the_songs_tempo_learn_a_controller_and_follow_it() {
+    let mut r = rig(song(&["Bass"]), "Bass", "control");
+    // The engine calls the knobs of both controllers the same: it is told which by its place.
+    for (i, n) in ["Slow", "Wobble"].into_iter().enumerate() {
+        press(&mut r, "ctl-add");
+        r.fe.apply("songcontroller.rename", json!({"index": i, "name": n})).unwrap();
+    }
+    r.settle();
+    let speed = "knob:ctl-1:speed";
+    assert!(!has(&r, &format!("learn-{speed}")) && !has(&r, "learn-song-tempo"), "no Learn button until the mode is on");
+    press(&mut r, "midi-learn");
+    steps(&mut r, 0, "a learn started", |r| press(r, &format!("learn-{speed}")));
+    assert_eq!(r.fe.requests().into_iter().rfind(|q| q["cmd"] == "midi.learn_start").unwrap()["args"], json!({"index": 1, "param": "speed"}));
+    wait(&mut r, "what it waits for", |r| has(r, "learn-cancel"));
+    steps(&mut r, 1, "the controller moved", |r| cc(r, 30, 1));
+    wait(&mut r, "the mapping at the knob", |r| has(r, &format!("unlearn-{speed}")));
+    assert!(!has(&r, "unlearn-knob:ctl-0:speed"), "the other LFO's knob is not mapped");
+    steps(&mut r, 0, "the controller's move", |r| cc(r, 30, 127));
+    wait(&mut r, "the knob at its top", |r| said(r, speed).starts_with("20"));
+    // The tempo: named, and the transport follows it.
+    press(&mut r, "learn-song-tempo");
+    wait(&mut r, "the tempo's wait", |r| has(r, "learn-cancel"));
+    steps(&mut r, 1, "the tempo's controller", |r| cc(r, 31, 1));
+    wait(&mut r, "the tempo's mapping", |r| has(r, "unlearn-song-tempo"));
+    assert!(!has(&r, "unlearn-song-pitch") && !has(&r, "unlearn-song-volume"));
+    steps(&mut r, 0, "the tempo moved", |r| cc(r, 31, 0));
+    wait(&mut r, "the tempo at its least", |r| r.rt.state.project.tempo as i64 == 10);
+    assert_eq!(mapped(&r).as_array().unwrap().iter().map(|m| json!([m["index"], m["param"], m["track"], m["control"]])).collect::<Vec<_>>(),
+        [json!([1, "speed", null, "LFO Controller>Oscillator speed"]), json!([null, null, null, "Tempo"])]);
+    let named = |r: &Rig, n: &str| crate::a11y_tests::tree_nodes(&r.rt).iter().any(|x| x["name"].as_str().is_some_and(|x| x.starts_with(&format!("Mapped: {n} (CC "))));
+    wait(&mut r, "the list to name the controller", |r| named(r, "Wobble>Oscillator speed") && named(r, "Tempo"));
+    let v = crate::a11y_tests::violations(&r.rt, "Devices > Control in MIDI learn");
+    assert!(v.is_empty(), "{v:#?}");
+    steps(&mut r, 1, "the knob off its controller", |r| press(r, &format!("unlearn-{speed}")));
+    steps(&mut r, 1, "the tempo off its controller", |r| press(r, "unlearn-song-tempo"));
+    assert_eq!(mapped(&r), json!([]));
+}
+
+#[test]
 fn a_mixer_strips_fader_and_pan_learn_a_controller_and_follow_it() {
     let p = song(&["Keys"]);
     let ch = p.tracks[0].channel.clone().unwrap();
@@ -378,7 +417,8 @@ fn step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor() {
     r.run(Command::Seek(0));
     r.settle();
     let engine = |r: &Rig| r.fe.apply("note.step_input_get", json!({"clip": clip})).unwrap();
-    let play = |r: &mut Rig, k: i64| r.fe.apply("midi.test_inject", json!({"bytes": [0x90, k, 100]})).unwrap();
+    let send = |r: &mut Rig, bytes: [i64; 3]| { r.fe.apply("midi.test_inject", json!({"bytes": bytes})).unwrap(); };
+    let play = |r: &mut Rig, k: i64| { send(r, [0x90, k, 100]); send(r, [0x80, k, 0]); };
     let notes = |r: &Rig| r.fe.project().notes.iter().filter(|n| n.clip == clip).map(|n| (n.position, n.key)).collect::<Vec<_>>();
     play(&mut r, 50);
     assert!(notes(&r).is_empty(), "no step input, no notes");
@@ -403,11 +443,22 @@ fn step_input_takes_the_notes_of_a_midi_keyboard_at_the_same_cursor() {
     wait(&mut r, "the last key", |r| at(r) == 5 * g);
     assert_eq!(notes(&r), [(0, 60), (g, 64), (3 * g, 60), (4 * g, 67)]);
     assert_eq!(r.fe.undo_depth() - d, 4, "a step a key");
+    // Two keys held together: one step, one undo, at one place.
+    send(&mut r, [0x90, 72, 100]);
+    send(&mut r, [0x90, 76, 60]);
+    r.settle();
+    assert_eq!(notes(&r).len(), 4, "still held");
+    send(&mut r, [0x80, 72, 0]);
+    send(&mut r, [0x80, 76, 0]);
+    wait(&mut r, "the chord", |r| at(r) == 6 * g);
+    r.settle();
+    assert_eq!(notes(&r)[4..], [(5 * g, 72), (5 * g, 76)]);
+    assert_eq!(r.fe.undo_depth() - d, 5, "a chord is one step");
     // Leaving the mode ends it there too.
     r.key(Key::Escape, Mods::default());
     wait(&mut r, "the engine's step input off", |r| engine(r)["enabled"] == false);
     play(&mut r, 70);
-    assert_eq!(notes(&r).len(), 4);
+    assert_eq!(notes(&r).len(), 6);
     assert!(r.reconcile().is_empty());
 }
 

@@ -79,6 +79,10 @@ impl ProjLink {
         if matches!(ev["event"].as_str(), Some("project_changed" | "project_replaced")) {
             self.invalidate();
         }
+        // A MIDI controller on the song's tempo, pitch or volume, which the settings show.
+        if ev["event"] == "parameter_moved" && ["track", "index"].iter().all(|k| ev[*k].is_null()) {
+            self.invalidate();
+        }
     }
 
     fn due(&self, key: &str, cmd: &str) -> bool {

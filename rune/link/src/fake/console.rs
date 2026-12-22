@@ -100,14 +100,16 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 }
 
 /// One row of `controller.surface_state` (measured): `track` with a device's `parameter`, or with the `param` of a track's own
-/// knob or a mixer channel's volume or pan.
+/// knob or a mixer channel's volume or pan, or `index` and `param` of a song controller's own; the song's tempo, pitch and
+/// volume have no place, only their name.
 fn mapping(p: &FProject, (t, par, cc, ch): &(String, String, i64, i64)) -> Value {
     let x = &p.arr.console;
     let (name, me) = (super::w17::full_name(p, t, par), (t.clone(), par.clone()));
     let mut v = json!({"captured": false, "channel": ch, "control": name, "controller": cc, "display_name": name.rsplit('>').next().unwrap_or(""), "feedback": x.feedback.contains(&me),
         "output_events_offered": 0, "output_events_written": 0, "soft_takeover": x.soft.contains(&me), "takeover_target": 0, "value": super::w17::value_of(p, t, par)});
-    v["track"] = json!(t);
-    v[if par.contains('/') { "parameter" } else { "param" }] = json!(par);
+    if let (Some(v), Value::Object(at)) = (v.as_object_mut(), super::w17::place(p, t, par)) {
+        v.extend(at);
+    }
     v
 }
 
@@ -231,7 +233,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             // By its place, or by its name when only one has it.
             let c = a["control"].as_str().unwrap_or("").to_string();
             let maps: Vec<_> = p.arr.console.maps.iter().map(|m| (m.0.clone(), m.1.clone())).collect();
-            let me = if a.get("track").is_some() {
+            let me = if a.get("track").is_some() || a.get("index").is_some() {
                 match super::w17::parameter(p, a) {
                     Err(e) => return Some(Err(e)),
                     Ok((me, _)) if maps.contains(&me) => me,

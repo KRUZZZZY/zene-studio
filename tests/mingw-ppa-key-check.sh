@@ -204,7 +204,8 @@ else
 		fi
 	done
 	if [[ $HAVE_GPG -eq 1 ]]; then
-		if gpg --batch --no-default-keyring --keyring "$KEYRING" --list-packets 2>/dev/null \
+		# The file itself: without one --list-packets reads stdin, finds nothing there, and never ends on an open socket.
+		if gpg --batch --list-packets "$KEYRING" 2>/dev/null </dev/null \
 			| grep -qE '^:(secret key|secret sub key) packet:'; then
 			bad "the committed keyring contains secret key material"
 		else

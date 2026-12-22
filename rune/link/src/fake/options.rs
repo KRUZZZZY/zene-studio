@@ -106,7 +106,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
     })
 }
 
-fn file_ok(path: &str) -> bool {
+pub fn file_ok(path: &str) -> bool {
     super::net::absolute(path) && !path.starts_with("/nope")
 }
 

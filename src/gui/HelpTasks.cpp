@@ -215,11 +215,7 @@ bool referenceMatches(const ControlCommand& command, const QString& needle, cons
 		topicWords(topic)}.join(QLatin1Char(' '));
 	if (words.contains(needle, Qt::CaseInsensitive)) { return true; }
 	// Q050-323: a task phrase ("launch cells") finds its area when every word is among them.
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 	const QStringList parts = needle.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-#else
-	const QStringList parts = needle.split(QLatin1Char(' '), QString::SkipEmptyParts);
-#endif
 	return parts.size() > 1 && std::all_of(parts.begin(), parts.end(),
 		[&words](const QString& part) { return words.contains(part, Qt::CaseInsensitive); });
 }

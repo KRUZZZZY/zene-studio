@@ -30,10 +30,10 @@
 //! refuses one. Measured 2026-12-22 against this tree's release configuration
 //! (telemetry ON, stem separation ON, no WASM sandbox) with
 //!   QT_QPA_PLATFORM=offscreen python3 tests/control-commands-snapshot.py build/zene
-//! which reported `live ids 987 command(s)` and agreed id for id with the
+//! which reported `live ids 989 command(s)` and agreed id for id with the
 //! committed snapshot; minus the two ids only a telemetry build registers
 //! (`registerTelemetryCommands`, src/core/ControlCommandsTelemetry.cpp:269) that
-//! is 985.
+//! is 987.
 //!
 //! cluster 4999: the assertion in ControlRegistryTest carried 863, a Q050-317.1
 //! measurement that the 0.5.0 command groups had outgrown. It stayed invisible
@@ -43,7 +43,7 @@
 //!
 //! A mismatch at the tip is a finding: re-measure with the command above and
 //! update the numbers here, not the assertions.
-constexpr int kTelemetryOffCommandCount = 985;
+constexpr int kTelemetryOffCommandCount = 987;
 
 //! telemetry.consent and telemetry.status: the whole group the kill switch removes.
 constexpr int kTelemetryCommandCount = 2;

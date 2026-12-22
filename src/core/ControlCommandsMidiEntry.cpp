@@ -28,15 +28,17 @@
  *                        itself, so it is that command's undo step, that command's record and that command's
  *                        project_changed event: a front end subscribed to events hears of it with nothing new to parse.
  *                        (midi.learn_toggle is the interface's mode: it maps the control the user last touched.)
- *  note.step_input_set   a clip takes the MIDI keys of its track, each through `note.step_input`: one step, one undo.
+ *  note.step_input_set   a clip takes the MIDI keys of its track through `note.step_input`: keys held together are one
+ *                        step, a chord, and one undo.
  *
  *  THREADS. All state here is the control thread's. A control-change reaches it through MidiLearn's lock-free slot,
  *  which a timer empties while a learn is on (the interface has its own such timer; whichever comes first takes it); a
- *  key through InstrumentTrack::midiNoteOn over a QUEUED connection, as the note editor's step input does. */
+ *  key through InstrumentTrack::midiNoteOn and midiNoteOff over QUEUED connections, as the note editor's step input does. */
 
 #include <algorithm>
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QPointer>
 #include <QTimer>
 
@@ -154,12 +156,30 @@ struct StepEntry
 	int step = 12;    //!< a sixteenth, note.step_input's own default
 	int length = 12;
 	QMetaObject::Connection keys;
+	QMetaObject::Connection releases;
+	QJsonArray held;        //!< the pitches down since the last step went in: the chord being played
+	QJsonArray velocities;  //!< how hard each was struck
 };
+
+//! As many pitches as note.step_input takes in one step.
+constexpr int MaxChord = 32;
 
 StepEntry& stepEntry()
 {
 	static StepEntry state;
 	return state;
+}
+
+//! Stops taking keys; a chord still held is dropped with them.
+void releaseKeys()
+{
+	StepEntry& state = stepEntry();
+	QObject::disconnect(state.keys);
+	QObject::disconnect(state.releases);
+	state.keys = {};
+	state.releases = {};
+	state.held = {};
+	state.velocities = {};
 }
 
 //! Whether the clip that takes the keys is still there; a deleted clip's track may live on, so this is asked, not assumed.
@@ -170,8 +190,7 @@ bool stepEntryOn()
 	ClipRef ref;
 	ControlResult gone;
 	if (resolveMidiClip(state.clip, &ref, &gone) != nullptr) { return true; }
-	QObject::disconnect(state.keys);
-	state.keys = {};
+	releaseKeys();
 	return false;
 }
 
@@ -184,13 +203,31 @@ QJsonObject stepEntryJson(const QString& clip)
 		{QStringLiteral("cursor"), stepInputCursor(shown)}, {QStringLiteral("step"), state.step}, {QStringLiteral("length"), state.length}};
 }
 
-void enterKey(const Note& note)
+void enterHeld()
+{
+	StepEntry& state = stepEntry();
+	const QJsonObject step{{QStringLiteral("clip"), state.clip}, {QStringLiteral("keys"), state.held},
+		{QStringLiteral("velocities"), state.velocities}, {QStringLiteral("step"), state.step}, {QStringLiteral("length"), state.length}};
+	state.held = {};
+	state.velocities = {};
+	ControlRegistry::instance()->invoke(QStringLiteral("note.step_input"), step);
+}
+
+/*! Keys held together are one step. The step goes in when the FIRST of them is let go, so the last one's release has
+ *  nothing left to do, and a release that never arrives (an unplugged keyboard) costs no more than one step: the same key
+ *  struck again, or a full chord, puts in what is held. */
+void keyDown(const Note& note)
 {
 	if (!stepEntryOn()) { return; }
-	const StepEntry& state = stepEntry();
-	ControlRegistry::instance()->invoke(QStringLiteral("note.step_input"), {{QStringLiteral("clip"), state.clip},
-		{QStringLiteral("key"), note.key()}, {QStringLiteral("velocity"), static_cast<int>(note.getVolume())},
-		{QStringLiteral("step"), state.step}, {QStringLiteral("length"), state.length}});
+	StepEntry& state = stepEntry();
+	if (state.held.contains(note.key()) || state.held.size() >= MaxChord) { enterHeld(); }
+	state.held.append(note.key());
+	state.velocities.append(static_cast<int>(note.getVolume()));
+}
+
+void keyUp(const Note& note)
+{
+	if (stepEntryOn() && stepEntry().held.contains(note.key())) { enterHeld(); }
 }
 
 ControlResult stepEntrySet(const QJsonObject& args)
@@ -200,21 +237,22 @@ ControlResult stepEntrySet(const QJsonObject& args)
 	MidiClip* clip = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 	if (clip == nullptr) { return error; }
 	const QString id = clipId(ref.id);
-	const bool on = args.value(QStringLiteral("enabled")).toBool(stepEntryOn() && stepEntry().clip == id);
+	const bool was = stepEntryOn() && stepEntry().clip == id;
+	const bool on = args.value(QStringLiteral("enabled")).toBool(was);
 	StepEntry& state = stepEntry();
 	state.step = args.value(QStringLiteral("step")).toInt(state.step);
 	state.length = args.value(QStringLiteral("length")).toInt(args.contains(QStringLiteral("step")) ? state.step : state.length);
 	if (args.contains(QStringLiteral("position"))) { setStepInputCursor(id, args.value(QStringLiteral("position")).toInt()); }
-	if (on || state.clip == id)  // turning it off for a clip that did not have it leaves the one that has it alone
-	{
-		if (state.keys) { QObject::disconnect(state.keys); }
-		state.keys = {};
-	}
-	if (on)
+	// A new step or cursor for the clip that has the keys keeps the chord being held, and turning a clip off that did
+	// not have them leaves the one that has them alone.
+	if (on != was) { releaseKeys(); }
+	if (on && !was)
 	{
 		state.clip = id;
 		state.keys = QObject::connect(clip->instrumentTrack(), &InstrumentTrack::midiNoteOn, QCoreApplication::instance(),
-			[](const Note& note) { enterKey(note); }, Qt::QueuedConnection);
+			[](const Note& note) { keyDown(note); }, Qt::QueuedConnection);
+		state.releases = QObject::connect(clip->instrumentTrack(), &InstrumentTrack::midiNoteOff, QCoreApplication::instance(),
+			[](const Note& note) { keyUp(note); }, Qt::QueuedConnection);
 	}
 	return ControlResult::success(stepEntryJson(id));
 }
@@ -229,12 +267,13 @@ ControlResult stepEntryGet(const QJsonObject& args)
 void registerMidiEntryCommands(ControlRegistry& registry)
 {
 	defineCommandWithSchema(registry, QStringLiteral("midi.learn_start"), QStringLiteral("Map the parameter named - 'track' and "
-		"'parameter' or 'param', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. "
+		"'parameter' or 'param', 'index' and 'param', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. "
 		"The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the "
 		"learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; "
 		"midi.learn_get_state says what is waited for and what the last one mapped."),
 		objectSchema({{QStringLiteral("track"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
-			{QStringLiteral("param"), stringProperty()}, {QStringLiteral("target"), stringProperty()}, {QStringLiteral("soft_takeover"), booleanProperty()},
+			{QStringLiteral("param"), stringProperty()}, {QStringLiteral("target"), stringProperty()},
+			{QStringLiteral("index"), integerProperty()}, {QStringLiteral("soft_takeover"), booleanProperty()},
 			{QStringLiteral("feedback"), booleanProperty()}}), false, learnStart);
 	defineCommandWithSchema(registry, QStringLiteral("midi.learn_cancel"), QStringLiteral("End the learn midi.learn_start began; `cancelled` "
 		"is false when none was on."), objectSchema({}), false, learnCancel);
@@ -243,9 +282,9 @@ void registerMidiEntryCommands(ControlRegistry& registry)
 		"when the last mapping was refused, why (`refusal`)."), objectSchema({}), false,
 		[](const QJsonObject&) { return ControlResult::success(learnJson()); });
 	defineCommandWithSchema(registry, QStringLiteral("note.step_input_set"), QStringLiteral("Step entry from a MIDI keyboard, with no interface "
-		"needed: while `enabled`, each key the clip's track receives is entered through note.step_input - at the clip's step cursor, with "
-		"`length` ticks, moving the cursor on by `step` (both 12, a sixteenth, until set; `length` follows a new `step` unless given) - one "
-		"undo step per key. One clip at a time: enabling another moves it. `position` puts the cursor somewhere, enabled or not: on by a "
+		"needed: while `enabled`, the keys the clip's track receives are entered through note.step_input - at the clip's step cursor, with "
+		"`length` ticks, moving the cursor on by `step` (both 12, a sixteenth, until set; `length` follows a new `step` unless given). Keys "
+		"held together are one step, a chord, each with its own velocity; it goes in when the first of them is let go. One undo step per step. One clip at a time: enabling another moves it. `position` puts the cursor somewhere, enabled or not: on by a "
 		"step is a rest, back by one goes over the last step again. The note editor's own Step input mode is separate: use one of them."),
 		objectSchema({{QStringLiteral("clip"), stringProperty()}, {QStringLiteral("enabled"), booleanProperty()},
 			{QStringLiteral("step"), integerProperty(1, MaxSongLength)}, {QStringLiteral("length"), integerProperty(1, MaxSongLength)},

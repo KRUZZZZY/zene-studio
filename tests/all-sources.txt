@@ -1809,6 +1809,8 @@ src/core/ControlCommandsInterchange.cpp
 src/core/ControlCommandsInterface.cpp
 src/core/ControlCommandsKeyNames.cpp
 src/core/ControlCommandsLaunchBindings.cpp
+src/core/ControlCommandsLfoWave.cpp
+src/core/ControlCommandsLfoWave.h
 src/core/ControlCommandsLibraryClips.cpp
 src/core/ControlCommandsLink.cpp
 src/core/ControlCommandsLinkAudio.cpp

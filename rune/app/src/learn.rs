@@ -3,7 +3,8 @@
 //! (`midi.learn_start`; the engine makes the mapping, one undo step), a mapped one says its controller and has Unmap
 //! (`controller.unmap`). Devices > Control lists every mapping of the song (`controller.surface_state`).
 //!
-//! - **How a parameter is named** ([`Place`]): by its owner's id and its own, never by a name another one may have.
+//! - **How a parameter is named** ([`Place`]): by its owner's id and its own, never by a name another one may have. The
+//!   song's tempo, pitch and volume have no owner: they are named, and no other parameter's full name is one word.
 //! - **What a controller moves** the engine says itself (`parameter_moved`): the shown knobs are read again
 //!   (`DeskLink::on_event`), a channel's fader takes the value (`store::events::moved`). The learn's state is asked for
 //!   twice a second while the mode is on.
@@ -43,45 +44,59 @@ fn state(d: &DeskView) -> &Value {
 
 /// Where a parameter is, as the engine's MIDI commands take it and list it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Place {
-    /// The track or mixer channel.
-    owner: String,
-    /// `param` (its own knob) or `parameter` (a device's, `<device>/<index>`).
-    key: &'static str,
-    id: String,
+pub enum Place {
+    /// A track's or mixer channel's: `param` (its own knob) or `parameter` (a device's, `<device>/<index>`).
+    Owned { owner: String, key: &'static str, id: String },
+    /// A song controller's own knob, by the controller's place in the list.
+    Controller(i64, String),
+    /// The song's own, by its name.
+    Song(&'static str),
 }
+
+/// The song's own parameters that take a controller: the key here, and the engine's name.
+const SONG: [(&str, &str); 3] = [("tempo", "Tempo"), ("pitch", "Master pitch"), ("volume", "Master volume")];
 
 impl Place {
     pub fn device(owner: &str, device: &str, index: &str) -> Place {
-        Place { owner: owner.into(), key: "parameter", id: format!("{device}/{index}") }
+        Place::Owned { owner: owner.into(), key: "parameter", id: format!("{device}/{index}") }
     }
 
     /// A track's own knob, or a mixer channel's `volume` or `pan`.
     pub fn own(owner: &str, param: &str) -> Place {
-        Place { owner: owner.into(), key: "param", id: param.into() }
+        Place::Owned { owner: owner.into(), key: "param", id: param.into() }
     }
 
-    /// Where the mapping `m` of the engine's list is.
+    /// Where the mapping `m` of the engine's list is. None for one the engine only names.
     fn of(m: &Value) -> Option<Place> {
+        if let (Some(i), Some(param)) = (m["index"].as_i64(), m["param"].as_str()) {
+            return Some(Place::Controller(i, param.into()));
+        }
         let key = ["param", "parameter"].into_iter().find(|k| m[*k].is_string())?;
-        Some(Place { owner: m["track"].as_str()?.into(), key, id: m[key].as_str()?.into() })
+        Some(Place::Owned { owner: m["track"].as_str()?.into(), key, id: m[key].as_str()?.into() })
     }
 
     fn args(&self) -> Value {
-        json!({"track": self.owner, self.key: self.id})
+        match self {
+            Place::Owned { owner, key, id } => json!({"track": owner, *key: id}),
+            Place::Controller(i, param) => json!({"index": i, "param": param}),
+            Place::Song(name) => json!({"target": name}),
+        }
     }
 
     fn mapping<'a>(&self, list: &'a [Value]) -> Option<&'a Value> {
-        list.iter().find(|m| Place::of(m).as_ref() == Some(self))
+        list.iter().find(|m| match (Place::of(m), self) {
+            (None, Place::Song(name)) => m["control"] == *name,
+            (at, _) => at.as_ref() == Some(self),
+        })
     }
 }
 
-/// The place of the parameter `param` of an owner of knobs; a song controller's own are not mapped.
-pub fn place_of(o: &Owner, param: &str) -> Option<Place> {
+/// The place of the parameter `param` of an owner of knobs.
+pub fn place_of(o: &Owner, param: &str) -> Place {
     match o {
-        Owner::Controller(..) => None,
-        Owner::Device(t, id, _) => Some(Place::device(t, id, param)),
-        Owner::Track(id, _) => Some(Place::own(id, param)),
+        Owner::Controller(i, _) => Place::Controller(*i, param.into()),
+        Owner::Device(t, id, _) => Place::device(t, id, param),
+        Owner::Track(id, _) => Place::own(id, param),
     }
 }
 
@@ -153,13 +168,32 @@ pub fn buttons(s: &App, t: &Theme, key: &str, who: &str, place: &Place) -> Optio
     Some(c)
 }
 
+/// The song's tempo, pitch and volume, each with its Learn button (Devices > Control, while the mode is on).
+pub fn song(s: &App, t: &Theme) -> El {
+    let mut c = row().w_full().gap(8.0).flex_wrap().key("learn-song").role("group").label("The song's own parameters");
+    for (key, name) in SONG {
+        let who = format!("the song's {}", name.to_lowercase());
+        c = c.child(row().gap(3.0).center_y().child(label(name, T_SMALL, t.text)).children(buttons(s, t, &format!("song-{key}"), &who, &Place::Song(name))));
+    }
+    c
+}
+
+/// `Wobble>Oscillator speed`: a song controller's own knob by the controller's name. The engine's `control` has only the
+/// kind (`LFO Controller>...`), the same for all of them.
+fn controllers_own(d: &DeskView, m: &Value) -> Option<String> {
+    let i = usize::try_from(m["index"].as_i64()?).ok()?;
+    let c = d.get("songcontroller.list", &json!({}))?["controllers"].get(i)?["name"].as_str()?;
+    Some(format!("{c}>{}", m["display_name"].as_str()?))
+}
+
 /// The song's mappings, each with its soft takeover, its LED feedback (W16) and Unmap.
 pub fn list(t: &Theme, d: &DeskView) -> El {
     let all = mappings(d);
     let mut c = rune::col().w_full().gap(2.0).key("ctl-maps").role("list").label("MIDI mappings");
     for (i, m) in all.iter().enumerate() {
         let ctl = m["control"].as_str().unwrap_or("").to_string();
-        let what = format!("{} ({})", if ctl.is_empty() { "unnamed control" } else { ctl.as_str() }, format_args!("CC {} ch {}", m["controller"], m["channel"]));
+        let called = controllers_own(d, m).unwrap_or_else(|| if ctl.is_empty() { "unnamed control".into() } else { ctl.clone() });
+        let what = format!("{called} ({})", format_args!("CC {} ch {}", m["controller"], m["channel"]));
         // One without a place (its device is gone from every chain) is still reached by name.
         let place = Place::of(m).map(|p| p.args());
         let flag = |on: bool| {
@@ -196,5 +230,12 @@ mod tests {
         assert_eq!(cc_of(Place::device("ch-1", "fx-7", "3")), None);
         assert_eq!(Place::own("ch-2", "volume").args(), json!({"track": "ch-2", "param": "volume"}));
         assert_eq!(Place::of(&list[3]), None);
+        // Two LFOs of one name, and the tempo, which the engine only names.
+        let list = [json!({"control": "LFO>Oscillator speed", "index": 0, "param": "speed", "controller": 1}), json!({"control": "LFO>Oscillator speed", "index": 1, "param": "speed", "controller": 2}), json!({"control": "Tempo", "controller": 3})];
+        let cc_of = |p: Place| p.mapping(&list).map(|m| m["controller"].clone());
+        assert_eq!(cc_of(Place::Controller(1, "speed".into())), Some(json!(2)));
+        assert_eq!(cc_of(Place::Controller(1, "base".into())), None);
+        assert_eq!((cc_of(Place::Song("Tempo")), cc_of(Place::Song("Master pitch"))), (Some(json!(3)), None));
+        assert_eq!((Place::Controller(1, "speed".into()).args(), Place::Song("Tempo").args()), (json!({"index": 1, "param": "speed"}), json!({"target": "Tempo"})));
     }
 }

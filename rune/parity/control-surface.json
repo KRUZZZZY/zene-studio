@@ -1,12 +1,12 @@
 {
  "schema": 1,
- "captured_at": "2026-12-22T03:44:27+00:00",
+ "captured_at": "2026-12-22T06:14:25+00:00",
  "how": "rune/parity/capture_surface.py: zene --engine in a sandbox (own HOME, --config, Dummy audio)",
- "engine_binary": "zene-m89",
- "engine_version": "0.4.0-alpha.14255+688da60",
+ "engine_binary": "zene-wave",
+ "engine_version": "0.4.0-alpha.14260+496a448",
  "interface": "none",
  "proto": 1,
- "count": 987,
+ "count": 989,
  "group_count": 81,
  "groups": {
   "app": 14,
@@ -75,13 +75,13 @@
   "session": 43,
   "settings": 9,
   "shortcuts": 8,
-  "songcontroller": 8,
+  "songcontroller": 9,
   "stem": 8,
   "surface": 5,
   "task": 4,
   "telemetry": 2,
   "theme": 5,
-  "track": 59,
+  "track": 60,
   "transport": 28,
   "tuner": 2,
   "vca": 21,
@@ -4784,6 +4784,12 @@
    "requires": []
   },
   {
+   "id": "songcontroller.wave_set",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
    "id": "stem.get_state",
    "group": "stem",
    "mutating": false,
@@ -5054,6 +5060,12 @@
   },
   {
    "id": "track.input_transform_set",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.lfo_wave_set",
    "group": "track",
    "mutating": true,
    "requires": []

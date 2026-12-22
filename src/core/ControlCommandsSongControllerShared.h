@@ -32,6 +32,7 @@
 namespace lmms
 {
 
+class AutomatableModel;
 class Controller;
 
 namespace songcontroller
@@ -41,6 +42,11 @@ namespace songcontroller
 Controller* controllerAt(int index);
 //! The controller `index` names; nullptr with @a error filled when there is none there.
 Controller* resolveController(const QJsonObject& args, int* index, ControlResult* error);
+
+//! The knob `param` of the controller at `index`; nullptr with @a error filled when there is none.
+AutomatableModel* resolveKnob(const QJsonObject& args, ControlResult* error);
+//! `index` and `param` of @a model, a song controller's own knob; empty for any other model.
+QJsonObject knobAddress(const AutomatableModel* model);
 
 //! songcontroller.connect and songcontroller.disconnect (ControlCommandsSongControllerConnect.cpp).
 ControlResult connectParameter(const QJsonObject& args);

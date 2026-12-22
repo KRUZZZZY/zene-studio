@@ -6,6 +6,14 @@ option(ZENE_TEST_STRIP_DEBUG "Omit duplicate debug sections from Linux test arti
 if(ZENE_TEST_STRIP_DEBUG AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	add_link_options(-Wl,--strip-debug)
 endif()
+# A hosted macOS runner ran out of disk at 81% of the build ("ld: write() failed, errno=28", run 50984115274,
+# macos-arm64) over the same copies, and its job passes no option. -S leaves the debug map out of the test
+# binaries; the end of this file leaves out what a test does not reach. A developer's Mac keeps both.
+set(ZENE_TEST_SMALL_MACOS_LINKS OFF)
+if(APPLE AND (ZENE_TEST_STRIP_DEBUG OR DEFINED ENV{GITHUB_ACTIONS}))
+	set(ZENE_TEST_SMALL_MACOS_LINKS ON)
+	add_link_options(-Wl,-S)
+endif()
 
 # The production objects are also linked into these white-box regression tests.
 # Compile conditional test seams into that object target only when tests are enabled.
@@ -4737,6 +4745,17 @@ set_tests_properties(ReverbSCPluginStateTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
 
+# Builds TARGET with one of UBSan's checks, a violation ending the test. MinGW ships no libubsan to link (hosted
+# mingw64: "cannot find -lubsan"), so there the check traps, which needs no runtime and ends the test as surely.
+function(zene_test_with_ubsan TARGET CHECK)
+	target_compile_options(${TARGET} PRIVATE -fsanitize=${CHECK} -fno-sanitize-recover=${CHECK})
+	if(MINGW)
+		target_compile_options(${TARGET} PRIVATE -fsanitize-undefined-trap-on-error)
+	else()
+		target_link_options(${TARGET} PRIVATE -fsanitize=${CHECK})
+	endif()
+endfunction()
+
 # Compile the real AudioFileProcessor waveform view into its regression test.
 # UBSan's float-cast-overflow check makes the old negative-double to f_cnt_t
 # conversion fail deterministically on platforms where that undefined cast
@@ -4747,9 +4766,7 @@ target_sources(AudioFileProcessorWaveViewTest PRIVATE
 target_include_directories(AudioFileProcessorWaveViewTest PRIVATE
 	${CMAKE_SOURCE_DIR}/plugins/AudioFileProcessor)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-	target_compile_options(AudioFileProcessorWaveViewTest PRIVATE
-		-fsanitize=float-cast-overflow -fno-sanitize-recover=float-cast-overflow)
-	target_link_options(AudioFileProcessorWaveViewTest PRIVATE -fsanitize=float-cast-overflow)
+	zene_test_with_ubsan(AudioFileProcessorWaveViewTest float-cast-overflow)
 	set_tests_properties(AudioFileProcessorWaveViewTest PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;UBSAN_OPTIONS=halt_on_error=1")
 endif()
@@ -8196,9 +8213,7 @@ if(TARGET sfzplayer_sfizz
 	set_source_files_properties(
 		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz/simd/HelpersAVX.cpp
 		PROPERTIES COMPILE_FLAGS "-mavx -Wno-error")
-	target_compile_options(SfzSimdGainAVXAlignmentTest PRIVATE
-		-fsanitize=alignment -fno-sanitize-recover=alignment)
-	target_link_options(SfzSimdGainAVXAlignmentTest PRIVATE -fsanitize=alignment)
+	zene_test_with_ubsan(SfzSimdGainAVXAlignmentTest alignment)
 	set_tests_properties(SfzSimdGainAVXAlignmentTest PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
@@ -12562,3 +12577,16 @@ set_tests_properties(AddSendFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=off
 # (qwen/negctl.py reads "Test #<n>:" with one space).
 add_test(NAME SyncClockFormsTest COMMAND CommandFormTest theSyncClockFormsReadInWordsWithoutTheWireTerms)
 set_tests_properties(SyncClockFormsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# See ZENE_TEST_SMALL_MACOS_LINKS above. A test that exports its symbols does so for a plug-in it loads, which the
+# linker cannot see: that one keeps everything.
+if(ZENE_TEST_SMALL_MACOS_LINKS)
+	get_property(ZENE_SMALL_LINK_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+	foreach(ZENE_SMALL_LINK_TARGET IN LISTS ZENE_SMALL_LINK_TARGETS)
+		get_target_property(ZENE_SMALL_LINK_TYPE ${ZENE_SMALL_LINK_TARGET} TYPE)
+		get_target_property(ZENE_SMALL_LINK_EXPORTS ${ZENE_SMALL_LINK_TARGET} ENABLE_EXPORTS)
+		if(ZENE_SMALL_LINK_TYPE STREQUAL "EXECUTABLE" AND NOT ZENE_SMALL_LINK_EXPORTS)
+			target_link_options(${ZENE_SMALL_LINK_TARGET} PRIVATE -Wl,-dead_strip)
+		endif()
+	endforeach()
+endif()

@@ -74,6 +74,8 @@ pub struct FSteps {
     pub cursor: i64,
     pub step: i64,
     pub length: i64,
+    /// The keys down since the last step: (key, velocity).
+    pub held: Vec<(i64, i64)>,
 }
 
 fn learn_json(ui: &FDeskUi) -> Value {
@@ -114,7 +116,7 @@ fn midi(ui: &mut FDeskUi, p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
                 let on = a["enabled"].as_bool().unwrap_or(was["enabled"] == true);
                 if on || ui.steps.clip == c {
                     let length = a["length"].as_i64().or(a["step"].as_i64()).unwrap_or(n("length"));
-                    ui.steps = FSteps { cursor: a["position"].as_i64().unwrap_or(was["cursor"].as_i64().unwrap_or(0)), step: n("step"), length, on, clip: c.clone() };
+                    ui.steps = FSteps { cursor: a["position"].as_i64().unwrap_or(was["cursor"].as_i64().unwrap_or(0)), step: n("step"), length, on, clip: c.clone(), held: if on && was["enabled"] == true { std::mem::take(&mut ui.steps.held) } else { Vec::new() } };
                 }
             }
             Ok(steps_json(ui, &c))

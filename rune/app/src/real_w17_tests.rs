@@ -261,6 +261,39 @@ fn real_engine_the_controller_rack() {
 }
 
 #[test]
+fn real_engine_an_lfos_user_wave_is_a_file() {
+    let Some(mut r) = Rig::start("real-w17-user-wave") else { return };
+    let mut log = Vec::new();
+    let lead = add(&r, "instrument", "Lead");
+    r.call("plugin.load", json!({"target": lead, "device": device(&r, "tripleosc")}));
+    let file = std::env::temp_dir().join(format!("zene-user-wave-{}.wav", std::process::id()));
+    crate::real_arr13_tests::wav(&file, 1);
+    let path = file.to_str().unwrap().to_string();
+    let f = path.clone();
+    r.rt.update(move |s, _| s.proj.set_text(crate::drum_ui::FILE, &f));
+    view(&mut r, &lead, "control");
+    press(&mut r, "ctl-add");
+    let ctl = |r: &Rig| { let p = r.call("songcontroller.list", json!({}))["controllers"][0]["params"][4].clone(); (p["value"].as_f64().unwrap(), p["file"].as_str().unwrap().to_string()) };
+    step(&mut r, &mut log, "the user wave", 1, |r| press(r, "knob:ctl-0:wave-7"));
+    step(&mut r, &mut log, "its file", 1, |r| press(r, "knob:ctl-0:wave-load"));
+    assert_eq!(ctl(&r), (7.0, path.clone()));
+    step(&mut r, &mut log, "taken off", 1, |r| press(r, "knob:ctl-0:wave-none"));
+    assert_eq!(ctl(&r), (7.0, String::new()));
+    step(&mut r, &mut log, "undo", -1, |r| r.ctrl('z', false));
+    assert_eq!(ctl(&r), (7.0, path.clone()));
+    view(&mut r, &lead, "track");
+    press(&mut r, "win-page-env");
+    let k = format!("knob:{lead}:env.cut.lfo.wave");
+    let env = |r: &Rig| { let p = r.call("track.param_get", json!({"track": lead, "param": "env.cut.lfo.wave"})); (p["value"].as_f64().unwrap(), p["file"].as_str().unwrap().to_string()) };
+    step(&mut r, &mut log, "the envelope's user wave", 1, |r| press(r, &format!("{k}-4")));
+    step(&mut r, &mut log, "its file", 1, |r| press(r, &format!("{k}-load")));
+    assert_eq!(env(&r), (4.0, path));
+    std::fs::remove_file(&file).unwrap();
+    let ev = json!({"controller": ctl(&r), "envelope": env(&r), "acts": log});
+    r.finish("user-wave.zene", &ev);
+}
+
+#[test]
 fn real_engine_a_parallel_chains_devices_are_cards() {
     let Some(mut r) = Rig::start("real-w17-parallel-chains") else { return };
     let mut log = Vec::new();

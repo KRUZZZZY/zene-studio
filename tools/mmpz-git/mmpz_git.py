@@ -1372,9 +1372,7 @@ def find_renderer(explicit=None):
 
 
 def _render_env():
-    env = dict(os.environ)
-    env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    return env
+    return {"QT_QPA_PLATFORM": "offscreen", **os.environ}
 
 
 def _run_render(cmd, log):

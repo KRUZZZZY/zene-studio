@@ -232,6 +232,38 @@ fn the_controller_rack_adds_sets_connects_moves_renames_and_removes() {
 }
 
 #[test]
+fn an_lfos_user_wave_is_a_file_chosen_beside_its_shape() {
+    let mut r = rig(song(), "Bass", "control");
+    let id = format!("trk-{}", r.track("Bass").id);
+    steps(&mut r, 1, "add", |r| press(r, "ctl-add"));
+    let row = |r: &Rig| { let p = &get(r, "songcontroller.list", json!({}))["controllers"][0]["params"][4]; (p["value"].clone(), p["file"].clone()) };
+    assert!(!has(&r, "knob:ctl-0:wave-load"), "a sine has no file");
+    steps(&mut r, 1, "the shape", |r| press(r, "knob:ctl-0:wave-7"));
+    steps(&mut r, 0, "no file chosen", |r| press(r, "knob:ctl-0:wave-load"));
+    assert!(r.rt.state.status.contains("Choose an audio file first"), "{}", r.rt.state.status);
+    let choose = |r: &mut Rig, f: &'static str| { r.rt.update(move |s, _| s.proj.set_text(crate::drum_ui::FILE, f)); r.settle(); };
+    choose(&mut r, "/nope/a.wav");
+    steps(&mut r, 0, "a missing file", |r| press(r, "knob:ctl-0:wave-load"));
+    assert!(r.rt.state.status.contains("no such file"), "{}", r.rt.state.status);
+    choose(&mut r, "/fake/saw.wav");
+    steps(&mut r, 1, "a file", |r| press(r, "knob:ctl-0:wave-load"));
+    assert_eq!(row(&r), (json!(7.0), json!("/fake/saw.wav")));
+    steps(&mut r, 1, "taken off", |r| press(r, "knob:ctl-0:wave-none"));
+    assert_eq!(row(&r), (json!(7.0), json!("")));
+    r.ctrl('z', false);
+    r.settle();
+    assert_eq!(row(&r).1, "/fake/saw.wav");
+    // An envelope's LFO, on the track's window: the same, by its own command.
+    r.run(Command::Desk(DeskCmd::View("track")));
+    r.settle();
+    press(&mut r, "win-page-env");
+    steps(&mut r, 1, "its shape", |r| press(r, &format!("knob:{id}:env.cut.lfo.wave-4")));
+    steps(&mut r, 1, "its file", |r| press(r, &format!("knob:{id}:env.cut.lfo.wave-load")));
+    assert_eq!(r.fe.requests().into_iter().rfind(|q| q["cmd"] == "track.lfo_wave_set").unwrap()["args"], json!({"track": id, "param": "env.cut.lfo.wave", "file": "/fake/saw.wav"}));
+    assert!(r.reconcile().is_empty());
+}
+
+#[test]
 fn a_parallel_chains_devices_are_cards_that_edit_them_and_leave_the_own_chain_alone() {
     let mut p = song();
     let ch = p.tracks[0].channel.clone().unwrap();

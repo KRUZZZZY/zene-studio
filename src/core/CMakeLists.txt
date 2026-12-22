@@ -404,6 +404,7 @@ set(LMMS_SRCS
 	core/ControlCommandsNoteExpression.cpp
 	core/ControlCommandsMidi.cpp
 	core/ControlCommandsMidiTakes.cpp
+	core/ControlCommandsLfoWave.cpp
 	core/ControlCommandsMidiEntry.cpp
 	core/ControlCommandsMidiTest.cpp
 	core/ControlCommandsMidiReconnect.cpp

@@ -7,7 +7,7 @@
 //! step, the last note length and velocity.
 //!
 //! W19: a MIDI keyboard enters notes too, as in Qt: the engine takes the keys the clip's track receives
-//! (`note.step_input_set`; Rune opens no MIDI port), each at the same cursor, which is the engine's:
+//! (`note.step_input_set`; Rune opens no MIDI port), keys held together as one step, each at the same cursor, which is the engine's:
 //! [`poll`] sends this mode's clip, grid, length and moves, and follows the cursor a played key moved
 //! (`note.step_input_get`). Which keyboard the track hears is chosen in the Instrument view (`MIDI in`).
 

@@ -8,11 +8,16 @@ no device, no port of the machine, no sound. Under ZENE_HARNESS_ENGINE_SERVE=1 t
                   controller.map - and ends; a note does not end it; cancel does; the mapped knob then follows the device.
  2b. own-knobs    a track's own knob is learned, mapped, unmapped and undone by id: of two tracks with one name, only the
                   one named is touched.
+2b2. lfo-knobs    of two LFO controllers, a knob of the one named by `index` and `param` is learned, mapped, flagged,
+                  unmapped and undone; the song's tempo is learned by name.
  2c. faders       a mixer channel's fader is mapped, one undo step.
  3. feedback      a mapped knob follows the device from end to end, and with feedback each move is written to the control's
                   output port (which output that is, is another matter: docs/KNOWN-LIMITATIONS.md, MIDI controller surfaces).
  4. step-input    a MIDI key is entered at the cursor of the clip that takes the keys, one undo step each, with the key's
                   velocity; `position` makes a rest and goes back; off, a key enters nothing.
+ 4b. step-chord   keys held together are one step and one undo, each with its own velocity; it goes in when the first is let
+                  go, a new cursor meanwhile keeps it, and the later releases add nothing; a key struck again whose release
+                  was lost starts a new step. note.step_input refuses velocities that do not match its keys.
  5. surface       a Mackie surface on the test ports: a fader moves the track's volume, the volume moves the fader.
 
 Usage: control-midi-test-client.py <zene-binary> [check-name ...]
@@ -242,6 +247,49 @@ def notes(desk, clip):
             for n in desk.session.result("note.list", {"clip": clip}).get("notes", [])]
 
 
+def check_lfo_knobs(desk):
+    """An LFO controller's own knob by `index` and `param`, one of two LFOs; and the song's tempo by name."""
+    session = desk.session
+    for _ in range(2):
+        session.result("songcontroller.add")
+
+    def speeds():
+        rows = session.result("songcontroller.list").get("controllers", [])
+        return [next(p["value"] for p in row["params"] if p["param"] == "speed") for row in rows]
+
+    def mapped():
+        rows = session.result("controller.surface_state").get("controls", [])
+        return [[r.get("index"), r.get("param"), r.get("controller"), r.get("soft_takeover")] for r in rows]
+
+    at = {"index": 1, "param": "speed"}
+    was = speeds()
+    learning = session.result("midi.learn_start", at)
+    desk.play(0xB0, 30, 64)
+    rows = desk.until(mapped, bool)
+    desk.check("lfo-knobs: the knob of the LFO named is learned and listed by index and param", rows == [[1, "speed", 30, False]], [learning, rows])
+    desk.play(0xB0, 30, 127)
+    now = desk.until(speeds, lambda v: v[1] > was[1])
+    desk.check("lfo-knobs: it follows the device, the other LFO does not", now[0] == was[0] and now[1] > was[1], [was, now])
+    session.result("controller.soft_takeover", dict(at, enabled=True))
+    desk.check("lfo-knobs: soft takeover takes the same address", mapped() == [[1, "speed", 30, True]], mapped())
+    session.result("control.undo")
+    session.result("controller.unmap", at)
+    off = mapped()
+    session.result("control.undo")
+    desk.check("lfo-knobs: unmapped, and undo maps it again", [off, mapped()] == [[], [[1, "speed", 30, False]]], [off, mapped()])
+    wrong = [kind(session.call("controller.map", dict(where, controller=5))) for where in
+             ({"index": 7, "param": "speed"}, {"index": 0, "param": "nothing"})]
+    own = kind(session.call("songcontroller.connect", {"index": 0, "param": "speed"}))
+    desk.check("lfo-knobs: no such LFO, no such knob, and an LFO driving itself are refused",
+               [wrong, own] == [["not_found", "not_found"], "refused"], [wrong, own])
+    session.result("midi.learn_start", {"target": "Tempo"})
+    desk.play(0xB0, 31, 10)
+    desk.until(mapped, lambda rows: len(rows) == 2)
+    desk.play(0xB0, 31, 127)
+    tempo = desk.until(lambda: session.result("transport.get_state").get("tempo"), lambda v: v and v > 900)
+    desk.check("lfo-knobs: the song's tempo is learned by name and follows", tempo and tempo > 900, tempo)
+
+
 def check_step_input(desk):
     session = desk.session
     clip = session.result("clip.add", {"track": desk.track, "position": 0, "length": 192}).get("clip")
@@ -266,6 +314,37 @@ def check_step_input(desk):
     desk.play(0x90, 67, 100, 0x80, 67, 0)
     time.sleep(0.3)
     desk.check("step-input: off, a key enters nothing", len(notes(desk, clip)) == 1, notes(desk, clip))
+
+
+def check_step_chord(desk):
+    session = desk.session
+    clip = session.result("clip.add", {"track": desk.track, "position": 0, "length": 192}).get("clip")
+    session.result("note.step_input_set", {"clip": clip, "enabled": True, "position": 0, "step": 24})
+    before = desk.depth()
+    desk.play(0x90, 67, 40, 0x90, 60, 110)
+    time.sleep(0.3)
+    desk.check("step-chord: nothing goes in while the keys are held", notes(desk, clip) == [], notes(desk, clip))
+    session.result("note.step_input_set", {"clip": clip, "position": 48})
+    desk.play(0x80, 60, 0)
+    chord = sorted(desk.until(lambda: notes(desk, clip), lambda n: len(n) == 2))
+    desk.check("step-chord: two keys held together are one step at the cursor, which moved on under them",
+               [n[:3] for n in chord] == [[60, 48, 24], [67, 48, 24]], chord)
+    desk.check("step-chord: each has its own velocity", len(chord) == 2 and chord[0][3] > chord[1][3] > 0, chord)
+    desk.play(0x80, 67, 0)
+    time.sleep(0.3)
+    now = session.result("note.step_input_get")
+    desk.check("step-chord: the last release adds nothing, and it was one undo step",
+               [len(notes(desk, clip)), now.get("cursor"), desk.depth()] == [2, 72, before + 1], [now, desk.depth(), before])
+    session.result("control.undo")
+    desk.check("step-chord: one undo takes the chord back", notes(desk, clip) == [], notes(desk, clip))
+    entered = session.result("note.step_input", {"clip": clip, "keys": [64, 60], "velocities": [30, 90], "position": 0})
+    rows = sorted(notes(desk, clip))
+    desk.check("step-chord: velocities go with the keys in the order given", [[n[0], n[3]] for n in rows] == [[60, 90], [64, 30]],
+               [entered, rows])
+    refused = [session.call("note.step_input", dict({"clip": clip}, **more)) for more in
+               ({"keys": [60, 64], "velocities": [90]}, {"key": 60, "velocities": [90]}, {"keys": [60], "velocities": [201]})]
+    desk.check("step-chord: velocities that do not match the keys, or are out of range, are refused and write nothing",
+               [kind(r) for r in refused] == ["invalid_args"] * 3 and len(notes(desk, clip)) == 2, refused)
 
 
 def check_surface(desk):
@@ -351,7 +430,7 @@ def check_moves(desk):
 
 
 CHECKS = {"client": check_client, "moves": check_moves, "learn": check_learn, "own-knobs": check_own_knobs,
-          "faders": check_faders, "feedback": check_feedback, "step-input": check_step_input,
+          "faders": check_faders, "lfo-knobs": check_lfo_knobs, "feedback": check_feedback, "step-input": check_step_input, "step-chord": check_step_chord,
           "surface": check_surface}
 
 

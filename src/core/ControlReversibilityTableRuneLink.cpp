@@ -160,6 +160,14 @@ const ReversibilityRow kRuneLinkRows[] = {
 		"action checkpoint (control::addUndoStep: undo writes the previous value to the knob of the controller at that "
 		"place, found again by index and name - never by pointer, an undone add having deleted the object; the recorded "
 		"inverse is songcontroller.param_set with the previous value)", "", "index,param"),
+	R("songcontroller.wave_set", RC::TrueInverse, true,
+		"the write changes one LFO controller's user wave and its wave shape",
+		"action checkpoint (control::addUndoStep: undo puts back the wave it had, kept decoded, and the shape, on the controller at "
+		"that place; the recorded inverse is songcontroller.wave_set with the previous file)", ""),
+	R("track.lfo_wave_set", RC::TrueInverse, true,
+		"the write changes the user wave and the wave shape of one envelope's LFO",
+		"action checkpoint (control::addUndoStep: undo puts back the wave it had, kept decoded, and the shape, on the knob found "
+		"again by track and name; the recorded inverse is track.lfo_wave_set with the previous file)", ""),
 	R("songcontroller.connect", RC::TrueInverse, true,
 		"a parameter that had no connection gains one; taking it off again is the whole inverse (a parameter that "
 		"already has a connection or a MIDI mapping is refused, so nothing is replaced)",

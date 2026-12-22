@@ -346,8 +346,7 @@ private slots:
 		QCOMPARE(controller->currentValue(17), 0.5f);
 
 		controller->~Controller();
-		::operator delete(storage, sizeof(Controller),
-			std::align_val_t(alignof(Controller)));
+		::operator delete(storage, std::align_val_t(alignof(Controller)));
 	}
 
 	/*! The Dummy singleton is the product-visible instance of the same defect: it is
@@ -369,8 +368,7 @@ private slots:
 		QCOMPARE(controller->currentValue(17), 0.5f);
 
 		controller->~Controller();
-		::operator delete(storage, sizeof(Controller),
-			std::align_val_t(alignof(Controller)));
+		::operator delete(storage, std::align_val_t(alignof(Controller)));
 	}
 
 	void resettingFrameCounterRefreshesControllerBuffer()

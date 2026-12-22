@@ -972,10 +972,16 @@ mod imp {
                     }),
                     // The clip's track hears the port only once it is bound to it.
                     0x90 if b(2) > 0 && ui.steps.on && heard(&sh.state.lock().unwrap().project, &ui.steps.clip) => {
+                        ui.steps.held.push((b(1), (b(2) * 200 + 63) / 127));
+                        None
+                    }
+                    // Keys held together are one step, which goes in when the first of them is let go.
+                    0x80 | 0x90 if ui.steps.held.iter().any(|k| k.0 == b(1)) => {
                         let x = &mut ui.steps;
-                        let a = json!({"clip": x.clip, "key": b(1), "position": x.cursor, "length": x.length, "velocity": (b(2) * 200 + 63) / 127});
+                        let notes: Vec<Value> = std::mem::take(&mut x.held).into_iter().map(|(k, v)| json!({"key": k, "position": x.cursor, "length": x.length, "velocity": v})).collect();
+                        let a = json!({"clip": x.clip, "notes": notes});
                         x.cursor += x.step;
-                        Some(("note.add", a))
+                        Some(("note.add_many", a))
                     }
                     _ => None,
                 }

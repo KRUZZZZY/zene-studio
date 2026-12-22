@@ -35,6 +35,7 @@
 #include "ControlAutomationSupport.h"
 #include "ControlDeviceSupport.h"
 #include "ControlCommandDef.h"
+#include "ControlCommandsSongControllerShared.h"
 #include "ControlEdit.h"
 #include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
@@ -69,6 +70,12 @@ AutomatableModel* channelKnob(const QString& channel, const QString& name, Contr
 	return nullptr;
 }
 
+//! `index` + `param`: a song controller's own knob. With a track beside them, `index` is songcontroller.connect's own.
+bool namesSongControllerKnob(const QJsonObject& args)
+{
+	return args.contains(QStringLiteral("index")) && args.contains(QStringLiteral("param")) && !args.contains(QStringLiteral("track"));
+}
+
 } // namespace
 
 AutomatableModel* controllerMapParameter(const QJsonObject& args, ControlResult* error)
@@ -76,6 +83,7 @@ AutomatableModel* controllerMapParameter(const QJsonObject& args, ControlResult*
 	ControlResult ignored;
 	ControlResult* out = error != nullptr ? error : &ignored;
 	const QString track = args.value(QStringLiteral("track")).toString();
+	if (namesSongControllerKnob(args)) { return songcontroller::resolveKnob(args, out); }
 	if (args.contains(QStringLiteral("param")))
 	{
 		const QString name = args.value(QStringLiteral("param")).toString();
@@ -119,6 +127,7 @@ QJsonObject controllerMapAddress(const QJsonObject& args)
 	{
 		if (args.contains(QLatin1String(key))) { address.insert(QLatin1String(key), args.value(QLatin1String(key))); }
 	}
+	if (namesSongControllerKnob(args)) { address.insert(QStringLiteral("index"), args.value(QStringLiteral("index"))); }
 	return address;
 }
 
@@ -153,6 +162,7 @@ QJsonObject knobAddress(const AutomatableModel* model)
 
 QJsonObject controllerAddressOf(const AutomatableModel* model)
 {
+	if (const QJsonObject knob = songcontroller::knobAddress(model); !knob.isEmpty()) { return knob; }
 	if (const QJsonObject knob = knobAddress(model); !knob.isEmpty()) { return knob; }
 	ParameterAddress device;
 	if (!addressableParameterForModel(model, &device)) { return {}; }
@@ -202,7 +212,7 @@ struct UndoTarget
 UndoTarget captureUndoTarget(AutomatableModel* model, const QJsonObject& args)
 {
 	return {model->fullDisplayName(),
-		args.contains(QStringLiteral("track")) ? controllerMapAddress(args) : controllerAddressOf(model), model};
+		args.contains(QStringLiteral("target")) ? controllerAddressOf(model) : controllerMapAddress(args), model};
 }
 
 //! The live model @a target now means, or nullptr. Identity first (the very model that was
@@ -359,7 +369,7 @@ void add(ControlRegistry& registry, const char* verb, const QString& description
 void registerControllerMapCommands(ControlRegistry& registry)
 {
 	const QJsonObject which{{QStringLiteral("track"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
-		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("target"), stringProperty()}};
+		{QStringLiteral("param"), stringProperty()}, {QStringLiteral("target"), stringProperty()}, {QStringLiteral("index"), integerProperty()}};
 	QJsonObject mapArgs = which;
 	mapArgs.insert(QStringLiteral("channel"), integerProperty(1, 16));
 	mapArgs.insert(QStringLiteral("controller"), integerProperty(0, 127));
@@ -367,7 +377,8 @@ void registerControllerMapCommands(ControlRegistry& registry)
 	mapArgs.insert(QStringLiteral("feedback"), booleanProperty());
 	add(registry, "map", QStringLiteral("Map a parameter to a MIDI controller without learn: the parameter as automation.* "
 		"addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), a mixer "
-		"channel's fader or pan ('track' its ch-<n> id, 'param' volume or pan), or by the name controller.surface_state shows "
+		"channel's fader or pan ('track' its ch-<n> id, 'param' volume or pan), an LFO controller's knob ('index' and 'param' as "
+		"songcontroller.param_set takes them), or by the name controller.surface_state shows "
 		"('target', which cannot tell two tracks of one name apart); control-change "
 		"'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and "
 		"'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step."),

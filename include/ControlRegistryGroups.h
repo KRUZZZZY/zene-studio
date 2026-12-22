@@ -727,7 +727,9 @@ LMMS_EXPORT void registerUndoHistoryCommands(ControlRegistry& registry);
  *  It builds ON the landed MIDI-learn path (src/core/MidiLearn.cpp, the
  *  midi.learn_toggle / midi.device_list ids): a control bound by learn, by a
  *  project load or by controller.template_apply all answer to the same
- *  address, the model's fullDisplayName().
+ *  address, the model's fullDisplayName(). Every verb also takes a place that no
+ *  other parameter shares: track + parameter, track + param (a track's own knob or
+ *  a channel's fader), or index + param (an LFO controller's own knob).
  *
  *  This group is MIDI controller surfaces only; OSC is the separate, opt-in
  *  osc.* server (Q050-205, include/OscCommands.h). Its interface is Customise >
@@ -1049,6 +1051,8 @@ LMMS_EXPORT void registerMeterScopeCommand(ControlRegistry& registry);
 LMMS_EXPORT void registerMidiTestCommands(ControlRegistry& registry);
 //! Rune engine lane 3 (D7, D8): midi.learn_start / _cancel / _get_state and note.step_input_set / _get.
 LMMS_EXPORT void registerMidiEntryCommands(ControlRegistry& registry);
+//! Rune engine lane 3: songcontroller.wave_set and track.lfo_wave_set, an LFO's own wave file (ControlCommandsLfoWave.cpp).
+LMMS_EXPORT void registerLfoWaveCommands(ControlRegistry& registry);
 //! The parameter controller.map's arguments name: track + param (a track's own knob, or a mixer channel's volume or pan),
 //! track + parameter (as automation.* address it), else 'target' by name; null with \a error, when given, filled.
 class AutomatableModel;

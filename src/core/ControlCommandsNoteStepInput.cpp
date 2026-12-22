@@ -76,6 +76,7 @@ struct Step
 	int length = DefaultStepTicks;
 	int stepTicks = DefaultStepTicks;
 	int velocity = DefaultVolume;
+	QVector<int> velocities;  //!< one per key of `keys`, in its order
 	bool select = true;
 };
 
@@ -124,28 +125,47 @@ bool readKeys(const QJsonObject& args, QVector<int>* keys, ControlResult* error)
 	return true;
 }
 
+/*! How hard each key is struck, in the order of @a step's sorted keys: `velocities` names one per pitch of `keys`, as
+ *  a chord played on a keyboard has them; without it every key takes `velocity`. */
+bool readVelocities(const QJsonObject& args, Step* step, ControlResult* error)
+{
+	step->velocity = args.value(QStringLiteral("velocity")).toInt(DefaultVolume);
+	step->velocities.fill(step->velocity, step->keys.size());
+	const QJsonValue given = args.value(QStringLiteral("velocities"));
+	const QJsonArray keys = args.value(QStringLiteral("keys")).toArray();
+	const QJsonArray each = given.toArray();
+	if (!given.isUndefined() && each.size() != keys.size())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'velocities' has one value for each pitch of 'keys': %1 for %2").arg(each.size()).arg(keys.size()));
+		return false;
+	}
+	for (int i = 0; i < each.size(); ++i) { step->velocities[step->keys.indexOf(keys.at(i).toInt(-1))] = each.at(i).toInt(-1); }
+	const auto outside = [](int velocity) { return velocity < MinVolume || velocity > MaxVolume; };
+	if (outside(step->velocity) || std::any_of(step->velocities.cbegin(), step->velocities.cend(), outside))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("velocity is %1..%2").arg(int{MinVolume}).arg(int{MaxVolume}));
+		return false;
+	}
+	return true;
+}
+
 //! The whole step: its pitches, where it starts (the clip's cursor unless `position` says
 //! otherwise), its note length, how far the cursor moves on, its velocity and whether it selects
 //! what it wrote.
 bool readStep(const QJsonObject& args, const QString& clipId, Step* step, ControlResult* error)
 {
-	if (!readKeys(args, &step->keys, error)) { return false; }
+	if (!readKeys(args, &step->keys, error) || !readVelocities(args, step, error)) { return false; }
 	step->stepTicks = args.value(QStringLiteral("step")).toInt(DefaultStepTicks);
 	step->length = args.value(QStringLiteral("length")).toInt(step->stepTicks);
 	step->position = args.contains(QStringLiteral("position")) ? args.value(QStringLiteral("position")).toInt(-1)
 		: stepInputCursor(clipId);
-	step->velocity = args.value(QStringLiteral("velocity")).toInt(DefaultVolume);
 	step->select = args.value(QStringLiteral("select")).toBool(true);
 	if (step->stepTicks < 1 || step->length < 1 || step->position < 0)
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("a step needs position >= 0, a length >= 1 and a step >= 1"));
-		return false;
-	}
-	if (step->velocity < MinVolume || step->velocity > MaxVolume)
-	{
-		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-			QStringLiteral("velocity is %1..%2").arg(int{MinVolume}).arg(int{MaxVolume}));
 		return false;
 	}
 	// position and length are each inside the song on their own; their sum is where the signed
@@ -184,10 +204,10 @@ ControlResult stepInput(const QJsonObject& args)
 	clip->addJournalCheckPoint();  // ONE step for the whole chord (note.add's own mechanism)
 	QVector<Note*> added;
 	QJsonArray ids;
-	for (const int key : step.keys)
+	for (int i = 0; i < step.keys.size(); ++i)
 	{
-		Note* note = clip->addNote(Note(TimePos(step.length), TimePos(step.position), key,
-			static_cast<volume_t>(step.velocity)), false);
+		Note* note = clip->addNote(Note(TimePos(step.length), TimePos(step.position), step.keys.at(i),
+			static_cast<volume_t>(step.velocities.at(i))), false);
 		added.append(note);
 		ids.append(noteIdOf(note));
 	}
@@ -237,7 +257,7 @@ void registerNoteStepInputCommands(ControlRegistry& registry)
 		"pitch (0..127) and `keys` a chord of up to 32 distinct pitches (one of the two, never both); `position` "
 		"(ticks) starts the step somewhere else than the cursor and becomes the cursor; `length` is the note's "
 		"length (default: the step); `step` is how far the cursor advances (default 12, a sixteenth note); "
-		"`velocity` 0..200; `select` (default true) makes the new notes the selection. The cursor is edit state, "
+		"`velocity` 0..200, or `velocities`, one for each pitch of `keys` in its order; `select` (default true) makes the new notes the selection. The cursor is edit state, "
 		"not project state: it is not saved and `control.undo` does not move it, it takes the step's notes back. "
 		"The note editor's Step input mode calls this command for a MIDI key and for a computer key alike, with "
 		"its own grid and note length. Reversible through the ProjectJournal (one MidiClip checkpoint per step).");
@@ -250,6 +270,8 @@ void registerNoteStepInputCommands(ControlRegistry& registry)
 		{QStringLiteral("length"), integerProperty(1, MaxSongLength)},
 		{QStringLiteral("step"), integerProperty(1, MaxSongLength)},
 		{QStringLiteral("velocity"), integerProperty(MinVolume, MaxVolume)},
+		{QStringLiteral("velocities"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+			{QStringLiteral("items"), integerProperty(MinVolume, MaxVolume)}}},
 		{QStringLiteral("select"), booleanProperty()},
 	}, {QStringLiteral("clip")});
 	cmd.resultSchema = objectSchema({

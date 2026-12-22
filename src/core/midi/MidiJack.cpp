@@ -405,7 +405,11 @@ void MidiJack::run()
 
 } // namespace lmms
 
-extern "C" __attribute__((weak)) bool zeneJackStopWait( QSemaphore* stopEvent, int sliceMs )
+extern "C"
+#ifndef _MSC_VER  // MSVC has no weak functions; the test that replaces this one is UNIX only
+__attribute__((weak))
+#endif
+bool zeneJackStopWait( QSemaphore* stopEvent, int sliceMs )
 {
 	return stopEvent->tryAcquire( 1, sliceMs );
 }

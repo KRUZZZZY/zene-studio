@@ -43,6 +43,7 @@
 #include "AutomatableModel.h"
 #include "ControlAutomationSupport.h"
 #include "ControlCommandDef.h"
+#include "ControlCommandsLfoWave.h"
 #include "ControlCommandsSongControllerShared.h"
 #include "ControlDeviceSupport.h"
 #include "ControlEdit.h"
@@ -122,6 +123,7 @@ QJsonObject paramJson(const QString& name, const AutomatableModel* model)
 		{QStringLiteral("max"), static_cast<double>(model->maxValue<float>())},
 		{QStringLiteral("step"), static_cast<double>(model->step<float>())}};
 	if (const QJsonArray choices = choicesOf(name); !choices.isEmpty()) { row.insert(QStringLiteral("choices"), choices); }
+	if (name == QLatin1String("wave")) { row.insert(QStringLiteral("file"), lfoWaveFile(model)); }
 	return row;
 }
 
@@ -364,6 +366,41 @@ AutomatableModel* paramModel(int index, const QString& name)
 	return nullptr;
 }
 
+} // namespace
+
+AutomatableModel* songcontroller::resolveKnob(const QJsonObject& args, ControlResult* error)
+{
+	int index = -1;
+	const Controller* controller = resolveController(args, &index, error);
+	if (controller == nullptr) { return nullptr; }
+	const QString name = args.value(QStringLiteral("param")).toString();
+	AutomatableModel* model = paramModel(index, name);
+	if (model == nullptr)
+	{
+		*error = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("controller %1 ('%2', %3) has no knob '%4' "
+			"(an lfo has base, speed, amount, phase, wave, multiplier; other controllers have none here)")
+			.arg(index).arg(controller->name(), typeName(controller->type()), name));
+	}
+	return model;
+}
+
+QJsonObject songcontroller::knobAddress(const AutomatableModel* model)
+{
+	const ControllerVector& controllers = Engine::getSong()->controllers();
+	for (std::size_t i = 0; i < controllers.size(); ++i)
+	{
+		if (controllers.at(i) != model->parentModel()) { continue; }
+		const QVector<AutomatableModel*> models = lfoModels(controllers.at(i));
+		const auto knob = std::find(models.cbegin(), models.cend(), model);
+		if (knob == models.cend()) { return {}; }
+		return {{QStringLiteral("index"), static_cast<int>(i)}, {QStringLiteral("param"), QLatin1String(LfoParamNames[knob - models.cbegin()])}};
+	}
+	return {};
+}
+
+namespace
+{
+
 void writeParam(int index, const QString& name, float value)
 {
 	if (AutomatableModel* model = paramModel(index, name)) { model->setValue(value); }
@@ -396,17 +433,10 @@ bool valueRefused(const QJsonValue& given, const AutomatableModel* model, Contro
 ControlResult paramSet(const QJsonObject& args)
 {
 	ControlResult error;
-	int index = -1;
-	Controller* controller = resolveController(args, &index, &error);
-	if (controller == nullptr) { return error; }
+	AutomatableModel* model = resolveKnob(args, &error);
+	if (model == nullptr) { return error; }
+	const int index = args.value(QStringLiteral("index")).toInt();
 	const QString name = args.value(QStringLiteral("param")).toString();
-	AutomatableModel* model = paramModel(index, name);
-	if (model == nullptr)
-	{
-		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("controller %1 ('%2', %3) has no knob '%4' "
-			"(an lfo has base, speed, amount, phase, wave, multiplier; other controllers have none here)")
-			.arg(index).arg(controller->name(), typeName(controller->type()), name));
-	}
 	if (valueRefused(args.value(QStringLiteral("value")), model, &error)) { return error; }
 	const float value = static_cast<float>(args.value(QStringLiteral("value")).toDouble());
 	const float previous = model->value<float>();
@@ -455,7 +485,7 @@ void registerSongControllerCommands(ControlRegistry& registry)
 	add(registry, "list", false, QStringLiteral("The song's controllers - the Controller Rack's LFO controllers and the "
 		"peak controllers its Peak Controller effects publish - in the order the project keeps them.") + row
 		+ QStringLiteral(" `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, "
-		"`min`, `max`, `step` and, for wave and multiplier, `choices`; it is empty for the other types (a peak controller's knobs are its effect's: "
+		"`min`, `max`, `step` and, for wave and multiplier, `choices` (the wave also has `file`, the user wave's, empty until songcontroller.wave_set names one); it is empty for the other types (a peak controller's knobs are its effect's: "
 		"plugin.param_get).") + knobs + QStringLiteral(" Read-only."), objectSchema({}), listControllers);
 	add(registry, "add", true, QStringLiteral("Add an LFO controller at the end of the song's list ('type' is 'lfo', the "
 		"default and the only one this makes; 'name' is optional - the engine numbers it otherwise). The reply is its "

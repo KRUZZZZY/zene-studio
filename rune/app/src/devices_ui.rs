@@ -177,7 +177,7 @@ fn control_column(s: &App, t: &Theme, d: &DeskView) -> El {
     // W19: learned from a controller, listed with Unmap (`learn.rs`).
     c = c.child(row().child(crate::learn::toggle(s, t, "midi-learn".into())));
     if crate::learn::on(s) {
-        c = c.child(crate::learn::bar(t, d));
+        c = c.child(crate::learn::bar(t, d)).child(crate::learn::song(s, t));
     }
     c = c.child(crate::learn::list(t, d));
     c = c.child(section(t, "Templates"));

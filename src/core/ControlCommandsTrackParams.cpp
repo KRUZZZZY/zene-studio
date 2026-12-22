@@ -36,6 +36,7 @@
 
 #include "AutomatableModel.h"
 #include "ComboBoxModel.h"
+#include "ControlCommandsLfoWave.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
@@ -103,6 +104,7 @@ QJsonObject paramJson(const NamedModel& param)
 		{QStringLiteral("default"), static_cast<double>(model->initValue<float>())},
 		{QStringLiteral("automated"), model->isAutomated()}};
 	if (const QJsonArray choices = choicesOf(param); !choices.isEmpty()) { row.insert(QStringLiteral("choices"), choices); }
+	if (param.name.endsWith(QLatin1String("lfo.wave"))) { row.insert(QStringLiteral("file"), lfoWaveFile(model)); }
 	return row;
 }
 
@@ -113,7 +115,7 @@ QJsonObject paramProperties()
 		{QStringLiteral("value"), numberProperty()}, {QStringLiteral("min"), numberProperty()},
 		{QStringLiteral("max"), numberProperty()}, {QStringLiteral("step"), numberProperty()},
 		{QStringLiteral("default"), numberProperty()}, {QStringLiteral("automated"), booleanProperty()},
-		{QStringLiteral("choices"), arrayProperty()}};
+		{QStringLiteral("choices"), arrayProperty()}, {QStringLiteral("file"), stringProperty()}};
 }
 
 //! The track `track` names and its knob `param`; false with \a error filled when either is missing.
@@ -279,7 +281,7 @@ void registerTrackParamCommands(ControlRegistry& registry)
 	list.description = QStringLiteral("A track's own knobs - not its instrument's or its effects' (plugin.param_get) and "
 		"not its mixer channel's (mixer.get_state). ") + names + QStringLiteral(" Each row: `param`, `display_name`, "
 		"`type` (float, int, bool), `value`, `min`, `max`, `step`, `default`, `automated` and, for a selector, "
-		"`choices` (their names; `value` counts them from 0). A track type with no "
+		"`choices` (their names; `value` counts them from 0); an lfo.wave also has `file`, its user wave's (track.lfo_wave_set). A track type with no "
 		"knobs of its own answers an empty list. Read-only.") + which;
 	list.argsSchema = objectSchema({{QStringLiteral("track"), stringProperty()}}, {QStringLiteral("track")});
 	list.resultSchema = objectSchema({{QStringLiteral("track"), stringProperty()}, {QStringLiteral("type"), stringProperty()},

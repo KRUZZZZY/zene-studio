@@ -66,6 +66,12 @@ public:
 	void loadSettings( const QDomElement & _this ) override;
 	QString nodeName() const override;
 
+	//! The shape of the wave; WaveShape::UserDefined plays the user's own.
+	IntModel* waveModel() { return &m_waveModel; }
+	//! The user's own wave, empty until one is chosen. Control thread.
+	std::shared_ptr<const SampleBuffer> userWave() const { return m_userDefSampleBuffer; }
+	void setUserDefSampleBuffer(std::shared_ptr<const SampleBuffer> buffer);
+
 
 public slots:
 	gui::ControllerDialog * createDialog( QWidget * _parent ) override;
@@ -103,7 +109,6 @@ private:
 	std::vector<std::shared_ptr<const SampleBuffer>> m_retiredUserDefSampleBuffers;
 	QTimer* m_userWaveReclaimTimer = nullptr;
 
-	void setUserDefSampleBuffer(std::shared_ptr<const SampleBuffer> buffer);
 	const SampleBuffer* acquireUserDefSampleBufferForRender() noexcept;
 	void releaseUserDefSampleBufferForRender() noexcept;
 	void reclaimRetiredUserDefSampleBuffers() noexcept;

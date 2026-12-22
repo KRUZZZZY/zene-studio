@@ -224,6 +224,7 @@ void registerControlCommands(ControlRegistry& registry)
 	registerSongControllerCommands(registry);  // Rune engine gaps: songcontroller.* (the Controller Rack's controllers)
 	registerMeterScopeCommand(registry);  // Rune engine lane 3: meter.scope
 	registerMidiTestCommands(registry);  // Rune engine lane 3: midi.test_*
+	registerLfoWaveCommands(registry);  // Rune engine lane 3: songcontroller.wave_set, track.lfo_wave_set
 	registerMidiEntryCommands(registry);  // Rune engine lane 3: midi.learn_start, note.step_input_set
 	registerBrowserFavoriteCommands(registry);  // Rune engine lane 3: browser.favorites_*
 	// The destructive waveform editor's first slice (board card #706): the

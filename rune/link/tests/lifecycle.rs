@@ -282,21 +282,24 @@ mod on_engine {
 
     #[test]
     fn keepalive_holds_an_idle_connection_that_the_engine_would_close() {
+        // Ten pings to an idle limit, so that a build machine that stalls for a few of them does not look like a lost
+        // connection (150 ms did: hosted windows, 2026-12-22); and more than two limits watched.
+        let (ping, limit) = (Duration::from_millis(80), Duration::from_millis(800));
         let d = dir();
         let sock = endpoint_in(&d);
-        let _fe = FakeEngine::start(&sock, FakeConfig { idle_close: Some(Duration::from_millis(150)), ..Default::default() }, None).unwrap();
+        let _fe = FakeEngine::start(&sock, FakeConfig { idle_close: Some(limit), ..Default::default() }, None).unwrap();
         let quiet = |keepalive| SessionOptions {
             subscribe_events: false,
             state_poll: Duration::from_secs(3600),
             conn: zene_link::ConnOptions { keepalive, ..Default::default() },
             ..opts(&d)
         };
-        let mut with = Session::attach(&sock, quiet(Some(Duration::from_millis(40))));
+        let mut with = Session::attach(&sock, quiet(Some(ping)));
         with.wait_ready(T).unwrap();
         let mut without = Session::attach(&sock, quiet(None));
         without.wait_ready(T).unwrap();
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_millis(700) {
+        while t0.elapsed() < limit * 5 / 2 {
             with.tick();
             without.tick();
             std::thread::sleep(Duration::from_millis(10));

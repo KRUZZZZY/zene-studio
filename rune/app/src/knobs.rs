@@ -2,14 +2,15 @@
 //! a track's own parameters (`track.param_list` / `track.param_set`, `track_window.rs`) and a song
 //! controller's (`songcontroller.list` / `songcontroller.param_set`, `ctl_rack.rs`); and for a device of a
 //! rack's parallel chain (`rack.get_state` / `plugin.param_set`, `cards_ui.rs`). A row is
-//! `{param, display_name, type: float|int|bool, value, min, max, step, default?, automated?, choices?}`;
+//! `{param, display_name, type: float|int|bool, value, min, max, step, default?, automated?, choices?, file?}`;
 //! nothing about any one parameter is written here but that three of them are keys of the keyboard. An LFO's
 //! shapes and multipliers are named by the engine's `choices` alone: an engine that sends none has a number there.
 //!
 //! - A **float or int** is a knob: drag up or down (Shift: fine), arrows (Shift: one engine step),
 //!   Enter or its number to type a value, double-click, Delete or Reset for the row's `default`.
 //! - A **bool** is a switch. A row with **`choices`** (its value is the index) is a radio group; more
-//!   than [`FEW`] of them open as a list from the chosen one's name.
+//!   than [`FEW`] of them open as a list from the chosen one's name. An LFO's wave has a **`file`** too, the user
+//!   wave's: it is chosen beside "User wave" (`songcontroller.wave_set`, `track.lfo_wave_set`), file and shape one step.
 //! - **One turn, one undo step.** A drag sends its values while it moves, as a mixer fader does (one request
 //!   in flight, the newest value next), and is heard. The engine merges a run on one knob into one step while
 //!   the values come less than 400 ms apart; a knob held still for longer opens a second engine step (a value
@@ -61,6 +62,8 @@ pub struct Row {
     pub default: Option<f64>,
     pub automated: bool,
     pub choices: Vec<String>,
+    /// An LFO's wave knob: the file of its user wave, empty for none.
+    pub file: Option<String>,
 }
 
 /// "Range import" of `tuning.range_import`: for the rows the engine gives no display name.
@@ -83,6 +86,7 @@ impl Row {
             default: v["default"].as_f64(),
             automated: v["automated"] == true,
             choices: v["choices"].as_array().map_or_else(Vec::new, |c| c.iter().map(|c| c.as_str().map_or(c.to_string(), String::from)).collect()),
+            file: v["file"].as_str().map(String::from),
             param,
         })
     }
@@ -427,7 +431,33 @@ fn selector(s: &App, t: &Theme, o: &Owner, r: &Row) -> El {
         }
         c = c.child(g);
     }
-    c
+    match wave_file(s, t, o, r) {
+        Some(w) => c.child(w),
+        None => c,
+    }
+}
+
+/// The user wave of an LFO: its file, and the chosen audio file loaded as another. Shown once "User wave" is the shape.
+fn wave_file(s: &App, t: &Theme, o: &Owner, r: &Row) -> Option<El> {
+    let file = r.file.as_deref()?;
+    let on = r.choices.get(r.value.round().max(0.0) as usize).is_some_and(|c| c == "User wave");
+    if !on && file.is_empty() {
+        return None;
+    }
+    let (cmd, args) = match o {
+        Owner::Track(id, _) => ("track.lfo_wave_set", json!({"track": id, "param": r.param})),
+        Owner::Controller(i, _) => ("songcontroller.wave_set", json!({"index": i})),
+        Owner::Device(..) => return None,
+    };
+    let with = |f: &str| { let mut a = args.clone(); a["file"] = json!(f); a };
+    let (key, chosen, who) = (o.key(&r.param), crate::drum_ui::chosen(s), format!("{} of {}", r.name, o.name()));
+    let name = if file.is_empty() { "none" } else { file.rsplit(['/', '\\']).next().unwrap_or(file) };
+    let load = if chosen.is_empty() { Command::Desk(DeskCmd::Say("Choose an audio file first".into())) } else { act(cmd, with(&chosen), "User Wave") };
+    let mut acts = row().gap(3.0).flex_wrap().child(btn(t, format!("{key}-load"), "Load the chosen file", format!("Load the chosen audio file as the user wave, {who}"), load));
+    if !file.is_empty() {
+        acts = acts.child(btn(t, format!("{key}-none"), "Remove wave", format!("Take the user wave {name} off, {who}"), act(cmd, with(""), "User Wave")));
+    }
+    Some(rune::col().gap(3.0).child(label(format!("User wave: {name}"), T_SMALL, t.text).key(format!("{key}-file"))).child(crate::drum_ui::file_row(s, t, &format!("{key}-pick"))).child(acts))
 }
 
 /// One row as its control.
@@ -442,7 +472,7 @@ pub fn control(s: &App, t: &Theme, o: &Owner, r: &Row) -> El {
 /// Rows laid out: the switches, the knobs, then the selectors.
 pub fn group(s: &App, t: &Theme, o: &Owner, rs: &[Row]) -> El {
     // W19: in MIDI learn each has its button (`learn.rs`).
-    let learn = |r: &Row| crate::learn::place_of(o, &r.param).and_then(|n| crate::learn::buttons(s, t, &o.key(&r.param), &format!("{} of {}", r.name, o.name()), &n));
+    let learn = |r: &Row| crate::learn::buttons(s, t, &o.key(&r.param), &format!("{} of {}", r.name, o.name()), &crate::learn::place_of(o, &r.param));
     let (mut sw, mut kn, mut se) = (row().w_full().gap(3.0).flex_wrap(), row().w_full().gap(4.0).flex_wrap(), rune::col().w_full().gap(4.0));
     for r in rs {
         let mut c = control(s, t, o, r);

@@ -81,7 +81,7 @@ fn clips(r: &Rig, track: &str) -> Vec<(i64, i64)> {
 }
 
 /// A mono 16-bit WAV of `secs` seconds with a hit every half second.
-fn wav(path: &std::path::Path, secs: u32) {
+pub fn wav(path: &std::path::Path, secs: u32) {
     let n = 44_100 * secs;
     let mut b = Vec::with_capacity(44 + 2 * n as usize);
     b.extend(b"RIFF");

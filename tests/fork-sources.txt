@@ -4959,3 +4959,5 @@ src/core/ControlCommandsChainTools.cpp
 src/core/ControlHandlerGuard.cpp
 src/core/ControlRequestLine.cpp
 src/gui/GuidedTour.cpp
+src/core/ControlCommandsLfoWave.cpp
+src/core/ControlCommandsLfoWave.h

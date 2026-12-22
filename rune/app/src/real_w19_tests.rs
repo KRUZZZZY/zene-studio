@@ -296,6 +296,53 @@ fn real_engine_knobs_learn_a_midi_controller_and_the_mappings_are_unmapped() {
 }
 
 #[test]
+fn real_engine_a_song_controllers_knob_and_the_songs_own_learn_a_controller() {
+    let Some(mut r) = Rig::start_midi("real-w19-learn-song") else { return };
+    let mut log = Vec::new();
+    let keys = instrument(&r, "Keys");
+    for n in ["Slow", "Wobble"] {
+        r.call("songcontroller.add", json!({"name": n}));
+    }
+    let maps = |r: &Rig| r.call("controller.surface_state", json!({}))["controls"].clone();
+    view(&mut r, &keys, "control");
+    press(&mut r, "midi-learn");
+    // Each: waiting is no step, the first controller is one, and its moves are none.
+    for (i, k) in ["knob:ctl-1:speed", "song-tempo", "song-pitch", "song-volume"].into_iter().enumerate() {
+        step(&mut r, &mut log, &format!("learn {k}"), 0, |r| press(r, &format!("learn-{k}")));
+        shown(&mut r, "learn-cancel");
+        let d = r.depth();
+        play(&r, [0xB0, 30 + i as i64, 64]);
+        shown(&mut r, &format!("unlearn-{k}"));
+        assert_eq!(r.depth() - d, 1, "{k}");
+    }
+    let had = maps(&r);
+    assert_eq!(had.as_array().unwrap().iter().map(|m| json!([m["index"], m["param"], m["track"], m["control"]])).collect::<Vec<_>>(),
+        [json!([1, "speed", null, "LFO Controller>Oscillator speed"]), json!([null, null, null, "Tempo"]), json!([null, null, null, "Master pitch"]), json!([null, null, null, "Master volume"])]);
+    assert!(r.rt.find("unlearn-knob:ctl-0:speed").is_none(), "the other LFO's is not mapped");
+    until(&mut r, "the list to name the controller", |r| crate::a11y_tests::tree_nodes(&r.rt).iter().any(|n| n["name"] == "Mapped: Wobble>Oscillator speed (CC 30 ch 1)"));
+    let d = r.depth();
+    play(&r, [0xB0, 30, 127]);
+    until(&mut r, "the knob to follow", |r| crate::a11y_tests::tree_nodes(&r.rt).iter().any(|n| n["key"] == "knob:ctl-1:speed" && n["value"].as_str().is_some_and(|x| x.starts_with("20"))));
+    play(&r, [0xB0, 31, 0]);
+    until(&mut r, "the tempo to follow", |r| r.rt.state.project.tempo as i64 == 10);
+    let settings = |r: &Rig| r.call("project.settings", json!({}));
+    play(&r, [0xB0, 32, 127]);
+    play(&r, [0xB0, 33, 0]);
+    until(&mut r, "the song's pitch and volume at the engine", |r| settings(r)["master_pitch"] == 12 && settings(r)["master_volume"] == 0);
+    assert_eq!(settings(&r)["tempo"], 10);
+    assert_eq!(r.depth(), d, "a controller's moves are no steps");
+    // Taken off where each stands, and an undo puts one back.
+    for k in ["knob:ctl-1:speed", "song-tempo", "song-pitch", "song-volume"] {
+        step(&mut r, &mut log, &format!("unmap {k}"), 1, |r| press(r, &format!("unlearn-{k}")));
+    }
+    assert_eq!(maps(&r), json!([]));
+    step(&mut r, &mut log, "undo", -1, |r| r.ctrl('z', false));
+    assert_eq!(maps(&r)[0]["control"], "Master volume");
+    let ev = json!({"mappings": had, "acts": log});
+    r.finish("learn-song.zene", &ev);
+}
+
+#[test]
 fn real_engine_a_midi_keyboard_enters_notes_step_by_step() {
     use crate::tools_ui::TCmd;
     let Some(mut r) = Rig::start_midi("real-w19-steps") else { return };
@@ -336,6 +383,16 @@ fn real_engine_a_midi_keyboard_enters_notes_step_by_step() {
     let want = [(0, 60), (g, 64), (3 * g, 60), (4 * g, 67)];
     assert_eq!(notes(&r), want);
     assert_eq!(r.depth() - d, 4, "a step a key");
+    // Two keys held together are one step.
+    play(&r, [0x90, 72, 100]);
+    play(&r, [0x90, 76, 60]);
+    play(&r, [0x80, 72, 0]);
+    play(&r, [0x80, 76, 0]);
+    until(&mut r, "the chord", |r| at(r) == 6 * g);
+    let chord = [want.as_slice(), &[(5 * g, 72), (5 * g, 76)]].concat();
+    assert_eq!(notes(&r), chord);
+    step(&mut r, &mut log, "undo the chord", -1, |r| r.ctrl('z', false));
+    assert_eq!(notes(&r), want);
     r.key(Key::Escape, Mods::default());
     until(&mut r, "the engine's step input off", |r| engine(r)["enabled"] == false);
     play(&r, [0x90, 70, 100]);

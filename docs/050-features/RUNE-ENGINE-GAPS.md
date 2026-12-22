@@ -287,7 +287,7 @@ against the interface build and `zene --engine`.
   LFO's `base`, `speed`, `amount`, `phase`, `wave` or `multiplier`; `connect` takes a parameter as `automation.*`
   addresses it (track + parameter) or by name (`target`) and refuses one that already has a connection or a MIDI
   mapping; `disconnect` takes it off. Each write is one action step that finds the controller by index and the
-  parameter by its address, never by pointer. Not done: renaming a controller, an LFO's user wave file, moving a
+  parameter by its address, never by pointer. Not done: renaming a controller, moving a
   controller in the list, and a peak controller's own knobs (they are its effect's: `plugin.param_get`). A journal
   step the Qt interface recorded on a controller's knob does not survive an undo of that controller's `add`
   followed by a redo (the redo makes a new object). Test: `tests/control-song-controllers.py` (ctest
@@ -346,7 +346,16 @@ bullet has a check in `tests/control-rune-engine-lane3.py` (ctest `ControlRuneEn
   parameters are not. Every such search is now `ControllerSurface::findModel`.
 - **Step entry from a MIDI keyboard without the interface** (D8): `note.step_input_set` / `_get` beside the
   `note.step_input` that was there. A rest and a step back are `position` (the cursor), so there is no command for
-  either. Test: `step-input`.
+  either. Keys held together are one step, a chord, each with its own velocity (`note.step_input` takes `velocities`
+  beside `keys`); the step goes in when the first of them is let go. Tests: `step-input`, `step-chord`.
+- **An LFO controller's own knob takes a MIDI controller** (2026-12-22): `controller.map`, `unmap`, `soft_takeover`,
+  `feedback` and `midi.learn_start` take `index` + `param`, as `songcontroller.param_set` does, and
+  `controller.surface_state` names such a mapping the same way. Before, these knobs could be reached only by a display
+  name, which two LFOs share. Test: `control-midi-test-client.py` (lfo-knobs), which also learns the song's tempo by
+  `target`.
+- **An LFO's user wave** (2026-12-22): `songcontroller.wave_set {index, file}` and `track.lfo_wave_set {track, param, file}`
+  set the wave file and choose the user wave, one undo step for both; the wave knob's row has `file`. Test:
+  `tests/control-rune-engine-knobs.py` (wave-file).
 
 - **An amplifier model on a slot** (D16): `plugin.open_file` takes `plugin` (`fx-<n>`; default the instrument), so a `.nam`
   opens in Neural Amp Modeler on any channel, track or clip. The load runs in the background: `dsp.get_state` has
@@ -390,7 +399,7 @@ bullet has a check in `tests/control-rune-engine-lane3.py` (ctest `ControlRuneEn
 | `freeze.bus` in a song with no clips said "the bus render failed (exit 1)" | the refusal says there is nothing to render |
 
 Open: `clip.move`, `clip.resize` and `clip.delete` do not reach a pattern's clips; `track.move` and `note.audition_start` refuse
-Pattern Editor tracks; no command sets an LFO's user wave file. Checks: `tests/control-rune-engine-knobs.py`.
+Pattern Editor tracks. Checks: `tests/control-rune-engine-knobs.py`.
 
 **Found by the front-end link (W20):** `shortcuts.set` took keys it could not read as an unbind; it refuses them now.
 `shortcuts.list` without a window lists the plug-ins bound to keys. `window.layout_save` replaces a layout of another

@@ -7102,3 +7102,8 @@ src/core/lv2/Lv2Proc.cpp	Rune on m0-train-89 (2026-12-22): the suspender behind 
 include/Lv2Proc.h	Rune on m0-train-89 (2026-12-22): test seam: whether the audio engine was held when the instance was freed.
 include/Lv2Worker.h	Rune on m0-train-89 (2026-12-22): end_run is not called through a missing worker interface, and gets the plug-in instance the LV2 specification names, not our worker; a plug-in that asks for the scheduler without offering one crashed the audio thread.
 tests/CMakeLists.txt	Rune on m0-train-89 (2026-12-22): SfzSimdGainAVXAlignmentTest finds the vendored Abseil on hosts that have none.
+include/LfoController.h	Rune engine lane 3 (2026-12-22): waveModel(), userWave() and a public setUserDefSampleBuffer(), for songcontroller.wave_set (tests/control-rune-engine-knobs.py wave-file).
+src/core/CMakeLists.txt	Rune engine lane 3 (2026-12-22): adds core/ControlCommandsLfoWave.cpp.
+tests/CMakeLists.txt	Rune engine lane 3 (2026-12-22): zene_test_with_ubsan() builds two sanitized tests where MinGW has no libubsan.
+src/core/midi/MidiJack.cpp	2026-12-22: zeneJackStopWait is weak everywhere but MSVC, which has no weak functions; the test that replaces it (MidiWorkerShutdownTest) is built on UNIX only.
+tests/CMakeLists.txt	2026-12-22: on a hosted macOS runner the test binaries leave out the debug map and what they do not reach (the runner ran out of disk at 81% of the build).

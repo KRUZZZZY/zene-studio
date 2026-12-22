@@ -29,7 +29,7 @@ pub const MAX_READS: usize = 8;
 /// W9: `pdc.report` too: a chain's latency settles in the engine after the edit that changed it
 /// (measured: an impulse response loaded, the report 256 frames later), with no event.
 /// What shows knobs a MIDI controller may move.
-const KNOB_READS: [&str; 3] = ["track.param_list ", "rack.get_state ", "dsp.get_state "];
+const KNOB_READS: [&str; 4] = ["track.param_list ", "rack.get_state ", "dsp.get_state ", "songcontroller.list "];
 
 pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500)), ("pdc.report", Duration::from_millis(1000)),
     // W19: a learn ends with the next controller moved.

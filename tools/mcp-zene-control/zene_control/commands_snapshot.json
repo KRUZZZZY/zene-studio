@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-22T04:23:54Z",
+  "captured_at": "2026-12-22T06:22:01Z",
   "commands": [
     {
       "args_schema": {
@@ -10020,6 +10020,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "index": {
+            "type": "integer"
+          },
           "param": {
             "type": "string"
           },
@@ -10065,6 +10068,9 @@
           },
           "feedback": {
             "type": "boolean"
+          },
+          "index": {
+            "type": "integer"
           },
           "mode": {
             "enum": [
@@ -10126,6 +10132,9 @@
           "feedback": {
             "type": "boolean"
           },
+          "index": {
+            "type": "integer"
+          },
           "param": {
             "type": "string"
           },
@@ -10147,7 +10156,7 @@
         ],
         "type": "object"
       },
-      "description": "Map a parameter to a MIDI controller without learn: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), a mixer channel's fader or pan ('track' its ch-<n> id, 'param' volume or pan), or by the name controller.surface_state shows ('target', which cannot tell two tracks of one name apart); control-change 'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and 'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step.",
+      "description": "Map a parameter to a MIDI controller without learn: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), a mixer channel's fader or pan ('track' its ch-<n> id, 'param' volume or pan), an LFO controller's knob ('index' and 'param' as songcontroller.param_set takes them), or by the name controller.surface_state shows ('target', which cannot tell two tracks of one name apart); control-change 'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and 'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step.",
       "group": "controller",
       "id": "controller.map",
       "mutating": true,
@@ -10240,6 +10249,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "index": {
+            "type": "integer"
+          },
           "param": {
             "type": "string"
           },
@@ -10289,6 +10301,9 @@
           "feedback": {
             "type": "boolean"
           },
+          "index": {
+            "type": "integer"
+          },
           "output_events_offered": {
             "maximum": 1919808,
             "minimum": 0,
@@ -10329,7 +10344,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Read-only: every control in this project that a MIDI controller drives, addressed by the model's fullDisplayName(), and by 'track' with 'parameter' (a device's) or 'param' (a track's own knob, a mixer channel's volume or pan), which tell two of one name apart. Each entry carries the MIDI channel and controller number, the soft-takeover flag and whether the hardware has already taken the control over ('captured'), the value the takeover waits for ('takeover_target'), the LED/feedback flag and the port's two output counters. 'output_events_written' is the count of control-changes this control's port actually handed to the MIDI client's output - the measurement the LED half is proved by, taken at the client boundary in MidiPort (include/MidiPort.h) and not self-reported by the command. This is how an agent reads a surface without a controller in hand.",
+      "description": "Read-only: every control in this project that a MIDI controller drives, addressed by the model's fullDisplayName(), and by 'track' with 'parameter' (a device's) or 'param' (a track's own knob, a mixer channel's volume or pan), or by 'index' and 'param' (an LFO controller's knob), which tell two of one name apart. Each entry carries the MIDI channel and controller number, the soft-takeover flag and whether the hardware has already taken the control over ('captured'), the value the takeover waits for ('takeover_target'), the LED/feedback flag and the port's two output counters. 'output_events_written' is the count of control-changes this control's port actually handed to the MIDI client's output - the measurement the LED half is proved by, taken at the client boundary in MidiPort (include/MidiPort.h) and not self-reported by the command. This is how an agent reads a surface without a controller in hand.",
       "group": "controller",
       "id": "controller.surface_state",
       "mutating": false,
@@ -10498,6 +10513,9 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "index": {
+            "type": "integer"
+          },
           "param": {
             "type": "string"
           },
@@ -16031,6 +16049,9 @@
           "feedback": {
             "type": "boolean"
           },
+          "index": {
+            "type": "integer"
+          },
           "param": {
             "type": "string"
           },
@@ -16050,7 +16071,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Map the parameter named - 'track' and 'parameter' or 'param', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; midi.learn_get_state says what is waited for and what the last one mapped.",
+      "description": "Map the parameter named - 'track' and 'parameter' or 'param', 'index' and 'param', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; midi.learn_get_state says what is waited for and what the last one mapped.",
       "group": "midi",
       "id": "midi.learn_start",
       "mutating": false,
@@ -21706,6 +21727,14 @@
             "minimum": 1,
             "type": "integer"
           },
+          "velocities": {
+            "items": {
+              "maximum": 200,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "velocity": {
             "maximum": 200,
             "minimum": 0,
@@ -21717,7 +21746,7 @@
         ],
         "type": "object"
       },
-      "description": "Step entry: put one note - or a chord, with `keys` - at the step cursor and move the cursor on by the grid step, so a phrase is entered one key at a time. `key` is one MIDI pitch (0..127) and `keys` a chord of up to 32 distinct pitches (one of the two, never both); `position` (ticks) starts the step somewhere else than the cursor and becomes the cursor; `length` is the note's length (default: the step); `step` is how far the cursor advances (default 12, a sixteenth note); `velocity` 0..200; `select` (default true) makes the new notes the selection. The cursor is edit state, not project state: it is not saved and `control.undo` does not move it, it takes the step's notes back. The note editor's Step input mode calls this command for a MIDI key and for a computer key alike, with its own grid and note length. Reversible through the ProjectJournal (one MidiClip checkpoint per step).",
+      "description": "Step entry: put one note - or a chord, with `keys` - at the step cursor and move the cursor on by the grid step, so a phrase is entered one key at a time. `key` is one MIDI pitch (0..127) and `keys` a chord of up to 32 distinct pitches (one of the two, never both); `position` (ticks) starts the step somewhere else than the cursor and becomes the cursor; `length` is the note's length (default: the step); `step` is how far the cursor advances (default 12, a sixteenth note); `velocity` 0..200, or `velocities`, one for each pitch of `keys` in its order; `select` (default true) makes the new notes the selection. The cursor is edit state, not project state: it is not saved and `control.undo` does not move it, it takes the step's notes back. The note editor's Step input mode calls this command for a MIDI key and for a computer key alike, with its own grid and note length. Reversible through the ProjectJournal (one MidiClip checkpoint per step).",
       "group": "note",
       "id": "note.step_input",
       "mutating": true,
@@ -21823,7 +21852,7 @@
         ],
         "type": "object"
       },
-      "description": "Step entry from a MIDI keyboard, with no interface needed: while `enabled`, each key the clip's track receives is entered through note.step_input - at the clip's step cursor, with `length` ticks, moving the cursor on by `step` (both 12, a sixteenth, until set; `length` follows a new `step` unless given) - one undo step per key. One clip at a time: enabling another moves it. `position` puts the cursor somewhere, enabled or not: on by a step is a rest, back by one goes over the last step again. The note editor's own Step input mode is separate: use one of them.",
+      "description": "Step entry from a MIDI keyboard, with no interface needed: while `enabled`, the keys the clip's track receives are entered through note.step_input - at the clip's step cursor, with `length` ticks, moving the cursor on by `step` (both 12, a sixteenth, until set; `length` follows a new `step` unless given). Keys held together are one step, a chord, each with its own velocity; it goes in when the first of them is let go. One undo step per step. One clip at a time: enabling another moves it. `position` puts the cursor somewhere, enabled or not: on by a step is a rest, back by one goes over the last step again. The note editor's own Step input mode is separate: use one of them.",
       "group": "note",
       "id": "note.step_input_set",
       "mutating": false,
@@ -36081,7 +36110,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The song's controllers - the Controller Rack's LFO controllers and the peak controllers its Peak Controller effects publish - in the order the project keeps them. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives), `drives` (their full names) and `params`. `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, `min`, `max`, `step` and, for wave and multiplier, `choices`; it is empty for the other types (a peak controller's knobs are its effect's: plugin.param_get). An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. Read-only.",
+      "description": "The song's controllers - the Controller Rack's LFO controllers and the peak controllers its Peak Controller effects publish - in the order the project keeps them. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives), `drives` (their full names) and `params`. `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, `min`, `max`, `step` and, for wave and multiplier, `choices` (the wave also has `file`, the user wave's, empty until songcontroller.wave_set names one); it is empty for the other types (a peak controller's knobs are its effect's: plugin.param_get). An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. Read-only.",
       "group": "songcontroller",
       "id": "songcontroller.list",
       "mutating": false,
@@ -36188,6 +36217,32 @@
       "description": "Give the controller at 'index' the name 'name' (any type of controller). The reply is its row with `previous` and `changed`. One undo step; none when it already has that name.",
       "group": "songcontroller",
       "id": "songcontroller.rename",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "file"
+        ],
+        "type": "object"
+      },
+      "description": "Set the user wave of the LFO controller at 'index' - to an audio file (WAV, FLAC, OGG...), one cycle of the wave from its first frame to its last, and choose the user wave as its shape. 'file' is an absolute path, or one a project file would hold (a path inside the user's or the factory samples); an empty one takes the user wave off and leaves the shape. A file that is missing is not_found, one that is no audio invalid_args, and nothing is written. The reply: `file`, `previous`, `wave` (the shape's number) and `changed`. One undo step for the file and the shape; none when both were so already.",
+      "group": "songcontroller",
+      "id": "songcontroller.wave_set",
       "mutating": true,
       "requires": [],
       "result_schema": {
@@ -38051,6 +38106,36 @@
     {
       "args_schema": {
         "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "param": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "param",
+          "track",
+          "file"
+        ],
+        "type": "object"
+      },
+      "description": "Set the user wave of an instrument track's envelope LFO - 'param' is its wave knob as track.param_list names it: env.vol.lfo.wave, env.cut.lfo.wave or env.res.lfo.wave - to an audio file (WAV, FLAC, OGG...), one cycle of the wave from its first frame to its last, and choose the user wave as its shape. 'file' is an absolute path, or one a project file would hold (a path inside the user's or the factory samples); an empty one takes the user wave off and leaves the shape. A file that is missing is not_found, one that is no audio invalid_args, and nothing is written. The reply: `file`, `previous`, `wave` (the shape's number) and `changed`. One undo step for the file and the shape; none when both were so already.",
+      "group": "track",
+      "id": "track.lfo_wave_set",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
         "properties": {},
         "required": [],
         "type": "object"
@@ -38212,6 +38297,9 @@
           "display_name": {
             "type": "string"
           },
+          "file": {
+            "type": "string"
+          },
           "max": {
             "type": "number"
           },
@@ -38256,7 +38344,7 @@
         ],
         "type": "object"
       },
-      "description": "A track's own knobs - not its instrument's or its effects' (plugin.param_get) and not its mixer channel's (mixer.get_state). An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. An instrument track also has its window's other pages, a prefix each: filter.enabled, type, cutoff, q; env.vol.*, env.cut.* and env.res.* (predelay, attack, hold, decay, sustain, release, amount, lfo.predelay, lfo.attack, lfo.speed, lfo.amount, lfo.wave, lfo.x100, lfo.env_amount); chord.enabled, type, range; arp.enabled, type, range, repeats, cycle, skip, miss, time, gate, direction, mode; midi.in.enabled, channel (0 any), velocity (-1 as played); midi.out.enabled, channel, velocity, note, program, bank_msb, bank_lsb (-1 off); midi.base_velocity; tuning.enabled, scale, keymap, range_import. Each row: `param`, `display_name`, `type` (float, int, bool), `value`, `min`, `max`, `step`, `default`, `automated` and, for a selector, `choices` (their names; `value` counts them from 0). A track type with no knobs of its own answers an empty list. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+      "description": "A track's own knobs - not its instrument's or its effects' (plugin.param_get) and not its mixer channel's (mixer.get_state). An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. An instrument track also has its window's other pages, a prefix each: filter.enabled, type, cutoff, q; env.vol.*, env.cut.* and env.res.* (predelay, attack, hold, decay, sustain, release, amount, lfo.predelay, lfo.attack, lfo.speed, lfo.amount, lfo.wave, lfo.x100, lfo.env_amount); chord.enabled, type, range; arp.enabled, type, range, repeats, cycle, skip, miss, time, gate, direction, mode; midi.in.enabled, channel (0 any), velocity (-1 as played); midi.out.enabled, channel, velocity, note, program, bank_msb, bank_lsb (-1 off); midi.base_velocity; tuning.enabled, scale, keymap, range_import. Each row: `param`, `display_name`, `type` (float, int, bool), `value`, `min`, `max`, `step`, `default`, `automated` and, for a selector, `choices` (their names; `value` counts them from 0); an lfo.wave also has `file`, its user wave's (track.lfo_wave_set). A track type with no knobs of its own answers an empty list. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
       "group": "track",
       "id": "track.param_list",
       "mutating": false,
@@ -38323,6 +38411,9 @@
             "type": "number"
           },
           "display_name": {
+            "type": "string"
+          },
+          "file": {
             "type": "string"
           },
           "max": {
@@ -45192,7 +45283,7 @@
       }
     }
   ],
-  "count": 987,
+  "count": 989,
   "instance": {
     "binary": null,
     "binary_bytes": null,
@@ -45200,15 +45291,15 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-a8f4cgyc/zene.sock",
-    "version": "0.4.0-alpha.14255+688da60"
+    "source_socket": "/tmp/zctl-run-jcksnk51/zene.sock",
+    "version": "0.4.0-alpha.14260+496a448"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 81,
-    "id_count": 987,
-    "ids_sha256": "9533dc830d363f9501423cc2302b74e5b2100a88c74f4013ba39e655a110df87"
+    "id_count": 989,
+    "ids_sha256": "bdbb1f5887feb87b49db68792c1119a660a657989a1678ab9d6df3a7d9d215c6"
   }
 }
