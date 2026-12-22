@@ -117,6 +117,7 @@ private:
     Float sustain { 0 };
     Float sustainThreshold { config::virtuallyZero };
     int releaseDelay { 0 };
+    int cancelReleaseDelay { -1 };
     bool shouldRelease { false };
     bool freeRunning { false };
     Float transitionDelta {};
