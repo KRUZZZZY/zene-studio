@@ -38039,7 +38039,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Show a cross-hair cursor across the arranger - a vertical and a horizontal guide through the pointer - or hide it ('enabled'; toggles when left out). A preference in the config file; one undo step.",
+      "description": "Show a cross-hair cursor across the arranger, the note editor and the automation editor - a vertical and a horizontal guide through the pointer - or hide it ('enabled'; toggles when left out). A preference in the config file; one undo step.",
       "group": "view",
       "id": "view.crosshair",
       "mutating": true,

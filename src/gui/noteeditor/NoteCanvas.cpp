@@ -31,6 +31,7 @@
 #include <QPaintEvent>
 
 #include "Accessibility.h"
+#include "CrosshairGuides.h"
 #include "DesignTokens.h"
 #include "Engine.h"
 #include "MidiClip.h"
@@ -136,6 +137,9 @@ NoteCanvas::NoteCanvas(NoteEditor* editor)
 			"Ctrl+Shift+L the editable note list."));
 	installKeyboardAccess();  // theme 10 (NoteCanvasAccess.cpp)
 	repaintOnMeterChange(this);
+	// 0.5.0 Q050-476 / WF-109: the shared cross-hair guides follow the pointer here too
+	// (distinct from the classic piano roll's noteCrosshair).
+	installCrosshairGuides(this, QStringLiteral("noteEditorCrosshair"));
 }
 
 void NoteCanvas::followSongMeter(NoteEditorState& state)

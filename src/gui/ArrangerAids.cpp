@@ -26,11 +26,7 @@
 
 #include <cmath>
 
-#include <QCursor>
 #include <QEvent>
-#include <QPainter>
-#include <QPointer>
-#include <QTimer>
 #include <QWidget>
 #ifndef QT_NO_GESTURES
 #include <QGestureEvent>
@@ -40,7 +36,7 @@
 #include "ArrangerZoom.h"
 #include "AutomatableModel.h"
 #include "ControlRegistry.h"
-#include "DesignTokens.h"
+#include "CrosshairGuides.h"
 #include "GuiApplication.h"
 #include "SongEditor.h"
 #include "TrackContainerView.h"
@@ -51,66 +47,6 @@ namespace lmms::gui
 
 namespace
 {
-
-constexpr int PollMs = 33;          //!< about 30 times a second, only while shown
-
-//! The guides: a transparent child over the whole arranger that follows the pointer. It never takes a
-//! mouse event, so the arranger's own gestures are untouched.
-class CrosshairOverlay : public QWidget
-{
-public:
-	explicit CrosshairOverlay(QWidget* arranger) :
-		QWidget(arranger),
-		m_timer(new QTimer(this))
-	{
-		setObjectName(QStringLiteral("arrangerCrosshair"));
-		setAttribute(Qt::WA_TransparentForMouseEvents);
-		setAttribute(Qt::WA_NoSystemBackground);
-		setFocusPolicy(Qt::NoFocus);
-		arranger->installEventFilter(this);
-		connect(m_timer, &QTimer::timeout, this, [this] { follow(); });
-		hide();
-	}
-
-	void setShown(bool shown)
-	{
-		setGeometry(parentWidget()->rect());
-		setVisible(shown);
-		raise();
-		if (shown) { m_timer->start(PollMs); } else { m_timer->stop(); }
-	}
-
-protected:
-	bool eventFilter(QObject* watched, QEvent* event) override
-	{
-		if (watched == parentWidget() && event->type() == QEvent::Resize) { setGeometry(parentWidget()->rect()); }
-		return false;
-	}
-
-	void paintEvent(QPaintEvent*) override
-	{
-		if (!rect().contains(m_at)) { return; }
-		QPainter p(this);
-		QColor line = tokens::palette().playhead;
-		line.setAlpha(110);
-		p.setPen(QPen(line, 1, Qt::DashLine));
-		p.drawLine(m_at.x(), 0, m_at.x(), height());
-		p.drawLine(0, m_at.y(), width(), m_at.y());
-	}
-
-private:
-	void follow()
-	{
-		const QPoint at = mapFromGlobal(QCursor::pos());
-		const QPoint next = rect().contains(at) ? at : QPoint(-1, -1);
-		if (next == m_at) { return; }
-		m_at = next;
-		update();
-	}
-
-	QTimer* m_timer;
-	QPoint m_at{-1, -1};
-};
 
 /*! A pinch on the arranger. 0.5.0 theme 9: it zooms continuously (as finely as the zoom model goes) around
  *  the tick under the pinch's centre where it began, and the zoom it started from joins the history
@@ -160,15 +96,18 @@ private:
 };
 #endif // QT_NO_GESTURES
 
-QPointer<CrosshairOverlay> s_overlay;
-bool s_shown = false;
+bool aidsInstalledOn(QWidget* arranger)
+{
+	return arranger->property("arrangerAids").toBool();
+}
 
 } // namespace
 
 void installArrangerAids(QWidget* arranger)
 {
-	if (arranger == nullptr || !s_overlay.isNull()) { return; }
-	s_overlay = new CrosshairOverlay(arranger);
+	if (arranger == nullptr || aidsInstalledOn(arranger)) { return; }
+	arranger->setProperty("arrangerAids", true);
+	installCrosshairGuides(arranger, QStringLiteral("arrangerCrosshair"));
 #ifndef QT_NO_GESTURES
 	new PinchZoom(arranger);
 #endif
@@ -178,18 +117,16 @@ void installArrangerAids(QWidget* arranger)
 	auto* container = qobject_cast<TrackContainerView*>(arranger);
 	touch::installSingleTouch(container != nullptr && container->contentWidget() != nullptr
 		? container->contentWidget()->viewport() : arranger);
-	s_overlay->setShown(s_shown);
 }
 
 void showCrosshair(bool shown)
 {
-	s_shown = shown;
-	if (!s_overlay.isNull()) { s_overlay->setShown(shown); }
+	showCrosshairGuides(shown);
 }
 
 bool crosshairShown()
 {
-	return s_shown;
+	return guidesShown();
 }
 
 } // namespace lmms::gui

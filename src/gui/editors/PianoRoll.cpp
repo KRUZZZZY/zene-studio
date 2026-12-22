@@ -55,6 +55,7 @@
 #include "Clipboard.h"
 #include "ComboBox.h"
 #include "ConfigManager.h"
+#include "CrosshairGuides.h"
 #include "DataFile.h"
 #include "DeprecationHelper.h"
 #include "DetuningHelper.h"
@@ -478,6 +479,9 @@ PianoRoll::PianoRoll() :
 
 	// trigger a redraw if keymap definitions change (different keys may become disabled)
 	connect(Engine::getSong(), SIGNAL(keymapListChanged(int)), this, SLOT(update()));
+
+	// 0.5.0 Q050-476 / WF-109: the shared cross-hair guides follow the pointer here too.
+	installCrosshairGuides(this, QStringLiteral("noteCrosshair"));
 }
 
 

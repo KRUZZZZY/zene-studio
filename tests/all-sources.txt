@@ -396,6 +396,7 @@ include/CrashReporterContext.h
 include/CrashReporterFormat.h
 include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
+include/CrosshairGuides.h
 include/DataFile.h
 include/DawProjectInterchange.h
 include/Delay.h
@@ -2538,6 +2539,7 @@ src/gui/ControllerView.cpp
 src/gui/Controls.cpp
 src/gui/CrashReportMenu.cpp
 src/gui/CrossfadeEditorDialog.cpp
+src/gui/CrosshairGuides.cpp
 src/gui/DrumRackPanel.cpp
 src/gui/EffectControlDialog.cpp
 src/gui/EffectDeviceMenu.cpp
@@ -3695,6 +3697,7 @@ tests/src/gui/ControllerTemplateMenuTest.cpp
 tests/src/gui/CpuDiagnosticsDialogTest.cpp
 tests/src/gui/CrashReportMenuTest.cpp
 tests/src/gui/CrossfadeEditorTest.cpp
+tests/src/gui/CrosshairGuidesTest.cpp
 tests/src/gui/DelayControlsDialog.h
 tests/src/gui/DesignTokensTest.cpp
 tests/src/gui/DevicePanelTest.cpp

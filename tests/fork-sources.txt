@@ -813,11 +813,13 @@
 # Train 29: retain independently accepted Linux Qt5 compile/scanner regressions and MinGW no-gestures regression.
 include/ControlNoteRecord.h
 include/ControlStepInput.h
+include/CrosshairGuides.h
 src/core/ControlCommandsNoteRecord.cpp
 src/core/ControlCommandsNoteStepInput.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlStepInput.cpp
 src/core/InstrumentLayerZoneRemap.cpp
+src/gui/CrosshairGuides.cpp
 src/gui/noteeditor/NoteStepInput.cpp
 include/ControlPathRules.h
 include/ControlPipePath.h
