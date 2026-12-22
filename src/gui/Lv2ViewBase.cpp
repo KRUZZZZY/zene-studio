@@ -205,7 +205,9 @@ Lv2ViewBase::Lv2ViewBase(QWidget* meAsWidget, Lv2ControlBase *ctrlBase) :
 
 Lv2ViewBase::~Lv2ViewBase() {
 	closeHelpWindow();
-	delete m_helpWindow;
+	// m_helpWindow is a QPointer: null when the workspace already destroyed it,
+	// so this delete is a no-op then and the normal deletion otherwise.
+	delete m_helpWindow.data();
 	// TODO: hide UI if required
 }
 
@@ -221,7 +223,7 @@ void Lv2ViewBase::toggleUI()
 
 void Lv2ViewBase::toggleHelp(bool visible)
 {
-	if (m_helpWindow)
+	if (!m_helpWindow.isNull())
 	{
 		if (visible) { m_helpWindow->show(); m_helpWindow->raise(); }
 		else { m_helpWindow->hide(); }
@@ -233,7 +235,7 @@ void Lv2ViewBase::toggleHelp(bool visible)
 
 void Lv2ViewBase::closeHelpWindow()
 {
-	if (m_helpWindow) { m_helpWindow->close(); }
+	if (!m_helpWindow.isNull()) { m_helpWindow->close(); }
 }
 
 

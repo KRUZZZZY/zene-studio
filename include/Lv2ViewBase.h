@@ -30,6 +30,8 @@
 #ifdef LMMS_HAVE_LV2
 
 
+#include <QPointer>
+
 #include "LinkedModelGroupViews.h"
 #include "lmms_export.h"
 #include "Lv2Basics.h"
@@ -115,7 +117,12 @@ private:
 
 	//! Numbers of controls per row; must be multiple of 2 for mono effects
 	const int m_colNum = 6;
-	QMdiSubWindow* m_helpWindow = nullptr;
+	//! The help subwindow is owned by the main window's workspace
+	//! (MainWindow::addWindowedWidget parents it to the workspace viewport), which can
+	//! destroy it before this view; QPointer clears itself then, so every use below
+	//! (destructor delete, toggleHelp, closeHelpWindow) is a safe no-op instead of a
+	//! use-after-free / double-delete.
+	QPointer<QMdiSubWindow> m_helpWindow;
 	HelpWindowEventFilter m_helpWindowEventFilter;
 };
 
