@@ -99,8 +99,11 @@ const ReversibilityRow kVcaRows[] = {
 		"action checkpoint: the recorded undo step re-creates the group with its "
 		"id, name, fader, mute, solo, phase-lock flag, member channels and edit "
 		"tracks, through the same Mixer::createVcaGroup + VcaGroup::addMember + "
-		"VcaGroup::addEditTrack calls the write path uses. Deleting a group "
-		"deletes no channel, so the members come back on the same indices",
+		"VcaGroup::addEditTrack calls the write path uses, and restores every "
+		"channel's mute model and transient pre-solo cache captured at removal "
+		"(deleting the soloing group deactivates its solo first, through "
+		"Mixer::deleteVcaGroup). Deleting a group deletes no channel, so the "
+		"members come back on the same indices",
 		""),
 	R("vca.rename", RC::TrueInverse, true,
 		"the name is a plain QString on the group rather than an AutomatableModel, "

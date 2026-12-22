@@ -44,6 +44,7 @@
  */
 
 #include <memory>
+#include <utility>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -88,6 +89,14 @@ struct GroupSnapshot
 	bool suspended = false;
 	std::vector<mix_ch_t> members;
 	std::vector<int> tracks;
+	//! Every channel's mute model and transient pre-solo cache at removal
+	//! time, by stable channel id (cluster new-p12-58). Deleting a soloed
+	//! group deactivates its solo, so the channels on the way back must be
+	//! put to these captured values explicitly: re-applying the restored
+	//! group's solo alone would capture whatever mutes are live at undo
+	//! time as the new pre-solo cache.
+	std::vector<std::pair<QString, bool>> channelMutes;
+	std::vector<std::pair<QString, bool>> muteBeforeSolo;
 };
 
 /*! The shared state of one `vca.remove` undo/redo pair (new-p21-82). The undo
@@ -104,7 +113,7 @@ struct RemoveRestoreState
 	bool restored = false;
 };
 
-GroupSnapshot snapshotGroup(VcaGroup* group)
+GroupSnapshot snapshotGroup(VcaGroup* group, Mixer* mixer)
 {
 	GroupSnapshot snap;
 	snap.id = group->id();
@@ -120,7 +129,25 @@ GroupSnapshot snapshotGroup(VcaGroup* group)
 	snap.suspended = group->isSuspended();
 	snap.members = group->members();
 	snap.tracks = group->editTracks();
+	for (int i = 0; i < static_cast<int>(mixer->numChannels()); ++i)
+	{
+		MixerChannel* channel = mixer->mixerChannel(i);
+		const QString channelId = control::channelIdOf(channel);
+		snap.channelMutes.push_back({channelId, channel->m_muteModel.value()});
+		snap.muteBeforeSolo.push_back({channelId, channel->m_muteBeforeSolo});
+	}
 	return snap;
+}
+
+//! Resolve a stable channel id against the live mix (cluster new-p12-58).
+MixerChannel* channelByStableId(Mixer* mixer, const QString& id)
+{
+	for (int i = 0; i < static_cast<int>(mixer->numChannels()); ++i)
+	{
+		MixerChannel* channel = mixer->mixerChannel(i);
+		if (control::channelIdOf(channel) == id) { return channel; }
+	}
+	return nullptr;
 }
 
 /*! Re-create `snap` on `mixer`, through the SAME calls the write path uses
@@ -171,6 +198,26 @@ VcaGroup* restoreGroup(Mixer* mixer, const GroupSnapshot& snap)
 	group->vcaModel()->setValue(snap.volume);
 	group->muteModel()->setValue(snap.muted);
 	group->soloModel()->setValue(snap.soloed);
+	// The solo write above activates a solo from whatever mutes are live
+	// now, capturing them as the pre-solo cache. Put every channel's mute
+	// and cache back to the values captured at removal time (the same
+	// explicit restore vca.set_solo's transaction inverse performs), so
+	// unsoloing the restored group restores the mutes it captured at
+	// removal - not the state the delete/undo round trip left behind.
+	for (const auto& entry : snap.channelMutes)
+	{
+		if (MixerChannel* channel = channelByStableId(mixer, entry.first))
+		{
+			channel->m_muteModel.setValue(entry.second);
+		}
+	}
+	for (const auto& entry : snap.muteBeforeSolo)
+	{
+		if (MixerChannel* channel = channelByStableId(mixer, entry.first))
+		{
+			channel->m_muteBeforeSolo = entry.second;
+		}
+	}
 	// The links and parent change what the members publish, and a value equal to the default emits nothing.
 	mixer->refreshGroups();
 	return group;
@@ -249,7 +296,7 @@ ControlResult removeGroup(const QJsonObject& args)
 		return error;
 	}
 	Mixer* mixer = Engine::mixer();
-	const GroupSnapshot snap = snapshotGroup(group);
+	const GroupSnapshot snap = snapshotGroup(group, mixer);
 	const QString id = vcaGroupId(snap.id);
 	// The members play at unity again the moment the group is gone
 	// (Mixer::deleteVcaGroup calls refreshGroups), and the edit set goes with
