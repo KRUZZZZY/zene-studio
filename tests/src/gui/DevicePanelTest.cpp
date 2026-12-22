@@ -258,6 +258,20 @@ QString channelCaption(const QString& channel)
 }
 
 //! One track kind and the words its Inspector caption says (gui-1201: what a person reads, never a key).
+//! new-p23-120 (r2): captures the retired channel field's widget image before deleteLater runs.
+//! The retired section is hidden by retireSection, so the field itself is shown in its own
+//! top-level window here - its text is then readable in the screenshot, which is exactly
+//! what the unfixed sync would have overwritten. Returns an empty image when the field is gone.
+QImage retiredChannelFieldImage(QLineEdit* retired)
+{
+	if (retired == nullptr) { return QImage(); }
+	retired->setWindowFlag(Qt::Window, true);
+	retired->resize(500, 40);
+	retired->show();
+	QCoreApplication::processEvents();
+	return retired->grab().toImage();
+}
+
 struct KindCaption
 {
 	Track::Type type;
@@ -2282,6 +2296,46 @@ private slots:
 		QCoreApplication::processEvents();
 		QCOMPARE(valueLabels().at(0)->text(), QStringLiteral("Riff"));
 		QCOMPARE(valueLabels().at(1)->text(), QStringLiteral("2"));
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
+	//! new-p23-120: retireSection must clear the channel/clip QPointer caches when their ancestor
+	//! section is retired, not only when deleteLater runs. Without that, rebuild()->syncToggles()
+	//! in the same call stack (before processEvents) still writes to the retired widget.
+	void theRetiredChannelSectionIsNotSynced()
+	{
+		ShellSelection::instance()->setTrack(nullptr);
+		QCoreApplication::processEvents();
+		auto* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* mixerChannel = Engine::mixer()->mixerChannel(index);
+		const QString channel = control::channelIdOf(mixerChannel);
+		const QString before = mixerChannel->m_name;
+		InspectorPanel inspector;
+		inspector.show();
+		ShellSelection::instance()->setChannel(channel);
+		inspector.rebuild();
+		QCoreApplication::processEvents();
+		QPointer<QLineEdit> retired = childNamed<QLineEdit>(&inspector, QStringLiteral("Channel name"));
+		QVERIFY(!retired.isNull());
+		QCOMPARE(retired->text(), before);
+		retired->setText(QStringLiteral("Retired text"));
+		// Retire the channel section without a replacement, and do not process deleteLater.
+		ShellSelection::instance()->setTrack(track);
+		inspector.rebuild();
+		// Rename the channel directly and rebuild again, still before deleteLater runs.
+		mixerChannel->m_name = QStringLiteral("Renamed elsewhere");
+		inspector.rebuild();
+		QVERIFY(!retired.isNull());
+		// Capture before the assert so the unfixed build's overwritten field is recorded too (r2).
+		if (const QByteArray path = qgetenv("ZENE_RETIRED_FIELD_PNG"); !path.isEmpty())
+		{
+			QVERIFY(!retiredChannelFieldImage(retired).isNull());
+			QVERIFY2(retired->grab().save(QString::fromUtf8(path)), "the retired-field screenshot was not written");
+		}
+		QCOMPARE(retired->text(), QStringLiteral("Retired text"));
+		QCoreApplication::processEvents();
 		ShellSelection::instance()->setTrack(nullptr);
 		delete track;
 	}
