@@ -28,14 +28,18 @@
 
 #include <QtTest>
 
+#include <QTemporaryDir>
+
 #include <algorithm>
 #include <memory>
 #include <vector>
 
 #include "ArrangementEdits.h"
+#include "AudioEngine.h"
 #include "Clip.h"
 #include "MidiClip.h"
 #include "ProjectJournal.h"
+#include "ProvenanceSection.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
@@ -78,6 +82,34 @@ SampleClip* sampleClipWithSound(SampleTrack* track)
 	clip->setSampleBuffer(std::make_shared<SampleBuffer>(frames.data(), frames.size(), 44100));
 	clip->changeLength(TimePos(Bar));
 	return clip;
+}
+
+//! A sample track with \a count clips of \a length ticks laid end to end from \a at, each playing
+//! \a level. clip.consolidate renders the clips' own audio, so they need a real sample buffer.
+SampleTrack* sampleTrackWith(tick_t at, int count, tick_t length, float level)
+{
+	auto* track = new SampleTrack(Engine::getSong());
+	const int rate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+	const auto frames = static_cast<std::size_t>(Engine::framesPerTick(rate) * length);
+	for (int i = 0; i < count; ++i)
+	{
+		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(at + i * length)));
+		if (clip == nullptr) { return nullptr; }
+		const std::vector<SampleFrame> data(frames, SampleFrame(level, level));
+		clip->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
+		clip->movePosition(TimePos(at + i * length));
+		clip->setAutoResize(false);
+	}
+	return track;
+}
+
+//! Selects [\a start, \a end) over exactly \a tracks - the argument range.consolidate works from.
+bool selectRangeOver(const QVector<Track*>& tracks, tick_t start, tick_t end)
+{
+	QJsonArray ids;
+	for (Track* track : tracks) { ids.append(control::trackIdOf(track)); }
+	return run(QStringLiteral("range.set"), {{QStringLiteral("start"), start}, {QStringLiteral("end"), end},
+		{QStringLiteral("tracks"), ids}}).ok;
 }
 
 } // namespace
@@ -375,6 +407,95 @@ private slots:
 		QVERIFY2(ran.ok, qPrintable(ran.errorMessage));
 		QVERIFY(ran.result.value(QStringLiteral("consolidated")).toArray().isEmpty());
 		QVERIFY(ran.result.value(QStringLiteral("refused")).toArray().isEmpty());
+	}
+
+	/*! Finding review-4a01e6dd0: range.consolidate is registered NOT-mutating, yet it runs the
+	 *  MUTATING clip.consolidate. A nested record may be suppressed only while an enclosing handler
+	 *  is itself mutating; suppressing it under a non-mutating wrapper leaves the step the child
+	 *  pushed with nothing describing it - the child's inverse and its provenance change are lost.
+	 *  ONE record for the one journal step, and one honest undo that puts the source clips back. */
+	void rangeConsolidateRecordsTheMutatingChildItRuns()
+	{
+		SampleTrack* samples = sampleTrackWith(Bar, 2, Bar, 0.5f);
+		QVERIFY(samples != nullptr);
+		QVERIFY(selectRangeOver({samples}, Bar, 3 * Bar));
+		QTemporaryDir output;
+		QVERIFY(output.isValid());
+		Engine::getSong()->noteProjectSaved(output.filePath(QStringLiteral("nesting.mmp")));
+		ControlRegistry* registry = ControlRegistry::instance();
+		registry->clearTransactions();
+		const provenance::Section& section = provenance::Section::instance();
+		const int changesBefore = section.size();
+
+		const ControlResult ran = run(QStringLiteral("range.consolidate"));
+		QVERIFY2(ran.ok, qPrintable(ran.errorMessage));
+		QCOMPARE(ran.result.value(QStringLiteral("consolidated")).toArray().size(), 1);
+		// The child really rendered: its one replacement clip plays a file.
+		auto* consolidated = dynamic_cast<SampleClip*>(samples->getClips().front());
+		QVERIFY(consolidated != nullptr && !consolidated->sampleFile().isEmpty());
+
+		QCOMPARE(registry->transactionCount(), 1);
+		const ControlRegistry::Transaction* record = registry->lastTransaction();
+		QVERIFY(record != nullptr);
+		QCOMPARE(record->command, QStringLiteral("clip.consolidate"));
+		QVERIFY2(record->reversible, qPrintable(record->mechanism));
+		QCOMPARE(record->inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+		QVERIFY(record->step != 0);
+
+		QCOMPARE(section.size(), changesBefore + 1);
+		QCOMPARE(section.at(section.size() - 1).command, QStringLiteral("clip.consolidate"));
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(spans(samples).size(), 2);
+	}
+
+	/*! The same wrapper over TWO sample tracks: those children share one journal step, so there is
+	 *  ONE record for it - named for the wrapper and listing both children, never two records for
+	 *  one step and never none (finding review-4a01e6dd0, the "no duplicate recording" half). */
+	void rangeConsolidateOverTwoTracksIsOneRecordForOneStep()
+	{
+		SampleTrack* first = sampleTrackWith(Bar, 1, Bar, 0.5f);
+		SampleTrack* second = sampleTrackWith(Bar, 1, Bar, 0.25f);
+		QVERIFY(first != nullptr && second != nullptr);
+		QVERIFY(selectRangeOver({first, second}, Bar, 3 * Bar));
+		QTemporaryDir output;
+		QVERIFY(output.isValid());
+		Engine::getSong()->noteProjectSaved(output.filePath(QStringLiteral("nesting.mmp")));
+		ControlRegistry* registry = ControlRegistry::instance();
+		registry->clearTransactions();
+		const provenance::Section& section = provenance::Section::instance();
+		const int changesBefore = section.size();
+
+		const ControlResult ran = run(QStringLiteral("range.consolidate"));
+		QVERIFY2(ran.ok, qPrintable(ran.errorMessage));
+		QCOMPARE(ran.result.value(QStringLiteral("consolidated")).toArray().size(), 2);
+		for (Track* track : {first, second})
+		{
+			auto* consolidated = dynamic_cast<SampleClip*>(track->getClips().front());
+			QVERIFY(consolidated != nullptr && !consolidated->sampleFile().isEmpty());
+		}
+
+		QCOMPARE(registry->transactionCount(), 1);
+		const ControlRegistry::Transaction* record = registry->lastTransaction();
+		QVERIFY(record != nullptr);
+		QCOMPARE(record->command, QStringLiteral("range.consolidate"));
+		QCOMPARE(record->commands, 2);
+		QVERIFY2(record->reversible, qPrintable(record->mechanism));
+		const QJsonArray children = record->inverse.value(QStringLiteral("children")).toArray();
+		QCOMPARE(children.size(), 2);
+		for (const QJsonValue& child : children)
+		{
+			QCOMPARE(child.toObject().value(QStringLiteral("command")).toString(), QStringLiteral("clip.consolidate"));
+			QVERIFY(child.toObject().value(QStringLiteral("reversible")).toBool());
+		}
+
+		QCOMPARE(section.size(), changesBefore + 1);
+		QCOMPARE(section.at(section.size() - 1).command, QStringLiteral("range.consolidate"));
+		QCOMPARE(section.at(section.size() - 1).nested, QStringLiteral("clip.consolidate clip.consolidate"));
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(spans(first).size(), 1);
+		QCOMPARE(spans(second).size(), 1);
 	}
 
 	//! Luna cluster 4890: a checkpointed range edit advertised ITSELF with empty args as its
