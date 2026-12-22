@@ -52,8 +52,13 @@
 // from NamModel.h: the macOS build targets below 10.15, where libc++ marks
 // std::filesystem unavailable, and that target never compiles this branch.
 #ifdef _WIN32
+// Guarded: the build and mingw's own headers may have defined them already.
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <filesystem>
 #include <windows.h>
 #endif
