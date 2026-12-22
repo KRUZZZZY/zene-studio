@@ -415,8 +415,12 @@ GuidedTour* GuidedTour::start(const QString& name, QWidget* window, QString* err
 	}
 	for (auto* old : window->findChildren<GuidedTour*>())
 	{
-		old->hide();  // gone from the screen now, deleted once control returns to the event loop
-		old->deleteLater();
+		// Delete at once, not with deleteLater: until the event loop processes a deferred
+		// deletion the old tour stays alive with its event filters on the window and its
+		// targets and its scrollbar connections, repositioning a stale overlay beside the
+		// new one. No caller reaches start() from inside the old tour (menu, command or
+		// manual link), so destroying it here cannot strand a running member call.
+		delete old;
 	}
 	auto* tour = new GuidedTour(steps, window);
 	tour->showStep(0);
