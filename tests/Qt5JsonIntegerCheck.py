@@ -17,7 +17,7 @@ include/DeprecationHelper.h (used by the src/core and tests files that predate t
 It calls QJsonValue::toInteger on Qt 6 and reproduces the same "default for a value that
 is not a whole, in-range integer" contract on Qt 5.
 
-The check has three deterministic layers:
+The check has four deterministic layers:
 
   * a source scan of the first-party trees (src, include, tests/src, plugins; vendored
     third-party trees excluded) for a `.toInteger(`/`->toInteger(` call that is not
@@ -28,16 +28,26 @@ The check has three deterministic layers:
     headers, with a Qt 5 moc standing in for the Qt 6-generated one, and compiled
     `-fsyntax-only`. Before the fix that is the hosted failure; after it, clean.
 
+  * a runtime probe (Qt 5 only): compile, link and run a small program that
+    includes DeprecationHelper.h and parses JSON text with QJsonDocument. Qt 5
+    stores every JSON number as a double, so 9007199254740993 arrives as
+    9007199254740992.0; jsonInteger() must return the default for it (and for
+    -9007199254740993), must still return exact integers below 2^53, and must
+    keep returning the default for 1.5 and for values at or beyond 2^63.
+
   * a port-specific assertion: inside ScriptClockTest::scheduleStateReportsUtf8Bytes()
     both `source_bytes` reads must be arguments of jsonInteger(). This keeps the check
     tied to the exact function the hosted linux-arm64 failure named, independently of
     the wider tree scan.
 
-Both halves prove themselves: the scan has red/green fixtures, and the probe compiles a
-known-bad `toInteger` control (must be rejected by the Qt 5 tree) and a known-good
-`toInt` control (must be accepted). Without a Qt 5 tree the probe reports itself skipped,
-never passed. The port-specific assertion also has a fixture pair: a direct .toInteger()
-read must be flagged while jsonInteger() reads must not.
+The scan has red/green fixtures, and the compile probe compiles a known-bad
+`toInteger` control (must be rejected by the Qt 5 tree) and a known-good `toInt`
+control (must be accepted). The runtime probe asserts both directions itself
+(rounded-above-2^53 values rejected, exact values accepted), so a probe that
+ran the unfixed helper cannot pass. Without a Qt 5 tree the probes report
+themselves skipped, never passed. The port-specific assertion also has a
+fixture pair: a direct .toInteger() read must be flagged while jsonInteger()
+reads must not.
 
 Usage:
   Qt5JsonIntegerCheck.py [--root DIR] [--build-dir DIR] [--cxx CXX]
@@ -132,6 +142,82 @@ void ScriptClockTest::scheduleStateReportsUtf8Bytes()
 	const qint64 perId = jsonInteger(clock.scheduleState(id).value(QStringLiteral("source_bytes")), -1);
 	qint64 inState = 0;
 	inState = jsonInteger(one.value(QStringLiteral("source_bytes")), -1);
+}
+"""
+
+# Qt 5 stores every JSON number as a double. 9007199254740993 (2^53 + 1) rounds
+# to 9007199254740992.0 on parse, and 9007199254740991 (2^53 - 1) is the largest
+# exactly representable integer, so above 2^53 the helper cannot tell a rounded
+# value from an exact one and must return the default instead of the altered
+# integer. The probe asserts both directions: it prints one line per check and
+# exits non-zero on the first failure.
+RUNTIME_PROBE = r"""\
+#include "DeprecationHelper.h"
+
+#include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cstdio>
+
+namespace
+{
+
+int failures = 0;
+
+void checkParsed(const char* json, qint64 expected)
+{
+	const QJsonObject object = QJsonDocument::fromJson(QByteArray(json)).object();
+	const qint64 actual = lmms::jsonInteger(object.value(QStringLiteral("v")), -1);
+	if (actual != expected)
+	{
+		std::printf("FAIL jsonInteger(%s) = %lld, expected %lld\n", json,
+			static_cast<long long>(actual), static_cast<long long>(expected));
+		++failures;
+		return;
+	}
+	std::printf("ok jsonInteger(%s) = %lld\n", json, static_cast<long long>(actual));
+}
+
+void checkConstructed(double number, qint64 expected)
+{
+	const qint64 actual = lmms::jsonInteger(QJsonValue(number), -1);
+	if (actual != expected)
+	{
+		std::printf("FAIL jsonInteger(QJsonValue(%.17g)) = %lld, expected %lld\n", number,
+			static_cast<long long>(actual), static_cast<long long>(expected));
+		++failures;
+		return;
+	}
+	std::printf("ok jsonInteger(QJsonValue(%.17g)) = %lld\n", number,
+		static_cast<long long>(actual));
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+	QCoreApplication application(argc, argv);
+
+	// Above 2^53 a JSON integer is rounded by the double parse; the helper must
+	// not hand the altered value back as if it were the parsed integer.
+	checkParsed("{\"v\":9007199254740993}", -1);
+	checkParsed("{\"v\":-9007199254740993}", -1);
+	// The largest exact integer and ordinary values still convert exactly.
+	checkParsed("{\"v\":9007199254740991}", 9007199254740991LL);
+	checkParsed("{\"v\":42}", 42);
+	checkParsed("{\"v\":0}", 0);
+	// Non-whole and out-of-qint64-range values keep returning the default.
+	checkParsed("{\"v\":1.5}", -1);
+	checkParsed("{\"v\":9223372036854775808}", -1);
+	checkConstructed(9223372036854775808.0, -1);
+
+	if (failures != 0)
+	{
+		std::printf("RUNTIME PROBE FAIL: %d check(s) failed\n", failures);
+		return 1;
+	}
+	std::printf("RUNTIME PROBE PASS\n");
+	return 0;
 }
 """
 
@@ -283,6 +369,40 @@ def qt5_flags():
 	return pkg_flags(("Qt5Widgets", "Qt5Xml", "Qt5Network", "Qt5Test"), "--cflags")
 
 
+def qt5_libs():
+	if not shutil.which("pkg-config"):
+		return None
+	exists = run(["pkg-config", "--exists", "Qt5Core"])
+	if exists is None or exists.returncode != 0:
+		return None
+	return pkg_flags(("Qt5Core",), "--libs")
+
+
+def runtime_probe_failure(root, cxx, flags, libs, workdir):
+	"""None when the Qt 5 runtime probe passes, else the failure text.
+
+	Compiles and runs a program against Qt 5 core (the header pulls in QtGui/
+	QtXml/QtWidgets too, so the flags already gathered for the syntax probe are
+	reused) and links Qt5Core, which is all QJsonDocument needs at runtime.
+	"""
+	source = os.path.join(workdir, "json-integer-runtime.cpp")
+	with open(source, "w", encoding="utf-8") as handle:
+		handle.write(RUNTIME_PROBE)
+	program = os.path.join(workdir, "json-integer-runtime")
+	compiled = run([cxx, "-std=gnu++20", "-fPIC", "-I" + os.path.join(root, "include"),
+		*flags, source, "-o", program, *libs])
+	if compiled is None or compiled.returncode != 0 or not os.path.isfile(program):
+		return "runtime probe: the Qt 5 runtime probe did not build\n" + (
+			diagnostic(compiled) if compiled is not None else "")
+	ran = run([program])
+	if ran is None:
+		return "runtime probe: the Qt 5 runtime probe could not run"
+	if ran.returncode != 0:
+		return "runtime probe:\n" + (ran.stdout + ran.stderr).strip()[:2000]
+	print((ran.stdout + ran.stderr).strip())
+	return None
+
+
 def qt5_moc():
 	candidates = []
 	host_bins = pkg_flags(("Qt5Core",), "--variable=host_bins")
@@ -413,8 +533,9 @@ def check(root, build_dir, cxx):
 	else:
 		findings += source_bytes_findings(TARGET, target_text)
 	flags = qt5_flags()
+	libs = qt5_libs()
 	moc = qt5_moc() if flags is not None else None
-	if flags is None or moc is None:
+	if flags is None or moc is None or libs is None:
 		print("probe: skipped (no Qt 5 development tree and moc found)")
 		return findings
 	entry = entry_for(os.path.join(build_dir, "compile_commands.json"))
@@ -425,6 +546,10 @@ def check(root, build_dir, cxx):
 	workdir = tempfile.mkdtemp(prefix="qt5-json-integer-")
 	try:
 		failures = compile_probe(entry, flags, moc, workdir)
+		runtime_failure = runtime_probe_failure(
+			root, entry.get("cxx", cxx), flags, libs, workdir)
+		if runtime_failure is not None:
+			failures.append(runtime_failure)
 	finally:
 		shutil.rmtree(workdir, ignore_errors=True)
 	for failure in failures:
