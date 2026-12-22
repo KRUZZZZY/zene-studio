@@ -378,11 +378,25 @@ def check_refusals_are_typed(session, recorder):
     ]
     for label, command, args, kind in cases:
         error = session.typed_error(command, args)
-        recorder.check(label, error.get("kind") == kind,
-                       "kind=%r message=%r" % (error.get("kind"), error.get("message")))
+        recorder.check(label, error.get("kind") == kind, "kind=%r message=%r" % (error.get("kind"), error.get("message")))
     after = schedule_shape(clock_state(session))
     recorder.check("no refused call changed a single schedule", after == before,
                    "before=%r after=%r" % (before, after))
+
+
+# An explicit empty id must never reach the clock (cluster new-p16-12-port):
+# livecode.unschedule refuses an empty id, so an entry SCHEDULED under one
+# could never be taken off - it would stay armed with nothing able to address
+# it. ScriptClock::setSchedule's empty-id refusal keeps the two consistent,
+# and this fails if that guard ever goes away (the schedule call would answer
+# ok and the clock would hold an id-less entry unschedule still refuses).
+def check_an_empty_id_cannot_become_a_schedule(session, recorder):
+    before = schedule_shape(clock_state(session))
+    refused = session.typed_error("livecode.schedule", {"id": "", "source": "return 1"})
+    recorder.check("livecode.schedule refuses an explicit empty id as invalid_args", refused.get("kind") == "invalid_args" and "empty" in str(refused.get("message") or ""), "kind=%r message=%r" % (refused.get("kind"), refused.get("message")))
+    recorder.check("the refused empty id left no schedule on the clock", schedule_shape(clock_state(session)) == before, "before=%r" % (before,))
+    unaddressable = session.typed_error("livecode.unschedule", {"id": ""})
+    recorder.check("unschedule's empty-id refusal has no schedule to strand", unaddressable.get("kind") == "invalid_args" and not [one.get("id") for one in schedule_shape(clock_state(session)) if one.get("id") == ""], "kind=%r" % (unaddressable.get("kind"),))
 
 
 def livecode_records(session):
@@ -576,6 +590,7 @@ def run_checks(session, instance, recorder, script_path):
     check_transport_edges(session, recorder)
     check_overrun_hits_the_bound(session, recorder, bars_before)
     check_refusals_are_typed(session, recorder)
+    check_an_empty_id_cannot_become_a_schedule(session, recorder)
     check_transactions_and_undo(session, recorder)
     check_live_edit_replaces_in_place(session, recorder)
     check_path_refusals_quote_the_file_size(session, instance, recorder)
