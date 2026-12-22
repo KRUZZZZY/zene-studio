@@ -29,6 +29,8 @@
 
 #include <QtTest>
 
+#include <QDomDocument>
+#include <QDomElement>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -94,6 +96,40 @@ private slots:
 	void anOutOfRangeProductBuildsNoReaders()
 	{
 		QVERIFY(CompSlipReaders::create(m_track->takeLanes(), *m_clip, 0, 1e300) == nullptr);
+	}
+
+	//! Cluster new-p8-297-port: a loaded composite the loader keeps unchanged (alternating slipped
+	//! and unslipped one-tick parts, more slipped spans than the old 32 cap and than the 256 authoring
+	//! budget) must keep every slipped span, not only the first 32.
+	void everySlippedSpanOfALoadedCompositeIsKept()
+	{
+		TakeLaneModel& comp = m_track->takeLanes();
+		const int start = m_clip->startPosition().getTicks();
+		m_clip->setAutoResize(false);
+		m_clip->changeLength(TimePos(600));
+		QVERIFY(m_clip->endPosition().getTicks() >= start + 600);
+		const int parts = 600;
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		doc.appendChild(element);
+		QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+		lane.setAttribute(QStringLiteral("index"), m_clip->laneIndex());
+		element.appendChild(lane);
+		for (int i = 0; i < parts; ++i)
+		{
+			QDomElement segment = doc.createElement(QStringLiteral("z:segment"));
+			segment.setAttribute(QStringLiteral("begin"), start + i);
+			segment.setAttribute(QStringLiteral("end"), start + i + 1);
+			segment.setAttribute(QStringLiteral("lane"), m_clip->laneIndex());
+			if (i % 2 == 0) { segment.setAttribute(QStringLiteral("slip"), 2); }
+			element.appendChild(segment);
+		}
+		comp.loadSettings(element);
+		QCOMPARE(static_cast<int>(comp.segments().size()), parts);
+		const auto readers = CompSlipReaders::create(comp, *m_clip, 0, 100.0);
+		QVERIFY(readers != nullptr);
+		QCOMPARE(readers->readerCount(), 1);
+		QCOMPARE(readers->spanCount(), (parts + 1) / 2);
 	}
 
 	void theGateWindowHoldsNoRunForANonFiniteScale()
