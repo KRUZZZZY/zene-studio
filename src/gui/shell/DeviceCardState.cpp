@@ -157,7 +157,7 @@ namespace lmms::gui
 void DeviceCard::addStateButtons(QHBoxLayout* row, QWidget* header)
 {
 	if (m_spec.effect == nullptr) { return; }
-	// Shown once plugin.ab has a slot stored: the letter heard, and a click compares (plugin.ab toggle).
+	// Shown once both A/B slots are stored: the letter heard, and a click compares (plugin.ab toggle).
 	m_ab = new QToolButton(header);
 	m_ab->setObjectName(QStringLiteral("deviceAb"));
 	m_ab->setAutoRaise(true);
@@ -208,7 +208,7 @@ void DeviceCard::refreshStateLine()
 	}
 	if (m_ab == nullptr) { return; }
 	const QString heard = state.onB ? QStringLiteral("B") : QStringLiteral("A");
-	m_ab->setVisible(state.abDefined);
+	m_ab->setVisible(state.hasA && state.hasB);
 	m_ab->setText(heard);
 	m_ab->setToolTip(tr("Hearing %1 - click to compare A and B").arg(heard));
 	m_ab->setAccessibleName(tr("Compare A and B on %1, hearing %2").arg(m_spec.title, heard));
