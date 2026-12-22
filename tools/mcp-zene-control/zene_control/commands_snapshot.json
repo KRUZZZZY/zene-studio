@@ -26668,7 +26668,7 @@
         ],
         "type": "object"
       },
-      "description": "Record how much of the take had reached disk at the last flush ('frames_on_disk'), which is the count the recovery offer reports as guaranteed. It must not move backwards: the journal only ever records that MORE of the take reached disk. The recorder's own disk-writer does this every tenth of a second of audio (recordingjournal::updateIntervalFrames), which is the whole of the lag bound. Reversible (paired command).",
+      "description": "Record how much of the take had reached disk at the last flush ('frames_on_disk'), which is the count the recovery offer reports as guaranteed. It must not move backwards: the journal only ever records that MORE of the take reached disk. The recorder's own disk-writer does this every tenth of a second of audio (recordingjournal::updateIntervalFrames), which is the whole of the lag bound. Reversible: the recorded undo step rewrites the journal exactly as it was before the update, so one control.undo puts the previous frame count back (the count itself only ever moves forward, so a plain backwards update is refused).",
       "group": "record",
       "id": "record.journal_update",
       "mutating": true,
