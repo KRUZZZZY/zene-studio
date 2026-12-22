@@ -210,16 +210,82 @@ bool checkFinalShapes(const FinalNoteShapes& shapes, ControlResult* error)
 	return false;
 }
 
-//! A pass mask means nothing without a pattern length - the note's own, or one given beside it.
-bool checkRecurPattern(const QJsonObject& entry, const Note* note, int index, ControlResult* error)
+//! The recurrence pattern all rows for one note leave behind: a mask means nothing without a
+//! pattern length - the note's own, or one given by any row of the batch (cluster new-p17-12).
+struct FinalNoteRecur
 {
-	if (entry.value(QStringLiteral("recur_mask")).toInt() == 0
-		|| entry.value(QStringLiteral("recur_length")).toInt(note->conditions().recurLength) != 0)
+	int recurLength;
+	int recurMask;
+	int maskIndex = -1; //!< the row that last set recur_mask, -1 when no row sets one
+};
+
+using FinalNoteRecurs = std::unordered_map<const Note*, FinalNoteRecur>;
+
+//! Accumulate the recur_length / recur_mask that all rows for one note will leave behind,
+//! seeded from the note's own pattern so a row naming only one half keeps the other.
+void recordFinalRecur(const QJsonObject& entry, const Note* note, int index, FinalNoteRecurs* recurrences)
+{
+	if (!entry.contains(QStringLiteral("recur_length")) && !entry.contains(QStringLiteral("recur_mask"))) { return; }
+	FinalNoteRecur& recur = recurrences->try_emplace(note,
+		FinalNoteRecur{note->conditions().recurLength, note->conditions().recurMask, -1}).first->second;
+	if (entry.contains(QStringLiteral("recur_length")))
 	{
-		return true;
+		recur.recurLength = entry.value(QStringLiteral("recur_length")).toInt();
 	}
-	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("edits[%1].recur_mask needs a recur_length").arg(index));
-	return false;
+	if (entry.contains(QStringLiteral("recur_mask")))
+	{
+		recur.recurMask = entry.value(QStringLiteral("recur_mask")).toInt();
+		recur.maskIndex = index;
+	}
+}
+
+//! Validate each note's combined recurrence once, then write the combined pair into every
+//! recurrence-bearing row. Checking a row against the note's ORIGINAL recur_length refused a
+//! batch that splits the halves (length in one row, mask in another) although the pattern it
+//! leaves behind is valid; and a mask row applied on its own is cut to 0 by conditionsAfter
+//! while the note's length is still 0, so a mask-first batch would lose its mask. Carrying the
+//! combined pair on every such row makes each row leave the same final pattern, in any order.
+//! A batch that sets no mask row keeps the note's mask (cut to its new pattern by
+//! conditionsAfter, as a lone recur_length row always has), so clearing the length still clears it.
+//! The recurrence left invalid by a mask row under a zero combined length, earliest mask row first.
+const FinalNoteRecur* firstInvalidRecur(const FinalNoteRecurs& recurrences)
+{
+	const FinalNoteRecur* firstInvalid = nullptr;
+	for (const auto& entry : recurrences)
+	{
+		const FinalNoteRecur& recur = entry.second;
+		if (recur.recurLength == 0 && recur.recurMask != 0 && recur.maskIndex >= 0
+			&& (firstInvalid == nullptr || recur.maskIndex < firstInvalid->maskIndex))
+		{
+			firstInvalid = &recur;
+		}
+	}
+	return firstInvalid;
+}
+
+//! Write each note's combined recurrence pair into every one of its recurrence-bearing rows.
+void applyCombinedRecurs(std::vector<Edit>* edits, const FinalNoteRecurs& recurrences)
+{
+	for (Edit& edit : *edits)
+	{
+		if (!edit.values.contains(QStringLiteral("recur_length")) && !edit.values.contains(QStringLiteral("recur_mask"))) { continue; }
+		const FinalNoteRecur& recur = recurrences.at(edit.note);
+		edit.values.insert(QStringLiteral("recur_length"), recur.recurLength);
+		edit.values.insert(QStringLiteral("recur_mask"), recur.recurMask);
+	}
+}
+
+bool finalizeRecurs(std::vector<Edit>* edits, const FinalNoteRecurs& recurrences, ControlResult* error)
+{
+	const FinalNoteRecur* firstInvalid = firstInvalidRecur(recurrences);
+	if (firstInvalid != nullptr)
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("edits[%1].recur_mask needs a recur_length").arg(firstInvalid->maskIndex));
+		return false;
+	}
+	applyCombinedRecurs(edits, recurrences);
+	return true;
 }
 
 //! Resolve and validate the whole batch; nothing is written unless every entry passes.
@@ -231,6 +297,7 @@ bool resolveEdits(MidiClip* clip, const QJsonArray& edits, std::vector<Edit>* ou
 		return false;
 	}
 	FinalNoteShapes finalShapes;
+	FinalNoteRecurs finalRecurs;
 	for (int i = 0; i < edits.size(); ++i)
 	{
 		QJsonObject entry = edits.at(i).toObject();
@@ -245,12 +312,16 @@ bool resolveEdits(MidiClip* clip, const QJsonArray& edits, std::vector<Edit>* ou
 		// The END is checked once for the whole batch, against the shape each note is left with
 		// (checkFinalShapes below): a row that only sets a length has no position of its own, and
 		// the note's ORIGINAL position is not what the batch leaves behind, so checking the row
-		// on its own refused batches whose combined final shape fits (cluster new-p14-30).
-		if (!checkRecurPattern(entry, note, i, error)) { return false; }
+		// on its own refused batches whose combined final shape fits (cluster new-p14-30). The
+		// recurrence halves are accumulated the same way (recordFinalRecur / finalizeRecurs,
+		// cluster new-p17-12): a mask row's pattern length may come from another row, so neither
+		// half is checked against the note's ORIGINAL other half.
 		recordFinalShape(entry, note, i, &finalShapes);
+		recordFinalRecur(entry, note, i, &finalRecurs);
 		out->push_back({note, entry});
 	}
-	return checkFinalShapes(finalShapes, error);
+	if (!checkFinalShapes(finalShapes, error)) { return false; }
+	return finalizeRecurs(out, finalRecurs, error);
 }
 
 QJsonObject previousValues(const Note* note, const QJsonObject& values)
