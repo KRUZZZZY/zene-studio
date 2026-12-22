@@ -32,11 +32,7 @@
  * and chain-preset groups use. The pairing the two share is in
  * ControlCommandsSessionRecordInternal.h.
  *
- * WHAT A LANDED CLIP CARRIES. Position and length are the recorded span. MIDI
- * notes are copied from the referenced PatternStore column into an instrument
- * clip, and audio cells are loaded into a sample clip. A content/track mismatch,
- * a MIDI pattern the store does not hold, or an unreadable audio source is
- * refused before the ring is consumed.
+ * WHAT A LANDED CLIP CARRIES. Position and length are the recorded span. MIDI notes are copied from the referenced PatternStore column into an instrument clip, and audio cells are loaded into a sample clip. A content/track mismatch, a MIDI pattern the store does not hold, a destination track that holds no clips, or an unreadable audio source is refused before the ring is consumed.
  *
  * AND THE CELL'S PLAYBACK SETTINGS, as the cell holds them when the pass runs
  * (cluster new-p12-43): the gain and the audio loop region the launcher applied
@@ -159,6 +155,12 @@ QString pairSlotBlocker(const Song& song, const SessionModel& model, const LandP
 	return QString();
 }
 
+/*! Whether the column's song track can hold the clip a pair would create: a folder or neutral row holds no clips (TrackFolder/NeutralTrack::createClip() answer null, the fact clip.add refuses on) - known BEFORE the ring is consumed, since landPairState() can only report it not landed and a gone event cannot be retried. */
+bool canHoldAnArrangementClip(const Track* track)
+{
+	return track != nullptr && track->type() != Track::Type::Folder && track->type() != Track::Type::Neutral;
+}
+
 bool canLandMidiOn(Track* track, int pattern)
 {
 	if (dynamic_cast<InstrumentTrack*>(track) != nullptr) { return true; }
@@ -259,6 +261,17 @@ ControlResult validatePairContent(const Song& song, const SessionModel& model, c
 {
 	using ContentKind = SessionArrangementRecorder::Event::ContentKind;
 	Track* track = song.tracks()[static_cast<std::size_t>(pair.track)];
+	// Every pair below writes a clip on this track, whatever its content, so a track that
+	// holds no clips is refused here - before the ring is consumed - instead of being
+	// discovered in landPairState() after the events are gone (BUG 6, cluster 4930).
+	if (!canHoldAnArrangementClip(track))
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("cannot land the recorded cell from (track %1, scene %2) onto a %3 track; "
+				"this destination holds no clips, nothing was consumed")
+				.arg(pair.track).arg(pair.scene)
+				.arg(track == nullptr ? QStringLiteral("missing") : trackTypeName(track->type())));
+	}
 	if (pair.contentKind == ContentKind::Midi)
 	{
 		return validateMidiDestination(pair.patternId, track, pair);
