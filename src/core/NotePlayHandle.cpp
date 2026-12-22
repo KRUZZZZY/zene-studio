@@ -398,6 +398,9 @@ void NotePlayHandle::play( std::span<SampleFrame> buffer )
 		m_instrumentTrack->playNote( this, buffer );
 	}
 
+	// new-p20-104: kept for what reads the note after it played (a rack zone's sample voice fades from here)
+	m_releaseFrameThisPeriod = advanceReleaseFrame( framesThisPeriod );
+
 	if( m_released && (!instrumentTrack()->isSustainPedalPressed() ||
 		m_releaseStarted) )
 	{
@@ -493,6 +496,34 @@ f_cnt_t NotePlayHandle::framesLeftForCurrentPeriod() const
 
 
 
+f_cnt_t NotePlayHandle::advanceReleaseFrame( f_cnt_t framesThisPeriod )
+{
+	// m_framesBeforeRelease is compared with the frames the note plays this period although noteOff()'s frame is
+	// period-relative (a note released in the period it started in is released at m_frames + offset, past
+	// framesThisPeriod), so it cannot place the release: this counts the period-relative note-off down by whole
+	// periods instead. While the sustain pedal holds the release the countdown waits, as play()'s does.
+	const f_cnt_t periodFrames = Engine::audioEngine()->framesPerPeriod();
+	// the note's first frame in its first period; a later period starts at 0
+	const f_cnt_t periodStart = periodFrames > framesThisPeriod ? periodFrames - framesThisPeriod : 0;
+	const bool releasing = m_released && ( !instrumentTrack()->isSustainPedalPressed() || m_releaseStarted );
+	if( !releasing )
+	{
+		return periodFrames;
+	}
+	if( m_releaseCountdown >= periodFrames )
+	{
+		m_releaseCountdown -= periodFrames;
+		return periodFrames;
+	}
+	// Once the release has begun the countdown is 0: every later period reports its start, so a fade never pauses.
+	const f_cnt_t frame = std::max( m_releaseCountdown, periodStart );
+	m_releaseCountdown = 0;
+	return frame;
+}
+
+
+
+
 bool NotePlayHandle::isFromTrack( const Track * _track ) const
 {
 	return m_instrumentTrack == _track || m_patternTrack == _track;
@@ -519,6 +550,7 @@ void NotePlayHandle::noteOff( const f_cnt_t _s )
 
 	// then set some variables indicating release-state
 	m_framesBeforeRelease = _s;
+	m_releaseCountdown = _s;
 	m_releaseFramesToDo = std::max<f_cnt_t>(0, actualReleaseFramesToDo());
 
 	if( m_keyswitchDown )

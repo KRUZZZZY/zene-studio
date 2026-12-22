@@ -209,6 +209,8 @@ set(LMMS_TESTS
 	src/core/ControlPluginBusActivationTest.cpp
 	src/core/ControlHostedDeviceCatalogueTest.cpp
 	src/core/RackZoneFeedRunTest.cpp
+	# new-p20-104: a rack zone sample's release fade (same-period note-off, fade past a short release).
+	src/core/RackZoneReleaseTest.cpp
 	src/core/ScriptDawEffectsTest.cpp
 	src/core/ClipEditsTest.cpp
 	src/core/ClipFadesRenderTest.cpp
