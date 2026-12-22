@@ -1145,6 +1145,10 @@ src/core/ControlPathRulesTest.cpp
 	# browser-index.json is reported (Status::error, browser.index_status), not read as an empty
 	# index that loaded; a rescan rebuilds it, and a valid store past MaxEntries still loads.
 	src/core/BrowserIndexLoadTest.cpp
+	# cluster new-p17-242: a cancelled (or failed-save) scan publishes the walk's final
+	# scanned/analysed counts instead of the last 64-file checkpoint (often zero);
+	# cancellation is injected at an exact count through the scan-progress probe.
+	src/core/BrowserIndexCancelTest.cpp
 	# Focused regressions for track preset command replies.
 	src/core/TrackPresetCommandsTest.cpp
 	# R2.4: the punch region's frame-accurate audio gate (include/PunchWindow.h).
