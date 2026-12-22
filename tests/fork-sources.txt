@@ -3106,6 +3106,8 @@ tests/src/core/InstrumentLayersCommandsTest.cpp
 # cluster new-p18-38: direct base-instrument note-off pairing regression, split out of InstrumentLayersCommandsTest.cpp for the file-length ratchet.
 tests/src/core/InstrumentLayersBaseNoteOffTest.cpp
 tests/src/core/InstrumentLayerZonePublishTest.cpp
+# cluster new-p10-183-port: a live note outside the track's First/Last note reaches no layer.
+tests/src/core/InstrumentLayerLiveKeyRangeTest.cpp
 tests/src/core/InstrumentNoteOffProbe.h
 tests/src/core/InstrumentParameterStabilityTest.cpp
 tests/src/core/InstrumentRoutingTest.cpp
