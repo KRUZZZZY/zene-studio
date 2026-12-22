@@ -4873,3 +4873,7 @@ docs/qwen-fixes-2026-10/cluster-4930-port.md
 # cluster new-p10-407 (2026-12): the Tasks list rebuild keeps keyboard focus on the Cancel of the job
 # that had it, by the job id, not the row number (a newer job takes the row above).
 tests/src/gui/TaskIndicatorFocusCaptureTest.cpp
+# cluster new-p9-79: window.settings reopened while the previous dialog is queued for deferred
+# deletion must survive the flush as a fresh visible dialog.
+tests/src/gui/SettingsDialogReopenTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-79.md

@@ -30,7 +30,9 @@
  */
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QDesktopServices>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QPixmap>
@@ -140,6 +142,17 @@ void registerSettingsDialog(ControlRegistry& registry)
 		if (mainWindow() == nullptr) { return noInterface(QStringLiteral("window.settings")); }
 		// One dialog: asked again while it is open, it comes to the front instead of a second copy opening.
 		static QPointer<gui::SetupDialog> dialog;
+		if (!dialog.isNull())
+		{
+			// close() with WA_DeleteOnClose only queues a DeferredDelete event, so a dialog
+			// closed a moment ago can still be non-null (and hidden) here. Flush that queued
+			// deletion before deciding to reuse it: re-showing such a dialog would not cancel
+			// the pending event, and it would be deleted under the just-reopened window.
+			// Flushing first also runs the old destructor - which re-enables journalling -
+			// before any replacement constructor turns it off again. With no deletion queued
+			// this is a no-op and the open dialog is reused below.
+			QCoreApplication::sendPostedEvents(dialog.data(), QEvent::DeferredDelete);
+		}
 		if (dialog.isNull())
 		{
 			dialog = new gui::SetupDialog();
