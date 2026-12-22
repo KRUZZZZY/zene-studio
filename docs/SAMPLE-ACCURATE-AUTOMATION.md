@@ -24,7 +24,7 @@ smaller periods to timely handle per-buffer updates like **non-sample-accurate a
 ## The mechanism
 
 * **`include/AutomationRamp.h`** — one block's worth of per-sample automation as a **fixed-capacity**
-  array of `(frame, value)` knots (`MaxKnots` = 32 → 528 bytes, a member of the model, allocated once
+  array of `(frame, value)` knots (`MaxKnots` = 32 → 536 bytes, a member of the model, allocated once
   with it). `valueAt(frame)` is linear between two knots and holds outside them; two knots on one
   frame make a step (the later one wins). No allocation, no lock and no growth by construction, and a
   knot that does not fit is **refused and counted** (`refusals()`).
@@ -92,11 +92,18 @@ Stated here rather than left to be discovered, and carried in the A16 row's own 
    that do are the mixer channel fader (`MixerChannel::updatePostFaderBuffer`), the instrument tracks
    and the fx chains; a parameter whose own `process()` reads `value()` once per block gets the block's
    start value and no per-sample movement.
-2. **A clip in a PATTERN has no single block timeline** — its automation is re-read against the
-   pattern's own tick grid — so `automation.ramp_set` **refuses** it typed (`Refused`) rather than
-   pretending: asking for `sample` there is the refusal. The clip always renders at block precision,
-   so `automation.ramp_get` reports its mode as `block` and a `block` request is answered
-   `changed: false` — a no-op that records no checkpoint, not a second way in.
+2. **A clip in a PATTERN is sample-accurate too** (cluster 4483). Its ramp is published in Pattern
+   playback (the active pattern's PatternStore clips) and for a song-nested `PatternClip`
+   occurrence (at the occurrence-relative position, modulo the pattern length — the per-tick
+   nested addressing), and `AutomationClip::writeBlockRamp()` reduces knots modulo the pattern
+   length so a block crossing the wrap steps to the curve start. `rampCanServe` is therefore
+   `sampleAccurate()` alone: `automation.ramp_get` reports a pattern clip's flag-resolved mode,
+   and `automation.ramp_set` takes both modes there through the same changed/journal path as
+   any clip — a `block` request on a sample-accurate pattern clip is a real change (one
+   checkpoint) that `control.undo` takes back, not a refusal. A mid-block transport jump
+   (loop wrap or seek) splices the destination curve into a song-nested pattern clip too:
+   the nested PatternStore read forwards the splice request with the same store addressing,
+   and each target's own pre-first value is preserved across a pattern wrap inside a block.
 3. **`CubicHermite` (tangent-edited) curves are approximated.** The stored shape inside one tick is a
    cubic and a ramp is piecewise linear, so a tangent-edited curve is interpolated as one straight
    segment per tick. `Linear` and `Discrete` are exact; the surface reports the progression type beside

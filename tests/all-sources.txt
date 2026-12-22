@@ -2950,6 +2950,8 @@ tests/src/core/AutomationLanesTest.cpp
 tests/src/core/AutomationLatencyRefreshTest.cpp
 tests/src/core/AutomationModesTest.cpp
 tests/src/core/AutomationPreFirstValueTest.cpp
+tests/src/core/AutomationPreFirstValueTestParts1.h
+tests/src/core/AutomationPreFirstValueTestParts2.h
 tests/src/core/AutomationPrepassProofTest.cpp
 tests/src/core/AutomationRampJumpSupport.h
 tests/src/core/AutomationRampJumpTest.cpp

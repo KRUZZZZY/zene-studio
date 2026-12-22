@@ -71,7 +71,7 @@ public:
 	/*! Knots one ramp can hold: two per tick boundary inside a block (the frame
 	 *  before the boundary and the frame on it) plus the block's two ends, so
 	 *  ~15 ticks - about 400 BPM with a 512-frame block at 44.1 kHz and 192
-	 *  ticks per bar. Each knot is 16 bytes, i.e. the ramp is a 528-byte member
+	 *  ticks per bar. Each knot is 16 bytes, i.e. the ramp is a 536-byte member
 	 *  of the model. A block denser than that is refused a knot at a time and
 	 *  counted, never allocated for. */
 	static constexpr int MaxKnots = 32;
@@ -94,19 +94,26 @@ public:
 
 	/*! Append the knot at @a frame (frames must not go BACKWARDS; two knots at
 	 *  one frame are allowed and the LATER one wins, which is how a step in the
-	 *  curve is represented). Returns false and counts a refusal when the frame
-	 *  order is broken, the capacity is full, or the frame is past the block's
-	 *  end - @a frame == frames() itself IS inside the contract, because that is
-	 *  where the block's own end knot goes. A ramp that was never reset has no
-	 *  block length (frames() == 0) and so no endpoint to refuse. */
-	bool addKnot(f_cnt_t frame, float value) noexcept;
+	 *  curve is represented). @a preFirst marks a knot whose curve time is
+	 *  before the clip's first node (including a knot that wrapped past the
+	 *  pattern end back into the pre-first region), so a per-target publish can
+	 *  replace only those values. Returns false and counts a refusal when the
+	 *  frame order is broken, the capacity is full, or the frame is past the
+	 *  block's end - @a frame == frames() itself IS inside the contract, because
+	 *  that is where the block's own end knot goes. A ramp that was never reset
+	 *  has no block length (frames() == 0) and so no endpoint to refuse. */
+	bool addKnot(f_cnt_t frame, float value, bool preFirst = false) noexcept;
 
 	/*! Q050-037: give every knot whose frame is BEFORE @a frameExclusive the
-	 *  value @a value. Used after a ramp was built once: a clip whose targets
-	 *  have different authored initial values copies the ramp and overrides
-	 *  only the pre-first prefix, so no ramp is rebuilt under a second clip
-	 *  lock. Bounded by MaxKnots; no allocation, no lock. */
+	 *  value @a value. Kept for callers without the per-knot pre-first mark;
+	 *  bounded by MaxKnots, no allocation, no lock. */
 	void setValueBefore(f_cnt_t frameExclusive, float value) noexcept;
+
+	/*! Cluster 4483 (port, round 3): give every knot marked pre-first at
+	 *  addKnot() time the value @a value. This covers a pattern wrap that
+	 *  returns to the pre-first region in the MIDDLE of a block, not only a
+	 *  prefix. Bounded by MaxKnots; no allocation, no lock. */
+	void setPreFirstValue(float value) noexcept;
 
 	/*! new-p11-66: a transport jump at @a frame inside the block. Every frame
 	 *  before it keeps this ramp's curve, and from @a frame on the value HOLDS
@@ -140,10 +147,17 @@ public:
 	const Knot& knot(int index) const noexcept;
 
 private:
+	static_assert(MaxKnots <= 32, "the pre-first knot marks are a 32-bit mask");
+	bool knotPreFirst(int index) const noexcept
+	{
+		return (m_preFirstMask & (std::uint32_t{1} << index)) != 0;
+	}
+
 	Knot m_knots[MaxKnots];
 	int m_knotCount = 0;
 	f_cnt_t m_frames = 0;
 	std::uint32_t m_refusals = 0;
+	std::uint32_t m_preFirstMask = 0;
 };
 
 } // namespace lmms

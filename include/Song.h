@@ -99,9 +99,6 @@ struct AutomationRampSplice
 	int frameOffsetInTick = 0;
 	bool active = false;
 	RampTargetList* targets = nullptr; //!< the list every model that gets the spliced ramp is linked into
-	//! The song's global automation track: the per-tick read gathers it, the block build does not, so
-	//! its clips get no spliced ramp either (the next block would not carry one on).
-	const Track* skipTrack = nullptr;
 };
 
 
@@ -879,7 +876,8 @@ private:
 	bool holdOverflowingAutomationTick() noexcept;
 	void processAutomations(const TrackList& tracks, TimePos timeStart, f_cnt_t frames,
 		const AutomationLatency::ReadSnapshot& latencySnapshot);
-	//! container->fillAutomatedValues(); for the song's own read a jump's splice request rides along (new-p11-66).
+	//! container->fillAutomatedValues(); for the song's own read and for Pattern playback's
+	//! PatternStore read a jump's splice request rides along (new-p11-66, cluster 4483).
 	void fillAutomatedValuesSpliced(TrackContainer* container, AutomationRenderScratch& level,
 		AutomationRenderScratch* inner, TimePos time, int clipNum, const AutomationLatency::ReadSnapshot& snapshot,
 		const AutomationRampSplice* splice) const;
