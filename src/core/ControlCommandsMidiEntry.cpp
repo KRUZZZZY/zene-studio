@@ -229,12 +229,12 @@ ControlResult stepEntryGet(const QJsonObject& args)
 void registerMidiEntryCommands(ControlRegistry& registry)
 {
 	defineCommandWithSchema(registry, QStringLiteral("midi.learn_start"), QStringLiteral("Map the parameter named - 'track' and "
-		"'parameter', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. "
+		"'parameter' or 'param', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. "
 		"The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the "
 		"learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; "
 		"midi.learn_get_state says what is waited for and what the last one mapped."),
 		objectSchema({{QStringLiteral("track"), stringProperty()}, {QStringLiteral("parameter"), stringProperty()},
-			{QStringLiteral("target"), stringProperty()}, {QStringLiteral("soft_takeover"), booleanProperty()},
+			{QStringLiteral("param"), stringProperty()}, {QStringLiteral("target"), stringProperty()}, {QStringLiteral("soft_takeover"), booleanProperty()},
 			{QStringLiteral("feedback"), booleanProperty()}}), false, learnStart);
 	defineCommandWithSchema(registry, QStringLiteral("midi.learn_cancel"), QStringLiteral("End the learn midi.learn_start began; `cancelled` "
 		"is false when none was on."), objectSchema({}), false, learnCancel);

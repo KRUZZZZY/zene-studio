@@ -109,6 +109,8 @@ Track* resolveTrack(const QString& id, ControlResult* error);
 Track* resolveSongOrPatternTrack(const QString& id, ControlResult* error, bool* inPatternEditor = nullptr);
 //! One of a track's own knobs, by the name track.param_list gives it; nullptr with @a error filled when there is none.
 AutomatableModel* trackKnob(const QString& track, const QString& name, ControlResult* error);
+//! The other way round: the name of \p track's own knob \p model; empty when it is none of them.
+QString trackKnobName(Track* track, const AutomatableModel* model);
 //! Resolve "clip-<n>"; false with \p error filled when it does not exist.
 bool resolveClip(const QString& id, ClipRef* ref, ControlResult* error);
 //! Resolve a clip that carries notes. Refused (typed) when the clip's track is

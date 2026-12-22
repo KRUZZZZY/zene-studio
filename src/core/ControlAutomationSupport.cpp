@@ -158,6 +158,21 @@ QString automationModeName(const AutomatableModel::AutomationMode& mode)
 	return QStringLiteral("unknown");
 }
 
+namespace
+{
+
+void appendDeviceParameters(const EffectChain& chain, QList<AutomationParameter>* out)
+{
+	for (Effect* effect : chain.effects())
+	{
+		const QList<AutomatableModel*> models = controlEffectParameters(effect);
+		const QString name = QString::fromUtf8(effect->descriptor()->name);
+		for (int i = 0; i < models.size(); ++i) { out->append({effectIdOf(effect), name, i, models[i]}); }
+	}
+}
+
+} // namespace
+
 QList<AutomationParameter> automationParameters(const ControlTarget& target)
 {
 	QList<AutomationParameter> out;
@@ -173,16 +188,8 @@ QList<AutomationParameter> automationParameters(const ControlTarget& target)
 	}
 	if (target.chain == nullptr) { return out; }
 
-	const std::vector<Effect*>& effects = target.chain->effects();
-	for (std::size_t e = 0; e < effects.size(); ++e)
-	{
-		const QList<AutomatableModel*> models = controlEffectParameters(effects[e]);
-		const QString name = QString::fromUtf8(effects[e]->descriptor()->name);
-		for (int i = 0; i < models.size(); ++i)
-		{
-			out.append({effectIdOf(effects[e]), name, i, models[i]});
-		}
-	}
+	appendDeviceParameters(*target.chain, &out);
+	for (const EffectChain* chain : otherDeviceChains(target)) { appendDeviceParameters(*chain, &out); }
 	return out;
 }
 

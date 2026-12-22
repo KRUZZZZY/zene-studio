@@ -35,6 +35,7 @@
 #include "ControlChangeReport.h"
 #include "ControlFrontEnd.h"
 #include "ControlRegistry.h"
+#include "ControlControllerEvents.h"
 #include "ControlTransportEvents.h"
 #include "ProjectJournal.h"
 
@@ -257,6 +258,7 @@ ControlEventHub::SubscribeResult ControlEventHub::subscribe(int eventLimit)
 	}
 	if (m_subscribers.contains(s_currentConnection->key)) { return out; }
 	ensureTransportEvents();  // Rune W1: the `transport` event (ControlTransportEvents.h)
+	ensureControllerEvents();  // `parameter_moved` (ControlControllerEvents.h)
 	Subscriber subscriber;
 	subscriber.id = QStringLiteral("sub-%1").arg(m_nextSubscription++);
 	subscriber.connection = *s_currentConnection;

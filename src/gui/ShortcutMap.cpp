@@ -117,9 +117,11 @@ QString portable(const QString& keys, bool* ok)
 {
 	const QString trimmed = keys.trimmed();
 	const QKeySequence sequence = QKeySequence::fromString(trimmed, QKeySequence::PortableText);
-	const bool parsed = trimmed.isEmpty() || !sequence.isEmpty();
+	// Qt takes a word it does not know as a key without a name: such a chord has an empty text.
+	const QString text = sequence.toString(QKeySequence::PortableText);
+	const bool parsed = trimmed.isEmpty() || !text.split(QStringLiteral(", ")).contains(QString());
 	if (ok != nullptr) { *ok = parsed; }
-	return parsed ? sequence.toString(QKeySequence::PortableText) : QString();
+	return parsed ? text : QString();
 }
 
 QStringList conflicts(const QList<Binding>& all, const QString& keys, const QString& except)

@@ -1163,10 +1163,12 @@ after merging `050/m0-train-26`, 2026-11-12): `record.midi_capture_commit` adds 
 
 **Rune engine lane 3** (2026-12-21): `songcontroller.rename` and `songcontroller.move` add two `true_inverse` rows (each an action step that finds the controller by its place in the song's list) and `meter.scope`, `browser.favorites_list`, `favorites_add` and `favorites_remove` four `not_mutating` rows (a read, and the user's own favourites, which no project holds) - `rows=979 true_inverse=482 snapshot=42 irreversible=24 not_mutating=431` in the block's reference configuration.
 
+**Rune engine lane 3, fourth batch** (2026-12-22): one `true_inverse` row, `note.glue`.
+
 **Rune engine lane 3, second batch** (2026-12-21): fourteen `not_mutating` rows and no other. `midi.learn_start`, `learn_cancel`, `learn_get_state`, `note.step_input_set` and `step_input_get` arm or read a mode (the mapping or the note it then makes is `controller.map`'s or `note.step_input`'s own step); `midi.test_inject` and `test_sent` are the test MIDI client; `interface.attach`, `detach`, `reply` and `get_state` say which process answers the interface commands; `app.tour_get`, `video.frame` and `window.layout_get` are reads - `rows=993 true_inverse=482 snapshot=42 irreversible=24 not_mutating=445` in the block's reference configuration.
 
 <!-- A16-HISTOGRAM-BEGIN
-     measured: rows=993 true_inverse=482 snapshot=42 irreversible=24 not_mutating=445
+     measured: rows=994 true_inverse=483 snapshot=42 irreversible=24 not_mutating=445
      configuration: telemetry.status wasm.load session.get_state stem.get_state app.update_check_get
      option telemetry.status rows=2 not_mutating=2
      option wasm.load rows=9 true_inverse=1 snapshot=3 not_mutating=5

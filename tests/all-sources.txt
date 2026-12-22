@@ -324,6 +324,7 @@ include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
 include/ControlCommandDef.h
 include/ControlCompSupport.h
+include/ControlControllerEvents.h
 include/ControlCues.h
 include/ControlDeferred.h
 include/ControlDetectSupport.h
@@ -1974,6 +1975,7 @@ src/core/ControlCommandsWasm.cpp
 src/core/ControlCommandsWasmEdit.cpp
 src/core/ControlCommandsWasmRender.cpp
 src/core/ControlCompSupport.cpp
+src/core/ControlControllerEvents.cpp
 src/core/ControlDeferred.cpp
 src/core/ControlDetectSupport.cpp
 src/core/ControlDeviceAu.cpp

@@ -69,6 +69,12 @@ public:
 	// Used by controllerConnectionDialog to copy
 	void subscribeReadablePorts( const MidiPort::Map & _map );
 
+	//! Where the control stands, 0..1.
+	float position() const { return unpack(m_values.load(std::memory_order_acquire)).last; }
+	//! Stand at @a position (0..1) until the device moves it. For a controller nothing is connected to yet: the audio
+	//! thread reads the buffer this fills.
+	void startAt(float position);
+
 	// The port this controller listens on. Public so MIDI learn can configure a
 	// fresh binding, and so the binding can be read back (channel, controller
 	// number, subscribed ports) by the UI and the tests.

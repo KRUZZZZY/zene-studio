@@ -488,8 +488,8 @@ void registerSongControllerCommands(ControlRegistry& registry)
 	connectArgs.insert(QStringLiteral("index"), index);
 	add(registry, "connect", true, QStringLiteral("Connect a parameter to the controller at 'index', so the controller "
 		"drives it: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as "
-		"track.param_list names it (track + param), or by the name "
-		"controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a "
+		"track.param_list names it (track + param), a mixer channel's fader or pan ('track' its ch-<n> id, 'param' volume or "
+		"pan), or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a "
 		"connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply "
 		"gives `control` (the parameter's full name), `index` and `connected`. One undo step."),
 		objectSchema(connectArgs, {QStringLiteral("index")}), connectParameter);

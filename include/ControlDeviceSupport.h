@@ -147,6 +147,10 @@ LMMS_EXPORT int controlHostBusChannels(const QString& targetId);
 //! Q050-155.2: grows @a model's track channels to its host bus (controlHostBusChannels) - never shrinks them.
 LMMS_EXPORT void fitPinsToHostBus(const QString& targetId, AudioPortsModel* model);
 
+//! The device chains a mixer channel has beside its own, \a target's: its rack's parallel chains, then its post-fader
+//! inserts. None for a track. fx-<n> ids are unique across all of them.
+LMMS_EXPORT QList<EffectChain*> otherDeviceChains(const ControlTarget& target);
+
 //! The effect addressed by \a pluginId ("fx-<n>") inside \a target.
 LMMS_EXPORT Effect* resolveControlEffect(const ControlTarget& target, const QString& pluginId,
 	ControlResult* error);

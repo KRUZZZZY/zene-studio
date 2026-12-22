@@ -41,6 +41,7 @@
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -209,6 +210,34 @@ private slots:
 		QCOMPARE(undone->notes()[0]->getVolume(), volume_t{1});
 	}
 
+	//! note.glue is the note editor's Glue in one step; notes that do not meet are left alone.
+	void gluesNotesThatMeetOnOneKey()
+	{
+		MidiClip* clip = clipWith({{60, 0}, {60, 12}, {60, 20}, {60, 40}, {64, 0}}, 12);
+		ProjectJournal* journal = Engine::projectJournal();
+		const int depthBefore = journal->undoDepth();
+		const ControlResult glued = run(QStringLiteral("note.glue"), self(clip));
+		QVERIFY2(glued.ok, qPrintable(glued.errorMessage));
+		QCOMPARE(glued.result.value(QStringLiteral("removed")).toArray().size(), 2);  // 12 touches, 20 overlaps; 40 does not meet
+		QCOMPARE(glued.result.value(QStringLiteral("notes")).toArray().size(), 1);
+		QCOMPARE(clip->notes().size(), std::size_t{3});
+		const auto length = [clip](int key, tick_t pos) {
+			for (const Note* note : clip->notes())
+			{
+				if (note->key() == key && note->pos().getTicks() == pos) { return note->length().getTicks(); }
+			}
+			return tick_t{-1};
+		};
+		QCOMPARE(length(60, 0), tick_t{32});
+		QCOMPARE(length(60, 40), tick_t{12});
+		QCOMPARE(length(64, 0), tick_t{12});
+		QCOMPARE(journal->undoDepth(), depthBefore + 1);
+
+		QCOMPARE(run(QStringLiteral("note.glue"), self(clip)).result.value(QStringLiteral("removed")).toArray().size(), 0);
+		QCOMPARE(journal->undoDepth(), depthBefore + 1);  // nothing met, so no step
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(clip->notes().size(), std::size_t{5});
+	}
 };
 
 QTEST_MAIN(NoteToolsValidationTest)

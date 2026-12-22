@@ -30,15 +30,13 @@
 #include <QJsonObject>
 
 #include "AutomatableModel.h"
-#include "ControlAutomationSupport.h"
 #include "ControlCommandsSongControllerShared.h"
-#include "ControlDeviceSupport.h"
+#include "ControlRegistryGroups.h"
 #include "ControlEdit.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "Controller.h"
 #include "ControllerConnection.h"
-#include "ControllerSurface.h"
 #include "Engine.h"
 #include "Song.h"
 
@@ -50,43 +48,6 @@ using namespace songcontroller;
 
 namespace
 {
-
-//! The parameter a call names, as controller.map takes it: track + parameter (automation.*'s address), else 'target'
-//! (the name controller.surface_state shows). \a error may be null: a step that finds nothing does nothing.
-AutomatableModel* parameterOf(const QJsonObject& args, ControlResult* error)
-{
-	ControlResult ignored;
-	ControlResult* out = error != nullptr ? error : &ignored;
-	if (args.contains(QStringLiteral("param")))
-	{
-		return trackKnob(args.value(QStringLiteral("track")).toString(), args.value(QStringLiteral("param")).toString(), out);
-	}
-	if (args.contains(QStringLiteral("track")))
-	{
-		ControlTarget target;
-		AutomationParameter parameter;
-		return resolveAutomationParameter(args, &target, &parameter, out) ? parameter.model : nullptr;
-	}
-	const QString name = args.value(QStringLiteral("target")).toString();
-	AutomatableModel* model = ControllerSurface::instance().resolveTarget(name);
-	if (model == nullptr)
-	{
-		*out = ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no parameter named '%1' (give track + "
-			"parameter, or the name controller.surface_state shows)").arg(name));
-	}
-	return model;
-}
-
-//! The arguments of \a args that name the parameter, for a step to find it again.
-QJsonObject addressOf(const QJsonObject& args)
-{
-	QJsonObject address;
-	for (const char* key : {"track", "param", "parameter", "target"})
-	{
-		if (args.contains(QLatin1String(key))) { address.insert(QLatin1String(key), args.value(QLatin1String(key))); }
-	}
-	return address;
-}
 
 //! The place in the song's list of the controller \a model is connected to, or -1 (no connection, or a MIDI mapping).
 int connectedIndex(const AutomatableModel* model)
@@ -100,7 +61,7 @@ int connectedIndex(const AutomatableModel* model)
 
 void connectStep(const QJsonObject& address, int index)
 {
-	AutomatableModel* model = parameterOf(address, nullptr);
+	AutomatableModel* model = controllerMapParameter(address, nullptr);
 	Controller* controller = controllerAt(index);
 	if (model == nullptr || controller == nullptr || model->controllerConnection() != nullptr) { return; }
 	model->setControllerConnection(new ControllerConnection(controller));
@@ -108,7 +69,7 @@ void connectStep(const QJsonObject& address, int index)
 
 void disconnectStep(const QJsonObject& address, int index)
 {
-	AutomatableModel* model = parameterOf(address, nullptr);
+	AutomatableModel* model = controllerMapParameter(address, nullptr);
 	if (model != nullptr && connectedIndex(model) == index) { model->setControllerConnection(nullptr); }
 }
 
@@ -149,11 +110,11 @@ ControlResult songcontroller::connectParameter(const QJsonObject& args)
 	int index = -1;
 	Controller* controller = resolveController(args, &index, &error);
 	if (controller == nullptr) { return error; }
-	AutomatableModel* model = parameterOf(args, &error);
+	AutomatableModel* model = controllerMapParameter(args, &error);
 	if (model == nullptr) { return error; }
 	const QString refusal = connectRefusal(model, controller);
 	if (!refusal.isEmpty()) { return ControlResult::failure(ControlErrorKind::Refused, refusal); }
-	const QJsonObject address = addressOf(args);
+	const QJsonObject address = controllerMapAddress(args);
 	model->setControllerConnection(new ControllerConnection(controller));
 	addUndoStep([address, index]() { disconnectStep(address, index); }, [address, index]() { connectStep(address, index); });
 	Engine::getSong()->setModified();
@@ -166,7 +127,7 @@ ControlResult songcontroller::connectParameter(const QJsonObject& args)
 ControlResult songcontroller::disconnectParameter(const QJsonObject& args)
 {
 	ControlResult error;
-	AutomatableModel* model = parameterOf(args, &error);
+	AutomatableModel* model = controllerMapParameter(args, &error);
 	if (model == nullptr) { return error; }
 	const int index = connectedIndex(model);
 	if (index < 0)
@@ -174,7 +135,7 @@ ControlResult songcontroller::disconnectParameter(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("'%1' is not connected to a song controller "
 			"(a MIDI mapping is controller.unmap's)").arg(model->fullDisplayName()));
 	}
-	const QJsonObject address = addressOf(args);
+	const QJsonObject address = controllerMapAddress(args);
 	model->setControllerConnection(nullptr);
 	addUndoStep([address, index]() { connectStep(address, index); }, [address, index]() { disconnectStep(address, index); });
 	Engine::getSong()->setModified();

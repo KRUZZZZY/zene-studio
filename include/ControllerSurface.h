@@ -115,13 +115,12 @@ public:
 	AutomatableModel* resolveTarget(const QString& targetName) const;
 	//! The first model of the project that is @a wanted: the song's own object tree, then every journalled model outside it.
 	static AutomatableModel* findModel(const std::function<bool(const AutomatableModel&)>& wanted);
-
-private:
-	ControllerSurface() = default;
-
 	//! The model a connection drives, found by the connection's identity in the
 	//! song's object tree (a display name is not unique).
 	static AutomatableModel* modelOfConnection(const class ControllerConnection* connection);
+
+private:
+	ControllerSurface() = default;
 };
 
 } // namespace lmms

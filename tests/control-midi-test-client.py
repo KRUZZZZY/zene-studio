@@ -6,6 +6,9 @@ no device, no port of the machine, no sound. Under ZENE_HARNESS_ENGINE_SERVE=1 t
                   both commands under another client, are refused; midi.device_list names the clients of the build.
  2. learn         midi.learn_start maps the parameter named to the next control-change - one undo step, made by
                   controller.map - and ends; a note does not end it; cancel does; the mapped knob then follows the device.
+ 2b. own-knobs    a track's own knob is learned, mapped, unmapped and undone by id: of two tracks with one name, only the
+                  one named is touched.
+ 2c. faders       a mixer channel's fader is mapped, one undo step.
  3. feedback      a mapped knob follows the device from end to end, and with feedback each move is written to the control's
                   output port (which output that is, is another matter: docs/KNOWN-LIMITATIONS.md, MIDI controller surfaces).
  4. step-input    a MIDI key is entered at the cursor of the clip that takes the keys, one undo step each, with the key's
@@ -18,6 +21,7 @@ Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -34,8 +38,8 @@ KEYBOARD, SURFACE, SYNTH = "Test keyboard", "Test surface", "Test synth"
 class Desk:
     """One session with an instrument track, its MIDI input on the test keyboard, and the device's two ends."""
 
-    def __init__(self, session, recorder):
-        self.session, self.recorder = session, recorder
+    def __init__(self, session, recorder, instance):
+        self.session, self.recorder, self.instance = session, recorder, instance
         track = session.result("track.add", {"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"})
         self.track = track.get("id") or track.get("track")
         session.result("midi.reconnect_set", {"port": self.track, "name": KEYBOARD})
@@ -112,6 +116,99 @@ def check_learn(desk):
                cancelled.get("cancelled") is True and not session.result("controller.surface_state").get("controls"), cancelled)
     wrong = session.call("midi.learn_start", {"target": "no such knob"})
     desk.check("learn: an unknown parameter is refused", kind(wrong) == "not_found", wrong)
+
+
+def mapped_to(desk):
+    """The control-change number of each mapping there is."""
+    return [c.get("controller") for c in desk.session.result("controller.surface_state").get("controls") or []]
+
+
+def check_own_knobs(desk):
+    session = desk.session
+    twin = session.result("track.add", {"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"})["id"]
+    vol = lambda track: session.result("track.param_get", {"track": track, "param": "vol"}).get("value")  # noqa: E731
+    session.result("midi.learn_start", {"track": twin, "param": "vol"})
+    desk.play(0xB2, 30, 1)
+    state = desk.until(lambda: session.result("midi.learn_get_state"), lambda s: s.get("learning") is False)
+    desk.check("own-knobs: a track's own knob is learned", (state.get("last") or {}).get("controller") == 30, state)
+    desk.check("own-knobs: a learned knob goes where the control that was moved stands", 1 < settled(desk, lambda: vol(twin)) < 2, vol(twin))
+    desk.play(0xB2, 30, 127)
+    moved = desk.until(lambda: vol(twin), lambda v: v is not None and v > 199)
+    desk.check("own-knobs: the device moves that track's knob, not its namesake's", moved > 199 and vol(desk.track) == 100, [moved, vol(desk.track)])
+    session.result("controller.map", {"track": desk.track, "param": "vol", "controller": 31, "channel": 3})
+    session.result("controller.unmap", {"track": twin, "param": "vol"})
+    rows = {r.get("controller"): [r.get("track"), r.get("param")] for r in session.result("controller.surface_state")["controls"]}
+    desk.check("own-knobs: the list says whose knob each mapping is", rows == {31: [desk.track, "vol"]}, rows)
+    left = mapped_to(desk)
+    desk.check("own-knobs: unmapping one leaves its namesake mapped", left == [31], left)
+    session.result("control.undo")
+    session.result("control.undo")
+    desk.check("own-knobs: undo leaves both knobs where they were", settled(desk, lambda: [vol(twin), vol(desk.track)]) == [200, 100], vol(twin))
+    left = mapped_to(desk)
+    desk.check("own-knobs: undo puts the one back and takes the other off", left == [30], left)
+    check_flags(desk, twin)
+    check_log_knob(desk)
+    desk.play(0xB2, 30, 0)
+    low = desk.until(lambda: vol(twin), lambda v: v is not None and v < 1)
+    desk.check("own-knobs: and the device moves the right one again", low < 1 and vol(desk.track) == 100, [low, vol(desk.track)])
+
+
+def settled(desk, read):
+    """A value once the engine has rendered some periods with it."""
+    time.sleep(0.2)
+    return read()
+
+
+def check_log_knob(desk):
+    """A knob with a logarithmic scale is held, and taken over, where its value lies on the controller's travel."""
+    session = desk.session
+    where = {"track": desk.track, "param": "filter.cutoff"}
+    cutoff = lambda: session.result("track.param_get", where).get("value")  # noqa: E731
+    session.result("track.param_set", dict(where, value=1000))
+    session.result("controller.map", dict(where, controller=40, channel=3))
+    held = settled(desk, cutoff)
+    desk.check("own-knobs: a mapped cutoff keeps its value", abs(held - 1000) <= 1, held)
+    session.result("controller.map", dict(where, controller=40, channel=3, soft_takeover=True))
+    mapped = [r for r in session.result("controller.surface_state")["controls"] if r.get("param") == where["param"]][0]
+    armed = session.result("controller.soft_takeover", dict(where, enabled=True))
+    desk.check("own-knobs: mapped with soft takeover, it waits at the same place", mapped.get("takeover_target") == armed.get("takeover_target"), mapped)
+    at = armed.get("takeover_target", 0)
+    desk.play(0xB2, 40, int(at * 127) - 20)
+    desk.play(0xB2, 40, int(at * 127))
+    near = desk.until(cutoff, lambda v: abs(v - 1000) > 1)
+    desk.check("own-knobs: soft takeover takes it over near its value", 0.05 < at < 0.95 and 800 < near < 1200, [at, near])
+
+
+def check_flags(desk, twin):
+    """Soft takeover and LED feedback of one of two mappings that share a name, by its place."""
+    session = desk.session
+    session.result("controller.map", {"track": desk.track, "param": "vol", "controller": 31, "channel": 3})
+    by_name = session.call("controller.soft_takeover", {"control": "Keys>Volume"})
+    desk.check("own-knobs: a name two mappings share is refused", kind(by_name) == "refused", by_name)
+    session.result("controller.soft_takeover", {"track": twin, "param": "vol", "enabled": True})
+    session.result("controller.feedback", {"track": desk.track, "param": "vol", "enabled": True})
+    rows = {r["track"]: [r["soft_takeover"], r["feedback"]] for r in session.result("controller.surface_state")["controls"]}
+    desk.check("own-knobs: soft takeover and feedback reach the one that is meant", rows == {twin: [True, False], desk.track: [False, True]}, rows)
+    session.result("controller.soft_takeover", {"track": twin, "param": "vol", "enabled": False})
+    none = session.call("controller.feedback", {"track": twin, "param": "pan"})
+    desk.check("own-knobs: a knob without a mapping is refused", kind(none) == "not_found", none)
+
+
+def check_faders(desk):
+    session = desk.session
+    channel = session.result("mixer.add_channel").get("id") or session.result("mixer.get_state")["channels"][-1]["id"]
+    fader = lambda: [c for c in session.result("mixer.get_state")["channels"] if c["id"] == channel][0]["volume"]  # noqa: E731
+    session.result("controller.map", {"track": channel, "param": "volume", "controller": 32, "channel": 3})
+    desk.play(0xB2, 32, 0)
+    low = desk.until(fader, lambda v: v < 0.01)
+    desk.check("faders: a mixer channel's fader is mapped too", low < 0.01, low)
+    row = session.result("controller.surface_state")["controls"][0]
+    desk.check("faders: and listed by its channel", [row.get("track"), row.get("param")] == [channel, "volume"], row)
+    session.result("control.undo")
+    left = mapped_to(desk)
+    desk.check("faders: and is one undo step", left == [], left)
+    wrong = session.call("controller.map", {"track": channel, "param": "width", "controller": 33})
+    desk.check("faders: a channel's other settings are refused", kind(wrong) == "not_found", wrong)
 
 
 def check_feedback(desk):
@@ -192,7 +289,69 @@ def check_surface(desk):
                moved and moved[-1]["bytes"] == [0xE0, 0, 0x40], moved)
 
 
-CHECKS = {"client": check_client, "learn": check_learn, "feedback": check_feedback, "step-input": check_step_input,
+class Listener:
+    """A second connection's `parameter_moved` events."""
+
+    def __init__(self, instance):
+        self.client = H.connect(instance)
+        self.client.sock.sendall(b'{"id":1,"cmd":"events.subscribe","args":{},"proto":1}\n')
+        self.moves = []
+
+    def wait(self, done, seconds=3.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline and not done(self.moves):
+            try:
+                line = json.loads(self.client._read_line(0.1).decode("utf-8"))  # noqa: SLF001 (the harness's reader)
+            except (H.Timeout, OSError, ValueError):
+                continue
+            if line.get("event") == "parameter_moved":
+                self.moves.append(line)
+        return self.moves
+
+
+def place(row):
+    """Where a mapping or a move is: the owner, and the knob's or the device parameter's id."""
+    return {k: row[k] for k in ("track", "param", "parameter") if k in row}
+
+
+def moved_places(desk):
+    """Three places a controller may move: a track's knob, a channel's fader, a parallel chain's device."""
+    session = desk.session
+    channel = session.result("mixer.add_channel").get("channel")
+    session.result("rack.add_chain", {"channel": channel})
+    effect = [d["id"] for d in session.result("plugin.list", {"kind": "effect"})["devices"] if d["name"] == "amplifier"][0]
+    amp = session.result("plugin.load", {"target": channel, "device": effect, "chain": 1})["id"]
+    return [{"track": desk.track, "param": "vol"}, {"track": channel, "param": "volume"}, {"track": channel, "parameter": amp + "/0"}]
+
+
+def last_moves(moves):
+    return {m["controller"]: [place(m), m["value"]] for m in moves}
+
+
+def check_moves(desk):
+    """What a controller moves is told to a front end, a device's on a parallel chain too."""
+    ears = Listener(desk.instance)
+    places = moved_places(desk)
+    for number, where in enumerate(places):
+        desk.session.result("controller.map", dict(where, controller=50 + number, channel=3))
+    listed = [place(r) for r in desk.session.result("controller.surface_state")["controls"]]
+    desk.check("moves: a parallel chain's device is mapped, and listed by its place", listed == places, listed)
+    ears.wait(lambda m: len(m) >= 3, 1.0)
+    depth = desk.depth()
+    for number in range(3):
+        desk.play(0xB2, 50 + number, 20)
+        desk.play(0xB2, 50 + number, 127)
+    want = {50: [places[0], 200], 51: [places[1], 2], 52: [places[2], 1]}
+    ears.wait(lambda m: last_moves(m) == want)
+    desk.check("moves: each move is an event, with whose it is and its value", last_moves(ears.moves) == want, last_moves(ears.moves))
+    count = len(ears.moves)
+    ears.wait(lambda m: False, 0.3)
+    desk.check("moves: a controller at rest says nothing, and a move is no undo step", [len(ears.moves), desk.depth()] == [count, depth], ears.moves[count:])
+    ears.client.close()
+
+
+CHECKS = {"client": check_client, "moves": check_moves, "learn": check_learn, "own-knobs": check_own_knobs,
+          "faders": check_faders, "feedback": check_feedback, "step-input": check_step_input,
           "surface": check_surface}
 
 
@@ -209,7 +368,7 @@ def run(binary, name, recorder, transcript):
         client = H.connect(instance)
         H.wait_ready(instance, client, transcript)
         try:
-            CHECKS[name](Desk(Session(client, transcript), recorder))
+            CHECKS[name](Desk(Session(client, transcript), recorder, instance))
         except Exception as error:  # a reply without the field a check reads: a failure, not a crash of the run
             recorder.check("%s: the check ran to its end" % name, False, "%s: %s" % (type(error).__name__, error))
 

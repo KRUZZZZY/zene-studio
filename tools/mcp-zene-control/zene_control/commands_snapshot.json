@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-22T00:46:43Z",
+  "captured_at": "2026-12-22T02:27:25Z",
   "commands": [
     {
       "args_schema": {
@@ -10010,12 +10010,21 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "param": {
+            "type": "string"
+          },
+          "parameter": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
           }
         },
         "required": [],
         "type": "object"
       },
-      "description": "Turn LED/feedback output on or off for one MIDI-bound control. With feedback on, every control-change that moves the model is written back to the controller as a control-change on the channel the hardware transmits on, so a motorised fader or a lit ring follows the value the project holds - including after a project load, a MIDI-learn binding or an automation step. Enabling it also moves the control's MIDI port to Duplex mode, because a port that is not output-enabled cannot carry the write; that port mode is serialized in the project, which is why this command records a transaction. 'written' reports whether THIS call's own feedback write was handed to the port's output path, and 'output_events_written' is the port's own count of control-changes that reached the MIDI client - 'written': false with a port that is not output-enabled is the honest answer, not an error. Without a real controller attached nothing consumes the bytes; the count is a write to the client, not a proof that a lamp lit.",
+      "description": "Turn LED/feedback output on or off for one MIDI-bound control (named as controller.soft_takeover names it). With feedback on, every control-change that moves the model is written back to the controller as a control-change on the channel the hardware transmits on, so a motorised fader or a lit ring follows the value the project holds - including after a project load, a MIDI-learn binding or an automation step. Enabling it also moves the control's MIDI port to Duplex mode, because a port that is not output-enabled cannot carry the write; that port mode is serialized in the project, which is why this command records a transaction. 'written' reports whether THIS call's own feedback write was handed to the port's output path, and 'output_events_written' is the port's own count of control-changes that reached the MIDI client - 'written': false with a port that is not output-enabled is the honest answer, not an error. Without a real controller attached nothing consumes the bytes; the count is a write to the client, not a proof that a lamp lit.",
       "group": "controller",
       "id": "controller.feedback",
       "mutating": true,
@@ -10062,6 +10071,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "param": {
+            "type": "string"
+          },
           "parameter": {
             "type": "string"
           },
@@ -10102,6 +10114,9 @@
           "feedback": {
             "type": "boolean"
           },
+          "param": {
+            "type": "string"
+          },
           "parameter": {
             "type": "string"
           },
@@ -10120,7 +10135,7 @@
         ],
         "type": "object"
       },
-      "description": "Map a parameter to a MIDI controller without learn: the parameter as automation.* addresses it (track + parameter) or by the name controller.surface_state shows ('target'); control-change 'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and 'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step.",
+      "description": "Map a parameter to a MIDI controller without learn: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), a mixer channel's fader or pan ('track' its ch-<n> id, 'param' volume or pan), or by the name controller.surface_state shows ('target', which cannot tell two tracks of one name apart); control-change 'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and 'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step.",
       "group": "controller",
       "id": "controller.map",
       "mutating": true,
@@ -10213,14 +10228,23 @@
           "enabled": {
             "type": "boolean"
           },
+          "param": {
+            "type": "string"
+          },
+          "parameter": {
+            "type": "string"
+          },
           "target": {
             "type": "number"
+          },
+          "track": {
+            "type": "string"
           }
         },
         "required": [],
         "type": "object"
       },
-      "description": "Turn soft-takeover on or off for one MIDI-bound control, and/or set the value it waits for. While soft-takeover is on, a hardware control that is bound to a control whose stored value differs from the knob's position is IGNORED: the model does not jump to wherever the knob happened to be. The hardware takes the control over the moment a control-change crosses the stored value (or lands within one MIDI step of it), and only then do that control-change and the ones after it move the model. Without 'target' the value the model holds now is used, which is the reading a user expects: the surface was in some position when the project was saved. 'control' names the model's fullDisplayName() (controller.surface_state lists the names); an empty or absent 'control' means the project's only bound MIDI control. 'captured' reports whether the hardware has already taken over - it is reset by the first movement after enabling, which is what makes a fresh binding wait for the knob.",
+      "description": "Turn soft-takeover on or off for one MIDI-bound control, and/or set the value it waits for. While soft-takeover is on, a hardware control that is bound to a control whose stored value differs from the knob's position is IGNORED: the model does not jump to wherever the knob happened to be. The hardware takes the control over the moment a control-change crosses the stored value (or lands within one MIDI step of it), and only then do that control-change and the ones after it move the model. Without 'target' the value the model holds now is used, which is the reading a user expects: the surface was in some position when the project was saved. 'control' names the model's fullDisplayName() (controller.surface_state lists the names), or 'track' with its 'param' or 'parameter' names it as controller.map does; an empty or absent 'control' means the project's only bound MIDI control. 'captured' reports whether the hardware has already taken over - it is reset by the first movement after enabling, which is what makes a fresh binding wait for the knob.",
       "group": "controller",
       "id": "controller.soft_takeover",
       "mutating": true,
@@ -10260,6 +10284,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "param": {
+            "type": "string"
+          },
           "parameter": {
             "type": "string"
           },
@@ -10287,7 +10314,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Read-only: every control in this project that a MIDI controller drives, addressed by the model's fullDisplayName(). Each entry carries the MIDI channel and controller number, the soft-takeover flag and whether the hardware has already taken the control over ('captured'), the value the takeover waits for ('takeover_target'), the LED/feedback flag and the port's two output counters. 'output_events_written' is the count of control-changes this control's port actually handed to the MIDI client's output - the measurement the LED half is proved by, taken at the client boundary in MidiPort (include/MidiPort.h) and not self-reported by the command. This is how an agent reads a surface without a controller in hand.",
+      "description": "Read-only: every control in this project that a MIDI controller drives, addressed by the model's fullDisplayName(), and by 'track' with 'parameter' (a device's) or 'param' (a track's own knob, a mixer channel's volume or pan), which tell two of one name apart. Each entry carries the MIDI channel and controller number, the soft-takeover flag and whether the hardware has already taken the control over ('captured'), the value the takeover waits for ('takeover_target'), the LED/feedback flag and the port's two output counters. 'output_events_written' is the count of control-changes this control's port actually handed to the MIDI client's output - the measurement the LED half is proved by, taken at the client boundary in MidiPort (include/MidiPort.h) and not self-reported by the command. This is how an agent reads a surface without a controller in hand.",
       "group": "controller",
       "id": "controller.surface_state",
       "mutating": false,
@@ -10456,6 +10483,9 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "param": {
+            "type": "string"
+          },
           "parameter": {
             "type": "string"
           },
@@ -15892,6 +15922,9 @@
           "feedback": {
             "type": "boolean"
           },
+          "param": {
+            "type": "string"
+          },
           "parameter": {
             "type": "string"
           },
@@ -15908,7 +15941,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Map the parameter named - 'track' and 'parameter', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; midi.learn_get_state says what is waited for and what the last one mapped.",
+      "description": "Map the parameter named - 'track' and 'parameter' or 'param', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; midi.learn_get_state says what is waited for and what the last one mapped.",
       "group": "midi",
       "id": "midi.learn_start",
       "mutating": false,
@@ -20027,6 +20060,31 @@
       "description": "Generate a melodic line in the active scale (scale.set; custom scales too): every key is one of the scale's keys in 'low'..'high' (48..72 when left out). 'contour' walk (a random walk, steps of 1..'spread' degrees), rise, fall, arch or valley (the shape, moved up to 'spread' degrees either way; 2 when left out, 0 = the bare shape). 'target' new writes 'count' notes (16) 'step' ticks (24) apart from 'start', 'length' ticks long, at 'velocity'; existing re-pitches the notes in 'scope' and keeps their rhythm. The same 'seed' (the project's seed when left out) and the same clip give the same notes. Refused when no scale is set. One undo step.",
       "group": "note",
       "id": "note.generate_melody",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "clip"
+        ],
+        "type": "object"
+      },
+      "description": "Join notes that meet: on each key, a note of 'notes' (ids; default every note of the clip) that starts inside the one before it, or where that one ends, becomes part of it. The first note of a run keeps its id and everything else it carries and grows to the run's end; the others are deleted ('removed'). 'notes' in the reply are the notes that grew. Where no notes meet nothing changes (no undo step). One undo step (MidiClip checkpoint).",
+      "group": "note",
+      "id": "note.glue",
       "mutating": true,
       "requires": [],
       "result_schema": {
@@ -35756,7 +35814,7 @@
         ],
         "type": "object"
       },
-      "description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply gives `control` (the parameter's full name), `index` and `connected`. One undo step.",
+      "description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter), one of a track's own knobs as track.param_list names it (track + param), a mixer channel's fader or pan ('track' its ch-<n> id, 'param' volume or pan), or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply gives `control` (the parameter's full name), `index` and `connected`. One undo step.",
       "group": "songcontroller",
       "id": "songcontroller.connect",
       "mutating": true,
@@ -43150,7 +43208,7 @@
         ],
         "type": "object"
       },
-      "description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused. At most 32 are kept ('max_layouts'), in the config file; one undo step. A front end in another process gives its own layout as 'kind' (its name) and 'data' (an object only it reads); without them it is the layout of this instance's window.",
+      "description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused; a layout of another 'kind' is replaced only with 'replace' true. At most 32 are kept ('max_layouts'), in the config file; one undo step. A front end in another process gives its own layout as 'kind' (its name) and 'data' (an object only it reads); without them it is the layout of this instance's window.",
       "group": "window",
       "id": "window.layout_save",
       "mutating": true,
@@ -44773,7 +44831,7 @@
       }
     }
   ],
-  "count": 984,
+  "count": 985,
   "instance": {
     "binary": null,
     "binary_bytes": null,
@@ -44781,15 +44839,15 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-qu7zadz5/zene.sock",
-    "version": "0.4.0-alpha.8859+eb0a916"
+    "source_socket": "/tmp/zctl-run-ux6w4yoq/zene.sock",
+    "version": "0.4.0-alpha.8869+a6843ca"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 81,
-    "id_count": 984,
-    "ids_sha256": "cad1ddaf3612fed586a42a2521e4697aaddc9b722980373d48492a44b50dd054"
+    "id_count": 985,
+    "ids_sha256": "930dfccdd7aee3c1506315cb5c9f9d7c938dc80c99a74e2215b03a9a415e5382"
   }
 }

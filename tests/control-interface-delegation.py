@@ -106,6 +106,14 @@ def check_shortcuts(front, caller):
     caller.ok("shortcuts.preset_apply", {"preset": "accessibility"})
     caller.ok("shortcuts.reset")
     check(caller.ok("shortcuts.list")["overridden_count"] == 0, "a shipped map can be applied, and all of it reset")
+    for keys in ("NotAKey", "Ctrl+NotAKey", "Ctrl+K, NotAKey"):
+        caller.error("shortcuts.set", {"id": "view.mixer", "keys": keys}, "invalid_args")
+    check(binding(caller, "view.mixer")["keys"] == "F9", "keys it cannot read are refused and unbind nothing")
+    device = next(d["id"] for d in caller.ok("plugin.list")["devices"] if d["kind"] == "effect" and d["loadable"])
+    bound = caller.ok("shortcuts.bind_plugin", {"scope": "arranger", "device": device, "keys": "Ctrl+Alt+1"})
+    check(binding(caller, bound["id"]).get("keys") == "Ctrl+Alt+1", "a plug-in bound to a key is listed for the front end")
+    caller.ok("control.undo")
+    check(not binding(caller, bound["id"]), "and one undo step")
 
 
 def check_layouts(front, caller):
@@ -118,6 +126,11 @@ def check_layouts(front, caller):
     listed = caller.ok("window.layout_list")
     check(listed["layouts"] == ["desk"] and listed["kinds"] == {"desk": "rune"}, "a saved layout says whose it is")
     check(caller.ok("window.layout_get", {"name": "desk"}) == {"name": "desk", "kind": "rune", "data": data}, "and comes back as it was given")
+    other = {"name": "desk", "kind": "other", "data": {}}
+    caller.error("window.layout_save", other, "refused")
+    caller.ok("window.layout_save", dict(other, replace=True))
+    caller.ok("control.undo")
+    check(caller.ok("window.layout_get", {"name": "desk"})["kind"] == "rune", "another kind replaces it only when told to")
     front.ok("window.layout_project_save", {"kind": "rune", "data": data})
     check(caller.ok("window.layout_get")["data"] == data and caller.ok("window.layout_list")["project_layout_kind"] == "rune", "so does the project's")
     caller.ok("control.undo")

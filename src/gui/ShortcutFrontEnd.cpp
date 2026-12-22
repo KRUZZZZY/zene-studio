@@ -71,8 +71,11 @@ QList<sm::Binding> menuBindings(QMenuBar* menus)
 QList<sm::Binding> allBindings(QMenuBar* menus)
 {
 	QList<sm::Binding> all = menuBindings(menus);
-	if (menus == nullptr) { return all; }  // the panels are this process's own window's
-	for (const sm::Binding& binding : ps::bindings()) { all.append(binding); }
+	for (const sm::Binding& binding : ps::bindings())
+	{
+		// Without a window the panels' own actions are nobody's; a plug-in bound to a key is the front end's to load.
+		if (menus != nullptr || ps::isPluginAction(binding.scope, binding.id)) { all.append(binding); }
+	}
 	return all;
 }
 

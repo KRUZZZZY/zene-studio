@@ -310,6 +310,12 @@ public:
 	//! @brief Returns value applied with the inverse of this model's scale type
 	float inverseScaledValue( float value ) const;
 
+	//! returns a value which is in range between min() and
+	//! max() and aligned according to the step size (step size 0.05 -> value
+	//! 0.12345 becomes 0.10 etc.). You should always call it at the end after
+	//! doing your own calculations.
+	float fittedValue( float value ) const;
+
 	void setInitValue( const float value );
 
 	void setValue(const float value, const bool isAutomated = false, const bool journal = true);
@@ -560,12 +566,6 @@ protected:
 						Model* parent = nullptr,
 						const QString& displayName = QString(),
 						bool defaultConstructed = false );
-	//! returns a value which is in range between min() and
-	//! max() and aligned according to the step size (step size 0.05 -> value
-	//! 0.12345 becomes 0.10 etc.). You should always call it at the end after
-	//! doing your own calculations.
-	float fittedValue( float value ) const;
-
 private:
 	float publishedValue() const noexcept;
 	void publishValuePair(float oldValue, float newValue) noexcept;

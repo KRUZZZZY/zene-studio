@@ -70,7 +70,8 @@ struct AutomationParameter
 	QString id() const;
 };
 
-//! Every parameter of \a target in plugin.param_get's order.
+//! Every parameter of \a target in plugin.param_get's order: its instrument's, its chain's, then a mixer channel's
+//! parallel chains' and post-fader inserts'.
 LMMS_EXPORT QList<AutomationParameter> automationParameters(const ControlTarget& target);
 
 //! Resolves a "<plugin>/<index>" id; false and *error set on failure.

@@ -588,6 +588,7 @@ set(LMMS_SRCS
 	core/SelfProcess.cpp
 	core/ControlInterfaceRequirement.cpp
 	core/ControlTransportEvents.cpp
+	core/ControlControllerEvents.cpp
 	# WF-033: the undo history saved with the project - the policy and section,
 	# its two commands, and the journal's snapshot carriage.
 	core/UndoHistory.cpp

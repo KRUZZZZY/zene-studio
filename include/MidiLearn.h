@@ -43,9 +43,16 @@ class MidiEvent;
 
 /*! Bind @a target to MIDI control-change @a controllerNum on @a channel (1..16): a parentless
  *  MidiController listening on every readable port, owned by the ControllerConnection the target now
- *  holds (MIDI learn, a controller template and controller.map all bind this way). UI thread.
+ *  holds (MIDI learn, a controller template and controller.map all bind this way). UI thread. The target keeps the
+ *  value it has until the device moves (a new controller would stand at 0 and take a fader there), or goes to
+ *  @a position, 0..1, when one is given.
  *  Returns the controller, for the caller to set soft takeover or feedback on. */
-MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum);
+MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum, float position = -1.f);
+
+//! Where a controller's 0..1 travel gives the value @a model has now, on its own (linear or logarithmic) scale.
+float controllerPositionOf(const AutomatableModel& model);
+//! The other way round: the value a controller at @a position (0..1) gives @a model.
+float valueAtControllerPosition(const AutomatableModel& model, float position);
 
 //! Global, one-shot MIDI-learn state.
 //

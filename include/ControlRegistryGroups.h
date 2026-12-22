@@ -1047,11 +1047,16 @@ LMMS_EXPORT void registerMeterScopeCommand(ControlRegistry& registry);
 LMMS_EXPORT void registerMidiTestCommands(ControlRegistry& registry);
 //! Rune engine lane 3 (D7, D8): midi.learn_start / _cancel / _get_state and note.step_input_set / _get.
 LMMS_EXPORT void registerMidiEntryCommands(ControlRegistry& registry);
-//! The parameter controller.map's arguments name: track + parameter (as automation.* address it), else 'target' by name;
-//! null with \a error filled.
+//! The parameter controller.map's arguments name: track + param (a track's own knob, or a mixer channel's volume or pan),
+//! track + parameter (as automation.* address it), else 'target' by name; null with \a error, when given, filled.
 class AutomatableModel;
 struct ControlResult;
 AutomatableModel* controllerMapParameter(const QJsonObject& args, ControlResult* error);
+//! The arguments of @a args that name the parameter, for an undo step to find it again.
+QJsonObject controllerMapAddress(const QJsonObject& args);
+//! Those arguments for @a model: track + param (a track's own knob, a mixer channel's volume or pan) or track + parameter
+//! (a device's); empty for a model that has neither.
+QJsonObject controllerAddressOf(const AutomatableModel* model);
 LMMS_EXPORT void registerBrowserFavoriteCommands(ControlRegistry& registry);
 } // namespace lmms
 

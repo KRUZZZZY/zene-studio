@@ -250,6 +250,15 @@ AutomatableModel* control::trackKnob(const QString& track, const QString& name, 
 	return resolveParam(where, &found, &param, error) ? param.model : nullptr;
 }
 
+QString control::trackKnobName(Track* track, const AutomatableModel* model)
+{
+	for (const NamedModel& param : trackParams(track))
+	{
+		if (param.model == model) { return param.name; }
+	}
+	return {};
+}
+
 void registerTrackParamCommands(ControlRegistry& registry)
 {
 	const QString which = QStringLiteral(" 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own "

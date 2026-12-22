@@ -286,7 +286,19 @@ bool MidiLearn::applyPendingBinding()
 	return bindFocusedControl(channel, controllerNum);
 }
 
-MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum)
+float controllerPositionOf(const AutomatableModel& model)
+{
+	const float range = model.range();
+	if (range <= 0.f) { return 0.f; }
+	return std::clamp((model.inverseScaledValue(model.value<float>()) - model.minValue<float>()) / range, 0.f, 1.f);
+}
+
+float valueAtControllerPosition(const AutomatableModel& model, float position)
+{
+	return model.fittedValue(model.scaledValue(model.minValue<float>() + position * model.range()));
+}
+
+MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum, float position)
 {
 	// The controller is deliberately parentless. It is created here, on the GUI
 	// thread, so parenting it would no longer splice a QObject into the Song's
@@ -309,6 +321,7 @@ MidiController* bindMidiController(AutomatableModel* target, int channel, int co
 	controller->subscribeReadablePorts(ports);
 	controller->updateName();
 	controller->midiPort().setName(target->fullDisplayName());
+	controller->startAt(position >= 0.f ? position : controllerPositionOf(*target));
 
 	auto* connection = new ControllerConnection(controller);
 	target->setControllerConnection(connection);

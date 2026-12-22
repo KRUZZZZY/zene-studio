@@ -144,6 +144,8 @@ const ReversibilityRow kNoteScaleRows[] = {
 	R("note.slice", RC::TrueInverse, true,
 		"it shortens the notes a line crosses and adds their right halves",
 		"MidiClip journal checkpoint", ""),
+	R("note.glue", RC::TrueInverse, true, "it lengthens the first note of each run and deletes the others",
+		"MidiClip journal checkpoint", ""),
 	R("note.copy", RC::NotMutating, false,
 		"it fills this instance's note clipboard - process state outside the project, like the "
 		"selection. Nothing in the project is written",

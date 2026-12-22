@@ -120,12 +120,18 @@ ControlResult otherKind(const QJsonObject& snapshot)
 		.arg(kindOf(snapshot)));
 }
 
-//! Why @a name cannot be saved into @a layouts now, or empty: the limit, or a name in use with 'replace' false.
-QString saveRefusal(const QJsonObject& layouts, const QString& name, bool replace)
+//! Why @a name cannot be saved into @a layouts now, or empty: the limit, a name in use with 'replace' false, or one
+//! that is another window's layout (the built-in one's or another front end's) unless 'replace' is given as true.
+QString saveRefusal(const QJsonObject& layouts, const QString& name, const QString& kind, const QJsonValue& replace)
 {
 	if (layouts.contains(name))
 	{
-		return replace ? QString() : QStringLiteral("a layout named '%1' is saved already: choose another name, or replace it "
+		const QString owner = kindOf(layouts.value(name).toObject());
+		if (owner != kind && !replace.toBool(false))
+		{
+			return QStringLiteral("'%1' is a layout of another kind (\"%2\"): choose another name, or pass replace: true").arg(name, owner);
+		}
+		return replace.toBool(true) ? QString() : QStringLiteral("a layout named '%1' is saved already: choose another name, or replace it "
 			"(Window Layouts > Replace)").arg(name);
 	}
 	return layouts.size() >= MaxLayouts ? QStringLiteral("at most %1 layouts are kept; remove one first").arg(MaxLayouts) : QString();
@@ -139,7 +145,7 @@ ControlResult saveLayout(const QJsonObject& args)
 	const QString name = args.value(QStringLiteral("name")).toString().trimmed();
 	if (name.isEmpty()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("a layout needs a name")); }
 	QJsonObject layouts = savedLayouts();
-	if (const QString why = saveRefusal(layouts, name, args.value(QStringLiteral("replace")).toBool(true)); !why.isEmpty())
+	if (const QString why = saveRefusal(layouts, name, kindOf(snapshot), args.value(QStringLiteral("replace"))); !why.isEmpty())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, why);
 	}
@@ -387,7 +393,7 @@ void registerLayoutCommands(ControlRegistry& registry)
 	const QJsonObject panel = objectSchema({{QStringLiteral("panel"), stringProperty()}}, {QStringLiteral("panel")});
 	add(registry, "layout_save", QStringLiteral("Save the window layout - the view, the open, pinned and floating panels and "
 		"the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that "
-		"name ('replaced') unless 'replace' is false, when a name in use is refused. At most 32 are kept ('max_layouts'), in "
+		"name ('replaced') unless 'replace' is false, when a name in use is refused; a layout of another 'kind' is replaced only with 'replace' true. At most 32 are kept ('max_layouts'), in "
 		"the config file; one undo step. A front end in another process gives its own layout as 'kind' (its name) and 'data' (an "
 		"object only it reads); without them it is the layout of this instance's window."), objectSchema({{QStringLiteral("name"), stringProperty()},
 		{QStringLiteral("replace"), booleanProperty()}, {QStringLiteral("kind"), stringProperty()}, {QStringLiteral("data"), objectProperty()}}, {QStringLiteral("name")}), objectSchema({{QStringLiteral("name"), stringProperty()},

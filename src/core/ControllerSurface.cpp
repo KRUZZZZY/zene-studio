@@ -185,18 +185,11 @@ int ControllerSurface::applyTemplate(const QString& name)
 
 		MidiController* controller = bindMidiController(target, b.channel, b.controller);
 
-		// The two surface flags, in the order that matters: soft-takeover first,
-		// because setSoftTakeoverTarget() derives its target from the model the
-		// binding now drives, and enabling feedback last, because enabling it
-		// writes the value the model holds straight back to the hardware.
+		// Feedback last: enabling it writes the control's position straight back to the hardware.
 		if (b.softTakeover)
 		{
 			controller->setSoftTakeoverEnabled(true);
-			// The value accessors on AutomatableModel are templates (value<T>(),
-			// minValue<T>(), maxValue<T>()); the takeover point is a float.
-			const float span = target->maxValue<float>() - target->minValue<float>();
-			controller->setSoftTakeoverTarget(span > 0.0f
-				? (target->value<float>() - target->minValue<float>()) / span : 0.0f);
+			controller->setSoftTakeoverTarget(controller->position());
 		}
 		if (b.feedback)
 		{

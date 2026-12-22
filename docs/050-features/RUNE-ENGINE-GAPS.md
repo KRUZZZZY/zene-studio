@@ -390,3 +390,23 @@ bullet has a check in `tests/control-rune-engine-lane3.py` (ctest `ControlRuneEn
 
 Open: `clip.move`, `clip.resize` and `clip.delete` do not reach a pattern's clips; `track.move` and `note.audition_start` refuse
 Pattern Editor tracks; no command sets an LFO's user wave file. Checks: `tests/control-rune-engine-knobs.py`.
+
+**Found by the front-end link (W20):** `shortcuts.set` took keys it could not read as an unbind; it refuses them now.
+`shortcuts.list` without a window lists the plug-ins bound to keys. `window.layout_save` replaces a layout of another
+`kind` only with `replace` true. Checks: `ControlInterfaceDelegation`.
+
+**Found by the piano-roll tools (W18):** `note.glue` joins notes that meet in one step, by the Qt tool's rule (it was
+`note.resize` and `note.remove_many`, two steps). Check: `NoteToolsTest`. Still open: importing and exporting an `.xpt` clip,
+a slide in one `note.add`, and a pitch curve per note in one call.
+
+**Found by the device windows (W19):** `controller.map`, `controller.unmap`, `midi.learn_start` and
+`songcontroller.connect` / `disconnect` take a track's own knob (`track` + `param`) and a mixer channel's fader or pan
+(`track` its `ch-<n>` id, `param` volume or pan). Their undo steps find the knob by id: by name, a second track of the
+same name could be the one changed. `controller.surface_state` lists each mapping with that address, and
+`controller.soft_takeover` / `feedback` take it. A new mapping keeps the knob's value until the device moves (it went to
+the bottom of its range), and soft takeover waits at that value, on a logarithmic knob too. Check:
+`control-midi-test-client.py` (own-knobs, faders). A device on a parallel chain or among
+the post-fader inserts is a mapping target too, and `automation.*` reach its parameters by the same id. A knob a MIDI
+controller moves is the event `parameter_moved` (`ControlControllerEvents.h`; check: moves). Still open: a project load
+puts mapped knobs at the bottom until the device moves, an event when an amp model has loaded, `render.sections` with a bit
+rate or compression level.

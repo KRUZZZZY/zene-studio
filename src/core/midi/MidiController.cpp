@@ -69,6 +69,12 @@ void MidiController::updateValueBuffer()
 	m_bufferLastUpdated = s_periods;
 }
 
+void MidiController::startAt(float position)
+{
+	m_values.store(pack(ValuePair{position, position}), std::memory_order_release);
+	updateValueBuffer();  // Controller's constructor left 0.5 in it, for the rest of this period
+}
+
 void MidiController::updateName()
 {
 	setName( QString("MIDI ch%1 ctrl%2").

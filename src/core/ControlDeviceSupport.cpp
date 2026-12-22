@@ -289,25 +289,28 @@ Effect* resolveControlEffect(const ControlTarget& target, const QString& pluginI
 	return nullptr;
 }
 
+QList<EffectChain*> otherDeviceChains(const ControlTarget& target)
+{
+	QList<EffectChain*> chains;
+	if (target.kind != QLatin1String("channel")) { return chains; }
+	for (int i = 0; i < Engine::mixer()->numChannels(); ++i)
+	{
+		MixerChannel* channel = Engine::mixer()->mixerChannel(i);
+		if (&channel->m_fxChain != target.chain) { continue; }
+		for (int c = 1; c < channel->m_rack.chainCount(); ++c) { chains.append(channel->m_rack.chain(c)); }
+		chains.append(&channel->m_postInserts.chain());  // 0.5.0 MX-082
+	}
+	return chains;
+}
+
 namespace
 {
 
 Effect* rackChainEffect(const ControlTarget& target, int id)
 {
-	if (target.kind != QLatin1String("channel")) { return nullptr; }
-	for (int i = 0; i < Engine::mixer()->numChannels(); ++i)
+	for (const EffectChain* chain : otherDeviceChains(target))
 	{
-		const MixerChannel* channel = Engine::mixer()->mixerChannel(i);
-		if (&channel->m_fxChain != target.chain) { continue; }
-		for (int c = 1; c < channel->m_rack.chainCount(); ++c)
-		{
-			for (Effect* effect : channel->m_rack.chain(c)->effects())
-			{
-				if (effect->id() == id) { return effect; }
-			}
-		}
-		// 0.5.0 MX-082: and so are its post-fader inserts.
-		for (Effect* effect : channel->m_postInserts.chain().effects())
+		for (Effect* effect : chain->effects())
 		{
 			if (effect->id() == id) { return effect; }
 		}
