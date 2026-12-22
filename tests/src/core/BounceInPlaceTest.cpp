@@ -63,10 +63,7 @@
 
 #if defined(__linux__)
 #include <dlfcn.h>
-// libsndfile's include directory is private to lmmsobjs, so <sndfile.h> is not reachable from a test source:
-// the two opaque types are forward-declared (C linkage carries no types, so the symbol still interposes).
-struct sf_private_tag;
-struct SF_INFO;
+#include <sndfile.h>  // SNDFILE: the struct behind it has another name before libsndfile 1.1
 namespace
 {
 //! While set, sf_open behaves like libsndfile's narrow-path entry point on Windows, where the name goes
@@ -74,9 +71,9 @@ namespace
 bool s_narrowPathLikeWindows = false;
 }
 // The test executable's definition interposes the shared libsndfile's for every caller in this process.
-extern "C" sf_private_tag* sf_open(const char* path, int mode, SF_INFO* info)
+extern "C" SNDFILE* sf_open(const char* path, int mode, SF_INFO* info)
 {
-	using OpenFn = sf_private_tag* (*)(const char*, int, SF_INFO*);
+	using OpenFn = SNDFILE* (*)(const char*, int, SF_INFO*);
 	static const auto real = reinterpret_cast<OpenFn>(dlsym(RTLD_NEXT, "sf_open"));
 	if (s_narrowPathLikeWindows)
 	{

@@ -12590,3 +12590,15 @@ if(ZENE_TEST_SMALL_MACOS_LINKS)
 		endif()
 	endforeach()
 endif()
+
+# A Linux build machine has no display, and Qt then ends a test that asks for one before its first check. Every test
+# that names no platform of its own gets the offscreen one, as the tests above ask for by name.
+if(UNIX AND NOT APPLE)
+	get_property(ZENE_REGISTERED_TESTS DIRECTORY PROPERTY TESTS)
+	foreach(ZENE_REGISTERED_TEST IN LISTS ZENE_REGISTERED_TESTS)
+		get_property(ZENE_TEST_ENVIRONMENT TEST ${ZENE_REGISTERED_TEST} PROPERTY ENVIRONMENT)
+		if(NOT "${ZENE_TEST_ENVIRONMENT}" MATCHES "QT_QPA_PLATFORM=")
+			set_property(TEST ${ZENE_REGISTERED_TEST} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+		endif()
+	endforeach()
+endif()

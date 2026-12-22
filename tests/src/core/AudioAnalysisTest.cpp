@@ -140,7 +140,8 @@ bool installPublishHook(Analyser& analyser, PublishRead* read)
 
 } // namespace
 
-void* operator new(std::size_t size)
+// Out of line: MinGW inlines them otherwise, and GCC then takes malloc and delete for a mismatched pair.
+[[gnu::noinline]] void* operator new(std::size_t size)
 {
 	if (g_trackLargestAllocation && size > g_largestAllocation) { g_largestAllocation = size; }
 	const std::size_t tail = g_fillAllocationTail ? AllocationTail : 0;
@@ -148,11 +149,11 @@ void* operator new(std::size_t size)
 	throw std::bad_alloc();
 }
 
-void* operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete(void* ptr) noexcept { std::free(ptr); }
-void operator delete[](void* ptr) noexcept { std::free(ptr); }
-void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
-void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
+[[gnu::noinline]] void* operator new[](std::size_t size) { return ::operator new(size); }
+[[gnu::noinline]] void operator delete(void* ptr) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete[](void* ptr) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
 
 namespace
 {

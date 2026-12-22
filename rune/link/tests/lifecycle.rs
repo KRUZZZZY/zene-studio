@@ -160,6 +160,26 @@ mod on_engine {
     }
 
     #[test]
+    fn an_engine_that_dies_before_it_said_its_file_is_restarted_with_the_one_it_was_started_with() {
+        let d = dir();
+        let song = saved_project(&d, &["Bass"]);
+        let mut s = Session::supervise(spec(&[], Some(&song)), opts(&d));
+        s.wait_ready(T).unwrap();
+        // The save makes the first answer about the project an old one, and the engine is gone before the next is read.
+        call(&s, "project.save", json!({}));
+        std::thread::sleep(Duration::from_millis(200));
+        s.tick();
+        let first = s.pid().unwrap();
+        kill(first);
+        std::thread::sleep(Duration::from_millis(200));
+        until(&mut s, "ready again", |s| s.status().is_ready() && s.pid() != Some(first));
+        let notices = s.take_notices();
+        assert!(notices.iter().any(|n| n.contains("reopened") && n.contains("song.json")), "{notices:?}");
+        assert_eq!(call(&s, "project.get_state", json!({}))["file"], song.display().to_string());
+        s.stop_if_clean().unwrap();
+    }
+
+    #[test]
     fn an_engine_that_keeps_dying_is_not_restarted_forever() {
         let d = dir();
         let mut s = Session::supervise(spec(&[], None), SessionOptions { restart_limit: 1, ..opts(&d) });

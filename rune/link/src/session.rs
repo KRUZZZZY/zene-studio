@@ -741,7 +741,7 @@ impl Session {
             self.restarts.pop_front();
         }
         let log = self.engine_log().map(|p| p.display().to_string()).unwrap_or_default();
-        let info = self.project();
+        let info = self.last_known_project();
         if self.restarts.len() as u32 >= self.opts.restart_limit {
             self.notices.push(lost_sentence(&exit, &info, false));
             return self.go_down(Status::EngineExited { exit, restarting: false, log });
@@ -754,9 +754,19 @@ impl Session {
         self.spawn();
     }
 
+    /// What to say of the project of an engine that is gone, and to open again. Until the engine has said its file (an
+    /// answer a save made old does not count), that is the one it was started with.
+    fn last_known_project(&self) -> ProjectInfo {
+        let mut info = self.project();
+        if let (false, None, Mode::Supervised { spec, .. }) = (info.known, &info.file, &self.mode) {
+            info.file = spec.project.clone();
+        }
+        info
+    }
+
     /// The next start opens the project's last saved file (or nothing if it never had one).
     fn reopen_last_saved(&mut self) {
-        let file = self.project().file.filter(|f| f.is_file());
+        let file = self.last_known_project().file.filter(|f| f.is_file());
         if let Mode::Supervised { spec, .. } = &mut self.mode {
             if file.is_some() {
                 spec.project = file;

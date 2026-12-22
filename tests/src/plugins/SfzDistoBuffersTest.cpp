@@ -27,31 +27,32 @@ inline void noteF(void const *p) noexcept { if (g_count && p != nullptr) { ++g_f
 inline void armFail(int n) noexcept { g_seen = 0; g_failAt = n; }
 inline void disarmFail() noexcept { g_failAt = -1; }
 }
-void *operator new(std::size_t s)
+// Out of line: MinGW inlines them otherwise, and GCC then takes malloc and delete for a mismatched pair.
+[[gnu::noinline]] void *operator new(std::size_t s)
 {
 	noteA();
 	if (void *p = std::malloc(s != 0 ? s : 1)) { return p; }
 	throw std::bad_alloc();
 }
-void *operator new[](std::size_t s)
+[[gnu::noinline]] void *operator new[](std::size_t s)
 {
 	noteA();
 	if (g_failAt >= 0) { ++g_seen; if (g_seen == g_failAt) { throw std::bad_alloc(); } }
 	if (void *p = std::malloc(s != 0 ? s : 1)) { return p; }
 	throw std::bad_alloc();
 }
-void *operator new(std::size_t s, std::nothrow_t) noexcept
+[[gnu::noinline]] void *operator new(std::size_t s, std::nothrow_t) noexcept
 {
 	noteA();
 	return std::malloc(s != 0 ? s : 1);
 }
-void *operator new[](std::size_t s, std::nothrow_t) noexcept
+[[gnu::noinline]] void *operator new[](std::size_t s, std::nothrow_t) noexcept
 {
 	noteA();
 	return std::malloc(s != 0 ? s : 1);
 }
 // zene-portable-aligned-new: begin
-void *operator new(std::size_t s, std::align_val_t a)
+[[gnu::noinline]] void *operator new(std::size_t s, std::align_val_t a)
 {
 	noteA();
 	auto align = static_cast<std::size_t>(a);
@@ -65,23 +66,23 @@ void *operator new(std::size_t s, std::align_val_t a)
 	throw std::bad_alloc();
 }
 // zene-portable-aligned-new: end
-void *operator new[](std::size_t s, std::align_val_t a) { return ::operator new(s, a); }
-void *operator new(std::size_t s, std::align_val_t a, std::nothrow_t) noexcept
+[[gnu::noinline]] void *operator new[](std::size_t s, std::align_val_t a) { return ::operator new(s, a); }
+[[gnu::noinline]] void *operator new(std::size_t s, std::align_val_t a, std::nothrow_t) noexcept
 {
 	try { return ::operator new(s, a); } catch (...) { return nullptr; }
 }
-void *operator new[](std::size_t s, std::align_val_t a, std::nothrow_t) noexcept
+[[gnu::noinline]] void *operator new[](std::size_t s, std::align_val_t a, std::nothrow_t) noexcept
 {
 	try { return ::operator new(s, a); } catch (...) { return nullptr; }
 }
-void operator delete(void *p) noexcept { noteF(p); std::free(p); }
-void operator delete[](void *p) noexcept { ::operator delete(p); }
-void operator delete(void *p, std::size_t) noexcept { ::operator delete(p); }
-void operator delete[](void *p, std::size_t) noexcept { ::operator delete(p); }
-void operator delete(void *p, std::nothrow_t) noexcept { ::operator delete(p); }
-void operator delete[](void *p, std::nothrow_t) noexcept { ::operator delete(p); }
+[[gnu::noinline]] void operator delete(void *p) noexcept { noteF(p); std::free(p); }
+[[gnu::noinline]] void operator delete[](void *p) noexcept { ::operator delete(p); }
+[[gnu::noinline]] void operator delete(void *p, std::size_t) noexcept { ::operator delete(p); }
+[[gnu::noinline]] void operator delete[](void *p, std::size_t) noexcept { ::operator delete(p); }
+[[gnu::noinline]] void operator delete(void *p, std::nothrow_t) noexcept { ::operator delete(p); }
+[[gnu::noinline]] void operator delete[](void *p, std::nothrow_t) noexcept { ::operator delete(p); }
 // zene-portable-aligned-delete: begin
-void operator delete(void *p, std::align_val_t) noexcept
+[[gnu::noinline]] void operator delete(void *p, std::align_val_t) noexcept
 {
 	noteF(p);
 #if defined(_WIN32)
@@ -91,11 +92,11 @@ void operator delete(void *p, std::align_val_t) noexcept
 #endif
 }
 // zene-portable-aligned-delete: end
-void operator delete[](void *p, std::align_val_t a) noexcept { ::operator delete(p, a); }
-void operator delete(void *p, std::size_t, std::align_val_t a) noexcept { ::operator delete(p, a); }
-void operator delete[](void *p, std::size_t, std::align_val_t a) noexcept { ::operator delete(p, a); }
-void operator delete(void *p, std::align_val_t a, std::nothrow_t) noexcept { ::operator delete(p, a); }
-void operator delete[](void *p, std::align_val_t a, std::nothrow_t) noexcept { ::operator delete(p, a); }
+[[gnu::noinline]] void operator delete[](void *p, std::align_val_t a) noexcept { ::operator delete(p, a); }
+[[gnu::noinline]] void operator delete(void *p, std::size_t, std::align_val_t a) noexcept { ::operator delete(p, a); }
+[[gnu::noinline]] void operator delete[](void *p, std::size_t, std::align_val_t a) noexcept { ::operator delete(p, a); }
+[[gnu::noinline]] void operator delete(void *p, std::align_val_t a, std::nothrow_t) noexcept { ::operator delete(p, a); }
+[[gnu::noinline]] void operator delete[](void *p, std::align_val_t a, std::nothrow_t) noexcept { ::operator delete(p, a); }
 namespace
 {
 constexpr float kGuard = 12345.0f;

@@ -215,7 +215,8 @@ inline void deallocation(void* pointer)
 
 } // namespace array_allocation_probe
 
-void* operator new(std::size_t size)
+// Out of line: MinGW inlines them otherwise, and GCC then takes malloc and delete for a mismatched pair.
+[[gnu::noinline]] void* operator new(std::size_t size)
 {
 	partc::RealtimeAllocationWatch::allocation();
 	if (void* allocation = std::malloc(size == 0 ? 1 : size))
@@ -231,31 +232,31 @@ void* operator new(std::size_t size)
 	throw std::bad_alloc{};
 }
 
-void* operator new[](std::size_t size)
+[[gnu::noinline]] void* operator new[](std::size_t size)
 {
 	void* allocation = ::operator new(size);
 	array_allocation_probe::allocation(allocation, size);
 	return allocation;
 }
 
-void operator delete(void* allocation) noexcept
+[[gnu::noinline]] void operator delete(void* allocation) noexcept
 {
 	partc::RealtimeAllocationWatch::deallocation();
 	std::free(allocation);
 }
 
-void operator delete(void* allocation, std::size_t) noexcept
+[[gnu::noinline]] void operator delete(void* allocation, std::size_t) noexcept
 {
 	::operator delete(allocation);
 }
 
-void operator delete[](void* allocation) noexcept
+[[gnu::noinline]] void operator delete[](void* allocation) noexcept
 {
 	array_allocation_probe::deallocation(allocation);
 	::operator delete(allocation);
 }
 
-void operator delete[](void* allocation, std::size_t) noexcept
+[[gnu::noinline]] void operator delete[](void* allocation, std::size_t) noexcept
 {
 	array_allocation_probe::deallocation(allocation);
 	::operator delete(allocation);

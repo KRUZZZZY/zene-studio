@@ -7107,3 +7107,4 @@ src/core/CMakeLists.txt	Rune engine lane 3 (2026-12-22): adds core/ControlComman
 tests/CMakeLists.txt	Rune engine lane 3 (2026-12-22): zene_test_with_ubsan() builds two sanitized tests where MinGW has no libubsan.
 src/core/midi/MidiJack.cpp	2026-12-22: zeneJackStopWait is weak everywhere but MSVC, which has no weak functions; the test that replaces it (MidiWorkerShutdownTest) is built on UNIX only.
 tests/CMakeLists.txt	2026-12-22: on a hosted macOS runner the test binaries leave out the debug map and what they do not reach (the runner ran out of disk at 81% of the build).
+tests/CMakeLists.txt	2026-12-22: on Linux every test that names no Qt platform gets the offscreen one (141 tests ended for want of a display on the hosted ARM machine).

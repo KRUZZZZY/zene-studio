@@ -97,6 +97,17 @@ def write_wav(path):
         handle.writeframes(b"".join(struct.pack("<h", value) for value in frames))
 
 
+def transpose(session, clip):
+    """Transposes the clip by three semitones and returns what it then has: none in a build without Rubber Band."""
+    reply = session.call("clip.set_transpose", {"clip": clip, "semitones": 3})
+    if reply.get("ok") is True:
+        return 3
+    error = reply.get("error") or {}
+    if error.get("kind") != "requires" or "Rubber Band" not in error.get("message", ""):
+        raise AssertionError("clip.set_transpose failed: %r" % (error,))
+    return 0
+
+
 def build(session, directory):
     """Five tracks and two edited clips; returns the ids."""
     ids = {}
@@ -111,12 +122,12 @@ def build(session, directory):
     write_wav(ids["wav"])
     audio = session.result("clip.import_file", {"path": ids["wav"], "track": ids["S1"], "position": 0})["clip"]
     for command, args in (("clip.set_gain", {"gain_db": -6.0}), ("clip.set_fade", {"fade_in": 12, "fade_out": 12}),
-                          ("clip.set_transpose", {"semitones": 3}),
                           ("clip.gain_envelope_set", {"points": [{"tick": 0, "gain_db": -3.0},
                                                                   {"tick": 24, "gain_db": 0.0}]}),
                           ("warp.add", {"source_frame": WAV_FRAMES // 2, "offset_ticks": 30}),
                           ("clip.rename", {"name": AUDIO_NAME})):
         session.result(command, dict(args, clip=audio))
+    ids["transpose"] = transpose(session, audio)
     ids["midi"], ids["audio"] = midi, audio
     return ids
 
@@ -221,7 +232,7 @@ GET_STATE_EXPECTED = {
     "midi": {"kind": "midi", "track_type": "instrument", "note_count": 4, "path": None, "frames": None,
              "muted": True, "name": "riff"},
     "audio": {"kind": "audio", "track_type": "sample", "note_count": None, "sample_rate": WAV_RATE,
-              "frames": WAV_FRAMES, "start_frame": 0, "reversed": False, "transpose": 3, "gain_db": -6.0, "fade_in": 12,
+              "frames": WAV_FRAMES, "start_frame": 0, "reversed": False, "gain_db": -6.0, "fade_in": 12,
               "gain_envelope_points": 2, "name": AUDIO_NAME},
 }
 
@@ -233,6 +244,8 @@ def listed_clip(session, clip):
 def check_clip_get_state(session, ids):
     problems = []
     for which, expected in GET_STATE_EXPECTED.items():
+        if which == "audio":
+            expected = dict(expected, transpose=ids["transpose"])
         got = state(session, ids[which])
         problems += ["%s %s" % (which, d) for d in differences(expected, got, expected)]
         listed = listed_clip(session, ids[which])

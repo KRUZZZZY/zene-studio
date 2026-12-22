@@ -162,7 +162,9 @@ def check_window_params(session, recorder, instance):
     check_window_list(session, recorder, keys)
     failed = {}
     for name, value in WRITES.items():
-        facts = check_one_write(session, keys, name, value)
+        # Without a MIDI device the engine opens a new track's input by itself, and writing 1 again is no step.
+        turned = name == "midi.in.enabled" and value_of(session, keys, name) == value
+        facts = check_one_write(session, keys, name, 0 if turned else value)
         if not all(facts):
             failed[name] = facts
     recorder.check("window-params: each write reads back and is one step that undo and redo move", failed == {},

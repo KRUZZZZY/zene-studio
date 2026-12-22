@@ -33,17 +33,18 @@ thread_local std::uint64_t allocationCount = 0;
 } // namespace
 
 // Counting allocator: any allocation inside a counted region is a realtime violation.
-void* operator new(std::size_t size)
+// Out of line: MinGW inlines them otherwise, and GCC then takes malloc and delete for a mismatched pair.
+[[gnu::noinline]] void* operator new(std::size_t size)
 {
 	if (countAllocations) { ++allocationCount; }
 	if (void* memory = std::malloc(size != 0 ? size : 1)) { return memory; }
 	throw std::bad_alloc{};
 }
-void* operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete(void* memory) noexcept { std::free(memory); }
-void operator delete[](void* memory) noexcept { std::free(memory); }
-void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
-void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
+[[gnu::noinline]] void* operator new[](std::size_t size) { return ::operator new(size); }
+[[gnu::noinline]] void operator delete(void* memory) noexcept { std::free(memory); }
+[[gnu::noinline]] void operator delete[](void* memory) noexcept { std::free(memory); }
+[[gnu::noinline]] void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+[[gnu::noinline]] void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
 
 //! Records, at each sampleUpdated() emission, whether the emitting thread holds the engine model lock.
 class UpdateProbe : public QObject

@@ -35,6 +35,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <limits>
 
 #include "AudioEngine.h"
 #include "AutomatableModel.h"
@@ -198,7 +199,8 @@ struct SeekProbeState
 	double startAbove = 0.0;   // the probe acts on the first stretch that starts above this frame
 	tick_t seekTo = 0;
 	int hits = 0;              // stretches that started above startAbove
-	f_cnt_t firedAt = -1;      // the first frame of the stretch the seek was made after
+	//! The first frame of the stretch the seek was made after; the largest frame until then.
+	f_cnt_t firedAt = std::numeric_limits<f_cnt_t>::max();
 	float valueBefore = 0.0f;  // the model's value when the seek was made
 };
 

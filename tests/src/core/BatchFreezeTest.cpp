@@ -42,6 +42,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -146,10 +147,11 @@ bool writePid(const QString& name)
 {
 	const QString pidDir = qEnvironmentVariable("ZENE_FAKE_PID_DIR");
 	if (pidDir.isEmpty()) { return true; }
-	QFile pid(QDir(pidDir).filePath(name));
+	// The test reads the file as soon as it exists, so it appears with the number already in it.
+	QSaveFile pid(QDir(pidDir).filePath(name));
 	if (!pid.open(QIODevice::WriteOnly)) { return false; }
 	pid.write(QByteArray::number(QCoreApplication::applicationPid()));
-	return true;
+	return pid.commit();
 }
 
 int fakeRender(int argc, char** argv)

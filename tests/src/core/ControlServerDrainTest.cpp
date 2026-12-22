@@ -282,6 +282,53 @@ bool pingRoundTrip(int fd, int id)
 	return false;
 }
 
+//! Fill every slot of \p server with live ping-answering peers; empty on failure.
+std::vector<int> fillCapWithLivePeers(ControlServer& server, const QByteArray& nativePath, int firstId)
+{
+	std::vector<int> peers;
+	for (int i = 0; i < ControlServer::MaxClients; ++i)
+	{
+		const int fd = connectClient(nativePath);
+		if (fd < 0) { return {}; }
+		peers.push_back(fd);
+	}
+	for (int i = 0; i < ControlServer::MaxClients; ++i)
+	{
+		if (!pingRoundTrip(peers[static_cast<size_t>(i)], firstId + i)) { return {}; }
+	}
+	Q_ASSERT(server.m_clients.size() == static_cast<qsizetype>(ControlServer::MaxClients));
+	return peers;
+}
+
+//! Queue one complete control.ping (not yet read by the server) on each peer.
+bool queueHeldPings(const std::vector<int>& peers, int firstId)
+{
+	for (int i = 0; i < static_cast<int>(peers.size()); ++i)
+	{
+		const QByteArray request = QByteArrayLiteral("{\"id\":") + QByteArray::number(firstId + i)
+			+ QByteArrayLiteral(",\"cmd\":\"control.ping\",\"args\":{},\"proto\":1}\n");
+		if (!sendAll(peers[static_cast<size_t>(i)], request)) { return false; }
+	}
+	return true;
+}
+
+bool noReplyYet(int fd)
+{
+	char probeByte = 0;
+	return ::recv(fd, &probeByte, 1, MSG_PEEK | MSG_DONTWAIT) < 0
+		&& (errno == EAGAIN || errno == EWOULDBLOCK);
+}
+bool waitForRefusal(int latecomer)
+{
+	for (int i = 0; i < MaxActivations; ++i)
+	{
+		QCoreApplication::processEvents(QEventLoop::AllEvents);
+		char probeByte = 0;
+		if (::recv(latecomer, &probeByte, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { return true; }
+	}
+	return false;
+}
+
 #endif
 
 } // namespace
@@ -513,53 +560,6 @@ void ControlServerDrainTest::liveClientsStillRefuseThe65th()
 	::close(latecomer);
 	for (int fd : peers) { ::close(fd); }
 #endif
-}
-
-//! Fill every slot of \p server with live ping-answering peers; empty on failure.
-std::vector<int> fillCapWithLivePeers(ControlServer& server, const QByteArray& nativePath, int firstId)
-{
-	std::vector<int> peers;
-	for (int i = 0; i < ControlServer::MaxClients; ++i)
-	{
-		const int fd = connectClient(nativePath);
-		if (fd < 0) { return {}; }
-		peers.push_back(fd);
-	}
-	for (int i = 0; i < ControlServer::MaxClients; ++i)
-	{
-		if (!pingRoundTrip(peers[static_cast<size_t>(i)], firstId + i)) { return {}; }
-	}
-	Q_ASSERT(server.m_clients.size() == static_cast<qsizetype>(ControlServer::MaxClients));
-	return peers;
-}
-
-//! Queue one complete control.ping (not yet read by the server) on each peer.
-bool queueHeldPings(const std::vector<int>& peers, int firstId)
-{
-	for (int i = 0; i < static_cast<int>(peers.size()); ++i)
-	{
-		const QByteArray request = QByteArrayLiteral("{\"id\":") + QByteArray::number(firstId + i)
-			+ QByteArrayLiteral(",\"cmd\":\"control.ping\",\"args\":{},\"proto\":1}\n");
-		if (!sendAll(peers[static_cast<size_t>(i)], request)) { return false; }
-	}
-	return true;
-}
-
-bool noReplyYet(int fd)
-{
-	char probeByte = 0;
-	return ::recv(fd, &probeByte, 1, MSG_PEEK | MSG_DONTWAIT) < 0
-		&& (errno == EAGAIN || errno == EWOULDBLOCK);
-}
-bool waitForRefusal(int latecomer)
-{
-	for (int i = 0; i < MaxActivations; ++i)
-	{
-		QCoreApplication::processEvents(QEventLoop::AllEvents);
-		char probeByte = 0;
-		if (::recv(latecomer, &probeByte, 1, MSG_PEEK | MSG_DONTWAIT) == 0) { return true; }
-	}
-	return false;
 }
 
 //! Round-3 regression: an excess connection at the cap must not refresh live
