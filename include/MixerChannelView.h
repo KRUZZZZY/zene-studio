@@ -25,6 +25,8 @@
 #ifndef LMMS_GUI_MIXER_CHANNEL_VIEW_H
 #define LMMS_GUI_MIXER_CHANNEL_VIEW_H
 
+#include <optional>
+
 #include <QList>
 #include <QWidget>
 
@@ -137,6 +139,8 @@ private slots:
 	void moveChannelRight();
 
 private:
+	//! The one colour writer: one undo step by persistent channel id (cluster new-p14-194); a no-change records nothing.
+	void paintColour(const std::optional<QColor>& colour);
 	bool confirmRemoval(int index);
 	QString elideName(const QString& name);
 	MixerChannel* mixerChannel() const;
