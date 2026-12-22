@@ -241,6 +241,9 @@ bool decodeAll(video::MediaStream& media, WavSink& sink, AVFrame* frame, AVPacke
 		if (!sink.write(const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples)) { whole = false; break; }
 		if (!reportFrame(media, frame, length, control)) { whole = false; break; }
 	}
+	// cluster new-p14-360-port: receive() also stops on a demux read error, which is not a clean end of
+	// file - the WAV would be a truncated copy published as the whole extraction. It stays unpublished.
+	if (media.readError != 0) { whole = false; }
 	if (!sink.write(nullptr, 0)) { whole = false; }
 	return whole;
 }
@@ -248,11 +251,12 @@ bool decodeAll(video::MediaStream& media, WavSink& sink, AVFrame* frame, AVPacke
 //! The error text of a cancelled extraction.
 QString cancelledText() { return QObject::tr("the extraction was cancelled"); }
 
-//! Why a decode stopped early: the sink's own failure flag, or a cancellation.
-QString decodeFailureText(const WavSink& sink, const QString& wav)
+//! Why a decode stopped early: the sink's own failure flag, a demux read error, or a cancellation.
+QString decodeFailureText(const WavSink& sink, const QString& wav, const video::MediaStream& media)
 {
 	if (sink.convertFailed) { return QObject::tr("the video's audio could not be converted (%1)").arg(sink.error); }
 	if (sink.writeFailed) { return QObject::tr("cannot write '%1': %2").arg(wav, sink.error); }
+	if (media.readError != 0) { return QObject::tr("cannot read the video's audio (%1)").arg(video::errorText(media.readError)); }
 	return cancelledText();
 }
 
@@ -286,7 +290,7 @@ QString extract(const QString& video, const QString& wav, VideoAudio* out, Video
 	if (!sink.openFile(wav, media.codec->sample_rate)) { return QObject::tr("cannot write '%1': %2").arg(wav, sink.error); }
 	if (!decodeAll(media, sink, buffers.frame, buffers.packet, control))
 	{
-		return decodeFailureText(sink, wav);
+		return decodeFailureText(sink, wav, media);
 	}
 	const QString problem = publish(sink, wav, control);
 	if (problem.isEmpty()) { *out = VideoAudio{wav, media.codec->sample_rate, sink.frames}; }
