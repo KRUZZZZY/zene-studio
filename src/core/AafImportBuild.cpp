@@ -40,8 +40,6 @@
 #include <cmath>
 #include <limits>
 
-#include <QtNumeric>
-
 #include "ProjectMarkers.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
@@ -66,12 +64,12 @@ struct Placement
 	//! lies on), so the caller's range check refuses it instead of a wrapped value passing as a place.
 	qint64 at(qint64 frames) const
 	{
-		qint64 shifted = 0;
-		if (qSubOverflow(frames, options.shiftFrames, &shifted))
-		{
-			shifted = options.shiftFrames > 0 ? std::numeric_limits<qint64>::min() : std::numeric_limits<qint64>::max();
-		}
-		return span(shifted);
+		constexpr qint64 lowest = std::numeric_limits<qint64>::min();
+		constexpr qint64 highest = std::numeric_limits<qint64>::max();
+		const qint64 shift = options.shiftFrames;
+		if (shift > 0 && frames < lowest + shift) { return span(lowest); }
+		if (shift < 0 && frames > highest + shift) { return span(highest); }
+		return span(frames - shift);
 	}
 	//! A LENGTH: converted only.
 	qint64 span(qint64 frames) const { return aafTicksFromFrames(frames, model.sampleRate, options.tempo); }
@@ -124,9 +122,8 @@ void buildClip(Track* track, const AafClip& clip, const Placement& place, AafBui
 	}
 	const qint64 start = place.at(clip.positionFrames);
 	const qint64 length = std::max<qint64>(1, place.span(clip.lengthFrames));
-	// The start is bounded before the end is formed; the end is a checked sum (a saturated length cannot wrap).
-	qint64 end = 0;
-	if (start < 0 || start > MaxSongLength || qAddOverflow(start, length, &end) || end > MaxSongLength)
+	// The start is bounded first, so the room left after it cannot wrap; a saturated length does not fit in it.
+	if (start < 0 || start > MaxSongLength || length > MaxSongLength - start)
 	{
 		report->beyondSongLength++;
 		return;

@@ -952,8 +952,9 @@ private:
 	{
 		QStringList out;
 		const QRegularExpression code(QStringLiteral("<code>([a-z]+\\.[a-z_]+)</code>"));
-		for (const QRegularExpressionMatch& match : code.globalMatch(body))
+		for (auto matches = code.globalMatch(body); matches.hasNext();)
 		{
+			const QRegularExpressionMatch match = matches.next();
 			if (!out.contains(match.captured(1))) { out << match.captured(1); }
 		}
 		return out;
@@ -964,8 +965,9 @@ private:
 	{
 		QStringList out;
 		const QRegularExpression link(QStringLiteral("<a href=\"#([a-z]+)\""));
-		for (const QRegularExpressionMatch& match : link.globalMatch(body))
+		for (auto matches = link.globalMatch(body); matches.hasNext();)
 		{
+			const QRegularExpressionMatch match = matches.next();
 			if (!out.contains(match.captured(1))) { out << match.captured(1); }
 		}
 		return out;

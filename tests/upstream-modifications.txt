@@ -7101,3 +7101,4 @@ src/gui/CMakeLists.txt	Rune on m0-train-89 (2026-12-22): lists gui/GuidedTour.cp
 src/core/lv2/Lv2Proc.cpp	Rune on m0-train-89 (2026-12-22): the suspender behind reload() holds the audio engine from the free of the plug-in instance until the new one exists; a period could run the freed instance (the Reload button of the plug-in window, a sample-rate change).
 include/Lv2Proc.h	Rune on m0-train-89 (2026-12-22): test seam: whether the audio engine was held when the instance was freed.
 include/Lv2Worker.h	Rune on m0-train-89 (2026-12-22): end_run is not called through a missing worker interface, and gets the plug-in instance the LV2 specification names, not our worker; a plug-in that asks for the scheduler without offering one crashed the audio thread.
+tests/CMakeLists.txt	Rune on m0-train-89 (2026-12-22): SfzSimdGainAVXAlignmentTest finds the vendored Abseil on hosts that have none.

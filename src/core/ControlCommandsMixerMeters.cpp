@@ -197,18 +197,27 @@ void addCrossfaderTransaction(const QJsonObject& args, MixerChannel* channel, fl
 			: QStringLiteral("action checkpoint: the recorded undo step puts the previous crossfader position back")));
 }
 
+//! The 'channel' the call names, null when it names none; false with @a error for one there is not, or a 'side' without one.
+bool crossfaderChannel(const QJsonObject& args, MixerChannel** channel, ControlResult* error)
+{
+	if (args.contains(QStringLiteral("channel")))
+	{
+		*channel = resolveMixerChannel(args.value(QStringLiteral("channel")).toString(), error);
+		return *channel != nullptr;
+	}
+	if (!args.contains(QStringLiteral("side"))) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'side' puts a 'channel' on a side: name the channel"));
+	return false;
+}
+
 //! MX-172: the crossfader's position, and which side a channel is on. One undo step.
 ControlResult crossfader(const QJsonObject& args)
 {
 	ControlResult error;
 	MixerChannel* channel = nullptr;
-	if (args.contains(QStringLiteral("channel")) && (channel = resolveMixerChannel(args.value(QStringLiteral("channel")).toString(), &error)) == nullptr) { return error; }
+	if (!crossfaderChannel(args, &channel, &error)) { return error; }
 	const float before = MixerOptions::instance().crossfader();
 	const bool sided = args.contains(QStringLiteral("side"));
-	if (sided && channel == nullptr)
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'side' puts a 'channel' on a side: name the channel"));
-	}
 	const QString sideBefore = channel == nullptr ? QString()
 		: crossfadeSides().value(channel->m_crossfadeSideModel.value());
 	const ControlResult moved = setCrossfaderPosition(args, before);

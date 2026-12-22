@@ -29,6 +29,7 @@
 
 #include <QtTest>
 
+#include <QAction>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>

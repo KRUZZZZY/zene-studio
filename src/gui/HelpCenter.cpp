@@ -27,6 +27,7 @@
 
 #include "DeprecationHelper.h"
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>

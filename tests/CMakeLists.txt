@@ -8190,6 +8190,7 @@ if(TARGET sfzplayer_sfizz
 		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src
 		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz
 		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/src/sfizz/simd
+		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/abseil-cpp
 		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/simde
 		${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/filesystem/include)
 	set_source_files_properties(

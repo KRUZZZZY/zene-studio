@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QAction>
 #include <QSplitter>
 #include <QTemporaryDir>
 
