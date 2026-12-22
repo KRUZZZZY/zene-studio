@@ -22,6 +22,14 @@ enable_policy_if_exists(CMP0141) # MSVC debug information format flags are selec
 # Needed so `-Werror=dev` CI runners (CMake >= 3.31) do not turn the install()
 # DESTINATION normalization warning into a configure error (InstallHelpers.cmake).
 enable_policy_if_exists(CMP0177) # install() DESTINATION paths are normalized.
+# Asked about by CMake 4.5: the remote plug-in hosts are built as projects of their own.
+enable_policy_if_exists(CMP0225) # ExternalProject_Add() gives them an install prefix inside the build tree.
+
+# CMake 4.5's warning about include_directories(), add_definitions() and the like is off by default, but
+# `-Werror=dev` turns it on as an error. This project and its bundled ones use those commands throughout.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
+	cmake_diagnostic(SET CMD_NON_TARGET_DIRECTIVE IGNORE)
+endif()
 
 PROJECT(zene)
 
