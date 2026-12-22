@@ -142,6 +142,8 @@ private:
 	void commitDrag(int lane, int from, int to);
 	//! 0.5.0 L03 (Q050-123): take bands for the current state (also after a resize).
 	void rebuildTakes();
+	//! Keep the keyboard row, cursor and marked range inside the span the new state draws.
+	void clampKeyPlaceToSpan();
 	//! The comp's segment holding @a tick, or nullptr.
 	const Segment* segmentAt(int tick) const;
 
