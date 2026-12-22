@@ -113,7 +113,7 @@ struct Built
 };
 
 //! The plan's tracks made in the song, each in its channel (resolved or created); ONE undo step removes the tracks
-//! and the channels created for them, its redo makes them again.
+//! and the channels created for them, its redo makes them again. An empty plan makes nothing and records no step.
 Built buildAsOneStep(const TrackPlan& plan);
 
 //! The reply of an import or paste: the new tracks' ids under @a key, the channels created for them, and how many
