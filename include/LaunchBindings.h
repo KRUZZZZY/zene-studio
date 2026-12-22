@@ -132,12 +132,24 @@ protected:
 
 private:
 	bool dispatchNoteCommand(const LaunchTrigger& trigger, int latch);
+	//! Consumes one outstanding press of a held launcher note; true when the key is still held.
+	bool releaseHeldNote(int held);
+	//! Records and launches one launcher press of @a held (a repeated note-on adds a press).
+	void pressNote(int held, const LaunchNote& note);
 
 	QJsonObject m_learning;
-	QHash<int, QJsonObject> m_held;  //!< channel * 128 + key -> the binding its press launched
-	QSet<int> m_learnedNotesAwaitingRelease;  //!< channel * 128 + key -> ignore the consumed press's release
+	//! channel * 128 + key -> the binding its presses launched, and how many presses are outstanding.
+	//! A repeated note-on for the same key (two sources, a retrigger) adds a press instead of
+	//! replacing the entry, so one note-off cannot release a Gate cell the other press still holds.
+	struct HeldBinding
+	{
+		QJsonObject binding;
+		int presses = 0;
+	};
+	QHash<int, HeldBinding> m_held;
+	QHash<int, int> m_learnedNotesAwaitingRelease;  //!< channel * 128 + key -> consumed presses whose release is ignored
 	QSet<int> m_controlsHigh;  //!< channel * 128 + controller -> a control-change not yet back at zero
-	QSet<int> m_commandNotesHeld;  //!< channel * 128 + key -> its press ran a command binding, so its release does nothing
+	QHash<int, int> m_commandNotesHeld;  //!< channel * 128 + key -> outstanding presses that ran a command binding (their releases do nothing)
 };
 
 } // namespace lmms
