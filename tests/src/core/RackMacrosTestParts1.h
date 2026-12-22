@@ -557,3 +557,59 @@ void RackMacrosTest::theGroupIsRegisteredWithSchemasAndA16Classes() {
 	printEvidence("group-registered",
 		QStringLiteral("commands=%1 mutating=10 read_only=2").arg(checked));
 }
+
+void RackMacrosTest::pairRepeatedTargetRestoresOriginalValue() {
+	QVERIFY(revtest::run(QStringLiteral("control.set_undo_coalescing"),
+		{{QStringLiteral("window_ms"), 0}}).ok);
+	RackMacros& macros = rackUnderTest().macros();
+	const int x = macros.addMacro(QStringLiteral("Repeated X"), 0.0f);
+	const int y = macros.addMacro(QStringLiteral("Pair Y"), 0.0f);
+	QVERIFY(x >= 0 && y >= 0);
+	QCOMPARE(macros.addTarget(x, targetOf(kGainName, 0.0f, 0.5f)), 0);
+	QCOMPARE(macros.addTarget(x, targetOf(kGainName, 0.0f, 1.0f)), 1);
+	QCOMPARE(macros.addTarget(y, targetOf(kPanName, 0.0f, 1.0f)), 0);
+	FloatModel* const gain = gainModel();
+	QVERIFY(gain != nullptr);
+	gain->setValue(10.0f);
+	ProjectJournal* const journal = Engine::projectJournal();
+	QVERIFY(revtest::run(QStringLiteral("rack.macro_set_pair"),
+		{{QStringLiteral("channel"), underTestChannel()}, {QStringLiteral("x_macro"), macroId(x)},
+			{QStringLiteral("x_value"), 1.0}, {QStringLiteral("y_macro"), macroId(y)},
+			{QStringLiteral("y_value"), 1.0}}).ok);
+	QCOMPARE(gain->value(), 100.0f);
+	journal->undo();
+	QCOMPARE(gain->value(), 10.0f);
+	journal->redo();
+	QCOMPARE(gain->value(), 100.0f);
+	journal->undo();
+	QCOMPARE(gain->value(), 10.0f);
+	QVERIFY(macros.removeMacro(y));
+	QVERIFY(macros.removeMacro(x));
+}
+void RackMacrosTest::repeatedTargetRestoresOriginalValue() {
+	QVERIFY(revtest::run(QStringLiteral("control.set_undo_coalescing"),
+		{{QStringLiteral("window_ms"), 0}}).ok);
+	RackMacros& macros = rackUnderTest().macros();
+	const int macro = macros.addMacro(QStringLiteral("Repeated target"), 0.0f);
+	QVERIFY(macro >= 0);
+	QCOMPARE(macros.addTarget(macro, targetOf(kGainName, 0.0f, 0.5f)), 0);
+	QCOMPARE(macros.addTarget(macro, targetOf(kGainName, 0.0f, 1.0f)), 1);
+	FloatModel* const gain = gainModel();
+	QVERIFY(gain != nullptr);
+	gain->setValue(10.0f);
+	ProjectJournal* const journal = Engine::projectJournal();
+	const int before = journal->undoDepth();
+	QVERIFY(revtest::run(QStringLiteral("rack.macro_set"),
+		{{QStringLiteral("channel"), underTestChannel()}, {QStringLiteral("macro"), macroId(macro)},
+			{QStringLiteral("value"), 1.0}}).ok);
+	QCOMPARE(gain->value(), 100.0f);
+	QCOMPARE(journal->undoDepth(), before + 1);
+	journal->undo();
+	QCOMPARE(journal->undoDepth(), before);
+	QCOMPARE(gain->value(), 10.0f);
+	journal->redo();
+	QCOMPARE(gain->value(), 100.0f);
+	journal->undo();
+	QCOMPARE(gain->value(), 10.0f);
+	QVERIFY(macros.removeMacro(macro));
+}

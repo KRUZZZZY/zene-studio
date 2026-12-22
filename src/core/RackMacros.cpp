@@ -401,9 +401,13 @@ auto RackMacros::apply(int index, Rack& rack, bool journalWrites) -> std::vector
 		// Pair commands record their net inverse themselves, so they suppress
 		// this model's journal checkpoint while keeping the normal non-automated
 		// write behavior (including lastTouched). Equal writes are not edits.
+		// ONE checkpoint per written model: setValue's own journalling is that
+		// checkpoint (it is skipped when the fitted value is unchanged), so an
+		// explicit addJournalCheckPoint here would push a SECOND step for the
+		// same write - several journal steps for one macro_set call, relying
+		// on the registry merge to hide them.
 		if (write.previous != write.written)
 		{
-			if (journalWrites) { model->addJournalCheckPoint(); }
 			model->setValue(written, false, journalWrites);
 		}
 		writes.push_back(write);
