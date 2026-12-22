@@ -3739,6 +3739,7 @@ tests/src/gui/KnobKeyboardTest.cpp
 tests/src/gui/LadspaDescriptionTest.cpp
 tests/src/gui/LadspaPortDialogTest.cpp
 tests/src/gui/LaneReadoutTest.cpp
+tests/src/gui/LcdPixelWheelCaptureTest.cpp
 tests/src/gui/LedCheckBoxColorCaptureTest.cpp
 tests/src/gui/LedCheckBoxColorTest.cpp
 tests/src/gui/LedCheckBoxLegacyCaptionTest.cpp

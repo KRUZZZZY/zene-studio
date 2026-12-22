@@ -76,6 +76,7 @@ protected:
 
 private:
 	float m_remainder; //!< floating offset of spinbox in [-0.5, 0.5]
+	int m_pixelWheelRemainder = 0; //!< vertical pixels not yet a whole step (cluster new-p17-75)
 	bool m_mouseMoving;
 	QPoint m_lastMousePos; //!< mouse position in last mouseMoveEvent
 	int m_displayOffset;
