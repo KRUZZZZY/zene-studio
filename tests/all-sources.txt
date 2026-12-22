@@ -3950,6 +3950,7 @@ tests/src/plugins/CompressorVisualizerTest.cpp
 tests/src/plugins/ConvolutionFftwPlanScopeTest.cpp
 tests/src/plugins/CrossoverEQMuteHistoryTest.cpp
 tests/src/plugins/DeEsserBypassTest.cpp
+tests/src/plugins/DelayControlsDialogTeardownTest.cpp
 tests/src/plugins/DelayControlsTest.cpp
 tests/src/plugins/DelayLfoAutomationTest.cpp
 tests/src/plugins/DispersionNonFiniteTest.cpp
