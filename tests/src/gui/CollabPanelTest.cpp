@@ -33,6 +33,7 @@
 
 #include <QAction>
 #include <QGuiApplication>
+#include <QLabel>
 #include <QPushButton>
 #include <QLineEdit>
 #include <QScopeGuard>
@@ -124,6 +125,16 @@ QString droppingHostInvite(QTcpServer* host)
 	invite.port = host->serverPort();
 	invite.key = QByteArray(collab::InviteKeyBytes, 'x');
 	return invite.encode();
+}
+
+//! The panel's status line ("Collaboration is ..."), or an empty string when there is none.
+QString statusText(QWidget* panel)
+{
+	for (QLabel* label : panel->findChildren<QLabel*>())
+	{
+		if (label->text().startsWith(QStringLiteral("Collaboration is"))) { return label->text(); }
+	}
+	return QString();
 }
 
 //! Spins the event loop until the peer's own state is @a wanted, on the session's `changed` signal (a
@@ -355,6 +366,52 @@ private slots:
 		QVERIFY(session->resync().ok);
 		session->stop();
 		QVERIFY(!resync->isEnabled());
+	}
+
+	//! new-p17-258: the status line showed the session MODE ("joined" for every peer session,
+	//! CollabSession::modeName) while the client was still connecting or had failed, so it read
+	//! "Collaboration is joined." next to "failed" in the peer list. For a peer the line now names
+	//! the client's own state (connecting/joined/failed); idle and hosting are unchanged.
+	void statusNamesThePeerStateWhileConnectingAndFailed()
+	{
+		collab::CollabSession* session = collab::CollabSession::instance();
+		CollabPanel* panel = shownCollabPanel();
+		QVERIFY2(panel != nullptr, "collab.show_panel did not show the collaboration panel");
+		QPushButton* join = buttonOf(panel, QStringLiteral("Join"));
+		QPushButton* leave = buttonOf(panel, QStringLiteral("Leave"));
+		QLineEdit* inviteField = panel->findChild<QLineEdit*>();
+		QVERIFY(join != nullptr && leave != nullptr && inviteField != nullptr);
+		const auto cleanup = qScopeGuard([panel, session] {
+			if (session->mode() == collab::CollabSession::Mode::Joined) { session->leave(); }
+			panel->close();
+		});
+
+		QCOMPARE(session->mode(), collab::CollabSession::Mode::Idle);
+		QVERIFY2(statusText(panel).contains(QStringLiteral("is idle")), qPrintable(statusText(panel)));
+
+		QTcpServer droppingHost;
+		const QString invite = droppingHostInvite(&droppingHost);
+		QVERIFY(!invite.isEmpty());
+		inviteField->setText(invite);
+		QSignalSpy changed(session, &collab::CollabSession::changed);
+		join->click();
+		QCOMPARE(peerState(session), QStringLiteral("connecting"));
+		QVERIFY2(statusText(panel).contains(QStringLiteral("is connecting")), qPrintable(statusText(panel)));
+		QVERIFY2(!statusText(panel).contains(QStringLiteral("is joined")), qPrintable(statusText(panel)));
+
+		QVERIFY2(waitForPeerState(session, &changed, QStringLiteral("failed")), "the join to a dropping host never failed");
+		QVERIFY2(statusText(panel).contains(QStringLiteral("is failed")), qPrintable(statusText(panel)));
+		QVERIFY2(!statusText(panel).contains(QStringLiteral("is joined")), qPrintable(statusText(panel)));
+
+		leave->click();
+		QCOMPARE(session->mode(), collab::CollabSession::Mode::Idle);
+		QVERIFY2(statusText(panel).contains(QStringLiteral("is idle")), qPrintable(statusText(panel)));
+
+		QVERIFY2(session->host(0, false, QStringLiteral("panel test")).ok, "hosting failed");
+		QCOMPARE(session->mode(), collab::CollabSession::Mode::Hosting);
+		QVERIFY2(statusText(panel).contains(QStringLiteral("is hosting")), qPrintable(statusText(panel)));
+		session->stop();
+		QCOMPARE(session->mode(), collab::CollabSession::Mode::Idle);
 	}
 
 private:
