@@ -2358,6 +2358,44 @@ private slots:
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
+	//! BUG new-p23-82: an alias on "Wet/Dry mix" must caption the Wet/Dry knob itself even though
+	//! the card's parameter list also carries the chain-bookkeeping models it skips ("Effect
+	//! enabled", "Decay"): shownNamesOf returns one name per input parameter in input order, so
+	//! the card's raw loop index is the right index into it - indexing by the shown count instead
+	//! would caption "Volume" with the alias (measured: 'the Blend knob is bound to Volume').
+	void aShownAliasCaptionsItsOwnParameterPastBookkeeping()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* mixerChannel = Engine::mixer()->mixerChannel(index);
+		const QString channel = control::channelIdOf(mixerChannel);
+		const QString effect = loadAnEffect(channel);
+		QVERIFY2(!effect.isEmpty(), "DevicePanelTest must load an effect module built for this test");
+		QVERIFY(run(QStringLiteral("plugin.param_rename"), {{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), effect},
+			{QStringLiteral("name"), QStringLiteral("Wet/Dry mix")}, {QStringLiteral("alias"), QStringLiteral("Blend")}}).ok);
+		Effect* device = mixerChannel->m_fxChain.effects().back();
+		QVERIFY(device != nullptr);
+		const QList<AutomatableModel*> parameters = controlEffectParameters(device);
+		QVERIFY2(parameters.size() >= 2, qPrintable(QStringLiteral("too few parameters: %1").arg(parameters.size())));
+		DeviceCard::Spec spec;
+		spec.target = channel;
+		spec.plugin = effect;
+		spec.title = device->displayName();
+		spec.effect = device;
+		DeviceCard card(spec, parameters);
+		card.show();
+		QCoreApplication::processEvents();
+		Knob* blend = nullptr;
+		for (Knob* knob : card.findChildren<Knob*>())
+		{
+			if (knob->getLabel() == QStringLiteral("Blend")) { blend = knob; }
+		}
+		QVERIFY2(blend != nullptr, "no knob is captioned with the Wet/Dry alias");
+		QVERIFY2(blend->model() != nullptr && blend->model()->displayName() == QStringLiteral("Wet/Dry mix"),
+			qPrintable(QStringLiteral("the Blend knob is bound to '%1'").arg(
+				blend->model() != nullptr ? blend->model()->displayName() : QStringLiteral("<none>"))));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the rename the test made
+	}
+
 	/*! Q050-174: Project -> Low-Latency Monitoring is the GUI half of transport.low_latency for a latent
 	 *  instrument: clicking On takes the armed track whose instrument reports more than 3 ms off its
 	 *  alignment (the same session flag the command sets), Off puts it back; an unarmed one is untouched. */
