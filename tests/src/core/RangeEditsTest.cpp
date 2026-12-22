@@ -323,7 +323,10 @@ private slots:
 	void timeScaleMovesNotesOrLeadsTheSample()
 	{
 		auto* midi = dynamic_cast<MidiClip*>(m_track->getClips().front());
+		// Note(length, pos, key) (include/Note.h): a 48-tick note starting at tick 96.
 		midi->addNote(Note(TimePos(48), TimePos(96), 60), false);
+		QCOMPARE(midi->notes().front()->pos().getTicks(), 96);
+		QCOMPARE(midi->notes().front()->length().getTicks(), 48);
 		const QString id = control::clipIdOf(midi);
 		QVERIFY(run(QStringLiteral("clip.time_scale"), {{QStringLiteral("clip"), id}, {QStringLiteral("factor"), 2.0}}).ok);
 		QCOMPARE(midi->notes().front()->pos().getTicks(), 192);
@@ -331,6 +334,8 @@ private slots:
 		QCOMPARE(midi->length().getTicks(), 6 * Bar);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(midi->notes().front()->pos().getTicks(), 96);
+		QCOMPARE(midi->notes().front()->length().getTicks(), 48);
+		QCOMPARE(midi->length().getTicks(), 3 * Bar);
 		QCOMPARE(run(QStringLiteral("clip.time_scale"), {{QStringLiteral("clip"), id}, {QStringLiteral("factor"), 20.0}}).errorKind,
 			ControlErrorKind::InvalidArgs);
 
