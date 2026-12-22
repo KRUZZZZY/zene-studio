@@ -37,6 +37,27 @@ class ControlRegistry;
 namespace control
 {
 
+/*! The audio path's lock-freedom, as a build requirement (cluster new-p14-225-port).
+ *
+ * recordRequest()/recordChunk() run on the audio thread, from inside the plug-in's
+ * process() (plugins/Vst3Effect/Vst3Host.cpp, plugins/ClapEffect/ClapHost.cpp), and
+ * touch `std::atomic<std::uint64_t>`. C++ does NOT promise that a 64-bit atomic is
+ * lock-free: a target without a 64-bit compare-and-swap may implement it with an
+ * internal lock, and the control thread's read() would then block the audio thread
+ * for as long as the snapshot takes. So the counters are only built where the
+ * language guarantees those atomics are lock-free: a target that would lock is
+ * REJECTED here, at build time, rather than locking on the audio thread at run time.
+ * Same guard shape as src/core/RecorderTaps.cpp and src/core/AutomatableModel.cpp.
+ */
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+	"PluginHostChunkingCounters' audio-thread counters need an always-lock-free "
+	"64-bit atomic: this target builds std::atomic<std::uint64_t> with a lock, which "
+	"would lock on the audio thread (include/PluginHostChunking.h). Build for a 64-bit "
+	"target, or give the counters a representation that is lock-free here.");
+static_assert(std::atomic<std::int64_t>::is_always_lock_free,
+	"PluginHostChunkingCounters' prepared-block and max-request fields need an "
+	"always-lock-free signed 64-bit atomic (include/PluginHostChunking.h).");
+
 /*! What one host path's audio path has been asked for, and how it answered.
  *
  * WHY THIS IS IN THE CORE. The two host paths (plugins/Vst3Effect/Vst3Host.cpp
@@ -75,7 +96,10 @@ struct PluginHostChunkingStats
 /*! One host path's counters.
  *
  * Audio-thread side: recordRequest()/recordChunk() - relaxed atomics, no
- * allocation, no lock, no unbounded growth. Control-thread side: read().
+ * allocation, no lock, no unbounded growth. The lock-freedom is a BUILD
+ * requirement, not a target's habit: see the static_asserts above, which refuse
+ * a target whose 64-bit atomics would take an internal lock.
+ * Control-thread side: read().
  */
 class LMMS_EXPORT PluginHostChunkingCounters
 {
