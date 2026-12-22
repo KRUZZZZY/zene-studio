@@ -28,6 +28,9 @@
 
 #include <QJsonArray>
 
+#include <algorithm>
+#include <limits>
+
 #include "Clip.h"
 #include "ControlArrangingCommands.h"
 #include "ControlChainPresetSupport.h"
@@ -142,16 +145,37 @@ bool clipFits(const QString& tag, Track* target, ControlResult* error)
 	return fits;
 }
 
-//! The clips made on @a target from @a clips, their first one at @a position (-1: where they were).
-QJsonArray placeClips(Track* target, const QList<QDomElement>& clips, int position)
+//! The ticks @a clips' positions move by when the group's first clip is placed at @a position (-1: where they were).
+qint64 shiftOf(const QList<QDomElement>& clips, int position)
+{
+	return position < 0 ? 0 : static_cast<qint64>(position) - static_cast<qint64>(clips.first().attribute(QStringLiteral("pos")).toInt());
+}
+
+//! @a clip's position moved by @a shift, summed in 64 bits: a position and a shift are each a tick (tick_t is an
+//! int32), their sum need not be.
+qint64 shiftedTick(const QDomElement& clip, qint64 shift)
+{
+	return static_cast<qint64>(clip.attribute(QStringLiteral("pos")).toInt()) + shift;
+}
+
+//! The furthest tick @a clips would land at, moved by @a shift.
+qint64 furthestTick(const QList<QDomElement>& clips, qint64 shift)
+{
+	qint64 furthest = 0;
+	for (const QDomElement& clip : clips) { furthest = std::max(furthest, shiftedTick(clip, shift)); }
+	return furthest;
+}
+
+//! The clips made on @a target from @a clips, each moved by @a shift ticks, a clip moved before the start of the
+//! song landing at 0.
+QJsonArray placeClips(Track* target, const QList<QDomElement>& clips, qint64 shift)
 {
 	QJsonArray made;
-	const int shift = position < 0 ? 0 : position - clips.first().attribute(QStringLiteral("pos")).toInt();
 	for (const QDomElement& clip : clips)
 	{
 		QDomDocument doc;
 		QDomElement copy = transplanted(doc, clip);
-		copy.setAttribute(QStringLiteral("pos"), std::max(0, copy.attribute(QStringLiteral("pos")).toInt() + shift));
+		copy.setAttribute(QStringLiteral("pos"), QString::number(std::max<qint64>(0, shiftedTick(copy, shift))));
 		Clip* placed = target->createClip(TimePos(0));
 		placed->restoreState(copy);
 		made.append(clipIdOf(placed));
@@ -169,8 +193,19 @@ ControlResult copyClips(const QJsonObject& args)
 	Track* target = resolveTrack(args.value(QStringLiteral("to")).toString(), &error);
 	if (target == nullptr) { return error; }
 	for (const QDomElement& clip : clips) { if (!clipFits(clip.tagName(), target, &error)) { return error; } }
+	// A reference clip's position is the document's (no tick range), so the group's shift can push a clip past the
+	// largest tick: refused before the checkpoint, so nothing is copied and no undo step is taken.
+	const int position = args.value(QStringLiteral("position")).toInt(-1);
+	const qint64 shift = shiftOf(clips, position);
+	const qint64 furthest = furthestTick(clips, shift);
+	if (furthest > std::numeric_limits<tick_t>::max())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the copied clips would reach tick %1, past the largest tick "
+			"(%2): the first clip's position %3 moved to %4 keeps the group's spacing, and a clip of the group does not fit; nothing was copied")
+			.arg(furthest).arg(std::numeric_limits<tick_t>::max()).arg(clips.first().attribute(QStringLiteral("pos")).toInt()).arg(position));
+	}
 	target->addJournalCheckPoint();
-	const QJsonArray made = placeClips(target, clips, args.value(QStringLiteral("position")).toInt(-1));
+	const QJsonArray made = placeClips(target, clips, shift);
 	Engine::getSong()->setModified();
 	QJsonObject result{{QStringLiteral("clips"), made}, {QStringLiteral("count"), made.size()}, {QStringLiteral("track"), trackIdOf(target)}};
 	result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("track"), trackIdOf(target)}}, QStringLiteral("control.undo"),
