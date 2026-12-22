@@ -35,6 +35,7 @@
 #include "GuiApplication.h"
 #include "MainWindow.h"
 #include "Song.h"
+#include "TrackContainer.h"
 #include "TrackFolder.h"
 #include "UnattendedRun.h"
 
@@ -83,7 +84,13 @@ void addMoveTo(QMenu* menu, Track* track, const QString& trackId)
 	};
 	addTarget(QObject::tr("No folder"), QString(), track->parentFolder() == nullptr);
 	moveTo->addSeparator();
-	for (Track* candidate : Engine::getSong()->tracks())
+	// new-p17-195: folders of the track's OWN container only - TrackFolder::canHold
+	// refuses a cross-container join, so listing the song's folders for a pattern
+	// track (or omitting its own) offers targets it cannot take.
+	TrackContainer* container = track->trackContainer();
+	const TrackContainer::TrackList candidates = container != nullptr ? container->tracks()
+		: Engine::getSong()->tracks();
+	for (Track* candidate : candidates)
 	{
 		auto* folder = dynamic_cast<TrackFolder*>(candidate);
 		if (folder == nullptr || folder == track) { continue; }

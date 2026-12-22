@@ -41,6 +41,7 @@
 #include "MidiClip.h"
 #include "Note.h"
 #include "NoteConditions.h"
+#include "PatternStore.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "Song.h"
@@ -155,13 +156,19 @@ Track* resolveTrack(const QString& id, ControlResult* error)
 			QStringLiteral("no track %1 (there is no song)").arg(id));
 		return nullptr;
 	}
-	const TrackContainer::TrackList& tracks = song->tracks();
-	for (Track* track : tracks)
+	// Both containers, song first. Track ids are globally unique across the
+	// song and the pattern store (one counter, ProjectIds), so an id names at
+	// most one live track whichever container holds it; searching only the
+	// song made every pattern-store track unresolvable (new-p17-195: the
+	// folder menu lists a pattern track's own-container folders, and
+	// track.set_folder must be able to resolve both ends of that join).
+	if (Track* track = song->findTrackById(wanted)) { return track; }
+	if (TrackContainer* store = Engine::patternStore())
 	{
-		if (track->id() == wanted) { return track; }
+		if (Track* track = store->findTrackById(wanted)) { return track; }
 	}
 	*error = ControlResult::failure(ControlErrorKind::NotFound,
-		QStringLiteral("no track %1 (the song has %2)").arg(id).arg(tracks.size()));
+		QStringLiteral("no track %1 (the song has %2)").arg(id).arg(song->tracks().size()));
 	return nullptr;
 }
 
