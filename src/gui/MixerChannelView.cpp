@@ -268,6 +268,16 @@ bool MixerChannelView::eventFilter(QObject* watched, QEvent* event)
 		// Install on the QObject directly so descendants added by it are covered as well.
 		static_cast<QChildEvent*>(event)->child()->installEventFilter(this);
 	}
+	else if (event->type() == QEvent::MouseButtonDblClick && watched == m_renameLineEdit && !m_inRename)
+	{
+		// cluster new-p14-193-port: the name is shown by this read-only line edit, a child of the
+		// strip, so Qt delivers a double-click on the name to the edit and the strip's own
+		// mouseDoubleClickEvent (renameChannel) never runs. Forward it, exactly as a
+		// double-click anywhere else on the strip starts the rename.
+		renameChannel();
+		event->accept();
+		return true;
+	}
 	else if (event->type() == QEvent::MouseButtonPress && m_mixerView->currentMixerChannel() != this)
 	{
 		m_mixerView->setCurrentMixerChannel(this);
