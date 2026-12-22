@@ -93,7 +93,10 @@ ListTable::ListTable(QWidget* parent) :
 
 void ListTable::setRows(const QStringList& headers, const QList<ListRow>& rows, int keep)
 {
-	if (headers != m_headers && m_sortColumn >= headers.size()) { m_sortColumn = -1; }
+	// A header list that changed renames the columns, so the sort the user chose names none of them any more:
+	// keeping its index would order the rows by whatever column took that place. The same headers - the
+	// refresh case - keep the sort.
+	if (headers != m_headers) { m_sortColumn = -1; }
 	m_headers = headers;
 	m_rows = rows;
 	redraw(keep);

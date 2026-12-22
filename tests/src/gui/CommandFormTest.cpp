@@ -39,6 +39,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequenceEdit>
@@ -1084,6 +1085,44 @@ private slots:
 		table.setRows({QStringLiteral("value")}, rows);
 		table.sortRows(0);
 		QCOMPARE(table.item(0, 0)->text(), QStringLiteral("20 ms"));
+	}
+
+	void aChangedHeaderListDropsTheSortItNoLongerNames()
+	{
+		ListTable table;
+		const QStringList names{QStringLiteral("Name"), QStringLiteral("Type")};
+		const QList<ListRow> byType{
+			{QStringList{QStringLiteral("b"), QStringLiteral("zulu")}, {}, QString()},
+			{QStringList{QStringLiteral("a"), QStringLiteral("alpha")}, {}, QString()}
+		};
+		table.setRows(names, byType);
+		table.sortRows(1);  // by Type: alpha before zulu
+		QCOMPARE(table.sortColumn(), 1);
+		QCOMPARE(table.item(0, 0)->text(), QStringLiteral("a"));
+		// The columns unchanged: a refresh keeps the sort, as setRows documents.
+		table.setRows(names, byType);
+		QCOMPARE(table.sortColumn(), 1);
+		QCOMPARE(table.item(0, 0)->text(), QStringLiteral("a"));
+		// The same number of columns under other names: the sort index names no column of this table.
+		table.setRows({QStringLiteral("Name"), QStringLiteral("Value")}, {
+			{QStringList{QStringLiteral("a"), QStringLiteral("10")}, {}, QString()},
+			{QStringList{QStringLiteral("b"), QStringLiteral("9")}, {}, QString()}
+		});
+		const QString shot = qEnvironmentVariable("ZENE_LIST_HEADER_SHOT");
+		if (!shot.isEmpty())
+		{
+			table.resize(420, 160);
+			QVERIFY2(table.grab().save(shot), qPrintable(shot));
+		}
+		QCOMPARE(table.sortColumn(), -1);
+		QVERIFY(!table.horizontalHeader()->isSortIndicatorShown());
+		QCOMPARE(table.item(0, 0)->text(), QStringLiteral("a"));  // its own order, not the new column's
+		// And the list still sorts when asked: 9 by value before 10.
+		table.sortRows(1);
+		QCOMPARE(table.item(0, 0)->text(), QStringLiteral("b"));
+		// A header list that shrank under the sort drops it too.
+		table.setRows({QStringLiteral("Name")}, {{QStringList{QStringLiteral("a")}, {}, QString()}});
+		QCOMPARE(table.sortColumn(), -1);
 	}
 
 	void theListFindsSortsAndActsFromTheKeyboard()
