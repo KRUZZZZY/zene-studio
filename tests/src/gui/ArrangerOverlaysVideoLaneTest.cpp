@@ -36,6 +36,7 @@
 
 #include <QJsonObject>
 #include <QLabel>
+#include <QPainter>
 #include <QTemporaryDir>
 
 #include "ArrangementEdits.h"
@@ -225,6 +226,43 @@ private slots:
 		ArrangerRange::instance().clear();
 		QTest::mouseClick(m_overlay, Qt::RightButton, Qt::NoModifier, first);
 		QVERIFY(!range.active());
+	}
+
+	/*! Cluster new-p16-284 guard: the range overlay is a transparent child of the scroll viewport
+	 *  (WA_NoSystemBackground, paints only the current rows). With no (or a moved) range, its paint
+	 *  must leave every pixel of the tracks under it untouched - Qt repaints the viewport beneath a
+	 *  non-opaque child before the child paints, so a fill/clear of its own area would erase the
+	 *  tracks (measured black over the whole arranger for the cross-hair cousin, cluster new-p16-285).
+	 *  Rendered onto the track colour, a cleared range must paint nothing over it. */
+	void aClearedRangeLeavesNoHighlightBehind()
+	{
+		struct Canvas : public QWidget
+		{
+			void paintEvent(QPaintEvent*) override { QPainter p(this); p.fillRect(rect(), fill); }
+			const QColor fill{0x12, 0x34, 0x56};
+		};
+		Canvas canvas;
+		canvas.resize(320, 200);
+		canvas.show();
+		auto* overlay = new ArrangerRangeOverlay(m_editor);
+		overlay->setParent(&canvas);
+		overlay->setGeometry(canvas.rect());
+		overlay->show();
+		ArrangerRange::instance().clear();
+		QCoreApplication::processEvents();
+		QImage img(canvas.size(), QImage::Format_ARGB32_Premultiplied);
+		img.fill(canvas.fill);
+		{
+			QPainter p(&img);
+			overlay->render(&p);
+		}
+		int painted = 0;
+		for (int y = 0; y < img.height(); ++y)
+		{
+			for (int x = 0; x < img.width(); ++x) { painted += img.pixelColor(x, y) == canvas.fill ? 0 : 1; }
+		}
+		QVERIFY2(painted == 0, qPrintable(QStringLiteral("a cleared range painted over %1 pixels").arg(painted)));
+		delete overlay;
 	}
 
 	/*! BUG 13 (cluster new-p16-288): the range gesture reads a tick off a viewport x by rounding a double, and the
