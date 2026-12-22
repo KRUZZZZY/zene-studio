@@ -2974,6 +2974,7 @@ tests/src/core/BrowserCatalogQueryTestParts.h
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
+tests/src/core/BrowserIndexCancelTest.cpp
 tests/src/core/BrowserIndexLoadTest.cpp
 tests/src/core/BrowserIndexScanProgressTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp

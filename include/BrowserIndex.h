@@ -114,6 +114,12 @@ public:
 	bool scanNow(const QStringList& dirs, bool features, int maxAnalysed);
 	//! Ask a running scan to stop after the file it is on (its partial result is dropped).
 	void cancel() { m_cancel.store(true); }
+
+	//! Test seam (cluster new-p17-242): when set, runs on the scan thread after each file is
+	//! counted, with the walk's (scanned, analysed) so far - a regression cancels the scan at an
+	//! exact file without timing. Null in the product.
+	using ScanProgressProbe = void (*)(int scanned, int analysed);
+	static void setScanProgressProbeForTesting(ScanProgressProbe probe);
 	Status status() const;
 	//! A copy of the index (read from the store file the first time).
 	std::vector<BrowserIndexEntry> entries() const;
