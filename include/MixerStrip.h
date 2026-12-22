@@ -85,7 +85,11 @@ LMMS_EXPORT void applyOutput(MixerChannel& channel, f_cnt_t frames);
 //! The pan in its mode; false for balance (the inherited stage does it).
 LMMS_EXPORT bool applyPanMode(MixerChannel& channel, f_cnt_t frames);
 //! The meters, from the pre-fader block @a buffer and the fader @a volume.
-LMMS_EXPORT void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume, f_cnt_t frames);
+//! @a gainValues, when non-null, is the fader's per-sample automation buffer for this period:
+//! the post-fader readings (RMS, clip light, VU, LUFS) scale sample by sample instead of by the
+//! scalar @a volume (cluster new-p15-129-port). The caller passes it only for the non-baked path.
+LMMS_EXPORT void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume, f_cnt_t frames,
+	const float* gainValues = nullptr);
 //! A muted channel's period (Mixer::masterMix skips its processing): the live readings - the post-fader
 //! peak and its speech twin, the pre-meter peak, RMS, the send meters' peak, correlation, gain reduction -
 //! fall to silence; the held pre-fader peak and the clip light keep theirs (mixer.clear_clips).

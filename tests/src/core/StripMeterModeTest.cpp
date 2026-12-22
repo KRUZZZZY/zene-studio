@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "AllocationProbe.h"
+#include "AutomationRamp.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
@@ -45,6 +46,7 @@
 #include "Engine.h"
 #include "Mixer.h"
 #include "MixerStrip.h"
+#include "PhaseDMixerTestSupport.h"
 #include "SampleFrame.h"
 #include "StripMeters.h"
 
@@ -285,6 +287,196 @@ private slots:
 		QCOMPARE(muted->m_liveBakedPeakLeft.get(), 0.f); QCOMPARE(muted->m_liveBakedPeakRight.get(), 0.f);
 		QVERIFY(muted->m_prePeakLeft.get() > 0.f);  // held: only mixer.clear_clips clears it
 		QVERIFY(muted->m_prePeakRight.get() > 0.f);
+	}
+
+	//! cluster new-p15-129-port: VU and LUFS are post-fader readings too. With the fader
+	//! automated per sample (a ramp 2.0 -> 0.1 over the block), a steady 0.5 input's
+	//! loudness/needle must follow the per-sample gains, not the block-end scalar 0.1.
+	//! Driven through the real worker path with a published AutomationRamp; the master
+	//! output proves the ramp was applied, then the strip readings are compared to it.
+	void vuAndLufsFollowPerSampleFaderAutomation()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* c = channel(index);
+		QVERIFY(c != nullptr);
+		c->m_volumeModel.setValue(1.f);
+		QVERIFY(Engine::mixer()->createChannelSend(index, 0, 1.0f) != nullptr);
+		c->m_muteModel.setValue(false);
+		run(QStringLiteral("mixer.clear_clips"));
+		partd::PeriodHarness harness(Engine::mixer());
+		const f_cnt_t fpp = harness.fpp();
+		QVERIFY(fpp >= 2);
+		AutomationRamp ramp;
+		QVERIFY(ramp.addKnot(0, 2.0f));
+		QVERIFY(ramp.addKnot(fpp - 1, 0.1f));
+		QVERIFY(setMode(index, "lufs"));
+		// One settle block at a constant 0.25 so the loudness has a known history
+		// before the ramped block.
+		for (f_cnt_t f = 0; f < fpp; ++f) { harness.in()[f] = SampleFrame(0.25f, 0.25f); }
+		harness.feed(index);
+		harness.render();
+		// The ramped block (the strip is in lufs; the VU needle is checked below on a
+		// second channel in vu mode, since a strip shows one mode at a time).
+		c->m_volumeModel.publishAutomationRamp(ramp);
+		for (f_cnt_t f = 0; f < fpp; ++f) { harness.in()[f] = SampleFrame(0.5f, 0.5f); }
+		harness.feed(index);
+		const std::vector<SampleFrame> masterOut = harness.render();
+		QVERIFY2(std::abs(masterOut.front()[0] - 1.0f) < 1e-3f,
+			qPrintable(QStringLiteral("master first frame %1, want 1.0").arg(masterOut.front()[0])));
+		// True peak follows the per-sample gain (0.5 * 2.0 = 1.0 -> 0 dBTP), not the
+		// block-end scalar (0.5 * 0.1 = 0.05 -> -26 dBTP).
+		const StripLoudness* loud = stripmeters::loudness(*c);
+		QVERIFY(loud != nullptr);
+		const float tp = loud->truePeakDbtp();
+		QVERIFY2(tp > -1.0f && tp < 1.0f,
+			qPrintable(QStringLiteral("true peak %1 dBTP, want ~0 from the per-sample gain").arg(tp)));
+		// A second strip in vu mode: the needle follows the same per-sample ramp.
+		const int vuIndex = Engine::mixer()->createChannel();
+		MixerChannel* vuChannel = channel(vuIndex);
+		QVERIFY(vuChannel != nullptr);
+		vuChannel->m_volumeModel.setValue(1.f);
+		QVERIFY(Engine::mixer()->createChannelSend(vuIndex, 0, 1.0f) != nullptr);
+		vuChannel->m_muteModel.setValue(false);
+		QVERIFY(setMode(vuIndex, "vu"));
+		partd::PeriodHarness vuHarness(Engine::mixer());
+		for (f_cnt_t f = 0; f < fpp; ++f) { vuHarness.in()[f] = SampleFrame(0.25f, 0.25f); }
+		vuHarness.feed(vuIndex);
+		vuHarness.render();
+		vuChannel->m_volumeModel.publishAutomationRamp(ramp);
+		for (f_cnt_t f = 0; f < fpp; ++f) { vuHarness.in()[f] = SampleFrame(0.5f, 0.5f); }
+		vuHarness.feed(vuIndex);
+		vuHarness.render();
+		const float vu = stripmeters::vu(*vuChannel, 0, 0.0);
+		// The needle integrates over 300 ms, so one 256-frame block from rest reads
+		// about -36 VU against the per-sample gains; the block-end scalar (0.1 of a
+		// 0.5 input) would read about -46 VU. The bound sits between them.
+		QVERIFY2(std::isfinite(vu) && vu > -41.0f,
+			qPrintable(QStringLiteral("VU %1 must follow the per-sample gains").arg(vu)));
+	}
+
+	//! cluster new-p15-129-port: with the fader automated per sample, every post-fader
+	//! meter reading (peak, speech peak, RMS, clip light) must scale each sample by that
+	//! sample's own fader value, not by the single block-end scalar the audio path used
+	//! to pass. A ramp from 2.0 at frame 0 down to 0.1 at the block end with a constant
+	//! 0.5 input: the true post-fader peak is 1.0, while the block-end scalar 0.1 reads
+	//! only 0.05. Driven through the real worker path (partd::PeriodHarness ->
+	//! masterMix -> doProcessing -> updateChannelMeters/updateMeters); no wall-clock,
+	//! sleeps or races.
+	void metersFollowPerSampleFaderAutomation()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* c = channel(index);
+		QVERIFY(c != nullptr);
+		c->m_volumeModel.setValue(1.f);
+		QVERIFY(Engine::mixer()->createChannelSend(index, 0, 1.0f) != nullptr);
+		c->m_muteModel.setValue(false);
+		run(QStringLiteral("mixer.clear_clips"));
+		partd::PeriodHarness harness(Engine::mixer());
+		const f_cnt_t fpp = harness.fpp();
+		QVERIFY(fpp >= 2);
+		AutomationRamp ramp;
+		QVERIFY(ramp.addKnot(0, 2.0f));
+		QVERIFY(ramp.addKnot(fpp - 1, 0.1f));
+		float expectedPeakL = 0.f;
+		float expectedPeakR = 0.f;
+		double sumPostL = 0.0;
+		double sumPostR = 0.0;
+		for (f_cnt_t f = 0; f < fpp; ++f)
+		{
+			const float g = ramp.valueAt(f);
+			expectedPeakL = std::max(expectedPeakL, std::abs(0.5f * g));
+			expectedPeakR = std::max(expectedPeakR, std::abs(0.4f * g));
+			sumPostL += static_cast<double>(0.5f * g) * (0.5f * g);
+			sumPostR += static_cast<double>(0.4f * g) * (0.4f * g);
+		}
+		const float expectedRmsL = static_cast<float>(std::sqrt(sumPostL / fpp));
+		const float expectedRmsR = static_cast<float>(std::sqrt(sumPostR / fpp));
+		QVERIFY(expectedPeakL > 0.9f);  // the fixture discriminates: the scalar reads 0.05
+		c->m_volumeModel.publishAutomationRamp(ramp);
+		for (f_cnt_t f = 0; f < fpp; ++f)
+		{
+			harness.in()[f] = SampleFrame(0.5f, 0.4f);
+		}
+		c->m_peakLeft = c->m_peakRight = 0.f;
+		harness.feed(index);
+		const std::vector<SampleFrame> masterOut = harness.render();
+		QVERIFY2(std::abs(masterOut.front()[0] - 1.0f) < 1e-4f,
+			qPrintable(QStringLiteral("master first frame %1, want 1.0").arg(masterOut.front()[0])));
+		QVERIFY2(std::abs(masterOut.back()[0] - 0.05f) < 1e-4f,
+			qPrintable(QStringLiteral("master last frame %1, want 0.05").arg(masterOut.back()[0])));
+		QVERIFY2(std::abs(c->m_peakLeft - expectedPeakL) < 1e-4f,
+			qPrintable(QStringLiteral("peak left %1, want per-sample %2").arg(c->m_peakLeft).arg(expectedPeakL)));
+		QVERIFY2(std::abs(c->m_peakRight - expectedPeakR) < 1e-4f,
+			qPrintable(QStringLiteral("peak right %1, want per-sample %2").arg(c->m_peakRight).arg(expectedPeakR)));
+		QVERIFY2(std::abs(c->m_speechPeakLeft.get() - expectedPeakL) < 1e-4f,
+			qPrintable(QStringLiteral("speech peak left %1, want per-sample %2").arg(c->m_speechPeakLeft.get()).arg(expectedPeakL)));
+		QVERIFY2(std::abs(c->m_speechPeakRight.get() - expectedPeakR) < 1e-4f,
+			qPrintable(QStringLiteral("speech peak right %1, want per-sample %2").arg(c->m_speechPeakRight.get()).arg(expectedPeakR)));
+		QVERIFY2(std::abs(c->m_rmsLeft.get() - expectedRmsL) < 1e-4f,
+			qPrintable(QStringLiteral("rms left %1, want per-sample %2").arg(c->m_rmsLeft.get()).arg(expectedRmsL)));
+		QVERIFY2(std::abs(c->m_rmsRight.get() - expectedRmsR) < 1e-4f,
+			qPrintable(QStringLiteral("rms right %1, want per-sample %2").arg(c->m_rmsRight.get()).arg(expectedRmsR)));
+		QVERIFY2(c->m_clipped.load(), "clip light must latch from a per-sample peak over full scale");
+		c->m_volumeModel.setValue(1.f);
+	}
+
+	//! cluster new-p15-129-port (round 3): the post-fader SEND meter must consume the
+	//! per-sample post-fader peak too. `updateMeters` publishes it into
+	//! m_liveBakedPeak*, but `sendLevel` only reads those directly when
+	//! m_livePostInsertsBaked says the peaks are post-fader; with the flag storing only
+	//! the baked state, an automated non-baked channel fell through to the scalar
+	//! `m_volumeModel.value()` branch and read 0.05 x amount instead of 1.0 x amount.
+	//! The pre-fader control route must keep reading the pre-fader peak x amount.
+	void sendMeterFollowsPerSampleFaderAutomation()
+	{
+		const int index = Engine::mixer()->createChannel();
+		MixerChannel* sender = channel(index);
+		QVERIFY(sender != nullptr);
+		sender->m_volumeModel.setValue(1.f);
+		// createChannelSend deduplicates by receiver (Mixer.cpp:1770), so the
+		// pre-fader control must name a different receiver than the post-fader route.
+		MixerRoute* postRoute = Engine::mixer()->createChannelSend(index, 0, 0.75f);
+		QVERIFY(postRoute != nullptr);
+		QVERIFY2(!postRoute->preFader(), "the fixture needs a post-fader route");
+		const int preIndex = Engine::mixer()->createChannel();
+		channel(preIndex)->m_muteModel.setValue(true);  // never summed into the master
+		MixerRoute* preRoute = Engine::mixer()->createChannelSend(index, preIndex, 0.75f, true);
+		QVERIFY(preRoute != nullptr);
+		QVERIFY(preRoute->preFader());
+		sender->m_muteModel.setValue(false);
+		run(QStringLiteral("mixer.clear_clips"));
+		partd::PeriodHarness harness(Engine::mixer());
+		const f_cnt_t fpp = harness.fpp();
+		QVERIFY(fpp >= 2);
+		AutomationRamp ramp;
+		QVERIFY(ramp.addKnot(0, 2.0f));
+		QVERIFY(ramp.addKnot(fpp - 1, 0.1f));
+		sender->m_volumeModel.publishAutomationRamp(ramp);
+		for (f_cnt_t f = 0; f < fpp; ++f)
+		{
+			harness.in()[f] = SampleFrame(0.5f, 0.4f);
+		}
+		harness.feed(index);
+		const std::vector<SampleFrame> masterOut = harness.render();
+		QVERIFY2(std::abs(masterOut.front()[0] - 0.75f) < 1e-4f,
+			qPrintable(QStringLiteral("master first frame %1, want 0.75 (1.0 x amount)").arg(masterOut.front()[0])));
+		QVERIFY2(std::abs(masterOut.back()[0] - 0.0375f) < 1e-4f,
+			qPrintable(QStringLiteral("master last frame %1, want 0.0375").arg(masterOut.back()[0])));
+		// Post-fader send meter: the per-sample post-fader peak (1.0 / 0.8) x amount.
+		const auto post = mixerstrip::sendLevel(*postRoute);
+		QVERIFY2(std::abs(post[0] - 0.75f) < 1e-4f,
+			qPrintable(QStringLiteral("post-fader send left %1, want 0.75 (per-sample 1.0 x 0.75)").arg(post[0])));
+		QVERIFY2(std::abs(post[1] - 0.6f) < 1e-4f,
+			qPrintable(QStringLiteral("post-fader send right %1, want 0.6 (per-sample 0.8 x 0.75)").arg(post[1])));
+		// Pre-fader control: the pre-fader peak (0.5 / 0.4) x amount, fader ignored.
+		const auto pre = mixerstrip::sendLevel(*preRoute);
+		QVERIFY2(std::abs(pre[0] - 0.375f) < 1e-4f,
+			qPrintable(QStringLiteral("pre-fader send left %1, want 0.375 (0.5 x 0.75)").arg(pre[0])));
+		QVERIFY2(std::abs(pre[1] - 0.3f) < 1e-4f,
+			qPrintable(QStringLiteral("pre-fader send right %1, want 0.3 (0.4 x 0.75)").arg(pre[1])));
+		sender->m_volumeModel.setValue(1.f);
+		Engine::mixer()->deleteChannelSend(preRoute);
+		Engine::mixer()->deleteChannelSend(postRoute);
 	}
 };
 
