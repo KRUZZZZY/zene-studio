@@ -60,6 +60,7 @@
 #include "ShellChrome.h"
 #include "ShellLayout.h"
 #include "ShellOverflow.h"
+#include "ShellSelection.h"
 #include "MenuTestSupport.h"
 #include "Song.h"
 #include "StepRecorderWidget.h"
@@ -276,6 +277,47 @@ private slots:
 		m_editor = nullptr;
 		delete m_clip;
 		m_clip = nullptr;
+	}
+
+	//! new-p17-118: opening a clip in the editor makes the shell follow it (init() already did);
+	//! clearing the editor with setClip(nullptr) must drop that shell clip (keeping its track),
+	//! or the Inspector/Device panel keeps following a clip that is no longer being edited.
+	void clearingTheEditorClearsTheShellClipItSet()
+	{
+		QCOMPARE(ShellSelection::instance()->clip(), static_cast<Clip*>(m_clip));
+		QCOMPARE(ShellSelection::instance()->track(), static_cast<Track*>(m_track));
+		m_editor->setClip(nullptr);
+		QCOMPARE(ShellSelection::instance()->clip(), static_cast<Clip*>(nullptr));
+		QCOMPARE(ShellSelection::instance()->track(), static_cast<Track*>(m_track));
+	}
+
+	//! The shell is a singleton also driven by arranger clicks and window.select: if it has
+	//! moved to another clip B while this editor still holds A, clearing this editor must
+	//! not clear B.
+	void clearingTheEditorKeepsAnotherOwnersShellClip()
+	{
+		auto* other = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(other != nullptr);
+		ShellSelection::instance()->setClip(other);
+		QCOMPARE(ShellSelection::instance()->clip(), static_cast<Clip*>(other));
+		m_editor->setClip(nullptr);
+		QCOMPARE(ShellSelection::instance()->clip(), static_cast<Clip*>(other));
+		delete other;
+	}
+
+	//! A fresh editor's constructor calls setClip(nullptr) with no old clip: that must be a
+	//! no-op for the shell, not wipe a selection another owner already made.
+	void constructingAnEditorKeepsAnotherOwnersShellClip()
+	{
+		auto* other = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(0)));
+		QVERIFY(other != nullptr);
+		ShellSelection::instance()->setClip(other);
+		auto* fresh = new NoteEditor;
+		QCOMPARE(ShellSelection::instance()->clip(), static_cast<Clip*>(other));
+		delete fresh;
+		delete other;
+		// Restore the shell to this test's clip for any later assertions in cleanup order.
+		ShellSelection::instance()->setClip(m_clip);
 	}
 
 	//! gui-1030-main-paint / -delete / -mute / -slice (Terra sweep m0-train-24): a click on a tool button of the
