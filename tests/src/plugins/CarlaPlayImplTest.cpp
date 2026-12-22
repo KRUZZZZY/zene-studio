@@ -179,12 +179,12 @@ auto playOnThread(PlayJob& job, std::size_t stackBytes) -> bool
 	if (created != 0) { return false; }
 	return pthread_join(thread, nullptr) == 0;
 }
-#endif
 
 auto sentinelFrames(std::size_t count) -> std::vector<lmms::SampleFrame>
 {
 	return std::vector<lmms::SampleFrame>(count, lmms::SampleFrame(9.0f, 9.0f));
 }
+#endif // ZENE_CARLA_PLAY_TEST_HAS_PTHREAD
 
 } // namespace
 

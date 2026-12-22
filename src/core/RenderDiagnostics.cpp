@@ -166,6 +166,7 @@ bool parseStatFields(const std::string& stat, std::uint64_t* minorFaults, std::u
 	return true;
 }
 
+#ifdef __linux__
 std::string readSmallFile(const std::string& path)
 {
 	std::string text;
@@ -178,6 +179,7 @@ std::string readSmallFile(const std::string& path)
 	}
 	return text;
 }
+#endif // __linux__
 
 } // namespace
 

@@ -80,7 +80,6 @@ public:
 
 	bool active() const { return m_active; }
 };
-#endif
 
 //! A one-byte file under @a directory named @a name: the index admits it by its extension, and this
 //! scan measures no features, so it never opens the file.
@@ -98,6 +97,7 @@ QByteArray readStore(const QString& path)
 	QFile file(path);
 	return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
+#endif // Q_OS_UNIX
 
 //! cluster new-p9-606: replace the index store at @a path with @a json; true when every byte landed.
 bool writeIndexStore(const QString& path, const QByteArray& json)

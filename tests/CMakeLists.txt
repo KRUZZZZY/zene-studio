@@ -14,6 +14,11 @@ if(APPLE AND (ZENE_TEST_STRIP_DEBUG OR DEFINED ENV{GITHUB_ACTIONS}))
 	set(ZENE_TEST_SMALL_MACOS_LINKS ON)
 	add_link_options(-Wl,-S)
 endif()
+# Windows with GCC or Clang keeps DWARF in every test program too, and the hosted ARM machine ran out of disk at step
+# 6839 of 7620 (run 51029585899, windows-arm64). -S is --strip-debug; zene.exe is linked elsewhere and keeps its own.
+if(MINGW AND (ZENE_TEST_STRIP_DEBUG OR DEFINED ENV{GITHUB_ACTIONS}))
+	add_link_options(-Wl,-S)
+endif()
 
 # The production objects are also linked into these white-box regression tests.
 # Compile conditional test seams into that object target only when tests are enabled.
@@ -12599,6 +12604,18 @@ if(UNIX AND NOT APPLE)
 		get_property(ZENE_TEST_ENVIRONMENT TEST ${ZENE_REGISTERED_TEST} PROPERTY ENVIRONMENT)
 		if(NOT "${ZENE_TEST_ENVIRONMENT}" MATCHES "QT_QPA_PLATFORM=")
 			set_property(TEST ${ZENE_REGISTERED_TEST} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+		endif()
+	endforeach()
+endif()
+
+# sfizz rounds an address with `& - alignment` on an unsigned value (Buffer.h), which MSVC warns about (C4146) in every
+# test that includes its headers, as a template the test itself instantiates. The idiom is meant, and the code is not ours.
+if(MSVC)
+	get_property(ZENE_SFIZZ_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+	foreach(ZENE_SFIZZ_TARGET IN LISTS ZENE_SFIZZ_TARGETS)
+		get_target_property(ZENE_SFIZZ_LINKS ${ZENE_SFIZZ_TARGET} LINK_LIBRARIES)
+		if("${ZENE_SFIZZ_LINKS}" MATCHES "sfzplayer_sfizz")
+			target_compile_options(${ZENE_SFIZZ_TARGET} PRIVATE /wd4146)
 		endif()
 	endforeach()
 endif()

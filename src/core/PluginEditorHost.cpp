@@ -194,6 +194,7 @@ void PluginEditorHost::fire(int fd, unsigned flag)
 }
 
 
+#if defined(Q_OS_UNIX)
 namespace
 {
 //! Classify a descriptor's current conditions with poll() (zero timeout - this
@@ -201,7 +202,6 @@ namespace
 //! data otherwise. Returns the FdFlag bits that apply right now (0 = quiet).
 unsigned classifyFd(int fd)
 {
-#if defined(Q_OS_UNIX)
 	struct pollfd pfd {};
 	pfd.fd = fd;
 	pfd.events = POLLIN;
@@ -210,12 +210,9 @@ unsigned classifyFd(int fd)
 	if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) { ready |= PluginEditorHost::Error; }
 	if ((pfd.revents & (POLLIN | POLLPRI)) != 0) { ready |= PluginEditorHost::Read; }
 	return ready;
-#else
-	(void)fd;
-	return 0;
-#endif
 }
 } // namespace
+#endif // Q_OS_UNIX
 
 
 void PluginEditorHost::onActivated(int fd, unsigned notifierBit)

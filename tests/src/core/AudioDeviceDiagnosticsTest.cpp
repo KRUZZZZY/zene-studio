@@ -113,6 +113,7 @@ bool available(const QJsonObject& device, const char* key)
 	return device.value(QLatin1String(key)).toObject().value(QStringLiteral("available")).toBool();
 }
 
+#ifdef __linux__
 //! The process's VmSize from /proc/self/status in bytes; the largest value when it cannot be read.
 std::uint64_t vmSizeBytes()
 {
@@ -126,6 +127,7 @@ std::uint64_t vmSizeBytes()
 	}
 	return std::numeric_limits<std::uint64_t>::max();
 }
+#endif // __linux__
 
 //! The memory-lock mode this host's RLIMIT_MEMLOCK allows, computed from the host alone (gui-1203): everything
 //! pinned when the limit is unlimited or covers VmSize plus 256 MiB, the render buffers when it is above zero.
