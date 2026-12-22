@@ -220,6 +220,7 @@
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/NeuralAmpHarnessBlockCount.cpp tests/src/plugins/NeuralAmpProfileArgumentsTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/ClapTestInstrumentUnitTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/Qt5QJsonToIntegerCheck.py tests/Qt5JsonIntegerCheck.py tests/Qt5JsonValueIntegerCheck.py tests/Qt5QJsonValueIntegerCheck.py tests/remote-plugin-shm-fifo-qt-usage-check.py tests/no-ffmpeg-video-clips-compile-check.py tests/VideoClipsNoFfmpegCheck.py docs/qwen-fixes-2026-10/cluster-ci-e58078851126eac9.md docs/qwen-fixes-2026-10/cluster-ci-619dd453d973527c.md docs/qwen-fixes-2026-10/cluster-ci-9b3cdba8549c073f.md docs/qwen-fixes-2026-10/cluster-ci-2fd63d3310176c0c.md docs/qwen-fixes-2026-10/cluster-ci-2fac5540e1a657f0.md docs/qwen-fixes-2026-10/cluster-ci-d2bfae2f2ab57bfb.md docs/qwen-fixes-2026-10/cluster-ci-a0493fd29d4e9b4b.md docs/qwen-fixes-2026-10/cluster-ci-f8d87e270a05ef5e.md docs/qwen-fixes-2026-10/cluster-ci-6422986f4db9676f.md docs/qwen-fixes-2026-10/cluster-ci-9b6002ebebcf807a.md docs/qwen-fixes-2026-10/cluster-ci-bbbeb2c8d6e707a8.md docs/qwen-fixes-2026-10/cluster-ci-e8063221c62bcc38.md docs/qwen-fixes-2026-10/cluster-ci-78cca41150908714.md ; \
+#   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/gui/TaskIndicatorFocusCaptureTest.cpp ; \
 #   } | LC_ALL=C sort -u
 # Verify it - this must print REPRODUCES and nothing else:
 #   diff <(grep -vE '^[[:space:]]*(#|$)' tests/fork-sources.txt) \
@@ -323,6 +324,7 @@
 #        git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/NeuralAmpHarnessBlockCount.cpp tests/src/plugins/NeuralAmpProfileArgumentsTest.cpp ; \
 #        git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/ClapTestInstrumentUnitTest.cpp ; \
 #          git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/Qt5QJsonToIntegerCheck.py tests/Qt5JsonIntegerCheck.py tests/Qt5JsonValueIntegerCheck.py tests/Qt5QJsonValueIntegerCheck.py tests/remote-plugin-shm-fifo-qt-usage-check.py tests/no-ffmpeg-video-clips-compile-check.py tests/VideoClipsNoFfmpegCheck.py docs/qwen-fixes-2026-10/cluster-ci-e58078851126eac9.md docs/qwen-fixes-2026-10/cluster-ci-619dd453d973527c.md docs/qwen-fixes-2026-10/cluster-ci-9b3cdba8549c073f.md docs/qwen-fixes-2026-10/cluster-ci-2fd63d3310176c0c.md docs/qwen-fixes-2026-10/cluster-ci-2fac5540e1a657f0.md docs/qwen-fixes-2026-10/cluster-ci-d2bfae2f2ab57bfb.md docs/qwen-fixes-2026-10/cluster-ci-a0493fd29d4e9b4b.md docs/qwen-fixes-2026-10/cluster-ci-f8d87e270a05ef5e.md docs/qwen-fixes-2026-10/cluster-ci-6422986f4db9676f.md docs/qwen-fixes-2026-10/cluster-ci-9b6002ebebcf807a.md docs/qwen-fixes-2026-10/cluster-ci-bbbeb2c8d6e707a8.md docs/qwen-fixes-2026-10/cluster-ci-e8063221c62bcc38.md docs/qwen-fixes-2026-10/cluster-ci-78cca41150908714.md ; \
+#        git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/gui/TaskIndicatorFocusCaptureTest.cpp ; \
 #        } | LC_ALL=C sort -u) && echo REPRODUCES
 # 2026-10-10 (new-p10-108): XyPadPairTest now exercises the Delay plug-in's XyPad directly. Its two test-local headers
 #   provide AUTOMOC inputs for the already-configured target without changing the CMake build graph.
@@ -4868,3 +4870,6 @@ docs/qwen-fixes-2026-10/cluster-new-p23-182.md
 docs/qwen-fixes-2026-10/cluster-new-p12-182.md
 # cluster 4930-port (2026-10): arrangement landing onto a folder/neutral row is refused before the recorder ring is consumed - this report; the row-without-clips cases live in tests/src/core/ControlSessionRecordLandRowWithoutClipsTest.h
 docs/qwen-fixes-2026-10/cluster-4930-port.md
+# cluster new-p10-407 (2026-12): the Tasks list rebuild keeps keyboard focus on the Cancel of the job
+# that had it, by the job id, not the row number (a newer job takes the row above).
+tests/src/gui/TaskIndicatorFocusCaptureTest.cpp

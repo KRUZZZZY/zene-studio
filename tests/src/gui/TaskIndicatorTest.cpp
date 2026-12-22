@@ -29,6 +29,7 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSpacerItem>
@@ -146,6 +147,49 @@ private slots:
 		TaskCenter::instance().finish(extractToken, TaskState::Done);
 		list.refresh();
 		QVERIFY(list.cancelButton(0) == nullptr);  // ended: rebuilt, without Cancel
+	}
+
+	//! Cluster new-p10-407: a rebuild must keep focus on the Cancel of the job that had it, by the job's id.
+	//! The list is newest first, so a job that begins while one Cancel is focused pushes that row down one;
+	//! restoring the old row number would focus the new job's Cancel, and Enter would cancel the wrong job.
+	void aRebuildKeepsFocusOnTheFocusedJobsCancel()
+	{
+		bool olderCancelled = false;
+		bool newerCancelled = false;
+		const TaskToken olderToken = TaskCenter::instance().begin(&m_owner, 40, {QStringLiteral("stem_split"),
+			QStringLiteral("Split stems"), [&olderCancelled] { olderCancelled = true; }, {}, false});
+		const int olderId = TaskCenter::instance().idOf(&m_owner, 40);
+		QVERIFY(olderId > 0);
+		TaskList list;
+		list.show();
+		list.refresh();
+		QPushButton* olderBefore = list.cancelButton(0);
+		QVERIFY(olderBefore != nullptr);
+		// The popup's own focus is what a rebuild must preserve, and QWidget::focusWidget() reads it
+		// (Qt 6 docs: the last child of this widget that setFocus had been called on) where
+		// QApplication::focusWidget() - the active window's - is null offscreen until activation lands.
+		olderBefore->setFocus(Qt::OtherFocusReason);
+		QCOMPARE(list.focusWidget(), olderBefore);
+
+		// A newer job begins: it takes row 0 and the focused row moves to row 1.
+		const TaskToken newerToken = TaskCenter::instance().begin(&m_owner, 41, {QStringLiteral("video_audio"),
+			QStringLiteral("Extract audio"), [&newerCancelled] { newerCancelled = true; }, {}, false});
+		list.refresh();
+		QCOMPARE(list.rowCount(), 2);
+		QVERIFY(list.cancelButton(0) != nullptr);
+		QPushButton* olderCancel = list.cancelButton(1);
+		QVERIFY(olderCancel != nullptr);
+		QVERIFY(olderCancel->accessibleName().contains(QLatin1String("Split stems")));
+		// The job keeps its focus, one row down - the point of cluster new-p10-407.
+		QCOMPARE(list.focusWidget(), olderCancel);
+
+		// The focused button is the older job's: activating it cancels that job, not the newcomer at the old row.
+		// TaskCenter::cancel runs the job's own stop function; the state stays Running until the job reports.
+		olderCancel->click();
+		QVERIFY(olderCancelled);
+		QVERIFY(!newerCancelled);
+		Q_UNUSED(newerToken);
+		Q_UNUSED(olderToken);
 	}
 
 	void anUnknownLengthShowsABusyBar()
