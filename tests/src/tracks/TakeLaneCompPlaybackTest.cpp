@@ -95,6 +95,24 @@ SampleClip* makeStepTake(SampleTrack& track, int rate)
 	return clip;
 }
 
+//! A long take in three level bands (0.5 / 0.25 / 0.75 by source thirds): where a slipped span
+//! reads from shows in its level, and a slip of a third of the take moves a first-band span into
+//! the second band.
+SampleClip* makeBandedTake(SampleTrack& track, int rate, int seconds = 20)
+{
+	auto* clip = dynamic_cast<SampleClip*>(track.createClip(TimePos(0)));
+	Q_ASSERT(clip != nullptr);
+	std::vector<SampleFrame> data(static_cast<std::size_t>(seconds * rate));
+	const std::size_t third = data.size() / 3;
+	for (std::size_t i = 0; i < data.size(); ++i)
+	{
+		const float level = i < third ? 0.5f : (i < 2 * third ? 0.25f : 0.75f);
+		data[i] = SampleFrame(level, level);
+	}
+	clip->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
+	return clip;
+}
+
 std::vector<SampleFrame> render(SampleClip* clip)
 {
 	SamplePlayHandle handle(clip, clip->sampleWindow());
@@ -539,6 +557,158 @@ private slots:
 		QVERIFY(comp.selectSegment(quarter, 4 * quarter, 0, 0));
 		const std::vector<SampleFrame> plain = render(take);
 		QVERIFY(std::fabs(meanLevel(plain, at(quarter) + guard, at(2 * quarter) - guard) - 0.5) < 1e-4);
+	}
+
+	//! Cluster new-p8-297-port: CompSlipReaders kept at most 32 slipped spans, so a comp with more
+	//! slipped spans rendered the later ones at their own place. 40 slipped spans (every other part,
+	//! slipped by half the take into its 0.25 half) separated by unslipped parts (0.5): the 32nd,
+	//! 33rd and 40th slipped spans must all read slipped (0.25), the unslipped part beside them 0.5.
+	void everySlippedSpanReadsSlippedPastTheFirstThirtyTwo()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeStepTake(track, m_rate);
+		TakeLaneModel& comp = track.takeLanes();
+		comp.addLane();
+		const int length = take->length().getTicks();
+		const int part = length / 160;
+		const int quarter = length / 4;
+		QVERIFY(part > 0 && quarter > 0);
+		for (int i = 0; i < 80; ++i)
+		{
+			const int slip = i % 2 == 0 ? 2 * quarter : 0;
+			QVERIFY(comp.selectSegment(i * part, (i + 1) * part, 0, slip));
+		}
+		QCOMPARE(comp.segments().size(), std::size_t{80});
+
+		const std::vector<SampleFrame> out = render(take);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 96;  // clear of the resampler's edges at the part boundaries
+		QVERIFY(at(part) > 2 * guard + 16);
+		const auto levelIn = [&](int k)
+		{ return meanLevel(out, at(k * part) + guard, at((k + 1) * part) - guard); };
+		std::printf("SLIPPED_SPAN_EVIDENCE span32(part62)=%.4f span33(part64)=%.4f span40(part78)=%.4f unslipped(part65)=%.4f\n",
+			levelIn(62), levelIn(64), levelIn(78), levelIn(65));
+		QVERIFY2(std::fabs(levelIn(62) - 0.25) < 1e-4, "the 32nd slipped span must read slipped");
+		QVERIFY2(std::fabs(levelIn(64) - 0.25) < 1e-4,
+			"the 33rd slipped span played unslipped: spans after the first 32 were ignored");
+		QVERIFY2(std::fabs(levelIn(78) - 0.25) < 1e-4,
+			"the 40th slipped span played unslipped: spans after the first 32 were ignored");
+		QVERIFY2(std::fabs(levelIn(65) - 0.5) < 1e-4, "the unslipped part beside them must read at its own place");
+	}
+
+	//! Cluster new-p8-297-port round 3: the slipped spans live in a fixed 256-span window that
+	//! refills as playback passes it, so a loaded over-budget composite (513 parts, 257 slipped
+	//! spans on lane 0, kept by loadSettings) must still read its 257th slipped span slipped -
+	//! and refilling must not allocate or free on the render path. Slipped parts read a third of
+	//! the take later (band 0.25 instead of their own band 0.5); the unslipped part between the
+	//! 256th and 257th slipped spans reads 0.5.
+	void the257thSlippedSpanOfALoadedCompositeReadsSlipped()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeBandedTake(track, m_rate);
+		TakeLaneModel& comp = track.takeLanes();
+		const int length = take->length().getTicks();
+		const int part = std::max(1, length / 2048);
+		const int slip = length / 3;
+		QVERIFY(part > 0 && slip > 0 && 513 * part <= length);
+		QVERIFY(512 * part < length / 3 && 512 * part + slip >= length / 3 && 512 * part + slip < 2 * length / 3);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		doc.appendChild(element);
+		QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+		lane.setAttribute(QStringLiteral("index"), 0);
+		element.appendChild(lane);
+		for (int i = 0; i < 513; ++i)
+		{
+			QDomElement segment = doc.createElement(QStringLiteral("z:segment"));
+			segment.setAttribute(QStringLiteral("begin"), i * part);
+			segment.setAttribute(QStringLiteral("end"), (i + 1) * part);
+			segment.setAttribute(QStringLiteral("lane"), 0);
+			if (i % 2 == 0) { segment.setAttribute(QStringLiteral("slip"), slip); }
+			element.appendChild(segment);
+		}
+		comp.loadSettings(element);
+		QCOMPARE(comp.segments().size(), std::size_t{513});
+
+		SamplePlayHandle handle(take, take->sampleWindow());
+		const auto total = static_cast<int>(handle.totalFrames());
+		std::vector<SampleFrame> out;
+		out.reserve(static_cast<std::size_t>(total) + 512);
+		std::vector<SampleFrame> buffer(512);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const auto playUpTo = [&](f_cnt_t limit) {
+			while (handle.framesDone() < limit && handle.framesDone() < static_cast<f_cnt_t>(total))
+			{
+				std::fill(buffer.begin(), buffer.end(), SampleFrame(0.0f, 0.0f));
+				handle.play(std::span<SampleFrame>(buffer));
+				out.insert(out.end(), buffer.begin(), buffer.end());
+			}
+		};
+		// Warm every reader past the resampler's first periods, then measure the periods that
+		// cross the window refill (the chunk crossing the 256th slipped span's end).
+		playUpTo(static_cast<f_cnt_t>(at(510 * part)));
+		test::resetAllocationCount();
+		test::tlCountAllocations = true;
+		{
+			const RealtimeScope realtime;
+			playUpTo(total);
+		}
+		test::tlCountAllocations = false;
+		const std::uint64_t allocations = test::tlAllocationCount;
+		const std::uint64_t frees = test::tlFreeCount;
+		out.resize(static_cast<std::size_t>(total));
+
+		const std::size_t guard = at(part) / 4;  // clear of the part edges, inside the constant bands
+		QVERIFY(at(part) > 2 * guard + 16);
+		const auto levelIn = [&](int k)
+		{ return meanLevel(out, at(k * part) + guard, at((k + 1) * part) - guard); };
+		std::printf("LOADED_SLIP_EVIDENCE span256(part510)=%.4f span257(part512)=%.4f unslipped(part511)=%.4f allocations=%llu frees=%llu\n",
+			levelIn(510), levelIn(512), levelIn(511),
+			static_cast<unsigned long long>(allocations), static_cast<unsigned long long>(frees));
+		QVERIFY2(std::fabs(levelIn(510) - 0.25) < 1e-4, "the 256th slipped span must read slipped");
+		QVERIFY2(std::fabs(levelIn(512) - 0.25) < 1e-4,
+			"the 257th slipped span of a loaded composite did not read slipped (window refill dropped it)");
+		QVERIFY2(std::fabs(levelIn(511) - 0.5) < 1e-4, "the unslipped part beside them must read at its own place");
+		QCOMPARE(allocations, std::uint64_t{0});
+		QCOMPARE(frees, std::uint64_t{0});
+	}
+
+	//! Cluster new-p8-297-port round 3: scheduling a comped clip whose composite has no slipped
+	//! spans must not allocate or free on the audio thread. Handle construction runs
+	//! CompSlipReaders::create() (SampleTrack::play -> SamplePlayHandle -> snapshotComp), which
+	//! settles the composite without allocating and only allocates the readers object when a
+	//! qualifying slipped span exists. The control allocation proves the probe can see one.
+	void schedulingACompositeWithNoSlippedSpansDoesNotAllocate()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 0);
+		TakeLaneModel& comp = track.takeLanes();
+		comp.addLane();
+		QVERIFY(comp.selectSegment(0, take->length().getTicks(), 0, 0));  // nonempty composite, no slip
+
+		test::resetAllocationCount();
+		test::tlCountAllocations = true;
+		void* controlBlock = ::operator new(64);
+		const std::uint64_t controlAllocations = test::tlAllocationCount;
+		test::tlCountAllocations = false;
+		::operator delete(controlBlock);
+		QVERIFY(controlBlock != nullptr);
+		QVERIFY(controlAllocations > 0);
+
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		bool scheduled = false;
+		test::resetAllocationCount();
+		test::tlCountAllocations = true;
+		{
+			const RealtimeScope realtime;
+			scheduled = track.play(TimePos(0), frames, 0, -1);
+		}
+		test::tlCountAllocations = false;
+		QVERIFY(scheduled);
+		QCOMPARE(test::tlAllocationCount, std::uint64_t{0});
+		QCOMPARE(test::tlFreeCount, std::uint64_t{0});
+		track.updateClips();
 	}
 
 	//! Luna cluster 3511: the composite may select more spans of one lane than
