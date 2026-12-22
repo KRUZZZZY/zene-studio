@@ -3369,6 +3369,7 @@ tests/src/core/PluginWindowPlatformTest.cpp
 tests/src/core/PortMappingCodecTest.cpp
 tests/src/core/PortMappingGrantTest.h
 tests/src/core/PortMappingOrchestratorTest.cpp
+tests/src/core/PortMappingPmpOnlyTest.h
 tests/src/core/PortableSync.h
 tests/src/core/PresetBindingsTest.cpp
 tests/src/core/PreviewOutputTest.cpp

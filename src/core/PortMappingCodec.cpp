@@ -276,9 +276,16 @@ QByteArray encodePcpMapRequest(const QByteArray& nonce, const QHostAddress& clie
 PcpReply decodePcpReply(const QByteArray& bytes, const QByteArray& nonce)
 {
 	PcpReply reply;
-	if (bytes.size() >= 4 && bytes.at(0) == 0)
+	if (bytes.size() >= 4 && static_cast<quint8>(bytes.at(0)) == 0)
 	{
-		reply.pmpOnly = get16(bytes, 2) == 1;  // a NAT-PMP gateway answering "unsupported version"
+		// A NAT-PMP gateway answering "unsupported version" (RFC 6886 3.5) sends the full 8-byte
+		// response header (version, opcode, result code, epoch). Its opcode byte is 0 in the RFC's
+		// diagram, or 128 + the request opcode (0x81 for our PCP MAP) in gateways such as miniupnpd.
+		// A shorter packet, or any other opcode byte, is not that answer: ignoring it leaves the
+		// PCP attempt to its retries, which fall back to NAT-PMP on timeout anyway.
+		const quint8 opcode = static_cast<quint8>(bytes.at(1));
+		reply.pmpOnly = bytes.size() >= 8
+			&& (opcode == PmpOpAddress || opcode == (PcpResponseBit | PcpOpMap)) && get16(bytes, 2) == 1;
 		return reply;
 	}
 	if (bytes.size() < PcpHeaderBytes || static_cast<quint8>(bytes.at(0)) != PcpVersion
