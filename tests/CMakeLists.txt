@@ -883,6 +883,9 @@ src/core/ControlPathRulesTest.cpp
 	# 0.5.0 F2: output buses, MIDI parts, layers, the voice pool; the layer/part/voice commands
 	src/core/InstrumentRoutingTest.cpp
 	src/core/InstrumentLayersCommandsTest.cpp
+	# cluster new-p18-38: direct base-instrument note-offs pair with their note-ons in FIFO/channel order;
+	# split out so InstrumentLayersCommandsTest.cpp stays under the file-length ratchet.
+	src/core/InstrumentLayersBaseNoteOffTest.cpp
 	# cluster new-p8-131-port: a layer insert or removal publishes its zones and its layer slot as one edit.
 	src/core/InstrumentLayerZonePublishTest.cpp
 	# cluster new-p14-118: a parameter index keeps its model for the instrument's lifetime while the

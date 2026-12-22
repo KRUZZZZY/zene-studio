@@ -1108,6 +1108,7 @@ core/ControlPathRules.cpp
 	core/InstrumentOutputBuses.cpp
 	core/InstrumentMidiParts.cpp
 	core/InstrumentLayers.cpp
+	core/InstrumentLayersBaseNotes.cpp
 	core/InstrumentLayerZoneRemap.cpp
 	core/ModulationVoices.cpp
 	core/ControlCommandsPluginBuses.cpp

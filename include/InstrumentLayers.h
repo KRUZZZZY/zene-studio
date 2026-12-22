@@ -84,11 +84,17 @@ class TrackContainer;
  * play-handle list).
  * Live layer routing retains at most 128 unmatched note-on routes per key. At that limit the oldest route
  * is stolen and its own note-off is swallowed, so a new note-on is never dropped and the FIFO stays bounded.
+ * Direct base-instrument note-ons keep their accepted/skipped outcome (and MIDI channel, where known) in a
+ * bounded per-key FIFO of the same size, with a second FIFO holding outcomes stolen from it when full, so a
+ * same-key note-off pairs with the oldest pending note-on (on its channel, where known) - up to 256 pending
+ * outcomes per key are paired exactly; beyond that the oldest overflow outcome is dropped.
  */
 class LMMS_EXPORT InstrumentLayers
 {
 public:
 	static constexpr int MaxLayers = 8;
+	//! Pending direct base-instrument note-on outcomes retained per key in each of its two FIFOs.
+	static constexpr std::size_t MaxActiveBaseNotesPerKey = 128;
 
 	explicit InstrumentLayers(InstrumentTrack* owner);
 	~InstrumentLayers();
@@ -151,9 +157,10 @@ public:
 	auto basePlays(int key, int volume) const -> bool;
 	//! processOutEvent's note-on gate; @a noteAccepted carries a clip handle's decision to its own note-off.
 	//! @a baseVelocity is the track's MIDI base velocity: the MIDI velocity that is note volume 100.
+	//! @a channel is the event's MIDI channel, or -1 when unknown (the oldest pending outcome matches).
 	auto baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted = nullptr,
-		int baseVelocity = MidiDefaultVelocity) -> bool;
-	auto baseTakesNoteOff(int key, const std::atomic_bool* noteAccepted = nullptr) -> bool;
+		int baseVelocity = MidiDefaultVelocity, int channel = -1) -> bool;
+	auto baseTakesNoteOff(int key, const std::atomic_bool* noteAccepted = nullptr, int channel = -1) -> bool;
 	//! Render thread: starts @a note (the track's own, decorated) on every layer it falls into, in
 	//! @a patternTrack's pattern when it plays in one.
 	void playNote(const NotePlayHandle& note, f_cnt_t offset, f_cnt_t frames, Track* patternTrack);
@@ -196,6 +203,23 @@ private:
 		std::atomic<std::uint32_t> nextSequence{0};
 		std::atomic<std::uint32_t> overflowNotes{0};
 	};
+	struct BaseNoteQueue
+	{
+		std::array<std::atomic<std::uint32_t>, MaxActiveBaseNotesPerKey> entries{};
+		std::atomic<std::uint32_t> nextSequence{0};
+	};
+	struct BaseKeyRoutes
+	{
+		BaseNoteQueue pending{};
+		BaseNoteQueue overflow{};
+	};
+	//! Enters one direct base-instrument note-on outcome into a bounded FIFO (@a channelCode: 0 = any
+	//! channel, else MIDI channel + 1); @a takeOldestBaseNote takes the oldest matching outcome out.
+	auto rememberBaseNote(BaseNoteQueue& routes, bool accepted, int channelCode) -> bool;
+	auto takeOldestBaseNote(BaseNoteQueue& routes, int channelCode, bool& accepted, int& entryChannelCode) -> bool;
+	void admitBaseNoteOn(int key, bool accepted, int channelCode);
+	void appendOverflowBaseNote(BaseKeyRoutes& routes, bool accepted, int channelCode);
+	void clearBaseRoutes();
 
 	InstrumentTrack* m_owner;
 	std::unique_ptr<TrackContainer> m_container;
@@ -205,9 +229,9 @@ private:
 	std::array<Mix, MaxLayers + 1> m_mix{};
 	//! Per key: the ordered layer masks of overlapping live note-ons (bit k = layer k).
 	std::array<LiveKeyRoutes, NumKeys> m_liveLayers{};
-	//! Per key: accepted and skipped base-instrument note-ons, so overlapping notes keep their note-offs paired.
-	std::array<std::atomic<std::uint32_t>, NumKeys> m_baseAccepted{};
-	std::array<std::atomic<std::uint32_t>, NumKeys> m_baseSkipped{};
+	//! Per key: the ordered accepted/skipped outcomes of overlapping direct base note-ons, so each
+	//! note-off pairs with the note-on it belongs to (FIFO, then channel where known).
+	std::array<BaseKeyRoutes, NumKeys> m_baseRoutes{};
 };
 
 } // namespace lmms

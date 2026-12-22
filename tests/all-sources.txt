@@ -2143,6 +2143,7 @@ src/core/Instrument.cpp
 src/core/InstrumentFunctions.cpp
 src/core/InstrumentLayerZoneRemap.cpp
 src/core/InstrumentLayers.cpp
+src/core/InstrumentLayersBaseNotes.cpp
 src/core/InstrumentMidiParts.cpp
 src/core/InstrumentOutputBuses.cpp
 src/core/InstrumentPlayHandle.cpp
@@ -3188,6 +3189,7 @@ tests/src/core/InputMeterTest.cpp
 tests/src/core/InputMonitorTest.cpp
 tests/src/core/InstrumentLatencyPdcTest.cpp
 tests/src/core/InstrumentLayerZonePublishTest.cpp
+tests/src/core/InstrumentLayersBaseNoteOffTest.cpp
 tests/src/core/InstrumentLayersCommandsTest.cpp
 tests/src/core/InstrumentLowLatencyMonitorTest.cpp
 tests/src/core/InstrumentNoteOffProbe.h

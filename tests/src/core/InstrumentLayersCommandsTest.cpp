@@ -201,8 +201,10 @@ private slots:
 		QVERIFY(!skippedOff);
 		QVERIFY(!skippedFirst);
 		QVERIFY(acceptedSecond);
-		QVERIFY(firstMixedOff);
-		QVERIFY(!secondMixedOff);
+		// FIFO: the skipped note-on came first, so its note-off (first) is swallowed
+		// and the accepted note's note-off (second) reaches the base instrument.
+		QVERIFY(!firstMixedOff);
+		QVERIFY(secondMixedOff);
 	}
 
 	//! MX-112: the oldest live route stays first when its sequence is more than half a ring behind the next one.
