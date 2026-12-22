@@ -563,6 +563,65 @@ private slots:
 		QCOMPARE(repeated, first);
 	}
 
+	/*! THE QUANTISE REPORTS THE OPTIONS IT APPLIED. The reply carried grid /
+	 *  strength / humanise / seed but omitted swing, mode, scope, start and end -
+	 *  the settings that determined the targets and timing - so a caller could
+	 *  not inspect them in the result, and the resultSchema omitted them too.
+	 *  Absent options report their defaults (swing 0, mode 'nearest', scope
+	 *  'clip', start 0, end INT_MAX), mirroring applyReportsTheJitterItUsed for
+	 *  groove.apply above. */
+	void quantizeReportsTheOptionsItApplied()
+	{
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 1, 100));
+		QVERIFY(addNote(clip, 62, 25, 100));
+		QVERIFY(addNote(clip, 64, 49, 100));
+		QVERIFY(run(QStringLiteral("note.select_where"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("filter"), QJsonObject{
+				{QStringLiteral("key_min"), 62}, {QStringLiteral("key_max"), 62}}}}).ok);
+
+		const ControlResult result = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 24},
+				{QStringLiteral("swing"), 0.5}, {QStringLiteral("mode"), QStringLiteral("floor")},
+				{QStringLiteral("scope"), QStringLiteral("selection")},
+				{QStringLiteral("start"), 24}, {QStringLiteral("end"), 48}});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		// A key left out of the reply reads as -1 / empty here, so an absent
+		// report cannot pass as the value it would otherwise default to.
+		QCOMPARE(result.result.value(QStringLiteral("swing")).toDouble(-1.0), 0.5);
+		QCOMPARE(result.result.value(QStringLiteral("mode")).toString(), QStringLiteral("floor"));
+		QCOMPARE(result.result.value(QStringLiteral("scope")).toString(), QStringLiteral("selection"));
+		QCOMPARE(result.result.value(QStringLiteral("start")).toInt(-1), 24);
+		QCOMPARE(result.result.value(QStringLiteral("end")).toInt(-1), 48);
+		// floor sends 25 to step 1 (24); the odd step then takes the 0.5 swing (+6).
+		QVERIFY2((takeOf(clip) == QVector<NoteAt>{{1, 100}, {30, 100}, {49, 100}}),
+			qPrintable(describe(takeOf(clip))));
+
+		const QString plainClip = makeClip();
+		QVERIFY2(!plainClip.isEmpty(), "the defaults fixture clip was not created");
+		QVERIFY(addNote(plainClip, 60, 1, 100));
+		const ControlResult plain = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), plainClip}, {QStringLiteral("grid"), 24}});
+		QVERIFY2(plain.ok, qPrintable(plain.errorMessage));
+		QCOMPARE(plain.result.value(QStringLiteral("swing")).toDouble(-1.0), 0.0);
+		QCOMPARE(plain.result.value(QStringLiteral("mode")).toString(), QStringLiteral("nearest"));
+		QCOMPARE(plain.result.value(QStringLiteral("scope")).toString(), QStringLiteral("clip"));
+		QCOMPARE(plain.result.value(QStringLiteral("start")).toInt(-1), 0);
+		QCOMPARE(plain.result.value(QStringLiteral("end")).toInt(-1), 2147483647);
+
+		const ControlCommand* cmd = ControlRegistry::instance()->command(QStringLiteral("groove.quantize"));
+		QVERIFY(cmd != nullptr);
+		const QJsonObject properties = cmd->resultSchema.value(QStringLiteral("properties")).toObject();
+		const QStringList keys{QStringLiteral("swing"), QStringLiteral("mode"), QStringLiteral("scope"),
+			QStringLiteral("start"), QStringLiteral("end")};
+		for (const QString& key : keys)
+		{
+			QVERIFY2(properties.contains(key),
+				qPrintable(QStringLiteral("resultSchema does not declare '%1'").arg(key)));
+		}
+	}
+
 	//! A pool edit reverses through the RECORDED ACTION checkpoint: extract,
 	//! rename and remove each come back off with one control.undo.
 	void poolEditsAreReversibleThroughTheRecordedAction()
