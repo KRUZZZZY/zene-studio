@@ -189,7 +189,9 @@ BrowserIndexEntry entryOf(const QFileInfo& info, const QString& path, Walk* walk
 
 //! Count the file @a info and add it to the walk - once, however many roots hold it - unless the walk
 //! is full: then it is truncated (a file past the limit, so exactly MaxEntries files is not truncated).
-//! Returns true when it counted the file, so the walk's progress moved.
+//! Returns true when it counted the file, so the walk's progress moved. Only a newly seen path is
+//! counted: a duplicate visit still finds nothing new, so it must not inflate the progress count
+//! past the unique files found (cluster new-p16-310).
 bool admit(const QFileInfo& info, Walk* walk)
 {
 	// Keyed as the tag store keys a file (its canonical path), so an indexed file's tags are found.
@@ -197,8 +199,8 @@ bool admit(const QFileInfo& info, Walk* walk)
 	const QString path = canonical.isEmpty() ? info.absoluteFilePath() : canonical;
 	const bool known = walk->seen.contains(path);
 	if (!known && static_cast<int>(walk->found.size()) >= BrowserIndex::MaxEntries) { walk->status.truncated = true; return false; }
+	if (known) { return false; }
 	++walk->status.scanned;
-	if (known) { return true; }
 	walk->seen.insert(path);
 	walk->found.push_back(entryOf(info, path, walk));
 	return true;
