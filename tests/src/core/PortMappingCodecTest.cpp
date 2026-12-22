@@ -141,6 +141,8 @@ private:
 	QByteArray replyTo(const QByteArray& request) const;
 	quint16 grantedPort(quint16 recorded) const;
 	QByteArray pcpSuccess(const QByteArray& request) const;
+	PortMapping::TestEndpoints loopbackEndpoints();
+	void discardQueuedGatewayDatagrams();
 
 	MappingResult runMapper(quint16 externalPort = 41740, quint32 lifetime = 7200)
 	{
@@ -476,6 +478,12 @@ private slots:
 			QCOMPARE(renewed.externalPort, quint16(40000));
 		}
 	}
+
+	//! A PCP renewal must extend the same mapping (its nonce is part of its identity), and a renewal that
+	//! falls back to NAT-PMP must expire the PCP mapping first. Defined in PortMappingGrantTest.h with the
+	//! other cases split from this file to stay under the per-file length ratchet.
+	void pcpRenewalKeepsTheMappingNonce();
+	void pcpRenewalFallingBackExpiresTheOldMapping();
 
 	void gatewayFromRecordedRouteTable()
 	{
