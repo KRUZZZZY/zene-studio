@@ -20,12 +20,15 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
+#include "../core/AllocationProbe.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "ConfigManager.h"
@@ -159,6 +162,77 @@ public:
 //! a pointer to a pool must be lock-free there (cluster new-p21-233).
 static_assert(std::atomic<MalletsVoicePool*>::is_always_lock_free,
 	"Mallets' published pool pointer must be lock-free on the audio thread");
+
+//! The instrument-owned control-thread timer that reclaims retired pools
+//! (cluster new-p21-234).
+QTimer* malletsReclaimTimer(MalletsInstrument* instrument)
+{
+	return instrument->findChild<QTimer*>(
+		QStringLiteral("malletsRetiredPoolReclaimTimer"));
+}
+
+//! Fires one control-thread reclaim tick deterministically: no wall-clock wait.
+bool fireTimerTick(QTimer* timer)
+{
+	return QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+}
+
+//! Result of one timer tick measured with the allocation probe: whether the
+//! tick fired and how many pool-owned allocations it freed on this thread.
+struct TimerTickOutcome
+{
+	bool fired = false;
+	std::uint64_t frees = 0;
+};
+
+TimerTickOutcome fireTimerTickCountingFrees(QTimer* timer)
+{
+	TimerTickOutcome outcome;
+	if (timer == nullptr) { return outcome; }
+	test::resetAllocationCount();
+	test::tlCountAllocations = true;
+	outcome.fired = fireTimerTick(timer);
+	test::tlCountAllocations = false;
+	outcome.frees = test::tlFreeCount;
+	return outcome;
+}
+
+//! Holds the Mallets render-reader bracket open through the test seam and
+//! releases it on scope exit, so a failed assertion cannot leak the count into
+//! later tests. The seam is looked up through the meta-object so a product
+//! tree without LMMS_TESTING still compiles this regression.
+class VoicePoolReaderHold
+{
+public:
+	explicit VoicePoolReaderHold(MalletsInstrument* instrument) :
+		m_instrument(instrument),
+		m_held(QMetaObject::invokeMethod(instrument,
+			"holdMalletsVoicePoolReaderForTesting", Qt::DirectConnection))
+	{
+	}
+	~VoicePoolReaderHold()
+	{
+		if (m_held)
+		{
+			QMetaObject::invokeMethod(m_instrument,
+				"releaseMalletsVoicePoolReaderForTesting", Qt::DirectConnection);
+		}
+	}
+	VoicePoolReaderHold(const VoicePoolReaderHold&) = delete;
+	VoicePoolReaderHold& operator=(const VoicePoolReaderHold&) = delete;
+	bool held() const { return m_held; }
+	bool release()
+	{
+		if (!m_held) { return false; }
+		m_held = false;
+		return QMetaObject::invokeMethod(m_instrument,
+			"releaseMalletsVoicePoolReaderForTesting", Qt::DirectConnection);
+	}
+
+private:
+	MalletsInstrument* m_instrument;
+	bool m_held;
+};
 
 } // namespace
 
@@ -433,6 +507,177 @@ private slots:
 		instrument->deleteNotePluginData(fresh);
 		NotePlayHandleManager::release(sustained);
 		NotePlayHandleManager::release(fresh);
+	}
+
+	//! BUG 3 (new-p21-234): retired Mallets voice pools are never released. Every
+	//! sample-rate change builds a new pool and keeps the old one in m_pools for
+	//! the whole life of the instrument, so repeated device/sample-rate
+	//! changes accumulate pools without bound (each pool owns 128 prepared STK
+	//! voices). A retired pool whose slots are all free again may - and must -
+	//! be dropped. This test drives the production reconfiguration path
+	//! synchronously (the device is stopped in initTestCase, so the audio
+	//! thread is idle and a release is safe) and observes reclamation through
+	//! the allocation probe (the pool's STK voices and delay buffers are freed
+	//! when the pool is destroyed), NOT through any product test seam. It
+	//! therefore compiles and runs against the pre-fix product code too:
+	//!
+	//! - the sustained note keeps rendering through the retired pool after the
+	//!   rate change, so that pool must stay alive;
+	//! - deleteNotePluginData() only marks the prune pending: it allocates and
+	//!   frees nothing on the render owner;
+	//! - firing the named control-thread timer timeout (when the fix installs
+	//!   one) frees the idle retired pool WITHOUT another sample-rate change;
+	//!   on pre-fix code no pool is freed and the free-count assertion fails;
+	//! - a new note is voiced from the new current pool either way.
+	void retiredVoicePoolsAreReleasedOnceIdle()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+
+		auto* engine = Engine::audioEngine();
+		auto* device = engine->audioDev();
+		QVERIFY(device != nullptr);
+		const sample_rate_t originalRate = device->sampleRate();
+		struct RestoreRate
+		{
+			AudioEngine* engine;
+			AudioDevice* device;
+			sample_rate_t rate;
+			~RestoreRate()
+			{
+				device->setSampleRateForTesting(rate);
+				emit engine->sampleRateChanged();
+			}
+		} restoreRate{engine, device, originalRate};
+
+		const std::unique_ptr<MalletsInstrument> instrument{new MalletsInstrument(track)};
+		QTimer* const reclaimTimer = malletsReclaimTimer(instrument.get());
+		if (reclaimTimer != nullptr)
+		{
+			QVERIFY2(reclaimTimer->isActive(), "the retired-pool reclamation timer is not running");
+			QVERIFY2(reclaimTimer->interval() > 0, "the reclamation timer must not spin the event loop");
+			reclaimTimer->stop();
+		}
+
+		const f_cnt_t frames = engine->framesPerPeriod();
+		QVERIFY(frames > 0);
+		std::vector<SampleFrame> data(static_cast<std::size_t>(frames));
+		const Note note{TimePos{static_cast<tick_t>(frames * 8)}, TimePos{0}, DefaultKey};
+
+		auto* sustained = NotePlayHandleManager::acquire(track, 0, frames * 8, note,
+			nullptr, -1, NotePlayHandle::Origin::MidiClip);
+		QVERIFY(sustained != nullptr);
+		QVERIFY2(renderMalletsNote(instrument.get(), sustained, data),
+			"a Mallets note was silent before the device change");
+		QVERIFY2(sustained->m_pluginData != nullptr,
+			"the sustained note rendered without claiming a prepared voice");
+
+		// First reconfiguration: a new pool is published; the retired pool
+		// still owns the sustained note's slot, so it must be kept.
+		const sample_rate_t secondRate = originalRate == 44100 ? 32000 : 44100;
+		device->setSampleRateForTesting(secondRate);
+		emit engine->sampleRateChanged();
+		QVERIFY2(renderMalletsNote(instrument.get(), sustained, data),
+			"the sustained note lost its voice when the device changed");
+
+		// Release the note: the render-owner path must be lock-free and
+		// allocation-free, leaving the control-thread prune pending.
+		test::resetAllocationCount();
+		test::tlCountAllocations = true;
+		instrument->deleteNotePluginData(sustained);
+		test::tlCountAllocations = false;
+		QCOMPARE(test::tlAllocationCount, std::uint64_t{0});
+		QCOMPARE(test::tlFreeCount, std::uint64_t{0});
+		NotePlayHandleManager::release(sustained);
+
+		// Fire the control-thread tick ourselves: no wall-clock waiting. The
+		// retired pool is idle and its prepared voices are freed on this
+		// thread. Pre-fix code has no timer and shares no pool memory here, so
+		// this fails on unreclaimed pools even when compiled against the base.
+		const TimerTickOutcome reclaim = fireTimerTickCountingFrees(reclaimTimer);
+		QVERIFY2(reclaim.frees > 0,
+			"the idle retired Mallets pool was not freed on the control-thread reclaim tick");
+		if (reclaimTimer != nullptr)
+		{
+			QVERIFY2(reclaim.fired, "the reclaim timer tick could not be fired");
+		}
+
+		auto* fresh = NotePlayHandleManager::acquire(track, 0, frames * 8, note,
+			nullptr, -1, NotePlayHandle::Origin::MidiClip);
+		QVERIFY(fresh != nullptr);
+		QVERIFY2(renderMalletsNote(instrument.get(), fresh, data),
+			"a note started after the pools were pruned was not voiced");
+		instrument->deleteNotePluginData(fresh);
+		NotePlayHandleManager::release(fresh);
+	}
+
+	//! BUG 3 (new-p21-234), deferred-reader path: when a render note is
+	//! between loading the published pool and claiming from it, the prune must
+	//! not free a pool and must keep the pending flag set so a LATER timer tick
+	//! retries. The reader is held open through the LMMS_TESTING seam; both
+	//! ticks are fired deterministically (no wall-clock wait), and the result
+	//! is observed through the allocation probe rather than a pool-count seam.
+	void retiredPoolPruneRetriesAfterAnInFlightReader()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+
+		auto* engine = Engine::audioEngine();
+		auto* device = engine->audioDev();
+		QVERIFY(device != nullptr);
+		const sample_rate_t originalRate = device->sampleRate();
+		struct RestoreRate
+		{
+			AudioEngine* engine;
+			AudioDevice* device;
+			sample_rate_t rate;
+			~RestoreRate()
+			{
+				device->setSampleRateForTesting(rate);
+				emit engine->sampleRateChanged();
+			}
+		} restoreRate{engine, device, originalRate};
+
+		const std::unique_ptr<MalletsInstrument> instrument{new MalletsInstrument(track)};
+		QTimer* const reclaimTimer = malletsReclaimTimer(instrument.get());
+		if (reclaimTimer != nullptr)
+		{
+			QVERIFY2(reclaimTimer->isActive(), "the retired-pool reclamation timer is not running");
+			QVERIFY2(reclaimTimer->interval() > 0, "the reclamation timer must not spin the event loop");
+			reclaimTimer->stop();
+		}
+
+		const f_cnt_t frames = engine->framesPerPeriod();
+		QVERIFY(frames > 0);
+		std::vector<SampleFrame> data(static_cast<std::size_t>(frames));
+		const Note note{TimePos{static_cast<tick_t>(frames * 8)}, TimePos{0}, DefaultKey};
+		auto* sustained = NotePlayHandleManager::acquire(track, 0, frames * 8, note,
+			nullptr, -1, NotePlayHandle::Origin::MidiClip);
+		QVERIFY(sustained != nullptr);
+		QVERIFY2(renderMalletsNote(instrument.get(), sustained, data),
+			"a Mallets note was silent before the device change");
+
+		const sample_rate_t secondRate = originalRate == 44100 ? 32000 : 44100;
+		device->setSampleRateForTesting(secondRate);
+		emit engine->sampleRateChanged();
+
+		instrument->deleteNotePluginData(sustained);
+		NotePlayHandleManager::release(sustained);
+
+		VoicePoolReaderHold reader{instrument.get()};
+		QVERIFY2(reader.held(),
+			"the LMMS_TESTING Mallets reader-hold seam is missing");
+		const TimerTickOutcome deferred = fireTimerTickCountingFrees(reclaimTimer);
+		QVERIFY2(deferred.fired, "the reclaim timer tick could not be fired");
+		QCOMPARE(deferred.frees, std::uint64_t{0});
+		QVERIFY2(reader.release(), "the Mallets reader-hold seam could not be released");
+
+		// The pending flag survived the deferred tick, so the next tick retries
+		// and frees the now-idle retired pool instead of deferring forever.
+		const TimerTickOutcome retried = fireTimerTickCountingFrees(reclaimTimer);
+		QVERIFY2(retried.fired, "the second reclaim timer tick could not be fired");
+		QVERIFY2(retried.frees > 0,
+			"the deferred retired Mallets pool was not freed on the retry tick");
 	}
 
 	//! BUG 11 (new-p17-91): with the STK rawwaves missing the instrument renders silence, and its only
