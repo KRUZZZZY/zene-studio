@@ -438,6 +438,10 @@ private slots:
 
 	//! The join limiter: attempts and failures per address are bounded, and a ban expires.
 	void joinLimiterBoundsAttemptsAndFailures();
+
+	//! The join limiter forgets addresses whose window and ban expired, keeps a banned address tracked,
+	//! and never tracks more than MaxTrackedAddresses addresses.
+	void joinLimiterPrunesExpiredAddresses();
 };
 
 void CollabTransportTest::lifecycleCloseDropsQueuedSnapshot() {
