@@ -408,6 +408,8 @@ extern "C" void free(void* pointer)
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "../../../plugins/FrequencyShifter/FrequencyShifterEffect.h"
+#include "AutomationClip.h"
+#include "ProjectJournal.h"
 #include "AudioPlugin.h"
 #include "../../../plugins/DualFilter/DualFilterControls.h"
 #define private public
@@ -1290,6 +1292,7 @@ private slots:
 	void sf2PatchListKeepsEarlierDuplicateAndLaterUniqueProgram();
 	void frequencyShifterSampleRateDropKeepsDelayIndicesInRange();
 	void frequencyShifterSampleRateChangeClearsToneState();
+	void frequencyShifterResetControlsSurviveSaveAndLoad();
 
 private:
 	std::vector<QLibrary*> m_libraries;
@@ -7911,6 +7914,68 @@ void PluginPortsMigrationTest::frequencyShifterSampleRateChangeClearsToneState()
 	QCOMPARE(dampAfter[1], 0.f);
 	QVERIFY2(toneAfter[0] == 0.f && toneAfter[1] == 0.f,
 		"tone filter state must be cleared with the damp state and delay ring on a sample-rate change");
+}
+
+void PluginPortsMigrationTest::frequencyShifterResetControlsSurviveSaveAndLoad()
+{
+	auto library = std::make_unique<QLibrary>(QString::fromUtf8(PART_C_MIGRATED_frequencyshifter));
+	library->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(library->load(), qPrintable(library->errorString()));
+	m_libraries.push_back(library.release());
+	auto* entry = reinterpret_cast<MainFn>(m_libraries.back()->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+
+	lmms::jo_id_t savedResetShifterId = 0;
+	lmms::jo_id_t savedResetLfoId = 0;
+	QDomDocument doc;
+	QDomElement controlsElement;
+	{
+		auto shifter = std::unique_ptr<lmms::Effect>{
+			static_cast<lmms::Effect*>(entry(nullptr, nullptr))};
+		QVERIFY(shifter != nullptr);
+		auto* controls = shifter->controls();
+		QVERIFY(controls != nullptr);
+		auto* resetShifter = &static_cast<lmms::FrequencyShifterControls*>(controls)->m_resetShifter;
+		auto* resetLfo = &static_cast<lmms::FrequencyShifterControls*>(controls)->m_resetLfo;
+
+		lmms::AutomationClip::globalAutomationClip(resetShifter)->putValue(lmms::TimePos(0), 1.0f, false);
+		lmms::AutomationClip::globalAutomationClip(resetLfo)->putValue(lmms::TimePos(0), 1.0f, false);
+		QVERIFY(resetShifter->isAutomated() && resetLfo->isAutomated());
+		resetShifter->setValue(1.f, false, false);
+		resetLfo->setValue(1.f, false, false);
+		savedResetShifterId = resetShifter->id();
+		savedResetLfoId = resetLfo->id();
+
+		QDomElement effectElement = doc.createElement(QStringLiteral("effect"));
+		doc.appendChild(effectElement);
+		controlsElement = controls->saveState(doc, effectElement);
+		QVERIFY(!controlsElement.isNull());
+	}
+	{
+		auto fresh = std::unique_ptr<lmms::Effect>{
+			static_cast<lmms::Effect*>(entry(nullptr, nullptr))};
+		QVERIFY(fresh != nullptr);
+		fresh->controls()->restoreState(controlsElement);
+		auto* controls = static_cast<lmms::FrequencyShifterControls*>(fresh->controls());
+		QCOMPARE(controls->m_resetShifter.id(), lmms::ProjectJournal::idToSave(savedResetShifterId));
+		QCOMPARE(controls->m_resetLfo.id(), lmms::ProjectJournal::idToSave(savedResetLfoId));
+		QCOMPARE(controls->m_resetShifter.value(), true);
+		QCOMPARE(controls->m_resetLfo.value(), true);
+	}
+	{
+		QDomDocument oldDoc;
+		QDomElement oldRoot = oldDoc.createElement(QStringLiteral("FrequencyShifterControls"));
+		oldDoc.appendChild(oldRoot);
+		auto fresh = std::unique_ptr<lmms::Effect>{
+			static_cast<lmms::Effect*>(entry(nullptr, nullptr))};
+		QVERIFY(fresh != nullptr);
+		static_cast<lmms::FrequencyShifterControls*>(fresh->controls())->m_resetShifter.setValue(1.f, false, false);
+		static_cast<lmms::FrequencyShifterControls*>(fresh->controls())->m_resetLfo.setValue(1.f, false, false);
+		fresh->controls()->restoreState(oldRoot);
+		auto* controls = static_cast<lmms::FrequencyShifterControls*>(fresh->controls());
+		QCOMPARE(controls->m_resetShifter.value(), false);
+		QCOMPARE(controls->m_resetLfo.value(), false);
+	}
 }
 
 void PluginPortsMigrationTest::waterfallHistoryIsCopiedUnderProcessorLocks()
