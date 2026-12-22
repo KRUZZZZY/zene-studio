@@ -1772,6 +1772,8 @@ src/core/ControlPathRulesTest.cpp
 	# cluster new-p9-13's GUI capture harness: the real shell, a stage whose panel rebuilds from the value the
 	# combo box's own arrow-menu writes, rendered by the product's window.screenshot command.
 	src/gui/ComboBoxMenuCaptureTest.cpp
+	# cluster new-p17-75's GUI capture harness: a pixel-only wheel steps a real LCD spin box in the shell.
+	src/gui/LcdPixelWheelCaptureTest.cpp
 	# 0.5.0 theme 6: sends on faders - the banner names the return, every fader labelled, "No send" faders dimmed in place.
 	src/gui/MixerSendsOnFadersTest.cpp
 	# 0.5.0 theme 16: mixer views, densities, type badges, routing by name, mode bar, sparse routing matrix.
@@ -5483,6 +5485,7 @@ set_tests_properties(EffectEditorTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLA
 set_tests_properties(LinkedModelGroupViewLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ComboBoxMenuLifetimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ComboBoxMenuCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(LcdPixelWheelCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteEditorFlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteEditorStepInputTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerSendsOnFadersTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
