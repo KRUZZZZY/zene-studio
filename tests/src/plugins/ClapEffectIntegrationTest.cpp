@@ -55,6 +55,7 @@
 #include "EffectChain.h"
 #include "EffectControlDialog.h"
 #include "Engine.h"
+#include "Knob.h"
 #include "Mixer.h"
 #include "Plugin.h"
 #include "PluginWindowPlatform.h"
@@ -97,6 +98,7 @@ private slots:
 	void testParameterRescansRebuildTheModels();
 	void testParameterRescanHoldsTheModelGuardAcrossTheWholeUpdate();
 	void testReadOnlyParametersGetNoKnob();
+	void testARescanDestroysItsRemovedKnobsBeforeTheNextEventRun();
 	void testReadOnlyParametersAreReportedReadOnly();
 	void testAProcessingErrorFallsBackToDryAudio();
 	void testScanFailuresAreReported();
@@ -1086,6 +1088,95 @@ void lmms::ClapEffectIntegrationTest::testReadOnlyParametersGetNoKnob()
 	QCOMPARE(knobCount, 1);
 	QVERIFY(first != nullptr);
 	QCOMPARE(first->getLabel(), QStringLiteral("Gain"));
+	chain.clear();
+}
+
+/*! cluster new-p9-6: a rescan deletes a removed parameter's model in sync(), and the view then
+ *  rebuilds its knobs from parametersChanged. The old grid hid the knobs and queued them with
+ *  deleteLater(), so between the rebuild and the deferred deletion a queued widget event could
+ *  still reach a knob whose model was already freed - and the rebuild itself crashed binding
+ *  the kept models (ModelView::setModel dereferences the freed model through its QPointer).
+ *  The fill must destroy the old widgets synchronously, so after it returns no knob bound to a
+ *  removed model is alive (a QPointer to it is null) and the dialog shows only the new knobs.
+ *  Driven through the real dialog and a real rescan (CLAP_TEST_GAIN_RESCAN=all: Bypass leaves,
+ *  Drive and Tone arrive): parametersChanged rebuilds the grid, the removed knob is gone
+ *  before any further event run, and the rebuilt dialog is captured when ZENE_CLAP_KNOB_SHOT
+ *  names a path (window.screenshot, else the dialog's own grab()). No sleeps or races. */
+void lmms::ClapEffectIntegrationTest::testARescanDestroysItsRemovedKnobsBeforeTheNextEventRun()
+{
+	BufferManager::init(48);
+	EffectChain chain{nullptr};
+	const auto key = makeKey();
+	auto* effect = new ClapEffect{&chain, &key};
+	chain.appendEffect(effect);
+	auto* controls = dynamic_cast<ClapEffectControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+	auto* bypassModel = controls->modelForParam(2);
+	QVERIFY(bypassModel != nullptr);
+
+	QWidget parent;
+	gui::EffectControlDialog* dialog = controls->createView();
+	dialog->setParent(&parent);
+	gui::Knob* bypassKnob = nullptr;
+	for (gui::Knob* knob : dialog->findChildren<gui::Knob*>())
+	{
+		if (knob->model() == bypassModel) { bypassKnob = knob; }
+	}
+	QVERIFY2(bypassKnob != nullptr, "the dialog built no knob for the Bypass parameter");
+	const QPointer<gui::Knob> removedKnob{bypassKnob};
+
+	// The rescan, in the product's order: reprepare + poll makes sync() publish the new list
+	// (Gain, Drive, Tone) and delete the Bypass model, then emit parametersChanged, which the
+	// dialog answers by refilling its grid.
+	qputenv("CLAP_TEST_GAIN_RESCAN", "all");
+	effect->reprepare();
+	QVERIFY(QMetaObject::invokeMethod(controls, "poll"));
+	qunsetenv("CLAP_TEST_GAIN_RESCAN");
+
+	QVERIFY2(removedKnob.isNull(),
+		"the removed knob outlived its model: it was queued for deferred deletion instead of destroyed during the rebuild");
+	QCOMPARE(controls->modelForParam(2), static_cast<ClapParamModel*>(nullptr));
+	QVERIFY(controls->modelForParam(3) != nullptr && controls->modelForParam(4) != nullptr);
+	auto liveKnobs = 0;
+	for (gui::Knob* knob : dialog->findChildren<gui::Knob*>())
+	{
+		if (!knob->isHidden()) { ++liveKnobs; }
+	}
+	QCOMPARE(liveKnobs, 3); // Gain, Drive, Tone: the rebuilt grid, Bypass gone
+
+	const QString shotPath = qEnvironmentVariable("ZENE_CLAP_KNOB_SHOT");
+	if (!shotPath.isEmpty())
+	{
+		// The dialog is a child of `parent`, so showing the dialog alone shows nothing clipped
+		// to it; show the parent window as the test's other dialog cases do, and size it to the
+		// dialog so the rebuilt knobs are inside the grab.
+		parent.setWindowTitle(QStringLiteral("clap-knob-rescan"));
+		parent.setLayout(new QVBoxLayout(&parent));
+		parent.layout()->addWidget(dialog);
+		parent.show();
+		parent.raise();
+		parent.adjustSize();
+		dialog->show();
+		QCoreApplication::processEvents();
+		ControlRegistry::setReady(true);
+		const ControlResult taken = ControlRegistry::instance()->invoke(
+			QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), shotPath}, {QStringLiteral("window"), QStringLiteral("active")}});
+		ControlRegistry::setReady(false);
+		if (taken.ok && QApplication::activeWindow() == &parent)
+		{
+			qInfo().noquote() << "captured the rebuilt CLAP dialog with window.screenshot window=active:" << shotPath;
+		}
+		else
+		{
+			qInfo().noquote() << "window.screenshot did not render the dialog ("
+				<< (taken.ok ? QStringLiteral("no active window") : taken.errorMessage)
+				<< "); grabbing it instead:" << shotPath;
+			QVERIFY2(parent.grab().save(shotPath, "PNG"), "the rebuilt dialog grab did not save");
+		}
+		QVERIFY(QFileInfo::exists(shotPath));
+	}
+	delete dialog;
 	chain.clear();
 }
 
