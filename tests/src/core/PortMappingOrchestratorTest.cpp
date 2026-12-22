@@ -29,9 +29,10 @@
  *  at half the lease, renews through the same mapper, reports busy while that renewal is out, and reports a failure
  *  in words a person can act on. The
  *  mappers' own answers are injected by emitting their `finished` signal, and the PCP mapper is pointed at a fake
- *  gateway on 127.0.0.1, so no packet leaves this machine: start() is never called, because it would ask the real
- *  default gateway for a real port. Also the two static discoveries (the default gateway, this machine's address
- *  toward it), checked against their own definitions. */
+ *  gateway on 127.0.0.1, so no packet leaves this machine. start() runs only with setTestEndpoints pointing it at
+ *  loopback sockets, so it never asks the real default gateway for a real port, and a start() of port 0 - which
+ *  names no endpoint - asks neither mapper. Also the two static discoveries (the default gateway, this machine's
+ *  address toward it), checked against their own definitions. */
 
 #include "lmmsconfig.h"
 
@@ -479,6 +480,78 @@ private slots:
 		QVERIFY(!mapping.busy());
 		QCOMPARE(mapping.toJson().value(QStringLiteral("busy")).toBool(), false);
 		QVERIFY(!mapping.result().ok);
+	}
+
+	//! Port 0 names no port a peer can connect to, so nothing may be asked of a router for it. Both routers here
+	//! are loopback sockets: a request one of them heard would mean its mapper was asked.
+	void portZeroIsRefusedInsteadOfBeingMapped()
+	{
+		QUdpSocket gateway;      // would answer a PCP/NAT-PMP request
+		QUdpSocket upnpSearch;   // where an SSDP search would arrive
+		QVERIFY(gateway.bind(QHostAddress(QHostAddress::LocalHost), 0));
+		QVERIFY(upnpSearch.bind(QHostAddress(QHostAddress::LocalHost), 0));
+		PortMapping::TestEndpoints endpoints;
+		endpoints.gateway = QHostAddress(QHostAddress::LocalHost);
+		endpoints.gatewayPort = gateway.localPort();
+		endpoints.local = QHostAddress(QStringLiteral("192.168.1.20"));
+		endpoints.upnpSearch = QHostAddress(QHostAddress::LocalHost);
+		endpoints.upnpSearchPort = upnpSearch.localPort();
+		PortMapping mapping;
+		mapping.setTestEndpoints(endpoints);
+		auto* pmp = mapping.findChild<PmpMapper*>();
+		QVERIFY(pmp != nullptr);
+		pmp->setRetrySchedule({60000});
+		QSignalSpy finished(&mapping, &PortMapping::finished);
+
+		mapping.start(0);
+
+		QVERIFY(!mapping.busy());
+		QCOMPARE(finished.size(), 1);
+		const MappingResult result = finished.first().first().value<MappingResult>();
+		QVERIFY(!result.ok);
+		QVERIFY2(result.message.contains(QStringLiteral("port 0")), qPrintable(result.message));
+		QCOMPARE(mapping.toJson().value(QStringLiteral("internal_port")).toInt(), 0);
+		QVERIFY(!mapping.findChild<QTimer*>()->isActive());  // a refusal plans no renewal
+		QVERIFY(!gateway.hasPendingDatagrams());             // the NAT-PMP/PCP mapper was not asked
+		QVERIFY(!upnpSearch.hasPendingDatagrams());          // and neither was the UPnP search
+	}
+
+	//! A refused start still replaces the mapping that was live - its renewal is cancelled - and leaves the
+	//! orchestrator able to map a real port afterwards: the refusal is one attempt, not a poisoned object.
+	void aRefusedStartCancelsThePreviousMappingAndAllowsTheNext()
+	{
+		QUdpSocket gateway;
+		QVERIFY(gateway.bind(QHostAddress(QHostAddress::LocalHost), 0));
+		PortMapping::TestEndpoints endpoints;
+		endpoints.gateway = QHostAddress(QHostAddress::LocalHost);
+		endpoints.gatewayPort = gateway.localPort();
+		endpoints.local = QHostAddress(QStringLiteral("192.168.1.20"));
+		endpoints.upnpSearch = QHostAddress(QHostAddress::LocalHost);
+		endpoints.upnpSearchPort = gateway.localPort();
+		PortMapping mapping;
+		mapping.setTestEndpoints(endpoints);
+		auto* pmp = mapping.findChild<PmpMapper*>();
+		auto* renew = mapping.findChild<QTimer*>();
+		QVERIFY(pmp != nullptr && renew != nullptr);
+		pmp->setRetrySchedule({60000});
+		QSignalSpy finished(&mapping, &PortMapping::finished);
+
+		emit pmp->finished(success(QStringLiteral("nat-pmp"), QStringLiteral("8.8.8.8"), 40000, 7200));
+		QCOMPARE(finished.size(), 1);
+		QVERIFY(renew->isActive());
+
+		mapping.start(0);  // the live mapping is replaced by a port that names nothing
+
+		QCOMPARE(finished.size(), 2);
+		QVERIFY(!mapping.result().ok);
+		QVERIFY(!renew->isActive());
+		QVERIFY(!mapping.busy());
+
+		while (gateway.hasPendingDatagrams()) { gateway.receiveDatagram(); }  // the canceled attempt's delete
+		mapping.start(41740);  // a real port still reaches the gateway
+		QVERIFY(mapping.busy());
+		QTRY_VERIFY_WITH_TIMEOUT(gateway.hasPendingDatagrams(), 5000);
+		mapping.stop();
 	}
 };
 
