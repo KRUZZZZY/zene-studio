@@ -153,6 +153,10 @@ void UpnpMapper::map(quint16 internalPort, quint16 externalPort, quint32 lease, 
 	m_requestedLease = lease;
 	m_local = local;
 	m_result = MappingResult();
+	m_triedLocations.clear();
+	m_searchFailure.clear();
+	m_candidatesInFlight = 0;
+	m_decided = false;
 	if (m_service.isValid()) { addMapping(lease); return; }  // a renewal: the router is already known
 	if (m_ssdp->state() != QAbstractSocket::BoundState)
 	{
@@ -181,8 +185,11 @@ void UpnpMapper::onSsdpReadyRead()
 		const QNetworkDatagram datagram = m_ssdp->receiveDatagram(4096);
 		const QUrl location = ssdpLocation(datagram.data());
 		if (!m_searching || !location.isValid() || !isLanHost(location.host(), m_allowLoopbackRouter)) { continue; }
-		m_searching = false;
-		m_searchTimer->stop();
+		// Keep collecting candidates until a valid gateway is found or the search times out: the first
+		// SSDP answer may be a broken or irrelevant responder that precedes a working gateway (new-p12-182).
+		// A repeat answer for a location already fetched is ignored, so one device cannot flood the search.
+		if (m_triedLocations.contains(location)) { continue; }
+		m_triedLocations.append(location);
 		fetchDescription(location);
 	}
 }
@@ -191,12 +198,26 @@ void UpnpMapper::onSearchTimeout()
 {
 	if (!m_searching) { return; }
 	m_searching = false;
-	finish(false, QStringLiteral("no UPnP router answered on this network"));
+	// A description fetched inside the window may still be validated by its reply; the timeout only
+	// finishes the attempt when nothing is in flight (new-p12-182).
+	if (m_candidatesInFlight > 0) { return; }
+	if (!tryDecide()) { return; }
+	// Candidates answered but none was a gateway: name the rejection; silence keeps the plain message.
+	finish(false, m_searchFailure.isEmpty() ? QStringLiteral("no UPnP router answered on this network") : m_searchFailure);
+}
+
+void UpnpMapper::onCandidateRejected(const QString& message)
+{
+	m_searchFailure = message;
+	if (m_searching || m_candidatesInFlight > 0) { return; }  // more candidates may still arrive or answer
+	if (!tryDecide()) { return; }
+	finish(false, message);
 }
 
 void UpnpMapper::fetchDescription(const QUrl& location)
 {
 	const quint64 generation = m_generation;
+	++m_candidatesInFlight;
 	QNetworkRequest request(location);
 	request.setTransferTimeout(HttpTimeoutMs);
 	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
@@ -210,6 +231,7 @@ void UpnpMapper::fetchDescription(const QUrl& location)
 
 void UpnpMapper::onDescription(QNetworkReply* reply, const QUrl& location)
 {
+	--m_candidatesInFlight;
 	reply->deleteLater();
 	bool oversized = false;
 	const QByteArray body = boundedBody(reply, &oversized);
@@ -220,16 +242,25 @@ void UpnpMapper::onDescription(QNetworkReply* reply, const QUrl& location)
 	}
 	if (reply->error() != QNetworkReply::NoError)
 	{
-		finish(false, QStringLiteral("the UPnP router's description could not be read (%1)").arg(reply->errorString()));
+		onCandidateRejected(QStringLiteral("the UPnP router's description could not be read (%1)").arg(reply->errorString()));
 		return;
 	}
 	if (reply->attribute(QNetworkRequest::RedirectionTargetAttribute).isValid())
 	{
-		finish(false, QStringLiteral("the UPnP router redirected its description to another URL"));
+		onCandidateRejected(QStringLiteral("the UPnP router redirected its description to another URL"));
 		return;
 	}
-	m_service = parseIgdDescription(body, location);
-	if (!m_service.isValid()) { finish(false, QStringLiteral("the UPnP device that answered is not an internet gateway")); return; }
+	const IgdService service = parseIgdDescription(body, location);
+	if (!service.isValid())
+	{
+		onCandidateRejected(QStringLiteral("the UPnP device that answered is not an internet gateway"));
+		return;
+	}
+	// The first valid gateway wins; once the attempt is decided, later answers change nothing.
+	if (!tryDecide()) { return; }
+	m_searching = false;
+	m_searchTimer->stop();
+	m_service = service;
 	addMapping(m_requestedLease);
 }
 
@@ -329,6 +360,13 @@ void UpnpMapper::unmap()
 	if (!m_mapped) { return; }
 	m_mapped = false;
 	sendDeleteMapping(m_http, m_service, m_external);
+}
+
+bool UpnpMapper::tryDecide()
+{
+	if (m_decided || !m_active) { return false; }
+	m_decided = true;
+	return true;
 }
 
 void UpnpMapper::finish(bool ok, const QString& message)
