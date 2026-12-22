@@ -68,6 +68,51 @@ QString replyError(QNetworkReply* reply, const QByteArray& body)
 	return reply->errorString();
 }
 
+bool replyOversized(QNetworkReply* reply) { return reply->property("upnpOversized").toBool(); }
+
+//! Appends one arrived chunk to the reply's bounded buffer; false (and the oversized flag set) once past the cap.
+bool appendBoundedChunk(QNetworkReply* reply, const QByteArray& chunk)
+{
+	QByteArray body = reply->property("upnpBoundedBody").toByteArray();
+	if (body.size() + chunk.size() > MaxDescriptionBytes)
+	{
+		reply->setProperty("upnpOversized", true);
+		return false;
+	}
+	body += chunk;
+	reply->setProperty("upnpBoundedBody", body);
+	return true;
+}
+
+//! Drains whatever has arrived so far, in small chunks, and aborts the reply the moment the cap is passed.
+void drainBoundedReply(QNetworkReply* reply)
+{
+	if (replyOversized(reply)) { return; }
+	while (reply->isOpen() && reply->bytesAvailable() > 0)
+	{
+		const QByteArray chunk = reply->read(16 * 1024);
+		if (chunk.isEmpty()) { return; }
+		if (!appendBoundedChunk(reply, chunk)) { reply->abort(); return; }
+	}
+}
+
+//! Counts a reply's bytes as they arrive, so an oversized response is aborted instead of buffered whole by Qt.
+void attachBoundedReply(QNetworkReply* reply)
+{
+	reply->setReadBufferSize(16 * 1024);
+	reply->setProperty("upnpOversized", false);
+	reply->setProperty("upnpBoundedBody", QByteArray());
+	QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] { drainBoundedReply(reply); });
+}
+
+//! The body drained while arriving (plus, at finished, any remainder not yet signalled); \a oversized reports an abort.
+QByteArray boundedBody(QNetworkReply* reply, bool* oversized)
+{
+	drainBoundedReply(reply);
+	*oversized = replyOversized(reply);
+	return reply->property("upnpBoundedBody").toByteArray();
+}
+
 
 void sendDeleteMapping(QNetworkAccessManager* http, const IgdService& service, quint16 externalPort)
 {
@@ -78,6 +123,7 @@ void sendDeleteMapping(QNetworkAccessManager* http, const IgdService& service, q
 	QNetworkReply* reply = http->post(request, soapEnvelope(QStringLiteral("DeletePortMapping"), service.serviceType,
 		{{QStringLiteral("NewRemoteHost"), QString()}, {QStringLiteral("NewExternalPort"), QString::number(externalPort)},
 			{QStringLiteral("NewProtocol"), QStringLiteral("TCP")}}));
+	attachBoundedReply(reply);
 	QObject::connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
 }
 
@@ -155,6 +201,7 @@ void UpnpMapper::fetchDescription(const QUrl& location)
 	request.setTransferTimeout(HttpTimeoutMs);
 	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
 	QNetworkReply* reply = m_http->get(request);
+	attachBoundedReply(reply);
 	connect(reply, &QNetworkReply::finished, this, [this, reply, location, generation] {
 		if (generation != m_generation) { reply->deleteLater(); return; }
 		onDescription(reply, location);
@@ -164,7 +211,13 @@ void UpnpMapper::fetchDescription(const QUrl& location)
 void UpnpMapper::onDescription(QNetworkReply* reply, const QUrl& location)
 {
 	reply->deleteLater();
-	const QByteArray body = reply->read(MaxDescriptionBytes);
+	bool oversized = false;
+	const QByteArray body = boundedBody(reply, &oversized);
+	if (oversized)
+	{
+		finish(false, QStringLiteral("the UPnP router's description is too large (over %1 bytes)").arg(MaxDescriptionBytes));
+		return;
+	}
 	if (reply->error() != QNetworkReply::NoError)
 	{
 		finish(false, QStringLiteral("the UPnP router's description could not be read (%1)").arg(reply->errorString()));
@@ -186,7 +239,9 @@ QNetworkReply* UpnpMapper::soap(const QString& action, const SoapArgs& args)
 	request.setTransferTimeout(HttpTimeoutMs);
 	request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("text/xml; charset=\"utf-8\""));
 	request.setRawHeader("SOAPAction", QStringLiteral("\"%1#%2\"").arg(m_service.serviceType, action).toLatin1());
-	return m_http->post(request, soapEnvelope(action, m_service.serviceType, args));
+	QNetworkReply* reply = m_http->post(request, soapEnvelope(action, m_service.serviceType, args));
+	attachBoundedReply(reply);
+	return reply;
 }
 
 void UpnpMapper::addMapping(quint32 lease)
@@ -205,7 +260,9 @@ void UpnpMapper::addMapping(quint32 lease)
 		{
 			if (m_active && externalPort == m_external)
 			{
-				if (reply->error() == QNetworkReply::NoError) { m_mapped = true; }
+				bool oversized = false;
+				boundedBody(reply, &oversized);
+				if (reply->error() == QNetworkReply::NoError && !oversized) { m_mapped = true; }
 				reply->deleteLater();
 				return;
 			}
@@ -220,7 +277,13 @@ void UpnpMapper::addMapping(quint32 lease)
 void UpnpMapper::onAdded(QNetworkReply* reply, quint32 lease)
 {
 	reply->deleteLater();
-	const QByteArray body = reply->read(MaxDescriptionBytes);
+	bool oversized = false;
+	const QByteArray body = boundedBody(reply, &oversized);
+	if (oversized)
+	{
+		finish(false, QStringLiteral("the router refused the UPnP mapping (response too large, over %1 bytes)").arg(MaxDescriptionBytes));
+		return;
+	}
 	const int code = soapErrorCode(body);
 	if (code == OnlyPermanentLeases && lease != 0) { addMapping(0); return; }
 	if (reply->error() != QNetworkReply::NoError || code != 0)
@@ -244,7 +307,14 @@ void UpnpMapper::onAdded(QNetworkReply* reply, quint32 lease)
 void UpnpMapper::onExternalAddress(QNetworkReply* reply)
 {
 	reply->deleteLater();
-	const QByteArray body = reply->read(MaxDescriptionBytes);
+	bool oversized = false;
+	const QByteArray body = boundedBody(reply, &oversized);
+	if (oversized)
+	{
+		// The mapping itself succeeded; only the address lookup is unusable, as with any failed lookup.
+		finish(true, QStringLiteral("the router opened TCP port %1 (UPnP)").arg(m_external));
+		return;
+	}
 	if (reply->error() != QNetworkReply::NoError && soapErrorCode(body) == 0) { m_service = IgdService(); }
 	m_result.externalAddress = QHostAddress(soapValue(body, QStringLiteral("NewExternalIPAddress")));
 	finish(true, QStringLiteral("the router opened TCP port %1 (UPnP)").arg(m_external));

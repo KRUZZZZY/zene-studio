@@ -35,7 +35,9 @@ void UpnpMapperFakeRouterTest::init() {
 	m_router.mode = Mode::Normal;
 	m_router.requests.clear();
 	m_router.holdActions = false;
+	m_router.holdDescriptions = false;
 	m_router.held.clear();
+	m_router.resetOversized();
 	m_gateway.silent = false;
 	m_gateway.requests.clear();
 }
@@ -154,6 +156,62 @@ void UpnpMapperFakeRouterTest::aRedirectedDescriptionIsRefusedNotFollowed() {
 	QVERIFY2(result.message.contains(QStringLiteral("redirected")), qPrintable(result.message));
 	QCOMPARE(m_router.count("/moved/rootDesc.xml"), 0);
 	QCOMPARE(m_router.count("AddPortMapping"), 0);
+}
+void UpnpMapperFakeRouterTest::oversizedRepliesAreAbortedWhileTheyArrive() {
+	m_router.mode = Mode::OversizedDescription;
+	{
+		UpnpMapper mapper;
+		const MappingResult result = map(mapper, 41747, 3600);
+		QVERIFY(!result.ok);
+		QVERIFY2(result.message.contains(QStringLiteral("too large")), qPrintable(result.message));
+		QCOMPARE(m_router.count("AddPortMapping"), 0);
+		QTRY_VERIFY_WITH_TIMEOUT(m_router.oversizedDisconnected, 5000);
+	}
+	m_router.resetOversized();
+	m_router.mode = Mode::OversizedAddReply;
+	{
+		UpnpMapper mapper;
+		const MappingResult result = map(mapper, 41748, 3600);
+		QVERIFY(!result.ok);
+		QVERIFY2(result.message.contains(QStringLiteral("too large")), qPrintable(result.message));
+		QCOMPARE(m_router.count("AddPortMapping"), 1);
+		QCOMPARE(m_router.count("GetExternalIPAddress"), 0);
+		QTRY_VERIFY_WITH_TIMEOUT(m_router.oversizedDisconnected, 5000);
+	}
+}
+void UpnpMapperFakeRouterTest::repliesHaveAFiniteReadBufferSize() {
+	// Each held reply stays in flight, so its Qt receive buffer can be inspected directly:
+	// attachBoundedReply() must cap it (finite), not leave Qt's unlimited default. Both reply
+	// families go through that shared helper: the description GET and the SOAP replies.
+	m_router.holdDescriptions = true;
+	m_router.holdActions = true;
+	UpnpMapper mapper;
+	mapper.setSearchEndpoint(QHostAddress(QHostAddress::LocalHost), m_router.searchPort(), true);
+	QSignalSpy finished(&mapper, &UpnpMapper::finished);
+	auto* http = mapper.findChild<QNetworkAccessManager*>(); QVERIFY(http);
+	mapper.map(41749, 41749, 3600, QHostAddress(m_lan));
+	QTRY_COMPARE_WITH_TIMEOUT(m_router.count("GET /rootDesc.xml"), 1, 5000);
+	QNetworkReply* descriptionReply = nullptr;
+	for (QNetworkReply* reply : http->findChildren<QNetworkReply*>())
+	{
+		if (reply->request().url().path() == QStringLiteral("/rootDesc.xml")) { descriptionReply = reply; }
+	}
+	QVERIFY(descriptionReply);
+	QCOMPARE(descriptionReply->readBufferSize(), qint64(16 * 1024));
+	m_router.holdDescriptions = false;
+	m_router.releaseHeld(0);  // the description answer; the AddPortMapping request that follows is held
+	QTRY_COMPARE_WITH_TIMEOUT(m_router.count("AddPortMapping"), 1, 5000);
+	QNetworkReply* addReply = nullptr;
+	for (QNetworkReply* reply : http->findChildren<QNetworkReply*>())
+	{
+		if (reply->request().rawHeader("SOAPAction").contains("AddPortMapping")) { addReply = reply; }
+	}
+	QVERIFY(addReply);
+	QCOMPARE(addReply->readBufferSize(), qint64(16 * 1024));
+	m_router.holdActions = false;
+	m_router.releaseHeld(0);
+	QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+	QVERIFY2(finished.first().first().value<MappingResult>().ok, "the held mapping did not complete after release");
 }
 void UpnpMapperFakeRouterTest::noRouterAtAllEndsTheSearchWithAPlainMessage() {
 	m_router.mode = Mode::Silent;
