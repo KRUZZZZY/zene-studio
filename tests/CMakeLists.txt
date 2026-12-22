@@ -912,6 +912,12 @@ src/core/ControlPathRulesTest.cpp
 	# The SF2 player's note path: the note hand-off from the note stage to the
 	# render stage must not allocate on the audio thread.
 	src/plugins/Sf2PlayerRealtimeTest.cpp
+	# cluster new-p10-397: the player hands a released note's note-off to the
+	# render stage once, so an overlapping note of the same pitch keeps its
+	# voice. An executable of its own: its prerequisite (the player module and
+	# the SoundFont) is hard, and the realtime test is at the file-length
+	# ratchet.
+	src/plugins/Sf2PlayerNoteOffTest.cpp
 	# Cluster new-p9-456: a layered SoundFont makes more than four voices for one
 	# note, and the player's per-note pitch update has to reach every one of them.
 	# Its own file because the realtime test is at the file-length gate's limit.
@@ -2686,6 +2692,14 @@ if(NOT TARGET adplug)
 	list(REMOVE_ITEM LMMS_TESTS src/plugins/OpulenZLifetimeTest.cpp)
 endif()
 
+# cluster new-p10-397: the released-note note-off regression drives the SF2
+# player's own plugin module, so FluidSynth has to be in this build (the module
+# target names it). Without the module the case has no subject, so it is not
+# registered - it never skips at run time.
+if(NOT TARGET sf2player)
+	list(REMOVE_ITEM LMMS_TESTS src/plugins/Sf2PlayerNoteOffTest.cpp)
+endif()
+
 # Targets that compile plugins/NeuralAmp/nam/*.cpp pull in vendored Eigen, whose NEON kernels trip
 # -Wdeprecated-enum-enum-conversion on aarch64; -DUSE_WERROR must not make that an error (the plugin
 # target does the same, plugins/NeuralAmp/CMakeLists.txt).
@@ -3388,7 +3402,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "MidiReconnectTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/src/core")
 	endif()
-	if(LMMS_TEST_NAME STREQUAL "Sf2PlayerRealtimeTest")
+	if(LMMS_TEST_NAME STREQUAL "Sf2PlayerRealtimeTest" OR LMMS_TEST_NAME STREQUAL "Sf2PlayerNoteOffTest")
 		# The product's own SF2 player module: the test loads it and drives the
 		# instrument through the plugin's public interface, so the allocation
 		# count covers the code the product ships. Without FluidSynth the module
