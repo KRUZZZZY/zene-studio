@@ -45,9 +45,23 @@
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
+#include "Engine.h"
+#include "ProjectJournal.h"
 
 namespace lmms
 {
+
+// The record list and the undo stack are ONE history (cluster new-p8-80): a record may
+// outlive its step - control.undo refuses that, typed, on the record's serial - but a
+// record must never be evicted while its step is still undoable, because everything that
+// names a step names it THROUGH a record (control.undo, control.history_jump and the Undo
+// History panel's rows). The live policy follows the journal's current configurable
+// bounds (recordCountCap/recordByteCap below) and only ever evicts records whose step has
+// left journal retention; live-step records are reduced instead. The constants below are
+// the no-journal fallback and the default journal budget.
+static_assert(control::MaxTransactionBytes >= ProjectJournal::DefaultMaxUndoBytes,
+	"the transaction record fallback byte cap must not be tighter than the default undo "
+	"stack budget");
 
 int control::serialisedRecordBytes(const ControlRegistry::Transaction& tx)
 {
@@ -88,9 +102,9 @@ int compactBytes(const QJsonObject& object)
 
 //! The marker for a payload that could not be kept at all: what it weighed, and that
 //! this record does not hold it.
-QJsonObject notRetainedMarker(int requestedBytes)
+QJsonObject notRetainedMarker(int requestedBytes, int capBytes)
 {
-	return QJsonObject{{QStringLiteral("cap_bytes"), control::MaxTransactionBytes},
+	return QJsonObject{{QStringLiteral("cap_bytes"), capBytes},
 		{QStringLiteral("requested_bytes"), requestedBytes},
 		{QStringLiteral("state_not_retained"), true}};
 }
@@ -101,7 +115,7 @@ QJsonObject notRetainedMarker(int requestedBytes)
  *  measuring the real serialiser, so escaping and the marker's own digits are in the
  *  count rather than estimated - the number in the record is the number it costs.
  */
-QJsonObject beforeWithin(const QJsonObject& full, int budget)
+QJsonObject beforeWithin(const QJsonObject& full, int budget, int capBytes)
 {
 	const QString text = QString::fromUtf8(QJsonDocument(full).toJson(QJsonDocument::Compact));
 	const int requested = static_cast<int>(text.toUtf8().size());
@@ -119,7 +133,7 @@ QJsonObject beforeWithin(const QJsonObject& full, int budget)
 		if (compactBytes(candidate) <= budget) { best = candidate; lo = mid + 1; }
 		else { hi = mid - 1; }
 	}
-	return best.isEmpty() ? notRetainedMarker(requested) : best;
+	return best.isEmpty() ? notRetainedMarker(requested, capBytes) : best;
 }
 
 //! The mechanism text as a bounded record carries it: the constant explanation, then
@@ -148,17 +162,19 @@ QString mechanismWithin(const QString& original, int* truncatedBytes)
  *  that is itself over the cap can do that - which is the caller's cue to REFUSE it
  *  rather than retain it over the cap.
  */
-bool boundRecord(ControlRegistry::Transaction& tx)
+bool boundRecord(ControlRegistry::Transaction& tx, int budget, int capBytes)
 {
 	tx.bytes = control::serialisedRecordBytes(tx);
-	if (tx.bytes <= control::MaxTransactionBytes) { return true; }
+	if (tx.bytes <= budget) { return true; }
 
 	const QJsonObject fullBefore = tx.before;
 	const QJsonObject fullInverse = tx.inverse;
 	const bool inverseWasTheWayBack =
 		fullInverse.value(QStringLiteral("applies")).toString() == QLatin1String("command");
 	int mechanismTruncated = 0;
-	const QString mechanism = mechanismWithin(tx.mechanism, &mechanismTruncated);
+	const QString explanation = boundExplanation();
+	const QString mechanism = tx.mechanism.startsWith(explanation)
+		? tx.mechanism : mechanismWithin(tx.mechanism, &mechanismTruncated);
 
 	// The fixed cost, measured before anything is placed: the command id, the prose
 	// (constant explanation plus at most the allowance) and a before-state marker's room.
@@ -169,7 +185,7 @@ bool boundRecord(ControlRegistry::Transaction& tx)
 	// marker only when it does not - and then the record stops claiming reversibility
 	// when the inverse was what it claimed (an inverse that applies to the journal does
 	// not, because the undo walks the journal either way).
-	if (compactBytes(fullInverse) > control::MaxTransactionBytes - fixed)
+	if (compactBytes(fullInverse) > budget - fixed)
 	{
 		tx.inverse = QJsonObject{{QStringLiteral("applies"), QStringLiteral("journal")},
 			{QStringLiteral("requested_bytes"), compactBytes(fullInverse)},
@@ -179,14 +195,15 @@ bool boundRecord(ControlRegistry::Transaction& tx)
 	tx.mechanism = mechanism;
 
 	// Then the before-state, to whatever remains.
-	const int left = control::MaxTransactionBytes - fixed - compactBytes(tx.inverse);
-	tx.before = compactBytes(fullBefore) <= left ? fullBefore : beforeWithin(fullBefore, left);
+	const int left = budget - fixed - compactBytes(tx.inverse);
+	tx.before = compactBytes(fullBefore) <= left ? fullBefore : beforeWithin(fullBefore, left, capBytes);
 	tx.bytes = control::serialisedRecordBytes(tx);
-	if (tx.bytes <= control::MaxTransactionBytes) { return true; }
+	if (tx.bytes <= budget) { return true; }
 
-	// Post-condition: the cap is the RECORD's invariant, not the eviction loop's. If the
+	// Post-condition: the budget is the RECORD's invariant, not the eviction loop's. If the
 	// allocation above could not land inside it, every payload goes; if even that does
-	// not fit, the caller must refuse the record instead of retaining it whole.
+	// not fit, the caller decides whether the record must still be retained (a live step)
+	// or may be refused.
 	tx.mechanism = mechanismTruncated > 0
 		? boundExplanation() + QStringLiteral("mechanism_truncated_bytes=%1;").arg(mechanismTruncated)
 		: boundExplanation();
@@ -194,46 +211,118 @@ bool boundRecord(ControlRegistry::Transaction& tx)
 		{QStringLiteral("requested_bytes"), compactBytes(fullInverse)},
 		{QStringLiteral("state_not_retained"), true}};
 	if (inverseWasTheWayBack) { tx.reversible = false; }
-	tx.before = notRetainedMarker(compactBytes(fullBefore));
+	tx.before = notRetainedMarker(compactBytes(fullBefore), capBytes);
 	tx.bytes = control::serialisedRecordBytes(tx);
-	return tx.bytes <= control::MaxTransactionBytes;
+	return tx.bytes <= budget;
+}
+
+int recordCountCap(const ProjectJournal* journal)
+{
+	return journal != nullptr ? journal->maxUndoStates() : control::MaxTransactionRecords;
+}
+
+int recordByteCap(const ProjectJournal* journal)
+{
+	const qint64 bytes = journal != nullptr ? journal->maxUndoBytes()
+		: static_cast<qint64>(control::MaxTransactionBytes);
+	return static_cast<int>(qBound<qint64>(1, bytes, ProjectJournal::MaxUndoByteLimit));
+}
+
+bool isLiveStepRecord(const ControlRegistry::Transaction& tx, const ProjectJournal* journal)
+{
+	return journal != nullptr && tx.step != 0 && journal->isStepRetained(tx.step);
+}
+
+bool recordIsEvictable(const ControlRegistry::Transaction& tx, const ProjectJournal* journal)
+{
+	return !isLiveStepRecord(tx, journal);
+}
+
+//! Bounds the newest record to \a byteCap. A live-step record that cannot be made to
+//! fit even at its minimal markers is retained anyway (its step must stay reachable);
+//! a non-live record that cannot fit the hard metadata ceiling is refused and removed.
+bool boundNewestRecord(QVector<ControlRegistry::Transaction>& list, int& recordedBytes,
+	int byteCap, const ProjectJournal* journal, int& refused)
+{
+	if (list.isEmpty() || list.last().bytes <= byteCap) { return false; }
+	ControlRegistry::Transaction& top = list.last();
+	const int before = top.bytes;
+	const bool live = isLiveStepRecord(top, journal);
+	const bool fits = boundRecord(top, byteCap, byteCap);
+	const int after = top.bytes;
+	if (!fits && !live && after > control::MaxTransactionBytes)
+	{
+		recordedBytes -= before;
+		list.removeLast();
+		++refused;
+		return true;
+	}
+	recordedBytes += after - before;
+	return false;
+}
+
+//! FIFO eviction, but only records whose non-zero step has left journal retention
+//! (or unanchored step-0 records) are evictable. The newest record is never dropped.
+void evictExpiredRecords(QVector<ControlRegistry::Transaction>& list, int& recordedBytes,
+	int countCap, int byteCap, const ProjectJournal* journal, int& evicted)
+{
+	while (list.size() > countCap || (recordedBytes > byteCap && list.size() > 1))
+	{
+		int index = -1;
+		for (int i = 0; i + 1 < list.size(); ++i)
+		{
+			if (recordIsEvictable(list.at(i), journal)) { index = i; break; }
+		}
+		if (index < 0) { break; }
+		recordedBytes -= list.at(index).bytes;
+		list.remove(index);
+		++evicted;
+	}
+}
+
+//! Still over the byte policy after stale records are gone: reduce payloads of older
+//! live-step records (before-state truncated first, inverse kept when it fits) instead
+//! of dropping them; only if their minimal markers cannot absorb the excess reduce the
+//! newest too, so the newest-record invariant keeps the record itself.
+void shrinkRecordsToBudget(QVector<ControlRegistry::Transaction>& list, int& recordedBytes,
+	int byteCap)
+{
+	for (int i = 0; i + 1 < list.size() && recordedBytes > byteCap; ++i)
+	{
+		ControlRegistry::Transaction& tx = list[i];
+		const int before = tx.bytes;
+		const int excess = recordedBytes - byteCap;
+		boundRecord(tx, qMax(0, before - excess), byteCap);
+		recordedBytes += tx.bytes - before;
+	}
+	if (recordedBytes > byteCap && !list.isEmpty())
+	{
+		ControlRegistry::Transaction& newest = list.last();
+		const int before = newest.bytes;
+		const int excess = recordedBytes - byteCap;
+		boundRecord(newest, qMax(0, before - excess), byteCap);
+		recordedBytes += newest.bytes - before;
+	}
 }
 
 } // namespace
 
 void ControlRegistry::trimTransactions()
 {
-	// FIFO on both caps, and the newest record is never dropped (`size() > 1`
-	// in the byte branch): a client must always be able to ask what the last
-	// command was. That promise is exactly why a record that is larger than the
-	// WHOLE budget on its own is bounded here rather than kept whole (cluster
-	// 5020): the byte cap is on what the registry retains, so its payload - not
-	// the record - is what gives way, and `retained_bytes` can never sit above
-	// `cap_bytes` for as long as that record stays the newest. What was dropped
-	// is counted and reported, never hidden.
-	if (!m_transactions.isEmpty()
-		&& m_transactions.last().bytes > control::MaxTransactionBytes)
-	{
-		Transaction& top = m_transactions.last();
-		const int whole = top.bytes;
-		if (boundRecord(top)) { m_recordedBytes += top.bytes - whole; }
-		else
-		{
-			// Bounded and still over the cap: the record cannot be retained honestly, so it is
-			// not retained at all - and counted, so a client can tell that from eviction.
-			m_recordedBytes -= whole;
-			m_transactions.removeLast();
-			++m_refused;
-		}
-	}
-	Q_ASSERT(m_transactions.isEmpty() || m_transactions.last().bytes <= control::MaxTransactionBytes);
-	while (m_transactions.size() > control::MaxTransactionRecords
-		|| (m_recordedBytes > control::MaxTransactionBytes && m_transactions.size() > 1))
-	{
-		m_recordedBytes -= m_transactions.first().bytes;
-		m_transactions.remove(0);
-		++m_evicted;
-	}
+	// The journal is authoritative for retention (cluster new-p8-80): the record
+	// list follows its current step/byte caps, FIFO evicts only records whose
+	// non-zero step has left journal retention (plus unanchored step-0 records)
+	// and never drops the newest record. If live-step records still exceed the
+	// available byte policy, their payloads are reduced instead of dropping the
+	// records: the records are the only handle control.undo, control.history_jump
+	// and the Undo History panel have on a retained step. Every eviction and
+	// refusal is counted and reported honestly.
+	const ProjectJournal* journal = Engine::projectJournal();
+	const int countCap = recordCountCap(journal);
+	const int byteCap = recordByteCap(journal);
+	if (boundNewestRecord(m_transactions, m_recordedBytes, byteCap, journal, m_refused)) { return; }
+	evictExpiredRecords(m_transactions, m_recordedBytes, countCap, byteCap, journal, m_evicted);
+	shrinkRecordsToBudget(m_transactions, m_recordedBytes, byteCap);
 }
 
 void ControlRegistry::extendTopTransaction()
@@ -257,31 +346,21 @@ void ControlRegistry::extendTopTransaction()
 
 void ControlRegistry::recordTransaction(const Transaction& tx)
 {
-	// The record is bounded TWO ways (SPEC A16 deliverable 2):
-	//   - a hard count cap of MaxTransactionRecords records;
-	//   - a hard total cap of MaxTransactionBytes of serialised before-state
-	//     plus inverse descriptor.
-	// Eviction policy: FIFO - the OLDEST record is dropped first, so the most
-	// recent history is never the part that is lost, and the newest record
-	// (the one control.undo reads) is always present. What happens at the cap
-	// is reported, not hidden: `control.transactions` returns `evicted`,
-	// `capped` and the retained/limit byte counts. The engine's own undo stack
-	// evicts at the same depth (ProjectJournal::MAX_UNDO_STATES = 100), so an
-	// agent never sees a record for a step it can no longer undo.
+	// The record list follows the journal's live retention policy (trimTransactions):
+	// the current count and byte budgets come from ProjectJournal, a record naming a
+	// retained step is never evicted, and oversized live-step records have their
+	// payloads reduced rather than dropped. The newest record is never dropped; a
+	// record that cannot be made to fit the hard metadata ceiling is refused and counted.
 	Transaction stamped = tx;
 	stamped.bytes = control::serialisedRecordBytes(stamped);
-	// Bounded before it is retained, not by the eviction loop afterwards: the cap is the
-	// RECORD's invariant (cluster 5020). A record that cannot be made to fit is refused -
-	// not appended, and counted - so `retained_bytes` is never a number above `cap_bytes`.
-	if (!boundRecord(stamped))
-	{
-		++m_refused;
-		return;
-	}
-
 	m_transactions.append(stamped);
 	m_recordedBytes += stamped.bytes;
 	trimTransactions();
+}
+
+void ControlRegistry::reconcileTransactions()
+{
+	if (s_instance != nullptr) { s_instance->trimTransactions(); }
 }
 
 void ControlRegistry::recordCompletedEdit(const QString& commandId, const QJsonObject& args,
@@ -378,12 +457,13 @@ QJsonArray ControlRegistry::transactions() const
 
 QJsonObject ControlRegistry::transactionsReport() const
 {
+	const ProjectJournal* journal = Engine::projectJournal();
 	QJsonObject out;
 	out.insert(QStringLiteral("transactions"), transactions());
 	out.insert(QStringLiteral("count"), m_transactions.size());
 	out.insert(QStringLiteral("retained_bytes"), m_recordedBytes);
-	out.insert(QStringLiteral("cap_records"), control::MaxTransactionRecords);
-	out.insert(QStringLiteral("cap_bytes"), control::MaxTransactionBytes);
+	out.insert(QStringLiteral("cap_records"), recordCountCap(journal));
+	out.insert(QStringLiteral("cap_bytes"), recordByteCap(journal));
 	out.insert(QStringLiteral("evicted"), m_evicted);
 	// `capped` says out loud that older records were dropped, so a client can
 	// tell "this is the whole history" from "this is what the bound retains".

@@ -436,17 +436,25 @@ private:
 // mutating command, and the bounds it keeps them within.
 // ---------------------------------------------------------------------------
 
-//! Hard cap on retained transaction records. The engine's own undo depth
-//! (ProjectJournal::MAX_UNDO_STATES) is also 100, so the audit record and the
-//! undo stack evict at the same point and an agent never sees a record for a
-//! step it can no longer undo.
+//! Default count cap for the transaction record list when no journal exists.
+//! The live policy follows the journal's current configurable step cap
+//! (ProjectJournal::maxUndoStates(), at most MaxUndoStateLimit), and a record
+//! naming a retained journal step is never evicted by this count.
 constexpr int MaxTransactionRecords = 100;
-//! Hard cap on the total serialised size of the retained records. A record
-//! carries the before-state plus the inverse descriptor; the per-record
-//! before-state caps live with the commands that fill them (a device state XML
-//! is capped at 64 KiB, a track snapshot at the same). The registry enforces
-//! this total on top, so a long session cannot grow the record without bound.
-constexpr int MaxTransactionBytes = 262144;
+/*! Default byte budget for the transaction record list when no journal exists.
+ *  The live policy follows the journal's current configurable byte budget
+ *  (ProjectJournal::maxUndoBytes(), at most MaxUndoByteLimit). The record list
+ *  and the stack are one history, and a record evicted while its step is still
+ *  undoable takes the step out of reach of everything that names steps THROUGH
+ *  the records: control.undo, control.history_jump and the Undo History panel's
+ *  rows (ControlHistoryWalk.h). FIFO eviction therefore drops only records whose
+ *  non-zero step has left journal retention (or unanchored step-0 records);
+ *  when live-step records exceed the byte policy, older records have their
+ *  before-state truncated (and their inverse reduced only when it cannot fit)
+ *  while keeping command, step serial, reversibility and the journal inverse
+ *  descriptor. Record retention is reconciled whenever the journal's caps
+ *  change (ProjectJournal::setMaxUndoStates()/setMaxUndoBytes()). */
+constexpr int MaxTransactionBytes = 16 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // The undo bound and the coalescing window (SPEC A16; task #623's "undo depth

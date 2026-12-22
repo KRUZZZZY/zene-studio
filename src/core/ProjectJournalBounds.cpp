@@ -44,6 +44,7 @@
 
 #include <QSet>
 
+#include "ControlRegistry.h"
 #include "ProjectJournal.h"
 
 namespace lmms
@@ -74,6 +75,7 @@ bool ProjectJournal::setMaxUndoStates( int states )
 	// told what that cost through evictedSteps(), which is why
 	// control.set_undo_depth is a mutating command.
 	trimUndoStack();
+	ControlRegistry::reconcileTransactions();
 	return true;
 }
 
@@ -86,6 +88,7 @@ bool ProjectJournal::setMaxUndoBytes( qint64 bytes )
 	if( bytes < 1 || bytes > MaxUndoByteLimit ) { return false; }
 	m_maxUndoBytes = bytes;
 	trimUndoStack();
+	ControlRegistry::reconcileTransactions();
 	return true;
 }
 
@@ -116,6 +119,20 @@ void ProjectJournal::releaseEvictionHold( quint64 previousFloor )
 quint64 ProjectJournal::topStepSerial() const
 {
 	return m_undoCheckPoints.isEmpty() ? 0 : m_undoCheckPoints.last().serial;
+}
+
+bool ProjectJournal::isStepRetained(quint64 serial) const
+{
+	if (serial == 0) { return false; }
+	for (int i = 0; i < m_undoCheckPoints.size(); ++i)
+	{
+		if (m_undoCheckPoints.at(i).serial == serial) { return true; }
+	}
+	for (int i = 0; i < m_redoCheckPoints.size(); ++i)
+	{
+		if (m_redoCheckPoints.at(i).serial == serial) { return true; }
+	}
+	return false;
 }
 
 

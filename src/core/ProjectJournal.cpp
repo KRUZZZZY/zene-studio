@@ -197,6 +197,7 @@ void ProjectJournal::undo()
 		CheckPoint redo;
 		// WF-033: the step's pre-state is the same state whichever way it is
 		// traversed, so the redo record carries it and hands it back.
+		redo.serial = c.serial;
 		redo.snapshot = c.snapshot;
 		redo.snapshotBytes = c.snapshotBytes;
 		redo.loaded = c.loaded;

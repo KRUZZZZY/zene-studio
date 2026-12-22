@@ -277,6 +277,12 @@ public:
 	 *  record holds it so control.undo can tell "this step is still on the
 	 *  stack" from "a bound evicted it". */
 	quint64 topStepSerial() const;
+	/*! Whether the step with serial @a serial is still retained on either the
+	 *  undo or the redo stack (0 is never a step serial). The control registry
+	 *  consults this before evicting a record: a record whose step is still
+	 *  retained must remain reachable, while a record whose step has left the
+	 *  stack is the one FIFO eviction may drop. */
+	bool isStepRetained(quint64 serial) const;
 	/*! The serial of the OLDEST retained step; the next serial to be issued when
 	 *  the stack is empty, so `record.step < oldestStepSerial()` means evicted. */
 	quint64 oldestStepSerial() const;

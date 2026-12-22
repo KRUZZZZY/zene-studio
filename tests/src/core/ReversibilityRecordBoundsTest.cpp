@@ -121,14 +121,24 @@ private slots:
 		const float raw = parameter.model->inverseScaledValue(static_cast<float>(mid));
 		int points = 0;
 		int twoCopies = 0;
-		while (twoCopies <= control::MaxTransactionBytes && points < 4000)
+		int batch = 50;
+		while (twoCopies <= control::MaxTransactionBytes && points < 200000)
 		{
-			for (int i = 0; i < 50; ++i) { clip->putValue(TimePos(1 + points + i), raw, false, true); }
-			points += 50;
+			for (int i = 0; i < batch; ++i) { clip->putValue(TimePos(1 + points + i), raw, false, true); }
+			points += batch;
 			twoCopies = 2 * QJsonDocument(control::automationPointsJson(clip, parameter.model))
 				.toJson(QJsonDocument::Compact).size();
+			if (twoCopies > 0 && twoCopies <= control::MaxTransactionBytes)
+			{
+				// Size the next batch from the measured per-point cost (plus headroom) so
+				// reaching a 16 MiB cap does not re-serialise the growing list point by point.
+				const qint64 perPoint = qMax<qint64>(qint64(1), static_cast<qint64>(twoCopies) / points);
+				const qint64 remaining = control::MaxTransactionBytes - twoCopies;
+				const qint64 next = remaining / perPoint + qint64(50);
+				batch = static_cast<int>(qBound<qint64>(qint64(50), next, qint64(100000)));
+			}
 		}
-		QVERIFY2(twoCopies > control::MaxTransactionBytes && points < 4000,
+		QVERIFY2(twoCopies > control::MaxTransactionBytes && points < 200000,
 			qPrintable(QStringLiteral("a %1-point clip records %2 bytes, which does not exceed the %3-byte cap")
 				.arg(points + 1).arg(twoCopies).arg(control::MaxTransactionBytes)));
 		QVERIFY2(twoCopies / 2 < control::MaxTransactionBytes,
